@@ -176,6 +176,11 @@ DO_NOT_TRACK = "1"
 # bat ships the theme; its config is a flag file only `bat --generate-config-file` writes
 # (BAT_THEME or --theme still override). Also reaches batpipe, MANPAGER and previews.
 "~/.config/bat/config/theme" = { line = '--theme="Catppuccin Mocha"' }
+# trail's account-level hooks keep a per-session cache in `graft/.cache/` of whatever repo a
+# Claude session runs in, wired for trail or not (a wired repo's is in `.trail/cache/`, which
+# its own `.trail/.gitignore` covers). git reads ~/.config/git/ignore for every repo; other
+# tools write that file too, so this is one line in it, not a copy.
+"~/.config/git/ignore/trail-session-cache" = { line = 'graft/.cache/' }
 # eza: LS_COLORS (~/.dircolors, already Mocha) keeps file types; theme.yml colours the rest.
 "~/.config/eza/theme.yml" = { source = "dotfiles/config/eza/theme.yml", mode = "copy" }
 "~/.config/yazi/theme.toml" = { source = "dotfiles/config/yazi/theme.toml", mode = "copy" }
