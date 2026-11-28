@@ -62,6 +62,10 @@ exit_code=0
 #  - environments/lsp/package.json pins the language servers and TypeScript.
 #    Update within each current major and regenerate package-lock.json. Node
 #    stays independently pinned; a server update never reinstalls the runtime.
+#    TypeScript stays on 5.x: 7.x drops lib/tsserver.js (typescript-language-server
+#    needs it), and 7's own `tsc --lsp` server never pushes diagnostics
+#    (microsoft/typescript-go#4297 was closed unmerged), so Claude Code and
+#    helix 25.07 would show none. Tried 2026-11-28; Neovim 0.12 alone would cope.
 #  - github:juanibiapina/gob bumps freely; its Claude Code skill
 #    (dotfiles/claude/skills/gob, vendored at the pin's tag) is re-vendored at
 #    the new tag in layer 3, after mise lock has had its say on the pin.
@@ -79,7 +83,14 @@ exit_code=0
 #    dependency-locked pypi: tools (basedpyright, glances, asciinema,
 #    harlequin) and python-env's libraries (built on it on both OSes) can lag
 #    a brand-new CPython release (duckdb/pydantic-core wheels in particular).
+#    3.15 (tried 2026-11-28): python-env builds with duckdb 2.x, but harlequin
+#    needs tree-sitter<0.27, which has no 3.15 wheel, and mise installs pypi:
+#    tools with --no-build, so its install fails (tconbeer/harlequin#1119).
 EXCLUDE="github:dj95/zjstatus http:ncdu python"
+# Why a held pin is held, for the PR body; anything else gets the generic line.
+declare -A HOLD_REASON=(
+  ["python"]="held: check that every pypi: tool and python-env library has a wheel for it first (3.15: harlequin has none for its tree-sitter<0.27; tconbeer/harlequin#1119)"
+)
 # Coupled pins bumped by dedicated code instead of EXCLUDE. check_pins
 # requires every dual-edit/coupled pin to be in EXCLUDE or this list.
 # shellcheck disable=SC2034  # read by check-invariants.sh, not here
@@ -350,7 +361,7 @@ if [ -z "$outdated_fail" ]; then
     [ -n "$name" ] || continue
     case " $EXCLUDE " in
     *" $name "*)
-      manual="${manual}- \`$name\`: $cur → $new — coupled/dual-edit pin (manual)\n"
+      manual="${manual}- \`$name\`: $cur → $new — ${HOLD_REASON["$name"]:-coupled/dual-edit pin (manual)}\n"
       continue
       ;;
     esac
@@ -417,7 +428,7 @@ if [ -z "$outdated_fail" ]; then
     platest="$(npm_latest "$pkg")"
     if [ -n "$platest" ] && [ "${platest%%.*}" != "$major" ] && version_gt "$platest" "$pcur"; then
       if [ "$pkg" = typescript ]; then
-        manual="${manual}- \`typescript\` (LSP bundle): held on ${major}.x — $platest has no lib/tsserver.js, which typescript-language-server needs\n"
+        manual="${manual}- \`typescript\` (LSP bundle): held on ${major}.x — $platest has no lib/tsserver.js, which typescript-language-server needs, and its own server (\`tsc --lsp\`) only answers pull diagnostics, which Claude Code and helix don't request (anthropics/claude-code#101041)\n"
       else
         manual="${manual}- \`$pkg\` (LSP bundle): $pcur → $platest is a new major — take it by hand once its compatibility is checked\n"
       fi
