@@ -37,3 +37,4 @@
 - [Windows: Check Point blocks renames](project-windows-checkpoint-rename-race.md) — its scan-on-close makes os.replace onto a just-closed file fail with WinError 5 (~1 in 20k writes); Restart Manager cannot see it; tool-env retries for 1 s.
 - [Global orchestration, git + SVN](project-global-orchestration.md) — sessions route work themselves (ws agent, pueue, claude -p); company SVN on remote dev servers; Pro authorized, DeepSeek not; phases 1+2a merged, 2b (serve, sources, inbox) in validation.
 - [trail and Claude Code](project-trail-claude-wiring.md) — trail 0.30.5 (ex-graft): `trail` bin only, MCP server `trail`, what `trail init` writes, and the settings merge dropping its user-level PreToolUse hooks.
+- [python 3.15 and TypeScript 7 holds](project-python-typescript-holds.md) — both built and tested 2026-11-28 and parked: TS7's server is pull-diagnostics only (Claude Code, helix lose them); harlequin has no 3.15 wheel for tree-sitter. Branches kept.
