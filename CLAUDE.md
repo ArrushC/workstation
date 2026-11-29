@@ -194,6 +194,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `hx-build`, lazygit; the gdb debugger for C and C++) sits between `# >>> linux-only` and `# <<< linux-only` lines, which
   the two Windows templates drop; that text appears nowhere else in those files (`check_helix_config`, `check-templates.sh`).
   The c and cpp debugger blocks are the same text. Test: `scripts/test-hx-build.sh` (lint).
+  Its C/C++ server is clice on both OSes (`language-servers = ["clice"]`, as Zed and `workstation-lsp`); the clangd
+  stanza stays, unused, for a project's `.helix/languages.toml`.
 - `dotfiles/ssh/config.tera` gates SSH multiplexing out on Windows (its OpenSSH lacks it).
 - zsh plugin order in `dotfiles/zshrc.tera`: fzf-tab after `compinit` → autosuggestions →
   syntax-highlighting → history-substring-search last. `bashrc.tera` carries PARITY NOTEs for what

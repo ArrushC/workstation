@@ -181,6 +181,8 @@ DO_NOT_TRACK = "1"
 # its own `.trail/.gitignore` covers). git reads ~/.config/git/ignore for every repo; other
 # tools write that file too, so this is one line in it, not a copy.
 "~/.config/git/ignore/trail-session-cache" = { line = 'graft/.cache/' }
+# clice (helix, Zed, Claude Code's LSP tool) keeps its index and logs in the project's .clice/.
+"~/.config/git/ignore/clice-cache" = { line = '.clice/' }
 # eza: LS_COLORS (~/.dircolors, already Mocha) keeps file types; theme.yml colours the rest.
 "~/.config/eza/theme.yml" = { source = "dotfiles/config/eza/theme.yml", mode = "copy" }
 "~/.config/yazi/theme.toml" = { source = "dotfiles/config/yazi/theme.toml", mode = "copy" }
@@ -200,7 +202,7 @@ DO_NOT_TRACK = "1"
 # (dotfiles/windows/AppData/Roaming/helix/config.toml.tera) read_file()-inlines it.
 # Linux-only here because Windows reads %APPDATA%\helix, not ~/.config/helix.
 "~/.config/helix/config.toml" = { source = "dotfiles/config/helix/config.toml", mode = "copy" }
-"~/.config/helix/languages.toml" = { source = "dotfiles/config/helix/languages.toml", mode = "copy" }   # clangd flags (as Neovim), clang-format only with a .clang-format, gdb for space G
+"~/.config/helix/languages.toml" = { source = "dotfiles/config/helix/languages.toml", mode = "copy" }   # clice for C/C++ (clangd kept, with Neovim's flags), clang-format only with a .clang-format, gdb for space G
 "~/.config/helix/themes/catppuccin_mocha_mauve.toml" = { source = "dotfiles/config/helix/themes/catppuccin_mocha_mauve.toml", mode = "copy" }   # the built-in theme with the fleet's mauve accent
 "~/.config/zellij" = { source = "dotfiles/config/zellij", mode = "copy", exclude = [".vendor", ".gitkeep"] }   # layouts/, themes/ nested
 # zsh completions/ and the vendored plugins/ (five plugin dirs, each with a .vendor

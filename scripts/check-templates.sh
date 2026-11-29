@@ -188,14 +188,14 @@ helix_win_no_linux() {
     return 1
   fi
 }
-# Windows helix languages.toml: valid TOML, still the clangd settings, and no debugger
+# Windows helix languages.toml: valid TOML, C and C++ on clice, and no debugger
 # (Windows has no gdb; helix's default there is llvm-mingw's lldb-dap).
 helix_win_languages_check() {
   "$PY" -c 'import tomllib,sys
 d = tomllib.load(open(sys.argv[1], "rb"))
 langs = {l["name"]: l for l in d.get("language", [])}
-ok = "clangd" in d.get("language-server", {}) and {"c", "cpp"} <= set(langs) and not any("debugger" in l for l in langs.values())
-sys.exit(0 if ok else "want the clangd server, c and cpp, and no debugger: %r" % (sorted(langs),))' "$1" || return 1
+ok = {"clice", "clangd"} <= set(d.get("language-server", {})) and all(langs.get(n, {}).get("language-servers") == ["clice"] for n in ("c", "cpp")) and not any("debugger" in l for l in langs.values())
+sys.exit(0 if ok else "want the clice and clangd servers, c and cpp on clice, and no debugger: %r" % (sorted(langs),))' "$1" || return 1
   helix_win_no_linux "$1" 'linux-only|gdb'
 }
 

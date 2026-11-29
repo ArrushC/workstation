@@ -3,8 +3,16 @@
 # Merged over helix's built-in languages.toml (25.07.1): only what its defaults get wrong
 # for the servers this fleet installs. Check with `hx --health <language>`.
 
-# clangd (dnf clang-tools-extra): the same flags as Neovim's after/lsp/clangd.lua.
-# Per-project tuning belongs in the project's .clangd and .clang-tidy.
+# clice (mise's github:clice-io/clice, both OSes) is the C/C++ server here, as in Zed and
+# Claude Code's LSP tool: one index (.clice/ in the project) for all three. It reads the
+# project's compile_commands.json and its own clice.toml; helix has no built-in entry for it.
+[language-server.clice]
+command = "clice"
+args = ["serve"]
+
+# clangd (dnf clang-tools-extra) stays defined but unused: a project's .helix/languages.toml
+# goes back to it with `language-servers = ["clangd"]` for c and cpp. The same flags as
+# Neovim's after/lsp/clangd.lua; per-project tuning belongs in .clangd and .clang-tidy.
 [language-server.clangd]
 command = "clangd"
 args = [
@@ -34,6 +42,7 @@ args = [
 # the formatter in the file's directory; %{buffer_name} gives clang-format the extension.
 [[language]]
 name = "c"
+language-servers = ["clice"]
 auto-format = true
 formatter = { command = "clang-format", args = ["--fallback-style=none", "--assume-filename=%{buffer_name}"] }
 
@@ -67,6 +76,7 @@ args = { program = "{0}" }
 
 [[language]]
 name = "cpp"
+language-servers = ["clice"]
 auto-format = true
 formatter = { command = "clang-format", args = ["--fallback-style=none", "--assume-filename=%{buffer_name}"] }
 

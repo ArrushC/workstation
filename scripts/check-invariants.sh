@@ -2579,6 +2579,13 @@ check_helix_config() {
   else
     bad "$langs: the c and cpp linux-only debugger blocks differ (change them together)"
   fi
+  # C and C++ run clice, the server Zed and workstation-lsp start, so the three share one index.
+  n=$(grep -c '^language-servers = \["clice"\]$' "$langs" || true)
+  if [ "$n" -eq 2 ] && grep -q '^\[language-server\.clice\]$' "$langs"; then
+    ok "$langs: c and cpp use clice"
+  else
+    bad "$langs: want [language-server.clice] and language-servers = [\"clice\"] for c and cpp (found $n)"
+  fi
 }
 
 check_tool_environments() {
