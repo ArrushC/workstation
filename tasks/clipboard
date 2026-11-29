@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+#MISE description="Clipboard tools on a Linux host with a desktop: wl-clipboard (Wayland), xclip (X11); never a headless server or WSL (the post-packages hook)"
+# wl-copy/wl-paste and xclip are what programs on a Linux desktop use to reach its
+# clipboard: Neovim's and helix's native providers, coding agents (pasting an image),
+# the herdr TUI in a local terminal, scripts. They need a display, so:
+#   - WSL: nothing, silently. The Windows clipboard is reached through OSC 52 and
+#     clip.exe / `winterop clip`.
+#   - a headless server: nothing. Over SSH the clipboard is the terminal's, through
+#     OSC 52 (helix, nvim and zsh here are set to it, and herdr-core only passes it on).
+#   - a desktop: wl-clipboard where a Wayland session is installed, xclip where an X11
+#     one is.
+# "A desktop" is a session file a display manager would offer (/usr/share/wayland-sessions,
+# /usr/share/xsessions), so it holds when the host is provisioned over SSH or before
+# anyone has logged in graphically; a live XDG_SESSION_TYPE counts too. DISPLAY and
+# WAYLAND_DISPLAY don't: `ssh -X` sets one on a server. `[vars] clipboard = "yes"` in
+# config.local.toml installs both wherever this runs (WSL too), "no" neither.
+#
+# Not in config.linux.toml's dnf batch: that is all-or-nothing and loads on servers and
+# WSL. EL8 has xclip (EPEL) but no wl-clipboard (EPEL 9+, Fedora): <name>:<first EL major>,
+# as in tasks/optional-packages, and dnf's strict=0 skips a name the enabled repositories
+# lack. No repository is added. sudo runs only when a package this release can have is
+# missing. Always exits 0: mise runs hooks under `sh -o errexit`, and a clipboard tool
+# must not stop the bootstrap.
+set -uo pipefail
+root="$(dirname "$(dirname "$(readlink -f "$0")")")"
+fn="${WORKSTATION_BOOTSTRAP_FN:-$root/scripts/lib/bootstrap-fn.sh}" # tests point it at a stub
+share="${WORKSTATION_SHARE:-/usr/share}"                            # and these at fixtures
+osr="${WORKSTATION_OS_RELEASE:-/etc/os-release}"
+say() { printf '  clipboard: %s\n' "$*"; }
+warn() { printf '  ! clipboard: %s\n' "$*" >&2; }
+sessions() { compgen -G "$share/$1/*.desktop" >/dev/null 2>&1; }
+
+mode="$("$fn" config_get "$root/config.local.toml" clipboard 2>/dev/null)"
+wayland=0 x11=0
+case "$mode" in
+no)
+  say 'clipboard = "no" on this host: nothing installed'
+  exit 0
+  ;;
+yes) wayland=1 x11=1 ;;
+*)
+  "$fn" is_wsl && exit 0
+  sessions wayland-sessions && wayland=1
+  sessions xsessions && x11=1
+  case "${XDG_SESSION_TYPE:-}" in
+  wayland) wayland=1 ;;
+  x11) x11=1 ;;
+  esac
+  ;;
+esac
+pkgs=()
+[ "$wayland" -eq 0 ] || pkgs+=(wl-clipboard:9)
+[ "$x11" -eq 0 ] || pkgs+=(xclip:0)
+if [ "${#pkgs[@]}" -eq 0 ]; then
+  say 'no desktop session installed (a headless host: OSC 52 carries the clipboard over SSH); [vars] clipboard = "yes" in config.local.toml installs wl-clipboard and xclip anyway'
+  exit 0
+fi
+
+ID='' ID_LIKE='' VERSION_ID='' PRETTY_NAME=''
+# shellcheck source=/dev/null
+[ -r "$osr" ] && . "$osr"
+case " $ID $ID_LIKE " in
+*" fedora "* | *" rhel "* | *" centos "*) ;;
+*)
+  say "not a Fedora or RHEL-family release (${ID:-unknown}): install ${pkgs[*]%%:*} with its package manager"
+  exit 0
+  ;;
+esac
+el="${VERSION_ID%%.*}"
+release="${PRETTY_NAME:-this release}"
+
+present=() missing=()
+for spec in "${pkgs[@]}"; do
+  p="${spec%%:*}" first="${spec#*:}"
+  if rpm -q "$p" >/dev/null 2>&1; then
+    present+=("$p")
+  elif [ "$ID" != fedora ] && [ -n "$el" ] && [ "$el" -lt "$first" ] 2>/dev/null; then
+    say "$p isn't packaged before EL$first; skipped on $release"
+  else
+    missing+=("$p")
+  fi
+done
+[ "${#present[@]}" -eq 0 ] || say "present: ${present[*]}"
+[ "${#missing[@]}" -gt 0 ] || exit 0
+
+if [ "$("$fn" config_get "$root/config.local.toml" sudo 2>/dev/null)" = no ]; then
+  say "sudo = \"no\" on this host: not installed (${missing[*]}); an administrator can: sudo dnf install ${missing[*]}"
+  exit 0
+fi
+printf '==> clipboard tools (%s)\n' "${missing[*]}"
+sudo dnf install -y --setopt=strict=0 "${missing[@]}" ||
+  warn 'dnf install exited non-zero; the bootstrap continues'
+for p in "${missing[@]}"; do
+  rpm -q "$p" >/dev/null 2>&1 || warn "$p isn't installed (not in the repositories enabled on $release?); skipped"
+done
+exit 0

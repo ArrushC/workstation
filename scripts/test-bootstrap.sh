@@ -2,6 +2,7 @@
 # Offline tests for bootstrap.sh: identity prompts and the config.local.toml
 # writer, the sudo decision (stubbed sudo), the login shell for local and
 # directory (SSSD) accounts (stubbed getent/sudo), the --reinstall confirmation,
+# systemd lingering (G1-G16: stubbed loginctl/sudo, never the real logind),
 # tasks/update's sudo skip (U1/U2), and the re-exec into the pulled copy (U3, R1/R2).
 # Sources bootstrap.sh with WORKSTATION_BOOTSTRAP_LIB=1 so main does not run.
 set -uo pipefail
@@ -276,6 +277,162 @@ out=$(ls_run "$LB/zsh" FAKE_ACCT=sss)
 grep -q 'already zsh' <<<"$out" || fail "L7: $out"
 grep -qx 'SHELL_CHANGED=false' <<<"$out" || fail "L7: SHELL_CHANGED set on a re-run (the tip would repeat)"
 
+# G1-G16. enable_user_lingering: a stub loginctl keeps the Linger property in $T/lg.state
+# (no file: logind doesn't know the account, as systemd 239 answers for one with no
+# session) and logs each enable-linger; the stub sudo runs a `sudo -n <command>` only when
+# FAKE_SUDO_N=0. FAKE_ENABLE / FAKE_SUDO_ENABLE = ok | deny | lie (exit 0, nothing
+# changed) | hang. Every case runs under bootstrap.sh's `set -euo pipefail` and must
+# reach the echo after the call.
+LG="$T/lg-bin"
+mkdir -p "$LG" "$T/lg-systemd"
+cat >"$LG/loginctl" <<'EOF'
+#!/usr/bin/env bash
+verb=
+for a in "$@"; do case "$a" in show-user | list-users | enable-linger) verb=$a ;; esac done
+case "$verb" in
+show-user | list-users)
+  [ "${FAKE_HANG:-}" = all ] && exec sleep 30
+  if [ "${FAKE_LOGIND:-}" = down ]; then
+    echo "Failed to connect to bus: No such file or directory" >&2
+    exit 1
+  fi
+  [ "$verb" = list-users ] && exit 0
+  if [ ! -f "$FAKE_LINGER_FILE" ]; then
+    echo "Failed to get user: User ID 1000 is not logged in or lingering" >&2
+    exit 1
+  fi
+  cat "$FAKE_LINGER_FILE"
+  ;;
+enable-linger)
+  echo "loginctl $*" >>"$FAKE_LOG"
+  how=${FAKE_ENABLE:-deny}
+  [ -n "${FAKE_VIA_SUDO:-}" ] && how=${FAKE_SUDO_ENABLE:-deny}
+  case "$how" in
+  ok) echo yes >"$FAKE_LINGER_FILE" ;;
+  lie) ;;
+  hang) exec sleep 30 ;;
+  *)
+    echo "Could not enable linger: Interactive authentication required." >&2
+    exit 1
+    ;;
+  esac
+  ;;
+esac
+EOF
+cat >"$LG/sudo" <<'EOF'
+#!/usr/bin/env bash
+echo "sudo $*" >>"$FAKE_LOG"
+[ "$1" = -n ] && [ "${FAKE_SUDO_N:-1}" = 0 ] || exit 1
+shift
+FAKE_VIA_SUDO=1 exec "$@"
+EOF
+chmod +x "$LG"/*
+# The same without sudo, and without loginctl: nothing of the host's on PATH.
+mkdir -p "$T/lg-nosudo" "$T/lg-none"
+for c in bash timeout head cat sleep; do
+  ln -sf "$(command -v $c)" "$T/lg-nosudo/$c"
+  ln -sf "$(command -v $c)" "$T/lg-none/$c"
+done
+cp "$LG/loginctl" "$T/lg-nosudo/loginctl"
+# lg_run <start: yes|no|-> [VAR=value ...]: enable_user_lingering for user `tuser`.
+lg_run() {
+  rm -f "$T/lg.state"
+  [ "$1" = - ] || echo "$1" >"$T/lg.state"
+  : >"$T/lg.log"
+  env -u WORKSTATION_LINGER_CHECKED PATH="$LG:$PATH" USER=tuser FAKE_LOG="$T/lg.log" FAKE_LINGER_FILE="$T/lg.state" \
+    WORKSTATION_SYSTEMD_DIR="$T/lg-systemd" WORKSTATION_LINGER_TIMEOUT=1 WORKSTATION_BOOTSTRAP_LIB=1 "${@:2}" \
+    "$(command -v bash)" -c 'source "$0"; enable_user_lingering; echo "CONTINUED rc=$?"' "$root/bootstrap.sh" 2>&1
+}
+lg_cont() { grep -qx 'CONTINUED rc=0' <<<"$out" || fail "$1: the run did not carry on: $out"; }
+lg_warned() {
+  grep -q "Couldn't enable lingering for tuser" <<<"$out" || fail "$1: no warning: $out"
+  grep -q 'may stop when your last login session ends' <<<"$out" || fail "$1: the warning doesn't say what stops: $out"
+  grep -q 'sudo loginctl enable-linger tuser$' <<<"$out" || fail "$1: no administrator command with the user's name: $out"
+}
+enable='loginctl --no-ask-password enable-linger tuser'
+
+out=$(lg_run yes) || fail "G1: exit — $out"
+lg_cont G1
+grep -q 'Lingering is on for tuser' <<<"$out" || fail "G1: $out"
+[ -s "$T/lg.log" ] && fail "G1: something ran although lingering was on: $(cat "$T/lg.log")"
+out=$(lg_run no FAKE_ENABLE=ok FAKE_SUDO_N=0) || fail "G2: exit — $out"
+lg_cont G2
+grep -q 'Lingering enabled for tuser' <<<"$out" || fail "G2: $out"
+[ "$(cat "$T/lg.log")" = "$enable" ] || fail "G2: want only the unprivileged call: $(cat "$T/lg.log")"
+out=$(lg_run no FAKE_ENABLE=deny FAKE_SUDO_N=0 FAKE_SUDO_ENABLE=ok) || fail "G3: exit — $out"
+lg_cont G3
+grep -q 'Lingering enabled for tuser' <<<"$out" || fail "G3: $out"
+[ "$(cat "$T/lg.log")" = "$enable"$'\n'"sudo -n $enable"$'\n'"$enable" ] || fail "G3: want unprivileged, then sudo -n: $(cat "$T/lg.log")"
+out=$(lg_run no PATH="$T/lg-nosudo" FAKE_ENABLE=deny) || fail "G4: exit — $out"
+lg_cont G4
+lg_warned G4
+[ "$(cat "$T/lg.log")" = "$enable" ] || fail "G4: no sudo binary, yet: $(cat "$T/lg.log")"
+out=$(lg_run no FAKE_ENABLE=deny FAKE_SUDO_N=1) || fail "G5: exit — $out"
+lg_cont G5
+lg_warned G5
+grep -qx "sudo -n $enable" "$T/lg.log" || fail "G5: sudo -n not tried: $(cat "$T/lg.log")"
+grep -v '^sudo -n ' "$T/lg.log" | grep -q sudo && fail "G5: a sudo call that could prompt: $(cat "$T/lg.log")"
+out=$(lg_run no PATH="$T/lg-none") || fail "G6: exit — $out"
+lg_cont G6
+grep -q "No systemd here" <<<"$out" || fail "G6 (no loginctl): $out"
+out=$(lg_run no WORKSTATION_SYSTEMD_DIR="$T/absent" FAKE_ENABLE=ok) || fail "G7: exit — $out"
+lg_cont G7
+grep -q "No systemd here" <<<"$out" || fail "G7 (not booted with systemd): $out"
+[ -s "$T/lg.log" ] && fail "G7: loginctl ran without systemd: $(cat "$T/lg.log")"
+out=$(lg_run no FAKE_LOGIND=down FAKE_ENABLE=ok FAKE_SUDO_N=0) || fail "G8: exit — $out"
+lg_cont G8
+grep -q "logind isn't answering" <<<"$out" || fail "G8: $out"
+[ -s "$T/lg.log" ] && fail "G8: enable tried against a logind that is down: $(cat "$T/lg.log")"
+SECONDS=0
+out=$(lg_run no FAKE_HANG=all FAKE_ENABLE=ok) || fail "G9: exit — $out"
+lg_cont G9
+grep -q "logind isn't answering" <<<"$out" || fail "G9: $out"
+[ "$SECONDS" -lt 15 ] || fail "G9: a hung logind held the run for ${SECONDS}s"
+SECONDS=0
+out=$(lg_run no FAKE_ENABLE=hang FAKE_SUDO_N=0 FAKE_SUDO_ENABLE=hang) || fail "G10: exit — $out"
+lg_cont G10
+lg_warned G10
+[ "$SECONDS" -lt 15 ] || fail "G10: a hung polkit/sudo held the run for ${SECONDS}s"
+out=$(lg_run no FAKE_ENABLE=lie FAKE_SUDO_N=0 FAKE_SUDO_ENABLE=lie) || fail "G11: exit — $out"
+lg_cont G11
+lg_warned G11
+grep -q 'Lingering enabled' <<<"$out" && fail "G11: believed an exit status the property contradicts: $out"
+grep -qx "sudo -n $enable" "$T/lg.log" || fail "G11: no sudo fallback after an unverified success: $(cat "$T/lg.log")"
+out=$(lg_run - FAKE_ENABLE=ok) || fail "G12: exit — $out"
+lg_cont G12
+grep -q 'Lingering enabled for tuser' <<<"$out" || fail "G12 (account with no session): $out"
+out=$(lg_run no WORKSTATION_LINGER_CHECKED=1 FAKE_ENABLE=ok) || fail "G13: exit — $out"
+[ "$out" = 'CONTINUED rc=0' ] && [ ! -s "$T/lg.log" ] || fail "G13: ran again after this run's check: $out"
+# G14. USER unset or empty (cron, containers): the name comes from `id -un`.
+printf '#!/usr/bin/env bash\necho iduser\n' >"$LG/id"
+chmod +x "$LG/id"
+out=$(lg_run no USER= FAKE_ENABLE=ok) || fail "G14: exit — $out"
+grep -qx 'loginctl --no-ask-password enable-linger iduser' "$T/lg.log" || fail "G14: $(cat "$T/lg.log") — $out"
+rm -f "$LG/id"
+# G15. tasks/linger (the final hook, how `mise run update` gets here): the same function
+# through bootstrap-fn.sh, exit 0 whatever happens.
+G="$T/g15"
+mkdir -p "$G/tasks" "$G/scripts/lib"
+cp "$root/tasks/linger" "$G/tasks/"
+cp "$root/bootstrap.sh" "$G/"
+cp "$root/scripts/lib/bootstrap-fn.sh" "$G/scripts/lib/"
+lg_task() {
+  echo no >"$T/lg.state"
+  : >"$T/lg.log"
+  env -u WORKSTATION_LINGER_CHECKED PATH="$LG:$PATH" USER=tuser FAKE_LOG="$T/lg.log" FAKE_LINGER_FILE="$T/lg.state" \
+    WORKSTATION_SYSTEMD_DIR="$T/lg-systemd" WORKSTATION_LINGER_TIMEOUT=1 "$@" "$G/tasks/linger" 2>&1
+}
+out=$(lg_task FAKE_ENABLE=ok) || fail "G15: tasks/linger exit $? — $out"
+grep -q 'Lingering enabled for tuser' <<<"$out" || fail "G15: $out"
+out=$(lg_task FAKE_ENABLE=deny) || fail "G15: tasks/linger failed the hook when lingering was refused — $out"
+grep -q 'sudo loginctl enable-linger tuser$' <<<"$out" || fail "G15 (refused): $out"
+out=$(lg_task WORKSTATION_LINGER_CHECKED=1 FAKE_ENABLE=ok) || fail "G15: exit under bootstrap.sh — $out"
+[ -z "$out" ] || fail "G15: repeated bootstrap.sh's answer: $out"
+# G16. main() calls it after the sudo decision and the fd 3 close, before apply, outside
+# the SYSTEM=yes branch.
+order=$(awk '/^main\(\) \{/ { m = 1 } m && /^  (resolve_system_steps|enable_user_lingering|apply)$/ { printf "%s ", $1 } m && /^}/ { exit }' "$root/bootstrap.sh")
+[ "$order" = 'resolve_system_steps enable_user_lingering apply ' ] || fail "G16: main()'s order: $order"
+
 # U1/U2. tasks/update: runs the full bootstrap when sudo is unset; passes
 # --skip packages,files when sudo = "no". Nothing installs the tools ahead of it
 # (the pre-tools hook does, after dnf), so mise-install.sh is a tripwire here.
@@ -331,4 +488,4 @@ out=$(reexec --reinstall --yes) || fail "R2: $out"
 [ "$(grep -c WIPED <<<"$out")" = 1 ] || fail "R2: --reinstall did not wipe exactly once: $out"
 grep -qx 'REEXEC 1 args=\[\]' <<<"$out" || fail "R2: --reinstall passed on to the re-exec: $out"
 
-echo "PASS: bootstrap.sh identity prompts, sudo decision (cached, prompt ok/fail, interrupted prompt, no terminal, no binary, saved state), login shell (local usermod, SSSD override, other directory), pty stderr safety, CRLF header, config.local.toml writer, hand-edited TOML, --reinstall, update sudo skip, re-exec after the pull (update, bootstrap.sh)"
+echo "PASS: bootstrap.sh identity prompts, sudo decision (cached, prompt ok/fail, interrupted prompt, no terminal, no binary, saved state), login shell (local usermod, SSSD override, other directory), lingering (on, unprivileged, sudo -n, refused, no systemd, logind down or hung, unverified, tasks/linger), pty stderr safety, CRLF header, config.local.toml writer, hand-edited TOML, --reinstall, update sudo skip, re-exec after the pull (update, bootstrap.sh)"

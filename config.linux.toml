@@ -272,11 +272,15 @@ DO_NOT_TRACK = "1"
 # docker-engine: Docker Engine from Docker's own dnf repository, on a host that isn't WSL (a
 # WSL distro's containers are Kiri's: tasks/kiri). A task, not names in the batch below: the
 # batch loads on WSL too, and the names resolve only once Docker's repository is there.
-"post-packages" = "mise run --skip-tools optional-packages ::: docker-engine"
-# `final` runs vcpkg, claude, fonts, broot-skin, nvim-plugins, wezterm-terminfo, herdr-core and kiri,
-# and only on a full `mise bootstrap`, never on `--only dotfiles` (wsa).
+# clipboard: wl-clipboard / xclip on a host with a desktop session installed (never a headless
+# server or WSL). A task for the same reason as optional-packages: EL8 has no wl-clipboard.
+"post-packages" = "mise run --skip-tools optional-packages ::: clipboard ::: docker-engine"
+# `final` runs vcpkg, claude, fonts, broot-skin, nvim-plugins, wezterm-terminfo, linger, herdr-core
+# and kiri, and only on a full `mise bootstrap`, never on `--only dotfiles` (wsa).
 # fonts skips itself under WSL (the Windows terminal resolves fonts there).
-"final" = "mise run vcpkg ::: claude ::: fonts ::: broot-skin ::: nvim-plugins ::: wezterm-terminfo ::: herdr-core ::: kiri"
+# linger: bootstrap.sh's enable_user_lingering again, so `mise run update` (which never runs
+# bootstrap.sh) turns systemd lingering on for a host set up before that step existed.
+"final" = "mise run vcpkg ::: claude ::: fonts ::: broot-skin ::: nvim-plugins ::: wezterm-terminfo ::: linger ::: herdr-core ::: kiri"
 
 # pueued: mise writes ~/.config/systemd/user/dev.mise.pueued.service and enables
 # it. systemd expands %h in ExecStart; the shim picks its config set from

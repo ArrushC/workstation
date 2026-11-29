@@ -113,6 +113,19 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - After `git pull`, `bootstrap.sh`, `bootstrap.ps1`, `tasks/update` and `scripts/update.ps1` re-exec
   the pulled copy of themselves (guard: `WORKSTATION_BOOTSTRAP_PULLED` / `WORKSTATION_UPDATE_PULLED`;
   update.ps1's `-Pulled`), so no old code runs against the new tree. Keep the pull before anything a change could affect.
+- systemd lingering is one function, `bootstrap.sh`'s `enable_user_lingering`, with two callers: `main()` (after
+  `resolve_system_steps`, before `apply`, not under `SYSTEM=yes`) and `tasks/linger` on the `final` hook, which is how
+  `mise run update` reaches it (`WORKSTATION_LINGER_CHECKED` stops a repeat in one run). It never prompts
+  (`loginctl --no-ask-password`, then `sudo -n`, each under `timeout`), believes only the `Linger` property read back,
+  and returns 0 on every path. Never a unit or timer for it, never logind, polkit, sudoers or `KillUserProcesses`
+  (`check_linger_clipboard`). herdr-core tries to enable lingering itself; pueued and ws-agent serve need it too.
+- `tasks/clipboard` (`post-packages`): `wl-clipboard` where a Wayland session file is installed, `xclip` where an X11
+  one is (`/usr/share/{wayland-sessions,xsessions}/*.desktop`, or a live `XDG_SESSION_TYPE`; never `DISPLAY`, which
+  `ssh -X` sets on a server). Nothing on a headless host or WSL; `[vars] clipboard = "yes"|"no"` overrides. Never
+  names in the dnf batch (EL8 has no `wl-clipboard`; the batch loads on servers and WSL), never a new repository,
+  `strict=0`, exit 0. helix, nvim and zsh stay on OSC 52 whatever is installed; herdr-core has no native clipboard
+  code (OSC 52 passthrough), the herdr TUI uses the native tools only in a local session.
+  Tests: `scripts/test-clipboard.sh` (lint), `test-bootstrap.sh` G1-G16; never the real logind or dnf.
 - WSL detection is `bootstrap.sh`'s `is_wsl()`; tasks reach it (and `config_get`) via `scripts/lib/bootstrap-fn.sh`.
 
 **`MISE_ENV` and sudo**

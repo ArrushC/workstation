@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Turn on systemd lingering for this account, so its user services outlive the last logout (the final hook)"
+# bootstrap.sh's enable_user_lingering, unchanged: bootstrap.sh calls it before
+# `mise bootstrap`, and this hook is how `mise run update` (which never runs bootstrap.sh)
+# reaches a host that was set up before the step existed. One loginctl read once lingering
+# is on; never a prompt (`loginctl --no-ask-password`, then `sudo -n`). Under bootstrap.sh
+# it says nothing: WORKSTATION_LINGER_CHECKED is already set.
+# Always exits 0: mise runs hooks under `sh -o errexit`.
+root="$(dirname "$(dirname "$(readlink -f "$0")")")"
+"$root/scripts/lib/bootstrap-fn.sh" enable_user_lingering || true
+exit 0
