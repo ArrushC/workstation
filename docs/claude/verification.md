@@ -142,6 +142,8 @@
 
 - `scripts/test-bootstrap.sh` G1-G16 (in lint): `enable_user_lingering` against a stub `loginctl`/`sudo`
   (`WORKSTATION_SYSTEMD_DIR`, `WORKSTATION_LINGER_TIMEOUT=1`), and `tasks/linger`. Never the real logind.
+- `scripts/test-hx-build.sh` (in lint): `hx-build`'s choice of build and its rewritten compiler references, against
+  stand-in cmake/meson/make. helix itself has no headless mode: drive `hx` in a pty with a scratch `XDG_CONFIG_HOME`.
 - `scripts/test-clipboard.sh` (in lint): every branch of `tasks/clipboard` against fake sudo/rpm and
   `WORKSTATION_SHARE` / `WORKSTATION_OS_RELEASE` fixtures.
 - Read-only on a real host: `loginctl show-user "$USER" -p Linger --value`; `mise run linger` and

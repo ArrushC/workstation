@@ -38,7 +38,7 @@ shell_targets() {
   printf '%s\n' bootstrap.sh scripts/*.sh scripts/lib/*.sh tasks/* \
     .claude/hooks/*.sh dotfiles/claude/hooks/*.sh \
     dotfiles/claude/notify.sh dotfiles/local/bin/winterop dotfiles/local/bin/zcc dotfiles/local/bin/zc++ \
-    dotfiles/local/bin/ws-agent dotfiles/local/bin/hcs dotfiles/local/bin/kiri-docker dotfiles/claude/skills/workstation-orchestration/hooks/*.sh \
+    dotfiles/local/bin/ws-agent dotfiles/local/bin/hcs dotfiles/local/bin/kiri-docker dotfiles/local/bin/hx-build dotfiles/claude/skills/workstation-orchestration/hooks/*.sh \
     dotfiles/config/bash/completions.bash
 }
 
@@ -298,6 +298,7 @@ DOTFILES_MODE_ALLOWLIST=(
   "dotfiles/local/bin/ws-agent"                      # ~/.local/bin copy entry — `ws agent` for Claude Code, hooks and pueue
   "dotfiles/local/bin/hcs"                           # ~/.local/bin copy entry — attach or start a herdr-core shell (the SSH launchers, ws open)
   "dotfiles/local/bin/kiri-docker"                   # ~/.local/bin copy entry — docker on Kiri from WSL; tasks/kiri links docker to it
+  "dotfiles/local/bin/hx-build"                      # ~/.local/bin copy entry — the build behind helix's space m m
 )
 check_dotfiles_mode() {
   hdr "dotfiles/ sources: git mode 100644 except the allowlist"
@@ -1321,9 +1322,9 @@ check_bootstrap() {
 # The hook and pin-table self-tests run on every lint. git exports GIT_INDEX_FILE /
 # GIT_DIR / GIT_WORK_TREE to its hooks; the tests make temp repos, so unset them.
 check_self_tests() {
-  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws.sh)"
+  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws.sh)"
   local out t
-  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws.sh; do
+  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws.sh; do
     if [ "${t%% *}" = .claude/hooks/test-hooks.sh ] && ! command -v jq >/dev/null 2>&1; then
       note "jq missing — test-hooks.sh skipped (it builds its inputs with jq)"
       continue
@@ -2535,8 +2536,8 @@ PY
 }
 
 check_helix_config() {
-  hdr "helix config (custom theme present; one OSC 52 clipboard line for the Windows swap)"
-  local cfg=dotfiles/config/helix/config.toml theme n
+  hdr "helix config (custom theme present; one OSC 52 clipboard line for the Windows swap; linux-only blocks)"
+  local cfg=dotfiles/config/helix/config.toml langs=dotfiles/config/helix/languages.toml theme n f opens closes order
   # helix falls back to its default theme without a word when `theme =` names no theme.
   theme=$(sed -n 's/^theme *= *"\([^"]*\)".*/\1/p' "$cfg")
   if [ -f "dotfiles/config/helix/themes/$theme.toml" ]; then
@@ -2550,6 +2551,40 @@ check_helix_config() {
     ok "$cfg: one clipboard-provider = \"termcode\" line for the Windows template's replace"
   else
     bad "$cfg: want exactly one 'clipboard-provider = \"termcode\"' line (found $n); the Windows template replaces it"
+  fi
+  # The Windows templates split on the marker text wherever it is, so it may appear only as
+  # whole marker lines, an opening one before each closing one.
+  for f in "$cfg" "$langs"; do
+    opens=$(grep -c '^# >>> linux-only$' "$f" || true)
+    closes=$(grep -c '^# <<< linux-only$' "$f" || true)
+    n=$(grep -c 'linux-only' "$f" || true)
+    # ">" for an opening marker, "<" for a closing one: they must alternate, opening first.
+    order=$(sed -n 's/^# \([<>]\)\1\1 linux-only$/\1/p' "$f" | tr -d '\n')
+    if [ "$opens" -ge 1 ] && [ "$opens" -eq "$closes" ] && [ "$n" -eq $((opens + closes)) ] && [[ "$order" =~ ^(\>\<)+$ ]]; then
+      ok "$f: $opens linux-only block(s), each marker a whole line"
+    else
+      bad "$f: 'linux-only' must appear only as paired '# >>> linux-only' / '# <<< linux-only' lines (the Windows templates drop what is between them)"
+    fi
+  done
+  # The space m keys run sh, hx-build and lazygit: Linux only, so inside the block.
+  if awk '/^# >>> linux-only$/ { on = 1 } /^# <<< linux-only$/ { on = 0 } !on && /hx-build|lazygit|yazi|:sh |insert-output/ { found = 1 } END { exit found }' "$cfg"; then
+    ok "$cfg: the keys that run sh are inside the linux-only block"
+  else
+    bad "$cfg: hx-build, lazygit, yazi, :sh or :insert-output outside the linux-only block (the Windows render would get it)"
+  fi
+  # One debugger for C and C++: helix reads each language's own table.
+  local block='/^# >>> linux-only$/ { on = 1; k++; next } /^# <<< linux-only$/ { on = 0 } on && k == want'
+  if [ "$(awk -v want=1 "$block" "$langs")" = "$(awk -v want=2 "$block" "$langs")" ] && [ "$(grep -c '^command = "gdb"$' "$langs")" -eq 2 ]; then
+    ok "$langs: C and C++ share one gdb debugger block"
+  else
+    bad "$langs: the c and cpp linux-only debugger blocks differ (change them together)"
+  fi
+  # C and C++ run clice, the server Zed and workstation-lsp start, so the three share one index.
+  n=$(grep -c '^language-servers = \["clice"\]$' "$langs" || true)
+  if [ "$n" -eq 2 ] && grep -q '^\[language-server\.clice\]$' "$langs"; then
+    ok "$langs: c and cpp use clice"
+  else
+    bad "$langs: want [language-server.clice] and language-servers = [\"clice\"] for c and cpp (found $n)"
   fi
 }
 

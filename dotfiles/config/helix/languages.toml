@@ -3,8 +3,16 @@
 # Merged over helix's built-in languages.toml (25.07.1): only what its defaults get wrong
 # for the servers this fleet installs. Check with `hx --health <language>`.
 
-# clangd (dnf clang-tools-extra): the same flags as Neovim's after/lsp/clangd.lua.
-# Per-project tuning belongs in the project's .clangd and .clang-tidy.
+# clice (mise's github:clice-io/clice, both OSes) is the C/C++ server here, as in Zed and
+# Claude Code's LSP tool: one index (.clice/ in the project) for all three. It reads the
+# project's compile_commands.json and its own clice.toml; helix has no built-in entry for it.
+[language-server.clice]
+command = "clice"
+args = ["serve"]
+
+# clangd (dnf clang-tools-extra) stays defined but unused: a project's .helix/languages.toml
+# goes back to it with `language-servers = ["clangd"]` for c and cpp. The same flags as
+# Neovim's after/lsp/clangd.lua; per-project tuning belongs in .clangd and .clang-tidy.
 [language-server.clangd]
 command = "clangd"
 args = [
@@ -34,13 +42,71 @@ args = [
 # the formatter in the file's directory; %{buffer_name} gives clang-format the extension.
 [[language]]
 name = "c"
+language-servers = ["clice"]
 auto-format = true
 formatter = { command = "clang-format", args = ["--fallback-style=none", "--assume-filename=%{buffer_name}"] }
 
+# >>> linux-only
+# gdb's own DAP server (GDB 14+) for `space G`, as in Neovim (lua/ws/dap.lua, whose flags
+# these are): `gdb` on PATH is pwndbg's on every host, with or without sudo, while helix's
+# default lldb-dap comes from dnf. -nx skips ~/.gdbinit (GEF would print values in hex and
+# run its context display at every stop). `:debug-start binary <program>` or `space G l`.
+# The Windows template drops this block: there helix keeps lldb-dap (llvm-mingw), its default.
+[language.debugger]
+name = "gdb"
+transport = "stdio"
+command = "gdb"
+args = [
+  "-nx", "-q",
+  "-iex", "set debuginfod enabled off",   # no network lookups stalling a launch
+  "-iex", "add-auto-load-safe-path /usr/share/gdb/auto-load",
+  "-iex", "add-auto-load-scripts-directory /usr/share/gdb/auto-load",
+  "-iex", "add-auto-load-safe-path /usr/lib64/libthread_db.so.1",
+  "-iex", "set print pretty on",
+  "-iex", "set print object on",
+  "-i=dap",
+]
+
+[[language.debugger.templates]]
+name = "binary"
+request = "launch"
+completion = [{ name = "binary", completion = "filename" }]
+args = { program = "{0}" }
+# <<< linux-only
+
 [[language]]
 name = "cpp"
+language-servers = ["clice"]
 auto-format = true
 formatter = { command = "clang-format", args = ["--fallback-style=none", "--assume-filename=%{buffer_name}"] }
+
+# >>> linux-only
+# gdb's own DAP server (GDB 14+) for `space G`, as in Neovim (lua/ws/dap.lua, whose flags
+# these are): `gdb` on PATH is pwndbg's on every host, with or without sudo, while helix's
+# default lldb-dap comes from dnf. -nx skips ~/.gdbinit (GEF would print values in hex and
+# run its context display at every stop). `:debug-start binary <program>` or `space G l`.
+# The Windows template drops this block: there helix keeps lldb-dap (llvm-mingw), its default.
+[language.debugger]
+name = "gdb"
+transport = "stdio"
+command = "gdb"
+args = [
+  "-nx", "-q",
+  "-iex", "set debuginfod enabled off",   # no network lookups stalling a launch
+  "-iex", "add-auto-load-safe-path /usr/share/gdb/auto-load",
+  "-iex", "add-auto-load-scripts-directory /usr/share/gdb/auto-load",
+  "-iex", "add-auto-load-safe-path /usr/lib64/libthread_db.so.1",
+  "-iex", "set print pretty on",
+  "-iex", "set print object on",
+  "-i=dap",
+]
+
+[[language.debugger.templates]]
+name = "binary"
+request = "launch"
+completion = [{ name = "binary", completion = "filename" }]
+args = { program = "{0}" }
+# <<< linux-only
 
 # basedpyright (mise) instead of the default ty/ruff/jedi/pylsp, none of which is installed.
 [[language]]

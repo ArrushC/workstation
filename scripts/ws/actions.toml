@@ -779,6 +779,19 @@ alias = "winterop clip [get|set]"
 run = ["winterop", "clip", "get"]
 
 [[action]]
+id = "keys-hx"
+title = "helix: build, debug, lazygit, yazi"
+desc = "space m in helix: build into a buffer, open a compiler reference, lazygit, yazi; space G debugs with gdb"
+group = "shell"
+kind = "info"
+os = ["linux"]
+keywords = ["helix", "hx", "build", "make", "cmake", "debug", "gdb", "lazygit", "yazi", "editor"]
+alias = "space m / space G"
+text = ["space m m  build (cmake, meson or make) into a scratch buffer; space m o opens the file:line:col under the cursor",
+        "space m g  lazygit          space m y  yazi (the file chosen there opens in helix)",
+        "space G b  breakpoint, then :debug-start binary <program> (gdb); space G for the rest"]
+
+[[action]]
 id = "osc52"
 title = "Copy over SSH"
 desc = "helix and nvim copy with OSC 52, so a copy on a remote host reaches your local clipboard"
