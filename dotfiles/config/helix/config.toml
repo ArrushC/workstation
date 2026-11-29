@@ -73,3 +73,29 @@ C-s = ":w"
 
 [keys.insert]
 C-s = ["normal_mode", ":w"]
+
+# >>> linux-only
+# The Windows template drops everything between these two marker lines: the commands are
+# sh, and hx-build and lazygit exist only on Linux.
+#
+# space m: what helix has no built-in for (it has no plugins). Each program takes over the
+# terminal and helix redraws when it exits.
+#   m  build (~/.local/bin/hx-build: cmake, meson or make) into a scratch buffer
+#   o  open the file:line:col under the cursor, as that buffer prints compiler references
+#   g  lazygit
+#   y  yazi at the current file; the file chosen there opens here (q: stay where you were)
+[keys.normal.space.m]
+m = [":new", ":insert-output hx-build"]
+# A macro: select the WORD, yank it to register e, then type it into :open.
+o = '@miW"ey:open <C-r>e<ret>'
+g = [":new", ":insert-output lazygit", ":buffer-close!", ":redraw", ":reload-all"]
+# The printf puts the terminal back on helix's alternate screen with bracketed paste, which
+# yazi's exit turns off.
+y = [
+  ":sh rm -f ~/.cache/helix/yazi-chosen",
+  ":insert-output yazi '%{buffer_name}' --chooser-file ~/.cache/helix/yazi-chosen",
+  ":insert-output printf '\\033[?1049h\\033[?2004h' >/dev/tty",
+  ":open %sh{cat ~/.cache/helix/yazi-chosen 2>/dev/null || printf %s '%{buffer_name}'}",
+  ":redraw",
+]
+# <<< linux-only

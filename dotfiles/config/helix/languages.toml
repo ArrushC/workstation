@@ -37,10 +37,66 @@ name = "c"
 auto-format = true
 formatter = { command = "clang-format", args = ["--fallback-style=none", "--assume-filename=%{buffer_name}"] }
 
+# >>> linux-only
+# gdb's own DAP server (GDB 14+) for `space G`, as in Neovim (lua/ws/dap.lua, whose flags
+# these are): `gdb` on PATH is pwndbg's on every host, with or without sudo, while helix's
+# default lldb-dap comes from dnf. -nx skips ~/.gdbinit (GEF would print values in hex and
+# run its context display at every stop). `:debug-start binary <program>` or `space G l`.
+# The Windows template drops this block: there helix keeps lldb-dap (llvm-mingw), its default.
+[language.debugger]
+name = "gdb"
+transport = "stdio"
+command = "gdb"
+args = [
+  "-nx", "-q",
+  "-iex", "set debuginfod enabled off",   # no network lookups stalling a launch
+  "-iex", "add-auto-load-safe-path /usr/share/gdb/auto-load",
+  "-iex", "add-auto-load-scripts-directory /usr/share/gdb/auto-load",
+  "-iex", "add-auto-load-safe-path /usr/lib64/libthread_db.so.1",
+  "-iex", "set print pretty on",
+  "-iex", "set print object on",
+  "-i=dap",
+]
+
+[[language.debugger.templates]]
+name = "binary"
+request = "launch"
+completion = [{ name = "binary", completion = "filename" }]
+args = { program = "{0}" }
+# <<< linux-only
+
 [[language]]
 name = "cpp"
 auto-format = true
 formatter = { command = "clang-format", args = ["--fallback-style=none", "--assume-filename=%{buffer_name}"] }
+
+# >>> linux-only
+# gdb's own DAP server (GDB 14+) for `space G`, as in Neovim (lua/ws/dap.lua, whose flags
+# these are): `gdb` on PATH is pwndbg's on every host, with or without sudo, while helix's
+# default lldb-dap comes from dnf. -nx skips ~/.gdbinit (GEF would print values in hex and
+# run its context display at every stop). `:debug-start binary <program>` or `space G l`.
+# The Windows template drops this block: there helix keeps lldb-dap (llvm-mingw), its default.
+[language.debugger]
+name = "gdb"
+transport = "stdio"
+command = "gdb"
+args = [
+  "-nx", "-q",
+  "-iex", "set debuginfod enabled off",   # no network lookups stalling a launch
+  "-iex", "add-auto-load-safe-path /usr/share/gdb/auto-load",
+  "-iex", "add-auto-load-scripts-directory /usr/share/gdb/auto-load",
+  "-iex", "add-auto-load-safe-path /usr/lib64/libthread_db.so.1",
+  "-iex", "set print pretty on",
+  "-iex", "set print object on",
+  "-i=dap",
+]
+
+[[language.debugger.templates]]
+name = "binary"
+request = "launch"
+completion = [{ name = "binary", completion = "filename" }]
+args = { program = "{0}" }
+# <<< linux-only
 
 # basedpyright (mise) instead of the default ty/ruff/jedi/pylsp, none of which is installed.
 [[language]]

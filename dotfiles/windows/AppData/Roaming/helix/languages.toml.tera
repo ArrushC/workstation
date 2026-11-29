@@ -1,0 +1,5 @@
+{#- The Linux languages.toml without its `# >>> linux-only` ... `# <<< linux-only` blocks
+(the gdb debugger: Windows has no gdb, and helix's default lldb-dap is llvm-mingw's). -#}
+{%- for part in read_file(path="dotfiles/config/helix/languages.toml") | split(pat="# >>> linux-only") -%}
+{%- if loop.first %}{{ part }}{% else %}{{ part | split(pat="# <<< linux-only") | last }}{% endif -%}
+{%- endfor -%}

@@ -1,3 +1,8 @@
 {#- Native helix on Windows: the Win32 clipboard (copy and paste) instead of OSC 52.
-"windows" exists only in Windows builds, so it must never reach the Linux file. -#}
-{{ read_file(path="dotfiles/config/helix/config.toml") | replace(from='clipboard-provider = "termcode"', to='clipboard-provider = "windows"') }}
+"windows" exists only in Windows builds, so it must never reach the Linux file.
+The loop drops each block between the Linux file's `# >>> linux-only` and
+`# <<< linux-only` marker lines (sh commands, Linux-only programs). -#}
+{%- set src = read_file(path="dotfiles/config/helix/config.toml") | replace(from='clipboard-provider = "termcode"', to='clipboard-provider = "windows"') -%}
+{%- for part in src | split(pat="# >>> linux-only") -%}
+{%- if loop.first %}{{ part }}{% else %}{{ part | split(pat="# <<< linux-only") | last }}{% endif -%}
+{%- endfor -%}

@@ -190,6 +190,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   sessions), no `ccline mod install`, no `subagentStatusLine`.
 - `/etc` files come from `configs/` via `[bootstrap.files]`. Today that is only `/etc/wsl.conf`, which
   keeps `appendWindowsPath=false` and stays LF-only (CRLF corrupts it). `[dotfiles]` owns `$HOME` only.
+- helix's `config.toml` and `languages.toml` are one source for both OSes. What only Linux can run (the `space m` keys: sh,
+  `hx-build`, lazygit; the gdb debugger for C and C++) sits between `# >>> linux-only` and `# <<< linux-only` lines, which
+  the two Windows templates drop; that text appears nowhere else in those files (`check_helix_config`, `check-templates.sh`).
+  The c and cpp debugger blocks are the same text. Test: `scripts/test-hx-build.sh` (lint).
 - `dotfiles/ssh/config.tera` gates SSH multiplexing out on Windows (its OpenSSH lacks it).
 - zsh plugin order in `dotfiles/zshrc.tera`: fzf-tab after `compinit` → autosuggestions →
   syntax-highlighting → history-substring-search last. `bashrc.tera` carries PARITY NOTEs for what
@@ -478,7 +482,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   - `scripts/*.sh`, `scripts/lib/*.sh`, every `tasks/*` file (mise silently skips a non-executable
     task), `.claude/hooks/*.sh`
   - executable dotfiles: `dotfiles/claude/hooks/*.sh`, `dotfiles/claude/notify.sh`,
-    `dotfiles/local/bin/{batpipe,winterop,zcc,zc++,ws-agent,hcs,kiri-docker}`
+    `dotfiles/local/bin/{batpipe,winterop,zcc,zc++,ws-agent,hcs,kiri-docker,hx-build}`
   - Repair: `sed -i 's/\r$//' <f>`; `git update-index --chmod=+x <f>`.
   - First-party shell must be `shfmt -i 2`-clean (`mise run fmt`) and gitleaks-clean.
   - Quote bash associative-array keys: shfmt rewrites an unquoted `[a-b]` as arithmetic.

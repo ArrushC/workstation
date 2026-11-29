@@ -200,7 +200,7 @@ DO_NOT_TRACK = "1"
 # (dotfiles/windows/AppData/Roaming/helix/config.toml.tera) read_file()-inlines it.
 # Linux-only here because Windows reads %APPDATA%\helix, not ~/.config/helix.
 "~/.config/helix/config.toml" = { source = "dotfiles/config/helix/config.toml", mode = "copy" }
-"~/.config/helix/languages.toml" = { source = "dotfiles/config/helix/languages.toml", mode = "copy" }   # clangd flags (as Neovim), clang-format only with a .clang-format
+"~/.config/helix/languages.toml" = { source = "dotfiles/config/helix/languages.toml", mode = "copy" }   # clangd flags (as Neovim), clang-format only with a .clang-format, gdb for space G
 "~/.config/helix/themes/catppuccin_mocha_mauve.toml" = { source = "dotfiles/config/helix/themes/catppuccin_mocha_mauve.toml", mode = "copy" }   # the built-in theme with the fleet's mauve accent
 "~/.config/zellij" = { source = "dotfiles/config/zellij", mode = "copy", exclude = [".vendor", ".gitkeep"] }   # layouts/, themes/ nested
 # zsh completions/ and the vendored plugins/ (five plugin dirs, each with a .vendor
@@ -209,7 +209,7 @@ DO_NOT_TRACK = "1"
 # survive because copy on a directory leaves them alone.
 "~/.config/zsh" = { source = "dotfiles/config/zsh", mode = "copy", exclude = [".vendor", ".gitkeep"] }
 
-# batpipe, winterop, hcs (herdr-core's attach-or-start) and the rest, all executable (git mode 755);
+# batpipe, winterop, hcs (herdr-core's attach-or-start), hx-build (helix's space m m) and the rest, all executable (git mode 755);
 # .vendor sidecar excluded. herdr-core and its hc link there are tasks/herdr-core's, unmanaged.
 "~/.local/bin" = { source = "dotfiles/local/bin", mode = "copy", exclude = [".vendor", ".gitkeep"] }
 

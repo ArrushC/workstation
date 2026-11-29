@@ -179,6 +179,24 @@ helix_win_check() {
     echo "clipboard-provider is not \"windows\" (did the Linux line change, so the replace no longer matches?)"
     return 1
   }
+  helix_win_no_linux "$1" 'linux-only|hx-build|lazygit|insert-output'
+}
+# The Linux sources' linux-only blocks (sh commands, gdb) must not reach a Windows render.
+helix_win_no_linux() {
+  if grep -nE "$2" "$1"; then
+    echo "a linux-only block reached the Windows render (the template drops what is between the marker lines)"
+    return 1
+  fi
+}
+# Windows helix languages.toml: valid TOML, still the clangd settings, and no debugger
+# (Windows has no gdb; helix's default there is llvm-mingw's lldb-dap).
+helix_win_languages_check() {
+  "$PY" -c 'import tomllib,sys
+d = tomllib.load(open(sys.argv[1], "rb"))
+langs = {l["name"]: l for l in d.get("language", [])}
+ok = "clangd" in d.get("language-server", {}) and {"c", "cpp"} <= set(langs) and not any("debugger" in l for l in langs.values())
+sys.exit(0 if ok else "want the clangd server, c and cpp, and no debugger: %r" % (sorted(langs),))' "$1" || return 1
+  helix_win_no_linux "$1" 'linux-only|gdb'
 }
 
 # herdr-core on Windows: valid TOML whose `shell` is a list naming Nushell (the Herdr app's
@@ -214,6 +232,9 @@ select_checker() {
   "~/AppData/Roaming/helix/config.toml")
     CHECK_CMD="helix_win_check"
     ;; # $PY already verified present above
+  "~/AppData/Roaming/helix/languages.toml")
+    CHECK_CMD="helix_win_languages_check"
+    ;;
   "~/AppData/Roaming/herdr-core/config.toml")
     CHECK_CMD="herdr_core_check"
     ;;
