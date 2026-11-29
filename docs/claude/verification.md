@@ -138,6 +138,18 @@
 - Not covered by a test: the real MSI's silent install and Kiri's first-run window. Check on a host without Kiri.
 - Engine experiments use throwaway names (`kirimig-*`) and remove them by name; never `docker system prune`.
 
+## Lingering and clipboard tools
+
+- `scripts/test-bootstrap.sh` G1-G16 (in lint): `enable_user_lingering` against a stub `loginctl`/`sudo`
+  (`WORKSTATION_SYSTEMD_DIR`, `WORKSTATION_LINGER_TIMEOUT=1`), and `tasks/linger`. Never the real logind.
+- `scripts/test-clipboard.sh` (in lint): every branch of `tasks/clipboard` against fake sudo/rpm and
+  `WORKSTATION_SHARE` / `WORKSTATION_OS_RELEASE` fixtures.
+- Read-only on a real host: `loginctl show-user "$USER" -p Linger --value`; `mise run linger` and
+  `mise run clipboard` change nothing where lingering is on and on WSL or a headless host.
+- Not covered by a test: a real `enable-linger` (polkit's answer differs per host and systemd version; check on an
+  EL8 host, systemd 239, as a user without sudo), and a real `dnf install` on a Fedora or EL desktop. Never
+  `disable-linger` on a host in use to test it: its user services stop at the next logout.
+
 ## Docker Engine
 
 - `scripts/test-docker-engine.sh` (in lint): every branch of `tasks/docker-engine` against fakes; sudo only logs.

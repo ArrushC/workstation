@@ -9,7 +9,8 @@
 #
 # Every host gets the same setup. The steps that need sudo (dnf packages, /etc
 # files, zsh as login shell) run when sudo works and are skipped, with a
-# warning, when it doesn't; see resolve_system_steps.
+# warning, when it doesn't; see resolve_system_steps. systemd lingering is tried
+# either way; see enable_user_lingering.
 #
 # See ./bootstrap.sh --help for flags (--reinstall, --yes).
 # =============================================================================
@@ -328,6 +329,71 @@ resolve_host_config() {
 }
 
 # =============================================================================
+# ENABLE USER LINGERING — let this account's systemd user manager outlive its last
+# login session (and start at boot), so the user services survive a dropped VPN, a
+# closed SSH connection or a suspended laptop: herdr-core's hc-serve-*/hc-hold-*
+# units, pueued and ws-agent serve (config.linux.toml's [bootstrap.services]).
+#
+# Runs with or without sudo (logind's polkit policy may let a user linger itself)
+# and never prompts: plain `loginctl --no-ask-password` first, then `sudo -n`.
+# Success is the Linger property read back, never an exit status. Each call is
+# bounded by `timeout`, so a hung polkit, D-Bus or logind costs seconds. The
+# setting is a file under /var/lib/systemd/linger: it survives reboots, so there
+# is no unit or timer for it. Works the same for a local and a directory
+# (SSSD/AD/LDAP) account: logind resolves the name through NSS.
+#
+# Best-effort: every path returns 0. Also run by tasks/linger (the `final` hook),
+# which is how `mise run update` reaches a host bootstrapped before this existed;
+# WORKSTATION_LINGER_CHECKED keeps that from repeating this run's answer.
+# =============================================================================
+
+# linger_state: yes | no, or nothing when logind can't say (not running, timed
+# out, or systemd 239's "not logged in or lingering" for an account with no session).
+linger_state() {
+  timeout -k 2 "${WORKSTATION_LINGER_TIMEOUT:-10}" \
+    loginctl show-user "$USER" -p Linger --value 2>/dev/null | head -n 1 || true
+}
+
+enable_user_lingering() {
+  [[ -z "${WORKSTATION_LINGER_CHECKED:-}" ]] || return 0
+  export WORKSTATION_LINGER_CHECKED=1
+  local wait="${WORKSTATION_LINGER_TIMEOUT:-10}" state
+
+  # /run/systemd/system is systemd's own "booted with systemd" test (sd_booted).
+  if ! command -v loginctl >/dev/null 2>&1 || [[ ! -d "${WORKSTATION_SYSTEMD_DIR:-/run/systemd/system}" ]]; then
+    ok "No systemd here — lingering doesn't apply"
+    return 0
+  fi
+
+  state=$(linger_state)
+  if [[ "$state" == yes ]]; then
+    ok "Lingering is on for $USER (user services outlive the last logout)"
+    return 0
+  fi
+  if ! timeout -k 2 "$wait" loginctl --no-legend list-users >/dev/null 2>&1; then
+    warn "logind isn't answering — lingering for $USER left as it is (check: loginctl show-user $USER -p Linger --value)"
+    return 0
+  fi
+
+  log "Enabling lingering for $USER (user services outlive the last logout)..."
+  timeout -k 2 "$wait" loginctl --no-ask-password enable-linger "$USER" >/dev/null 2>&1 || true
+  state=$(linger_state)
+  if [[ "$state" != yes ]] && command -v sudo >/dev/null 2>&1; then
+    timeout -k 2 "$wait" sudo -n loginctl --no-ask-password enable-linger "$USER" >/dev/null 2>&1 || true
+    state=$(linger_state)
+  fi
+
+  if [[ "$state" == yes ]]; then
+    ok "Lingering enabled for $USER"
+  else
+    warn "Couldn't enable lingering for $USER: herdr-core's kept shells, pueued and ws-agent serve"
+    warn "  may stop when your last login session ends. An administrator can turn it on:"
+    warn "  sudo loginctl enable-linger $USER"
+  fi
+  return 0
+}
+
+# =============================================================================
 # APPLY — run `mise bootstrap` (packages, /etc files, services, compose, repos, dotfiles,
 # the tools, then the `bootstrap` task itself). The tools come from its pre-tools hook
 # (scripts/lib/mise-install.sh), after the dnf batch: node needs libatomic to start.
@@ -584,6 +650,9 @@ main() {
   resolve_host_config
   resolve_system_steps
   { exec 3<&-; } 2>/dev/null || true
+
+  # Not gated on SYSTEM: an account may be allowed to linger without sudo.
+  enable_user_lingering
 
   local tokens
   tokens="$("$REPO_DIR/scripts/lib/mise-env.sh" --write)"

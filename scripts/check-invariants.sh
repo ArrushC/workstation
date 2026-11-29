@@ -1321,9 +1321,9 @@ check_bootstrap() {
 # The hook and pin-table self-tests run on every lint. git exports GIT_INDEX_FILE /
 # GIT_DIR / GIT_WORK_TREE to its hooks; the tests make temp repos, so unset them.
 check_self_tests() {
-  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws.sh)"
+  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws.sh)"
   local out t
-  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws.sh; do
+  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws.sh; do
     if [ "${t%% *}" = .claude/hooks/test-hooks.sh ] && ! command -v jq >/dev/null 2>&1; then
       note "jq missing — test-hooks.sh skipped (it builds its inputs with jq)"
       continue
@@ -2349,6 +2349,35 @@ check_docker_engine() {
   fi
 }
 
+# systemd lingering and the desktop clipboard tools. Lingering is one function
+# (bootstrap.sh's enable_user_lingering) with two callers: main(), before apply and outside
+# the sudo branch, and tasks/linger on the final hook, which is how `mise run update` gets
+# it. It never prompts and never touches logind's or polkit's configuration. The clipboard
+# packages stay out of the all-or-nothing dnf batch (EL8 has no wl-clipboard; the batch
+# loads on servers and WSL): tasks/clipboard installs them, on a desktop only.
+check_linger_clipboard() {
+  hdr "lingering (one function, bootstrap.sh + final hook, no prompt) and clipboard tools (a task, not the dnf batch)"
+  local b=bootstrap.sh c=tasks/clipboard missing=() order
+  order=$(awk '/^main\(\) \{/ { m = 1 } m && /^  (resolve_system_steps|enable_user_lingering|apply)$/ { printf "%s ", $1 } m && /^}/ { exit }' "$b")
+  [ "$order" = 'resolve_system_steps enable_user_lingering apply ' ] || missing+=("$b: main() doesn't call enable_user_lingering between resolve_system_steps and apply, outside the SYSTEM branch")
+  grep -qE '^"final" = ".*::: linger( |")' config.linux.toml || missing+=("config.linux.toml's final hook doesn't run linger (mise run update never runs bootstrap.sh)")
+  grep -qF 'bootstrap-fn.sh" enable_user_lingering || true' tasks/linger || missing+=("tasks/linger doesn't call bootstrap.sh's enable_user_lingering (one implementation), or can fail the hook")
+  [ "$(grep -c 'enable-linger "\$USER"' "$b")" = "$(grep -c -- '--no-ask-password enable-linger "\$USER"' "$b")" ] || missing+=("$b: an enable-linger call without --no-ask-password (it could prompt)")
+  # (the warn lines print the administrator's command; they run nothing)
+  if grep -vE '^\s*(#|warn )' "$b" | grep -E 'sudo .*enable-linger' | grep -qv 'sudo -n '; then missing+=("$b: a sudo enable-linger without -n (it could prompt)"); fi
+  if grep -vE '^\s*#' "$b" tasks/linger "$c" | grep -qE 'KillUserProcesses|logind\.conf|polkit-1|setenforce|sudoers'; then missing+=("lingering/clipboard code touches logind, polkit, SELinux or sudoers configuration"); fi
+  grep -qE '^"post-packages" = ".*::: clipboard( |")' config.linux.toml || missing+=("config.linux.toml's post-packages hook doesn't run clipboard")
+  if grep -qE '^"dnf:(wl-clipboard|xclip|xsel)"' config.linux.toml; then missing+=("a clipboard package is in config.linux.toml's dnf batch: EL8 has no wl-clipboard, and the batch loads on servers and WSL"); fi
+  grep -qxF '  "$fn" is_wsl && exit 0' "$c" || missing+=("$c doesn't skip WSL")
+  grep -qF -- '--setopt=strict=0' "$c" || missing+=("$c doesn't install with strict=0 (a missing package must be skipped)")
+  if grep -vE '^\s*#' "$c" | grep -qE 'config-manager|copr|\.repo\b|epel-release'; then missing+=("$c adds a package repository"); fi
+  if [ "${#missing[@]}" -eq 0 ]; then
+    ok "main() and the final hook share enable_user_lingering, no prompt; clipboard tools are a WSL-skipping strict=0 task"
+  else
+    for m in "${missing[@]}"; do bad "$m"; done
+  fi
+}
+
 # Kiri: the Windows host installs it (post-tools), the WSL distro links docker to its CLI
 # (final). The wrapper only ever runs Kiri's Windows CLI on the named pipe's context: a TCP
 # DOCKER_HOST would open the Docker API to every local user. Neither script moves another
@@ -2763,6 +2792,7 @@ check_wezterm_config
 check_wezterm_term
 check_kiri
 check_docker_engine
+check_linger_clipboard
 check_claude_config
 check_disk_budget
 check_layout
