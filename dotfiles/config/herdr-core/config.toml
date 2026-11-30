@@ -1,0 +1,13 @@
+# herdr-core's settings on Linux (~/.config/herdr-core/config.toml; `hc --help` lists them).
+# Deployed from the workstation repo: edit the source (`ws edit`), not this file.
+#
+# history_mb: how much scrollback one terminal keeps, in megabytes of terminal memory (the
+# core has no setting in lines; without this it keeps about 3,000). Measured on 0.1.22: a
+# line costs 8 bytes a column, about 1.65 KB at the 200 columns of a terminal nobody has
+# sized, so 2048 keeps 1.2 million lines there and a million up to about 245 columns. The
+# memory is the core's and is used only as a terminal fills: one that has printed a million
+# lines holds about 1.7 GB until it ends. Read when a terminal starts; ones already running
+# keep the limit they started with. The Herdr app has no scrollback setting of its own: it
+# shows what the core keeps. Keep the Windows copy
+# (dotfiles/windows/AppData/Roaming/herdr-core/config.toml.tera) on the same value.
+history_mb = 2048

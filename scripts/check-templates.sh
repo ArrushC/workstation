@@ -201,11 +201,17 @@ sys.exit(0 if ok else "want the clice and clangd servers, c and cpp on clice, an
 
 # herdr-core on Windows: valid TOML whose `shell` is a list naming Nushell (the Herdr app's
 # "This Computer" shell). Linux mise has no LOCALAPPDATA, so this render is the bare `nu`.
+# Its `history_mb` (scrollback) is a number, at least the 1700 a million lines take at 200
+# columns, and the same as Linux's copy.
 herdr_core_check() {
   "$PY" -c 'import tomllib,sys
-s = tomllib.load(open(sys.argv[1], "rb")).get("shell")
+c = tomllib.load(open(sys.argv[1], "rb"))
+s = c.get("shell")
 ok = isinstance(s, list) and s and all(isinstance(a, str) for a in s) and s[0].replace("\\", "/").rsplit("/", 1)[-1] in ("nu", "nu.exe")
-sys.exit(0 if ok else "shell is not a list starting with nu: %r" % (s,))' "$1"
+if not ok: sys.exit("shell is not a list starting with nu: %r" % (s,))
+h, lin = c.get("history_mb"), tomllib.load(open(sys.argv[2], "rb")).get("history_mb")
+ok = type(h) in (int, float) and h >= 1700 and h == lin
+sys.exit(0 if ok else "history_mb is %r, want a number of at least 1700 equal to %s (%r)" % (h, sys.argv[2], lin))' "$1" "$REPO_ROOT/dotfiles/config/herdr-core/config.toml"
 }
 
 # select_checker <target> — sets $CHECK_CMD (checker function name, or empty)
