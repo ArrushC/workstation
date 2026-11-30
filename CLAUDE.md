@@ -237,6 +237,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   the caller's, so `ws open` types an editor export and `--run` into a new shell (`workspace._open_hc`). `HC_TERMINAL_ID`
   marks "inside": no nested attach. `ws open` picks hc, then zellij (`workspace.mux`: `WS_MUX`, projects.toml `mux`);
   ws tests that fake zellij set `WS_MUX=zellij`.
+- Scrollback is `history_mb` (megabytes of a terminal's memory; no setting in lines, and none in the app), read when
+  a terminal starts: 2048 in both `dotfiles/config/herdr-core/config.toml` (Linux, `copy`) and the Windows template
+  (`herdr_core_check` holds them equal and at least 1700). Measured on 0.1.22: 8 bytes a column a line, 1.65 KB at
+  200 columns, all of it the core's resident memory; about 3,000 lines without the setting.
 - Tests and experiments never use the real core: `HC_SESSION` plus scratch `XDG_RUNTIME_DIR`/`XDG_STATE_HOME`/
   `XDG_CONFIG_HOME` in a short path (the socket path limit is 107 bytes).
 - Windows: `scripts/herdr-app.ps1` (post-tools) installs the Herdr app and herdr-core only when missing, from

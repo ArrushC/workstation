@@ -215,6 +215,11 @@ DO_NOT_TRACK = "1"
 # .vendor sidecar excluded. herdr-core and its hc link there are tasks/herdr-core's, unmanaged.
 "~/.local/bin" = { source = "dotfiles/local/bin", mode = "copy", exclude = [".vendor", ".gitkeep"] }
 
+# herdr-core's own settings: `history_mb` is each terminal's scrollback, a million lines
+# (the file says how that was measured). herdr-core only reads this file. Windows has its
+# own template (config.windows.toml) with the same value.
+"~/.config/herdr-core/config.toml" = { source = "dotfiles/config/herdr-core/config.toml", mode = "copy" }
+
 # gdb, herdr and zed (Linux-only).
 "~/.gdbinit" = { source = "dotfiles/gdbinit.tera", mode = "template" }
 "~/.config/gdb" = { source = "dotfiles/config/gdb", mode = "copy", exclude = [".vendor", ".gitkeep"] }   # gef.py, vendored

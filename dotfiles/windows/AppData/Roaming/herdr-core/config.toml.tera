@@ -12,3 +12,10 @@ shell = ['{{ local }}\mise\shims\nu.exe']
 {% else -%}
 shell = ["nu"]
 {% endif -%}
+
+# history_mb: how much scrollback one terminal on this PC keeps, in megabytes of terminal
+# memory (no setting in lines; about 3,000 without it). 2048 is a million lines and more up
+# to about 245 columns, about 1.7 GB of the core's memory for a terminal that has printed
+# that much. Read when a terminal starts. The Herdr app has no scrollback setting of its
+# own. The same value as Linux's dotfiles/config/herdr-core/config.toml (measured there).
+history_mb = 2048
