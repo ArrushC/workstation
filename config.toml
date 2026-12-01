@@ -8,7 +8,7 @@
 #   config.local.toml    always, git-ignored — per-host overrides
 # Pins live here and in mise.lock (URLs + sha256 per platform). Bump with
 # `scripts/bump-versions.sh` (`mise run bump-versions`).
-min_version = "2026.9.9"
+min_version = "2026.12.0"
 
 # Installs read the lock files and never rewrite them. Each OS's mise rewrites the
 # other OS's entries for tools with per-platform options (DevToys, yazi, atuin, delta):

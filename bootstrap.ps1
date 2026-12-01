@@ -51,8 +51,8 @@ $WsMise   = Join-Path $WsRoot "mise"
 $WsStamps = Join-Path $WsRoot "stamps"
 
 # The one pin here: edit with MISE_VERSION (bootstrap.sh), min_version (config.toml) and CI's mise-action `version:` (check_pins).
-$MiseVersion = "2026.9.9"
-$MiseSha256  = "f758ee4afe061cccd4587c0108c147209a7cb2372704909a8b9d5e230203ec07"
+$MiseVersion = "2026.12.0"
+$MiseSha256  = "d944e6a35c05c52426b4461621acc181a97c92e48630d4e15f6c8364d1e85eb5"
 $MiseUrl     = "https://github.com/jdx/mise/releases/download/v$MiseVersion/mise-v$MiseVersion-windows-x64.zip"
 $MiseShims   = Join-Path $env:LOCALAPPDATA "mise\shims"
 
