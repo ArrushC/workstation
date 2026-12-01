@@ -64,6 +64,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Get-Url, Test-Sha256, Get-WslDistro.
+. (Join-Path $PSScriptRoot 'lib\fetch.ps1')
+
 function Write-Step([string]$Message) { Write-Host "  herdr: $Message" }
 
 # The version, archive URL and SHA-256 (hex) for $Target in a release manifest
@@ -90,32 +93,6 @@ function Read-Manifest([string]$Text, [string]$Prefix, [string]$Ext, [string]$Ta
     }
     if ($sha -cnotmatch '^[0-9a-f]{64}$') { throw "sha256 isn't a SHA-256" }
     return [pscustomobject]@{ Version = $version; Url = $url; Sha256 = $sha }
-}
-
-# True when the file's SHA-256 (lower-case hex) is the expected one. Hashes a stream with
-# .NET: Get-FileHash lives in a module that doesn't load when 5.1 inherits pwsh 7's
-# PSModulePath.
-function Test-Sha256([string]$Path, [string]$Expected) {
-    $stream = [IO.File]::OpenRead($Path)
-    try {
-        $alg = [Security.Cryptography.SHA256]::Create()
-        try { $actual = -join ($alg.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) } finally { $alg.Dispose() }
-    } finally { $stream.Dispose() }
-    return $actual -ceq $Expected
-}
-
-# curl.exe with bootstrap.ps1's Invoke-CurlRequest flags: retries, and a stalled transfer
-# aborts instead of hanging; redirects over https only.
-function Get-Url([string]$Uri, [string]$OutFile) {
-    $curlArgs = @('--disable', '--fail', '--silent', '--show-error', '--location', '--proto-redir', '=https',
-        '--retry', '3', '--retry-delay', '2', '--connect-timeout', '30',
-        '--speed-limit', '1', '--speed-time', '60', '--output', $OutFile, '--url', $Uri)
-    $ErrorActionPreference = 'Continue'
-    $PSNativeCommandUseErrorActionPreference = $false
-    $out = & curl.exe @curlArgs 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "curl.exe exit ${LASTEXITCODE} for ${Uri}: $((@($out) | ForEach-Object { "$_".Trim() }) -join ' ')"
-    }
 }
 
 # Unpacks a .tar.gz or .zip with Windows' own tar (bsdtar reads both; Git Bash's tar,
@@ -220,16 +197,6 @@ function Install-Core([string]$ReleasesUrl, [string]$CoreDir, [string]$WorkDir, 
     }
     if ($SetPath) { $null = Add-UserPath $CoreDir }
     return [pscustomobject]@{ State = 'installed'; Version = $version; Where = $exe }
-}
-
-# The WSL distros registered for this user (HKCU Lxss; `wsl.exe -l` prints UTF-16).
-function Get-WslDistro([string]$Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss') {
-    if (-not (Test-Path -LiteralPath $Key)) { return @() }
-    $names = foreach ($sub in @(Get-ChildItem -LiteralPath $Key)) {
-        $n = $sub.GetValue('DistributionName')
-        if ($null -ne $n -and "$n") { "$n" }
-    }
-    return @($names)
 }
 
 # Runs herdr-core with $Arguments; the text it wrote and its exit code.

@@ -18,7 +18,8 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot 'kiri.ps1'
 $shell = (Get-Process -Id $PID).Path
 $ast = Read-ScriptAst $script
-. (Import-AstFunction $ast 'Read-Feed', 'Test-Sha256', 'Write-Step', 'Get-Url', 'Get-WslDistro', 'Get-SetupState', 'Install-Kiri')
+. (Import-AstFunction $ast 'Read-Feed', 'Write-Step', 'Get-SetupState', 'Install-Kiri')
+. (Join-Path $PSScriptRoot 'lib\fetch.ps1')   # Get-Url, Test-Sha256, Get-WslDistro: the script dot-sources it too
 $script:steps = New-Object System.Collections.Generic.List[string]
 function Write-Step([string]$Message) { $script:steps.Add($Message) }   # record; the whole-script runs keep the real one
 

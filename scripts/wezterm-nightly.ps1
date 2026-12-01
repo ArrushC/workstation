@@ -48,12 +48,14 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 inherits pwsh 7's PSModulePath when its parent isn't PowerShell
 # (pwsh -> mise -> powershell: every post-tools task under a `wsu` typed in pwsh 7; also
-# anything started from WSL). pwsh's modules then come first and 5.1 can't load its own
-# (Get-FileHash "is not recognized"). Reset it to the machine value;
-# check_ps_module_path holds this.
+# anything started from WSL). pwsh's modules then come first and 5.1 loads pwsh's
+# Expand-Archive, which fails here ('Cannot find an overload for "ExtractToDirectory"').
+# Reset it to the machine value; test-wezterm-nightly.ps1 holds this.
 if ($PSVersionTable.PSEdition -ne 'Core') {
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
 }
+# Get-Url, Get-Sha256.
+. (Join-Path $PSScriptRoot 'lib\fetch.ps1')
 $zipName = 'WezTerm-windows-nightly.zip'
 $current = Join-Path $Root 'current'
 $stamp = Join-Path $Root 'current.sha256'
@@ -63,20 +65,6 @@ $exe = Join-Path $current 'wezterm-gui.exe'
 $config = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\dotfiles\config\wezterm\wezterm.lua'))
 
 function Write-Step([string]$Message) { Write-Host "  wezterm: $Message" }
-
-# curl.exe with bootstrap.ps1's Invoke-CurlRequest flags: retries, and a stalled
-# transfer aborts instead of hanging.
-function Get-Url([string]$Uri, [string]$OutFile) {
-    $curlArgs = @('--disable', '--fail', '--silent', '--show-error', '--location',
-        '--retry', '3', '--retry-delay', '2', '--connect-timeout', '30',
-        '--speed-limit', '1', '--speed-time', '60', '--output', $OutFile, '--url', $Uri)
-    $ErrorActionPreference = 'Continue'
-    $PSNativeCommandUseErrorActionPreference = $false
-    $out = & curl.exe @curlArgs 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "curl.exe exit ${LASTEXITCODE} for ${Uri}: $((@($out) | ForEach-Object { "$_".Trim() }) -join ' ')"
-    }
-}
 
 # The Start Menu entry, (re)written only when it is missing or differs.
 function Set-Shortcut([string]$Target) {
@@ -253,7 +241,7 @@ try {
     } else {
         $zip = Join-Path $tmp $zipName
         Get-Url "$BaseUrl/$zipName" $zip
-        $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        $got = Get-Sha256 $zip
         if ($got -ne $want) {
             # A new nightly can land between the two downloads; the next run gets a matching pair.
             throw "$zipName SHA256 $got does not match the published $want; kept the installed build"
