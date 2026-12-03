@@ -210,8 +210,8 @@ jobs:
       - name: Run PSScriptAnalyzer
         shell: pwsh
         run: ./scripts/check-ps.ps1
-  # One runner, PowerShell 7 for everything; the three tests of code that also runs on
-  # Windows PowerShell 5.1 (bootstrap.ps1's start: curl, mise; ws-agent's forwarder) run on
+  # One runner, PowerShell 7 for everything; the two tests of code that also runs on
+  # Windows PowerShell 5.1 (bootstrap.ps1's start: curl, mise) run on
   # both. `shell:` does NOT accept expressions (a `${{ matrix.shell }}` matrix fails
   # workflow validation with zero jobs), so those legs are explicit steps; `if: always()`
   # makes the pwsh leg report even when the 5.1 leg fails.
@@ -244,14 +244,6 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/test-mise-env.ps1
-      - name: Test the ws-agent forwarder to WSL (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-ws-agent-forward.ps1
-      - name: Test the ws-agent forwarder to WSL (pwsh)
-        if: always()
-        shell: pwsh
-        run: ./scripts/test-ws-agent-forward.ps1
       - name: Test winget GUI apps
         if: always()
         shell: pwsh

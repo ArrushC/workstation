@@ -332,7 +332,7 @@ resolve_host_config() {
 # ENABLE USER LINGERING — let this account's systemd user manager outlive its last
 # login session (and start at boot), so the user services survive a dropped VPN, a
 # closed SSH connection or a suspended laptop: herdr-core's hc-serve-*/hc-hold-*
-# units, pueued and ws-agent serve (config.linux.toml's [bootstrap.services]).
+# units and pueued (config.linux.toml's [bootstrap.services]).
 #
 # Runs with or without sudo (logind's polkit policy may let a user linger itself)
 # and never prompts: plain `loginctl --no-ask-password` first, then `sudo -n`.
@@ -386,7 +386,7 @@ enable_user_lingering() {
   if [[ "$state" == yes ]]; then
     ok "Lingering enabled for $USER"
   else
-    warn "Couldn't enable lingering for $USER: herdr-core's kept shells, pueued and ws-agent serve"
+    warn "Couldn't enable lingering for $USER: herdr-core's kept shells and pueued"
     warn "  may stop when your last login session ends. An administrator can turn it on:"
     warn "  sudo loginctl enable-linger $USER"
   fi

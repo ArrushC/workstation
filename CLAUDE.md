@@ -118,7 +118,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `mise run update` reaches it (`WORKSTATION_LINGER_CHECKED` stops a repeat in one run). It never prompts
   (`loginctl --no-ask-password`, then `sudo -n`, each under `timeout`), believes only the `Linger` property read back,
   and returns 0 on every path. Never a unit or timer for it, never logind, polkit, sudoers or `KillUserProcesses`
-  (`check_linger_clipboard`). herdr-core tries to enable lingering itself; pueued and ws-agent serve need it too.
+  (`check_linger_clipboard`). herdr-core tries to enable lingering itself; pueued needs it too.
 - `tasks/clipboard` (`post-packages`): `wl-clipboard` where a Wayland session file is installed, `xclip` where an X11
   one is (`/usr/share/{wayland-sessions,xsessions}/*.desktop`, or a live `XDG_SESSION_TYPE`; never `DISPLAY`, which
   `ssh -X` sets on a server). Nothing on a headless host or WSL; `[vars] clipboard = "yes"|"no"` overrides. Never
@@ -170,8 +170,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   replaced wholesale, except a hook event the enforced file defines: its groups first, then the live groups
   that aren't a copy of one and whose commands don't run `~/.claude/hooks/*` or `~/.claude/notify.sh`
   (ours: an older enforced entry must not outlive its removal), so another tool's hooks stay (trail's
-  `PreToolUse`). Keep our hook commands under those two paths. The enforced file still adds no hook
-  event: a global command hook ships as the `workstation-orchestration` plugin.
+  `PreToolUse`). Keep our hook commands under those two paths. The enforced file adds no other
+  hook event.
   Tests: `scripts/test-claude-settings-merge.sh` (lint), `scripts/test-claude-settings-merge.ps1`.
 - trail (`npm:@trailhq/trail-code`, the renamed graft) is opt-in per account: nothing of ours runs `trail init`.
   Once it has (`~/.claude/helpers/graft-hooks.cjs` exists, trail's own name), `tasks/claude` runs
@@ -207,18 +207,13 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - `bootstrap.ps1` pins only mise; CLI tools are mise tools, GUI apps winget
   `[bootstrap.packages]` (not SSHFS-Win: UAC). No User `MISE_ENV`; it stops before `mise bootstrap` unless `config.windows.toml` loads.
 - Nushell runs via mise's `nu.exe` shim (`Install-Mise` renames a running `mise.exe`); `nu-init` (post-tools) writes vendor/autoload.
-- PowerShell 7 (`powershell`, a mise pin in `config.toml`) runs everything but `bootstrap.ps1`'s start: Windows PowerShell 5.1 does the clone, mise and that pin (`Install-Pwsh`), then `Get-HandoverShell` runs the checkout's `bootstrap.ps1` on pwsh by its real path. The `.ps1` tasks and `update-windows` run `pwsh`; those scripts say `#Requires -Version 7.0`. `bootstrap.ps1` itself stays parseable by 5.1 (no ternary, `??` or `&&`). Still on `powershell.exe`, on purpose: BurntToast's install (a child with `PSModulePath` cleared; `notify.sh` starts 5.1 from WSL), the font logon task, Nushell's `adminpw`, and `ws-agent.cmd` where no pwsh is found.
-- `scripts/test-*.ps1` test Windows (CI `windows-http`, on pwsh; `test-curl`, `test-mise-env` and `test-ws-agent-forward` on 5.1 too).
+- PowerShell 7 (`powershell`, a mise pin in `config.toml`) runs everything but `bootstrap.ps1`'s start: Windows PowerShell 5.1 does the clone, mise and that pin (`Install-Pwsh`), then `Get-HandoverShell` runs the checkout's `bootstrap.ps1` on pwsh by its real path. The `.ps1` tasks and `update-windows` run `pwsh`; those scripts say `#Requires -Version 7.0`. `bootstrap.ps1` itself stays parseable by 5.1 (no ternary, `??` or `&&`). Still on `powershell.exe`, on purpose: BurntToast's install (a child with `PSModulePath` cleared; `notify.sh` starts 5.1 from WSL), the font logon task and Nushell's `adminpw`.
+- `scripts/test-*.ps1` test Windows (CI `windows-http`, on pwsh; `test-curl` and `test-mise-env` on 5.1 too).
 - `ssh-keygen -N`: `''` on PowerShell 7.3+, `'""'` on 5.1. Under 7.3+ the old form sets a two-character passphrase (measured on 7.7.0).
 - Scripts never write WT's tracked `settings.json`: SSH launchers → a WT fragment;
   Warp's `workstation-*.toml` are runtime.
 - Warp is primary; WT is compat (default terminal, Nushell).
 - `TERM_PROGRAM != WarpTerminal` rc guards must never wrap a plugin `source` (`check_warp_guards`).
-- `ws-agent` on Windows (`dotfiles/windows/local/bin/ws-agent{,.ps1,.cmd}` -> `~\.local\bin`) forwards to WSL:
-  `wsl.exe [-d <distro> --cd <dir>] -- [env CLAUDECODE=1] ws-agent --argv-b64 <base64>`. `wsl.exe --` goes through
-  the login shell and PowerShell 5.1 drops quotes for native programs, so arguments cross only as that one word
-  (`agent.decode_argv`); the Git Bash script sets `MSYS_NO_PATHCONV`. Keep the bash and PowerShell copies in step
-  (`test_agent_winforward.py`, `scripts/test-ws-agent-forward.ps1`).
 - Windows PowerShell 5.1 whose parent isn't PowerShell (pwsh → mise → `powershell`: every post-tools task under a `wsu` typed in pwsh 7; anything started from WSL) inherits pwsh's `PSModulePath` and can't load `Get-FileHash` or `Get-AuthenticodeSignature`. A script that calls either resets it to the Machine value (`check_ps_module_path`, which skips `#Requires -Version 7` scripts): `bootstrap.ps1`.
 
 **herdr-core (`hc`)**
@@ -334,155 +329,6 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   (`check_ws`), so an early hook prints a message instead of a SyntaxError.
 - Tests: `scripts/test-ws.sh` (lint runs it: fixtures in scratch homes, real mise and fzf when
   present); `scripts/test-config-nu.sh` covers Nushell's `ws`.
-- `ws agent` (`wslib/{agent,jobs,agent_exec,agent_registry,vcs,engines,agent_sandbox,agent_checks,agent_events}.py`,
-  phase 2b's `agent_{serve,sources,admit,triage,inbox,disk,ui}.py`;
-  `ws-agent` in `~/.local/bin` for hooks, the agents' tools and pueue): queued headless jobs in pueue group
-  `agents` (parallel 2, one per engine via `engines.slot`), one private working copy per job at the base
-  recorded at `run`, a patch at the end; never a write upstream.
-  - Engines (`engines.py`): Claude Code and Codex behind one interface (argv from a `Confinement`, output →
-    `Outcome` ok/transient/usage_limit/auth/error with the structured report). A repository's `engines` list is
-    the only set its code may reach (Codex = OpenAI: the person adds it). Transient → same session after
-    15/60/240 s; usage limit → cooldown and the next allowed engine, or `waiting`.
-  - The job sandbox (`agent_sandbox.wrap`, bwrap) is the read boundary: `$HOME` and `/tmp` are throwaway layers
-    with the tools and the engine's own state bound back, other jobs, every registered copy and `[sandbox] hide`
-    are hidden, `/mnt`, `/media`, `/home` and `/root` are blank (`BLANK`; triage's scratch also `/srv`, `/var/tmp`;
-    the resolver files come back read-only, `NETWORK_FILES`: WSL's `/etc/resolv.conf` links into `/mnt/wsl`), it
-    has its own PID namespace (nothing a check forks outlives it), an empty `/run/user/<uid>` (the session
-    bus and editors' control sockets live there: `systemd --user` would start anything asked of it), a worktree's `.git` is read-only. The engine's own sandbox nests inside it for commands (Claude:
-    `sandbox` settings; Codex: workspace-write, `--ignore-rules`). No working sandbox → no job, never phase-1
-    confinement. git in a job only reads (`GIT_OPTIONAL_LOCKS=0`; ws-agent stages); the svn shim refuses server
-    writes; `.claude/.cc-writes` is engine bookkeeping, never in a patch.
-  - `exit.json` carries `kind`, `status`, `engine`, `checks`, `review`; job.json `engine` + `history`. State:
-    closed > cancelled > a live run (`run.pid`) > exit.json (needs-you for question/blocked, waiting for a usage
-    limit) > pueue. claude/codex run in their own process group (`timeout` setpgids itself): PDEATHSIG, `cancel`
-    kills the group.
-  - Checks (`agent_checks.py`) run by ws-agent in the job sandbox (no network unless `--network`, bounded tail,
-    no engine login), with `fix_rounds` resumes; `--review E` is a fresh read-only session into review.json.
-  - `thread.jsonl` holds `tell`/`answer` messages (delivered by id, after the turn) and reports; a message that
-    lands while a job finishes requeues it under `queue_lock`. `interrupt` posts the message, drops an `interrupt`
-    flag in the job directory and signals the engine's group (INT, then TERM, then KILL); the executor sees the flag
-    when the turn ends and resumes the same session with the message (`INTERRUPTED` note first). Events (`agent_events.py`) feed the plugin's
-    UserPromptSubmit hook and `notify.sh` (detached, `NOTIFY_NO_MODAL`).
-  - `serve` (`agent_serve.py`; the `dev.mise.ws-agent-serve` user unit in `config.linux.toml`, PATH via
-    `/usr/bin/env`, held by `check_bootstrap_config`): one per host (`serve.lock`), a tick every 30 s.
-    - It recovers `interrupted` jobs (≤ 2 each: `auto_resumes`, counted before the enqueue) and requeues
-      `waiting` ones once an engine is out of cooldown.
-    - Then it polls each source. Each step catches its own failure.
-    - It never starts a paused group. A session may only run `serve --once`.
-  - Sources (`agent_sources.py`) only read, with the person's credentials:
-    - SVN: `info --xml`, then `log -v` past the cursor.
-    - GitHub: `gh api` GETs (≥ 60 s or `X-Poll-Interval`). The commit comes from `git ls-remote origin`, then
-      `git -c gc.auto=0 fetch --no-write-fetch-head --refmap= origin <ref>` and `cat-file -e`; `origin` must
-      still be the slug. A request whose base fails 3 times goes to the inbox (`Candidate.note`, no base).
-    - State is `agent-serve/sources.json`; each writer patches its own entry under a lock. No cursor means
-      start at HEAD or now (no backlog). `handled` stops repeats.
-    - `watch`/`github` start the cursor (afresh when the source is new or was off); `unwatch`/`ungithub` and
-      `disallow` forget it.
-    - serve keeps what a poll returned in `agent-serve/pending.json` until each is handled (the cursor has
-      moved past them): a serve killed mid-batch handles them next tick.
-  - Candidates:
-    - Each passes `agent_admit`: still allowed, not off, author or login listed, not seen, ≤ 10 jobs a day per
-      source.
-    - An inferred one then goes to `agent_triage`: haiku with `--tools ""`, `--strict-mcp-config` and
-      `--safe-mode`, inside `agent_sandbox.wrap_scratch`. Any failure is `ask`.
-    - Act mode plus accept, or an explicit request, goes to `queue_job` (the one path `run` and `accept` use
-      too). The rest goes to the inbox (`agent_inbox`, `<state>/agent-inbox/<sha256(cid)[:10]>.json`, 0600).
-    - With disk under 10 GiB or 15 % (`agent_disk`), or over the cap, no source job starts: it waits in the inbox.
-    - A waiting job is requeued only once `engines.select` finds an engine that can run it.
-    - A job with an `origin` runs Claude with `--setting-sources user --strict-mcp-config`: measured, a copy's own
-      `.claude/settings.json` hooks otherwise run in the job. A source job's title stays out of its prompts and
-      event lines. Triage's `rule` reaches a prompt only if it's one of the watch's rules.
-  - `cancel`, `retry` and `close` reload and re-check the job under `queue_lock`, as serve does.
-  - Publishing (`agent_publish.py`) is the only code that writes to a server, and only what `[repo.*.publish]`
-    names (`publish-to`, refused in a session; an unknown mode reads `off`).
-    - Every write goes through `allowed()`: succeeded, once per job and kind (`result/published.json`), and for
-      `auto` a source job with `checks: pass`, never SVN, ≤ 5 a day per source, ≤ 3 tries.
-    - It only creates: a comment (`gh api --method POST`), a new `ws-agent/<id>` branch plus `gh pr create --draft`,
-      a new SVN branch (`svn copy` then commit; manual, the person's own job only).
-    - The draft PR's commit is built with plumbing on a throwaway `GIT_INDEX_FILE` (`read-tree`, `apply --cached`,
-      `commit-tree`) and pushed to the remote's URL: a push to `origin` would write a remote-tracking ref.
-    - A draft PR goes out only if the job's base is an ancestor of the target branch at origin (never a fork's
-      commits or unpushed local ones); the push is `--no-follow-tags --recurse-submodules=no
-      --force-with-lease=<ref>:` to the push URL. A patch touching `.github/` needs `--allow-workflows`, never auto.
-    - The cap counts jobs (not writes, never the job itself); only serve's failures count toward `MAX_TRIES`;
-      a reviewer's `concerns` blocks auto; when serve gives up (`gave_up`) it notifies once, in fixed words.
-      The person's `pre-push` hook is honoured (never `--no-verify`). A failed PR lookup is a failure, never
-      the default branch.
-    - `auto` covers only jobs that finished after it was switched on (`publish.since`), never with the queue
-      paused, and never re-posts a comment whose earlier attempt may have reached GitHub (`attempting`).
-    - The SVN branch is one revision: checkout `url@rev`, `svn patch --strip <depth>` (dry run first), then
-      `svn copy <wc> <branch URL>`. `svn_branch_problem` (set time and publish time) refuses trunk and watched trees.
-    - Notes (phase 4: `ack`, `question:<finished>`, `stopped`; `note_due`/`post_note`, serve's `converse` step)
-      are auto-only, for a GitHub request's job newer than `publish.since`; `note: true` keeps them out of the
-      daily cap; they start at `publish.notes_since` (set when ack/questions is switched on), and an ack only
-      for a job with no exit.json yet. An unconfirmed comment (`held_back`) blocks the job's later comments
-      until `publish <id> --seen` (`mark_seen`); serve notifies once. `stopped` needs the job's `stop-requested`
-      mark and is posted by the converse step (never while paused).
-    - With `github.follow` the person's own login posts ws-agent's comments: each posted id is kept
-      (`remember_posted`, the source's `posted`), and `AGENT_LINE` (anchored to the fixed openings, so a quote
-      reply still counts) covers one whose reply was lost. A plain follow-up must be unedited, newer than the
-      job, and not from an app or bot (`_plain_follow_up`, `_automated`). `/agent stop` is matched before the
-      live check: on a thread with no job it is dropped, never a request. `poll_github` returns
-      `(job, text, login, "tell" | "stop")`, each handled on its own by serve.
-    - Following a pull request (part B): publishing a draft PR calls `agent_sources.remember_pr` (the source's
-      `prs` and the PR's number in `threads`). With `github.follow`, `poll_github` also returns `"ended"` (merged
-      or closed: serve closes the job) and `"ci"` (failed check runs on the pushed commit, once per commit,
-      `CI_ROUNDS` per job, log tails in the job's `input/`; told as `gh:checks`), and reviews / review comments
-      as `"tell"`. `push_update` adds one commit whose parent is the last pushed one, with
-      `--force-with-lease=<ref>:<last>`; a different tip marks the record `theirs` for good. `MAX_UPDATES` 5.
-      `ls` shows `delivered` for a succeeded job with a PR (display only: `jobs.state` is unchanged).
-    - A job's own directory is writable from inside its sandbox (checks run the repository's code there), so
-      nothing that decides a write, and nothing ws-agent writes blind, lives in it: the publish record, its
-      lock, the temporary index, the SVN publish checkout and the stop / follow-limit marks are in
-      `jobs.private_dir(<id>)` (`<state>/agent-private/<id>`, 0700). What must be written into the job
-      directory goes through `core.write_in` (no link followed: CI log tails) or `O_NOFOLLOW` (`jobs.post`).
-      What is read from it to be passed on (posted in a comment, shown in the panel: the patch, manifest,
-      report, exit record, thread, log) goes through `core.read_in` (`jobs.result_bytes` / `result_json`): a
-      link the job left there reads as nothing, never as the file it points to.
-    - `push_update` asks GitHub first (`_own_pull_request`: open, head is `ws-agent/<id>` of this repository),
-      records `pushing` before the push (a tip equal to it is its own, finished on the next run, never
-      "theirs"), counts serve's failures (`update_tries`, `MAX_TRIES`, one notice), and under auto keeps
-      `publish.updates_since` and the reviewer's verdict. A quiet pull request is read every `PR_READ_EVERY`
-      seconds, at once when its issue row or a comment shows in the poll; reviews and review comments are
-      remembered per pull request (`reviews_seen`, `comments_seen`), never in `handled`.
-    - Inferred GitHub candidates (part C): `github.infer` (`issues`, `ci`) with `github.rules`; `explicit=False`,
-      so they go through `agent_admit` and `agent_triage` like SVN revisions (`_settings_for` passes the
-      source's rules; the rule kept is `_same_rule`'s, never triage's wording). Their ids say so: `u<number>`
-      for an issue, `ci<sha12>` for a commit (`agent_sources.unasked`): no ack, no question in the thread, no
-      plain follow-up, and only listed logins' comments in the prompt (`_thread_text(only=)`). Never a pull
-      request row, never a body ws-agent wrote. CI: read every `PR_READ_EVERY` s from `ci_since` (reset by a
-      fresh start or by switching `ci` off), one candidate per commit and only for the branch's tip pushed by
-      a listed login (checked before anything is downloaded); a run that can't be read is retried `CI_TRIES`
-      times and never stops the read. serve appends each candidate's fate and each write to
-      `agent-serve/decisions.jsonl` (`record_decision`, bounded; `ws-agent history`). An event whose job is
-      closed, cancelled or no longer asking isn't shown to a session (`agent_events._over`).
-    - Posted text is fixed wording; model text and file names sit in a code fence longer than any backtick run
-      in them (`fenced()`), where GitHub renders nothing; a source job's title never appears. The engine never publishes: this runs after the job, outside the sandbox.
-  - Someone else's words (log messages, comments, triage output):
-    - quoted between `<untrusted>` tags (`agent_inbox.defuse`);
-    - printed through `printable`;
-    - never in an event line, since those reach live sessions.
-  - `ui` (`agent_ui.py`) is fzf with `--with-shell 'bash -c'`, and no `)` inside an `execute(...)`.
-  - `panel` (`agent_panel.py`, static files in `wslib/panel/`; refused in a session): a Unix socket in
-    `$XDG_RUNTIME_DIR/ws-agent` (0700), never TCP; `panel open` relays `127.0.0.1:<port>` to it, or runs
-    `panel serve` on a fleet host through `ssh -L <local socket>:<remote socket>` (key and port on stdin, ends
-    with stdin). The relay lets in this uid only (`peer_uid` from /proc/net/tcp; under WSL a peer the table
-    doesn't list is the Windows browser, measured). The key travels in the address's fragment, lives in the
-    page's `sessionStorage` and is sent as `X-WS-Key`: never a cookie (cookies go to every local port). Every
-    API request needs it and the printed `Host`; a POST also the `Origin`, `X-WS-Panel` and JSON. A refusal
-    closes its connection (an unread body would be parsed as the next request). `socket_path` uses only a
-    directory that is this user's alone and no link. Routes are a
-    fixed list: reads, and `tell|interrupt|cancel|retry|close` / `accept|dismiss` run as `ws-agent` subprocesses
-    (`run_cli`); never `run`, `allow`, a source or publish setting, or `publish`. The page inserts text with
-    `textContent` only and loads nothing from elsewhere (CSP `default-src 'none'`; `test_agent_panel` greps for it).
-  - `fleet` (`agent_fleet.py`; `[fleet] hosts`, set only by `fleet add/remove`, refused in a session): pull-only
-    over the person's SSH (`ssh -o BatchMode=yes -- <host> 'bash -lc "ws-agent ..."'`, arguments `shlex`-quoted,
-    hosts matched against `agent_registry.HOST` so none reads as an option). Remote text goes through `printable`.
-    `_on <host> <words>` runs one command on a listed host for `ui --fleet`'s keys.
-  - `allow`/`disallow` refuse under `CLAUDECODE=1` (and the secret guard denies editing agents.toml); `run` and
-    `tell` refuse under `WS_AGENT_JOB`. Tests use fake pueue/claude/codex (`tests/agent_helpers.py`) and patch
-    `agent_sandbox.wrap`/`probe` (subprocess tests go through `no_sandbox_ws`), except the real-bwrap tests in
-    `test_agent_sandbox`/`test_agent_checks`; never the real pueued or a real model.
 
 ## File care
 
@@ -490,7 +336,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   - `scripts/*.sh`, `scripts/lib/*.sh`, every `tasks/*` file (mise silently skips a non-executable
     task), `.claude/hooks/*.sh`
   - executable dotfiles: `dotfiles/claude/hooks/*.sh`, `dotfiles/claude/notify.sh`,
-    `dotfiles/local/bin/{batpipe,winterop,zcc,zc++,ws-agent,hcs,kiri-docker,hx-build}`
+    `dotfiles/local/bin/{batpipe,winterop,zcc,zc++,hcs,kiri-docker,hx-build}`
   - Repair: `sed -i 's/\r$//' <f>`; `git update-index --chmod=+x <f>`.
   - First-party shell must be `shfmt -i 2`-clean (`mise run fmt`) and gitleaks-clean.
   - Quote bash associative-array keys: shfmt rewrites an unquoted `[a-b]` as arithmetic.
@@ -552,14 +398,7 @@ Global hooks (`dotfiles/claude/hooks/` → `~/.claude/hooks/`, via `settings.enf
 - `dangerous-command-guard.sh` denies fork bombs, raw-device writes, `mkfs`. It asks before
   `rm -rf` of `/` or `~`, `curl | bash`, force-push.
 - Both match command *text*, so a commit message naming a pattern is screened.
-
-Global plugin `dotfiles/claude/skills/workstation-orchestration/` (enabled in `settings.enforced.json`): two
-command hooks. SessionStart runs `ws-agent context` → the `[orchestration]` line the routing policy (`## Orchestration`
-in `dotfiles/claude/CLAUDE.md`) reads; UserPromptSubmit runs `ws-agent events` → lines for jobs that finished
-since the session's last prompt (files only, never pueue). Read-only, fail-open, 3 s. The only plugin with hooks
-allowed under `dotfiles/claude/skills` (`check_claude_mods`: command hooks only, no modules).
-`dotfiles/claude/notify.sh` doubles quotes for PowerShell (a job title can't inject), and `NOTIFY_NO_MODAL=1`
-(ws-agent) never falls back to the blocking MessageBox.
+- `dotfiles/claude/notify.sh` doubles quotes for PowerShell, so a title or message can't inject.
 
 Mods (function-hook plugins in `.claude/skills/workstation-{sync,ship,lint-fold}/`): project scope, loaded as
 `<name>@skills-dir` only in a session in this checkout once it's trusted. Never under `dotfiles/claude/skills`

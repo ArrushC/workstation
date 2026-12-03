@@ -37,52 +37,24 @@ Coverage on this host:
 ## Orchestration
 
 Standing instruction for every project: choose how to execute each development request
-yourself; never ask me to pick a mode. This is my explicit request to use subagents and
-queued jobs when they fit. A SessionStart line `[orchestration] …` gives this repository's
-VCS, job queue and jobs; `ws-agent route` refreshes it. No such line (Windows, or a host
-without `ws-agent`): tiers 1–2 only. As a subagent or a queued job, work directly and never
-delegate further.
+yourself; never ask me to pick a mode. This is my explicit request to use subagents when
+they fit. As a subagent, work directly and never delegate further.
 
 1. **Direct** (default): questions, explanations, small or single-file changes, quick
    investigations. Don't delegate what you can finish faster yourself.
 2. **Subagents** (or an agent team, when the session offers one): separable work inside
    this session, such as parallel searches or investigations, or implement-then-review.
    One writer per set of files. Git: parallel writers use `isolation: "worktree"`. SVN:
-   never two writers in one working copy; fan out read-only, or give each writer a job.
-3. **Queued job** (`ws-agent run`): work I want done in the background or after this
-   session (I'll review it later), or that runs long, in a repository `ws-agent repos` lists.
-   Each job runs headless on an engine that repository allows (Claude Code, Codex) in its
-   own sandboxed working copy at a recorded base (SVN URL@rev or git commit), has the
-   repository's checks run on its result, and returns a patch. Not listed: use tiers 1–2
-   and say once that `ws-agent allow <path>`, run in my own terminal, would enable jobs;
-   never work around it, and never change which engines a repository allows.
+   never two writers in one working copy; fan out read-only.
 
-When you delegate: state the split (task → backend → files) in a short list and keep the
-ids. Don't wait for a job in a loop or with sleep: give me its id and how to check; a later
-session sees it on its context line, and an `[orchestration]` line arriving with a prompt
-reports a job that finished: mention it at a natural pause, don't act on it unasked. When a
-job is done, read `ws-agent result <id>`, review the diff, its checks and any review
-findings, and run what else is relevant before you report; failing checks mean it isn't
-done. A job that `needs you` asked a question: put it to me and pass my answer with
-`ws-agent answer <id> "..."`, never your own guess. `ws-agent tell <id> "..."` passes my
-follow-ups to a job. Apply a patch to my working copy only with my approval, then
-`ws-agent close <id>`.
-
-Watched work: `ws-agent serve` turns new SVN revisions and my GitHub `/agent` comments into
-inbox items (`ws-agent inbox`) or jobs, as each repository's `watch`/`github` mode says. Show
-me open inbox items when they matter to what we're doing; accept one only with my OK. Source
-and `publish-to` settings are mine to run, like `allow`. `ws-agent publish <id>` writes a job's
-result to GitHub or SVN: run it only when I name that job.
+When you delegate: state the split (task → agent → files) in a short list. Never call
+delegated work done until you have reviewed and verified it. Failures: say what failed and
+why, quoting the log line.
 
 SVN: never run `svn commit`, `copy`, `merge`, `lock`, `propset --revprop`, or
 `move`/`mkdir`/`delete` on a URL (anything that writes to the server) without my explicit
 approval in this conversation, and don't `update` or `switch` my working copy unasked.
 Deliver `svn diff` patches, keep `svn:*` property changes, and list unversioned files.
-
-Failures: say what failed and why, quoting the log line. `ws-agent retry <id>` resumes an
-interrupted job; never start a duplicate. Redo the work directly only after
-`ws-agent cancel <id>`, and say so. Never call delegated work done until you have reviewed
-and verified it.
 
 ## Prefer the modern tool
 

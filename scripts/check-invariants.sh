@@ -38,7 +38,7 @@ shell_targets() {
   printf '%s\n' bootstrap.sh scripts/*.sh scripts/lib/*.sh tasks/* \
     .claude/hooks/*.sh dotfiles/claude/hooks/*.sh \
     dotfiles/claude/notify.sh dotfiles/local/bin/winterop dotfiles/local/bin/zcc dotfiles/local/bin/zc++ \
-    dotfiles/local/bin/ws-agent dotfiles/local/bin/hcs dotfiles/local/bin/kiri-docker dotfiles/local/bin/hx-build dotfiles/claude/skills/workstation-orchestration/hooks/*.sh \
+    dotfiles/local/bin/hcs dotfiles/local/bin/kiri-docker dotfiles/local/bin/hx-build \
     dotfiles/config/bash/completions.bash
 }
 
@@ -295,7 +295,6 @@ DOTFILES_MODE_ALLOWLIST=(
   "dotfiles/local/bin/winterop"                      # ~/.local/bin copy entry — a script invoked directly from the shell
   "dotfiles/local/bin/zcc"                           # ~/.local/bin copy entry — zig as a C compiler, invoked directly
   "dotfiles/local/bin/zc++"                          # ~/.local/bin copy entry — the same script as C++
-  "dotfiles/local/bin/ws-agent"                      # ~/.local/bin copy entry — `ws agent` for Claude Code, hooks and pueue
   "dotfiles/local/bin/hcs"                           # ~/.local/bin copy entry — attach or start a herdr-core shell (the SSH launchers, ws open)
   "dotfiles/local/bin/kiri-docker"                   # ~/.local/bin copy entry — docker on Kiri from WSL; tasks/kiri links docker to it
   "dotfiles/local/bin/hx-build"                      # ~/.local/bin copy entry — the build behind helix's space m m
@@ -694,9 +693,7 @@ else:
     print(f"PASS|files|{n_files} bootstrap.files entry/ies: source exists, phase valid")
 
 # User services: mise's unit carries only ExecStart and Restart (no Environment=, so no PATH), so
-# a command names its program by an absolute path (%h/... or /...), and ws-agent serve, which runs
-# gh, svn, pueue and the engines, gets PATH (with mise's shims) through /usr/bin/env. serve is
-# declared once, for Linux hosts (its sandbox is bwrap).
+# a command names its program by an absolute path (%h/... or /...).
 bad_svc = []
 n_svc = 0
 for f, d in loaded.items():
@@ -708,18 +705,10 @@ for f, d in loaded.items():
         first = (cmd.split() or [""])[0]
         if not first.startswith(("/", "%h/")):
             bad_svc.append(f"{f}:{name} command must start with an absolute path (got {first!r})")
-        if "ws-agent" in cmd and not (cmd.startswith("/usr/bin/env PATH=") and "%h/.local/share/mise/shims" in cmd):
-            bad_svc.append(f"{f}:{name} runs ws-agent without PATH: start it with '/usr/bin/env PATH=...%h/.local/share/mise/shims...'")
-serve = boot("config.linux.toml").get("services", {}).get("ws-agent-serve")
-if not (isinstance(serve, dict) and serve.get("scope") == "user" and "ws-agent serve" in str(serve.get("command", ""))):
-    bad_svc.append('config.linux.toml must declare [bootstrap.services.ws-agent-serve] (scope = "user", runs ws-agent serve)')
-for f in ("config.toml", "config.windows.toml"):
-    if "ws-agent-serve" in boot(f).get("services", {}):
-        bad_svc.append(f"{f} declares ws-agent-serve: it belongs to config.linux.toml alone")
 if bad_svc:
     print("FAIL|services|" + "; ".join(bad_svc))
 else:
-    print(f"PASS|services|{n_svc} user service(s) start by absolute path; ws-agent serve gets PATH via env, Linux only")
+    print(f"PASS|services|{n_svc} user service(s) start by absolute path")
 
 # dnf installs config.linux.toml's packages in one batch, so a name EL8 or EL9 can't resolve
 # fails the whole run. Names known to be wrong, and why:
@@ -996,22 +985,14 @@ check_lsp_plugin() {
 # manifest names its folder, every module hooks.json lists exists, it has tests, and where
 # claude is installed it passes `claude plugin validate --strict` and `claude plugin test`
 # (each run on a copy, so neither can write into the checkout). CI has no claude.
-# One named exception loads in every session on purpose: workstation-orchestration, the
-# global SessionStart hook (a plugin because settings.enforced.json would replace the live
-# hooks.SessionStart array). It stays command hooks only: no modules, no other hook type.
-GLOBAL_PLUGIN=workstation-orchestration
 check_claude_mods() {
   hdr "Claude Code mods (.claude/skills/*/hooks, project scope)"
   local hooks dir name tmp n=0 module
   for hooks in dotfiles/claude/skills/*/hooks/hooks.json; do
     [ -f "$hooks" ] || continue
-    if [ "$hooks" = "dotfiles/claude/skills/$GLOBAL_PLUGIN/hooks/hooks.json" ] &&
-      jq -e '(has("modules") | not) and ([.hooks[]?[]?.hooks[]?.type] | length > 0 and all(. == "command"))' "$hooks" >/dev/null 2>&1; then
-      continue
-    fi
     bad "${hooks%/hooks/hooks.json} is a mod under dotfiles/claude/skills: it would load in every session; mods live in .claude/skills"
   done
-  if jq -e --arg g "$GLOBAL_PLUGIN@skills-dir" '.enabledPlugins // {} | keys[] | select(startswith("workstation-") and . != "workstation-lsp@skills-dir" and . != $g)' \
+  if jq -e '.enabledPlugins // {} | keys[] | select(startswith("workstation-") and . != "workstation-lsp@skills-dir")' \
     dotfiles/claude/settings.enforced.json >/dev/null 2>&1; then
     bad "dotfiles/claude/settings.enforced.json names a workstation mod: project-scope mods load without it"
   fi
@@ -1327,9 +1308,9 @@ check_bootstrap() {
 # The hook and pin-table self-tests run on every lint. git exports GIT_INDEX_FILE /
 # GIT_DIR / GIT_WORK_TREE to its hooks; the tests make temp repos, so unset them.
 check_self_tests() {
-  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws.sh)"
+  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-retire-ws-agent.sh, scripts/test-ws.sh)"
   local out t
-  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws.sh; do
+  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-retire-ws-agent.sh scripts/test-ws.sh; do
     if [ "${t%% *}" = .claude/hooks/test-hooks.sh ] && ! command -v jq >/dev/null 2>&1; then
       note "jq missing — test-hooks.sh skipped (it builds its inputs with jq)"
       continue
@@ -1342,7 +1323,7 @@ check_self_tests() {
     # shellcheck disable=SC2086  # $t carries the script and its flag
     if out="$(env -u GIT_INDEX_FILE -u GIT_DIR -u GIT_WORK_TREE bash $t 2>&1)"; then
       ok "$(printf '%s\n' "$out" | tail -1 | sed -E 's/\x1b\[[0-9;]*m//g; s/^[^[:alnum:]]+//')"
-      # What the ws suite could not test on this host (no svn, bwrap, fzf, pueue, ...).
+      # What the ws suite could not test on this host (no fzf, mise, ...).
       [ "$t" != scripts/test-ws.sh ] || while IFS= read -r out; do note "ws suite $out"; done < <(printf '%s\n' "$out" | sed -n 's/^  \(skipped [0-9]*: .*\)$/\1/p')
     else
       bad "${t%% *} failed:"

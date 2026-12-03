@@ -1,8 +1,7 @@
 """Run the ws tests one TestCase class per worker process, and say what was skipped.
 
-`python -m unittest discover` runs the 600-odd tests in one process, one after another;
-most of the time is subprocess-heavy agent tests that share nothing (each builds its own
-scratch home). test-ws.sh runs this instead. Output: failures in unittest's own format,
+`python -m unittest discover` runs the tests in one process, one after another, and they
+share nothing (each builds its own scratch home). test-ws.sh runs this instead. Output: failures in unittest's own format,
 then one `skipped N: <reason>` line per reason, then `Ran N tests (K skipped)`. Exit 1
 on any failure or error, or when nothing ran.
 
