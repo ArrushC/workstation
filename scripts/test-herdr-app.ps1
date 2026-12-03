@@ -26,7 +26,8 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot 'herdr-app.ps1'
 $shell = (Get-Process -Id $PID).Path
 $ast = Read-ScriptAst $script
-. (Import-AstFunction $ast 'Read-Manifest', 'Test-Sha256', 'Write-Step', 'Get-Url', 'Expand-Release', 'Add-UserPath', 'Install-Release', 'Install-App', 'Install-Core', 'Get-WslDistro', 'Invoke-Hc', 'Add-WslMachine', 'Set-Look')
+. (Import-AstFunction $ast 'Read-Manifest', 'Write-Step', 'Expand-Release', 'Add-UserPath', 'Install-Release', 'Install-App', 'Install-Core', 'Invoke-Hc', 'Add-WslMachine', 'Set-Look')
+. (Join-Path $PSScriptRoot 'lib\fetch.ps1')   # Get-Url, Test-Sha256, Get-WslDistro: the script dot-sources it too
 $script:steps = New-Object System.Collections.Generic.List[string]
 function Write-Step([string]$Message) { $script:steps.Add($Message) }   # record; the whole-script runs keep the real one
 function Add-UserPath([string]$Dir) { throw "the test reached the real user PATH with $Dir" }
