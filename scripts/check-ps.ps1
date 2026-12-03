@@ -30,6 +30,7 @@ $targets = @(
     'dotfiles/windows/local/bin/ws-agent.ps1',
     'dotfiles/windows/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1',
     'scripts/lib/test-helpers.ps1',
+    'scripts/lib/fetch.ps1',
     'scripts/check-ps.ps1'
 ) | ForEach-Object { Join-Path $repoRoot $_ }
 
