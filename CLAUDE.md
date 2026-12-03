@@ -207,7 +207,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - `bootstrap.ps1` pins only mise; CLI tools are mise tools, GUI apps winget
   `[bootstrap.packages]` (not SSHFS-Win: UAC). No User `MISE_ENV`; it stops before `mise bootstrap` unless `config.windows.toml` loads.
 - Nushell runs via mise's `nu.exe` shim (`Install-Mise` renames a running `mise.exe`); `nu-init` (post-tools) writes vendor/autoload.
-- `scripts/test-*.ps1` test Windows (CI `windows-http`, 5.1+pwsh).
+- PowerShell 7 (`powershell`, a mise pin in `config.toml`) runs everything but `bootstrap.ps1`'s start: Windows PowerShell 5.1 does the clone, mise and that pin (`Install-Pwsh`), then `Get-HandoverShell` runs the checkout's `bootstrap.ps1` on pwsh by its real path. The `.ps1` tasks and `update-windows` run `pwsh`; those scripts say `#Requires -Version 7.0`. `bootstrap.ps1` itself stays parseable by 5.1 (no ternary, `??` or `&&`). Still on `powershell.exe`, on purpose: BurntToast's install (a child with `PSModulePath` cleared; `notify.sh` starts 5.1 from WSL), the font logon task, Nushell's `adminpw`, and `ws-agent.cmd` where no pwsh is found.
+- `scripts/test-*.ps1` test Windows (CI `windows-http`, on pwsh; `test-curl`, `test-mise-env` and `test-ws-agent-forward` on 5.1 too).
+- `ssh-keygen -N`: `''` on PowerShell 7.3+, `'""'` on 5.1. Under 7.3+ the old form sets a two-character passphrase (measured on 7.7.0).
 - Scripts never write WT's tracked `settings.json`: SSH launchers → a WT fragment;
   Warp's `workstation-*.toml` are runtime.
 - Warp is primary; WT is compat (default terminal, Nushell).
@@ -217,7 +219,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   the login shell and PowerShell 5.1 drops quotes for native programs, so arguments cross only as that one word
   (`agent.decode_argv`); the Git Bash script sets `MSYS_NO_PATHCONV`. Keep the bash and PowerShell copies in step
   (`test_agent_winforward.py`, `scripts/test-ws-agent-forward.ps1`).
-- Windows PowerShell 5.1 whose parent isn't PowerShell (pwsh → mise → `powershell`: every post-tools task under a `wsu` typed in pwsh 7; anything started from WSL) inherits pwsh's `PSModulePath` and can't load `Get-FileHash` or `Get-AuthenticodeSignature`. A script that calls either resets it to the Machine value (`check_ps_module_path`): `bootstrap.ps1`, `wezterm-nightly.ps1`, `install-nerd-fonts.ps1`.
+- Windows PowerShell 5.1 whose parent isn't PowerShell (pwsh → mise → `powershell`: every post-tools task under a `wsu` typed in pwsh 7; anything started from WSL) inherits pwsh's `PSModulePath` and can't load `Get-FileHash` or `Get-AuthenticodeSignature`. A script that calls either resets it to the Machine value (`check_ps_module_path`, which skips `#Requires -Version 7` scripts): `bootstrap.ps1`.
 
 **herdr-core (`hc`)**
 - Kept shells on Linux hosts are herdr-core's (`http:herdr-core` in `config.linux.toml`, static, checksum in

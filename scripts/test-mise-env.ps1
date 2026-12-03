@@ -393,24 +393,54 @@ try {
 
     # The run sequence's hand-over after the pull: the if-block is taken from the AST and
     # run in a child PowerShell with the clone steps stubbed and a fake checkout script.
-    Test-Case 'run sequence: after the pull the checkout''s bootstrap.ps1 runs the rest (without -Reinstall/-Yes), once' {
-        $ifAst = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Extent.Text -like '*WORKSTATION_BOOTSTRAP_PULLED*' }, $true))[0]
-        Assert ($null -ne $ifAst) 'no WORKSTATION_BOOTSTRAP_PULLED block in bootstrap.ps1'
-        $repo = Join-Path $tmp 'reexec-repo'
-        New-Item -ItemType Directory -Force -Path $repo | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'bootstrap.ps1') -Value 'param([switch]$SkipKeyGen, [switch]$Reinstall, [switch]$Yes) "CHILD pulled=$env:WORKSTATION_BOOTSTRAP_PULLED SkipKeyGen=$SkipKeyGen Reinstall=$Reinstall Yes=$Yes"; exit 7'
-        $harness = Join-Path $tmp 'reexec-harness.ps1'
-        $head = "param([switch]`$SkipKeyGen, [switch]`$Reinstall, [switch]`$Yes)`n`$RepoPath = '$repo'`n" +
-            "function Invoke-Reinstall { 'WIPED' }`nfunction Invoke-Preflight { }`nfunction Invoke-CloneRepo { 'PULLED' }`n"
-        Set-Content -LiteralPath $harness -Value ($head + $ifAst.Extent.Text + "`n'PARENT-CONTINUED'")
-        $savedPulled = $env:WORKSTATION_BOOTSTRAP_PULLED
-        Remove-Item Env:WORKSTATION_BOOTSTRAP_PULLED -ErrorAction SilentlyContinue
-        try {
-            $out = @(& (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $harness -SkipKeyGen -Reinstall -Yes)
-            $code = $LASTEXITCODE
-        } finally { if ($savedPulled) { $env:WORKSTATION_BOOTSTRAP_PULLED = $savedPulled } }
-        Assert (($out -join '|') -ceq 'WIPED|PULLED|CHILD pulled=1 SkipKeyGen=True Reinstall=False Yes=False') "output: $($out -join '|')"
-        Assert ($code -eq 7) "exit code $code, want the checkout script's 7"
+    # 'same': this already is PowerShell 7 (Get-HandoverShell gives $null) and the checkout's
+    # copy runs in the same process. 'pwsh': started from Windows PowerShell, it runs under
+    # the PowerShell 7 Get-HandoverShell found (here: this test's own shell).
+    foreach ($how in 'same', 'pwsh') {
+        Test-Case "run sequence ($how): after the pull the checkout's bootstrap.ps1 runs the rest (without -Reinstall/-Yes), once" {
+            $ifAst = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Extent.Text -like '*WORKSTATION_BOOTSTRAP_PULLED*' }, $true))[0]
+            Assert ($null -ne $ifAst) 'no WORKSTATION_BOOTSTRAP_PULLED block in bootstrap.ps1'
+            Assert ($ifAst.Extent.Text -like '*Get-HandoverShell -Install*') 'the block no longer asks Get-HandoverShell for PowerShell 7'
+            $repo = Join-Path $tmp "reexec repo $how"            # a space: the path crosses as an argument
+            New-Item -ItemType Directory -Force -Path $repo | Out-Null
+            Set-Content -LiteralPath (Join-Path $repo 'bootstrap.ps1') -Value 'param([string]$RepoPath, [switch]$SkipKeyGen, [switch]$Reinstall, [switch]$Yes) "CHILD pulled=$env:WORKSTATION_BOOTSTRAP_PULLED SkipKeyGen=$SkipKeyGen Reinstall=$Reinstall Yes=$Yes repo=$(Split-Path -Leaf $RepoPath)"; exit 7'
+            $harness = Join-Path $tmp "reexec-harness-$how.ps1"
+            $shellPath = (Get-Process -Id $PID).Path
+            $handover = if ($how -eq 'pwsh') { "function Get-HandoverShell { param([switch]`$Install) if (-not `$Install) { throw 'no -Install' }; '$shellPath' }" } else { 'function Get-HandoverShell { param([switch]$Install) $null }' }
+            $head = "param([string]`$RepoPath, [switch]`$SkipKeyGen, [switch]`$Reinstall, [switch]`$Yes)`n`$MaintenanceOnly = `$false`n" +
+                "function Invoke-Reinstall { 'WIPED' }`nfunction Invoke-Preflight { }`nfunction Invoke-CloneRepo { 'PULLED' }`n$handover`n" +
+                (Get-AstFunction $ast 'ConvertTo-ArgumentList')[0].Extent.Text + "`n"
+            Set-Content -LiteralPath $harness -Value ($head + $ifAst.Extent.Text + "`n'PARENT-CONTINUED'")
+            $savedPulled = $env:WORKSTATION_BOOTSTRAP_PULLED
+            Remove-Item Env:WORKSTATION_BOOTSTRAP_PULLED -ErrorAction SilentlyContinue
+            try {
+                $out = @(& $shellPath -NoProfile -ExecutionPolicy Bypass -File $harness -RepoPath $repo -SkipKeyGen -Reinstall -Yes)
+                $code = $LASTEXITCODE
+            } finally { if ($savedPulled) { $env:WORKSTATION_BOOTSTRAP_PULLED = $savedPulled } }
+            Assert (($out -join '|') -ceq "WIPED|PULLED|CHILD pulled=1 SkipKeyGen=True Reinstall=False Yes=False repo=reexec repo $how") "output: $($out -join '|')"
+            Assert ($code -eq 7) "exit code $code, want the checkout script's 7"
+        }
+    }
+
+    Test-Case 'ConvertTo-ArgumentList: a set switch is its name, an unset one nothing, a value follows its name' {
+        . ([scriptblock]::Create((Get-AstFunction $ast 'ConvertTo-ArgumentList')[0].Extent.Text))
+        $bound = [ordered]@{ RepoPath = 'C:\a b'; SkipKeyGen = [switch]$true; SkipDotfiles = [switch]$false }
+        $got = @(ConvertTo-ArgumentList $bound) -join '|'
+        Assert ($got -ceq '-RepoPath|C:\a b|-SkipKeyGen') "got: $got"
+    }
+
+    Test-Case 'Get-HandoverShell: PowerShell 7 hands over to nothing; Windows PowerShell without one stops the bootstrap' {
+        . ([scriptblock]::Create((Get-AstFunction $ast 'Get-HandoverShell')[0].Extent.Text))
+        function Install-Pwsh { $null }
+        if ($PSVersionTable.PSEdition -eq 'Core') {
+            Assert ($null -eq (Get-HandoverShell -Install)) 'PowerShell 7 was asked to hand over to another shell'
+        } else {
+            $msg = ''
+            try { Get-HandoverShell -Install | Out-Null } catch { $msg = "$_" }
+            Assert ($msg -like 'WRITE-FAIL:*PowerShell 7 is needed*') "got: $msg"
+            function Install-Pwsh { 'C:\x\pwsh.exe' }
+            Assert ((Get-HandoverShell -Install) -ceq 'C:\x\pwsh.exe') 'the installed PowerShell 7 was not returned'
+        }
     }
 } finally {
     if ($null -eq $savedMiseEnv) { Remove-Item Env:MISE_ENV -ErrorAction SilentlyContinue } else { $env:MISE_ENV = $savedMiseEnv }

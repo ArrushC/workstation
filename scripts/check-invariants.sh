@@ -414,10 +414,11 @@ check_ps_module_path() {
   mapfile -t files < <(git ls-files '*.ps1' | grep -Ev '(^|/)(test-[^/]*|lib/test-helpers)\.ps1$')
   for f in "${files[@]}"; do
     grep -Eq '^[^#]*\b(Get-FileHash|Get-AuthenticodeSignature)\b' "$f" || continue
+    grep -q '^.\{0,3\}#Requires -Version 7' "$f" && continue # PowerShell 7 only: its own modules load
     n=$((n + 1))
     if ! grep -Fq "\$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')" "$f"; then
       allgood=0
-      bad "$f calls Get-FileHash or Get-AuthenticodeSignature without resetting PSModulePath (see scripts/wezterm-nightly.ps1)"
+      bad "$f calls Get-FileHash or Get-AuthenticodeSignature without resetting PSModulePath (see bootstrap.ps1)"
     fi
   done
   [ "$allgood" -eq 1 ] && ok "$n script(s) that hash or check a signature reset PSModulePath under Windows PowerShell 5.1"
@@ -511,8 +512,12 @@ for f, need_win in (("config.toml", True), ("config.linux.toml", False)):
         for e in entries if isinstance(entries, list) else [entries]:
             plats |= {k.split(".", 1)[1] for k in e if k.startswith("platforms.")}
         linux_only = isinstance(spec, dict) and spec.get("os") == ["linux"]
+        # mise 2026.12.0 locks no linux-x64 entry for a tool whose `os` is Windows only
+        # (`mise lock --platform linux-x64 <tool>`: "0 targets checked"). Entries locked by
+        # an older mise keep theirs.
+        windows_only = isinstance(spec, dict) and spec.get("os") == ["windows"]
         no_platform_backend = name.startswith(("go:", "npm:", "pypi:", "pipx:"))
-        if not no_platform_backend and "linux-x64" not in plats:
+        if not windows_only and not no_platform_backend and "linux-x64" not in plats:
             missing.append(f"{f}:{name} (no linux-x64 lock)")
         if not linux_only and need_win and not no_platform_backend and "windows-x64" not in plats:
             missing.append(f"{f}:{name} (no windows-x64 lock)")

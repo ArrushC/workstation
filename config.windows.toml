@@ -158,7 +158,7 @@ run = "nu --no-config-file scripts/claude-skills.nu || exit /b 0"
 [tasks.claude-settings-win]
 description = "Merge settings.seed.json, the live ~/.claude/settings.json and settings.enforced.json (the post-tools hook)"
 dir = "{{ xdg_config_home }}/mise"
-run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/claude-settings-merge.ps1 || exit /b 0"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/claude-settings-merge.ps1 || exit /b 0"
 
 # WezTerm's nightly build, per-user in %LOCALAPPDATA%\workstation\wezterm, checked against
 # the SHA256 WezTerm publishes beside the zip. Not a mise pin (the rolling nightly asset
@@ -170,7 +170,7 @@ run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/claude-settin
 [tasks.wezterm-nightly-win]
 description = "Install or update WezTerm's nightly build (the post-tools hook)"
 dir = "{{ xdg_config_home }}/mise"
-run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/wezterm-nightly.ps1 || exit /b 0"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/wezterm-nightly.ps1 || exit /b 0"
 
 # Herdr: the desktop app over herdr-core's terminals (this PC's, and each Linux host's kept
 # shells over ssh: the SSH launchers' `hcs main` attaches the same ones), and herdr-core (hc)
@@ -181,7 +181,7 @@ run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/wezterm-night
 [tasks.herdr-app-win]
 description = "Install the Herdr app and herdr-core (hc) when they're missing, the WSL distro as its machine `wsl` and its look where unset (the post-tools hook); they update themselves"
 dir = "{{ xdg_config_home }}/mise"
-run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/herdr-app.ps1 || exit /b 0"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/herdr-app.ps1 || exit /b 0"
 
 # Kiri: the container engine (its window, and an engine in a WSL distro of its own) on a host
 # that has WSL. Installed only when missing, per-user without UAC, from Kiri's release feed
@@ -191,13 +191,13 @@ run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/herdr-app.ps1
 [tasks.kiri-win]
 description = "Install Kiri (containers; the docker CLI's engine) when it's missing and WSL is there (the post-tools hook); it updates itself"
 dir = "{{ xdg_config_home }}/mise"
-run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/kiri.ps1 || exit /b 0"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/kiri.ps1 || exit /b 0"
 
 # ws update (wsu): tasks/update is bash and ends in an unscoped bootstrap, so Windows pulls
 # and bootstraps dotfiles and tools only, as bootstrap.ps1 does (scripts/update.ps1).
 [tasks.update-windows]
 description = "Update this Windows host: pull, then mise bootstrap dotfiles and tools"
-run_windows = 'powershell -NoProfile -ExecutionPolicy Bypass -File "{{ xdg_config_home }}/mise/scripts/update.ps1"'
+run_windows = 'pwsh -NoProfile -ExecutionPolicy Bypass -File "{{ xdg_config_home }}/mise/scripts/update.ps1"'
 run = "echo 'update-windows requires Windows' >&2; exit 1"
 
 # ws reconcile's baseline and pre-apply backups (scripts/ws; tasks/dotfiles-baseline and

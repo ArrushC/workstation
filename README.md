@@ -118,7 +118,7 @@ curl -fsSL https://raw.githubusercontent.com/ArrushC/workstation/main/bootstrap.
 
 The Windows host is a client. No admin is needed: everything installs under your user profile (`%LOCALAPPDATA%\workstation`, mise's `%LOCALAPPDATA%\mise`, the User PATH, CurrentUser PSGallery, HKCU fonts). One best-effort exception: SSHFS-Win depends on WinFsp, a kernel driver, so its first install raises UAC (two prompts on a host without WinFsp: one for WinFsp, one for SSHFS-Win); decline them or pass `-SkipElevated` and everything else still completes.
 
-Prerequisites: Git (the script hard-fails with a link if it is missing; `winget install Git.Git`), a working `curl.exe` (`curl.exe --version`), and room on the drive holding `%LOCALAPPDATA%` for the tools: `disk-budget.toml`'s `windows` figure plus 1 GB, less the current versions already installed (none when every tool is installed; an update short of room first removes the superseded versions of ordinary tools, never node, python or uv; `$env:WORKSTATION_SKIP_DISK_CHECK = '1'` overrides). PowerShell 5.1 and 7 are supported. Windows HTTP downloads use `curl.exe` with redirects, retries and checked exit codes.
+Prerequisites: Git (the script hard-fails with a link if it is missing; `winget install Git.Git`), a working `curl.exe` (`curl.exe --version`), and room on the drive holding `%LOCALAPPDATA%` for the tools: `disk-budget.toml`'s `windows` figure plus 1 GB, less the current versions already installed (none when every tool is installed; an update short of room first removes the superseded versions of ordinary tools, never node, python or uv; `$env:WORKSTATION_SKIP_DISK_CHECK = '1'` overrides). The script starts on Windows PowerShell 5.1 (every Windows has it) only to clone the repo and install mise and mise's pinned PowerShell 7, then runs everything else, and every later `ws update`, on that PowerShell 7; you don't need one installed. Windows HTTP downloads use `curl.exe` with redirects, retries and checked exit codes.
 
 ```powershell
 $f = "$env:TEMP\bootstrap.ps1"; curl.exe -fsSL --retry 3 -o $f https://raw.githubusercontent.com/ArrushC/workstation/main/bootstrap.ps1
@@ -169,7 +169,7 @@ Restart the shell afterwards so the new profile loads. Nushell is the default lo
 
 **Health and updates.** There is no report mode in `bootstrap.ps1`. Use `mise doctor`, `mise bootstrap status` and `mise dot status` for the tools, host state and dotfiles. `ws update` applies dotfiles, updates the full toolbelt, synchronizes the locked Python/LSP environments, and reuses bootstrap's user integrations (fonts, shortcuts, terminal launchers and settings). GUI app installation/upgrades remain explicit. The GUI apps are `config.windows.toml`'s `[bootstrap.packages]`: `mise bootstrap packages status` lists them as installed or missing, `mise bootstrap packages apply --manager winget` installs the missing ones, and `mise bootstrap packages upgrade --manager winget` updates them. To add one, add a `"winget:<Id>" = "latest"` line (the Id from `winget search`).
 
-A mise version bump reaches Windows through `ws update`'s pull, but the installed mise is then older than `config.toml`'s `min_version` and refuses the new config, and so does every mise shim, including Windows Terminal's Nushell. Re-run `.\bootstrap.ps1` from a Windows PowerShell window to install the new mise.
+A mise version bump reaches Windows through `ws update`'s pull, but the installed mise is then older than `config.toml`'s `min_version` and refuses the new config, and so does every mise shim, including Windows Terminal's Nushell. Re-run `.\bootstrap.ps1` from a Windows PowerShell window (`powershell`, not a shell started through a mise shim) to install the new mise.
 
 Windows Terminal's `settings.json` (Catppuccin Mocha, Nushell default profile) is a tracked `copy` dotfile deployed straight to the Store package's `LocalState`. Warp's `settings.toml` and `keybindings.yaml` (`%LOCALAPPDATA%\warp\Warp\config\`) and theme (`%APPDATA%\warp\Warp\data\themes\`) are tracked too. Both apps rewrite their own files, so record changes made in their UIs with `ws record`. The generated parts are separate: Warp `workstation-*.toml` Tab Configs in `%APPDATA%\warp\Warp\data\tab_configs\`, and the Windows Terminal fragment under `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\workstation\`. Your own Tab Configs and profiles are never touched.
 
@@ -1002,9 +1002,9 @@ The bootstrap scripts clone and pull anonymously. A checkout made while the repo
 
 The key landed but sshd is not using it. On the target, check `/etc/ssh/sshd_config` has `PubkeyAuthentication yes` and `AuthorizedKeysFile .ssh/authorized_keys`, that `~/.ssh` is 700 and `~/.ssh/authorized_keys` is 600, and on SELinux run `restorecon -R -v ~/.ssh`.
 
-### ssh-keygen on Windows opens a passphrase prompt despite -N '""'
+### ssh-keygen on Windows asks for a passphrase
 
-Some PowerShell quoting variants strip the empty-passphrase argument. Re-run interactively and press Enter twice; the rest of the flow is unchanged.
+`bootstrap.ps1` passes an empty passphrase the way its PowerShell needs (`''` on PowerShell 7.3 and later, `'""'` on Windows PowerShell). If it still prompts, press Enter twice; the rest of the flow is unchanged. By hand in PowerShell 7, use `ssh-keygen -t ed25519 -N ''`: there `-N '""'` sets a passphrase of two quote characters.
 
 ### Copying inside a remote Zellij session doesn't reach the Windows clipboard
 

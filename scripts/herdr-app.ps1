@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 # =============================================================================
 # herdr-app.ps1 -- install the Herdr desktop app, and herdr-core (hc) beside it, when
 # they are missing, for this user.
@@ -44,10 +44,10 @@
 # Herdr's installers: releases are not always Authenticode-signed (herdr-core's
 # docs/security.md), so a signature is not required.
 # Every failure warns and exits 0: a failing hook would stop `mise bootstrap`.
-# ASCII only: Windows PowerShell 5.1 reads a BOM-less script in the ANSI code page.
+# PowerShell 7 only (bootstrap.ps1 hands over to it; the tasks run pwsh).
 # scripts/test-herdr-app.ps1 tests it on file:// fixtures in throwaway folders; it never
 # touches the real install folders, Start menu or PATH.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/herdr-app.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/herdr-app.ps1
 # =============================================================================
 [CmdletBinding()]
 param(

@@ -6,7 +6,8 @@ if (-not $Pulled) {
     git -C $repo pull --ff-only --prune
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     # Read the newly pulled script before running the bootstrap, in this same PowerShell
-    # (powershell.exe from the task, pwsh.exe when run by hand).
+    # (pwsh from the task; a wsu that began on an older checkout's task is still on
+    # powershell.exe, and bootstrap.ps1 -MaintenanceOnly moves itself to pwsh).
     & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Pulled @BootstrapArgs
     exit $LASTEXITCODE
 }

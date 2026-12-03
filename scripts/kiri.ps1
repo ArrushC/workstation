@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 # =============================================================================
 # kiri.ps1 -- install Kiri, the container engine and its window, when it is missing, for
 # this user, on a Windows host that has WSL.
@@ -31,10 +31,10 @@
 # setup creates `kiri`), and never moves containers from another engine: that is the
 # person's (README: Kiri).
 # Every failure warns and exits 0: a failing hook would stop `mise bootstrap`.
-# ASCII only: Windows PowerShell 5.1 reads a BOM-less script in the ANSI code page.
+# PowerShell 7 only (bootstrap.ps1 hands over to it; the tasks run pwsh).
 # scripts/test-kiri.ps1 tests it on file:// fixtures with a stand-in for msiexec; it never
 # reaches the real %LOCALAPPDATA%\Kiri or the real installer.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/kiri.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/kiri.ps1
 # =============================================================================
 [CmdletBinding()]
 param(

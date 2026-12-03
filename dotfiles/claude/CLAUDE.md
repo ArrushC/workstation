@@ -145,6 +145,7 @@ The full, always-current inventory of what's installed (with versions) is below.
 - `jcode` 0.99.1
 - `DevToys` 2.0.9.0
 - `nushell` 0.113.1
+- `powershell` 7.7.0
 - `carapace-bin` 1.8.0
 
 ### Linux toolbelt (config.linux.toml)

@@ -122,6 +122,10 @@ codex = "0.172.0"
 "github:1jehuang/jcode" = { version = "0.99.1", platforms = { linux-x64 = { asset_pattern = "jcode-linux-x86_64.tar.gz", rename_exe = { "jcode-linux-x86_64" = "jcode" } }, windows-x64 = { asset_pattern = "jcode-windows-x86_64.tar.gz", rename_exe = { "jcode-windows-x86_64.exe" = "jcode.exe" } } } }
 "github:DevToys-app/DevToys" = { version = "2.0.9.0", platforms = { linux-x64 = { asset_pattern = "devtoys.cli_linux_x64_portable.zip", rename_exe = { "DevToys.CLI" = "devtoys.cli" } }, windows-x64 = { asset_pattern = "devtoys.cli_win_x64_portable.zip" } } }   # CLI only; per-platform assets
 nushell = { version = "0.113.1", os = ["windows"] }   # Windows default shell (WT); launched via %LOCALAPPDATA%\mise\shims\nu.exe
+# PowerShell 7: what bootstrap.ps1 hands over to after its Windows PowerShell 5.1 seed (clone,
+# mise, this pin), and what every .ps1 task and wsu run on. Per-user zip, no UAC; winget's
+# package is a machine-wide MSI and the Store's can't be started from WSL.
+powershell = { version = "7.7.0", os = ["windows"] }
 "github:carapace-sh/carapace-bin" = { version = "1.8.0", os = ["windows"], asset_pattern = "carapace-bin_{{version}}_windows_amd64.zip" }   # Nushell's Tab completion for ~1000 CLIs (config.nu's external completer)
 # dnGrep and LogExpert (portable GUI tools) are not installed. Uncommenting a pin brings it
 # back (its mise.lock entry is kept), with the matching line in bootstrap.ps1's $MiseShortcuts
