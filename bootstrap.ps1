@@ -4,7 +4,9 @@
 # clones this repo, writes miserc.toml (windows) and runs `mise bootstrap
 # --only dotfiles,tools` (the dotfiles and every CLI tool), then `mise bootstrap
 # --only packages` (config.windows.toml's winget GUI apps), then the steps under
-# RUN SEQUENCE. The one admin step: SSHFS-Win raises UAC (two prompts on a host
+# RUN SEQUENCE. Only the start runs on Windows PowerShell 5.1 (the one every Windows has):
+# the clone, mise, and mise's pinned PowerShell 7, which then runs the checkout's copy of
+# this script for everything else (Install-Pwsh). The one admin step: SSHFS-Win raises UAC (two prompts on a host
 # without WinFsp); declining it, or -SkipElevated, skips only that app.
 # Run it as README.md's Windows setup shows. $env:GITHUB_TOKEN is optional (mise
 # uses it to lift GitHub's API rate limit). Health: mise doctor, mise
@@ -429,6 +431,59 @@ function Invoke-ToolInstall {
         if (-not (Get-Command $app.Cmd -ErrorAction SilentlyContinue)) {
             Write-Warn "$($app.Name) not on PATH — install it yourself when you want it; its dotfiles still deploy."
         }
+    }
+}
+
+# pwsh.exe to run the rest on: mise's pinned PowerShell 7 (config.toml), installed here when
+# it is missing, by its real path (an older mise than min_version refuses through every
+# shim). -SkipToolInstall, or a failed install, falls back to a pwsh on PATH. $null: none.
+function Install-Pwsh {
+    if (-not $SkipToolInstall) {
+        foreach ($d in @($WsRoot, $WsBin, $WsStamps)) {
+            if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+        }
+        Install-Mise
+        Update-SessionPath
+        Initialize-MiseEnv
+        $exe = Get-MiseToolExe -Tool 'powershell' -Exe 'pwsh.exe'
+        if (-not $exe -and (Get-Command mise -ErrorAction SilentlyContinue)) {
+            Write-Log "Installing PowerShell 7 (mise's pin; the rest of the bootstrap runs on it)..."
+            Invoke-Native { & mise -C $env:USERPROFILE install powershell 2>&1 | ForEach-Object { Write-Host "  $_" } }
+            $exe = Get-MiseToolExe -Tool 'powershell' -Exe 'pwsh.exe'
+        }
+        if ($exe) { return $exe }
+    }
+    $onPath = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath) { return $onPath.Source }
+    return $null
+}
+
+# The PowerShell 7 that takes over from Windows PowerShell after the clone; $null when this
+# already is PowerShell 7. With -Install it installs mise's when missing and stops the
+# bootstrap if there is still none; without, it only looks (mise's, then PATH).
+function Get-HandoverShell {
+    param([switch]$Install)
+    if ($PSVersionTable.PSEdition -eq 'Core') { return $null }
+    if ($Install) {
+        $pwsh = Install-Pwsh
+        if (-not $pwsh) {
+            Write-Fail "PowerShell 7 is needed for the rest of the bootstrap and mise could not install it (see above; a network or GitHub rate-limit failure usually passes on a re-run of .\bootstrap.ps1). Or install it yourself (winget install Microsoft.PowerShell) and re-run."
+        }
+        return $pwsh
+    }
+    $exe = Get-MiseToolExe -Tool 'powershell' -Exe 'pwsh.exe'
+    if ($exe) { return $exe }
+    $onPath = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath) { return $onPath.Source }
+    return $null
+}
+
+# The switches and values in $Bound as an argument list for `pwsh -File`.
+function ConvertTo-ArgumentList {
+    param([System.Collections.IDictionary]$Bound)
+    foreach ($k in $Bound.Keys) {
+        $v = $Bound[$k]
+        if ($v -is [switch] -or $v -is [bool]) { if ([bool]$v) { "-$k" } } else { "-$k"; "$v" }
     }
 }
 
@@ -1055,27 +1110,36 @@ function Invoke-InstallBurntToast {
         return
     }
 
-    if (Get-Module -ListAvailable -Name BurntToast -ErrorAction SilentlyContinue) {
-        Write-Ok "BurntToast already installed"
-        return
-    }
-
-    Write-Log "Installing BurntToast PowerShell module (CurrentUser scope)..."
-
+    # For Windows PowerShell, not this PowerShell 7: notify.sh starts powershell.exe from WSL
+    # (the WSL PATH has only that one), and each edition has its own CurrentUser module
+    # folder. PSModulePath is cleared for the child, or it inherits this shell's and can't
+    # load its own PowerShellGet. PSGallery is Untrusted by default, so Install-Module would
+    # prompt; trust it so the install runs unattended (a missing PSGallery is skipped).
+    $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $install = @'
+$ErrorActionPreference = 'Stop'
+if (Get-Module -ListAvailable -Name BurntToast -ErrorAction SilentlyContinue) { exit 10 }
+$repo = Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue
+if ($repo -and $repo.InstallationPolicy -ne 'Trusted') { Set-PSRepository -Name PSGallery -InstallationPolicy Trusted }
+Install-Module -Name BurntToast -Scope CurrentUser -Force -AllowClobber
+exit 0
+'@
+    $savedModulePath = $env:PSModulePath
     try {
-        # PSGallery is Untrusted by default, so Install-Module would prompt; trust
-        # it so the install runs unattended (a missing PSGallery is skipped).
-        $repo = Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue
-        if ($repo -and $repo.InstallationPolicy -ne 'Trusted') {
-            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -ErrorAction Stop
-        }
-        Install-Module -Name BurntToast -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
-        Write-Ok "BurntToast installed"
+        $env:PSModulePath = $null
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($install))
+        $out = @(Invoke-Native { & $ps51 -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1 | ForEach-Object { "$_" } })
+        $code = $LASTEXITCODE
     } catch {
-        Write-Warn "BurntToast install failed: $_"
-        Write-Warn "  Claude Code WSL2 notifications will fall back to a MessageBox dialog."
-        Write-Warn "  Retry manually:  Install-Module BurntToast -Scope CurrentUser"
+        $out = @("$_"); $code = 1
+    } finally {
+        $env:PSModulePath = $savedModulePath
     }
+    if ($code -eq 10) { Write-Ok "BurntToast already installed"; return }
+    if ($code -eq 0) { Write-Ok "BurntToast installed (Windows PowerShell, CurrentUser scope)"; return }
+    Write-Warn "BurntToast install failed: $(($out | Where-Object { $_.Trim() } | Select-Object -Last 1))"
+    Write-Warn "  Claude Code WSL2 notifications will fall back to a MessageBox dialog."
+    Write-Warn "  Retry in a Windows PowerShell window:  Install-Module BurntToast -Scope CurrentUser"
 }
 
 function Invoke-ClaudeSettingsMerge {
@@ -1109,7 +1173,7 @@ function Invoke-ClaudeSettingsLocalSeed {
 
 # The official installer verifies claude.exe against the signed manifest and it
 # self-updates: not a mise tool, nor a winget GUI app (no Uninstall key). A child
-# powershell.exe runs it because it calls `exit` on its error paths.
+# of this same PowerShell runs it because it calls `exit` on its error paths.
 function Invoke-InstallClaudeCode {
     if ($SkipToolInstall) {
         Write-Log "Claude Code install skipped (-SkipToolInstall)"
@@ -1123,7 +1187,7 @@ function Invoke-InstallClaudeCode {
         $tmp = Join-Path $env:TEMP "claude-install-$PID.ps1"
         try {
             Invoke-CurlRequest -Uri "https://claude.ai/install.ps1" -OutFile $tmp
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tmp
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $tmp
             if ($LASTEXITCODE -ne 0) { throw "installer exited with code $LASTEXITCODE" }
             Write-Ok "Claude Code installed (launcher in ~\.local\bin; self-updates)"
         } catch {
@@ -1197,7 +1261,10 @@ function Invoke-EnsureSshKey {
         New-Item -ItemType Directory -Force -Path $sshDir | Out-Null
     }
 
-    ssh-keygen -t ed25519 -f $SshKey -N '""' -C "$env:USERNAME@$env:COMPUTERNAME"
+    # An empty passphrase: PowerShell 7.3+ passes '' as an empty argument; Windows PowerShell
+    # drops it, and needs '""' (which 7.3+ would pass as a two-character passphrase).
+    $noPassphrase = if ($PSVersionTable.PSVersion -ge [version]'7.3') { '' } else { '""' }
+    ssh-keygen -t ed25519 -f $SshKey -N $noPassphrase -C "$env:USERNAME@$env:COMPUTERNAME"
     if ($LASTEXITCODE -ne 0) {
         Write-Fail "ssh-keygen failed"
     }
@@ -1210,7 +1277,9 @@ function Invoke-EnsureSshKey {
 
 # Get the checkout current, then run the rest from the checkout's own bootstrap.ps1:
 # PowerShell runs the copy it parsed, so after a pull old code would drive the new
-# tree. The re-run (same switches, minus -Reinstall/-Yes) skips this block.
+# tree. The re-run (same switches, minus -Reinstall/-Yes) skips this block. Started from
+# Windows PowerShell, the re-run is on PowerShell 7 (Get-HandoverShell installs mise's):
+# everything below this block runs there.
 if (-not $MaintenanceOnly -and -not $env:WORKSTATION_BOOTSTRAP_PULLED) {
     if ($Reinstall) { Invoke-Reinstall }
     Invoke-Preflight
@@ -1220,7 +1289,22 @@ if (-not $MaintenanceOnly -and -not $env:WORKSTATION_BOOTSTRAP_PULLED) {
     foreach ($k in $PSBoundParameters.Keys) {
         if ($k -notin 'Reinstall', 'Yes') { $pass[$k] = $PSBoundParameters[$k] }
     }
-    & (Join-Path $RepoPath "bootstrap.ps1") @pass
+    $next = Join-Path $RepoPath "bootstrap.ps1"
+    $pwsh = Get-HandoverShell -Install
+    if ($pwsh) {
+        $passArgs = @(ConvertTo-ArgumentList $pass)
+        & $pwsh -NoProfile -ExecutionPolicy Bypass -File $next @passArgs
+    } else {
+        & $next @pass
+    }
+    exit $LASTEXITCODE
+}
+# A run that skipped the block above but is on Windows PowerShell (-MaintenanceOnly from a
+# wsu that began before this host had PowerShell 7) moves over too when one is installed.
+$pwsh = Get-HandoverShell
+if ($pwsh) {
+    $passArgs = @(ConvertTo-ArgumentList $PSBoundParameters)
+    & $pwsh -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @passArgs
     exit $LASTEXITCODE
 }
 if (-not $MaintenanceOnly) {

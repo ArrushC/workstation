@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 # =============================================================================
 # wezterm-nightly.ps1 -- install or update WezTerm's nightly build for this user.
 #
@@ -28,11 +28,11 @@
 # points the Start Menu shortcut at <Root>\current\wezterm-gui.exe, so the shortcut and a
 # taskbar pin survive updates (and a deleted shortcut comes back, even offline).
 # Every failure warns and exits 0: a failing hook would stop `mise bootstrap`.
-# ASCII only: Windows PowerShell 5.1 reads a BOM-less script in the ANSI code page.
+# PowerShell 7 only (bootstrap.ps1 hands over to it; the tasks run pwsh).
 # scripts/test-wezterm-nightly.ps1 tests it against file:// URLs (-BaseUrl), with
 # throwaway registry keys (-ToastKey, -EnvKey) and folders (-Root, -ShortcutDir, -DataDir);
 # its fake builds can't run, so -NoConfigCheck skips step 4's check for them.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/wezterm-nightly.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/wezterm-nightly.ps1
 # =============================================================================
 [CmdletBinding()]
 param(
@@ -46,14 +46,6 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-# Windows PowerShell 5.1 inherits pwsh 7's PSModulePath when its parent isn't PowerShell
-# (pwsh -> mise -> powershell: every post-tools task under a `wsu` typed in pwsh 7; also
-# anything started from WSL). pwsh's modules then come first and 5.1 loads pwsh's
-# Expand-Archive, which fails here ('Cannot find an overload for "ExtractToDirectory"').
-# Reset it to the machine value; test-wezterm-nightly.ps1 holds this.
-if ($PSVersionTable.PSEdition -ne 'Core') {
-    $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
-}
 # Get-Url, Get-Sha256.
 . (Join-Path $PSScriptRoot 'lib\fetch.ps1')
 $zipName = 'WezTerm-windows-nightly.zip'
@@ -271,7 +263,7 @@ try {
             if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
             Move-Build $content $dest
             # A non-recursive delete removes the junction itself (RemoveDirectory), never what it
-            # points to. No cmd /c rmdir: 5.1 turns cmd's stderr into a terminating error.
+            # points to. No cmd /c rmdir: its stderr would be one more thing to swallow.
             if (Test-Path -LiteralPath $current) { [IO.Directory]::Delete($current) }
             New-Item -ItemType Junction -Path $current -Target $dest | Out-Null
             [IO.File]::WriteAllText($stamp, $want)

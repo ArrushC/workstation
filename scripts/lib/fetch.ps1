@@ -4,8 +4,7 @@
 # It gives them Get-Url, Get-Sha256, Test-Sha256 and Get-WslDistro, and defines nothing
 # else: no output, no state. bootstrap.ps1 keeps its own Invoke-CurlRequest (it runs
 # before a checkout exists and sends headers).
-# Windows PowerShell 5.1 and pwsh; ASCII only (5.1 reads a BOM-less file in the ANSI code
-# page). scripts/test-kiri.ps1 and scripts/test-herdr-app.ps1 test these functions.
+# PowerShell 7, as the scripts that use it. scripts/test-kiri.ps1 and scripts/test-herdr-app.ps1 test these functions.
 
 # curl.exe with bootstrap.ps1's Invoke-CurlRequest flags: retries, and a stalled transfer
 # aborts instead of hanging; redirects over https only.
@@ -21,8 +20,7 @@ function Get-Url([string]$Uri, [string]$OutFile) {
     }
 }
 
-# The file's SHA-256 in lower-case hex. Hashes a stream with .NET: Get-FileHash lives in
-# a module that doesn't load when 5.1 inherits pwsh 7's PSModulePath.
+# The file's SHA-256 in lower-case hex.
 function Get-Sha256([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
     try {

@@ -544,6 +544,17 @@ checksum = "sha256:a8ab3034ca5b3ec8476e9ee73b1dc334b6d8e93edaaf224b3d2a5205e2cbf
 url = "https://github.com/anomalyco/opencode/releases/download/v2.4.2/opencode-windows-x64.zip"
 url_api = "https://api.github.com/repos/anomalyco/opencode/releases/assets/793781518"
 
+[[tools.powershell]]
+version = "7.7.0"
+backend = "aqua:PowerShell/PowerShell"
+specifiers = ["7.7.0"]
+
+[tools.powershell."platforms.windows-x64"]
+checksum = "sha256:7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f"
+checksum_source = "mise-versions"
+url = "https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip"
+url_api = "https://api.github.com/repos/PowerShell/PowerShell/releases/assets/732756791"
+
 [[tools.process-compose]]
 version = "1.124.0"
 backend = "aqua:F1bonacc1/process-compose"

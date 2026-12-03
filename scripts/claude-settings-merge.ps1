@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 # =============================================================================
 # claude-settings-merge.ps1 -- Windows' three-layer ~/.claude/settings.json merge, with
 # scripts/lib/claude-settings-merge.jq, the filter scripts/lib/claude-settings-merge.sh runs:
@@ -15,7 +15,7 @@
 # jq -a writes non-ASCII as \u escapes, so its output reads the same whatever the
 # console's code page. ASCII only: Windows PowerShell 5.1 reads a BOM-less script in the
 # ANSI code page. scripts/test-claude-settings-merge.ps1 tests it with -Dest.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/claude-settings-merge.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/claude-settings-merge.ps1
 # =============================================================================
 [CmdletBinding()]
 param(

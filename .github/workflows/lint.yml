@@ -210,10 +210,11 @@ jobs:
       - name: Run PSScriptAnalyzer
         shell: pwsh
         run: ./scripts/check-ps.ps1
-  # Both Windows shells on one runner. `shell:` does NOT accept expressions
-  # (a `${{ matrix.shell }}` matrix fails workflow validation with zero jobs),
-  # so the two legs are explicit steps; `if: always()` makes the pwsh leg
-  # report even when the 5.1 leg fails.
+  # One runner, PowerShell 7 for everything; the three tests of code that also runs on
+  # Windows PowerShell 5.1 (bootstrap.ps1's start: curl, mise; ws-agent's forwarder) run on
+  # both. `shell:` does NOT accept expressions (a `${{ matrix.shell }}` matrix fails
+  # workflow validation with zero jobs), so those legs are explicit steps; `if: always()`
+  # makes the pwsh leg report even when the 5.1 leg fails.
   windows-http:
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.windows != 'false' }}
@@ -227,19 +228,11 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/test-curl.ps1
-      - name: Test config.local.toml writer (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-config-local.ps1
-      - name: Test config.local.toml writer (pwsh)
+      - name: Test config.local.toml writer
         if: always()
         shell: pwsh
         run: ./scripts/test-config-local.ps1
-      - name: Test SSH host launchers (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-ssh-launchers.ps1
-      - name: Test SSH host launchers (pwsh)
+      - name: Test SSH host launchers
         if: always()
         shell: pwsh
         run: ./scripts/test-ssh-launchers.ps1
@@ -259,51 +252,27 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/test-ws-agent-forward.ps1
-      - name: Test winget GUI apps (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-winget-apps.ps1
-      - name: Test winget GUI apps (pwsh)
+      - name: Test winget GUI apps
         if: always()
         shell: pwsh
         run: ./scripts/test-winget-apps.ps1
-      - name: Test the Nerd Font step (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-python-fonts.ps1
-      - name: Test the Nerd Font step (pwsh)
+      - name: Test the Nerd Font step
         if: always()
         shell: pwsh
         run: ./scripts/test-python-fonts.ps1
-      - name: Test Claude Code settings merge (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-claude-settings-merge.ps1
-      - name: Test Claude Code settings merge (pwsh)
+      - name: Test Claude Code settings merge
         if: always()
         shell: pwsh
         run: ./scripts/test-claude-settings-merge.ps1
-      - name: Test WezTerm nightly installer (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-wezterm-nightly.ps1
-      - name: Test WezTerm nightly installer (pwsh)
+      - name: Test WezTerm nightly installer
         if: always()
         shell: pwsh
         run: ./scripts/test-wezterm-nightly.ps1
-      - name: Test Herdr app installer (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-herdr-app.ps1
-      - name: Test Herdr app installer (pwsh)
+      - name: Test Herdr app installer
         if: always()
         shell: pwsh
         run: ./scripts/test-herdr-app.ps1
-      - name: Test Kiri installer (Windows PowerShell 5.1)
-        if: always()
-        shell: powershell
-        run: ./scripts/test-kiri.ps1
-      - name: Test Kiri installer (pwsh)
+      - name: Test Kiri installer
         if: always()
         shell: pwsh
         run: ./scripts/test-kiri.ps1
