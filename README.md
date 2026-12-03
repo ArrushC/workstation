@@ -33,7 +33,7 @@ Every host installs the whole toolbelt its OS declares, specialist tools include
 
 **System steps and sudo.** dnf packages, `/etc` files and zsh as the login shell need sudo. `bootstrap.sh` checks once: cached sudo or a password prompt that succeeds means they run; a failed prompt saves `sudo = "no"` in `config.local.toml`, and from then on `bootstrap.sh`, `mise run update` and `ws update` skip them (`mise bootstrap --skip packages,files`) while everything user-level still installs. An unattended run with no terminal skips them for that run only. To apply them later, get sudo and re-run `./bootstrap.sh`. `mise run health` shows the state in its "system steps" row.
 
-**Lingering (Linux).** systemd normally stops your user services when your last login session ends: a dropped VPN, a closed SSH connection or a suspended laptop is enough. Lingering keeps your user manager running without a session and starts it at boot, so herdr-core's kept shells (its `hc-serve-*` and `hc-hold-*` units), pueued (`dev.mise.pueued`) and `ws-agent serve` (`dev.mise.ws-agent-serve`) carry on. `bootstrap.sh` turns it on for your account, with or without sudo and without ever prompting: it tries `loginctl enable-linger` as you, then `sudo -n`, and believes only the `Linger` property it reads back. Where neither is allowed it warns, names the command and carries on; an administrator runs `sudo loginctl enable-linger <user>` once. A host set up before this gets it from its next `ws update` (the `final` hook's `linger` task runs the same step). Local and directory (SSSD, AD, LDAP) accounts work alike. Nothing else changes: not `KillUserProcesses`, logind, polkit or sudoers.
+**Lingering (Linux).** systemd normally stops your user services when your last login session ends: a dropped VPN, a closed SSH connection or a suspended laptop is enough. Lingering keeps your user manager running without a session and starts it at boot, so herdr-core's kept shells (its `hc-serve-*` and `hc-hold-*` units) and pueued (`dev.mise.pueued`) carry on. `bootstrap.sh` turns it on for your account, with or without sudo and without ever prompting: it tries `loginctl enable-linger` as you, then `sudo -n`, and believes only the `Linger` property it reads back. Where neither is allowed it warns, names the command and carries on; an administrator runs `sudo loginctl enable-linger <user>` once. A host set up before this gets it from its next `ws update` (the `final` hook's `linger` task runs the same step). Local and directory (SSSD, AD, LDAP) accounts work alike. Nothing else changes: not `KillUserProcesses`, logind, polkit or sudoers.
 
 ```bash
 loginctl show-user "$USER" -p Linger --value   # yes / no
@@ -628,288 +628,23 @@ or empty target. `verify --include <path>` can limit a restore drill; temporary 
 removed afterwards. Run `ws backup verify` from your existing scheduler for periodic restore
 checks. Snapshot pruning and scheduling remain explicit restic/system scheduler operations.
 
-## Agent orchestration
+## Removed: ws-agent
 
-Every Claude Code session decides by itself how to run a development request; you don't
-pick a mode or invoke a skill. The policy is the `## Orchestration` section of
-`dotfiles/claude/CLAUDE.md` (deployed to `~/.claude/CLAUDE.md`), and a SessionStart hook
-(the `workstation-orchestration` plugin) gives each session one line about its repository:
+`ws-agent` (queued agent jobs, its `serve` service, inbox, panel and the `workstation-orchestration` Claude Code plugin) is gone from this repository. Removing it here doesn't remove what an earlier `ws update` installed, so run this once on each Linux host that had it, after `ws update`:
 
-```
-[orchestration] svn ~/src/foo ^/trunk@4123 | jobs: allowed; queue 0/1 running, 1 queued | here: a3f2c1 succeeded (review)
+```bash
+~/.config/mise/scripts/retire-ws-agent.sh         # lists what it would remove
+~/.config/mise/scripts/retire-ws-agent.sh --yes   # removes it
 ```
 
-| Work | Runs as |
-|---|---|
-| Questions, small or single-file changes | directly in the session |
-| Separable parallel work (searches, investigations, implement then review) | subagents; git writers get worktrees, SVN writers never share a working copy |
-| Long or multi-stage work that should outlive the session | a queued job (`ws-agent run`), in a repository you allowed, on the engines (Claude Code, Codex) you allowed for it |
+It stops and removes the `dev.mise.ws-agent-serve` user service, `~/.local/bin/ws-agent`, `~/.claude/skills/workstation-orchestration` and its key in `~/.claude/settings.json`, `~/.config/workstation/agents.toml`, the `agent-*` state under `~/.local/state/workstation` (job records, patches and logs) and pueue's `agents` group when it is empty. pueue and pueued, bubblewrap, subversion, Codex and every other `ws` state stay. On Windows, in PowerShell:
 
-### Queued jobs (`ws agent`, also `ws-agent`; Linux)
-
-A job is a headless agent on an engine its repository allows: Claude Code (`claude -p`) or
-Codex (`codex exec`), with this host's own logins. It works in a private working copy of
-the repository at the base recorded when you asked: SVN `URL@rev` (a fresh checkout) or a git
-commit (a worktree on branch `ws-agent/<id>`). pueue's group `agents` queues them, two at a
-time by default (`[queue] parallel` in `~/.config/workstation/agents.toml`), and keeps their
-output (`pueue log <task>`). The job never commits, pushes or otherwise writes to the
-repository: it ends with a patch you review and apply.
-
-```sh
-ws-agent allow ~/src/foo [--command 'make *'] [--engine claude --engine codex] [--check 'make test']
-               [--fix-rounds 1] [--review claude] [--network]   # once per repository, in your own terminal
-ws-agent repos | ws-agent disallow ~/src/foo
-ws-agent ls [--all]          # jobs of this repository, with their state
-ws-agent result <id> [--diff] # the job's report, changes per file, how to apply; --diff prints the patch
-ws-agent show <id>           # base, attempts, session, the conversation, the end of its log
-ws-agent tell <id> "..."     # your follow-up: after its current turn, or resuming it (answer: to its question)
-ws-agent interrupt <id> "..." # stop its running turn now; it resumes the same session with your message
-ws-agent cancel <id>         # stop it; the working copy stays for a look
-ws-agent retry <id>          # failed/interrupted: shows what is there, then resumes the same session
-ws-agent publish <id>        # write the result back as the repository's publish settings say (below)
-ws-agent close <id>          # after review: delete the working copy, keep the result
-ws-agent close --empty       # the same for every succeeded job whose patch is empty
-ws-agent inbox | accept <id> | dismiss <id>   # what a watched source found (below)
-ws-agent ui                  # jobs and the inbox in one fzf list: enter pages a result, alt-t/r/c/x/a/d act
-ws-agent panel open [host]   # the same in a browser, while the command runs (below)
-ws-agent fleet               # the same lists from this host and your other hosts (ws-agent ui --fleet: the picker)
-ws-agent fleet add <host>    # an SSH alias from your ~/.ssh/config; your own terminal only
-ws-agent serve [--once]      # the always-on loop the ws-agent-serve service runs (below)
-ws-agent pause | resume      # hold the queue (running jobs finish) / start it again
-ws-agent doctor              # each engine's login and cooldown, the sandbox, pueued, svn, the registry, disk
+```powershell
+Remove-Item ~\.local\bin\ws-agent, ~\.local\bin\ws-agent.cmd, ~\.local\bin\ws-agent.ps1 -ErrorAction Ignore
+Remove-Item ~\.claude\skills\workstation-orchestration -Recurse -ErrorAction Ignore
 ```
 
-- **Per repository** (`allow` flags; `allow` again replaces them):
-  - `--engine`: which engines its jobs may run on, in preference order (default `claude`).
-    `codex` sends the code it reads to OpenAI: for company code that needs your
-    organization's authorization for OpenAI, separate from Claude's.
-  - `--check`: commands ws-agent runs on each job's result.
-  - `--fix-rounds`: how many times a failing check goes back to the engine (default 1).
-  - `--review`: a second-opinion review by one of its engines.
-  - `--network`: lets the agent's commands and the checks reach the network (off by default).
-- **Watched work**: sources per repository, again only from your own terminal.
-  - SVN: `ws-agent watch <path> --url ^/trunk [--mode observe|act|off] [--author A]... [--rule "…"]...
-    [--interval 5m]`. Revisions committed on the URL after you run it (no backlog) become candidates, read
-    with your own svn credentials; nothing is written to the server. An accepted one becomes a review job whose
-    copy holds only the directories that revision touched, with its diff and log entry beside the copy.
-  - GitHub: `ws-agent github <path> [--mode …] [--login L]...` (default: your gh login). An issue or comment on
-    the repository's github.com remote that starts with `/agent` from a listed login, made after you run it, is
-    a request. Its job starts from the pull request's head, or else the default branch. The commit is read with
-    `git ls-remote origin` and fetched into the object store only: your branches, remote-tracking refs and
-    `FETCH_HEAD` stay as they are. Nothing is fetched while `origin` isn't that GitHub repository. A later `/agent` on
-    the same issue goes to its open job. Polls use your gh login, read only: nothing is posted back.
-  - `--follow` (GitHub): while a thread's job is open, a comment there by a listed login needs no `/agent`. It
-    answers the job's question if it asked one, otherwise it adds to the request. Nobody else's comment ever
-    reaches a job, nor one posted through an app or a bot account, nor one that was edited or written before
-    the job began. At most 10 a day reach one job. A comment whose first line is `/agent stop` stops the
-    thread's job, with or without `--follow`; on a thread with no open job it does nothing.
-  - `--infer issues` and `--infer ci` (GitHub, with at least one `--rule "…"`): work nobody asked the agent for
-    by name. A new issue by a listed login (never a pull request), and a commit at the tip of the default
-    branch whose push runs failed, pushed by one, become candidates: one per issue, one per commit. They take
-    the path SVN revisions take: your rules, a triage check, then the inbox in `observe` mode or a job in `act`.
-    From when you switch it on: no backlog. Only listed logins' words go into such a job's task. Nothing is
-    acknowledged or asked on an issue nobody addressed to the agent, and talk there isn't a follow-up: a
-    comment starting with `/agent` is. Its result is still published if you switched that on.
-  - `ws-agent history [job | inbox id | #number]` shows what serve decided about each request (queued, in the
-    inbox, ignored by triage, not admitted, and why) and what it wrote for each job.
-  - A job made from a source runs on someone else's code (a pull request, any committer's revision). It doesn't
-    load that copy's own `.claude` settings (their hooks) or its `.mcp.json`. Jobs you start yourself still do.
-  - `unwatch` and `ungithub` stop them.
-  - What they find passes fixed rules first: the repository is still allowed, the source isn't `off`, the author
-    or login is listed (GitHub needs `--login`; an SVN watch without `--author` takes anyone), the item is new,
-    and at most 10 jobs a day come from one source.
-  - In `observe` mode (the default) it then waits in the inbox for you. `ws-agent inbox [--all] [--json]` lists it,
-    `ws-agent inbox --show <id>` prints one item (the author's words are shown, never followed), `ws-agent accept
-    <id> [--note "…"]` queues it as a job at the base the source recorded, and `ws-agent dismiss <id>` drops it.
-    The session line shows `inbox N` for the repository.
-  - Settings land in `[repo."<path>".watch]` and `[repo."<path>".github]`. A mode ws-agent doesn't know reads
-    as `off`.
-  - In `act` mode, a revision triage accepts and every GitHub request becomes a job straight away; anything
-    triage isn't sure about still goes to the inbox. So does a candidate that can't start now: the daily cap,
-    low disk, or a base that couldn't be fetched three times. Turning a watch off and on again, or disallowing
-    a repository and allowing it again, starts it from then: no backlog.
-- **Publishing** (off until you turn it on, per repository, from your own terminal): `ws-agent publish-to <path>
-  --mode manual|auto [--comment] [--draft-pr] [--svn-branch ^/branches/ws-agent]` names what ws-agent may write
-  back for that repository's jobs. Nothing else is ever written.
-  - `--comment`: the job's report as a comment on the GitHub issue or pull request that asked. Its first line
-    says an agent wrote it; the job's summary is quoted and can't mention or link anyone.
-  - `--draft-pr`: the job's patch as one commit on a new branch `ws-agent/<id>`, opened as a draft pull request.
-    Your branches, index and working tree aren't touched, and an existing branch is never written.
-    - Only the job's own commit goes out. The job's base must already be on the target branch at origin, so a
-      fork pull request's commits and your own unpushed commits are never pushed.
-    - Your repository's own `pre-push` hook runs for that push and can refuse it.
-    - A request made on a pull request from the same repository targets that pull request's branch; if GitHub
-      can't say which branch that is, nothing is published.
-    - A patch that touches `.github/` (workflows run with the repository's secrets as soon as a branch is
-      pushed) is never published automatically; by hand it needs `--allow-workflows`.
-  - `--svn-branch`: the patch committed to a new branch under that path, in one revision, for a job you started
-    yourself. The path can't be trunk, inside it, or inside or above a watched URL. A watched revision's review
-    is never committed.
-  - `manual`: only `ws-agent publish <id>` writes (`--dry-run` shows what it would write). `auto`: serve also
-    publishes a job that came from a source once it succeeds with passing checks; a repository with no checks,
-    or a job of your own, is never published automatically. Neither is a job that finished before you switched
-    `auto` on, nor anything while the queue is paused. A job is published once, and at most 5 jobs a day per
-    source go out automatically. A job whose reviewer (`--review`) had concerns is left for you. If serve
-    gives up on a job (three failures, or a comment that may already have been posted), it tells you once;
-    `ws-agent publish <id>` is then yours to run.
-  - `--ack` and `--questions` (GitHub, `auto` only) let serve speak in the thread while a job lives: one
-    comment when a request becomes a job (and one if it is stopped from the thread), and the job's question
-    when it needs an answer, at most 3 per job. Fixed wording that names the job; a question's own text sits in
-    a code fence. Switching either on says nothing about jobs that were already there. A comment that may or
-    may not have been posted is never sent again and holds back the job's later ones: you get a notice, and
-    `ws-agent publish <id> --seen` settles it once you've looked at the thread.
-  - `--pr-updates` (with `--draft-pr`): a job whose draft pull request is open is *delivered* (`ws-agent ls` says
-    so) and, with `github --follow`, followed there:
-    - a comment, a review with words or a review comment by a listed login reaches the job as a follow-up;
-    - failed checks on the commit ws-agent pushed are told to it once per commit, with the end of each failing
-      log beside its copy, at most twice per job;
-    - when it has reworked the change and your checks pass, one more commit goes onto its own `ws-agent/<id>`
-      branch with a short note on the pull request, at most 5 times. Only while that branch's tip at origin is
-      still the commit ws-agent pushed: once anyone else commits to it, nothing more is pushed. Before each push
-      GitHub is asked whether the pull request is still open and still that branch; a push that fails three
-      times is left to you, with one notice (`ws-agent publish <id>` tries again).
-    - when the pull request is merged or closed, the job is closed (its copy removed, its result kept).
-    It never marks a pull request ready, merges it, or resolves a review thread.
-  - `ws-agent publish-to <path> --mode off` stops it.
-- **The panel** (`ws-agent panel open`, in your own terminal): prints an address for your browser and serves
-  this host's jobs and inbox there until you press ctrl-c.
-  - It shows, in this order: what waits and for whom (your answer, your review, CI, the engine), what is
-    wrong (nothing when all is well), and one piece of work with its report, changed files, patch, log and
-    what happened to it. A row's `#id` in the address returns to it.
-  - It can do what `ws-agent ui` does: tell or answer, interrupt, cancel, retry, close, accept, dismiss. There is
-    no way in it to start work, to change what agents may touch or where they publish, or to publish.
-  - It listens on a Unix socket in your runtime directory. What your browser opens is a `127.0.0.1` port on
-    the machine you sit at, relayed to that socket: it lets in your own user only, and the address carries a
-    key for that run (kept by the page, never in a cookie). `ws-agent panel open <host>` shows one of your
-    fleet hosts' panels through `ssh -L` between two sockets: nothing is installed or left running there, and
-    it ends when the command does.
-- **serve** (`ws-agent serve`, run by the `dev.mise.ws-agent-serve` user service): every 30 s it
-  - resumes interrupted jobs (a reboot, a killed pueued), at most twice per job;
-  - requeues jobs waiting for an engine once one is out of its cooldown;
-  - polls the watched sources.
-
-  It never starts a paused queue. While the state directory's disk has under 10 GiB or 15 % free, source work
-  waits in the inbox and `run` warns. One serve runs per host; its log is
-  `~/.local/state/workstation/agent-serve.log`. Once a source is configured, the session line shows `serve
-  up` or `serve down`, and `ws-agent doctor` shows the last tick.
-- **Per host**, by hand in `agents.toml` (kept when `allow` rewrites the file; a file ws-agent
-  can't parse is never overwritten):
-  - `[queue] parallel = 2`, and `[engines.codex] parallel = 1` / `model = "…"`.
-  - `[sandbox] hide = ["/data/svn"]`: more directories jobs must not read.
-  - `[notify] desktop = false`.
-  - Claude Code sessions can't edit this file (the global secret guard denies it).
-- **Engines**:
-  - Each attempt runs on the first engine the repository allows that is logged in and not
-    cooling down.
-  - A temporary provider or network error retries the same session after 15 s, 60 s and
-    240 s.
-  - A usage limit cools that engine down until its reset (or an hour) and hands the job to
-    the next allowed engine, with a note on what the first one did. With none left the job is
-    `waiting`.
-  - A repository that allows only Claude never runs on Codex.
-- **Conversations**: `tell` (or `answer`, for a job that `needs-you`) keeps your words in the
-  job's `thread.jsonl` beside its reports, and `show` prints them.
-  - A running or queued job gets them after its current turn, in the same session.
-  - A finished, waiting or interrupted one resumes its session with them.
-  - A message that lands while a job is finishing still reaches it: the job requeues itself.
-  - Closed and cancelled jobs take no messages.
-- **Hearing about jobs**:
-  - When a job finishes, needs you or is waiting, every open Claude Code session in that
-    repository gets one `[orchestration] <id> …: ws-agent result <id>` line with your next
-    prompt; a question from any repository reaches all sessions.
-  - It's at most three lines, each once per session, from the plugin's UserPromptSubmit hook,
-    which reads only `<state>/agent-events.jsonl`.
-  - Under WSL a Windows notice pops up too (`~/.claude/notify.sh`: BurntToast, else a plain
-    toast, never a dialog); `[notify] desktop = false` turns that off.
-  - Hosts without a desktop (a dev server) get the session lines only.
-- **Checks and review**:
-  - When a job reports done, ws-agent itself runs the repository's `--check` commands in
-    the job sandbox: no network unless `--network`, 20 minutes each, the last 1 MB of output
-    kept in `checks.txt`.
-  - A failing check goes back to the same session with its output, `--fix-rounds` times
-    (default once); the checks run again after each round.
-  - A job whose checks still fail is `succeeded checks fail`, never just succeeded.
-  - `--review E` then has engine E read the change in a fresh, read-only session and write
-    `review.json` (ok or concerns, with findings). The review never changes the patch.
-  - With no sandbox on the host, checks are `not run`, never run unsandboxed.
-- **States**:
-  - queued, running, succeeded, failed, cancelled, closed;
-  - interrupted: the daemon or the host stopped under it;
-  - needs-you: the job asked a question or a rule blocked it;
-  - waiting: every allowed engine is at its usage limit.
-  - A job counts as running while its engine lives, whatever pueue says.
-  - Every job ends with a structured report (status, summary, question, tests), shown by
-    `result`.
-  - A second `run` of the same prompt in the same repository is refused, under a lock, while
-    the first isn't closed or cancelled (`retry` a failed or interrupted one; `--force`
-    overrides).
-  - `--paths` warns when two jobs claim the same files.
-- **Review artifacts** (`<state>/agent-jobs/<id>/result/`): `changes.diff` (SVN: `svn diff
-  --git --show-copies-as-adds`, which `svn patch --strip N` reproduces with binaries and
-  `svn:*` properties; git: a binary diff), `manifest.txt` (every changed path, moves,
-  property changes, binaries), `props.txt`, `apply.txt`, `warnings.txt` (unversioned files,
-  copied to `unversioned/` when small; symlinks are listed, never followed; versioned files
-  removed with a plain `rm`/`mv`), `report.json`, `exit.json`, and each engine run's raw
-  output under `attempts/`.
-- **The job sandbox**: every engine run and every check happens inside ws-agent's own
-  bubblewrap sandbox.
-  - What an engine reads goes to its provider, so the sandbox hides reads as well as
-    writes:
-    - the home directory, except the tools the job needs and the engine's own state;
-    - other jobs' directories and every registered working copy;
-    - for a registered copy outside the home directory (`/data/svn/projB`), the folder around it
-      (`/data/svn`), so unregistered code beside it stays hidden;
-    - Windows drives under WSL (`/mnt`), `/media`, and other accounts' home directories;
-    - `[sandbox] hide`.
-  - Other code outside the home directory stays readable to jobs, so list its folders in
-    `[sandbox] hide`. `doctor` says what is hidden.
-  - A git job sees its repository's `.git` read-only, and its config without remote URLs,
-    `[credential]` or `[http]` sections, so a token in a URL never reaches the engine.
-  - Only the job's directory is writable and kept; `/tmp` and the home directory are
-    throwaway layers.
-  - Inside it, the engine's own sandbox confines its commands to the copy, with no network
-    unless the repository allows it. Claude's sandbox also can't read Claude's credentials.
-  - A host where bwrap can't make the sandbox runs no jobs; `doctor` says why.
-- **Guards inside it**:
-  - Claude runs with `--permission-mode acceptEdits` (edits inside its copy only), nothing
-    may prompt, and a fixed allowlist plus the repository's `--command` rules. Codex runs
-    `workspace-write` with `--ignore-rules`, so your own Codex rules don't apply to jobs.
-  - On its PATH, `svn` refuses every write to the repository, and `git` only reads (a
-    worktree shares refs, config and objects with your repository, mounted read-only): the
-    agent edits files and ws-agent stages them.
-  - Its environment has no SSH agent, no keys for git or svn+ssh, no git credential helpers,
-    and no `*TOKEN*` variables except its engine's own login. svn runs without cached
-    credentials; pueue doesn't store those tokens either.
-- **Limits**: Windows sleep pauses WSL and its jobs, which carry on after waking (a job's
-  `--timeout` counts only awake time); `wsl --shutdown`, a reboot or a pueued stop ends them
-  as `interrupted` (`retry` resumes the same session; claude dies with its executor, so
-  nothing keeps running unseen). pueue may pause the group when its daemon stops
-  (`ws-agent resume`). Jobs share the host's Claude Code plan and its usage limits with your
-  interactive sessions. Windows runs tiers 1–2 only.
-- **From Windows**: `ws-agent` on Windows (`~\.local\bin`: Git Bash, PowerShell, cmd) forwards to the WSL
-  distribution the directory lives in, so a Claude Code session opened on `\\wsl.localhost\<distro>\...` gets the
-  `[orchestration]` line and queued jobs. Jobs still run in WSL. A repository on a Windows drive is refused: its
-  working copy has to live in WSL. `allow` and the source settings still refuse from a session.
-- **Several hosts**: `ws-agent fleet` asks each listed host over your own SSH (`BatchMode`, a 5 s connect
-  timeout) for its jobs and inbox, only when you run it: nothing is installed or left running there beyond
-  ws-agent itself, and an unreachable host is one row. In `ws-agent ui --fleet` each key runs its command on
-  the row's host.
-- **Remote dev servers**: everything is per host. A Linux host with this workstation applied
-  (`wsu`) gets the same policy, hook and `ws agent`; jobs run where the working copies are,
-  with that host's Claude Code login and its pueued. Nothing is deployed to a remote host by
-  this repository on its own.
-  - Each Linux host also runs `ws-agent serve`, the `dev.mise.ws-agent-serve` user unit next to pueued. It does
-    nothing until a repository there has a watch or a GitHub source.
-  - From then on it reads the SVN server (`svn info`, `log` and `diff`, with your svn credentials) and GitHub
-    (`gh api` GETs and `git fetch origin`, with your logins). It never writes to either.
-  - Like pueued, it keeps running after your last logout where lingering is on (the bootstrap enables it; see
-    Lingering under "One setup, two OS files") and stops with your last login session where it isn't.
-- **Turning it off**: `ws-agent pause` holds jobs; deleting `~/.config/workstation/agents.toml`
-  allows none. `systemctl --user stop dev.mise.ws-agent-serve` stops serve until the next apply or login. To
-  keep it off on one host, copy its `[bootstrap.services.ws-agent-serve]` table from `config.linux.toml` into
-  `config.local.toml` with `enabled = false` and `state = "stopped"`. Copy the whole table: a partial one
-  replaces it rather than merging. To remove the routing, drop the `## Orchestration` section and set
-  `workstation-orchestration@skills-dir` to `false` in `settings.enforced.json`, then `wsa`.
+then delete the `"workstation-orchestration@skills-dir"` line from `~\.claude\settings.json`. Restart any open Claude Code session afterwards.
 
 ## Adding things
 

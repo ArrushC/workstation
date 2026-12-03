@@ -26,8 +26,6 @@ $targets = @(
     'scripts/kiri.ps1',
     'scripts/test-kiri.ps1',
     'scripts/test-wezterm-config.ps1',
-    'scripts/test-ws-agent-forward.ps1',
-    'dotfiles/windows/local/bin/ws-agent.ps1',
     'dotfiles/windows/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1',
     'scripts/lib/test-helpers.ps1',
     'scripts/lib/fetch.ps1',

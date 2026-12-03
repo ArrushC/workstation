@@ -53,7 +53,6 @@ expect "powershell windows" "scripts/test-curl.ps1"
 expect "powershell windows" "scripts/lib/test-helpers.ps1"
 expect "powershell windows" "PSScriptAnalyzerSettings.psd1"
 expect "ws powershell windows" "scripts/update.ps1"
-expect "ws templates powershell windows" "dotfiles/windows/local/bin/ws-agent.ps1"
 expect "ws templates powershell windows" "dotfiles/windows/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"
 
 # Dotfiles and tasks.
@@ -62,7 +61,6 @@ expect "ws templates" "dotfiles/config/nvim/init.lua"
 expect "ws templates" "tasks/health"
 expect "ws templates windows" "dotfiles/config/wezterm/wezterm.lua"
 expect "ws templates windows" "dotfiles/claude/settings.enforced.json"
-expect "ws templates windows" "dotfiles/local/bin/ws-agent"
 expect "ws templates windows" "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera"
 
 # ws, tool-env, the templates job's own scripts, the shared shell library.

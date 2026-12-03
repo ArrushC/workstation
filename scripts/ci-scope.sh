@@ -44,7 +44,7 @@ classify() {
   # Dotfiles render in the templates job; ws's tests read the rc files, the launchers and
   # zellij's layouts; the Windows tests read the Windows tree, wezterm.lua and the Claude
   # settings layers.
-  dotfiles/windows/* | dotfiles/config/wezterm/* | dotfiles/claude/settings.* | dotfiles/local/bin/ws-agent)
+  dotfiles/windows/* | dotfiles/config/wezterm/* | dotfiles/claude/settings.*)
     need ws templates windows
     ;;
   dotfiles/*) need ws templates ;;
@@ -56,8 +56,7 @@ classify() {
   # matched above): the invariants job's checks and secret scan are all that read them.
   *.md | *.html | *.htm) ;;
 
-  # ws itself: the palette and reconcile (config.nu's tests, the dotfiles hooks) and the
-  # Windows ws-agent forwarder's argv decoding.
+  # ws itself: the palette and reconcile (config.nu's tests, the dotfiles hooks).
   scripts/ws/* | scripts/test-ws.sh) need ws templates windows ;;
 
   scripts/tool-env.py | scripts/test-tool-env.py | scripts/test-tool-env-real.py | environments/*) need tool_env ;;

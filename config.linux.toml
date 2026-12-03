@@ -301,19 +301,6 @@ requires_tools = true
 enabled = true
 state = "running"
 
-# ws-agent serve: resumes interrupted jobs and polls the watched sources (SVN watches, GitHub
-# /agent requests, read-only with your credentials); idle until a repository here has one.
-# mise's unit carries only ExecStart/Restart, so PATH goes through env. Per-host opt-out: this
-# whole table in config.local.toml with `enabled = false` and `state = "stopped"`. A partial table
-# replaces this one instead of merging (measured, mise 2026.9.9): without `scope = "user"` it
-# becomes a system service mise can't find.
-[bootstrap.services.ws-agent-serve]
-scope = "user"
-command = "/usr/bin/env PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin %h/.local/bin/ws-agent serve"
-restart = "on-failure"
-requires_tools = true
-enabled = true
-state = "running"
 
 [bootstrap.packages]
 # ONE `sudo dnf install -y <every missing name>` per run: a single unresolvable name
@@ -327,8 +314,8 @@ state = "running"
 # --- core ---
 "dnf:gcc" = "latest"
 "dnf:git" = "latest"
-"dnf:subversion" = "latest"        # svn for SVN working copies and ws agent jobs; AppStream on EL8 (1.10, module default) and EL9 (1.14)
-"dnf:bubblewrap" = "latest"        # bwrap: ws agent's job sandbox (and Claude Code's/Codex's own); BaseOS on EL8 (0.4) and EL9 (0.6)
+"dnf:subversion" = "latest"        # svn for SVN working copies; AppStream on EL8 (1.10, module default) and EL9 (1.14)
+"dnf:bubblewrap" = "latest"        # bwrap: the sandbox Claude Code and Codex run commands in; BaseOS on EL8 (0.4) and EL9 (0.6)
 "dnf:libatomic" = "latest"          # node >=25 links libatomic.so.1 (BaseOS); without it node (and every npm: tool) dies at startup
 "dnf:make" = "latest"
 "dnf:ncurses" = "latest"
