@@ -541,17 +541,18 @@ url = "https://github.com/dundee/gdu/releases/download/v5.39.0/gdu_linux_amd64_s
 url_api = "https://api.github.com/repos/dundee/gdu/releases/assets/718887399"
 
 [[tools."github:fastfetch-cli/fastfetch"]]
-version = "2.71.0"
+version = "2.72.0"
 backend = "github:fastfetch-cli/fastfetch"
-specifiers = ["2.71.0"]
+specifiers = ["2.72.0"]
 
 [tools."github:fastfetch-cli/fastfetch".options]
 asset_pattern = "fastfetch-linux-amd64-polyfilled.tar.gz"
 
 [tools."github:fastfetch-cli/fastfetch"."platforms.linux-x64"]
-checksum = "sha256:e9f5f79a8019ca6470d814eec11ab36eca6dc4e81da732c079f8f1efe33e5738"
-url = "https://github.com/fastfetch-cli/fastfetch/releases/download/2.71.0/fastfetch-linux-amd64-polyfilled.tar.gz"
-url_api = "https://api.github.com/repos/fastfetch-cli/fastfetch/releases/assets/715731458"
+checksum = "sha256:44bb19f0db710b85bfc321e901e650e1af90d2a40615fc593bda5b7bbcfceae5"
+url = "https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-amd64-polyfilled.tar.gz"
+url_api = "https://api.github.com/repos/fastfetch-cli/fastfetch/releases/assets/803440849"
+provenance = "github-attestations"
 
 [[tools."github:fujiapple852/trippy"]]
 version = "0.13.0"
@@ -969,14 +970,14 @@ url = "https://github.com/micro-editor/micro/releases/download/v2.0.15/micro-2.0
 url_api = "https://api.github.com/repos/micro-editor/micro/releases/assets/334842982"
 
 [[tools.miller]]
-version = "6.23.0"
+version = "6.23.1"
 backend = "aqua:johnkerl/miller"
-specifiers = ["6.23.0"]
+specifiers = ["6.23.1"]
 
 [tools.miller."platforms.linux-x64"]
-checksum = "sha256:3d9b22ee1269b46c864ffc64e5696abe3352a7f91530bb01be51967a4ceeeac3"
-url = "https://github.com/johnkerl/miller/releases/download/v6.23.0/miller-6.23.0-linux-amd64.tar.gz"
-url_api = "https://api.github.com/repos/johnkerl/miller/releases/assets/780650165"
+checksum = "sha256:498de90c308618aac0b4d5197c35c954f339e33d6cd574c945530a2c7054f027"
+url = "https://github.com/johnkerl/miller/releases/download/v6.23.1/miller-6.23.1-linux-amd64.tar.gz"
+url_api = "https://api.github.com/repos/johnkerl/miller/releases/assets/805759903"
 
 [[tools.miniserve]]
 version = "0.35.0"

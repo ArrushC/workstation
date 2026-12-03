@@ -18,19 +18,19 @@ url = "https://github.com/neovim/neovim/releases/download/v0.12.5/nvim-win64.zip
 url_api = "https://api.github.com/repos/neovim/neovim/releases/assets/526503770"
 
 [[tools.bat]]
-version = "0.26.1"
+version = "0.27.0"
 backend = "aqua:sharkdp/bat"
-specifiers = ["0.26.1"]
+specifiers = ["0.27.0"]
 
 [tools.bat."platforms.linux-x64"]
-checksum = "sha256:726f04c8f576a7fd18b7634f1bbf2f915c43494c1c0f013baa3287edb0d5a2a3"
-url = "https://github.com/sharkdp/bat/releases/download/v0.26.1/bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/323549181"
+checksum = "sha256:0ac86f417ef02d5dc07ac641c84ee979d3781a6482656fa957b3803737955223"
+url = "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/803662118"
 
 [tools.bat."platforms.windows-x64"]
-checksum = "sha256:0f729b4b6f5f28d395c641eacc2e9ff68d0096b85aa0eec344aa62425144b69b"
-url = "https://github.com/sharkdp/bat/releases/download/v0.26.1/bat-v0.26.1-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/323549116"
+checksum = "sha256:3c0b0a9765bd4679de82a1f2772c522025eea5a1de5f7b97c6fa119c25721b1b"
+url = "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/803668054"
 
 [[tools.cmake]]
 version = "4.4.4"
@@ -231,19 +231,19 @@ url_api = "https://api.github.com/repos/atuinsh/atuin/releases/assets/773455517"
 provenance = "github-attestations"
 
 [[tools."github:can1357/oh-my-pi"]]
-version = "19.2.1"
+version = "19.3.0"
 backend = "github:can1357/oh-my-pi"
-specifiers = ["19.2.1"]
+specifiers = ["19.3.0"]
 
 [tools."github:can1357/oh-my-pi"."platforms.linux-x64"]
-checksum = "sha256:e8b937f9bf023baa147bdd300ad5421af0a6ef8b1f350c47a9a93d5fca94feca"
-url = "https://github.com/can1357/oh-my-pi/releases/download/v19.2.1/omp-linux-x64"
-url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/792397292"
+checksum = "sha256:426c08121237d300912ae86359bc3d5c56feb52e0b8b2159d7ec782468faed96"
+url = "https://github.com/can1357/oh-my-pi/releases/download/v19.3.0/omp-linux-x64"
+url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/806514428"
 
 [tools."github:can1357/oh-my-pi"."platforms.windows-x64"]
-checksum = "sha256:2d039b068497333c2e23c06531ed50314edb9ec96123fa1a5d24a78316a1e5db"
-url = "https://github.com/can1357/oh-my-pi/releases/download/v19.2.1/omp-windows-x64.exe"
-url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/792397294"
+checksum = "sha256:b8361858a0232c01dd852e51ed2be313990b6b68cdf8253760cb9a78cd0c4931"
+url = "https://github.com/can1357/oh-my-pi/releases/download/v19.3.0/omp-windows-x64.exe"
+url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/806514431"
 
 [[tools."github:carapace-sh/carapace-bin"]]
 version = "1.8.0"
@@ -290,30 +290,30 @@ url = "https://github.com/clice-io/clice/releases/download/v1.0.0/clice-1.0.0.x8
 url_api = "https://api.github.com/repos/clice-io/clice/releases/assets/751338043"
 
 [[tools."github:dandavison/delta"]]
-version = "0.22.0"
+version = "0.23.0"
 backend = "github:dandavison/delta"
-specifiers = ["0.22.0"]
+specifiers = ["0.23.0"]
 
 [tools."github:dandavison/delta".options]
 asset_pattern = "delta-{{ version }}-x86_64-unknown-linux-musl.tar.gz"
 
 [tools."github:dandavison/delta"."platforms.linux-x64"]
-checksum = "sha256:04bc8cde7e73e8603ce75fe6054453f316ca47263aa7d5832748ab442f5ad051"
-url = "https://github.com/dandavison/delta/releases/download/0.22.0/delta-0.22.0-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/781461863"
+checksum = "sha256:1472cad04c27ef25e986a04bdec77f8eb0c2ba3b1a8c9c0a5ac5440e2a10c17a"
+url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/805655490"
 
 [[tools."github:dandavison/delta"]]
-version = "0.22.0"
+version = "0.23.0"
 backend = "github:dandavison/delta"
-specifiers = ["0.22.0"]
+specifiers = ["0.23.0"]
 
 [tools."github:dandavison/delta".options]
 asset_pattern = "delta-{{ version }}-x86_64-pc-windows-msvc.zip"
 
 [tools."github:dandavison/delta"."platforms.windows-x64"]
-checksum = "sha256:c9e1eb86cceaa4713c47bdeb4ce2476b78ac7f1082dac8b9cb66cad508cbdd5c"
-url = "https://github.com/dandavison/delta/releases/download/0.22.0/delta-0.22.0-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/781464813"
+checksum = "sha256:8dafc839dec532f0c6aab7cbbdb346d61f86774f27a910e0d3ecc1e36a5c2423"
+url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/805662000"
 
 [[tools."github:mstorsjo/llvm-mingw"]]
 version = "20261006"

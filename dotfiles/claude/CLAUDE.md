@@ -117,10 +117,10 @@ The full, always-current inventory of what's installed (with versions) is below.
 - `fzf` 0.75.0
 - `zoxide` 0.10.0
 - `fd` 10.5.2
-- `bat` 0.26.1
+- `bat` 0.27.0
 - `eza` 0.23.5
 - `ripgrep` 16.0.0
-- `delta` 0.22.0
+- `delta` 0.23.0
 - `yazi` 26.9.1
 - `atuin` 18.25.1
 - `uv` 0.13.10
@@ -140,7 +140,7 @@ The full, always-current inventory of what's installed (with versions) is below.
 - `archify` 3.3.2
 - `nerd-fonts` 3.5.1
 - `opencode` 2.4.2
-- `oh-my-pi` 19.2.1
+- `oh-my-pi` 19.3.0
 - `codex` 0.172.0
 - `jcode` 0.99.1
 - `DevToys` 2.0.9.0
@@ -172,7 +172,7 @@ The full, always-current inventory of what's installed (with versions) is below.
 - `lazyjournal` 0.8.7
 - `cheat` 5.1.0
 - `fx` 40.0.2
-- `miller` 6.23.0
+- `miller` 6.23.1
 - `doggo` 1.4.2
 - `miniserve` 0.35.0
 - `numbat` 1.24.0
@@ -187,7 +187,7 @@ The full, always-current inventory of what's installed (with versions) is below.
 - `zig` 0.17.1
 - `pwndbg` 2026.10.28
 - `usql` 0.21.6
-- `fastfetch` 2.71.0
+- `fastfetch` 2.72.0
 - `procs` 0.14.12
 - `bandwhich` 0.23.1
 - `tealdeer` 1.9.1
