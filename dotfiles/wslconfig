@@ -11,7 +11,10 @@
 memory=16GB
 
 [experimental]
-networkingMode=mirrored
+# nat, not mirrored: the Check Point VPN client drops all mirrored-mode WSL
+# traffic (microsoft/WSL#12309, #13426). hostAddressLoopback below is
+# mirrored-only and ignored in nat.
+networkingMode=nat
 dnsTunneling=true
 autoProxy=true
 # Returns cached VM memory to Windows when Linux drops page cache.
