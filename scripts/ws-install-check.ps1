@@ -129,6 +129,8 @@ function Test-Tamper {
         Write-Bad 'tamper' 'the install succeeded against a wrong checksum'
     } elseif ($left.Count -ne 0) {
         Write-Bad 'tamper' 'the install failed but left the binary behind'
+    } elseif ($install.Out -notmatch 'checksum|mismatch') {
+        Write-Bad 'tamper' "the install failed, but not over the checksum: $($install.Out)"
     } else {
         $why = @($install.Out -split "`n" | Where-Object { $_ -match 'checksum|mismatch|sha256' }) | Select-Object -Last 1
         Write-Ok 'tamper' "refused (exit $($install.Code)): $why"

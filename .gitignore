@@ -30,6 +30,3 @@ mise.local.lock
 # tsconfig.json that extends them); generated per build, never committed
 .claude/skills/*/tsconfig.json
 .claude/skills/*/.claude-plugin/types/
-
-# Cargo's build output (crates/): never committed
-/target/

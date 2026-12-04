@@ -22,6 +22,11 @@ cat >"$T/bin/mise" <<'SH'
 #!/usr/bin/env bash
 mode="$(cat "$WS_PIN_TEST/mode")"
 [ "$mode" != fail ] || { echo "mise ERROR failed to resolve" >&2; exit 1; }
+# A lock that also rewrites another tool's entry (the sidecar-path rewrite seen before).
+[ "$mode" != meddle ] || sed -i '0,/^checksum = "sha256:/s//checksum = "sha256:f/' "$WS_PIN_ROOT/mise.lock"
+# A lock that keeps pointing at another release.
+stale=""
+[ "$mode" != stale ] || stale=1
 plat=""
 while [ $# -gt 0 ]; do
   [ "$1" != --platform ] || plat="$2"
@@ -31,6 +36,7 @@ v="$(sed -n 's/.*\[{ \]*version = "\([^"]*\)".*/\1/p; s/^"github:ArrushC\/workst
 {
   printf '\n[tools."github:ArrushC/workstation"."platforms.%s"]\n' "$plat"
   printf 'checksum = "sha256:%064d"\n' 0
+  [ -z "$stale" ] || v=0.0.0
   printf 'url = "https://github.com/ArrushC/workstation/releases/download/ws-v%s/ws-%s-%s"\n' "$v" "$v" "$plat"
   [ "$mode" = noprov ] || printf 'provenance = "github-attestations"\n'
 } >>"$WS_PIN_ROOT/mise.lock"
@@ -140,6 +146,23 @@ run
 check "7 no provenance exits 1" is "$RC" 1
 check "7 names the tool" grep -q 'github:ArrushC/workstation.*attestation' "$T/err"
 check "7 untouched" unchanged
+
+# A lock that touches another tool's entry is refused: nothing is kept.
+fresh 0.0.1
+releases ws-v0.0.2
+echo meddle >"$T/mode"
+run
+check "other entries changed exits 1" is "$RC" 1
+check "other entries changed: says so" grep -q 'changed entries of other tools' "$T/err"
+check "other entries changed: untouched" unchanged
+
+# A lock entry that points at another release is refused.
+fresh 0.0.1
+releases ws-v0.0.2
+echo stale >"$T/mode"
+run
+check "stale lock entry exits 1" is "$RC" 1
+check "stale lock entry: untouched" unchanged
 
 # 8. --dry-run reports and writes nothing.
 fresh 0.0.1

@@ -9,9 +9,11 @@
 #   WS_INSTALL_CHECK_DISPOSABLE=1 scripts/ws-install-check.sh <case>...
 #
 # Cases (run them in this order; later ones build on `cold`):
-#   no-runtimes     python3, cargo, node and pwsh are absent: nothing but mise does the install
+#   no-runtimes     cargo, rustc, node and pwsh are absent (python3 is reported: EL9's own dnf
+#                   runs on /usr/bin/python3, so its presence there says nothing)
 #   cold            the launcher's mise install, then `mise install` of the one tool, under
-#                   locked = true and before miserc.toml exists
+#                   locked = true, before miserc.toml exists, with an empty environment whose
+#                   PATH holds mise and nothing else: no other program can have helped
 #   tamper          a changed checksum in the lock makes the install fail and leave nothing
 #   scratch-config  installing from a copy of the config in another directory still lands in
 #                   the normal install directory (how an update installs before it activates)
@@ -63,8 +65,8 @@ tool_dir() {
 runs() {
   local dir bin line
   dir="$(tool_dir)" || return 1
-  bin="$dir/$1/ws-spike"
-  [ -x "$bin" ] || return 1
+  bin="$(find "$dir/$1/" -type f -name ws-spike 2>/dev/null | head -1)"
+  [ -n "$bin" ] && [ -x "$bin" ] || return 1
   line="$("$bin" --version)" || return 1
   case "$line" in "ws-spike $1 ("*")") return 0 ;; esac
   echo "unexpected version line: $line" >&2
@@ -72,12 +74,13 @@ runs() {
 }
 
 case_no_runtimes() {
-  local c found=""
-  for c in python3 cargo rustc node pwsh; do
+  local c found="" py="absent"
+  for c in cargo rustc node pwsh; do
     ! command -v "$c" >/dev/null 2>&1 || found="$found $c"
   done
+  ! command -v python3 >/dev/null 2>&1 || py="$(command -v python3) (the OS's own)"
   if [ -z "$found" ]; then
-    ok no-runtimes "python3, cargo, rustc, node and pwsh are all absent"
+    ok no-runtimes "cargo, rustc, node and pwsh are absent; python3: $py"
   else
     bad no-runtimes "present on this host:$found"
   fi
@@ -108,8 +111,10 @@ case_cold() {
     bad cold "miserc.toml exists before the install"
     return
   }
-  mise -C "$HOME" install "$TOOL" || {
-    bad cold "mise install $TOOL failed (locked = true, no miserc.toml)"
+  mkdir -p "$HOME/.only-mise"
+  ln -sf "$HOME/.local/bin/mise" "$HOME/.only-mise/mise"
+  env -i HOME="$HOME" PATH="$HOME/.only-mise" mise -C "$HOME" install "$TOOL" || {
+    bad cold "mise install $TOOL failed (locked = true, no miserc.toml, only mise on PATH)"
     return
   }
   n="$(find "$INSTALLS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
@@ -125,7 +130,7 @@ case_cold() {
     bad cold "a file named ws was installed (phase 0 must only ever install ws-spike)"
     return
   fi
-  ok cold "mise $(mise --version | awk '{print $1}') installed only $TOOL $v; $("$(tool_dir)/$v/ws-spike" --version)"
+  ok cold "mise $(mise --version | awk '{print $1}') alone installed only $TOOL $v, which runs"
 }
 
 case_tamper() {
@@ -156,6 +161,8 @@ case_tamper() {
     bad tamper "the install succeeded against a wrong checksum"
   elif find "$t/data/installs" -name 'ws-spike*' 2>/dev/null | grep -q .; then
     bad tamper "the install failed but left the binary behind"
+  elif ! grep -qiE 'checksum|mismatch' "$t/out"; then
+    bad tamper "the install failed, but not over the checksum: $(tail -3 "$t/out" | tr '\n' ' ' | cut -c1-300)"
   else
     ok tamper "refused (exit $rc): $(grep -iE 'checksum|mismatch|sha256' "$t/out" | tail -1 | cut -c1-160)"
   fi
@@ -215,7 +222,7 @@ case_prune() {
     return
   fi
   MISE_PRUNE_EXCLUDE="$TOOL" mise -C "$HOME" prune --yes --tools >/dev/null 2>&1
-  [ -x "$dir/$older/ws-spike" ] || {
+  runs "$older" || {
     bad prune "a real prune with the exclusion removed $older"
     return
   }

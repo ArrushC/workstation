@@ -35,7 +35,7 @@ jobs:
   # publish: the declared version has no release. duplicate: it has one, from these sources.
   # conflict (fails): it has one from different sources, so two changes claimed one version.
   plan:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'ArrushC/workstation'
     runs-on: ubuntu-latest
     outputs:
       state: ${{ steps.plan.outputs.state }}
@@ -106,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir dist
-          tar -C "target/$TARGET/release" -czf "dist/ws-$VERSION-$TARGET.tar.gz" ws-spike
+          tar -C "crates/target/$TARGET/release" -czf "dist/ws-$VERSION-$TARGET.tar.gz" ws-spike
           [ "$(tar -tzf "dist/ws-$VERSION-$TARGET.tar.gz")" = ws-spike ]
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -115,7 +115,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory dist | Out-Null
           $zip = "dist/ws-$env:VERSION-$env:TARGET.zip"
-          Compress-Archive -Path "target/$env:TARGET/release/ws-spike.exe" -DestinationPath $zip
+          Compress-Archive -Path "crates/target/$env:TARGET/release/ws-spike.exe" -DestinationPath $zip
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
           $names = @($archive.Entries | ForEach-Object FullName)
@@ -199,14 +199,19 @@ jobs:
       - name: Create the release as a draft
         run: |
           set -euo pipefail
-          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [ "$draft" != true ]; then
+          # Listed, not looked up by tag: a failed lookup must stop the job, never read as
+          # "no such release" (that would create a second draft for the tag).
+          draft=$(gh release list --limit 200 --json tagName,isDraft |
+            jq -r --arg tag "$TAG" '.[] | select(.tagName == $tag) | .isDraft')
+          case "$draft" in
+            "") ;;
+            true) gh release delete "$TAG" --yes ;;
+            *)
               echo "$TAG is already published; nothing to do"
               echo "published=1" >>"$GITHUB_ENV"
               exit 0
-            fi
-            gh release delete "$TAG" --yes
-          fi
+              ;;
+          esac
           gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" \
             --notes "Built from $GITHUB_SHA by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}." \
             dist/*
@@ -225,7 +230,7 @@ jobs:
   # published release is above main's pin, the pin PR is (re)written to that release.
   pin:
     needs: [plan, publish]
-    if: ${{ always() && needs.plan.result == 'success' && (needs.publish.result == 'success' || needs.plan.outputs.state == 'duplicate') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.publish.result == 'success' || needs.plan.outputs.state == 'duplicate') }}
     runs-on: ubuntu-latest
     steps:
       - name: Token for the pin PR
@@ -243,8 +248,24 @@ jobs:
           version: 2026.12.0
           install: false
           cache: true
+      # The open pin PR already proposes that release: leave it alone. Without this the daily
+      # run would rewrite the branch, and restart its checks, for as long as it is unmerged.
+      - name: Is that release already proposed?
+        id: proposed
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          want=$(scripts/ws-pin.sh --dry-run | sed -n 's/^version=//p')
+          have=""
+          if git fetch -q origin automation/ws-pin 2>/dev/null; then
+            have=$(git show FETCH_HEAD:config.toml | sed -n 's|^"github:ArrushC/workstation" = {.*[{ ]version = "\([^"]*\)".*|\1|p' | head -1)
+          fi
+          echo "highest release: ${want:-none}; pin PR branch: ${have:-none}"
+          if [ -n "$want" ] && [ "$want" = "$have" ]; then echo "yes=true" >>"$GITHUB_OUTPUT"; fi
       - name: Move the pin to the highest published release
         id: pin
+        if: steps.proposed.outputs.yes != 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: scripts/ws-pin.sh

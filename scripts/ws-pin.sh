@@ -79,6 +79,15 @@ write_pin() {
   rm -f "$tmp"
 }
 
+# mise.lock without the tool's own entries (and without blank lines): what a lock of this one
+# tool must leave exactly as it was.
+lock_without_tool() {
+  awk -v tool="\"$TOOL\"" '
+    /^\[/ { skip = index($0, tool) > 0 }
+    !skip && NF { print }
+  ' "$1"
+}
+
 # One platform's lock section for the tool, as text.
 lock_section() {
   awk -v want="[tools.\"$TOOL\".\"platforms.$1\"]" '
@@ -140,16 +149,21 @@ for pair in $PLATFORMS; do
     die "mise lock failed for ${pair##*:}"
 done
 
+# mise has rewritten other entries' sidecar paths on a lock before (bump-versions.sh's
+# normalize_lock_sidecars). Nothing but this tool's entries may differ.
+diff <(lock_without_tool "$keep/mise.lock") <(lock_without_tool "$ROOT/mise.lock") >/dev/null ||
+  die "mise lock changed entries of other tools in mise.lock; refusing to keep it"
+[ ! -e "$ROOT/.mise" ] || die "mise lock wrote under .mise/ in the checkout; refusing to keep it"
+
 for pair in $PLATFORMS; do
   section="$(lock_section "${pair##*:}")"
+  grep -qF "/ws-v$latest/" <<<"$section" ||
+    die "$TOOL: mise.lock's ${pair##*:} entry does not point at release ws-v$latest"
   grep -q '^checksum = "sha256:' <<<"$section" ||
     die "$TOOL: mise.lock has no sha256 checksum for ${pair##*:}"
   grep -qx 'provenance = "github-attestations"' <<<"$section" ||
     die "$TOOL: mise.lock records no GitHub attestation for ${pair##*:} (the release must be attested)"
 done
-grep -qF "/ws-v$latest/" "$ROOT/mise.lock" ||
-  die "$TOOL: mise.lock does not point at release ws-v$latest"
-
 "$GEN_TOOL_MEMORY" >/dev/null || die "gen-tool-memory.sh failed"
 
 done_ok=1
