@@ -691,6 +691,10 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
     if let Some(path) = std::env::var_os("WS_DEBUG_EDIT_AFTER_BACKUP") {
         let _ = std::fs::write(path, b"saved while the backup was written\n");
     }
+    #[cfg(debug_assertions)]
+    if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
+        let _ = Command::new(program).status();
+    }
     if let Err(moved) = stale(p, home) {
         red_err(&format!(
             "nothing written: {moved} changed while the backup was being written, so the plan no longer \

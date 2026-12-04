@@ -1,0 +1,1616 @@
+//! `ws check-repo`: a tree this binary can operate passes, in both the form the repository
+//! has today (hooks and wrappers call the Python) and the form it is heading for (they call
+//! the binary); a tree that breaks one contract fails with that contract named; and the real
+//! checkout passes, with and without a pin. Then `ws activate`, the pointer.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const WS: &str = env!("CARGO_BIN_EXE_ws");
+
+struct Tree {
+    dir: PathBuf,
+}
+
+impl Tree {
+    fn empty(name: &str) -> Tree {
+        let dir = std::env::temp_dir().join(format!("ws-checkrepo-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Tree { dir }
+    }
+
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        // A task script is one mise runs only when it is executable.
+        #[cfg(unix)]
+        if rel.starts_with("tasks/") {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    fn read(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.dir.join(rel)).unwrap()
+    }
+
+    fn replace(&self, rel: &str, from: &str, to: &str) {
+        let text = self.read(rel);
+        assert!(text.contains(from), "{rel} has no {from:?}");
+        self.write(rel, &text.replacen(from, to, 1));
+    }
+
+    fn remove(&self, rel: &str) {
+        std::fs::remove_file(self.dir.join(rel)).unwrap();
+    }
+
+    /// The tree as the repository is today: everything goes through the Python, nothing is
+    /// pinned. Small, but with each thing a contract reads.
+    fn transitional(name: &str) -> Tree {
+        let tree = Tree::empty(name);
+        tree.write(
+            "config.toml",
+            "[tools]\njq = \"1.8.2\"\n\n[dotfiles]\n\"~/.gitconfig\" = { source = \"dotfiles/gitconfig.tera\", mode = \"template\" }\n\"~/.claude/skills\" = { source = \"dotfiles/claude/skills\", mode = \"copy\", exclude = [\".vendor\", \".gitkeep\"] }\n",
+        );
+        tree.write(
+            "config.linux.toml",
+            "[dotfiles]\n\"~/.zshrc\" = { source = \"dotfiles/zshrc.tera\", mode = \"template\" }\n\"~/.config/x/settings\" = { line = \"a = 1\" }\n\"~/.config/y/block\" = { source = \"dotfiles/y.tera\", template = true }\n\n[bootstrap.hooks]\n\"post-tools\" = \"mise run verify-tools ::: tool-env\"\n\"post-dotfiles\" = \"chmod 700 ~/.ssh 2>/dev/null || true; mise run --skip-tools dotfiles-baseline || true\"\n\"pre-dotfiles\" = \"mise run --skip-tools dotfiles-snapshot\"\n",
+        );
+        tree.write(
+            "config.windows.toml",
+            "[dotfiles]\n\"~/x.json\" = { source = \"dotfiles/windows/x.json\", mode = \"copy\" }\n\n[tasks.update-windows]\nrun_windows = \"pwsh -File scripts/update.ps1\"\nrun = \"echo 'update-windows requires Windows' >&2; exit 1\"\n\n[tasks.dotfiles-baseline-win]\nrun_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline record || exit /b 0'\nrun = \"true\"\n\n[tasks.dotfiles-snapshot-win]\nrun_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0'\nrun = \"true\"\n\n[bootstrap.hooks]\npost-tools = \"mise run tool-env-win ::: nu-init\"\npre-dotfiles = \"mise run --skip-tools dotfiles-snapshot-win\"\npost-dotfiles = \"mise run --skip-tools dotfiles-baseline-win\"\n",
+        );
+        tree.write(
+            "tasks/dotfiles-snapshot",
+            "#!/usr/bin/env bash\n#MISE hide=true\n# ws.py exits 3, passed through.\nroot=\"$(cd \"$(dirname \"$(readlink -f \"$0\")\")/..\" && pwd)\"\npy=$(command -v python3) || {\n  echo \"ws: no pre-apply backup (no python3 yet): the apply goes ahead without one\" >&2\n  exit 0\n}\n\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\nrc=$?\n[ \"$rc\" -eq 3 ] && exit 3\nexit 0\n",
+        );
+        tree.write(
+            "tasks/dotfiles-baseline",
+            "#!/usr/bin/env bash\npy=$(command -v python3) || {\n  echo \"ws baseline: no python3 yet: skipped\" >&2\n  exit 0\n}\n\"$py\" \"$root/scripts/ws/ws.py\" baseline record || true\n",
+        );
+        tree.write(
+            "tasks/update",
+            "#!/usr/bin/env bash\ngit pull --ff-only\nmise bootstrap --yes\n",
+        );
+        tree.write(
+            "scripts/ws/ws.py",
+            "import sys\nfrom wslib import cli\nsys.exit(cli.main(sys.argv[1:]))\n",
+        );
+        tree.write(
+            "scripts/ws/wslib/cli.py",
+            "COMPLETED = (\"reconcile\", \"open\", \"apply\", \"help\", \"health\", \"actions\", \"edit\", \"diff\", \"status\",\n             \"record\", \"update\", \"runs\", \"services\", \"debug\", \"bench\", \"resume\", \"backup\")\nSUBCOMMANDS = (*COMPLETED, \"baseline\", \"complete\")\n\ndef main(argv):\n    if argv[:1] == [\"_preview\"]:\n        return 0\n    if argv and argv[0] in core.BINARY_NATIVE and core.BINARY:\n        return core.native(argv)\n",
+        );
+        tree.write(
+            "scripts/ws/wslib/core.py",
+            "BINARY = None\nBINARY_NATIVE = ()\n",
+        );
+        tree.write(
+            "scripts/ws/wslib/baseline.py",
+            "import json\n\nVERSION = 1\n",
+        );
+        tree.write(
+            "scripts/ws/actions.toml",
+            "[[action]]\nid = \"reconcile\"\nkind = \"open\"\nws = [\"reconcile\"]\n\n[[action]]\nid = \"backups\"\nkind = \"read\"\nws = [\"reconcile\", \"--backups\"]\n\n[[action]]\nid = \"edit\"\nkind = \"open\"\nrun = [\"mise\", \"-C\", \"{home}\", \"dot\", \"edit\", \"{arg}\"]\n\n[[action]]\nid = \"open\"\nkind = \"open\"\nws = [\"open\", \"{arg}\"]\n",
+        );
+        tree.write(
+            "dotfiles/zshrc.tera",
+            "# wsa is a function: `ws apply`, which asks before a local edit is lost.\nalias wse='ws edit'\nalias wsu='ws update'\nwsa() { ws apply \"$@\"; }\nws() {\n  WS_OUT=\"$out\" python-cli \"$HOME/.config/mise/scripts/ws/ws.py\" \"$@\"\n}\nwsh() {\n  ws help\n}\n",
+        );
+        tree.write(
+            "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera",
+            "function wse { ws edit @args }\nfunction wsa { ws apply @args }\n        (ws status --json | ConvertFrom-Json).files\n",
+        );
+        tree
+    }
+
+    /// The tree the migration is heading for: the binary is pinned, and the hooks and the
+    /// shell wrapper call it through the pointer.
+    fn native(name: &str) -> Tree {
+        let tree = Tree::transitional(name);
+        tree.replace(
+            "config.toml",
+            "jq = \"1.8.2\"\n",
+            &format!("jq = \"1.8.2\"\n{}\n", pin_line("0.1.6")),
+        );
+        tree.replace(
+            "config.linux.toml",
+            "\"pre-dotfiles\" = \"mise run --skip-tools dotfiles-snapshot\"",
+            "\"pre-dotfiles\" = '\"$HOME/.local/bin/ws\" baseline snapshot'",
+        );
+        tree.replace(
+            "config.windows.toml",
+            "pre-dotfiles = \"mise run --skip-tools dotfiles-snapshot-win\"",
+            "pre-dotfiles = '\"%LOCALAPPDATA%\\workstation\\bin\\ws.cmd\" baseline snapshot'",
+        );
+        tree.write(
+            "tasks/dotfiles-baseline",
+            "#!/usr/bin/env bash\n\"$HOME/.local/bin/ws\" baseline record || true\n",
+        );
+        let linux = tree.read("config.linux.toml");
+        tree.write(
+            "config.linux.toml",
+            &format!("{linux}\n[tasks.ws-activate]\nrun = \"~/.local/share/mise/installs/ws/latest/ws activate\"\n"),
+        );
+        tree
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn pin_line(version: &str) -> String {
+    format!(
+        "\"github:ArrushC/workstation\" = {{ version = \"{version}\", version_prefix = \"ws-v\", platforms = {{ linux-x64 = {{ asset_pattern = \"ws-{{{{version}}}}-x86_64-unknown-linux-musl.tar.gz\" }}, windows-x64 = {{ asset_pattern = \"ws-{{{{version}}}}-x86_64-pc-windows-msvc.zip\" }} }} }}"
+    )
+}
+
+fn check(dir: &Path, json: bool) -> Output {
+    let mut command = Command::new(WS);
+    command.arg("check-repo");
+    if json {
+        command.arg("--json");
+    }
+    command
+        .arg(dir)
+        .env_remove("WS_ASSUME_RELEASE")
+        .output()
+        .unwrap()
+}
+
+/// The findings, as (contract, path, message).
+fn findings(tree: &Tree) -> Vec<(String, String, String)> {
+    let out = check(&tree.dir, true);
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("not JSON: {}", String::from_utf8_lossy(&out.stdout)));
+    let found: Vec<(String, String, String)> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["contract"].as_str().unwrap().to_string(),
+                f["path"].as_str().unwrap().to_string(),
+                f["message"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        out.status.code(),
+        Some(if found.is_empty() { 0 } else { 1 })
+    );
+    found
+}
+
+#[test]
+fn a_tree_in_todays_form_passes() {
+    let tree = Tree::transitional("transitional");
+    assert_eq!(findings(&tree), []);
+    let out = check(&tree.dir, false);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("can operate"));
+}
+
+#[test]
+fn a_tree_in_the_native_form_passes() {
+    let tree = Tree::native("native");
+    assert_eq!(findings(&tree), []);
+}
+
+/// One contract broken at a time: exactly that contract is reported, at the place, in words
+/// that say what is wrong.
+#[test]
+fn each_broken_contract_is_named() {
+    type Break = fn(&Tree);
+    let cases: Vec<(&str, bool, Break, &str, &str)> = vec![
+        // --- tool entry
+        (
+            "tool entry",
+            true,
+            |t| t.replace("config.toml", &format!("{}\n", pin_line("0.1.6")), ""),
+            "config.toml",
+            "runs the ws binary",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| t.replace("config.toml", "version = \"0.1.6\"", "version = \"0.0.9\""),
+            "config.toml",
+            "below the floor 0.1.0",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| t.replace("config.toml", "version = \"0.1.6\"", "version = \"latest\""),
+            "config.toml",
+            "not MAJOR.MINOR.PATCH",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| t.replace("config.toml", "version = \"0.1.6\"", "version = \"00.1.6\""),
+            "config.toml",
+            "not MAJOR.MINOR.PATCH",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "version = \"0.1.6\"",
+                    "version = \"0.1.6-rc1\"",
+                )
+            },
+            "config.toml",
+            "not MAJOR.MINOR.PATCH",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "version_prefix = \"ws-v\"",
+                    "version_prefix = \"v\"",
+                )
+            },
+            "config.toml",
+            "version_prefix is not",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| t.replace("config.toml", "x86_64-pc-windows-msvc.zip", "windows.zip"),
+            "config.toml",
+            "platforms.windows-x64.asset_pattern",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace("config.toml", "linux-x64 = { asset_pattern = \"ws-{{version}}-x86_64-unknown-linux-musl.tar.gz\" }, ", "")
+            },
+            "config.toml",
+            "platforms.linux-x64.asset_pattern is missing",
+        ),
+        // Spelt another way: valid TOML, read by mise, not seen by the scripts that read the line.
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "\"github:ArrushC/workstation\" = { version",
+                    "  'github:ArrushC/workstation' = { version",
+                )
+            },
+            "config.toml",
+            "not written as scripts/ws-pin.sh writes it",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "{ version = \"0.1.6\"",
+                    "{ min_version = \"0.1.0\", version = \"0.1.6\"",
+                )
+            },
+            "config.toml",
+            "a key ws does not expect, `min_version`",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "version_prefix = \"ws-v\"",
+                    "version_prefix = \"ws-v\", os = [\"windows\"]",
+                )
+            },
+            "config.toml",
+            "a key ws does not expect, `os`",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    &pin_line("0.1.6"),
+                    "\"github:ArrushC/workstation\" = \"0.1.6\"",
+                )
+            },
+            "config.toml",
+            "is not a table",
+        ),
+        // The binary run from a shell file with nothing pinned.
+        (
+            "tool entry",
+            false,
+            |t| {
+                t.replace(
+                    "dotfiles/zshrc.tera",
+                    "python-cli \"$HOME/.config/mise/scripts/ws/ws.py\" \"$@\"",
+                    "\"$HOME/.local/bin/ws\" \"$@\"",
+                )
+            },
+            "config.toml",
+            "runs the ws binary",
+        ),
+        // --- subcommands in use
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.write(
+                    "tasks/extra",
+                    "#!/bin/sh\n\"$py\" \"$root/scripts/ws/ws.py\" frobnicate --now\n",
+                )
+            },
+            "tasks/extra:2",
+            "`ws frobnicate`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "dotfiles/zshrc.tera",
+                    "alias wsu='ws update'",
+                    "alias wsu='ws upgrade'",
+                )
+            },
+            "dotfiles/zshrc.tera:3",
+            "`ws upgrade`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/actions.toml",
+                    "ws = [\"reconcile\"]",
+                    "ws = [\"reconsile\"]",
+                )
+            },
+            "scripts/ws/actions.toml [reconcile]",
+            "`ws reconsile`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| t.replace("scripts/ws/actions.toml", "\"--backups\"", "\"--backup\""),
+            "scripts/ws/actions.toml [backups]",
+            "no option --backup",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/actions.toml",
+                    "ws = [\"reconcile\"]",
+                    "ws = [\"reconcile\", \"nonsense\"]",
+                )
+            },
+            "scripts/ws/actions.toml [reconcile]",
+            "takes no argument `nonsense`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/actions.toml",
+                    "ws = [\"reconcile\"]",
+                    "ws = [\"reconcile\", \"--list=1\"]",
+                )
+            },
+            "scripts/ws/actions.toml [reconcile]",
+            "no option --list=1",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-baseline",
+                    "baseline record",
+                    "baseline record; \"$HOME/.local/bin/ws\" baseline save",
+                )
+            },
+            "tasks/dotfiles-baseline:2",
+            "no action `save`",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-baseline",
+                    "baseline record",
+                    "baseline record; \"$HOME/.local/bin/ws\" baseline status --frob",
+                )
+            },
+            "tasks/dotfiles-baseline:2",
+            "takes no argument `--frob`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "dotfiles/zshrc.tera",
+                    "ws apply \"$@\"",
+                    "ws apply --update \"$@\"",
+                )
+            },
+            "dotfiles/zshrc.tera:4",
+            "would refuse it: --update",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| t.replace("config.linux.toml", "ws activate\"", "ws activate now\""),
+            "config.linux.toml [tasks.ws-activate] run",
+            "takes no argument",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| t.write("tasks/extra", "#!/bin/sh\n~/.local/bin/ws\n"),
+            "tasks/extra:2",
+            "opens the palette",
+        ),
+        // Wherever the binary is the command, not only at the start of a line.
+        (
+            "subcommands in use",
+            true,
+            |t| {
+                t.write("tasks/extra", "#!/bin/sh\nif ! env X=1 \"$HOME/.local/bin/ws\" frobnicate; then\n  exit 1\nfi\n")
+            },
+            "tasks/extra:2",
+            "`ws frobnicate`",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| t.write("tasks/extra", "#!/bin/sh\nx=\"$(command ws frobnicate)\"\n"),
+            "tasks/extra:2",
+            "`ws frobnicate`",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| t.write("tasks/extra", "#!/bin/sh\nexec sh -c 'ws frobnicate'\n"),
+            "tasks/extra:2",
+            "`ws frobnicate`",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| {
+                t.replace(
+                    "dotfiles/zshrc.tera",
+                    "wsh() {",
+                    "wsx() { \"$HOME/.local/bin/ws\" frobnicate; }\nwsh() {",
+                )
+            },
+            "dotfiles/zshrc.tera:8",
+            "`ws frobnicate`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| t.replace("dotfiles/zshrc.tera", "  ws help\n", "  ws helpp\n"),
+            "dotfiles/zshrc.tera:9",
+            "`ws helpp`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera",
+                    "(ws status --json",
+                    "(ws stat --json",
+                )
+            },
+            "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera:3",
+            "`ws stat`",
+        ),
+        // --- forwarding target
+        (
+            "forwarding target",
+            false,
+            |t| t.remove("scripts/ws/wslib/core.py"),
+            "scripts/ws/wslib/core.py",
+            "missing",
+        ),
+        (
+            "forwarding target",
+            false,
+            |t| t.write("scripts/ws/ws.py", "# nothing here\n"),
+            "scripts/ws/ws.py",
+            "missing or empty",
+        ),
+        (
+            "forwarding target",
+            false,
+            |t| t.replace("scripts/ws/wslib/cli.py", "\"health\", ", ""),
+            "scripts/ws/wslib/cli.py",
+            "forwards `ws health`",
+        ),
+        (
+            "forwarding target",
+            false,
+            |t| t.replace("scripts/ws/wslib/cli.py", "\"_preview\"", "\"_show\""),
+            "scripts/ws/wslib/cli.py",
+            "forwards `ws _preview`",
+        ),
+        (
+            "forwarding target",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/wslib/cli.py",
+                    "    if argv and argv[0] in core.BINARY_NATIVE and core.BINARY:",
+                    "    # core.BINARY_NATIVE used to be consulted here\n    if False:",
+                )
+            },
+            "scripts/ws/wslib/cli.py",
+            "does not hand native commands back",
+        ),
+        // --- hook wiring
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"pre-dotfiles\" = \"mise run --skip-tools dotfiles-snapshot\"\n",
+                    "",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "is not declared",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "post-dotfiles = \"mise run --skip-tools dotfiles-baseline-win\"\n",
+                    "",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] post-dotfiles",
+            "is not declared",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "baseline snapshot",
+                    "baseline status",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "ws.py\" baseline record",
+                    "ws.py\" help",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to `ws baseline record`",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| t.remove("tasks/dotfiles-baseline"),
+            "config.linux.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
+        ),
+        // The hook line itself swallows the failure, or is not a command at all.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "dotfiles-snapshot\"",
+                    "dotfiles-snapshot || true\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "dotfiles-snapshot\"",
+                    "dotfiles-snapshot; true\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "dotfiles-snapshot\"",
+                    "dotfiles-snapshot ||  :\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"echo mise run --skip-tools dotfiles-snapshot\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "dotfiles-snapshot\"",
+                    "dotfiles-snapshot --help\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        // The task swallows it, each way; or never reaches the call.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "baseline snapshot\n",
+                    "baseline snapshot || true\n",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "rc=$?\n[ \"$rc\" -eq 3 ] && exit 3\n",
+                    "",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "py=$(command -v python3) || {",
+                    "exit 0\npy=$(command -v python3) || {",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot",
+                    "if false; then\n  \"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\nfi",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot",
+                    "echo \"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot",
+                    "cat <<EOF\n\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\nEOF",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "|| (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0",
+                    "& exit /b 0",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        // Each OS's hook is read as that OS runs it.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace("config.windows.toml", "run_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0'\nrun = \"true\"", "run_windows = 'exit /b 0'\nrun = 'python ws.py baseline snapshot'")
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "--skip-tools dotfiles-snapshot\"",
+                    "--skip-tools dotfiles-snapshot-win\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "--skip-tools dotfiles-baseline ||",
+                    "--skip-tools dotfiles-baseline-win ||",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
+        ),
+        // A hook in config.toml runs on both OSes as well, and is held to the same.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[dotfiles]",
+                    "[bootstrap.hooks]\npre-dotfiles = \"true\"\n\n[dotfiles]",
+                )
+            },
+            "config.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        // One character of the task away from the known form, and things added to it.
+        (
+            "hook wiring",
+            false,
+            |t| t.replace("tasks/dotfiles-snapshot", "-eq 3", "-eq 0"),
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "py=$(command",
+                    "trap 'exit 0' EXIT\npy=$(command",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| t.replace("tasks/dotfiles-snapshot", "rc=$?\n", "rc=$?\nrc=0\n"),
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"! mise run --skip-tools dotfiles-snapshot\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"mise run --dry-run dotfiles-snapshot\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"exit 0; mise run --skip-tools dotfiles-snapshot\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace("config.windows.toml", "run_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot", "run_windows = 'if 1==0 python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot")
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        // The same task defined twice: mise picks one, and which is not left to chance.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "[bootstrap.hooks]",
+                    "[tasks.dotfiles-snapshot]\nrun = \"true\"\n\n[bootstrap.hooks]",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "defined more than once",
+        ),
+        // The post hook: a record that the text does not reach.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "mise run --skip-tools dotfiles-baseline || true",
+                    "true || mise run --skip-tools dotfiles-baseline",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-baseline",
+                    "py=$(command",
+                    "exit 0\npy=$(command",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
+        ),
+        // --- update entry
+        (
+            "update entry",
+            false,
+            |t| t.remove("tasks/update"),
+            "tasks/update",
+            "`update` task is missing",
+        ),
+        (
+            "update entry",
+            false,
+            |t| t.write("tasks/update", "#!/usr/bin/env bash\n# nothing yet\n"),
+            "tasks/update",
+            "runs nothing",
+        ),
+        (
+            "update entry",
+            false,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "run_windows = \"pwsh -File scripts/update.ps1\"\n",
+                    "",
+                )
+            },
+            "config.windows.toml [tasks.update-windows]",
+            "no `run_windows`",
+        ),
+        // --- dotfile entries
+        (
+            "dotfile entries",
+            false,
+            |t| t.replace("config.toml", "mode = \"copy\"", "mode = \"symlink-each\""),
+            "config.toml [dotfiles] \"~/.claude/skills\"",
+            "mode `symlink-each`",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "source = \"dotfiles/windows/x.json\", ",
+                    "",
+                )
+            },
+            "config.windows.toml [dotfiles] \"~/x.json\"",
+            "has no source",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "exclude = [\".vendor\", \".gitkeep\"]",
+                    "exclude = \".vendor\"",
+                )
+            },
+            "config.toml [dotfiles] \"~/.claude/skills\"",
+            "not a list of strings",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| t.replace("config.linux.toml", ", mode = \"template\" }", " }"),
+            "config.linux.toml [dotfiles] \"~/.zshrc\"",
+            "has no mode",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| t.replace("config.linux.toml", "{ line = \"a = 1\" }", "\"a = 1\""),
+            "config.linux.toml [dotfiles] \"~/.config/x/settings\"",
+            "is not a table",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "{ line = \"a = 1\" }",
+                    "{ line = \"a = 1\", mode = \"symlink\" }",
+                )
+            },
+            "config.linux.toml [dotfiles] \"~/.config/x/settings\"",
+            "both a whole-file entry",
+        ),
+        // --- state format
+        (
+            "state format",
+            false,
+            |t| t.replace("scripts/ws/wslib/baseline.py", "VERSION = 1", "VERSION = 2"),
+            "scripts/ws/wslib/baseline.py",
+            "is version 2",
+        ),
+        (
+            "state format",
+            false,
+            |t| t.replace("scripts/ws/wslib/baseline.py", "VERSION = 1", "FORMAT = 1"),
+            "scripts/ws/wslib/baseline.py",
+            "does not say which",
+        ),
+        (
+            "state format",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/wslib/baseline.py",
+                    "VERSION = 1",
+                    "DECOY = '''\nVERSION = 1\n'''\nVERSION = 2",
+                )
+            },
+            "scripts/ws/wslib/baseline.py",
+            "more than once",
+        ),
+        (
+            "state format",
+            false,
+            |t| t.remove("scripts/ws/wslib/baseline.py"),
+            "scripts/ws/wslib/baseline.py",
+            "nothing says which",
+        ),
+        (
+            "state format",
+            false,
+            |t| {
+                t.write(
+                    "crates/ws/src/dotfiles/store.rs",
+                    "pub const VERSION: i64 = 3;\n",
+                )
+            },
+            "crates/ws/src/dotfiles/store.rs",
+            "is version 3",
+        ),
+        // --- a config that cannot be read at all
+        (
+            "config",
+            false,
+            |t| t.write("config.windows.toml", "[tasks\n"),
+            "config.windows.toml",
+            "not TOML",
+        ),
+        (
+            "config",
+            false,
+            |t| t.remove("config.linux.toml"),
+            "config.linux.toml",
+            "cannot be read",
+        ),
+    ];
+    for (n, (contract, native, breakage, path, words)) in cases.into_iter().enumerate() {
+        let tree = if native {
+            Tree::native(&format!("broken-{n}"))
+        } else {
+            Tree::transitional(&format!("broken-{n}"))
+        };
+        breakage(&tree);
+        let found = findings(&tree);
+        assert!(
+            !found.is_empty(),
+            "case {n} ({contract}, {words}): nothing found"
+        );
+        for (got, _, _) in &found {
+            assert_eq!(got, contract, "case {n} ({words}): {found:?}");
+        }
+        assert!(
+            found
+                .iter()
+                .any(|(_, at, message)| at == path && message.contains(words)),
+            "case {n}: wanted {path}: …{words}… in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn what_is_not_a_call_is_not_checked() {
+    // Comments and prose that mention ws, and `ws` given its arguments at run time.
+    let tree = Tree::transitional("prose");
+    tree.write(
+        "tasks/chatty",
+        "#!/bin/sh\n# ws.py exits 3; ws frobnicate would not exist\necho \"then run ws reconcile, or ws nonsense\"\ntest -f scripts/ws/ws.py\n",
+    );
+    tree.replace(
+        "dotfiles/zshrc.tera",
+        "wsh() {",
+        "# ws templates are rendered by mise\necho \"ws owns the palette\"\nwsx() { ws \"$@\"; }\nwsh() {",
+    );
+    assert_eq!(findings(&tree), []);
+}
+
+#[test]
+fn the_findings_are_printed_one_a_line_and_the_exit_status_is_1() {
+    let tree = Tree::transitional("printed");
+    tree.remove("tasks/update");
+    tree.replace("scripts/ws/wslib/baseline.py", "VERSION = 1", "VERSION = 2");
+    let out = check(&tree.dir, false);
+    assert_eq!(out.status.code(), Some(1));
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(printed.lines().count(), 2, "{printed}");
+    assert!(
+        printed.contains("update entry: tasks/update: "),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("state format: scripts/ws/wslib/baseline.py: "),
+        "{printed}"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("cannot operate"),
+        "{out:?}"
+    );
+}
+
+fn real_checkout() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+#[test]
+fn the_real_checkout_passes() {
+    let out = check(&real_checkout(), false);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The tree the pin PR proposes: the real checkout with the tool line the pin script writes.
+#[test]
+fn the_real_checkout_with_a_pin_passes() {
+    let real = real_checkout();
+    let tree = Tree::empty("real-pinned");
+    fn copy(from: &Path, to: &Path) {
+        if from.is_dir() {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap().flatten() {
+                let name = entry.file_name();
+                if name != "__pycache__" {
+                    copy(&entry.path(), &to.join(name));
+                }
+            }
+        } else {
+            std::fs::copy(from, to).unwrap();
+        }
+    }
+    for part in [
+        "config.toml",
+        "config.linux.toml",
+        "config.windows.toml",
+        "tasks",
+        "scripts/ws",
+        "dotfiles/zshrc.tera",
+        "dotfiles/bashrc.tera",
+        "dotfiles/windows/Documents",
+        "dotfiles/windows/AppData/Roaming/nushell",
+        "dotfiles/local/bin",
+        "crates/ws/src/dotfiles/store.rs",
+    ] {
+        let to = tree.dir.join(part);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        copy(&real.join(part), &to);
+    }
+    assert_eq!(findings(&tree), [], "the copy alone");
+    let config = tree.read("config.toml");
+    // After the `[tools]` line, whatever ends it (a Windows checkout has CRLF).
+    let table = config.find("[tools]").expect("a [tools] table");
+    let at = table + config[table..].find('\n').expect("a line end") + 1;
+    let version = env!("CARGO_PKG_VERSION");
+    tree.write(
+        "config.toml",
+        &format!("{}{}\n{}", &config[..at], pin_line(version), &config[at..]),
+    );
+    assert_eq!(findings(&tree), [], "with the pin");
+    // And a pin that is wrong is caught in the real tree too.
+    tree.replace(
+        "config.toml",
+        "version_prefix = \"ws-v\"",
+        "version_prefix = \"\"",
+    );
+    assert_eq!(findings(&tree).len(), 1);
+}
+
+// --- ws activate --------------------------------------------------------------------------
+
+struct Host {
+    tree: Tree,
+}
+
+impl Host {
+    /// A checkout that pins this build's version, with scratch places for the pointer and
+    /// the state. `WS_ASSUME_RELEASE` makes the test build stand for a released one.
+    fn pinning(name: &str, version: &str) -> Host {
+        let tree = Tree::empty(name);
+        tree.write(
+            "repo/config.toml",
+            &format!("[tools]\n{}\n", pin_line(version)),
+        );
+        Host { tree }
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.tree.dir.join("bin")
+    }
+
+    fn activate(&self, exe: &Path) -> Output {
+        let mut command = Command::new(exe);
+        command
+            .arg("activate")
+            .env("WS_REPO", self.tree.dir.join("repo"))
+            .env("WS_POINTER_DIR", self.bin())
+            .env("WS_STATE_DIR", self.tree.dir.join("state"))
+            .env("HOME", &self.tree.dir)
+            .env("USERPROFILE", &self.tree.dir)
+            .env("WS_ASSUME_RELEASE", "1");
+        // A binary this test has just copied can be "text file busy" for a moment while
+        // another test thread is starting a process: wait for that to pass.
+        for _ in 0..200 {
+            match command.output() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                other => return other.unwrap(),
+            }
+        }
+        panic!("{} stayed busy", exe.display());
+    }
+}
+
+fn said(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[test]
+fn activate_is_atomic_and_idempotent() {
+    let host = Host::pinning("activate", env!("CARGO_PKG_VERSION"));
+    let exe = Path::new(WS).canonicalize().unwrap();
+    let out = host.activate(&exe);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(said(&out).contains("now names ws"), "{}", said(&out));
+    let link = host.bin().join("ws");
+    assert_eq!(std::fs::read_link(&link).unwrap(), exe);
+    // The pointer is the program.
+    let version = Command::new(&link).arg("--version").output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&version.stdout).starts_with("ws "),
+        "{version:?}"
+    );
+    // Again, and again: nothing is written, nothing is left beside it.
+    let before = link.symlink_metadata().unwrap().modified().unwrap();
+    for _ in 0..3 {
+        let out = host.activate(&exe);
+        assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+        assert!(said(&out).contains("already active"), "{}", said(&out));
+    }
+    assert_eq!(link.symlink_metadata().unwrap().modified().unwrap(), before);
+    assert_eq!(listing(&host.bin()), ["ws"]);
+    // Many at once: each renames a whole link into place, so the pointer is never missing
+    // and never half made.
+    std::fs::remove_file(&link).unwrap();
+    let racers: Vec<_> = (0..8)
+        .map(|_| {
+            let (bin, repo, state, home, exe) = (
+                host.bin(),
+                host.tree.dir.join("repo"),
+                host.tree.dir.join("state"),
+                host.tree.dir.clone(),
+                exe.clone(),
+            );
+            std::thread::spawn(move || {
+                Command::new(exe)
+                    .arg("activate")
+                    .env("WS_REPO", repo)
+                    .env("WS_POINTER_DIR", bin)
+                    .env("WS_STATE_DIR", state)
+                    .env("HOME", home)
+                    .env("WS_ASSUME_RELEASE", "1")
+                    .output()
+                    .unwrap()
+            })
+        })
+        .collect();
+    for racer in racers {
+        let out = racer.join().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    }
+    assert_eq!(std::fs::read_link(&link).unwrap(), exe);
+    assert_eq!(listing(&host.bin()), ["ws"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn activate_moves_its_own_pointer_and_only_its_own() {
+    // An "older version": the same program under another path, activated first.
+    let host = Host::pinning("activate-moves", env!("CARGO_PKG_VERSION"));
+    let old = host.tree.dir.join("installs/0.0.1/ws");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::copy(WS, &old).unwrap();
+    let old = old.canonicalize().unwrap();
+    assert_eq!(host.activate(&old).status.code(), Some(0));
+    assert_eq!(std::fs::read_link(host.bin().join("ws")).unwrap(), old);
+    // The new one takes the pointer over: it is a link ws recorded making.
+    let exe = Path::new(WS).canonicalize().unwrap();
+    let out = host.activate(&exe);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(std::fs::read_link(host.bin().join("ws")).unwrap(), exe);
+    // The record lost, the link still ours by what it names: nothing to do, and said so.
+    std::fs::remove_file(host.tree.dir.join("state/ws-pointer")).unwrap();
+    assert!(said(&host.activate(&exe)).contains("already active"));
+    // The record lost and the link naming another version: not provably ours, so refused.
+    std::fs::remove_file(host.tree.dir.join("state/ws-pointer")).unwrap();
+    let out = host.activate(&old);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("which ws did not put there"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(std::fs::read_link(host.bin().join("ws")).unwrap(), exe);
+}
+
+#[cfg(unix)]
+#[test]
+fn two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns() {
+    // Two install paths of the pinned version, activated together, again and again. Whoever
+    // wins, the link must be one the record names: either can be activated afterwards.
+    let host = Host::pinning("activate-two", env!("CARGO_PKG_VERSION"));
+    let mut exes = Vec::new();
+    for name in ["a", "b"] {
+        let exe = host.tree.dir.join(format!("installs/{name}/ws"));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(WS, &exe).unwrap();
+        exes.push(exe.canonicalize().unwrap());
+    }
+    for round in 0..40 {
+        std::thread::scope(|scope| {
+            for exe in &exes {
+                let host = &host;
+                scope.spawn(move || {
+                    let out = host.activate(exe);
+                    assert_eq!(out.status.code(), Some(0), "round {round}: {}", said(&out));
+                });
+            }
+        });
+        let target = std::fs::read_link(host.bin().join("ws")).unwrap();
+        assert!(
+            exes.contains(&target),
+            "round {round}: {}",
+            target.display()
+        );
+        let record = std::fs::read_to_string(host.tree.dir.join("state/ws-pointer")).unwrap();
+        assert_eq!(record.trim_end(), target.to_str().unwrap(), "round {round}");
+        assert_eq!(listing(&host.bin()), ["ws"], "round {round}");
+    }
+    for exe in &exes {
+        let out = host.activate(exe);
+        assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_killed_activation_left_behind_is_cleared_or_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = Path::new(WS).canonicalize().unwrap();
+    // A temporary link from a run that never finished: gone after the next activation.
+    let host = Host::pinning("activate-stale", env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(host.bin()).unwrap();
+    std::os::unix::fs::symlink("/nowhere", host.bin().join(".ws.ws-tmp-99999")).unwrap();
+    // A file of that name that is not a link is somebody's, and stays.
+    std::fs::write(host.bin().join(".ws.ws-tmp-notes"), "mine").unwrap();
+    assert_eq!(host.activate(&exe).status.code(), Some(0));
+    assert_eq!(listing(&host.bin()), [".ws.ws-tmp-notes", "ws"]);
+    // A record that cannot be read: ws cannot tell whose the link is, and says that.
+    let other = host.tree.dir.join("installs/other/ws");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::copy(WS, &other).unwrap();
+    let record = host.tree.dir.join("state/ws-pointer");
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&record).is_err() {
+        let out = host.activate(&other.canonicalize().unwrap());
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(
+            said(&out).contains("cannot tell whether the link"),
+            "{}",
+            said(&out)
+        );
+        assert_eq!(std::fs::read_link(host.bin().join("ws")).unwrap(), exe);
+    }
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn activate_refuses_a_foreign_file() {
+    let exe = Path::new(WS).canonicalize().unwrap();
+    // Somebody's own script, a directory, and a link to another program.
+    let host = Host::pinning("activate-foreign-file", env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(host.bin()).unwrap();
+    std::fs::write(host.bin().join("ws"), "#!/bin/sh\necho my own ws\n").unwrap();
+    let out = host.activate(&exe);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("is not a link ws made"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(
+        std::fs::read_to_string(host.bin().join("ws")).unwrap(),
+        "#!/bin/sh\necho my own ws\n"
+    );
+
+    let host = Host::pinning("activate-foreign-dir", env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(host.bin().join("ws")).unwrap();
+    assert_eq!(host.activate(&exe).status.code(), Some(1));
+    assert!(host.bin().join("ws").is_dir());
+
+    let host = Host::pinning("activate-foreign-link", env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(host.bin()).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/env", host.bin().join("ws")).unwrap();
+    let out = host.activate(&exe);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("which ws did not put there"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(
+        std::fs::read_link(host.bin().join("ws")).unwrap(),
+        Path::new("/usr/bin/env")
+    );
+    assert_eq!(listing(&host.bin()), ["ws"]);
+    assert!(!host.tree.dir.join("state/ws-pointer").exists()); // nothing claimed either
+}
+
+#[test]
+fn activate_refuses_when_not_the_pin() {
+    let exe = Path::new(WS).canonicalize().unwrap();
+    for (pin, words) in [
+        ("99.0.0", "is not the version this checkout pins (99.0.0)"),
+        ("0.0.1", "is not the version this checkout pins (0.0.1)"),
+    ] {
+        let host = Host::pinning("activate-not-pin", pin);
+        let out = host.activate(&exe);
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(said(&out).contains(words), "{}", said(&out));
+        assert!(
+            said(&out).contains("mise -C ~ run update"),
+            "{}",
+            said(&out)
+        );
+        assert_eq!(listing(&host.bin()), Vec::<String>::new());
+    }
+    // A checkout that pins nothing.
+    let host = Host::pinning("activate-no-pin", "0.1.0");
+    host.tree.write("repo/config.toml", "[tools]\njq = \"1\"\n");
+    let out = host.activate(&exe);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(said(&out).contains("pins no ws"), "{}", said(&out));
+    // A development build, whatever is pinned.
+    let host = Host::pinning("activate-dev", env!("CARGO_PKG_VERSION"));
+    let out = Command::new(&exe)
+        .arg("activate")
+        .env("WS_REPO", host.tree.dir.join("repo"))
+        .env("WS_POINTER_DIR", host.bin())
+        .env("WS_STATE_DIR", host.tree.dir.join("state"))
+        .env_remove("WS_ASSUME_RELEASE")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("development build is never activated"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(listing(&host.bin()), Vec::<String>::new());
+    // And it takes no argument.
+    let out = Command::new(&exe)
+        .args(["activate", "now"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[cfg(windows)]
+#[test]
+fn activate_writes_the_path_file_and_the_launcher() {
+    let host = Host::pinning("activate-win", env!("CARGO_PKG_VERSION"));
+    let exe = Path::new(WS).to_path_buf();
+    let out = host.activate(&exe);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(listing(&host.bin()), ["ws.cmd", "ws.path"]);
+    assert!(said(&host.activate(&exe)).contains("already active"));
+    // The launcher starts the binary the path file names.
+    let version = Command::new("cmd.exe")
+        .args(["/d", "/c"])
+        .arg(host.bin().join("ws.cmd"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&version.stdout).starts_with("ws "),
+        "{version:?}"
+    );
+    // Arguments reach it whole, and its exit status is the launcher's.
+    let usage = Command::new("cmd.exe")
+        .args(["/d", "/c"])
+        .arg(host.bin().join("ws.cmd"))
+        .args(["check-repo", "one dir", "two!"])
+        .output()
+        .unwrap();
+    assert_eq!(usage.status.code(), Some(2), "{usage:?}");
+    // With the path file gone the launcher says so and fails, whatever WS_EXE the caller has.
+    std::fs::remove_file(host.bin().join("ws.path")).unwrap();
+    let lost = Command::new("cmd.exe")
+        .args(["/d", "/c"])
+        .arg(host.bin().join("ws.cmd"))
+        .arg("--version")
+        .env("WS_EXE", "C:\\Windows\\System32\\whoami.exe")
+        .output()
+        .unwrap();
+    assert_eq!(lost.status.code(), Some(127), "{lost:?}");
+    assert!(
+        String::from_utf8_lossy(&lost.stderr).contains("names no binary"),
+        "{lost:?}"
+    );
+    // A launcher that is not ours is left alone.
+    let host = Host::pinning("activate-win-foreign", env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(host.bin()).unwrap();
+    std::fs::write(host.bin().join("ws.cmd"), "@echo mine\r\n").unwrap();
+    assert_eq!(host.activate(&exe).status.code(), Some(1));
+    assert_eq!(
+        std::fs::read(host.bin().join("ws.cmd")).unwrap(),
+        b"@echo mine\r\n"
+    );
+}
