@@ -23,8 +23,8 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        ["check-repo", _dir] => {
-            eprintln!("placeholder: no compatibility guarantee until phase 1");
+        ["check-repo", dir] => {
+            eprintln!("placeholder: no compatibility guarantee until phase 1 (asked about {dir})");
             ExitCode::SUCCESS
         }
         ["hold", seconds] => match seconds.parse::<u64>() {

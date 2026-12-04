@@ -148,3 +148,6 @@ foreach ($name in $Case) {
     }
 }
 if ($script:Fails -ne 0) { exit 1 }
+# Explicit: otherwise the script's exit code is the last native command's, and the tamper
+# case ends on an install that is meant to fail.
+exit 0
