@@ -1,0 +1,7 @@
+# The one Rust pin: rustup, CI and (inside this checkout) mise read it. A change here is a
+# release input (crates/wsdev/src/release.rs), so it comes with a version bump.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-unknown-linux-musl"]

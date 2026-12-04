@@ -1,0 +1,7 @@
+# Build output goes under crates/ (ignored by crates/.gitignore), not the checkout's root.
+[build]
+target-dir = "crates/target"
+
+# Windows: link the C runtime statically, so ws needs no VC++ redistributable on a fresh host.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# test-ws-pin.sh — scripts/ws-pin.sh moves the ws pin only forwards, only to a published
+# release, and keeps nothing when the lock fails or comes back without provenance. Runs the
+# real script on a copy of config.toml and mise.lock, with stand-ins for gh and mise.
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)" || exit 1
+trap 'rm -rf "$T"' EXIT
+TOOL='"github:ArrushC/workstation"'
+pass=0
+fail=0
+
+mkdir -p "$T/bin"
+# gh: the release list the case wrote, as `gh release list --json` prints it.
+cat >"$T/bin/gh" <<'SH'
+#!/usr/bin/env bash
+cat "$WS_PIN_TEST/releases.json"
+SH
+# mise lock: append the platform's section to the copy's mise.lock, as the case asks.
+cat >"$T/bin/mise" <<'SH'
+#!/usr/bin/env bash
+mode="$(cat "$WS_PIN_TEST/mode")"
+[ "$mode" != fail ] || { echo "mise ERROR failed to resolve" >&2; exit 1; }
+# A lock that also rewrites another tool's entry (the sidecar-path rewrite seen before).
+[ "$mode" != meddle ] || sed -i '0,/^checksum = "sha256:/s//checksum = "sha256:f/' "$WS_PIN_ROOT/mise.lock"
+# A lock that keeps pointing at another release.
+stale=""
+[ "$mode" != stale ] || stale=1
+plat=""
+while [ $# -gt 0 ]; do
+  [ "$1" != --platform ] || plat="$2"
+  shift
+done
+v="$(sed -n 's/.*\[{ \]*version = "\([^"]*\)".*/\1/p; s/^"github:ArrushC\/workstation" = { version = "\([^"]*\)".*/\1/p' "$WS_PIN_ROOT/config.toml" | head -1)"
+{
+  printf '\n[tools."github:ArrushC/workstation"."platforms.%s"]\n' "$plat"
+  printf 'checksum = "sha256:%064d"\n' 0
+  [ -z "$stale" ] || v=0.0.0
+  printf 'url = "https://github.com/ArrushC/workstation/releases/download/ws-v%s/ws-%s-%s"\n' "$v" "$v" "$plat"
+  [ "$mode" = noprov ] || printf 'provenance = "github-attestations"\n'
+} >>"$WS_PIN_ROOT/mise.lock"
+SH
+chmod +x "$T/bin/gh" "$T/bin/mise"
+
+# releases <tag[:draft|:pre]>...
+releases() {
+  local r tag kind sep="" out="["
+  for r in "$@"; do
+    tag="${r%%:*}"
+    kind=""
+    [ "$r" = "$tag" ] || kind="${r##*:}"
+    out="$out$sep{\"tagName\":\"$tag\",\"isDraft\":$([ "$kind" = draft ] && echo true || echo false),\"isPrerelease\":$([ "$kind" = pre ] && echo true || echo false)}"
+    sep=","
+  done
+  printf '%s]\n' "$out" >"$T/releases.json"
+}
+
+# fresh [pinned version]: a copy of the real config and lock, with or without the tool line.
+fresh() {
+  rm -rf "$T/root"
+  mkdir -p "$T/root/dotfiles/claude"
+  grep -vF "$TOOL = " "$ROOT/config.toml" >"$T/root/config.toml"
+  cp "$ROOT/mise.lock" "$T/root/mise.lock"
+  echo tools >"$T/root/dotfiles/claude/CLAUDE.md"
+  if [ -n "${1:-}" ]; then
+    sed -i "s|^\[tools\]\$|[tools]\n$TOOL = { version = \"$1\", version_prefix = \"ws-v\" }|" "$T/root/config.toml"
+  fi
+  rm -rf "$T/before"
+  cp -r "$T/root" "$T/before"
+  echo ok >"$T/mode"
+}
+
+run() {
+  OUT="$(PATH="$T/bin:$PATH" WS_PIN_TEST="$T" WS_PIN_ROOT="$T/root" WS_PIN_GEN_TOOL_MEMORY=true \
+    GITHUB_OUTPUT="" bash "$ROOT/scripts/ws-pin.sh" "$@" 2>"$T/err")"
+  RC=$?
+}
+
+pin_lines() { grep -cF "$TOOL = " "$T/root/config.toml"; }
+pinned() { sed -n "s|^$TOOL = { version = \"\\([^\"]*\\)\".*|\\1|p" "$T/root/config.toml"; }
+unchanged() { diff -r "$T/before" "$T/root" >/dev/null; }
+
+check() { # check <name> <condition...>
+  local name="$1"
+  shift
+  if "$@"; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    echo "FAIL: $name (rc=$RC out=$(tr '\n' ' ' <<<"$OUT") err=$(tail -1 "$T/err"))"
+  fi
+}
+is() { [ "$1" = "$2" ]; }
+
+# 1. No entry yet: the line goes straight after [tools].
+fresh
+releases ws-v0.0.1
+run
+check "1 first pin" is "$RC|$OUT|$(pinned)|$(pin_lines)" "0|changed=true
+version=0.0.1|0.0.1|1"
+check "1 placed after [tools]" is "$(grep -n -A1 '^\[tools\]$' "$T/root/config.toml" | sed -n '2s/^[0-9]*-\("[^"]*"\).*/\1/p')" "$TOOL"
+check "1 asset patterns keep mise's template" grep -qF 'ws-{{version}}-x86_64-pc-windows-msvc.zip' "$T/root/config.toml"
+
+# 2. An older pin is replaced, not added to.
+fresh 0.0.1
+releases ws-v0.0.1 ws-v0.0.2
+run
+check "2 replaced" is "$RC|$(pinned)|$(pin_lines)" "0|0.0.2|1"
+
+# 3. Already at the highest release.
+fresh 0.0.2
+releases ws-v0.0.1 ws-v0.0.2
+run
+check "3 nothing to do" is "$RC|$OUT" "0|changed=false
+version=0.0.2"
+check "3 untouched" unchanged
+
+# 4. The pin is ahead of what this run sees (a run finishing out of order).
+fresh 0.0.3
+releases ws-v0.0.2
+run
+check "4 never backwards" is "$RC|$OUT" "0|changed=false
+version=0.0.3"
+check "4 untouched" unchanged
+
+# 5. A draft or pre-release is not published; versions order numerically.
+fresh 0.0.2
+releases ws-v0.0.11:draft ws-v0.0.10 ws-v0.0.9 ws-v0.1.0:pre v9.9.9
+run
+check "5 highest published" is "$RC|$(pinned)" "0|0.0.10"
+
+# 6. The lock fails: nothing is kept.
+fresh 0.0.1
+releases ws-v0.0.2
+echo fail >"$T/mode"
+run
+check "6 lock failure exits 1" is "$RC" 1
+check "6 untouched" unchanged
+
+# 7. A lock without provenance is refused: nothing is kept.
+fresh 0.0.1
+releases ws-v0.0.2
+echo noprov >"$T/mode"
+run
+check "7 no provenance exits 1" is "$RC" 1
+check "7 names the tool" grep -q 'github:ArrushC/workstation.*attestation' "$T/err"
+check "7 untouched" unchanged
+
+# A lock that touches another tool's entry is refused: nothing is kept.
+fresh 0.0.1
+releases ws-v0.0.2
+echo meddle >"$T/mode"
+run
+check "other entries changed exits 1" is "$RC" 1
+check "other entries changed: says so" grep -q 'changed entries of other tools' "$T/err"
+check "other entries changed: untouched" unchanged
+
+# A lock entry that points at another release is refused.
+fresh 0.0.1
+releases ws-v0.0.2
+echo stale >"$T/mode"
+run
+check "stale lock entry exits 1" is "$RC" 1
+check "stale lock entry: untouched" unchanged
+
+# 8. --dry-run reports and writes nothing.
+fresh 0.0.1
+releases ws-v0.0.2
+run --dry-run
+check "8 dry run reports" is "$RC|$OUT" "0|changed=true
+version=0.0.2"
+check "8 untouched" unchanged
+
+# No release at all (before the first one).
+fresh
+releases
+run
+check "no releases" is "$RC|$OUT" "0|changed=false
+version="
+check "no releases: untouched" unchanged
+
+if [ "$fail" -eq 0 ]; then
+  echo "all $pass ws-pin checks passed"
+else
+  echo "$fail of $((pass + fail)) ws-pin checks failed"
+  exit 1
+fi
