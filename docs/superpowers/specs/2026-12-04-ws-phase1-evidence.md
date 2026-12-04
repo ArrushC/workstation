@@ -2,7 +2,7 @@
 
 Plan: `docs/superpowers/plans/2026-12-04-ws-phase1-dotfile-core.md`. Every entry is labelled
 **verified** (run; where and what it printed), **from documentation** or **not testable
-here**. Status: stages 1 and 2 done; later stages are added as they land.
+here**. Status: stages 1 to 3 done; later stages are added as they land.
 
 ## Stage 1: the real executable, as a forwarder (#181, release 0.1.0)
 
@@ -89,6 +89,74 @@ Deviations from the plan, stage 2:
 - The shared file, lock and typed-mise modules the plan put here are written in the stages
   that first use them (3 and 4), with their tests. This stage has no caller for them.
 - The store takes the lock the Python takes (stage 3), so there is no separate general lock.
+
+## Stage 3: the baseline store and backup sets, as a library (release 0.1.2)
+
+No command changed hands: `baseline` is still the Python's, and nothing on a host uses this
+code yet. Stage 2's exit, verified first: `ws-v0.1.1` published (immutable, from `3fef75d`);
+the pin job logged `release to propose: 0.1.1; pin branch: 0.1.0; PR: 175 (draft: true);
+production: false -> rewrite`; #175 is `[not for merge] chore(ws): pin ws-v0.1.1`, a draft,
+with only `production-pin` failing.
+
+What was built: `core::fs` (atomic private writes), `dotfiles::store` (the index, blobs and
+lock) and `dotfiles::backup` (backup sets). Each test below names the guarantee it holds.
+
+**The format is the Python's, byte for byte** (verified on Linux; Windows in CI):
+
+| Guarantee | Test |
+|---|---|
+| The index is written exactly as `json.dumps(doc, indent=1)` writes it, for any document | `index_is_written_as_python_writes_it`, `strings_are_escaped_as_python_escapes_them` (quotes, backslash, control characters, DEL, non-ASCII, a character outside the BMP as a surrogate pair) |
+| Python's own serializer reproduces an index this wrote, byte for byte | `rust_writes_the_index_as_python_would` (keys with non-ASCII, tab, quote, backslash, emoji, DEL), and again after 160 mixed writes |
+| Records Python wrote are in the next index exactly as Python wrote them, including fields this version does not know | `rust_keeps_pythons_records_byte_for_byte`, `unknown_record_fields_survive_a_save_in_their_order` |
+| Sorted keys, trailing newline, mode 0600; directories 0700; lock file 0600 | `a_saved_index_is_sorted_private_and_ends_with_a_newline` |
+| Content is bytes: not UTF-8, NUL, CRLF all round-trip, through blobs and through backups | `non_utf8_and_crlf_content_round_trips`, `non_utf8_content_round_trips`, `a_set_holds_the_bytes_and_says_where_they_came_from`, and Python reading `b"\xff\xfe\x00not utf-8\r\n"` back after a Rust save |
+
+**The lock excludes across the two implementations** (the real Python `Store` and the real
+Rust one, separate processes, one state directory):
+
+| Guarantee | Test |
+|---|---|
+| Python holds the lock: Rust's save is still waiting after 400 ms, and completes when Python lets go; both records are there, read by both | `python_holds_rust_waits_then_saves` |
+| The reverse | `rust_holds_python_waits_then_saves` |
+| Python holds, short timeout: Rust says "baselines not saved: another ws held…", keeps its change pending, and the index is untouched | `python_holds_rust_gives_up_keeping_changes` |
+| The reverse, with Python's own message | `rust_holds_python_gives_up_keeping_changes` |
+| Two Python and two Rust writers, 40 saves each, at once: all 160 keys present with their content, read by both, and the index still canonical | `mixed_writers_lose_nothing` |
+
+The lock is the one the Python takes on the same file: `flock` on Unix; on Windows the
+standard library's exclusive lock on `baseline.lock`, which covers the one byte
+`msvcrt.locking` takes.
+
+**An index that cannot be used, and interrupted writes** (one Rust test per Python test in
+`tests/test_store.py`, same names):
+
+`a_damaged_index_is_reported_kept_and_replaced`, `every_shape_ws_cant_use_counts_as_damaged`
+(eleven shapes, three more than the Python's test), `another_format_version_is_read_only`,
+`a_newer_format_written_meanwhile_is_not_overwritten`, `an_unreadable_index_is_read_only`,
+`a_missing_or_altered_blob_is_no_baseline`, `store_for_another_home_is_read_only`,
+`two_stores_keep_each_others_updates`, `one_stores_cleanup_spares_anothers_unsaved_blob`,
+`no_lock_is_held_between_load_and_save`,
+`a_held_lock_makes_save_wait_then_give_up_keeping_the_changes`, and
+`a_write_cut_short_leaves_the_old_index_and_is_cleaned_past` (what a save killed between its
+temporary file and its rename leaves: the old index is intact and read, the next save
+succeeds, another writer's temporary blob is not removed). A crash cannot leave the lock
+held: it is the operating system's and goes with the process.
+
+**Backup sets:** `sets_made_in_the_same_second_never_collide`,
+`backup_sets_from_both_never_collide_and_both_read_them` (four Python and four Rust processes
+at once: eight distinct sets, each read back by both implementations),
+`store_and_backups_are_private` (0700 at every level, 0600 files, the manifest remembers the
+original's mode), `only_the_newest_fifty_sets_are_kept`,
+`manifests_from_before_why_and_mode_were_recorded_still_read`,
+`a_path_outside_home_and_checkout_goes_under_abs`.
+
+Not verified, or different on purpose:
+
+- A home directory or a backed-up path that is not valid UTF-8 is written to the index and
+  the manifest with replacement characters. The Python would have raised. Neither is tested.
+- On Windows a rename onto the index is retried for at most a second on "access denied" or
+  "sharing violation" (the endpoint-protection case). The Python's store did not retry.
+- When the lock file cannot be opened at all, a save here returns "not saved" with the
+  reason; the Python raised.
 
 ## Known, to resolve before stage 9
 
