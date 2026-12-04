@@ -784,25 +784,36 @@ are. In a shell file the bare word `ws` is that file's own function, so only an 
 one-line wrapper with written arguments is held to the command list there, and the binary
 only where it is named by a path.
 
-**The pre-apply hook must be seen to stop an apply.** The hook line must end with the
-command that runs the snapshot: nothing after it, and not behind `||`. If that is a task,
-the task (as that OS runs it: `tasks/<name>` or `run` on Linux, `run_windows` on Windows)
-must run `ws baseline snapshot` at its top level, before any unconditional `exit`, and pass
-its failure on in one of these shapes, and no other:
+**The pre-apply hook is compared, not judged.** It is the one place where a mistake costs
+a person their file, and shell text cannot be judged in general: two attempts at recognising
+"shapes that pass a failure on" were each shown by the reviewer to accept scripts that
+swallow it (14 in the first, 36 in the second). So the binary carries the forms it knows
+(`PRE_FORMS` in `checkrepo.rs`), and the hook line and its task body are compared with them
+exactly, comment lines and blank lines aside. Anything else fails, as does a task defined
+both as a script and in a config, or a task script that is not executable. The forms:
 
-- sh: `exec CALL`; CALL as the last command; `CALL || exit 3`; `if ! CALL; then … exit 3`;
-  or CALL, then `name=$?` at once, then `exit 3` (or `exit "$name"`) before any other exit.
-- cmd: CALL as the last command; or `CALL || ( … exit /b 3 … )`.
+- today's, through the Python: `mise run --skip-tools dotfiles-snapshot` with the body of
+  `tasks/dotfiles-snapshot` as it is, and on Windows `mise run --skip-tools
+  dotfiles-snapshot-win` with its `run_windows` as it is;
+- the binary run as the hook itself, whose exit status (0, or 3 to stop) is then the hook's:
+  `"$HOME/.local/bin/ws" baseline snapshot`, and on Windows
+  `"%LOCALAPPDATA%\workstation\bin\ws.cmd" baseline snapshot`.
 
-`|| true`, `|| :`, `; true`, `& exit /b 0`, the call inside `if false`, a function, an
-`echo`, a substitution or a here-document, an `exit 0` before it, a status saved one
-command too late, and a path kept in a variable all fail. Today's two tasks fit the shapes
-as they are.
+The cost is deliberate: a change to the pre-apply hook or its task takes two steps, a
+release of this program that knows the new form and then the tree. That is the design's own
+rule for a change that needs new program behaviour (section 7).
+
+The post-apply hook is read, not compared: it must lead, through the tasks it runs, to a
+`ws baseline record` at the top level of the text, not behind `||` or `&&`, with no
+unconditional `exit`, `exec` or `return` before it and no `trap`. That is reading, not
+proof, and it is enough there: a record that does not happen costs a baseline recorded
+late, never a file.
 
 **Both forms of the repository.** A tree in today's form (nothing pinned, everything through
-the Python) passes; so does one in the form it is heading for (pinned; hooks and a wrapper
-calling the binary by path). Stage 8 has to write its hooks in a shape above, and this is
-what will tell it so.
+the Python) passes; so does one in the form it is heading for (pinned; the pre-apply hook
+the binary itself, the post-apply task and a wrapper calling it by path). If stage 8 needs
+a pre-apply hook that is neither form above (one that installs the binary when the pointer
+is missing, say), that form goes into a release first.
 
 **One pin parser.** `version::pinned` now reads `config.toml` as TOML, as mise does, so the
 guards (`baseline`, `apply`, `reconcile`, `check-repo`, `activate`) see a pin however it is
@@ -820,14 +831,17 @@ the release of 0.1.6 it is these contracts. **Not yet exercised:** a released bi
 the real `check-repo` has not run in that job; the pin PR for 0.1.6 will be the first.
 
 Tests: `crates/ws/tests/checkrepo.rs` (13) and the unit tests of the reader and the gate
-(15). `a_tree_in_todays_form_passes`, `a_tree_in_the_native_form_passes`,
-`each_broken_contract_is_named` (75 trees, each broken in one way; each must report exactly
+(17). `a_tree_in_todays_form_passes`, `a_tree_in_the_native_form_passes`,
+`each_broken_contract_is_named` (82 trees, each broken in one way; each must report exactly
 that contract, at that path, in those words), `what_is_not_a_call_is_not_checked`,
 `the_real_checkout_passes`, `the_real_checkout_with_a_pin_passes` (the tree the pin PR
 proposes, and the same tree with a wrong pin failing),
-`only_a_plain_shape_is_taken_to_pass_the_snapshots_failure_on` (7 shapes accepted, 20
-refused), `a_call_is_found_in_either_form_wherever_it_is_the_command` (16 positions),
-`what_only_mentions_ws_is_not_a_call` (13 mentions).
+`a_call_is_found_in_either_form_wherever_it_is_the_command` (16 positions),
+`what_only_mentions_ws_is_not_a_call` (13 mentions),
+`a_shell_files_own_ws_calls_are_found_wherever_they_are_written`,
+`a_record_call_counts_only_where_the_text_reaches_it`, `redirections_are_not_arguments`,
+and the reader's own (`what_looks_like_a_here_document_or_ends_one_early_is_read_right`,
+`a_quote_left_open_carries_on_to_the_next_line`, `depth_follows_blocks`).
 
 What the gate does not read, by decision: the bodies of the forwarded commands' own Python
 modules (the Python suite's job); completions and scripts outside `tasks/`; and a `ws`
@@ -880,7 +894,7 @@ survives a power cut.
   entries are not made consistent as a group against power loss; the one ordering kept is
   that a blob is flushed before the index that names it. No test claims more.
 
-All suites: Rust 301 tests across the workspace; Python 149 both ways.
+All suites: Rust 305 tests across the workspace; Python 149 both ways.
 
 **Independent review, and what it changed.** A reviewer with no part in writing this was
 given the first version of the gate and of `ws activate` and asked to break both, running
@@ -888,8 +902,9 @@ the binary. Nothing critical; its judgement was that the gate recognised today's
 spelling rather than checking meaning, and it showed so by running:
 
 1. *The pre-apply hook's "can stop an apply" was one substring test.* Fourteen trees that
-   swallowed the status or never reached the call passed. Now the hook line and the task
-   must fit the plain shapes above; everything else is refused.
+   swallowed the status or never reached the call passed. The first answer was a set of
+   plain shapes; the second pass (below) broke that too, and the answer now is the exact
+   forms above.
 2. *The two OSes' task commands were read as one text.* A Windows task whose `run_windows`
    did nothing passed on the strength of its Linux `run`. Now each hook is read as its OS
    runs it.
@@ -907,6 +922,31 @@ spelling rather than checking meaning, and it showed so by running:
 7. *The Windows launcher*: `WS_EXE` inherited from the caller when `ws.path` was missing;
    `!` eaten under delayed expansion; the launcher written before the path file on a first
    activation; a non-ASCII path misread. The first three are fixed; the fourth is refused.
+
+**A second pass by the same reviewer**, on the reworked version, re-ran everything from the
+first. Subcommands, pins and the activation race were confirmed fixed (0 of 300 rounds left
+a pointer nobody owns). The pre-apply shapes were broken again: 36 task scripts that the
+gate accepted exit 0 under bash when the snapshot fails. That is what moved the pre-apply
+hook from shapes to exact forms. Also from the second pass, fixed:
+
+- a task defined both as a script and in a config (mise runs the declared one; the gate
+  read the script) is a finding;
+- redirections on a `ws` command (`>&2`, `2>/dev/null`) were read as arguments and refused;
+- wrapper bodies on several lines were no longer read, so the tree's own `ws help` and
+  `ws status --json` were held to nothing; the whole shell file is read now;
+- the reader: a quote left open carries on to the next line; a here-document ends only at
+  its exact delimiter; `$(( … ))` and `<<<` are not here-documents; a brace straight after
+  `()` opens a body; a one-line `case` is still a case; cmd's `if 1==0` is not an
+  assignment;
+- a config that does not parse no longer hides a canonical pin from the guards;
+- the activation lock gives up after 30 seconds with a message instead of waiting for ever,
+  and only a temporary link with this program's own name (a process id) is cleared.
+
+Left as it is, from the second pass: a `}` that is an argument (`awk "{print}" }`) closes a
+block for the reader; text after an unbalanced quote in a file of another language can be
+missed (a miss, never an invention); `private_dir` makes a deliberately read-only state
+directory writable again; the lock's 30-second limit has no test. A third pass was not run:
+the contract whose failure costs a file no longer rests on reading shell.
 
 Smaller ones fixed with them: a binary whose file is gone is not activated; the record is
 not grown by a failed attempt; a line break in the binary's path is refused for the link as

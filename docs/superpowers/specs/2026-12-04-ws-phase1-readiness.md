@@ -28,15 +28,21 @@ attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows fro
 | Pre-apply hook | Fails closed: a file that cannot be backed up, or a check that cannot run, stops the apply (exit 3); `WS_NO_BACKUP=1` is the stated way past; exit status decided before anything is printed | 4 |
 | `apply` | Asks before a local edit is lost; three checks (before the question, after the answer, after the backup); backs up the bytes checked; tells mise a backup exists only when every one was saved; refuses arguments that change what mise applies; equal to the Python on 16 scenarios where nobody can be asked | 5 |
 | `reconcile` | Every flag equal to the Python on ten scenarios (output, store, files, what mise was asked to do); plans rechecked before and after their backups; both sides backed up; never a render over a `.tera`, never conflict markers unattended; the real fzf and the real mise through the binary | 6 |
-| Compatibility gate | Seven contracts; 75 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook held to a few shapes that pass a failure on; today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
+| Compatibility gate | Seven contracts; 82 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook compared exactly with the forms the binary knows, never judged; today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
 | One pin parser | Every guard reads the pin as TOML, as mise does; the gate also holds it to the line the scripts read | 7.1 |
 | Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time; never over a file or link it did not write | 7.1 |
-| Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test | 5, 6, 7.1 |
+| Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed twice; the second pass is what replaced "recognised shapes" with exact forms for the pre-apply hook | 5, 6, 7.1 |
 
-Test counts at this stage: 301 Rust tests in the workspace; 149 Python tests, run both
+Test counts at this stage: 305 Rust tests in the workspace; 149 Python tests, run both
 directly and through the binary.
 
 ## Remaining limitations (accepted, documented, not planned to change in phase 1)
+
+- **What the gate reads and what it does not.** The pre-apply hook is compared exactly.
+  Everything else that involves command text (which `ws` commands the tree runs, whether
+  the post-apply hook reaches `ws baseline record`) is read by a reader that can miss a
+  command and never invents one. A `ws` command reached through a variable, or built at run
+  time, is not seen. Completions and scripts outside `tasks/` are not read.
 
 - **The last race.** After the final check, nothing looks again before the write: for
   `ws apply` that is mise's start-up and its hooks; for `reconcile` the writes themselves,
@@ -107,9 +113,13 @@ the binary on real hosts) is not part of this assessment.
 
 **For stage 8: three things already known.**
 
-1. A hook must run `ws` in a form `check-repo` reads, and the pre-apply task must pass a
-   failed snapshot on in one of the gate's shapes (`CALL || exit 3` is the simplest). A path
-   kept in a shell variable fails the hook-wiring contract. That is by design.
+1. The pre-apply hook must be one of the forms the binary knows. Two are today's; the
+   native one is the binary run as the hook itself (`"$HOME/.local/bin/ws" baseline
+   snapshot`, and the `ws.cmd` equivalent). The plan had stage 8 as "no release", with a
+   task wrapper that maps any non-zero status to 3 and installs the binary when the pointer
+   is missing. A wrapper like that is a new form: it needs a release that knows it before
+   the tree uses it. So stage 8 either uses the direct form, or becomes two steps. **This
+   changes the plan and is the owner's to accept.**
 2. On Windows, hooks must reach the launcher by its full path (or `call` it from a batch
    file), and must start the binary for `ws activate` by its versioned path.
 3. A Windows profile path outside ASCII needs an answer other than `ws.cmd` reading
