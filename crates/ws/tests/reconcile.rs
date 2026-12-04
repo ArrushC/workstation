@@ -1294,6 +1294,234 @@ fn a_second_write_that_fails_says_what_was_already_written() {
     assert_eq!(host.backup_sets()[0].1.len(), 2); // both sides, as they were
 }
 
+// --- checked again after the backups, and what mise is asked to apply ----------------------
+
+#[test]
+fn a_live_file_saved_while_the_backup_is_written_stops_it() {
+    let (host, _conf, app) = a_directory("live-after-backup");
+    let live = app.join("a.toml");
+    host.write(&live, b"a local\n");
+    let mut command = rec(&host, &["--apply", "~/.config/app/a.toml", "--yes"]);
+    command.env("WS_DEBUG_EDIT_AFTER_BACKUP", &live);
+    let seen = Seen::of(command.output().unwrap());
+    assert_eq!(seen.code, 1, "{seen:?}");
+    assert!(
+        seen.err
+            .contains("~/.config/app/a.toml changed while the backup was being written"),
+        "{seen:?}"
+    );
+    assert_eq!(text(&live), "saved while the backup was written\n"); // not overwritten
+    // The copy that was taken is of what was checked, and the way back is printed.
+    assert_eq!(
+        std::fs::read(&host.backup_sets()[0].1[0].backup).unwrap(),
+        b"a local\n"
+    );
+    assert!(seen.out.contains("    restore: "), "{seen:?}");
+    assert_eq!(class_of(&host, "~/.config/app/a.toml"), "local edit"); // the baseline did not move
+}
+
+#[test]
+fn a_repo_source_saved_while_the_backup_is_written_stops_it() {
+    let (host, conf, app) = a_directory("source-after-backup");
+    let (live, src) = (app.join("a.toml"), conf.join("a.toml"));
+    host.write(&live, b"a local\n");
+    for action in ["--record", "--apply"] {
+        let mut command = rec(&host, &[action, "~/.config/app/a.toml", "--yes"]);
+        command.env("WS_DEBUG_EDIT_AFTER_BACKUP", &src);
+        let seen = Seen::of(command.output().unwrap());
+        assert_eq!(seen.code, 1, "{action}: {seen:?}");
+        assert!(
+            seen.err
+                .contains("changed while the backup was being written"),
+            "{action}: {seen:?}"
+        );
+        assert_eq!(
+            text(&src),
+            "saved while the backup was written\n",
+            "{action}"
+        );
+        assert_eq!(text(&live), "a local\n", "{action}");
+        host.write(&src, b"a\n");
+    }
+}
+
+fn status_for(host: &Host, source: &str, mode: &str) {
+    let source = host.repo().join(source);
+    let doc = serde_json::json!({"files": [{
+        "target": "~/.rc", "source": source, "mode": mode, "state": "differs",
+        "origin": {"config": host.repo().join("config.toml"), "config_root": host.home(), "source": source},
+    }], "edits": []});
+    host.mise_says(&doc.to_string(), 0);
+}
+
+#[test]
+fn an_entry_mise_would_now_apply_differently_is_not_applied() {
+    // `mise dot apply -- ~/.rc` applies whatever the config says ~/.rc is at that moment.
+    type Change = fn(&Host);
+    let changes: [(&str, Change); 4] = [
+        ("another source", |host| {
+            host.write(&host.repo().join("dotfiles/other"), b"something else\n");
+            status_for(host, "dotfiles/other", "copy");
+        }),
+        ("another kind", |host| {
+            status_for(host, "dotfiles/rc", "template")
+        }),
+        ("no longer declared", |host| {
+            host.mise_says("{\"files\": [], \"edits\": []}", 0)
+        }),
+        ("a status that fails", |host| host.mise_says("broken", 1)),
+    ];
+    for (n, (what, change)) in changes.into_iter().enumerate() {
+        let (host, _src, live) =
+            a_file(&format!("redirected-{n}"), "~/.rc", "dotfiles/rc", b"one\n");
+        host.write(&live, b"one\nlocal\n");
+        let seen = prompted(rec(&host, &["--apply", "~/.rc"]), Some("y\n"), || {
+            change(&host)
+        });
+        assert_eq!(seen.code, 1, "{what}: {seen:?}");
+        assert!(seen.err.contains(STALE), "{what}: {seen:?}");
+        assert_eq!(calls(&host, "dot apply"), 0, "{what}");
+        assert_eq!(text(&live), "one\nlocal\n", "{what}");
+        assert!(host.backup_sets().is_empty(), "{what}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mise_is_never_asked_to_replace_a_link() {
+    let (host, _src, live) = a_file("link-entry", "~/.rc", "dotfiles/rc", b"one\n");
+    let real = host.home().join("elsewhere/rc");
+    host.write(&real, b"one\nlocal\n");
+    std::fs::remove_file(&live).unwrap();
+    std::os::unix::fs::symlink(&real, &live).unwrap();
+    let seen = run(&host, &["--apply", "~/.rc", "--yes"]);
+    assert_eq!(seen.code, 1, "{seen:?}");
+    assert!(seen.err.contains("~/.rc is a symbolic link"), "{seen:?}");
+    assert_eq!(calls(&host, "dot apply"), 0);
+    assert!(live.symlink_metadata().unwrap().is_symlink());
+    assert!(host.backup_sets().is_empty());
+}
+
+/// A picker that chooses the line with `id` once, then is cancelled.
+#[cfg(unix)]
+fn fzf_choosing(host: &Host, id: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = host.dir.join("bin/fzf");
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\n[ -e \"$WSFAKE_DIR/picked\" ] && exit 130\n: > \"$WSFAKE_DIR/picked\"\nprintf '\\n{id}\\tshown text, never read back\\n'\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+fn a_pending_line_edit(name: &str) -> (Host, PathBuf) {
+    let host = Host::new(&format!("rec-{name}"));
+    let bashrc = host.home().join(".bashrc");
+    host.write(&bashrc, b"# mine, as it is\n");
+    let doc = serde_json::json!({"files": [], "edits": [
+        {"path": "~/.bashrc", "edit": "line", "state": "missing",
+         "origin": {"config": host.repo().join("config.toml")}},
+    ]});
+    host.mise_says(&doc.to_string(), 0);
+    fzf_choosing(&host, "e0");
+    (host, bashrc)
+}
+
+#[cfg(unix)]
+fn pick_and_answer(host: &Host, answer: &str) -> Seen {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut command = rec(host, &[]);
+    command
+        .env_remove("WS_NONINTERACTIVE")
+        .env("WS_DEBUG_TTY", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(answer.as_bytes())
+        .unwrap();
+    Seen::of(child.wait_with_output().unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_line_edit_from_the_picker_is_backed_up_before_mise_changes_the_file() {
+    let (host, bashrc) = a_pending_line_edit("edit-backed-up");
+    let seen = pick_and_answer(&host, "a\n");
+    assert_eq!(seen.code, 0, "{seen:?}");
+    assert_eq!(calls(&host, "dot apply --yes -- ~/.bashrc"), 1, "{seen:?}");
+    let sets = host.backup_sets();
+    assert_eq!(sets.len(), 1, "{seen:?}");
+    assert!(sets[0].0.to_string_lossy().ends_with("-reconcile-edit"));
+    assert_eq!(Path::new(&sets[0].1[0].original), bashrc);
+    assert_eq!(
+        std::fs::read(&sets[0].1[0].backup).unwrap(),
+        b"# mine, as it is\n"
+    );
+    assert!(seen.out.contains("    restore: cp -- "), "{seen:?}");
+    // Skipping, or leaving the menu, runs nothing and saves nothing.
+    for answer in ["s\n", "\n", ""] {
+        let (host, _) = a_pending_line_edit("edit-skipped");
+        let seen = pick_and_answer(&host, answer);
+        assert_eq!(seen.code, 0, "{seen:?}");
+        assert_eq!(calls(&host, "dot apply"), 0);
+        assert!(host.backup_sets().is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_line_edit_whose_backup_fails_is_not_applied() {
+    let (host, bashrc) = a_pending_line_edit("edit-no-backup");
+    host.break_backups();
+    let seen = pick_and_answer(&host, "a\n");
+    assert!(
+        seen.err.contains("couldn't back up ~/.bashrc first"),
+        "{seen:?}"
+    );
+    assert!(seen.err.contains("mise was not run"), "{seen:?}");
+    assert_eq!(calls(&host, "dot apply"), 0);
+    assert_eq!(text(&bashrc), "# mine, as it is\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_line_edit_that_is_no_longer_what_was_shown_is_not_applied() {
+    use std::os::unix::fs::PermissionsExt;
+    let (host, _bashrc) = a_pending_line_edit("edit-moved");
+    // The declaration changes after the list was built: the second status says another edit.
+    let other = serde_json::json!({"files": [], "edits": [
+        {"path": "~/.bashrc", "edit": "block", "state": "missing",
+         "origin": {"config": host.repo().join("config.toml")}},
+    ]});
+    std::fs::write(host.dir.join("status2.json"), other.to_string()).unwrap();
+    let mise = host.dir.join("bin/mise");
+    std::fs::remove_file(&mise).unwrap();
+    std::fs::write(
+        &mise,
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$WSFAKE_DIR/mise.calls\"\ncase \"$*\" in\n  *'dot status --json'*)\n    if [ -e \"$WSFAKE_DIR/asked\" ]; then cat \"$WSFAKE_DIR/status2.json\"; else : > \"$WSFAKE_DIR/asked\"; cat \"$WSFAKE_DIR/status.json\"; fi ;;\nesac\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let seen = pick_and_answer(&host, "a\n");
+    assert!(
+        seen.err
+            .contains("mise no longer lists that edit for ~/.bashrc"),
+        "{seen:?}"
+    );
+    assert_eq!(calls(&host, "dot apply"), 0);
+    assert!(host.backup_sets().is_empty());
+}
+
 // --- the same through the Python, compared ------------------------------------------------
 
 #[cfg(unix)]
@@ -1372,16 +1600,17 @@ mod against_python {
             file_tree(&py_host),
             "{what}: files afterwards"
         );
-        // One deliberate difference: before a template is applied or merged, this asks mise
-        // for its render once more (a variable may have changed), so a `dot diff` can be
-        // asked twice running. Repeats are folded; everything else must be the same.
+        // What mise was asked to do. Its being asked to look (`dot status`, `dot diff`) is
+        // left out: this implementation looks again before it acts, more than once, where
+        // the Python looked once. Everything that changes anything must be the same.
         let asked = |host: &Host| {
-            let text = std::fs::read_to_string(host.dir.join("mise.calls"))
+            std::fs::read_to_string(host.dir.join("mise.calls"))
                 .unwrap_or_default()
-                .replace(&host.dir.display().to_string(), "<scratch>");
-            let mut lines: Vec<&str> = text.lines().collect();
-            lines.dedup();
-            lines.join("\n")
+                .replace(&host.dir.display().to_string(), "<scratch>")
+                .lines()
+                .filter(|line| !line.contains("\tdot\tstatus\t") && !line.contains("\tdot\tdiff\t"))
+                .collect::<Vec<_>>()
+                .join("\n")
         };
         assert_eq!(
             asked(&rs_host),

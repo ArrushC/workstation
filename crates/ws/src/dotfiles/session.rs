@@ -308,16 +308,7 @@ impl Session<'_> {
             "s",
         );
         match choice.as_str() {
-            "a" => {
-                if let Ok(argv) = process::mise_argv(["dot", "apply", "--yes", "--", &path]) {
-                    let mut run = std::process::Command::new(&argv[0]);
-                    run.args(&argv[1..]);
-                    for name in crate::forward::HAND_OFF_ENV {
-                        run.env_remove(name);
-                    }
-                    let _ = run.status();
-                }
-            }
+            "a" => self.apply_edit(edit, &path),
             "e" => {
                 let config = edit_config(edit);
                 if !config.is_empty() {
@@ -326,6 +317,80 @@ impl Session<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Have mise apply a line or block edit. mise changes an existing file in place there,
+    /// so the file as it is goes into a backup set first; if that cannot be saved, mise is
+    /// not run. And the edit must still be the one that was shown.
+    fn apply_edit(&self, edit: &Value, path: &str) {
+        let refuse = |why: &str| {
+            eprintln!(
+                "{}",
+                term::paint(
+                    &format!("nothing changed: {why}"),
+                    "31",
+                    term::color_on_stderr()
+                )
+            );
+        };
+        let still_there = model::status().ok().is_some_and(|doc| {
+            doc.get("edits")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|now| {
+                    ["path", "edit", "origin"]
+                        .iter()
+                        .all(|field| now.get(field) == edit.get(field))
+                        && now.get("state").and_then(Value::as_str) != Some("applied")
+                })
+        });
+        if !still_there {
+            refuse(&format!(
+                "mise no longer lists that edit for {path} as it was shown. Look at it again."
+            ));
+            return;
+        }
+        let file = model::expand(path, self.home);
+        let repo = match crate::core::paths::repo() {
+            Ok(repo) => repo,
+            Err(error) => return refuse(&format!("{error:#}")),
+        };
+        let mut set =
+            super::backup::BackupSet::new(self.store.root(), "reconcile-edit", &repo, self.home);
+        match crate::core::fs::read_bytes(&file) {
+            Ok(None) => {} // nothing there yet: nothing to lose
+            Ok(Some(data)) => {
+                if let Err(error) = set.save(&file, Some(&data), "") {
+                    return refuse(&format!(
+                        "couldn't back up {path} first ({}), so mise was not run.",
+                        model::describe(&error)
+                    ));
+                }
+            }
+            Err(error) => {
+                return refuse(&format!(
+                    "couldn't read {path} to back it up ({}), so mise was not run.",
+                    model::describe(&error)
+                ));
+            }
+        }
+        let Ok(argv) = process::mise_argv(["dot", "apply", "--yes", "--", path]) else {
+            return;
+        };
+        let mut run = std::process::Command::new(&argv[0]);
+        run.args(&argv[1..]);
+        for name in crate::forward::HAND_OFF_ENV {
+            run.env_remove(name);
+        }
+        let _ = std::io::stdout().flush();
+        if !run.status().is_ok_and(|status| status.success()) {
+            eprintln!(
+                "{}",
+                term::paint("mise dot apply failed", "31", term::color_on_stderr())
+            );
+        }
+        reconcile::report_backup(&set);
     }
 
     fn act(&mut self, item: &Item, asked: Option<&'static str>) {

@@ -624,7 +624,7 @@ moved there).
 | Backups listed, restore commands | The listing equals the Python's; a printed restore command, run, puts the content and the mode back; an older set without modes lists without a `chmod` | `backups_are_listed_alike_after_an_action`, `store_and_backups_are_private`, `a_readable_store_is_tightened` |
 | A model that cannot be built | Nothing is listed and nothing changes; an older binary refuses | `a_model_that_cannot_be_built_changes_nothing`, `an_older_binary_refuses` |
 
-`crates/ws/tests/reconcile.rs` has 44 tests. The Python suite passes both ways (149 tests; 4
+`crates/ws/tests/reconcile.rs` has 51 tests. The Python suite passes both ways (149 tests; 4
 skipped without PowerShell, a fifth through the binary as before).
 
 Also in this stage, the follow-up from stage 5's approval: `ws apply` refuses `--self-update`
@@ -654,19 +654,18 @@ Also in this stage, the follow-up from stage 5's approval: `ws apply` refuses `-
 
 - Windows: the tests run in CI there; the picker, the pty tests, the editor tests and the
   comparison with the Python are Unix-only. Nothing was run on a Windows host by hand.
-- Between the last read of the files and the writes of one plan nothing looks again. The
-  files are read after the slow checks (mise's render, the index), so for ws's own writes
-  that is the time to copy the backups; for an entry mise applies it is also mise's start-up.
-  Neither was measured.
+- **The race that remains.** The last look is the second check, made after the backups are
+  written and immediately before the first write. From there nothing looks again: for ws's
+  own writes that is the writes themselves; for an entry mise applies it is mise's start-up
+  and its own work. Neither was measured. A file saved in that window is overwritten, with
+  the bytes of the last check in the backup. No lock or transaction is attempted.
 - ws's own apply of one file in a directory entry gives the live file the source's mode
   (0750 becomes 0644 when the source is 0644), as `copy` does and as the Python did; the
   plan does not say so.
 - A path that begins with `-` and contains a space, or looks like a negative number, is
   refused as a usage error (exit 2) where argparse took it as a path.
-- A line or block edit applied from the picker (`mise dot apply -- <path>`) has no backup
-  set of ws's: mise edits a file in place there, as in the Python.
-- The picker's line/block edit entries (`[a]pply`, `[e]dit`) are ported as they were and
-  have no test of their own on either side.
+- Whether mise 2026.12.0 keeps its own recoverable copy when it applies a line or block
+  edit was not looked into: ws takes its own backup first instead (below).
 - `ws _preview` is forwarded to the Python for each preview fzf shows (about 140 ms each on
   this host, as measured for forwarding in stage 1).
 
@@ -702,6 +701,36 @@ directory no longer shares a name pattern with `merge3`'s. Left as they were, li
 the mode a directory file gets, the two argparse shapes, the picker's line/block edits.
 These fixes were written before their tests; the review's own runs are the evidence the
 scenarios failed before.
+
+**Owner's review before merge: three points, and what was done.**
+
+1. *The plan was checked before the backups and not after.* `execute` now runs the whole
+   stale-plan check a second time once every backup is written and before anything is
+   modified or deleted: the files by content and mode, mise's render, the baseline, and for
+   an entry mise applies, mise's status. A change in that time writes nothing, and the
+   copies already taken are reported. `a_live_file_saved_while_the_backup_is_written_stops_
+   it`, `a_repo_source_saved_while_the_backup_is_written_stops_it` (record and apply).
+2. *What mise is asked to apply had less protection than ws's own writes.*
+   - `mise dot apply -- <target>` applies whatever the config says the target is at that
+     moment. Both checks now ask mise's status again and require the target to be exactly
+     one entry, of the same kind, from the same source as the plan's; a status that cannot
+     be read is a refusal. `an_entry_mise_would_now_apply_differently_is_not_applied`
+     (another source, another kind, no longer declared, a failing status).
+   - A live path that is a symbolic link is refused for these too, with the same message:
+     `mise_is_never_asked_to_replace_a_link`.
+   - The other guards already held: the source's content and mode are fingerprinted (so a
+     source replaced by a directory is a change), and a live path of the wrong kind is a
+     model that cannot be built.
+3. *The picker's line and block edits ran mise with no backup.* Before `mise dot apply --
+   <path>` the file as it is goes into a `reconcile-edit` backup set; if it cannot be saved
+   or read, mise is not run. The edit must also still be listed by mise as it was shown.
+   The restore command is printed afterwards. `a_line_edit_from_the_picker_is_backed_up_
+   before_mise_changes_the_file`, `a_line_edit_whose_backup_fails_is_not_applied`,
+   `a_line_edit_that_is_no_longer_what_was_shown_is_not_applied`. These are the first tests
+   that drive the Rust picker's own id handling (a stand-in fzf that returns an id).
+
+The comparison with the Python now compares what mise was asked to *do*; how often it was
+asked to look (`dot status`, `dot diff`) differs by design.
 
 Deviations from the plan, stage 6: none in what was built. `reconcile::execute` takes the
 plan, the store and the home; `Plan` carries the item, whose fingerprints are the plan's.

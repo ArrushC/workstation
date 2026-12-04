@@ -507,6 +507,37 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
             ));
         }
     }
+    if let Some(target) = &p.mise_apply {
+        // mise applies whatever its config says this target is now. Ask it again: the same
+        // target must still be one entry, of the same kind, from the same source.
+        match model::status() {
+            Ok(doc) => {
+                let same: Vec<bool> = doc
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|file| file.get("target").and_then(Value::as_str) == Some(target))
+                    .map(|file| {
+                        let source = file
+                            .get("origin")
+                            .and_then(|origin| origin.get("source"))
+                            .and_then(Value::as_str)
+                            .filter(|source| !source.is_empty())
+                            .or_else(|| file.get("source").and_then(Value::as_str))
+                            .unwrap_or_default();
+                        model::expand(source, home) == item.entry.source
+                            && file.get("mode").and_then(Value::as_str)
+                                == Some(item.entry.mode.as_str())
+                    })
+                    .collect();
+                if same != [true] {
+                    moved.push(format!("what mise's config says {target} is"));
+                }
+            }
+            Err(why) => moved.push(format!("mise's status (it can't be read now: {why})")),
+        }
+    }
     if p.action == "merge" {
         let on_disk = Store::open_default()
             .ok()
@@ -555,6 +586,17 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
         ));
         return false;
     }
+    let link = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
+    // What mise is asked to apply gets the protection ws's own writes get: mise, forced,
+    // replaces a link with a file just as a rename would.
+    if p.mise_apply.is_some() && link(&item.live) {
+        red_err(&format!(
+            "nothing written: {} is a symbolic link, and ws does not have a link replaced with a file. \
+             Change what it points at, or remove the link, then look again.",
+            tilde(&item.live)
+        ));
+        return false;
+    }
     for w in &p.writes {
         // Only inside the entry: its live path or its source, and no `..` on the way.
         let root = if w.repo_side {
@@ -577,10 +619,7 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
         }
         // A link is not replaced by a file: what it points at is someone's own arrangement,
         // and a backup of the content would not bring the link back.
-        if w.path
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_symlink())
-        {
+        if link(&w.path) {
             red_err(&format!(
                 "nothing written: {} is a symbolic link, and ws does not replace a link with a file. \
                  Change what it points at, or remove the link, then look again.",
@@ -644,6 +683,21 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
             report_backup(&set);
             return false;
         }
+    }
+    // Writing the copies took time. Everything is checked once more, now that the copies
+    // exist and before anything is changed: a file saved meanwhile, live or in the repo, is
+    // not the file that was copied.
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("WS_DEBUG_EDIT_AFTER_BACKUP") {
+        let _ = std::fs::write(path, b"saved while the backup was written\n");
+    }
+    if let Err(moved) = stale(p, home) {
+        red_err(&format!(
+            "nothing written: {moved} changed while the backup was being written, so the plan no longer \
+             shows what would be written. Look at it again and choose afresh."
+        ));
+        report_backup(&set);
+        return false;
     }
     let mut written: Vec<String> = Vec::new();
     for w in &p.writes {
@@ -735,7 +789,7 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
     true
 }
 
-fn report_backup(set: &BackupSet) {
+pub(crate) fn report_backup(set: &BackupSet) {
     let Some(dir) = set.dir().filter(|_| !set.saved.is_empty()) else {
         return;
     };
