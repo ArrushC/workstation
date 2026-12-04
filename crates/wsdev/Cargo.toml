@@ -1,0 +1,11 @@
+[package]
+name = "wsdev"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "Repository maintenance for the workstation checkout. Built from source, never released."
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+toml = "0.9"
