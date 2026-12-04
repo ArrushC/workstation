@@ -2,9 +2,6 @@
 //! home and a stand-in mise. And the same hooks through the Python implementation, on the
 //! same inputs, compared (temporary: it goes with the Python, plan task 9.2).
 
-use std::path::Path;
-use std::process::Command;
-
 #[path = "support/host.rs"]
 mod host;
 use host::{Host, Seen};
@@ -767,6 +764,8 @@ fn the_hook_never_exits_with_any_other_code() {
 mod against_python {
     use super::host::{python, settled, state_of};
     use super::*;
+    use std::path::Path;
+    use std::process::Command;
 
     type Setup = fn(&Host);
 
