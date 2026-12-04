@@ -51,21 +51,12 @@ fn guarded(repo: Option<&Path>, run: impl FnOnce() -> ExitCode) -> ExitCode {
 }
 
 /// The bootstrap hooks. A binary older than the checkout's pin must not judge what an apply
-/// would overwrite: for `snapshot` that refusal is "stop the apply", not exit 1.
+/// would overwrite; what that means for each hook (stop the apply, or say so and carry on) is
+/// the hook's to decide, after the caller's own promises (`WS_BACKED_UP`, `WS_NO_BACKUP`).
 fn baseline(args: &[OsString]) -> ExitCode {
     let pinned = paths::repo().ok().and_then(|repo| version::pinned(&repo));
-    if let Some(refusal) =
-        version::refusal(&version::current(), version::is_dev(), pinned.as_deref())
-    {
-        eprintln!("ws: {refusal}");
-        let snapshot = args.first().is_some_and(|a| a == "snapshot");
-        return ExitCode::from(if snapshot {
-            crate::dotfiles::hook::STOP_APPLY
-        } else {
-            0
-        });
-    }
-    crate::dotfiles::hook::main(args)
+    let refusal = version::refusal(&version::current(), version::is_dev(), pinned.as_deref());
+    crate::dotfiles::hook::main(args, refusal)
 }
 
 /// Phase 1 replaces this with real checks (plan, task 7.1). Until then it accepts every tree

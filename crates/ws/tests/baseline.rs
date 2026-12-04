@@ -479,6 +479,180 @@ fn snapshot_without_a_baseline_says_so_once() {
     );
 }
 
+/// A status that is not the document mise prints is a check that could not run. It was the
+/// one way left to read "I don't know" as "nothing to back up".
+#[test]
+fn a_status_of_the_wrong_shape_stops_the_apply() {
+    for status in [
+        "[]",
+        "null",
+        "\"x\"",
+        "{}",
+        "{\"files\": {}}",
+        "{\"error\": \"boom\"}",
+        "{\"files\": [1, \"x\"]}",
+    ] {
+        let host = Host::with_a_local_edit("shape");
+        host.mise_says(status, 0);
+        let seen = host.baseline("snapshot");
+        assert_eq!(seen.code, 3, "{status}: {seen:?}");
+        assert!(
+            seen.err.contains("PRE-APPLY CHECK FAILED"),
+            "{status}: {seen:?}"
+        );
+        assert!(
+            !seen.out.contains("nothing to back up"),
+            "{status}: {seen:?}"
+        );
+        assert_eq!(host.baseline("record").code, 0, "{status}");
+    }
+}
+
+/// The exit status does not depend on being able to say why. A full disk is a likely reason
+/// for a backup to fail, and then the message cannot be written either.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_message_that_cannot_be_written_does_not_change_the_exit_status() {
+    let full = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap()
+    };
+    // The backup fails and so does saying so: still "stop".
+    let host = Host::with_a_local_edit("full-stop");
+    host.break_backups();
+    let status = host
+        .ws(&["baseline", "snapshot"])
+        .stderr(full())
+        .stdout(full())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(3));
+    // The check cannot run and that cannot be said: still "stop".
+    host.mise_says("not json", 0);
+    assert_eq!(
+        host.ws(&["baseline", "snapshot"])
+            .stderr(full())
+            .status()
+            .unwrap()
+            .code(),
+        Some(3)
+    );
+    // The backup is taken; reporting it fails: go ahead, the copy exists.
+    let host = Host::with_a_local_edit("full-go");
+    assert_eq!(
+        host.ws(&["baseline", "snapshot"])
+            .stdout(full())
+            .status()
+            .unwrap()
+            .code(),
+        Some(0)
+    );
+    assert_eq!(host.backup_sets().len(), 1);
+    // record and status never fail, whatever they cannot print.
+    host.mise_says("not json", 0);
+    assert_eq!(
+        host.ws(&["baseline", "record"])
+            .stderr(full())
+            .stdout(full())
+            .status()
+            .unwrap()
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        host.ws(&["baseline", "status"])
+            .stdout(full())
+            .status()
+            .unwrap()
+            .code(),
+        Some(0)
+    );
+}
+
+/// Something nobody anticipated, inside the check: still "stop".
+#[test]
+fn an_unexpected_failure_inside_the_check_stops_the_apply() {
+    let host = Host::with_a_local_edit("panic");
+    let seen = Seen::of(
+        host.ws(&["baseline", "snapshot"])
+            .env("WS_DEBUG_PANIC_IN_CHECK", "1")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(seen.code, 3, "{seen:?}");
+    assert_eq!(
+        std::fs::read(host.home().join(".rc")).unwrap(),
+        b"one\nlocal\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn some_copied_and_one_not_says_both_and_stops() {
+    let host = Host::new("partial");
+    host.write(&host.repo().join("dotfiles/app/ok"), b"repo");
+    host.write(&host.repo().join("dotfiles/app/tab\there"), b"repo");
+    host.write(&host.home().join(".config/app/ok"), b"mine");
+    host.write(&host.home().join(".config/app/tab\there"), b"mine too"); // a manifest cannot name it
+    host.entries(&[("~/.config/app", "dotfiles/app", "copy", "differs")], "");
+    let seen = host.baseline("snapshot");
+    assert_eq!(seen.code, 3, "{seen:?}");
+    assert!(
+        seen.out.contains("backed up 1 file(s) that differed"),
+        "{seen:?}"
+    ); // where the copies are
+    assert!(
+        seen.err
+            .contains("PRE-APPLY BACKUP FAILED: couldn't copy ~/.config/app/tab\there ("),
+        "{seen:?}"
+    );
+    assert_eq!(host.backup_sets()[0].1.len(), 1);
+}
+
+/// A binary older than the checkout's pin cannot judge the apply. That is a check that could
+/// not run: it stops the apply, and the caller's own promises still come first.
+#[test]
+fn an_older_binary_stops_the_apply_unless_the_caller_has_spoken() {
+    let host = Host::with_a_local_edit("older");
+    std::fs::write(
+        host.repo().join("config.toml"),
+        "[tools]\n\"github:ArrushC/workstation\" = { version = \"99.0.0\", version_prefix = \"ws-v\" }\n",
+    )
+    .unwrap();
+    let old = |args: &[&str], env: &[(&str, &str)]| {
+        let mut command = host.ws(args);
+        command.env("WS_ASSUME_RELEASE", "1");
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        Seen::of(command.output().unwrap())
+    };
+    let seen = old(&["baseline", "snapshot"], &[]);
+    assert_eq!(seen.code, 3, "{seen:?}");
+    assert!(
+        seen.err
+            .contains("is older than this checkout's pin 99.0.0"),
+        "{seen:?}"
+    );
+    // The caller backed up itself: go ahead, silently.
+    let seen = old(&["baseline", "snapshot"], &[("WS_BACKED_UP", "1")]);
+    assert_eq!(
+        (seen.code, seen.out.as_str(), seen.err.as_str()),
+        (0, "", ""),
+        "{seen:?}"
+    );
+    // The recovery override: go ahead, and say so.
+    let seen = old(&["baseline", "snapshot"], &[("WS_NO_BACKUP", "1")]);
+    assert_eq!(seen.code, 0, "{seen:?}");
+    assert!(seen.err.contains("WS_NO_BACKUP=1 is set"), "{seen:?}");
+    // record and status say why and carry on; a usage error is still a usage error.
+    assert_eq!(old(&["baseline", "record"], &[]).code, 0);
+    assert_eq!(old(&["baseline", "status"], &[]).code, 0);
+    assert_eq!(old(&["baseline", "frobnicate"], &[]).code, 2);
+}
+
 // --- record and status -------------------------------------------------------------------
 
 #[test]
@@ -581,35 +755,7 @@ fn the_hook_never_exits_with_any_other_code() {
             .unwrap(),
     );
     codes.push(no_home.code);
-    // A released binary older than the checkout's pin must not judge the apply.
-    std::fs::write(
-        host.repo().join("config.toml"),
-        "[tools]\n\"github:ArrushC/workstation\" = { version = \"99.0.0\", version_prefix = \"ws-v\" }\n",
-    )
-    .unwrap();
-    let old = Seen::of(
-        host.ws(&["baseline", "snapshot"])
-            .env("WS_ASSUME_RELEASE", "1")
-            .output()
-            .unwrap(),
-    );
-    assert!(
-        old.err.contains("is older than this checkout's pin"),
-        "{old:?}"
-    );
-    codes.push(old.code);
-    assert_eq!(codes, [0, 3, 3, 3, 3]);
-    // The same binary's `record` still never fails.
-    assert_eq!(
-        Seen::of(
-            host.ws(&["baseline", "record"])
-                .env("WS_ASSUME_RELEASE", "1")
-                .output()
-                .unwrap()
-        )
-        .code,
-        0
-    );
+    assert_eq!(codes, [0, 3, 3, 3]);
 }
 
 // --- the same hooks through the Python, compared -----------------------------------------
@@ -733,6 +879,11 @@ mod against_python {
             settled(&rs_host, &new.out),
             settled(&py_host, &old.out),
             "{name}: stdout"
+        );
+        assert_eq!(
+            settled(&rs_host, &new.err),
+            settled(&py_host, &old.err),
+            "{name}: stderr"
         );
         assert_eq!(
             state_of(&rs_host),

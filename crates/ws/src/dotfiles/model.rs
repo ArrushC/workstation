@@ -164,29 +164,85 @@ pub fn fnmatch(pattern: &str, name: &str) -> bool {
     glob(&fold(pattern), &fold(name))
 }
 
-fn glob(pattern: &[char], name: &[char]) -> bool {
-    let Some((&first, rest)) = pattern.split_first() else {
-        return name.is_empty();
-    };
-    match first {
-        '*' => (0..=name.len()).any(|skip| glob(rest, &name[skip..])),
-        '?' => !name.is_empty() && glob(rest, &name[1..]),
-        '[' => match class_end(rest) {
-            // No closing bracket: the '[' is an ordinary character.
-            None => name.first() == Some(&'[') && glob(rest, &name[1..]),
-            Some(end) => {
-                let Some((&c, tail)) = name.split_first() else {
-                    return false;
-                };
-                let (negate, set) = match rest[..end].split_first() {
-                    Some((&'!', set)) => (true, set),
-                    _ => (false, &rest[..end]),
-                };
-                in_class(set, c) != negate && glob(&rest[end + 1..], tail)
-            }
-        },
-        c => name.first() == Some(&c) && glob(rest, &name[1..]),
+/// One piece of a pattern.
+enum Piece {
+    /// `*`: any run of characters, none included.
+    Star,
+    /// `?`: any one character.
+    Any,
+    /// `[abc]`, `[a-z]`, `[!abc]`.
+    Class {
+        negate: bool,
+        set: Vec<char>,
+    },
+    Literal(char),
+}
+
+fn pieces(pattern: &[char]) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < pattern.len() {
+        match pattern[i] {
+            '*' => out.push(Piece::Star),
+            '?' => out.push(Piece::Any),
+            '[' => match class_end(&pattern[i + 1..]) {
+                // No closing bracket: the '[' is an ordinary character.
+                None => out.push(Piece::Literal('[')),
+                Some(end) => {
+                    let inside = &pattern[i + 1..i + 1 + end];
+                    let (negate, set) = match inside.split_first() {
+                        Some((&'!', set)) => (true, set),
+                        _ => (false, inside),
+                    };
+                    out.push(Piece::Class {
+                        negate,
+                        set: set.to_vec(),
+                    });
+                    i += end + 1;
+                }
+            },
+            c => out.push(Piece::Literal(c)),
+        }
+        i += 1;
     }
+    out
+}
+
+/// Matches in time proportional to pattern length times name length: on a mismatch after a
+/// `*`, only the most recent `*` is ever retried, one character further on. (Trying every
+/// split at every `*` takes exponential time on a pattern such as `*a*a*a*b`, and this runs
+/// inside mise's bootstrap.)
+fn glob(pattern: &[char], name: &[char]) -> bool {
+    let pattern = pieces(pattern);
+    let (mut p, mut n) = (0, 0);
+    let mut retry: Option<(usize, usize)> = None; // the piece after the last `*`, and where it was tried
+    while n < name.len() {
+        let matched = match pattern.get(p) {
+            Some(Piece::Star) => {
+                retry = Some((p + 1, n));
+                p += 1;
+                continue;
+            }
+            Some(Piece::Any) => true,
+            Some(Piece::Class { negate, set }) => in_class(set, name[n]) != *negate,
+            Some(Piece::Literal(c)) => *c == name[n],
+            None => false,
+        };
+        if matched {
+            p += 1;
+            n += 1;
+        } else if let Some((after_star, tried)) = retry {
+            // Let the `*` take one more character and try again from there.
+            retry = Some((after_star, tried + 1));
+            p = after_star;
+            n = tried + 1;
+        } else {
+            return false;
+        }
+    }
+    pattern[p..]
+        .iter()
+        .all(|piece| matches!(piece, Piece::Star))
 }
 
 /// The index of the `]` that closes a class starting just after its `[`. A `]` straight
@@ -335,6 +391,28 @@ pub fn load(store: &Store, how: Load) -> Model {
     model
 }
 
+/// The status document must be what mise prints: an object whose `files` is a list of
+/// entries, each naming its target and mode. Anything else is not "no managed files": it is
+/// a status that could not be read, and nothing may be concluded from it.
+fn files_of(doc: &Value) -> Result<&Vec<Value>> {
+    let Some(files) = doc
+        .as_object()
+        .and_then(|doc| doc.get("files"))
+        .and_then(Value::as_array)
+    else {
+        bail!("mise dot status --json: not the document ws reads (no list of files)");
+    };
+    for file in files {
+        let named = |field: &str| file.get(field).is_some_and(Value::is_string);
+        if !file.is_object() || !named("target") || !named("mode") {
+            bail!(
+                "mise dot status --json: not the document ws reads (an entry without a target and a mode)"
+            );
+        }
+    }
+    Ok(files)
+}
+
 fn build(model: &mut Model, store: &Store, doc: &Value, home: &Path) -> Result<()> {
     let mut configs: HashMap<PathBuf, toml::Table> = HashMap::new();
     let text = |value: Option<&Value>| {
@@ -343,12 +421,7 @@ fn build(model: &mut Model, store: &Store, doc: &Value, home: &Path) -> Result<(
             .unwrap_or_default()
             .to_string()
     };
-    for file in doc
-        .get("files")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for file in files_of(doc)? {
         let Some(file) = file.as_object() else {
             continue;
         };
@@ -834,6 +907,41 @@ mod tests {
         ] {
             assert_eq!(fnmatch(pattern, name), want, "{pattern} against {name}");
         }
+    }
+
+    #[test]
+    fn a_pattern_with_many_stars_is_matched_in_no_time() {
+        // Exponential for a matcher that tries every split at every star: this one name
+        // would not finish in a lifetime.
+        let name = "a".repeat(200);
+        let started = std::time::Instant::now();
+        assert!(!fnmatch("*a*a*a*a*a*a*a*a*a*a*b", &name));
+        assert!(fnmatch("*a*a*a*a*a*a*a*a*a*a*", &name));
+        assert!(fnmatch("*[a-c]*?*a", &name));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_status_of_the_wrong_shape_is_an_error_not_an_empty_model() {
+        let s = Scratch::new("shape");
+        for doc in [
+            json!([]),
+            json!(null),
+            json!("x"),
+            json!({}),
+            json!({"files": {}}),
+            json!({"error": "boom"}),
+            json!({"files": [1, "x"]}),
+            json!({"files": [{"target": "~/.rc"}]}),
+            json!({"files": [{"target": 3, "mode": "copy"}]}),
+        ] {
+            let model = s.load(&s.store(), doc.clone());
+            assert!(!model.errors.is_empty(), "{doc} was read as a status");
+            assert!(model.items.is_empty() && !model.status_ok, "{doc}");
+        }
+        // What mise prints when nothing is managed is fine, and is not an error.
+        let model = s.load(&s.store(), json!({"files": [], "edits": []}));
+        assert!(model.errors.is_empty() && model.status_ok);
     }
 
     #[test]

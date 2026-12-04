@@ -320,6 +320,50 @@ The Python suite: 141 tests as itself; through the binary 141 with one more skip
 Python's own test of the old fail-open behaviour, which the binary deliberately does not
 have).
 
+**Found in the independent review of the classification and backup logic, and fixed:**
+
+- *A message that could not be written turned "stop" into something else.* Printing was done
+  with calls that abort the program when the write fails. With the backups unwritable and
+  standard error on a full disk, the hook left with an abnormal status instead of 3, and the
+  hook tasks, which today pass only 3 through, would have let the apply overwrite the edit.
+  The exit status is now decided first and printing cannot change it, and the whole hook sits
+  inside a guard that yields 3 for `snapshot` and 0 for `record` whatever happens.
+  `a_message_that_cannot_be_written_does_not_change_the_exit_status` (standard output and
+  error on `/dev/full`), `an_unexpected_failure_inside_the_check_stops_the_apply`.
+- *A status of the wrong shape read as "nothing to back up".* `[]`, `null`, `{}`,
+  `{"files": {}}`, an error object, or a list of things that are not entries all gave an
+  empty model and exit 0, with a local edit present. The status must now be the document mise
+  prints, or the check could not run. `a_status_of_the_wrong_shape_stops_the_apply`,
+  `a_status_of_the_wrong_shape_is_an_error_not_an_empty_model`.
+- *The pin guard came before the caller's promises.* A binary older than the checkout's pin
+  stopped the apply even with `WS_BACKED_UP=1` or `WS_NO_BACKUP=1`. An older binary is now a
+  check that could not run, handled like any other, after `WS_BACKED_UP`; and a usage error is
+  still exit 2. `an_older_binary_stops_the_apply_unless_the_caller_has_spoken`.
+- *An exclude pattern could hang the hook.* The matcher tried every split at every `*`:
+  `*a*a*a*a*a*b` against 120 `a`s had not finished after a minute. It now retries only the
+  last `*` and is linear in pattern times name.
+  `a_pattern_with_many_stars_is_matched_in_no_time`.
+- *When some files were copied and one could not be, only the failure was said.* Both are
+  said now, as in the Python: where the copies are, then what could not be copied.
+  `some_copied_and_one_not_says_both_and_stops`.
+
+The comparison with the Python now includes standard error: the messages are the same, word
+for word, in every scenario.
+
+Differences from the Python that follow from failing closed, and what they cost:
+
+- A file that cannot be read, a source directory that cannot be listed, or a managed file
+  whose name is not valid UTF-8 stops every apply until it is fixed or `WS_NO_BACKUP=1` is
+  set. The Python skipped an unreadable subdirectory without a word and went ahead when a
+  live file could not be read.
+- An unknown action is exit 2 at once; the Python opened the store and ran mise first.
+
+Known and left as in the Python:
+
+- A `copy` file entry whose source is absent, but which mise does not report as
+  `source_missing`, is read as "removed from the repo" and so not at risk.
+- `record` reports how many baselines it updated without checking that the save succeeded.
+
 Deviations from the plan, stage 4:
 
 - Template rendering (`mise dot diff` applied to the live file) and the display diff are not
