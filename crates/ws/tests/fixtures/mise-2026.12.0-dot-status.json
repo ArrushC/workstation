@@ -1,0 +1,833 @@
+{
+  "files": [
+    {
+      "target": "~/.gitconfig",
+      "source": "~/.config/mise/dotfiles/gitconfig.tera",
+      "mode": "template",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/gitconfig.tera"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.ssh/config",
+      "source": "~/.config/mise/dotfiles/ssh/config.tera",
+      "mode": "template",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/ssh/config.tera"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/starship.toml",
+      "source": "~/.config/mise/dotfiles/config/starship.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/config/starship.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/atuin/themes/catppuccin-mocha-mauve.toml",
+      "source": "~/.config/mise/dotfiles/config/atuin/themes/catppuccin-mocha-mauve.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/config/atuin/themes/catppuccin-mocha-mauve.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/CLAUDE.md",
+      "source": "~/.config/mise/dotfiles/claude/CLAUDE.md",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/CLAUDE.md"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/hooks",
+      "source": "~/.config/mise/dotfiles/claude/hooks",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/hooks"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/notify.sh",
+      "source": "~/.config/mise/dotfiles/claude/notify.sh",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/notify.sh"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/agents",
+      "source": "~/.config/mise/dotfiles/claude/agents",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/agents"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/commands",
+      "source": "~/.config/mise/dotfiles/claude/commands",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/commands"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/skills",
+      "source": "~/.config/mise/dotfiles/claude/skills",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/skills"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/themes",
+      "source": "~/.config/mise/dotfiles/claude/themes",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/themes"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/keybindings.json",
+      "source": "~/.config/mise/dotfiles/claude/keybindings.json",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/keybindings.json"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/ccline/config.toml",
+      "source": "~/.config/mise/dotfiles/claude/ccline/config.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/claude/ccline/config.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.jcode/no_telemetry",
+      "source": "~/.config/mise/dotfiles/jcode/no_telemetry",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/jcode/no_telemetry"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.bashrc",
+      "source": "~/.config/mise/dotfiles/bashrc.tera",
+      "mode": "template",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/bashrc.tera"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.zshrc",
+      "source": "~/.config/mise/dotfiles/zshrc.tera",
+      "mode": "template",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/zshrc.tera"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.zshenv",
+      "source": "~/.config/mise/dotfiles/zshenv.tera",
+      "mode": "template",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/zshenv.tera"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.dircolors",
+      "source": "~/.config/mise/dotfiles/dircolors",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/dircolors"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.nbrc",
+      "source": "~/.config/mise/dotfiles/nbrc",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/nbrc"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.claude/skills/gob",
+      "source": "~/.config/mise/dotfiles/claude/skills/gob",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/claude/skills/gob"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/bash/completions.bash",
+      "source": "~/.config/mise/dotfiles/config/bash/completions.bash",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/bash/completions.bash"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/cheat/conf.yml",
+      "source": "~/.config/mise/dotfiles/config/cheat/conf.yml.tera",
+      "mode": "template",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/cheat/conf.yml.tera"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/cheat/cheatsheets/personal/workstation",
+      "source": "~/.config/mise/dotfiles/config/cheat/cheatsheets/personal/workstation",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/cheat/cheatsheets/personal/workstation"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/tealdeer/config.toml",
+      "source": "~/.config/mise/dotfiles/config/tealdeer/config.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/tealdeer/config.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/fastfetch/config.jsonc",
+      "source": "~/.config/mise/dotfiles/config/fastfetch/config.jsonc",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/fastfetch/config.jsonc"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/eza/theme.yml",
+      "source": "~/.config/mise/dotfiles/config/eza/theme.yml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/eza/theme.yml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/yazi/theme.toml",
+      "source": "~/.config/mise/dotfiles/config/yazi/theme.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/yazi/theme.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/yazi/flavors/catppuccin-mocha.yazi",
+      "source": "~/.config/mise/dotfiles/config/yazi/flavors/catppuccin-mocha.yazi",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/yazi/flavors/catppuccin-mocha.yazi"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/btop/themes/catppuccin_mocha.theme",
+      "source": "~/.config/mise/dotfiles/config/btop/themes/catppuccin_mocha.theme",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/btop/themes/catppuccin_mocha.theme"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/gitui/theme.ron",
+      "source": "~/.config/mise/dotfiles/config/gitui/theme.ron",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/gitui/theme.ron"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/k9s/skins/catppuccin-mocha-transparent.yaml",
+      "source": "~/.config/mise/dotfiles/config/k9s/skins/catppuccin-mocha-transparent.yaml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/k9s/skins/catppuccin-mocha-transparent.yaml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/glow/catppuccin-mocha.json",
+      "source": "~/.config/mise/dotfiles/config/glow/catppuccin-mocha.json",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/glow/catppuccin-mocha.json"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/broot/skins/catppuccin-mocha-mauve.hjson",
+      "source": "~/.config/mise/dotfiles/config/broot/skins/catppuccin-mocha-mauve.hjson",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/broot/skins/catppuccin-mocha-mauve.hjson"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/helix/config.toml",
+      "source": "~/.config/mise/dotfiles/config/helix/config.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/helix/config.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/helix/languages.toml",
+      "source": "~/.config/mise/dotfiles/config/helix/languages.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/helix/languages.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/helix/themes/catppuccin_mocha_mauve.toml",
+      "source": "~/.config/mise/dotfiles/config/helix/themes/catppuccin_mocha_mauve.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/helix/themes/catppuccin_mocha_mauve.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/zellij",
+      "source": "~/.config/mise/dotfiles/config/zellij",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/zellij"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/zsh",
+      "source": "~/.config/mise/dotfiles/config/zsh",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/zsh"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.local/bin",
+      "source": "~/.config/mise/dotfiles/local/bin",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/local/bin"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/herdr-core/config.toml",
+      "source": "~/.config/mise/dotfiles/config/herdr-core/config.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/herdr-core/config.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.gdbinit",
+      "source": "~/.config/mise/dotfiles/gdbinit.tera",
+      "mode": "template",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/gdbinit.tera"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/gdb",
+      "source": "~/.config/mise/dotfiles/config/gdb",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/gdb"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.valgrindrc",
+      "source": "~/.config/mise/dotfiles/valgrindrc",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/valgrindrc"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/nvim",
+      "source": "~/.config/mise/dotfiles/config/nvim",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/nvim"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/nvim/nvim-pack-lock.json",
+      "source": "~/.config/mise/dotfiles/config/nvim/nvim-pack-lock.json",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/nvim/nvim-pack-lock.json"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/herdr/config.toml",
+      "source": "~/.config/mise/dotfiles/config/herdr/config.toml",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/herdr/config.toml"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    },
+    {
+      "target": "~/.config/zed/settings.json",
+      "source": "~/.config/mise/dotfiles/config/zed/settings.json",
+      "mode": "copy",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/zed/settings.json"
+      },
+      "state": "applied",
+      "omitted": 0,
+      "nested": 0
+    }
+  ],
+  "edits": [
+    {
+      "path": "~/.config/atuin/config.toml",
+      "edit": "block:theme",
+      "origin": {
+        "config": "/home/u/.config/mise/config.toml",
+        "config_root": "/home/u",
+        "environment": [],
+        "source": "/home/u/.config/mise/dotfiles/config/atuin/theme.toml"
+      },
+      "state": "applied"
+    },
+    {
+      "path": "~/.config/bat/config",
+      "edit": "line:theme",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": null
+      },
+      "state": "applied"
+    },
+    {
+      "path": "~/.config/git/ignore",
+      "edit": "line:trail-session-cache",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": null
+      },
+      "state": "applied"
+    },
+    {
+      "path": "~/.config/git/ignore",
+      "edit": "line:clice-cache",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": null
+      },
+      "state": "applied"
+    },
+    {
+      "path": "~/.config/btop/btop.conf",
+      "edit": "line:theme",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": null
+      },
+      "state": "applied"
+    },
+    {
+      "path": "~/.config/lazygit/config.yml",
+      "edit": "block:theme",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/lazygit/theme.yml"
+      },
+      "state": "applied"
+    },
+    {
+      "path": "~/.config/lazydocker/config.yml",
+      "edit": "block:theme",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/lazydocker/theme.yml"
+      },
+      "state": "applied"
+    },
+    {
+      "path": "~/.config/television/config.toml",
+      "edit": "block:theme",
+      "origin": {
+        "config": "/home/u/.config/mise/config.linux.toml",
+        "config_root": "/home/u",
+        "environment": [
+          "linux"
+        ],
+        "source": "/home/u/.config/mise/dotfiles/config/television/theme.toml"
+      },
+      "state": "applied"
+    }
+  ],
+  "history": {}
+}

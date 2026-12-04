@@ -12,7 +12,7 @@ use crate::{commands, forward, version};
 /// command to the Python it passes this list along (`forward::NATIVE_ENV`), and the Python
 /// hands back exactly these: so no command can be passed back and forth, whichever versions
 /// of the two meet.
-pub const NATIVE: &[&str] = &["edit", "diff", "status", "record", "update"];
+pub const NATIVE: &[&str] = &["edit", "diff", "status", "record", "update", "baseline"];
 
 /// Commands that exist only here; the Python never had them.
 pub const OWN: &[&str] = &["--version", "check-repo"];
@@ -26,6 +26,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         }
         "check-repo" => check_repo(&args[1..]),
         "edit" | "diff" | "status" | "record" | "update" => commands::delegated(first, &args[1..]),
+        "baseline" => baseline(&args[1..]),
         // Everything else is the Python's until it is ported, including search words for the
         // palette and `--help`.
         _ => forward::to_python(&args),
@@ -47,6 +48,15 @@ fn guarded(repo: Option<&Path>, run: impl FnOnce() -> ExitCode) -> ExitCode {
         return ExitCode::FAILURE;
     }
     run()
+}
+
+/// The bootstrap hooks. A binary older than the checkout's pin must not judge what an apply
+/// would overwrite; what that means for each hook (stop the apply, or say so and carry on) is
+/// the hook's to decide, after the caller's own promises (`WS_BACKED_UP`, `WS_NO_BACKUP`).
+fn baseline(args: &[OsString]) -> ExitCode {
+    let pinned = paths::repo().ok().and_then(|repo| version::pinned(&repo));
+    let refusal = version::refusal(&version::current(), version::is_dev(), pinned.as_deref());
+    crate::dotfiles::hook::main(args, refusal)
 }
 
 /// Phase 1 replaces this with real checks (plan, task 7.1). Until then it accepts every tree

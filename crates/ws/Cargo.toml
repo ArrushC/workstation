@@ -1,6 +1,6 @@
 [package]
 name = "ws"
-version = "0.1.2"
+version = "0.1.3"
 edition.workspace = true
 publish.workspace = true
 build = "build.rs"
@@ -38,3 +38,5 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # as it was read, whatever its size or spelling.
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "0.10"
+# Reads the config file that declares a dotfile entry, for its exclude list.
+toml = "0.9"

@@ -16,7 +16,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import REPO, WS_CMD, Scratch
+from helpers import REPO, WS_BIN, WS_CMD, Scratch
 
 from wslib import catalog, palette
 from wslib.catalog import Action
@@ -187,8 +187,13 @@ class Cli(Scratch):
         self.assertIn("not recorded", p.stderr)
         self.fake("mise", "echo 'not json'")
         p = self.run_ws("baseline", "snapshot")
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("no pre-apply backup: the check couldn't run", p.stderr)  # not "nothing to back up"
+        if WS_BIN:
+            # The ws binary fails closed (design 5.4): a check that can't run stops the apply.
+            self.assertEqual(p.returncode, 3, p.stderr)
+            self.assertIn("PRE-APPLY CHECK FAILED: the check couldn't run", p.stderr)
+        else:
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("no pre-apply backup: the check couldn't run", p.stderr)  # not "nothing to back up"
 
     def test_help_matches_catalogue(self) -> None:
         p = self.run_ws("help", env={"WS_SHELL": "nu"})

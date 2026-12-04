@@ -52,7 +52,7 @@ fn observe(
     let home = std::env::temp_dir().join(format!("ws-diff-{}-{case}-home", std::process::id()));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::copy(FAKE, dir.join("bin/mise")).unwrap();
+    std::os::unix::fs::symlink(FAKE, dir.join("bin/mise")).unwrap(); // a link: see tests/cli.rs
     std::fs::write(dir.join("mise.stdout"), mise_stdout).unwrap();
     std::fs::write(dir.join("mise.exit"), mise_exit.to_string()).unwrap();
     let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());

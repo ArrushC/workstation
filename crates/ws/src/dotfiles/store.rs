@@ -196,6 +196,23 @@ impl Store {
         self.files.keys().map(String::as_str)
     }
 
+    /// Every key with its record, in index order.
+    pub fn records(&self) -> impl Iterator<Item = (&str, &Record)> {
+        self.files
+            .iter()
+            .filter_map(|(key, record)| Some((key.as_str(), record.as_object()?)))
+    }
+
+    /// The store's directory: `<state>/dotfiles`.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The index file.
+    pub fn index_path(&self) -> &Path {
+        &self.index_path
+    }
+
     pub fn get(&self, key: &str) -> Option<&Record> {
         self.files.get(key).and_then(Value::as_object)
     }

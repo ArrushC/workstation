@@ -2,7 +2,7 @@
 
 Plan: `docs/superpowers/plans/2026-12-04-ws-phase1-dotfile-core.md`. Every entry is labelled
 **verified** (run; where and what it printed), **from documentation** or **not testable
-here**. Status: stages 1 to 3 done; later stages are added as they land.
+here**. Status: stages 1 to 4 done; later stages are added as they land.
 
 ## Stage 1: the real executable, as a forwarder (#181, release 0.1.0)
 
@@ -230,6 +230,205 @@ Not verified, or different on purpose:
   "sharing violation" (the endpoint-protection case). The Python's store did not retry.
 - When the lock file cannot be opened at all, a save here returns "not saved" with the
   reason; the Python raised.
+
+## Stage 4: patch application, the dotfile model, and the `baseline` command (release 0.1.3)
+
+Stage 3's exit, verified first: `ws-v0.1.2` published (immutable, from `990e6a0`); the pin
+job logged `release to propose: 0.1.2; pin branch: 0.1.1; PR: 175 (draft: true); production:
+false -> rewrite`; #175 is `[not for merge] chore(ws): pin ws-v0.1.2`, a draft.
+
+`baseline` (`snapshot`, `record`, `status`) is now the binary's own. Nothing on a host uses
+it yet: the hook tasks still run the Python until stage 8.
+
+**Byte-preserving patch application and three-way merge** (`dotfiles/diffs.rs`; bytes
+throughout, lines split on `\n` only):
+
+| Guarantee | Test |
+|---|---|
+| The same result as the Python, or the same refusal, on patches Python's own `difflib` makes and on every way of cutting them short, prefixing or corrupting them | `apply_unified_agrees_with_python_on_a_corpus`: over 500 cases from 300 random edits, including header-like content, CRLF lines and non-ASCII |
+| Content that looks like a diff's own lines (`--- x`, `+++ y`, `@@ … @@`) is content | `header_like_content` |
+| A patch that stops inside a hunk, has wrong counts, a wrong start, a line that is no hunk line, or no hunk at all is refused | `incomplete_patches_are_refused`, `mise_style_missing_file_and_mismatch` |
+| CRLF survives, and a CRLF file is not an LF file | `crlf_lines_survive` |
+| A missing final newline is kept or made exactly as the patch says, in all three combinations | `a_missing_final_newline_is_kept_or_made_as_the_patch_says` |
+| Bytes that are not UTF-8, and NUL, pass through | `bytes_that_are_not_utf8_pass_through` |
+| A file with a NUL in its first 8 KiB is binary | `binary_is_a_nul_in_the_first_8k` |
+| A three-way merge merges, counts conflicts, and passes CRLF and non-UTF-8 bytes through; it runs with no user or system git config | `merge3_merges_and_counts_conflicts` |
+
+One deliberate difference: the Python decoded mise's diff as text with replacement
+characters, so a template with bytes that are not UTF-8 could never be rebuilt, or was rebuilt
+with those bytes replaced. Here the patch is applied to bytes.
+
+**Classification, exactly as the Python's** (`dotfiles/model.rs`):
+
+| Guarantee | Test |
+|---|---|
+| Every combination of live, repo and baseline being absent, equal or different gives the Python's class, and the Python's answer to "would an apply lose this?" | `file_entry_classes` (15 combinations, the mode-only case, and three for a template whose render is unknown) |
+| A directory entry is judged file by file; excluded names (any path component, shell patterns) and files only the live directory has are never listed | `directory_entry_is_per_file`, `excludes_match_any_component_as_fnmatch_does` |
+| A file the repo dropped is still seen, through the baseline; one deleted here is "deleted", and neither is at risk | `removed_from_repo_and_deleted_locally` |
+| A template is judged by mise's state: applied means the live file is the render; one that differs is unknown, never recorded, and at risk unless the baseline holds the live file | `templates_are_judged_by_state_when_not_rendered` |
+| A missing source is said, and nothing is at risk (mise refuses the whole apply) | `a_missing_source_is_said_and_nothing_is_at_risk` |
+| Recording forgets entries no longer declared and files gone from both sides; an empty status forgets nothing | `record_forgets_entries_no_longer_declared_and_files_gone_from_both_sides`, `a_status_with_no_entries_forgets_nothing` |
+| Content is compared as bytes | `content_is_compared_as_bytes` |
+| A managed file whose name is not valid UTF-8 stops the model with a reason: nothing is guessed about any file | `a_file_whose_name_is_not_utf8_stops_the_model_with_a_reason` |
+
+**The hooks, against the Python on the same inputs** (`tests/baseline.rs`; each scenario is
+built twice, one hook run through each implementation, and stdout, the exit status and the
+state directory compared: index records, blobs, each backup set's entries and the bytes of
+every copy):
+
+| Scenario | `snapshot` | `record` |
+|---|---|---|
+| in sync | same | same |
+| a local edit (CRLF and a byte that is not UTF-8) | same | same |
+| never recorded, and an entry not deployed yet | same | same |
+| a directory: edited, repo-changed, dropped, deleted, nested, excluded, unmanaged files | same | same |
+| templates: one edited here, one changed in the repo | same | same |
+| a missing source, a symlink entry, a mode-only difference | same | same |
+| backups cannot be written | same (exit 3) | |
+| the caller already backed up (`WS_BACKED_UP=1`) | same (silent, exit 0) | |
+
+`status` matches on a populated and an empty store. On the real home of the WSL host
+(read-only, with a scratch state directory) both print `nothing to back up (109 managed
+file(s) checked…)`.
+
+**Fail closed** (design 5.4). The exit-status contract is unchanged, 0 or 3 (2 for an unknown
+action); what changed is when 3 happens:
+
+| Case | Result | Test |
+|---|---|---|
+| nothing the apply would overwrite | 0, `pre-apply backup: nothing to back up` | `nothing_to_back_up_goes_ahead` |
+| a local edit | 0, `backed up 1 local edit(s)`, the copy holds the checked bytes | `a_local_edit_is_backed_up` |
+| a file with no baseline | 0, backed up, and not called an edit | `a_file_with_no_baseline_is_backed_up_and_not_called_an_edit` |
+| a file cannot be backed up | 3, names the file and why | `a_local_edit_that_cant_be_backed_up_stops_the_apply` |
+| the check cannot run: mise fails, prints something that is not JSON, or is not there | 3 *(the Python: 0)* | `a_check_that_cant_run_stops_the_apply`, `a_check_that_cant_run_for_want_of_mise_stops_the_apply`, and against the real Python `a_check_that_cant_run_is_where_the_two_differ` |
+| the home cannot be told; the binary is older than the checkout's pin; an unexpected failure inside the check | 3 | `the_hook_never_exits_with_any_other_code` |
+| `WS_NO_BACKUP=1` on either failure | 0, with a warning every time; silent and still backing up when nothing is wrong | `the_override_goes_ahead_and_says_so_every_time` |
+| `WS_BACKED_UP=1` | 0, silent | `a_caller_that_backed_up_skips_it` |
+| `record`, whatever fails | 0, says why | `record_never_fails_a_bootstrap` |
+
+**A baseline that cannot be trusted is treated as no baseline.** With the index damaged, in
+another version, for another home, or holding something this program cannot represent, a live
+file that differs from the repo is backed up as "no baseline", and the index is left exactly
+as it was: `an_unusable_store_never_lets_an_edit_through_unsaved`.
+
+Performance, same host, real home, real mise, scratch state, hyperfine 12 runs:
+`baseline snapshot` 91.5 ms ± 10.1 natively, 158.0 ms ± 9.6 in Python; `mise dot status
+--json` alone is 78.2 ms ± 11.2. So about 13 ms goes on reading and hashing 109 files and the
+rest is mise.
+
+The Python suite: 141 tests as itself; through the binary 141 with one more skipped (the
+Python's own test of the old fail-open behaviour, which the binary deliberately does not
+have).
+
+**Found in the independent review of the classification and backup logic, and fixed:**
+
+- *A message that could not be written turned "stop" into something else.* Printing was done
+  with calls that abort the program when the write fails. With the backups unwritable and
+  standard error on a full disk, the hook left with an abnormal status instead of 3, and the
+  hook tasks, which today pass only 3 through, would have let the apply overwrite the edit.
+  The exit status is now decided first and printing cannot change it, and the whole hook sits
+  inside a guard that yields 3 for `snapshot` and 0 for `record` whatever happens.
+  `a_message_that_cannot_be_written_does_not_change_the_exit_status` (standard output and
+  error on `/dev/full`), `an_unexpected_failure_inside_the_check_stops_the_apply`.
+- *A status of the wrong shape read as "nothing to back up".* `[]`, `null`, `{}`,
+  `{"files": {}}`, an error object, or a list of things that are not entries all gave an
+  empty model and exit 0, with a local edit present. The status must now be the document mise
+  prints, or the check could not run. `a_status_of_the_wrong_shape_stops_the_apply`,
+  `a_status_of_the_wrong_shape_is_an_error_not_an_empty_model`.
+- *The pin guard came before the caller's promises.* A binary older than the checkout's pin
+  stopped the apply even with `WS_BACKED_UP=1` or `WS_NO_BACKUP=1`. An older binary is now a
+  check that could not run, handled like any other, after `WS_BACKED_UP`; and a usage error is
+  still exit 2. `an_older_binary_stops_the_apply_unless_the_caller_has_spoken`.
+- *An exclude pattern could hang the hook.* The matcher tried every split at every `*`:
+  `*a*a*a*a*a*b` against 120 `a`s had not finished after a minute. It now retries only the
+  last `*` and is linear in pattern times name.
+  `a_pattern_with_many_stars_is_matched_in_no_time`.
+- *When some files were copied and one could not be, only the failure was said.* Both are
+  said now, as in the Python: where the copies are, then what could not be copied.
+  `some_copied_and_one_not_says_both_and_stops`.
+
+**Raised by the owner before the merge: a status entry that does not say enough must not
+read as safe.** The first fix checked only that each entry had a target and a mode; a missing
+`source` or `state` still became an empty string, and an entry with an empty source read as
+"removed from the repo", which is not at risk. Now (`validate_status`):
+
+- every entry must have a `target`, a `mode` and a `state`, each text that is not empty, and
+  a mode ws knows (`copy`, `template`, and the ones mise looks after itself: `symlink`,
+  `symlink-each`, `track`);
+- an entry ws answers for (`copy`, `template`) must also be in a state ws can reason about
+  (`applied`, `missing`, `differs`, `source_missing`) and name its source (`origin.source`,
+  else `source`). A state such as `would_remove`, or one a later mise adds, is a check that
+  could not run, not an ordinary entry;
+- mise's output is decoded strictly: bytes that are not valid UTF-8 are output that could
+  not be read, never read with characters replaced.
+
+Checked against what the pinned mise really prints. On this host mise 2026.12.0 gives every
+entry `target`, `source`, `mode`, `state`, `origin {config, config_root, environment,
+source}`, `nested` and `omitted`, all text where ws reads them; that document (47 entries,
+home path rewritten) is a test fixture and is accepted whole
+(`the_pinned_mises_own_status_is_accepted`), as are a source given by either field alone, an
+absent or null `origin`, absent `edits`, and fields ws has never seen
+(`what_mise_legitimately_prints_is_accepted`). Against the real home with the real mise the
+hook still reports `109 managed file(s) checked`.
+
+Regression tests, each with a local edit present, each expecting exit 3, no backup set, the
+live file untouched, exit 0 only with `WS_NO_BACKUP=1` (with its warning), and `record`
+exiting 0 without changing the index:
+`an_incomplete_or_malformed_status_entry_stops_the_apply` (15 cases: no, empty, non-text or
+unknown state; no or unknown mode; no or empty target; no, empty or non-text source; an origin
+that is not an object; an entry that is not an object; `edits` that is not a list; output cut
+short), `a_status_that_is_not_valid_utf8_stops_the_apply`, and 22 shapes at the model's level
+in `a_status_that_does_not_say_what_ws_relies_on_is_an_error_not_a_model`.
+
+The comparison with the Python now includes standard error: the messages are the same, word
+for word, in every scenario.
+
+Differences from the Python that follow from failing closed, and what they cost:
+
+- A file that cannot be read, a source directory that cannot be listed, or a managed file
+  whose name is not valid UTF-8 stops every apply until it is fixed or `WS_NO_BACKUP=1` is
+  set. The Python skipped an unreadable subdirectory without a word and went ahead when a
+  live file could not be read.
+- An unknown action is exit 2 at once; the Python opened the store and ran mise first.
+
+Known and left as in the Python:
+
+- A `copy` file entry whose source is absent, but which mise does not report as
+  `source_missing`, is read as "removed from the repo" and so not at risk.
+- `record` reports how many baselines it updated without checking that the save succeeded.
+
+Deviations from the plan, stage 4:
+
+- Template rendering (`mise dot diff` applied to the live file) and the display diff are not
+  in this stage. Nothing here calls them: the hooks never render (as in the Python), and
+  nothing shows a diff until `ws apply`. They arrive in stage 5 with their callers and tests;
+  `apply_unified`, which rendering is built on, is here and tested.
+- `reconcile` is wholly forwarded until stage 6, as agreed: no command is split by argument.
+- The release profile no longer aborts on panic, so the hook can turn an unexpected failure
+  into "stop the apply". The binary is 1.2 MB (it was 0.5 MB); most of that is the TOML
+  parser for exclude lists.
+
+## Qualifications to settle before production activation (stage 7)
+
+Raised by the owner at stage 3; neither blocks the stages before activation.
+
+- **What is and is not atomic.** Each file is written atomically and survives the process
+  dying. That is a statement about one file. The index, the blobs and the directory entries
+  are not made consistent as a group against power loss: after a power cut the index may be
+  the previous one while a newer blob exists (harmless: unreferenced blobs are cleaned up),
+  or, since a blob is written and flushed before the index that names it, never the reverse
+  through this program's own writes. No claim beyond that is made, and none is tested.
+- **Windows path equivalence.** "Two different files never share one backup copy" is shown
+  for paths compared byte for byte. On a case-insensitive filesystem `~/File` and `~/file`
+  are one file but two spellings; they would be given two places in a set that are the same
+  place on disk. To settle before activation: whether mise can report one file under two
+  spellings, and, if it can, compare destinations case-insensitively on Windows.
+
+- **A clean full-toolbelt install.** On the pin PR for 0.1.2 the `disk-budget` Linux job
+  failed on an HTTP 502 from mise's version service for an unrelated tool (`television`); in
+  the same run `ws` 0.1.2 and 116 other tools installed. Not caused by this work, and not a
+  blocker for the stages before activation; but the pin PR that is to be merged must show
+  that job passing on both platforms first.
 
 ## Known, to resolve before stage 9
 
