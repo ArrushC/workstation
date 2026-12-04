@@ -261,3 +261,77 @@ pub fn settled(host: &Host, text: &str) -> String {
     }
     out + rest
 }
+
+/// Run `command` at a prompt: wait for a yes/no question, run `meanwhile` while it waits,
+/// then type `answer` (`None`: the input ends). The debug build's `WS_DEBUG_TTY` stands in
+/// for the terminal.
+pub fn prompted(mut command: Command, answer: Option<&str>, meanwhile: impl FnOnce()) -> Seen {
+    use std::io::{Read, Write};
+    command
+        .env_remove("WS_NONINTERACTIVE")
+        .env("WS_DEBUG_TTY", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut out = Vec::new();
+    let mut byte = [0u8; 1];
+    let asked = |out: &[u8]| out.ends_with(b"[y/N] ") || out.ends_with(b"[Y/n] ");
+    while !asked(&out) {
+        match stdout.read(&mut byte) {
+            Ok(1) => out.push(byte[0]),
+            _ => break,
+        }
+    }
+    assert!(
+        asked(&out),
+        "never asked: {}",
+        String::from_utf8_lossy(&out)
+    );
+    meanwhile();
+    let mut stdin = child.stdin.take().unwrap();
+    if let Some(answer) = answer {
+        stdin.write_all(answer.as_bytes()).unwrap();
+    }
+    drop(stdin);
+    stdout.read_to_end(&mut out).unwrap();
+    let mut err = Vec::new();
+    child.stderr.take().unwrap().read_to_end(&mut err).unwrap();
+    Seen {
+        code: child.wait().unwrap().code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out).into_owned(),
+        err: String::from_utf8_lossy(&err).into_owned(),
+    }
+}
+
+/// Every file under `dir`, by its path from there with forward slashes, with its content.
+pub fn tree(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else if let Ok(data) = std::fs::read(&path) {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, data);
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+/// How many times the stand-in mise was asked for something containing `what`.
+pub fn calls(host: &Host, what: &str) -> usize {
+    std::fs::read_to_string(host.dir.join("mise.calls"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.replace('\t', " ").contains(what))
+        .count()
+}

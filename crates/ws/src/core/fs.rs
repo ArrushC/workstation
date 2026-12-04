@@ -40,6 +40,50 @@ pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+/// What was seen of a path: the sha256 of its content as read (empty when it is not a file)
+/// and its mode, or `None` when nothing was there. Two of these differ when the file was
+/// rewritten, created, deleted or had its mode changed in between.
+pub type Fingerprint = Option<(String, i64)>;
+
+pub fn fingerprint(path: &Path, data: Option<&[u8]>) -> Fingerprint {
+    use sha2::{Digest, Sha256};
+    let sha = |data: &[u8]| {
+        Sha256::digest(data)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    match std::fs::metadata(path) {
+        Err(_) => data.map(|data| (sha(data), -1)),
+        Ok(meta) => {
+            #[cfg(unix)]
+            let mode = {
+                use std::os::unix::fs::MetadataExt;
+                i64::from(meta.mode())
+            };
+            #[cfg(not(unix))]
+            let mode = i64::from(meta.is_dir()) * 2 + i64::from(meta.permissions().readonly());
+            Some((data.map(sha).unwrap_or_default(), mode))
+        }
+    }
+}
+
+/// The file's permission bits, or `default` when it cannot be asked (or on Windows).
+pub fn mode_bits(path: Option<&Path>, default: u32) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.and_then(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.permissions().mode() & 0o777)
+            .unwrap_or(default)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        default
+    }
+}
+
 /// Whether any execute bit is set. Always false on Windows, which has none.
 pub fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]

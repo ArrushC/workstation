@@ -38,9 +38,10 @@ RAW = "mise -C ~ bootstrap --only dotfiles --yes"
 # Options of `mise bootstrap` that change what is applied after the check has looked: another
 # directory or environment (mise takes its global --cd and --env after a subcommand too),
 # another repository or config directory, a checkout fast-forwarded first, or template
-# variables asked for at apply time. Checked against mise 2026.12.0.
+# variables asked for at apply time, or another mise altogether (--self-update: what was
+# checked was checked with the pinned one). Checked against mise 2026.12.0.
 NOT_PASSED_ON = ("--cd", "--env", "--from", "--from-dir", "--config-dir", "--adopt", "--replace-history",
-                 "--take-remote-all", "--update", "--prompt-vars")
+                 "--take-remote-all", "--update", "--prompt-vars", "--self-update")
 TAKES_A_VALUE = ("--only", "--skip", "--jobs")
 
 

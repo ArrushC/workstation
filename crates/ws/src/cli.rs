@@ -13,7 +13,14 @@ use crate::{commands, forward, version};
 /// hands back exactly these: so no command can be passed back and forth, whichever versions
 /// of the two meet.
 pub const NATIVE: &[&str] = &[
-    "edit", "diff", "status", "record", "update", "baseline", "apply",
+    "edit",
+    "diff",
+    "status",
+    "record",
+    "update",
+    "baseline",
+    "apply",
+    "reconcile",
 ];
 
 /// Commands that exist only here; the Python never had them.
@@ -30,6 +37,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         "edit" | "diff" | "status" | "record" | "update" => commands::delegated(first, &args[1..]),
         "baseline" => baseline(&args[1..]),
         "apply" => crate::dotfiles::apply::main(&args[1..], pin_refusal()),
+        "reconcile" => guarded(None, || crate::dotfiles::reconcile::main(&args[1..])),
         // Everything else is the Python's until it is ported, including search words for the
         // palette and `--help`.
         _ => forward::to_python(&args),

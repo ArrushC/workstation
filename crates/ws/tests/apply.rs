@@ -460,6 +460,7 @@ const REFUSED_ARGS: &[&[&str]] = &[
     &["--adopt=o/r"],
     &["--update"],
     &["--prompt-vars"],
+    &["--self-update"],
     &["--config-dir", "d"],
     &["--from-dir=d"],
     &["--replace-history"],

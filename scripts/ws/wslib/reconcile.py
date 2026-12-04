@@ -139,6 +139,13 @@ def plan(item: Item, action: str) -> Plan:
                 p.summary.append("refused: to stop managing a whole entry, remove it from "
                                  f"{core.tilde(item.entry.config or 'its config')} and delete its source")
                 return p
+            if item.cls != DELETED:
+                # Not there, and not because it was deleted here: never deployed, or changed in
+                # the repo since. Recording that would delete a source nobody meant to.
+                p.ok = False
+                p.summary.append(f"refused: {core.tilde(item.live)} isn't here to record, and it wasn't deleted "
+                                 "here since the last deploy (apply deploys the repo's version)")
+                return p
             p.writes.append(Write(item.source, None, "repo"))
             p.summary.append(f"deletes {core.tilde(item.source)} from the repo (not committed)")
             p.diff = diffs.unified(item.intended, None, repo_l, "/dev/null")
@@ -290,7 +297,10 @@ def resolve_conflicts(p: Plan, editor: str | None) -> Plan | None:
         path = Path(d) / f"{item.live.name}.merged"
         path.write_bytes(merged)
         while True:
-            ui.edit([path], editor)
+            if ui.edit([path], editor) != 0:
+                # It may have left the file half written: that is not a resolution.
+                print("ws: the editor ended in failure, so the merge is aborted: nothing written", file=sys.stderr)
+                return None
             data = path.read_bytes()
             if not diffs.has_conflict_markers(data):
                 break

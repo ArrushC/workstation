@@ -316,6 +316,10 @@ def _dir_items(entry: Entry, store: Store) -> list[Item]:
     for k in store.keys_for(entry.target):
         if k.startswith(base_key + "/"):
             rel = k[len(base_key) + 1:]
+            # A key is a path inside the entry: one with "..", "." or an empty name (a damaged
+            # or planted index) names nothing here.
+            if any(part in ("", ".", "..") or "\\" in part or ":" in part for part in rel.split("/")):
+                continue
             if not entry.excluded(rel):
                 rels.add(rel)
     items = []

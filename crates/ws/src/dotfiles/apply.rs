@@ -159,7 +159,9 @@ fn help(args: &[OsString]) -> Option<Result<(), String>> {
 /// Long options of `mise bootstrap` that change what is applied after the check has looked:
 /// another directory or environment (mise takes its global `--cd` and `--env` after a
 /// subcommand too), another repository or config directory, a checkout fast-forwarded first
-/// (`--update`), or template variables asked for at apply time (`--prompt-vars`).
+/// (`--update`), template variables asked for at apply time (`--prompt-vars`), or another
+/// mise altogether (`--self-update`: what was checked was checked with the pinned one, and
+/// upgrading mise is provisioning's job).
 const NOT_PASSED_ON: &[&str] = &[
     "--cd",
     "--env",
@@ -171,6 +173,7 @@ const NOT_PASSED_ON: &[&str] = &[
     "--take-remote-all",
     "--update",
     "--prompt-vars",
+    "--self-update",
 ];
 /// Long options whose value is the next argument.
 const TAKES_A_VALUE: &[&str] = &["--only", "--skip", "--jobs"];
@@ -665,29 +668,16 @@ fn confirm(risky: &[(Item, &'static str)], home: &Path) -> bool {
         ));
         return false;
     }
-    if ask("Apply anyway and overwrite them? wsa backs each up first, and stops if it can't.") {
+    if crate::ui::confirm(
+        "Apply anyway and overwrite them? wsa backs each up first, and stops if it can't.",
+        false,
+    ) {
         return true;
     }
     err(
         "wsa: nothing applied. Keep an edit with ws reconcile (record or merge), then run wsa again.",
     );
     false
-}
-
-/// A yes-or-no question whose default is no. Only an answer that starts with `y` is a yes;
-/// the end of input, or a line that cannot be read, is a no.
-fn ask(question: &str) -> bool {
-    let mut stdout = std::io::stdout();
-    let _ = write!(stdout, "{question} [y/N] ");
-    let _ = stdout.flush();
-    let mut reply = String::new();
-    match std::io::stdin().read_line(&mut reply) {
-        Ok(read) if read > 0 => reply.trim().to_lowercase().starts_with('y'),
-        _ => {
-            out("");
-            false
-        }
-    }
 }
 
 #[cfg(test)]

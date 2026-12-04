@@ -587,6 +587,154 @@ For stage 8, when `wsa` first reaches this code: the README's recovery section m
 `WS_NO_BACKUP=1`, and `CLAUDE.md`'s line that a check which cannot run "warns and applies"
 changes with it.
 
+## Stage 6: `reconcile` (release 0.1.5)
+
+Entry: stage 5's release verified. `ws-v0.1.4` is published, immutable, built from `45c360f`,
+and `gh attestation verify` passes for both assets. The pin job rewrote draft PR #175 to
+0.1.4. On it: `pinned-binary-linux` (AlmaLinux 8 and 9) and `pinned-binary-windows` pass, the
+full-toolbelt `linux` and `windows` jobs pass, and `production-pin` fails by design.
+
+What is native now: `reconcile`, whole: the listing, `--json`, `--record`, `--apply`,
+`--merge`, `--yes`, `--backups`, and the fzf picker. No command is split by argument. The
+binary names it in `WS_NATIVE`, so the Python hands it back and an older binary that does
+not name it is still served by the Python's own. What the Python still owns, exactly:
+`actions`, `backup`, `bench`, `complete`, `debug`, `health`, `help`, `open`, `resume`, `runs`,
+`services`, the palette and `_preview` (`the_forward_list_is_exactly_this`). The picker's
+previews are shown by `ws _preview`, which is forwarded.
+
+Reused, not rewritten: the store, the model, `apply_unified` and `render`, the display diff,
+`merge3`, and backup sets. New: `dotfiles/reconcile.rs` (plans, execution, the command line),
+`dotfiles/session.rs` (the picker), `ui.rs` (fzf, prompts, the editor; `ws apply`'s prompt
+moved there).
+
+**Verified** (Linux, WSL host):
+
+| Priority | How it is held | Where |
+|---|---|---|
+| CLI, flags, listing, JSON, exit codes | 10 scenarios, each through both implementations: `--list`, `--json`, no flags without a terminal, `--backups`, and `--record`/`--apply`/`--merge` with and without `--yes`, plus mixed and multi-path forms and 9 command-line error shapes. Exit status, both streams, the store, every file under the home and the checkout, and what mise was asked are equal | `listing_and_json_match_the_python`, `each_action_matches_the_python`, `command_line_errors_match_the_python`, `backups_are_listed_alike_after_an_action` |
+| The picker | The Python suite's pty tests against the binary with the real fzf: record from the list with alt-r, the preview's text, into and out of the action menu with Esc. A cancelled picker changes nothing and is given only ids and a preview command | `test_fzf.py` (through `WS_BIN`), `cancelled_picker_changes_nothing` |
+| Real mise | `test_mise.py::RealMise` against the binary: mise 2026.12.0, a copy file, a template and a directory entry; listing, a template record refused, one file of a directory recorded, a template applied by mise | Python suite with `WS_BIN` |
+| record, apply, merge | Each by name from the Python's tests | `directory_entry_is_per_file`, `apply_one_file_in_a_directory`, `removed_from_repo_and_deleted_locally`, `merge_both_sides`, `template_merge_keeps_the_template`, `template_rendered_from_mises_diff` |
+| Live files and repo sources protected | Every file a plan writes or deletes, on either side, is copied into a backup set first, the bytes just checked. A record's overwritten source and a merge's two sides are in the set. If a copy cannot be saved, nothing is written on either side | `the_backup_is_what_was_checked`, `directory_entry_is_per_file` (the repo copy), `merge_both_sides` (both), `a_backup_that_fails_writes_nothing` (trees compared before and after) |
+| Revalidation before executing | Every file the item was read from, by content and mode: rewritten, deleted, re-moded, created. Added to what the Python checked: a template's render is asked of mise again (so a variable counts), and a merge's baseline is read again | `a_file_changed_between_planning_and_execution`, `every_file_a_plan_reads_is_checked` (5 changes), `a_file_created_while_the_prompt_waits`, `a_template_changed_before_mise_applies_it`, `a_template_whose_render_changed_before_mise_applies_it`, `an_edit_during_the_confirmation_is_caught`, `the_baseline_changing_before_a_merge_stops_it` |
+| No baseline, binary, unknown renders, conflicts | No baseline: nothing recommended, merge refused. Binary on a side: merge not offered. A render mise cannot show: `can't render`, with mise's reason, merge refused. A conflict: never written without a terminal, even with `--yes`; with one, only what the person saved in the editor, and only once no marker is left | `file_entry_classes_and_the_listing`, `without_a_baseline_a_merge_is_refused_and_binary_content_is_never_merged`, `unrenderable_template_is_said_not_guessed`, `merge_conflict_never_writes_markers_unattended`, `a_conflict_is_written_only_as_a_person_resolved_it` |
+| Never a render over a `.tera` | `plan` refuses the record, `execute` refuses any plan that writes a template's source, and three template states times three actions leave the `.tera` byte for byte | `never_copies_a_render_over_a_tera`, `template_merge_keeps_the_template` |
+| Directory entries and excludes | One file at a time, by ws; never `mise dot add`; never a file only the live directory has; excluded names and directories left alone | `never_dot_adds_a_directory_or_anything_else`, `never_imports_a_file_only_the_live_directory_has`, `directory_entry_is_per_file` |
+| Cancelling, no terminal | No, an empty line and the end of input change nothing; without a terminal and without `--yes` nothing changes; with neither flags nor a terminal it only lists | `no_and_no_terminal_change_nothing`, `cancelled_picker_changes_nothing` |
+| Backups listed, restore commands | The listing equals the Python's; a printed restore command, run, puts the content and the mode back; an older set without modes lists without a `chmod` | `backups_are_listed_alike_after_an_action`, `store_and_backups_are_private`, `a_readable_store_is_tightened` |
+| A model that cannot be built | Nothing is listed and nothing changes; an older binary refuses | `a_model_that_cannot_be_built_changes_nothing`, `an_older_binary_refuses` |
+
+`crates/ws/tests/reconcile.rs` has 51 tests. The Python suite passes both ways (149 tests; 4
+skipped without PowerShell, a fifth through the binary as before).
+
+Also in this stage, the follow-up from stage 5's approval: `ws apply` refuses `--self-update`
+(both implementations, same tests as the other refused options).
+
+**Deliberate differences from the Python:**
+
+- Before a template is applied or merged, mise is asked for its render once more and the
+  plan is refused if it moved. The Python checked the template file but not its variables.
+- Before a merge, the baseline is read from disk again.
+- A backup that cannot be saved prints one line and writes nothing; the Python ended with a
+  traceback (also having written nothing).
+- A write that fails after another succeeded names the file that failed and the files
+  already written, and prints the restore commands.
+- One path argument names one file: the path meaning first, a baseline key or target only
+  when no path matches. The Python acted on every match.
+- A live path or a source that is a symbolic link is never replaced by a file: the plan is
+  refused. The Python renamed a file over the link.
+- A template entry whose source is a directory is a model that cannot be built.
+- A model that cannot be built (a status ws cannot read, an unreadable file, a live path of
+  the wrong kind) stops reconcile with the reason. The Python listed what it could.
+- Control characters in a shown diff are in caret notation, as in `ws apply`.
+- On Windows an editor command is split on spaces with quotes grouping; the Python kept the
+  quote characters in the word.
+
+**Not verified, or known and left as it was:**
+
+- Windows: the tests run in CI there; the picker, the pty tests, the editor tests and the
+  comparison with the Python are Unix-only. Nothing was run on a Windows host by hand.
+- **The race that remains.** The last look is the second check, made after the backups are
+  written and immediately before the first write. From there nothing looks again: for ws's
+  own writes that is the writes themselves; for an entry mise applies it is mise's start-up
+  and its own work. Neither was measured. A file saved in that window is overwritten, with
+  the bytes of the last check in the backup. No lock or transaction is attempted.
+- ws's own apply of one file in a directory entry gives the live file the source's mode
+  (0750 becomes 0644 when the source is 0644), as `copy` does and as the Python did; the
+  plan does not say so.
+- A path that begins with `-` and contains a space, or looks like a negative number, is
+  refused as a usage error (exit 2) where argparse took it as a path.
+- Whether mise 2026.12.0 keeps its own recoverable copy when it applies a line or block
+  edit was not looked into: ws takes its own backup first instead (below).
+- `ws _preview` is forwarded to the Python for each preview fzf shows (about 140 ms each on
+  this host, as measured for forwarding in stage 1).
+
+**Independent review, and what it changed.** A reviewer with no part in writing this was
+given the branch and asked to break every action that writes under the home or the
+checkout, running the binary in scratch homes. No critical defect; four important ones,
+three of them carried over from the Python:
+
+1. *`--record` on a directory deleted repo sources that were never deployed here* (the
+   listing offered only apply for them; the command line did not consult that). A record
+   now deletes a source only for a file deleted here since the last deploy. Also in the
+   Python. `record_never_deletes_a_source_that_was_never_deployed` (both suites).
+2. *A save made while mise re-rendered a template was overwritten with only older bytes
+   kept.* New with this port's extra render check: the files were read before it. They are
+   now read last, after the render and the index. `a_save_while_mise_renders_is_caught`
+   (a mise that saves over the live file during its second run).
+3. *A merge was written from whatever a failed editor left behind*, with `--yes` skipping
+   the last question. An editor that ends in failure now aborts the merge. Also in the
+   Python. `an_editor_that_fails_aborts_the_merge` (both suites).
+4. *In a CRLF file a separator left behind passed the marker check.* A marker followed by a
+   carriage return is a marker. Also in the Python.
+   `a_half_resolved_conflict_in_a_crlf_file_is_not_written`.
+
+And smaller ones, fixed: a baseline key with `..` or an empty name no longer names a file
+(`a_baseline_key_never_leads_outside_its_entry`, both suites), and `execute` refuses any
+write outside the entry and any repo-side write for a template entry
+(`execute_refuses_to_write_a_templates_source_or_outside_the_entry`); one path, one file
+(`one_path_names_one_file`); links are not replaced (`a_live_symlink_is_never_replaced_by_
+a_file`); a partial failure names what was written (`a_second_write_that_fails_says_what_
+was_already_written`); a baseline that could not be saved is said; the Windows restore
+command uses single quotes, where PowerShell expands nothing; the merge-resolution scratch
+directory no longer shares a name pattern with `merge3`'s. Left as they were, listed above:
+the mode a directory file gets, the two argparse shapes, the picker's line/block edits.
+These fixes were written before their tests; the review's own runs are the evidence the
+scenarios failed before.
+
+**Owner's review before merge: three points, and what was done.**
+
+1. *The plan was checked before the backups and not after.* `execute` now runs the whole
+   stale-plan check a second time once every backup is written and before anything is
+   modified or deleted: the files by content and mode, mise's render, the baseline, and for
+   an entry mise applies, mise's status. A change in that time writes nothing, and the
+   copies already taken are reported. `a_live_file_saved_while_the_backup_is_written_stops_
+   it`, `a_repo_source_saved_while_the_backup_is_written_stops_it` (record and apply).
+2. *What mise is asked to apply had less protection than ws's own writes.*
+   - `mise dot apply -- <target>` applies whatever the config says the target is at that
+     moment. Both checks now ask mise's status again and require the target to be exactly
+     one entry, of the same kind, from the same source as the plan's; a status that cannot
+     be read is a refusal. `an_entry_mise_would_now_apply_differently_is_not_applied`
+     (another source, another kind, no longer declared, a failing status).
+   - A live path that is a symbolic link is refused for these too, with the same message:
+     `mise_is_never_asked_to_replace_a_link`.
+   - The other guards already held: the source's content and mode are fingerprinted (so a
+     source replaced by a directory is a change), and a live path of the wrong kind is a
+     model that cannot be built.
+3. *The picker's line and block edits ran mise with no backup.* Before `mise dot apply --
+   <path>` the file as it is goes into a `reconcile-edit` backup set; if it cannot be saved
+   or read, mise is not run. The edit must also still be listed by mise as it was shown.
+   The restore command is printed afterwards. `a_line_edit_from_the_picker_is_backed_up_
+   before_mise_changes_the_file`, `a_line_edit_whose_backup_fails_is_not_applied`,
+   `a_line_edit_that_is_no_longer_what_was_shown_is_not_applied`. These are the first tests
+   that drive the Rust picker's own id handling (a stand-in fzf that returns an id).
+
+The comparison with the Python now compares what mise was asked to *do*; how often it was
+asked to look (`dot status`, `dot diff`) differs by design.
+
+Deviations from the plan, stage 6: none in what was built. `reconcile::execute` takes the
+plan, the store and the home; `Plan` carries the item, whose fingerprints are the plan's.
+
 ## Qualifications to settle before production activation (stage 7)
 
 Raised by the owner at stage 3; neither blocks the stages before activation.
@@ -607,8 +755,8 @@ Raised by the owner at stage 3; neither blocks the stages before activation.
   failed on an HTTP 502 from mise's version service for an unrelated tool (`television`); in
   the same run `ws` 0.1.2 and 116 other tools installed. Not caused by this work, and not a
   blocker for the stages before activation; but the pin PR that is to be merged must show
-  that job passing on both platforms first. (On the pin PR for 0.1.3 both passed; the
-  requirement stands for the PR that is merged.)
+  that job passing on both platforms first. (On the pin PRs for 0.1.3 and 0.1.4 both
+  passed; the requirement stands for the PR that is merged.)
 
 ## Known, to resolve before stage 9
 

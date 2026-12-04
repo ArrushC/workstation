@@ -159,7 +159,7 @@ class Apply(Scratch):
     def test_arguments_that_change_what_mise_applies_are_refused(self) -> None:
         for args in (["-C", "/x"], ["-C/x"], ["-C=/x"], ["-nC", "/x"], ["--cd", "/x"], ["--cd=/x"], ["-E", "x"],
                      ["-Ex"], ["-yE", "x"], ["--env=x"], ["--from", "u"], ["--adopt=o/r"], ["--update"],
-                     ["--prompt-vars"], ["--config-dir", "d"], ["--from-dir=d"], ["--replace-history"],
+                     ["--prompt-vars"], ["--self-update"], ["--config-dir", "d"], ["--from-dir=d"], ["--replace-history"],
                      ["--take-remote-all"], ["status"], ["--force-dotfiles", "unapply"], ["--only", "tools", "plan"],
                      ["-j", "4", "remote"], [""], ["-"]):
             with self.subTest(args):

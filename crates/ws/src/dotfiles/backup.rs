@@ -34,6 +34,8 @@ pub struct BackupSet {
     pub saved: Vec<(PathBuf, PathBuf)>,
     /// original -> why it was saved (the last reason, if it was saved twice).
     reasons: BTreeMap<PathBuf, String>,
+    /// original -> its mode when saved, as the manifest records it.
+    modes: BTreeMap<PathBuf, String>,
 }
 
 impl BackupSet {
@@ -48,6 +50,7 @@ impl BackupSet {
             dir: None,
             saved: Vec::new(),
             reasons: BTreeMap::new(),
+            modes: BTreeMap::new(),
         }
     }
 
@@ -138,7 +141,13 @@ impl BackupSet {
 
         self.saved.push((path.to_path_buf(), dest.clone()));
         self.reasons.insert(path.to_path_buf(), why.to_string());
+        self.modes.insert(path.to_path_buf(), mode);
         Ok(Some(dest))
+    }
+
+    /// The mode `original` had when it was saved (`0644`); empty when not recorded.
+    pub fn mode(&self, original: &Path) -> &str {
+        self.modes.get(original).map(String::as_str).unwrap_or("")
     }
 
     /// How many files were saved for each reason.
@@ -255,6 +264,28 @@ fn backup_rel(path: &Path, repo: &Path, home: &Path) -> std::io::Result<PathBuf>
         }
     }
     Ok(rel)
+}
+
+/// The command that puts a backup back, with the original's mode when it was recorded (the
+/// copy itself is 0600).
+pub fn restore_hint(backup: &str, original: &str, mode: &str) -> String {
+    if cfg!(windows) {
+        // Single quotes: PowerShell expands nothing inside them; a quote is doubled.
+        let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+        return format!(
+            "Copy-Item -LiteralPath {} -Destination {}",
+            quote(backup),
+            quote(original)
+        );
+    }
+    let mut hint = crate::core::process::shell_join(&["cp", "--", backup, original]);
+    if !mode.is_empty() {
+        hint.push_str(" && ");
+        hint.push_str(&crate::core::process::shell_join(&[
+            "chmod", mode, "--", original,
+        ]));
+    }
+    hint
 }
 
 /// Keep the `keep` newest sets (their names sort by time) and remove the rest.

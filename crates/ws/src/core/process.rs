@@ -93,6 +93,48 @@ fn byte_code(code: i32) -> u8 {
     }
 }
 
+/// An argument vector as a person would type it, for display and for fzf's preview command:
+/// POSIX shell quoting, or on Windows the quoting its C runtime reads back.
+pub fn shell_join<S: AsRef<str>>(argv: &[S]) -> String {
+    let quote = |arg: &str| -> String {
+        if cfg!(windows) {
+            if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+                return arg.to_string();
+            }
+            let mut out = String::from("\"");
+            let mut backslashes = 0;
+            for c in arg.chars() {
+                match c {
+                    '\\' => backslashes += 1,
+                    '"' => {
+                        out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                        out.push('"');
+                        backslashes = 0;
+                    }
+                    other => {
+                        out.push_str(&"\\".repeat(backslashes));
+                        out.push(other);
+                        backslashes = 0;
+                    }
+                }
+            }
+            out.push_str(&"\\".repeat(backslashes * 2));
+            out.push('"');
+            return out;
+        }
+        let safe = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
+        if !arg.is_empty() && arg.chars().all(safe) {
+            arg.to_string()
+        } else {
+            format!("'{}'", arg.replace('\'', "'\"'\"'"))
+        }
+    };
+    argv.iter()
+        .map(|arg| quote(arg.as_ref()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Standard output of `argv`, trimmed, when it ran and succeeded.
 pub fn output_line(argv: &[OsString]) -> Option<String> {
     let (program, args) = argv.split_first()?;
@@ -107,6 +149,16 @@ pub fn output_line(argv: &[OsString]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::byte_code;
+
+    #[cfg(unix)]
+    #[test]
+    fn an_argv_is_quoted_as_python_shlex_quotes_it() {
+        use super::shell_join;
+        assert_eq!(
+            shell_join(&["cp", "--", "/a b/c", "it's", "", "x=1,y:z@%+-_./"]),
+            "cp -- '/a b/c' 'it'\"'\"'s' '' x=1,y:z@%+-_./"
+        );
+    }
 
     #[test]
     fn a_wide_failure_code_never_becomes_success() {

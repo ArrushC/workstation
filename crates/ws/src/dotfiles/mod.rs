@@ -7,4 +7,6 @@ pub mod diffs;
 pub mod hook;
 pub mod model;
 pub mod pyjson;
+pub mod reconcile;
+pub mod session;
 pub mod store;

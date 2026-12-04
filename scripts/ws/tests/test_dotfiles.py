@@ -213,6 +213,45 @@ class Model(Scratch):
         reconcile.execute(p, baseline.Store(), quiet=True)
         self.assertFalse((self.repo / "dotfiles/conf/sub dir/b file.kdl").exists())
 
+    def test_record_never_deletes_a_source_that_was_never_deployed(self) -> None:
+        st = self.dir_status()
+        it = self.item(st, ".config/app/a.toml")
+        self.assertEqual(it.cls, MISSING)
+        p = reconcile.plan(it, "record")
+        self.assertFalse(p.ok)
+        self.assertEqual(p.writes, [])
+        self.assertIn("isn't here to record", " ".join(p.summary))
+        self.assertEqual((self.repo / "dotfiles/conf/a.toml").read_text(), "a\n")
+
+    def test_a_baseline_key_never_leads_outside_its_entry(self) -> None:
+        st = self.dir_status()
+        self.write(self.home / ".ssh/authorized_keys", "ssh-ed25519 mine\n")
+        store = baseline.Store()
+        store.record(".config/app/../../.ssh/authorized_keys", b"old\n", "~/.config/app", "test")
+        store.record(".config/app/./a.toml", b"old\n", "~/.config/app", "test")
+        store.save()
+        self.assertEqual(sorted(i.key for i in self.load(st).items),
+                         [".config/app/a.toml", ".config/app/sub dir/b file.kdl"])
+
+    def test_conflict_markers_are_seen_in_a_crlf_file(self) -> None:
+        self.assertTrue(diffs.has_conflict_markers(b"one\r\nLIVE\r\n=======\r\nREPO\r\n"))
+        self.assertTrue(diffs.has_conflict_markers(b"<<<<<<< live\r\n"))
+        self.assertFalse(diffs.has_conflict_markers(b"======== eight\r\n=====\r\n"))
+
+    def test_an_editor_that_fails_aborts_the_merge(self) -> None:
+        st = self.entries({"target": "~/.gitconfig", "source": "dotfiles/gitconfig"})
+        src, live = self.repo / "dotfiles/gitconfig", self.home / ".gitconfig"
+        self.write(src, "a\nb\nc\n")
+        self.write(live, "a\nb\nc\n")
+        self.record_all(st)
+        self.write(live, "a\nLIVE\nc\n")
+        self.write(src, "a\nREPO\nc\n")
+        p = reconcile.plan(self.item(st, ".gitconfig"), "merge")
+        crashed = self.fake("crashed-editor", 'printf "one\\n" > "$1"; exit 1')
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            self.assertIsNone(reconcile.resolve_conflicts(p, str(crashed)))
+        self.assertIn("the editor ended in failure", err.getvalue())
+
     def test_merge_both_sides(self) -> None:
         st = self.entries({"target": "~/.gitconfig", "source": "dotfiles/gitconfig"})
         src, live = self.repo / "dotfiles/gitconfig", self.home / ".gitconfig"

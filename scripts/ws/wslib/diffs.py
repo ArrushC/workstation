@@ -12,7 +12,7 @@ from pathlib import Path
 from . import core
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-CONFLICT = re.compile(r"^(<{7}|={7}|>{7}|\|{7})( |$)", re.M)
+CONFLICT = re.compile(r"^(<{7}|={7}|>{7}|\|{7})( |\r|$)", re.M)  # \r: a CRLF file's markers
 
 
 def is_binary(data: bytes | None) -> bool:
