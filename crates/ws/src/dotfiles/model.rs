@@ -96,9 +96,88 @@ pub struct Item {
     pub has_base: bool,
     pub exec_diff: bool,
     pub note: String,
+    /// Each file this item was read from, as it was then: a plan made from the item writes
+    /// nothing if any of them has changed since (`reconcile::execute`).
+    pub seen: Vec<(PathBuf, fs::Fingerprint)>,
+}
+
+impl Class {
+    /// The class in words, as the listing and its JSON give it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Class::Sync => "in sync",
+            Class::Mode => "mode differs",
+            Class::Local => "local edit",
+            Class::Repo => "repo change",
+            Class::Both => "both changed",
+            Class::NoBase => "no baseline",
+            Class::Missing => "not deployed",
+            Class::Deleted => "deleted locally",
+            Class::Removed => "removed from repo",
+            Class::Unknown => "can't render",
+            Class::SourceMissing => "source missing",
+        }
+    }
+
+    /// The short tag the picker and the listing show, and its colour (an SGR code).
+    pub fn tag(self) -> (&'static str, &'static str) {
+        match self {
+            Class::Local => ("local", "33"),
+            Class::Repo => ("repo", "34"),
+            Class::Both => ("both", "31"),
+            Class::NoBase => ("?", "35"),
+            Class::Missing => ("new", "34"),
+            Class::Deleted => ("deleted", "33"),
+            Class::Removed => ("removed", "34"),
+            Class::Mode => ("mode", "36"),
+            Class::Unknown => ("render?", "31"),
+            Class::SourceMissing => ("no source", "31"),
+            Class::Sync => ("ok", "32"),
+        }
+    }
 }
 
 impl Item {
+    /// One line saying what happened, for the listing, the picker and the preview.
+    pub fn why(&self, home: &Path) -> String {
+        let fixed = match self.class() {
+            Class::Both => {
+                let here = if self.live_data.is_none() {
+                    "deleted here"
+                } else {
+                    "edited here"
+                };
+                let there = if self.intended.is_none() {
+                    "removed from the repo"
+                } else {
+                    "changed in the repo"
+                };
+                return format!("{here} and {there} since the last deploy");
+            }
+            Class::Unknown if !self.note.is_empty() => return self.note.clone(),
+            Class::SourceMissing => {
+                return format!(
+                    "the entry's source is missing: {}",
+                    tilde(&self.entry.source, home)
+                );
+            }
+            Class::Local => "edited here since the last deploy; the repo hasn't changed",
+            Class::Repo => "the repo changed since the last deploy; the live file hasn't",
+            Class::NoBase => {
+                "live and repo differ, and there is no baseline to tell which side changed"
+            }
+            Class::Missing => "in the repo, never deployed here",
+            Class::Deleted => "deleted here since the last deploy; the repo still has it",
+            Class::Removed => {
+                "the repo dropped it since the last deploy; the live copy is unchanged"
+            }
+            Class::Mode => "same content, different executable bit",
+            Class::Unknown => "couldn't rebuild mise's render to compare",
+            Class::Sync => "live matches the repo",
+        };
+        fixed.to_string()
+    }
+
     /// A file inside a directory entry: acted on alone, never through the whole entry.
     pub fn in_dir(&self) -> bool {
         self.live != self.entry.path
@@ -149,6 +228,39 @@ pub struct Model {
     /// Why the model could not be built. Not empty means: nothing is known about any file.
     pub errors: Vec<String>,
     pub status_ok: bool,
+}
+
+impl Model {
+    /// The items that are not in sync.
+    pub fn pending(&self) -> Vec<&Item> {
+        self.items
+            .iter()
+            .filter(|item| item.class() != Class::Sync)
+            .collect()
+    }
+
+    /// Render every template that differs, through mise (`render`): reconcile needs each
+    /// one's intended content to say what happened to it. One that cannot be rendered keeps
+    /// the reason in its note and is `Class::Unknown`: said, never guessed.
+    pub fn render_templates(&mut self) {
+        for item in &mut self.items {
+            if item.intended_known || !item.entry.template() || item.entry.state == "source_missing"
+            {
+                continue;
+            }
+            match render(&item.entry, item.live_data.as_deref()) {
+                Ok(rendered) => {
+                    item.intended = Some(rendered);
+                    item.intended_known = true;
+                    item.note.clear();
+                    item.exec_diff = item.live_data.is_some()
+                        && fs::is_executable(&item.entry.path)
+                            != fs::is_executable(&item.entry.source);
+                }
+                Err(unknown) => item.note = unknown.why,
+            }
+        }
+    }
 }
 
 /// `name` against a shell pattern (`*`, `?`, `[abc]`, `[!abc]`, ranges), as Python's
@@ -711,7 +823,18 @@ fn file_item(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Item> {
         intended_known: false,
         exec_diff: false,
         note: String::new(),
+        seen: Vec::new(),
     };
+    item.seen = vec![
+        (
+            entry.path.clone(),
+            fs::fingerprint(&entry.path, item.live_data.as_deref()),
+        ),
+        (
+            entry.source.clone(),
+            fs::fingerprint(&entry.source, source.as_deref()),
+        ),
+    ];
     if entry.state == "source_missing" {
         return Ok(item);
     }
@@ -760,7 +883,18 @@ fn dir_items(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Vec<Item>>
         let exec_diff = live.is_some()
             && want.is_some()
             && fs::is_executable(&live_path) != fs::is_executable(&source_path);
+        let seen = vec![
+            (
+                live_path.clone(),
+                fs::fingerprint(&live_path, live.as_deref()),
+            ),
+            (
+                source_path.clone(),
+                fs::fingerprint(&source_path, want.as_deref()),
+            ),
+        ];
         items.push(Item {
+            seen,
             entry: Rc::clone(entry),
             live: live_path,
             source: source_path,
@@ -1047,6 +1181,7 @@ mod tests {
             has_base: base.is_some(),
             exec_diff: false,
             note: String::new(),
+            seen: Vec::new(),
         }
     }
 

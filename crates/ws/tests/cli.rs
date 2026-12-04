@@ -288,6 +288,40 @@ fn native_commands_are_python_subcommands() {
     }
 }
 
+/// After stage 6 exactly these are still the Python's: everything else it had is native.
+/// (The palette, with or without search words, and `_preview` are not subcommands there.)
+#[test]
+fn the_forward_list_is_exactly_this() {
+    let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
+    let source = std::fs::read_to_string(cli_py).unwrap();
+    let native: BTreeSet<&str> = ws::cli::NATIVE.iter().copied().collect();
+    let forwarded: BTreeSet<String> = python_tuple(&source, "SUBCOMMANDS")
+        .into_iter()
+        .filter(|name| !native.contains(name.as_str()))
+        .collect();
+    let want = [
+        "actions", "backup", "bench", "complete", "debug", "health", "help", "open", "resume",
+        "runs", "services",
+    ];
+    assert_eq!(
+        forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
+        want
+    );
+    assert_eq!(
+        ws::cli::NATIVE,
+        [
+            "edit",
+            "diff",
+            "status",
+            "record",
+            "update",
+            "baseline",
+            "apply",
+            "reconcile"
+        ]
+    );
+}
+
 /// The Python hands back only what this binary says it runs itself.
 #[test]
 fn forwarding_names_the_native_commands() {

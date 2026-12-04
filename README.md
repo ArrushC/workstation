@@ -447,7 +447,7 @@ Plugins install only from the `nvim-plugins` task (the `final` hook, so `ws upda
 | `ws reconcile --list` (`--json`) | Print what differs and which side changed, without acting |
 | `ws reconcile --record`/`--apply`/`--merge <path>...` | Act on files from the command line (it shows the diff and asks; `--yes` doesn't ask) |
 | `ws reconcile --backups` | Every backup ws made, with the command that restores each file |
-| `ws apply` | What `ws apply` runs: apply the repo's dotfiles, asking first when that would overwrite a local edit. Options go to `mise bootstrap`, except those that would make it apply something other than what was checked, which are refused: `-C`/`--cd`, `-E`/`--env`, `--from`, `--from-dir`, `--config-dir`, `--adopt`, `--replace-history`, `--take-remote-all`, `--update`, `--prompt-vars`, and a bare word (mise reads it as a subcommand) |
+| `ws apply` | What `ws apply` runs: apply the repo's dotfiles, asking first when that would overwrite a local edit. Options go to `mise bootstrap`, except those that would make it apply something other than what was checked, which are refused: `-C`/`--cd`, `-E`/`--env`, `--from`, `--from-dir`, `--config-dir`, `--adopt`, `--replace-history`, `--take-remote-all`, `--update`, `--prompt-vars`, `--self-update`, and a bare word (mise reads it as a subcommand) |
 | `ws open [project]` | Attach to a project's kept shell (herdr-core), or start it (Windows: change to the project) |
 | `ws open --list` / `--prefs` | Known workspaces and their session state / edit the per-host preferences |
 | `ws health` | The health report, then the repair for a failing row |

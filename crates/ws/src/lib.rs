@@ -5,4 +5,5 @@ pub mod commands;
 pub mod core;
 pub mod dotfiles;
 pub mod forward;
+pub mod ui;
 pub mod version;

@@ -1,0 +1,1256 @@
+//! `ws reconcile`: review each managed file that differs from the repo and decide what to do.
+//!
+//! Every change is a `Plan` first: the files it writes or deletes, the diff of each, what is
+//! backed up, and the baseline it leaves. Nothing is written until the plan is confirmed, and
+//! then only if everything it was made from is still as it was. Before any file is written or
+//! deleted, live or in the repo, its current bytes go into a backup set; if one cannot be
+//! saved, nothing is written. Nothing is committed or pushed: a record or merge leaves the
+//! checkout dirty to review with git.
+//!
+//! Held here, by name:
+//!
+//! - A rendered file is never copied over its `.tera` template (`plan` refuses the record,
+//!   and `execute` refuses any plan that would write a template's source, whatever made it).
+//! - ws never `mise dot add`s a directory and never imports a file only the live directory
+//!   has: a directory entry is acted on one file at a time, by ws itself.
+//! - Conflict markers are never written unattended: a merge with conflicts is not executable
+//!   until a person has resolved it in an editor.
+//! - Without a baseline nothing is guessed: no action is recommended, and a merge is refused.
+
+use std::ffi::OsString;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+use serde_json::{Value, json};
+
+use super::backup::{self, BackupSet};
+use super::diffs::{self, Paint};
+use super::hook::snapshot_words;
+use super::model::{self, Class, Item, Load, Model};
+use super::store::{self, Store};
+use crate::core::{fs, paths, process, term};
+use crate::ui;
+
+const USAGE: &str = "\
+usage: ws reconcile [-h] [--list] [--json] [--record PATH [PATH ...]]
+                    [--apply PATH [PATH ...]] [--merge PATH [PATH ...]]
+                    [--yes] [--backups]
+";
+
+const HELP: &str = "
+Review each managed dotfile that differs from the repo, and record, apply,
+merge, edit or skip it. Without options: an fzf picker with a diff preview.
+
+options:
+  -h, --help            show this help message and exit
+  --list                print what differs and why, then exit
+  --json                the same as JSON
+  --record PATH [PATH ...]
+                        copy these live files into the repo (copy entries
+                        only)
+  --apply PATH [PATH ...]
+                        replace these live files with the repo's version
+  --merge PATH [PATH ...]
+                        three-way merge these (needs a baseline)
+  --yes                 don't ask before each change (diffs still print)
+  --backups             list the backups and how to restore each file
+";
+
+pub(crate) fn paint(text: &str, style: &str) -> String {
+    term::paint(text, style, term::color_on_stdout())
+}
+
+fn red_err(text: &str) {
+    eprintln!("{}", term::paint(text, "31", term::color_on_stderr()));
+}
+
+/// One file a plan writes, or deletes when `data` is `None`.
+#[derive(Debug)]
+pub struct Write {
+    pub path: PathBuf,
+    pub data: Option<Vec<u8>>,
+    /// In the checkout (a source), not under the home.
+    pub repo_side: bool,
+    pub mode: Option<u32>,
+}
+
+pub struct Plan<'a> {
+    pub action: &'static str,
+    pub item: &'a Item,
+    pub summary: Vec<String>,
+    pub warnings: Vec<String>,
+    pub diff: Vec<u8>,
+    pub writes: Vec<Write>,
+    /// A single-file entry: let mise render or copy it (`mise dot apply -- <target>`).
+    pub mise_apply: Option<String>,
+    /// What the baseline becomes (`None`: forget it, or for a mise apply, what mise wrote).
+    pub baseline: Option<Vec<u8>>,
+    /// `false`: the plan cannot run (the reason is in the summary).
+    pub ok: bool,
+    /// A merge whose conflicts nobody has resolved yet: never executable as it is.
+    pub conflicts: u32,
+}
+
+impl Plan<'_> {
+    pub fn render(&self, color: bool) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        for line in &self.summary {
+            out.extend_from_slice(line.as_bytes());
+            out.push(b'\n');
+        }
+        for warning in &self.warnings {
+            out.extend_from_slice(term::paint(&format!("! {warning}"), "33", color).as_bytes());
+            out.push(b'\n');
+        }
+        if !self.diff.is_empty() {
+            out.push(b'\n');
+            let mut diff = &self.diff[..];
+            while let Some(rest) = diff.strip_suffix(b"\n") {
+                diff = rest;
+            }
+            out.extend_from_slice(diff);
+            out.push(b'\n');
+        }
+        out
+    }
+}
+
+fn labels(item: &Item, home: &Path) -> (String, String) {
+    (
+        format!("live {}", model::tilde(&item.live, home)),
+        format!(
+            "repo {}{}",
+            model::tilde(&item.source, home),
+            if item.entry.template() {
+                " (rendered)"
+            } else {
+                ""
+            }
+        ),
+    )
+}
+
+fn unified(a: Option<&[u8]>, b: Option<&[u8]>, a_label: &str, b_label: &str) -> Vec<u8> {
+    diffs::unified(a, b, a_label, b_label, Paint::Plain)
+}
+
+/// (action, label) pairs for an item, the recommended one first, `skip` last.
+pub fn actions_for(item: &Item) -> Vec<(&'static str, &'static str)> {
+    let class = item.class();
+    let template = item.entry.template();
+    let can_merge = class == Class::Both
+        && item.base.is_some()
+        && matches!((&item.live_data, &item.intended), (Some(live), Some(want))
+            if !diffs::is_binary(Some(live)) && !diffs::is_binary(Some(want)));
+    let record_label = match class {
+        Class::Removed => "record: restore it into the repo",
+        Class::Deleted => "record: delete it from the repo too",
+        _ => "record: copy the live file into the repo",
+    };
+    let apply_label = match class {
+        Class::Missing => "apply: deploy the repo's version",
+        Class::Deleted => "apply: restore it from the repo",
+        Class::Removed => "apply: remove the live copy (backed up)",
+        Class::Mode => "apply: set the repo's executable bit",
+        _ => "apply: overwrite live with the repo's version (backed up)",
+    };
+    let edit_label = if template {
+        "edit: open the template beside your live changes"
+    } else {
+        "edit: open the live file and its source"
+    };
+    let record_ok =
+        !template && (item.live_data.is_some() || (class == Class::Deleted && item.in_dir()));
+    let order: &[&str] = match class {
+        Class::Local if template => &["edit", "apply"],
+        Class::Local => &["record", "apply", "edit"],
+        Class::Repo => &["apply", "edit"],
+        Class::Both => match (can_merge, template) {
+            (true, true) => &["merge", "edit", "apply"],
+            (true, false) => &["merge", "edit", "apply", "record"],
+            (false, true) => &["edit", "apply"],
+            (false, false) => &["edit", "apply", "record"],
+        },
+        Class::NoBase if template => &["edit", "apply"],
+        Class::NoBase => &["edit", "apply", "record"],
+        Class::Missing => &["apply"],
+        Class::Deleted if item.in_dir() && !template => &["apply", "record"],
+        Class::Deleted => &["apply"],
+        Class::Removed => &["apply", "record"],
+        Class::Mode => &["apply"],
+        Class::Unknown => &["edit", "apply"],
+        Class::SourceMissing => &["edit"],
+        Class::Sync => &[],
+    };
+    let mut out = Vec::new();
+    for &action in order {
+        let label = match action {
+            "record" if !record_ok => continue,
+            "record" => record_label,
+            "apply" => apply_label,
+            "edit" => edit_label,
+            _ => "merge: three-way merge of live, repo and the last deploy",
+        };
+        out.push((action, label));
+    }
+    out.push(("skip", "skip: change nothing"));
+    out
+}
+
+/// What `action` would do to `item`. Nothing is read from disk here but the modes of the
+/// files involved, and for an apply mise cannot be shown a render for, mise's own diff.
+pub fn plan<'a>(item: &'a Item, action: &'static str, home: &Path) -> Plan<'a> {
+    let tilde = |path: &Path| model::tilde(path, home);
+    let (live_l, repo_l) = labels(item, home);
+    let class = item.class();
+    let mut p = Plan {
+        action,
+        item,
+        summary: vec![format!(
+            "{}: {} ({})",
+            tilde(&item.live),
+            class.label(),
+            item.why(home)
+        )],
+        warnings: Vec::new(),
+        diff: Vec::new(),
+        writes: Vec::new(),
+        mise_apply: None,
+        baseline: None,
+        ok: true,
+        conflicts: 0,
+    };
+    match action {
+        "record" => {
+            if item.entry.template() {
+                p.ok = false;
+                p.summary.push(format!(
+                    "refused: {} is rendered from {}; a rendered file is never copied over its template. \
+                     Use edit to port the change.",
+                    tilde(&item.live),
+                    tilde(&item.entry.source)
+                ));
+                return p;
+            }
+            match &item.live_data {
+                None if !item.in_dir() => {
+                    p.ok = false;
+                    p.summary.push(format!(
+                        "refused: to stop managing a whole entry, remove it from {} and delete its source",
+                        item.entry
+                            .config
+                            .as_deref()
+                            .map(tilde)
+                            .unwrap_or_else(|| "its config".to_string())
+                    ));
+                    return p;
+                }
+                None => {
+                    p.writes.push(Write {
+                        path: item.source.clone(),
+                        data: None,
+                        repo_side: true,
+                        mode: None,
+                    });
+                    p.summary.push(format!(
+                        "deletes {} from the repo (not committed)",
+                        tilde(&item.source)
+                    ));
+                    p.diff = unified(item.intended.as_deref(), None, &repo_l, "/dev/null");
+                }
+                Some(live) => {
+                    let existing = item.source.exists().then_some(item.source.as_path());
+                    p.writes.push(Write {
+                        path: item.source.clone(),
+                        data: Some(live.clone()),
+                        repo_side: true,
+                        mode: Some(fs::mode_bits(existing, 0o644)),
+                    });
+                    p.summary.push(format!(
+                        "writes the live content to {} (not committed)",
+                        tilde(&item.source)
+                    ));
+                    p.diff = unified(item.intended.as_deref(), Some(live), &repo_l, &live_l);
+                    p.baseline = Some(live.clone());
+                }
+            }
+            if class == Class::Both {
+                p.warnings.push(
+                    "the repo changed too since the last deploy: recording drops that change (merge keeps both)"
+                        .to_string(),
+                );
+            }
+        }
+        "apply" => {
+            if !item.intended_known && !item.entry.template() {
+                p.ok = false;
+                return p;
+            }
+            if item.live_data.is_some() {
+                p.summary
+                    .push(format!("backs up {} first", tilde(&item.live)));
+            }
+            if item.intended_known && item.intended.is_none() {
+                p.writes.push(Write {
+                    path: item.live.clone(),
+                    data: None,
+                    repo_side: false,
+                    mode: None,
+                });
+                p.summary.push(format!(
+                    "deletes {} (the repo no longer has it)",
+                    tilde(&item.live)
+                ));
+                p.diff = unified(item.live_data.as_deref(), None, &live_l, "/dev/null");
+                return p;
+            }
+            if item.in_dir() {
+                p.writes.push(Write {
+                    path: item.live.clone(),
+                    data: item.intended.clone(),
+                    repo_side: false,
+                    mode: Some(fs::mode_bits(Some(&item.source), 0o644)),
+                });
+                p.summary.push(format!(
+                    "copies {} to {}",
+                    tilde(&item.source),
+                    tilde(&item.live)
+                ));
+            } else {
+                p.mise_apply = Some(item.entry.target.clone());
+                p.summary.push(format!(
+                    "runs: {}",
+                    process::shell_join(&mise_apply_argv(&item.entry.target, home))
+                ));
+            }
+            if item.intended_known {
+                p.diff = unified(
+                    item.live_data.as_deref(),
+                    item.intended.as_deref(),
+                    &live_l,
+                    &repo_l,
+                );
+                p.baseline = item.intended.clone();
+            } else {
+                p.diff = mise_diff(&item.entry.target);
+            }
+            if class == Class::Mode {
+                p.summary.push(format!(
+                    "sets the executable bit to the repo's (0o{:o})",
+                    fs::mode_bits(Some(&item.source), 0o644)
+                ));
+            }
+            if matches!(
+                class,
+                Class::Local | Class::Both | Class::NoBase | Class::Unknown
+            ) && item.live_data.is_some()
+            {
+                p.warnings
+                    .push("this replaces the live edit; the backup keeps it".to_string());
+            }
+        }
+        "merge" => {
+            let merged = match (&item.live_data, &item.base, &item.intended) {
+                (Some(live), Some(base), Some(want)) => {
+                    diffs::merge3(live, base, want, [&live_l, "last deploy", &repo_l])
+                }
+                _ => None,
+            };
+            let Some((merged, conflicts)) = merged else {
+                p.ok = false;
+                p.summary.push(
+                    "can't merge: it needs the live file, the repo's version, the baseline and git"
+                        .to_string(),
+                );
+                return p;
+            };
+            merge_plan(&mut p, merged, conflicts, home);
+        }
+        _ => p.ok = matches!(action, "edit" | "skip"),
+    }
+    p
+}
+
+fn merge_plan(p: &mut Plan, merged: Vec<u8>, conflicts: u32, home: &Path) {
+    let item = p.item;
+    let tilde = |path: &Path| model::tilde(path, home);
+    let (live_l, repo_l) = labels(item, home);
+    p.conflicts = conflicts;
+    if conflicts > 0 {
+        p.warnings.push(format!(
+            "{conflicts} conflict(s): you resolve them in the editor before anything is written"
+        ));
+    }
+    p.diff = b"live -> merged\n".to_vec();
+    p.diff.extend(unified(
+        item.live_data.as_deref(),
+        Some(&merged),
+        &live_l,
+        "merged",
+    ));
+    if !item.entry.template() {
+        p.diff.extend_from_slice(b"\nrepo -> merged\n");
+        p.diff.extend(unified(
+            item.intended.as_deref(),
+            Some(&merged),
+            &repo_l,
+            "merged",
+        ));
+    }
+    if item.entry.template() {
+        // The repo's render is now deployed underneath the local edit: the baseline becomes
+        // that render, so the next look reports the remaining difference as a local edit.
+        p.baseline = item.intended.clone();
+        p.summary.push(format!(
+            "writes the merge to {}; the template is unchanged, so port the local part into {} (edit) \
+             to keep it on every host",
+            tilde(&item.live),
+            tilde(&item.entry.source)
+        ));
+    } else {
+        p.writes.push(Write {
+            path: item.source.clone(),
+            data: Some(merged.clone()),
+            repo_side: true,
+            mode: Some(fs::mode_bits(Some(&item.source), 0o644)),
+        });
+        p.baseline = Some(merged.clone());
+        p.summary.push(format!(
+            "writes the merge to {} (not committed) and {}",
+            tilde(&item.source),
+            tilde(&item.live)
+        ));
+    }
+    p.writes.push(Write {
+        path: item.live.clone(),
+        data: Some(merged),
+        repo_side: false,
+        mode: Some(fs::mode_bits(Some(&item.live), 0o644)),
+    });
+}
+
+fn mise_apply_argv(target: &str, home: &Path) -> Vec<String> {
+    vec![
+        "mise".to_string(),
+        "-C".to_string(),
+        home.to_string_lossy().into_owned(),
+        "dot".to_string(),
+        "apply".to_string(),
+        "--force".to_string(),
+        "--yes".to_string(),
+        "--".to_string(),
+        target.to_string(),
+    ]
+}
+
+fn mise(args: &[&str]) -> Option<Command> {
+    let argv = process::mise_argv(args).ok()?;
+    let mut run = Command::new(&argv[0]);
+    run.args(&argv[1..]);
+    // mise and what it starts are not part of the hand-off between ws and its Python.
+    for name in crate::forward::HAND_OFF_ENV {
+        run.env_remove(name);
+    }
+    Some(run)
+}
+
+/// What `mise dot diff -- <target>` prints, for showing; empty when it cannot be had.
+pub(crate) fn mise_diff(target: &str) -> Vec<u8> {
+    mise(&["dot", "diff", "--", target])
+        .and_then(|mut run| {
+            run.env("NO_COLOR", "1")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+        })
+        .map(|out| out.stdout)
+        .unwrap_or_default()
+}
+
+/// Each file a plan was made from, with its content as just read (`None`: not there).
+type Checked = Vec<(PathBuf, Option<Vec<u8>>)>;
+
+/// Why a plan is no longer what would happen, when it is not: something it was made from
+/// has changed. Every file the item was read from (content and mode: rewritten, created,
+/// deleted, re-moded); for a template, mise's render, asked again, so a change to the
+/// template or to a variable it uses shows; for a merge, the baseline it merged from.
+fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
+    let item = p.item;
+    let mut now = Vec::new();
+    let mut moved = Vec::new();
+    for (path, seen) in &item.seen {
+        match fs::read_bytes(path) {
+            Ok(data) => {
+                if fs::fingerprint(path, data.as_deref()) != *seen {
+                    moved.push(model::tilde(path, home));
+                }
+                now.push((path.clone(), data));
+            }
+            Err(_) => moved.push(model::tilde(path, home)),
+        }
+    }
+    if moved.is_empty()
+        && item.entry.template()
+        && item.intended_known
+        && item.entry.state != "applied"
+        && matches!(p.action, "apply" | "merge")
+    {
+        let again = model::render(&item.entry, item.live_data.as_deref()).ok();
+        if again != item.intended {
+            moved.push(format!(
+                "what mise renders for {}",
+                model::tilde(&item.live, home)
+            ));
+        }
+    }
+    if moved.is_empty() && p.action == "merge" {
+        let on_disk = Store::open_default()
+            .ok()
+            .and_then(|store| store.content(&item.key));
+        if on_disk != item.base {
+            moved.push(format!(
+                "the baseline of {}",
+                model::tilde(&item.live, home)
+            ));
+        }
+    }
+    if moved.is_empty() {
+        Ok(now)
+    } else {
+        Err(moved.join(", "))
+    }
+}
+
+/// Check nothing the plan was made from has changed, back up, write, record the baseline.
+/// `true` on success. `false` with nothing written when the plan is stale, is not one that
+/// may run, or a backup could not be taken.
+pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool {
+    let item = p.item;
+    let tilde = |path: &Path| model::tilde(path, home);
+    if !p.ok || p.conflicts > 0 {
+        red_err("nothing written: this plan is not one that can run as it is.");
+        return false;
+    }
+    // Whatever made the plan: a template's source is never written by ws.
+    if item.entry.template() && p.writes.iter().any(|w| w.path == item.entry.source) {
+        red_err(&format!(
+            "nothing written: {} is a template; a rendered file is never copied over it.",
+            tilde(&item.entry.source)
+        ));
+        return false;
+    }
+    let now = match stale(p, home) {
+        Ok(now) => now,
+        Err(moved) => {
+            red_err(&format!(
+                "nothing written: {moved} changed after this plan was made, so it no longer shows what \
+                 would be written. Look at it again and choose afresh."
+            ));
+            return false;
+        }
+    };
+    let repo = match paths::repo() {
+        Ok(repo) => repo,
+        Err(error) => {
+            red_err(&format!("nothing written: {error:#}"));
+            return false;
+        }
+    };
+    // Every file about to be written or deleted, live or in the repo: the content just
+    // checked goes into the backup set first. One that cannot be saved stops everything.
+    let mut set = BackupSet::new(
+        store.root(),
+        &format!("reconcile-{}", p.action),
+        &repo,
+        home,
+    );
+    let mut to_keep: Vec<&Path> = p.writes.iter().map(|w| w.path.as_path()).collect();
+    if p.mise_apply.is_some() {
+        to_keep.push(&item.live);
+    }
+    for path in to_keep {
+        let checked = now.iter().find(|(seen, _)| seen == path);
+        let data = match checked {
+            Some((_, data)) => data.clone(),
+            None => match fs::read_bytes(path) {
+                Ok(data) => data,
+                Err(error) => {
+                    red_err(&format!(
+                        "nothing written: couldn't read {} to back it up ({}).",
+                        tilde(path),
+                        model::describe(&error)
+                    ));
+                    return false;
+                }
+            },
+        };
+        let Some(data) = data else { continue };
+        if let Err(error) = set.save(path, Some(&data), "") {
+            red_err(&format!(
+                "nothing written: couldn't back up {} ({}).",
+                tilde(path),
+                model::describe(&error)
+            ));
+            report_backup(&set);
+            return false;
+        }
+    }
+    for w in &p.writes {
+        let done = match &w.data {
+            None => match std::fs::remove_file(&w.path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+            Some(data) => fs::atomic_write(&w.path, data, w.mode),
+        };
+        if let Err(error) = done {
+            red_err(&format!(
+                "stopped: couldn't write {} ({}). What was there before is in the backup.",
+                tilde(&w.path),
+                model::describe(&error)
+            ));
+            report_backup(&set);
+            return false;
+        }
+    }
+    if let Some(target) = &p.mise_apply {
+        // ws backed the file up above; the pre-dotfiles hook needn't take a second copy.
+        let ran = mise(&["dot", "apply", "--force", "--yes", "--", target]).and_then(|mut run| {
+            run.env("WS_BACKED_UP", "1");
+            let _ = std::io::stdout().flush();
+            if quiet {
+                run.stdin(Stdio::null()).output().ok()
+            } else {
+                run.status().ok().map(|status| std::process::Output {
+                    status,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        });
+        match ran {
+            Some(out) if out.status.success() => {}
+            other => {
+                let code = other
+                    .as_ref()
+                    .and_then(|out| out.status.code())
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "it could not be started".to_string());
+                red_err(&format!("mise dot apply failed (exit {code})"));
+                if let Some(out) = other.filter(|out| !out.stderr.is_empty()) {
+                    eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+                }
+                report_backup(&set); // even when quiet: the way back is needed
+                return false;
+            }
+        }
+        if p.baseline.is_none() {
+            p.baseline = fs::read_bytes(&item.live).ok().flatten();
+        }
+    }
+    match &p.baseline {
+        Some(data) => {
+            store.record(&item.key, data, &item.entry.target, p.action);
+        }
+        None if p.action == "apply" || (p.action == "record" && item.live_data.is_none()) => {
+            store.forget(&item.key);
+        }
+        None => {}
+    }
+    store.save();
+    if !quiet {
+        println!(
+            "{}",
+            paint(&format!("done: {} {}", p.action, tilde(&item.live)), "32")
+        );
+        if p.writes.iter().any(|w| w.repo_side) {
+            println!("  review and commit: git -C {} diff", tilde(&repo));
+        }
+        report_backup(&set);
+    }
+    true
+}
+
+fn report_backup(set: &BackupSet) {
+    let Some(dir) = set.dir().filter(|_| !set.saved.is_empty()) else {
+        return;
+    };
+    println!("  backup: {}", dir.display());
+    for (original, copy) in &set.saved {
+        println!(
+            "{}",
+            paint(
+                &format!(
+                    "    restore: {}",
+                    backup::restore_hint(
+                        &copy.to_string_lossy(),
+                        &original.to_string_lossy(),
+                        set.mode(original)
+                    )
+                ),
+                "2"
+            )
+        );
+    }
+}
+
+/// A private scratch directory, removed when dropped.
+pub(crate) struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub(crate) fn new(prefix: &str) -> std::io::Result<Scratch> {
+        let base = std::env::temp_dir();
+        for n in 0..1000u32 {
+            let dir = base.join(format!("{prefix}{}-{n}", std::process::id()));
+            match fs::make_private(&dir) {
+                Ok(()) => return Ok(Scratch(dir)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(std::io::Error::other("no free scratch directory name"))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Open the merge result in the editor until no conflict markers are left, and return the
+/// plan for what the person saved. `None`: aborted, nothing to write.
+pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) -> Option<Plan<'a>> {
+    let item = p.item;
+    let merged = p.writes.iter().find(|w| !w.repo_side)?.data.clone()?;
+    let scratch = Scratch::new("ws-merge-").ok()?;
+    let name = item.live.file_name()?.to_string_lossy().into_owned();
+    let path = scratch.0.join(format!("{name}.merged"));
+    fs::atomic_write(&path, &merged, Some(fs::PRIVATE)).ok()?;
+    let data = loop {
+        ui::edit(std::slice::from_ref(&path), editor)?;
+        let data = std::fs::read(&path).ok()?;
+        if !diffs::has_conflict_markers(&data) {
+            break data;
+        }
+        if !ui::confirm(
+            "Conflict markers are still in the file. Edit again? (no aborts the merge)",
+            true,
+        ) {
+            return None;
+        }
+    };
+    let mut fresh = Plan {
+        action: "merge",
+        item,
+        summary: p.summary[..1].to_vec(),
+        warnings: Vec::new(),
+        diff: Vec::new(),
+        writes: Vec::new(),
+        mise_apply: None,
+        baseline: None,
+        ok: true,
+        conflicts: 0,
+    };
+    merge_plan(&mut fresh, data, 0, home);
+    Some(fresh)
+}
+
+/// Open what there is to edit for an item. ws writes nothing here.
+pub fn edit_item(item: &Item, editor: Option<&str>, home: &Path) {
+    if item.entry.template() {
+        let mut files = vec![item.entry.source.clone()];
+        let scratch = Scratch::new("ws-template-").ok();
+        if let (Some(scratch), Some(want), Some(live)) = (&scratch, &item.intended, &item.live_data)
+        {
+            let mut note = format!(
+                "# Live changes to {} that its template doesn't have yet.\n\
+                 # Port what you want to keep into {} (the file beside\n\
+                 # this one), save, and quit: ws reconcile renders the template again and compares.\n\
+                 # Never paste the rendered file over the template: it would bake in this host's values.\n\n",
+                model::tilde(&item.live, home),
+                model::tilde(&item.entry.source, home)
+            )
+            .into_bytes();
+            note.extend(unified(Some(want), Some(live), "rendered", "live"));
+            let path = scratch.0.join("local-changes.diff");
+            if fs::atomic_write(&path, &note, Some(fs::PRIVATE)).is_ok() {
+                files.push(path);
+            }
+        }
+        println!(
+            "template: {}  (renders to {})",
+            model::tilde(&item.entry.source, home),
+            model::tilde(&item.live, home)
+        );
+        ui::edit(&files, editor);
+        return;
+    }
+    let mut files: Vec<PathBuf> = [&item.live, &item.source]
+        .into_iter()
+        .filter(|path| path.exists())
+        .cloned()
+        .collect();
+    if files.is_empty()
+        && let Some(config) = &item.entry.config
+    {
+        files.push(config.clone());
+    }
+    ui::edit(&files, editor);
+}
+
+/// The newest pre-apply backup of the last week that has not been mentioned yet: said once
+/// (a `.seen` file marks the set), and never calling a file a local edit without a baseline.
+pub(crate) fn recent_snapshot_note(store_root: &Path) -> String {
+    for (dir, entries) in backup::backup_sets(store_root).into_iter().take(5) {
+        let name = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !name.contains("-pre-apply") || entries.is_empty() || dir.join(".seen").exists() {
+            continue;
+        }
+        let Some(when) = name
+            .get(..15)
+            .and_then(|stamp| chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d-%H%M%S").ok())
+        else {
+            continue;
+        };
+        if chrono::Local::now().naive_local() - when > chrono::Duration::days(7) {
+            continue;
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for entry in &entries {
+            *counts.entry(entry.why.clone()).or_insert(0) += 1;
+        }
+        let _ = std::fs::write(dir.join(".seen"), b"");
+        return format!(
+            "the apply at {} overwrote {}; backed up in {} (ws reconcile --backups)",
+            when.format("%Y-%m-%d %H:%M"),
+            snapshot_words(&counts),
+            dir.display()
+        );
+    }
+    String::new()
+}
+
+/// The items a command-line path names: one live file, or every file of an entry. A path may
+/// be spelt `~/x`, absolute, relative to the working directory, as a baseline key or as
+/// mise's target.
+fn matching<'a>(model: &'a Model, spec: &str, home: &Path) -> Vec<&'a Item> {
+    let trimmed = spec.trim_end_matches(['/', '\\']);
+    let want = if trimmed.is_empty() { spec } else { trimmed };
+    let path = if want.starts_with('~') {
+        model::expand(want, home)
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(want))
+            .unwrap_or_else(|_| PathBuf::from(want))
+    };
+    model
+        .items
+        .iter()
+        .filter(|item| {
+            item.live == path
+                || item.entry.path == path
+                || item.key == want
+                || item.entry.target == want
+        })
+        .collect()
+}
+
+fn edit_field(edit: &Value, name: &str) -> String {
+    match edit.get(name) {
+        Some(Value::String(text)) => text.clone(),
+        // As Python prints a missing or non-text field.
+        None | Some(Value::Null) => "None".to_string(),
+        Some(other) => other.to_string(),
+    }
+}
+
+pub(crate) fn edit_words(edit: &Value) -> (String, String, String) {
+    (
+        edit_field(edit, "path"),
+        edit_field(edit, "edit"),
+        edit_field(edit, "state"),
+    )
+}
+
+fn listing(model: &Model, as_json: bool, store_root: &Path, home: &Path) {
+    let pending = model.pending();
+    if as_json {
+        let items: Vec<Value> = pending
+            .iter()
+            .map(|item| {
+                json!({
+                    "target": model::tilde(&item.live, home),
+                    "entry": item.entry.target,
+                    "mode": item.entry.mode,
+                    "class": item.class().label(),
+                    "why": item.why(home),
+                    "baseline": item.has_base,
+                    "actions": actions_for(item).iter().map(|(action, _)| *action).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let edits: Vec<Value> = model
+            .edits
+            .iter()
+            .map(|edit| {
+                json!({
+                    "path": edit.get("path").cloned().unwrap_or(Value::Null),
+                    "edit": edit.get("edit").cloned().unwrap_or(Value::Null),
+                    "state": edit.get("state").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .collect();
+        let doc = json!({
+            "items": items,
+            "edits": edits,
+            "in_sync": model.items.len() - pending.len(),
+        });
+        println!("{}", store::python_json(&doc));
+        return;
+    }
+    if pending.is_empty() && model.edits.is_empty() {
+        println!(
+            "Nothing to reconcile: all {} managed files match the repo.",
+            model.items.len()
+        );
+    }
+    for item in pending {
+        println!(
+            "{:<9} {}  ({})",
+            item.class().tag().0,
+            model::tilde(&item.live, home),
+            item.why(home)
+        );
+    }
+    for edit in &model.edits {
+        let (path, kind, state) = edit_words(edit);
+        println!("{:<9} {path}  ({kind} {state})", "edit");
+    }
+    let note = recent_snapshot_note(store_root);
+    if !note.is_empty() {
+        println!("{note}");
+    }
+}
+
+/// The command line, as the Python's argparse read it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Args {
+    list: bool,
+    json: bool,
+    yes: bool,
+    backups: bool,
+    help: bool,
+    record: Option<Vec<String>>,
+    apply: Option<Vec<String>>,
+    merge: Option<Vec<String>>,
+}
+
+fn parse(args: &[OsString]) -> Result<Args, String> {
+    const LONG: [&str; 8] = [
+        "--help",
+        "--list",
+        "--json",
+        "--record",
+        "--apply",
+        "--merge",
+        "--yes",
+        "--backups",
+    ];
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let mut parsed = Args::default();
+    let mut unrecognized: Vec<String> = Vec::new();
+    let mut at = 0;
+    while at < args.len() {
+        let arg = &args[at];
+        at += 1;
+        if arg == "--" {
+            unrecognized.push(arg.clone());
+            unrecognized.extend(args[at..].iter().cloned());
+            break;
+        }
+        if arg == "-h" {
+            parsed.help = true;
+            return Ok(parsed);
+        }
+        if !arg.starts_with("--") {
+            unrecognized.push(arg.clone());
+            continue;
+        }
+        let (name, explicit) = match arg.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_string())),
+            None => (arg.as_str(), None),
+        };
+        let found: Vec<&str> = if LONG.contains(&name) {
+            vec![name]
+        } else {
+            LONG.into_iter()
+                .filter(|long| long.starts_with(name))
+                .collect()
+        };
+        let option = match found.as_slice() {
+            [] => {
+                unrecognized.push(arg.clone());
+                continue;
+            }
+            [one] => *one,
+            many => {
+                return Err(format!(
+                    "ambiguous option: {name} could match {}",
+                    many.join(", ")
+                ));
+            }
+        };
+        match option {
+            "--record" | "--apply" | "--merge" => {
+                let mut values = Vec::new();
+                match explicit {
+                    Some(value) => values.push(value),
+                    None => {
+                        while at < args.len() && !(args[at].starts_with('-') && args[at].len() > 1)
+                        {
+                            values.push(args[at].clone());
+                            at += 1;
+                        }
+                    }
+                }
+                if values.is_empty() {
+                    return Err(format!("argument {option}: expected at least one argument"));
+                }
+                match option {
+                    "--record" => parsed.record = Some(values),
+                    "--apply" => parsed.apply = Some(values),
+                    _ => parsed.merge = Some(values),
+                }
+            }
+            flag => {
+                if let Some(value) = explicit {
+                    let shown = if flag == "--help" { "-h/--help" } else { flag };
+                    return Err(format!(
+                        "argument {shown}: ignored explicit argument '{value}'"
+                    ));
+                }
+                match flag {
+                    "--help" => {
+                        parsed.help = true;
+                        return Ok(parsed);
+                    }
+                    "--list" => parsed.list = true,
+                    "--json" => parsed.json = true,
+                    "--yes" => parsed.yes = true,
+                    _ => parsed.backups = true,
+                }
+            }
+        }
+    }
+    if !unrecognized.is_empty() {
+        return Err(format!(
+            "unrecognized arguments: {}",
+            unrecognized.join(" ")
+        ));
+    }
+    Ok(parsed)
+}
+
+fn die(message: &str) -> ExitCode {
+    eprintln!("ws: {message}");
+    ExitCode::FAILURE
+}
+
+pub fn main(args: &[OsString]) -> ExitCode {
+    let args = match parse(args) {
+        Ok(args) => args,
+        Err(problem) => {
+            eprint!("{USAGE}");
+            eprintln!("ws reconcile: error: {problem}");
+            return ExitCode::from(2);
+        }
+    };
+    if args.help {
+        print!("{USAGE}{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    let (mut store, home) = match (Store::open_default(), paths::home()) {
+        (Ok(store), Ok(home)) => (store, home),
+        (Err(error), _) | (_, Err(error)) => return die(&format!("{error:#}")),
+    };
+    if store.foreign() {
+        eprintln!(
+            "ws: {} belongs to another home; baselines are read-only here",
+            store.index_path().display()
+        );
+    }
+    if args.backups {
+        let sets = backup::backup_sets(store.root());
+        if sets.is_empty() {
+            println!("no backups yet");
+        }
+        for (dir, entries) in sets {
+            println!("{}", dir.display());
+            for entry in entries {
+                let why = if entry.why.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ({})", entry.why)
+                };
+                println!(
+                    "  {}{why}\n    {}",
+                    entry.original,
+                    backup::restore_hint(&entry.backup, &entry.original, &entry.mode)
+                );
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+    let direct: Vec<(&'static str, &Vec<String>)> = [
+        ("record", &args.record),
+        ("apply", &args.apply),
+        ("merge", &args.merge),
+    ]
+    .into_iter()
+    .filter_map(|(action, specs)| specs.as_ref().map(|specs| (action, specs)))
+    .collect();
+    let interactive = term::interactive();
+    let has_fzf = process::which("fzf").is_some();
+    let editor = std::env::var("WS_EDITOR").ok();
+    if !(args.list || args.json || !direct.is_empty() || !interactive || !has_fzf) {
+        return super::session::run(store, editor, &home);
+    }
+    let mut model = model::load(
+        &store,
+        Load {
+            status: None,
+            home: &home,
+        },
+    );
+    if !model.errors.is_empty() {
+        return die(&model.errors.join("; "));
+    }
+    model.render_templates();
+    model::record_agreed(&model, &mut store, "observe");
+    if direct.is_empty() {
+        if !(args.list || args.json) {
+            if !interactive {
+                eprintln!("(not a terminal: listing only; run ws reconcile in a terminal to act)");
+            } else {
+                eprintln!(
+                    "(fzf not found: listing only; act with ws reconcile --record/--apply/--merge <path>)"
+                );
+            }
+        }
+        listing(&model, args.json, store.root(), &home);
+        return ExitCode::SUCCESS;
+    }
+    let mut failed = false;
+    for (action, specs) in direct {
+        for spec in specs {
+            let items: Vec<&Item> = matching(&model, spec, &home)
+                .into_iter()
+                .filter(|item| item.class() != Class::Sync)
+                .collect();
+            if items.is_empty() {
+                eprintln!("ws: nothing to {action} for {spec}");
+                failed = true;
+            }
+            for item in items {
+                let mut p = plan(item, action, &home);
+                if p.ok && p.conflicts > 0 {
+                    if !interactive {
+                        let _ = std::io::stdout().write_all(&p.render(false));
+                        println!();
+                        eprintln!(
+                            "ws: {}: the merge has conflicts; run ws reconcile in a terminal to resolve them",
+                            model::tilde(&item.live, &home)
+                        );
+                        failed = true;
+                        continue;
+                    }
+                    match resolve_conflicts(&p, editor.as_deref(), &home) {
+                        Some(resolved) => p = resolved,
+                        None => {
+                            failed = true;
+                            continue;
+                        }
+                    }
+                }
+                let _ = std::io::stdout().write_all(&p.render(term::color_on_stdout()));
+                println!();
+                if !p.ok {
+                    failed = true;
+                    continue;
+                }
+                let question = format!("{action} {}?", model::tilde(&item.live, &home));
+                if args.yes || ui::confirm(&question, false) {
+                    failed |= !execute(&mut p, &mut store, &home, false);
+                } else {
+                    println!("nothing changed");
+                }
+            }
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &[&str]) -> Result<Args, String> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        parse(&args)
+    }
+
+    #[test]
+    fn the_command_line_is_read_as_argparse_read_it() {
+        assert_eq!(parsed(&[]), Ok(Args::default()));
+        let got = parsed(&["--li", "--json", "--yes", "--yes", "--b"]).unwrap();
+        assert!(got.list && got.json && got.yes && got.backups);
+        let got = parsed(&["--record", "a", "b c", "--apply=x", "--merge", "-", "~/y"]).unwrap();
+        assert_eq!(got.record, Some(vec!["a".to_string(), "b c".to_string()]));
+        assert_eq!(got.apply, Some(vec!["x".to_string()]));
+        assert_eq!(got.merge, Some(vec!["-".to_string(), "~/y".to_string()]));
+        // The last one given wins, as `store` does.
+        assert_eq!(
+            parsed(&["--rec", "a", "--rec", "b"]).unwrap().record,
+            Some(vec!["b".to_string()])
+        );
+        assert!(parsed(&["--list", "-h", "nonsense"]).unwrap().help);
+        assert!(parsed(&["--he"]).unwrap().help);
+        for (args, problem) in [
+            (
+                &["--record"][..],
+                "argument --record: expected at least one argument",
+            ),
+            (
+                &["--record", "--yes"],
+                "argument --record: expected at least one argument",
+            ),
+            (&["x"], "unrecognized arguments: x"),
+            (
+                &["--list", "x", "--nope", "-q"],
+                "unrecognized arguments: x --nope -q",
+            ),
+            (
+                &["--list=1"],
+                "argument --list: ignored explicit argument '1'",
+            ),
+            (&["--record=a", "b"], "unrecognized arguments: b"),
+            (&["--", "x"], "unrecognized arguments: -- x"),
+            (&["--"], "unrecognized arguments: --"),
+        ] {
+            assert_eq!(parsed(args), Err(problem.to_string()), "{args:?}");
+        }
+    }
+}
