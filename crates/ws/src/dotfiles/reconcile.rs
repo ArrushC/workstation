@@ -246,6 +246,18 @@ pub fn plan<'a>(item: &'a Item, action: &'static str, home: &Path) -> Plan<'a> {
                     ));
                     return p;
                 }
+                None if class != Class::Deleted => {
+                    // Not there, and not because it was deleted here: never deployed, or
+                    // changed in the repo since. Recording that would delete a source on
+                    // no evidence that anyone meant to.
+                    p.ok = false;
+                    p.summary.push(format!(
+                        "refused: {} isn't here to record, and it wasn't deleted here since the last deploy \
+                         (apply deploys the repo's version)",
+                        tilde(&item.live)
+                    ));
+                    return p;
+                }
                 None => {
                     p.writes.push(Write {
                         path: item.source.clone(),
@@ -478,21 +490,11 @@ type Checked = Vec<(PathBuf, Option<Vec<u8>>)>;
 /// template or to a variable it uses shows; for a merge, the baseline it merged from.
 fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
     let item = p.item;
-    let mut now = Vec::new();
     let mut moved = Vec::new();
-    for (path, seen) in &item.seen {
-        match fs::read_bytes(path) {
-            Ok(data) => {
-                if fs::fingerprint(path, data.as_deref()) != *seen {
-                    moved.push(model::tilde(path, home));
-                }
-                now.push((path.clone(), data));
-            }
-            Err(_) => moved.push(model::tilde(path, home)),
-        }
-    }
-    if moved.is_empty()
-        && item.entry.template()
+    // The slow checks first (each is a process or a read of the index), so that the files
+    // themselves are read last, immediately before they are backed up and written: a save
+    // made while mise renders is then seen by the file check that follows it.
+    if item.entry.template()
         && item.intended_known
         && item.entry.state != "applied"
         && matches!(p.action, "apply" | "merge")
@@ -505,7 +507,7 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
             ));
         }
     }
-    if moved.is_empty() && p.action == "merge" {
+    if p.action == "merge" {
         let on_disk = Store::open_default()
             .ok()
             .and_then(|store| store.content(&item.key));
@@ -514,6 +516,18 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
                 "the baseline of {}",
                 model::tilde(&item.live, home)
             ));
+        }
+    }
+    let mut now = Vec::new();
+    for (path, seen) in &item.seen {
+        match fs::read_bytes(path) {
+            Ok(data) => {
+                if fs::fingerprint(path, data.as_deref()) != *seen {
+                    moved.push(model::tilde(path, home));
+                }
+                now.push((path.clone(), data));
+            }
+            Err(_) => moved.push(model::tilde(path, home)),
         }
     }
     if moved.is_empty() {
@@ -533,13 +547,47 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
         red_err("nothing written: this plan is not one that can run as it is.");
         return false;
     }
-    // Whatever made the plan: a template's source is never written by ws.
-    if item.entry.template() && p.writes.iter().any(|w| w.path == item.entry.source) {
+    // Whatever made the plan: nothing in the repo is written for a template entry.
+    if item.entry.template() && p.writes.iter().any(|w| w.repo_side) {
         red_err(&format!(
             "nothing written: {} is a template; a rendered file is never copied over it.",
             tilde(&item.entry.source)
         ));
         return false;
+    }
+    for w in &p.writes {
+        // Only inside the entry: its live path or its source, and no `..` on the way.
+        let root = if w.repo_side {
+            &item.entry.source
+        } else {
+            &item.entry.path
+        };
+        let inside = w.path.starts_with(root)
+            && !w
+                .path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir));
+        if !inside {
+            red_err(&format!(
+                "nothing written: {} is outside {}.",
+                tilde(&w.path),
+                item.entry.target
+            ));
+            return false;
+        }
+        // A link is not replaced by a file: what it points at is someone's own arrangement,
+        // and a backup of the content would not bring the link back.
+        if w.path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_symlink())
+        {
+            red_err(&format!(
+                "nothing written: {} is a symbolic link, and ws does not replace a link with a file. \
+                 Change what it points at, or remove the link, then look again.",
+                tilde(&w.path)
+            ));
+            return false;
+        }
     }
     let now = match stale(p, home) {
         Ok(now) => now,
@@ -597,6 +645,7 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
             return false;
         }
     }
+    let mut written: Vec<String> = Vec::new();
     for w in &p.writes {
         let done = match &w.data {
             None => match std::fs::remove_file(&w.path) {
@@ -607,13 +656,19 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
         };
         if let Err(error) = done {
             red_err(&format!(
-                "stopped: couldn't write {} ({}). What was there before is in the backup.",
+                "stopped: couldn't write {} ({}). {} What was there before is in the backup.",
                 tilde(&w.path),
-                model::describe(&error)
+                model::describe(&error),
+                if written.is_empty() {
+                    "Nothing else was written.".to_string()
+                } else {
+                    format!("Already written: {}.", written.join(", "))
+                }
             ));
             report_backup(&set);
             return false;
         }
+        written.push(tilde(&w.path));
     }
     if let Some(target) = &p.mise_apply {
         // ws backed the file up above; the pre-dotfiles hook needn't take a second copy.
@@ -659,7 +714,14 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
         }
         None => {}
     }
-    store.save();
+    if !store.save() && !store.read_only() {
+        term::warn(&format!(
+            "the baseline of {} could not be saved ({}); the files were written. The next look will \
+             show it against the old baseline.",
+            tilde(&item.live),
+            store.problem()
+        ));
+    }
     if !quiet {
         println!(
             "{}",
@@ -725,12 +787,17 @@ impl Drop for Scratch {
 pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) -> Option<Plan<'a>> {
     let item = p.item;
     let merged = p.writes.iter().find(|w| !w.repo_side)?.data.clone()?;
-    let scratch = Scratch::new("ws-merge-").ok()?;
+    let scratch = Scratch::new("ws-resolve-").ok()?;
     let name = item.live.file_name()?.to_string_lossy().into_owned();
     let path = scratch.0.join(format!("{name}.merged"));
     fs::atomic_write(&path, &merged, Some(fs::PRIVATE)).ok()?;
     let data = loop {
-        ui::edit(std::slice::from_ref(&path), editor)?;
+        // An editor that could not start, or that ended in failure, may have left the file
+        // half written: that is not a resolution.
+        if !ui::edit(std::slice::from_ref(&path), editor)?.success() {
+            eprintln!("ws: the editor ended in failure, so the merge is aborted: nothing written");
+            return None;
+        }
         let data = std::fs::read(&path).ok()?;
         if !diffs::has_conflict_markers(&data) {
             break data;
@@ -849,15 +916,20 @@ fn matching<'a>(model: &'a Model, spec: &str, home: &Path) -> Vec<&'a Item> {
             .map(|cwd| cwd.join(want))
             .unwrap_or_else(|_| PathBuf::from(want))
     };
+    // One meaning at a time, the path first: a name that is a file here and also another
+    // file's baseline key must not act on both.
+    let by_path: Vec<&Item> = model
+        .items
+        .iter()
+        .filter(|item| item.live == path || item.entry.path == path)
+        .collect();
+    if !by_path.is_empty() {
+        return by_path;
+    }
     model
         .items
         .iter()
-        .filter(|item| {
-            item.live == path
-                || item.entry.path == path
-                || item.key == want
-                || item.entry.target == want
-        })
+        .filter(|item| item.key == want || item.entry.target == want)
         .collect()
 }
 
@@ -1210,6 +1282,67 @@ mod tests {
     fn parsed(args: &[&str]) -> Result<Args, String> {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         parse(&args)
+    }
+
+    /// The guard of last resort, which no plan `plan` makes can reach: whatever a plan
+    /// says, nothing in the repo is written for a template entry, and nothing outside the entry.
+    #[test]
+    fn execute_refuses_to_write_a_templates_source_or_outside_the_entry() {
+        use std::rc::Rc;
+        let dir = std::env::temp_dir().join(format!("ws-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let (tera, live) = (dir.join("repo/x.tera"), dir.join("home/.x"));
+        std::fs::write(&tera, "{{ a }}\n").unwrap();
+        std::fs::write(&live, "rendered\n").unwrap();
+        let item_for = |mode: &str| Item {
+            entry: Rc::new(model::Entry {
+                target: "~/.x".into(),
+                path: live.clone(),
+                source: tera.clone(),
+                mode: mode.into(),
+                state: "differs".into(),
+                config: None,
+                exclude: vec![],
+            }),
+            live: live.clone(),
+            source: tera.clone(),
+            key: ".x".into(),
+            live_data: Some(b"rendered\n".to_vec()),
+            intended: Some(b"rendered\n".to_vec()),
+            intended_known: true,
+            base: None,
+            has_base: false,
+            exec_diff: false,
+            note: String::new(),
+            seen: Vec::new(),
+        };
+        let mut store = Store::open(&dir.join("state"), &dir.join("home").to_string_lossy());
+        let home = dir.join("home");
+        for (mode, path, repo_side) in [
+            ("template", tera.clone(), true),
+            ("copy", dir.join("repo/other"), true),
+            ("copy", dir.join("home/.x/../.y"), false),
+        ] {
+            let item = item_for(mode);
+            let mut p = plan(&item, "skip", &home);
+            p.action = "record";
+            p.writes.push(Write {
+                path: path.clone(),
+                data: Some(b"rendered\n".to_vec()),
+                repo_side,
+                mode: None,
+            });
+            assert!(
+                !execute(&mut p, &mut store, &home, true),
+                "{mode} {}",
+                path.display()
+            );
+        }
+        assert_eq!(std::fs::read(&tera).unwrap(), b"{{ a }}\n");
+        assert!(!dir.join("repo/other").exists() && !dir.join("home/.y").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

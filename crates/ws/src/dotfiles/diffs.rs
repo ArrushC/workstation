@@ -415,14 +415,14 @@ pub fn merge3(live: &[u8], base: &[u8], repo: &[u8], labels: [&str; 3]) -> Optio
     Some((out.stdout, code as u32))
 }
 
-/// A line that starts with seven `<`, `=`, `>` or `|` and then a space or nothing: what a
-/// conflicted merge leaves behind.
+/// A line that starts with seven `<`, `=`, `>` or `|` and then a space, a carriage return (a
+/// CRLF file) or nothing: what a conflicted merge leaves behind.
 pub fn has_conflict_markers(data: &[u8]) -> bool {
     data.split(|&byte| byte == b'\n').any(|line| {
         b"<=>|".iter().any(|&marker| {
             line.len() >= 7
                 && line[..7].iter().all(|&byte| byte == marker)
-                && matches!(line.get(7), None | Some(b' '))
+                && matches!(line.get(7), None | Some(b' ' | b'\r'))
         })
     })
 }
@@ -705,6 +705,10 @@ mod tests {
         assert!(conflicts > 0);
         assert!(has_conflict_markers(&merged));
         assert!(!has_conflict_markers(b"a\n=======x\n<<<<<<\n"));
+        // A CRLF file's markers end with a carriage return.
+        assert!(has_conflict_markers(b"one\r\nLIVE\r\n=======\r\nREPO\r\n"));
+        assert!(has_conflict_markers(b"<<<<<<< live\r\n"));
+        assert!(!has_conflict_markers(b"======== eight\r\n=====\r\n"));
         // CRLF and bytes that are not UTF-8 come through a merge as they went in.
         let base = b"a\r\nb \xff\r\nc\r\nd\r\ne\r\n";
         let (merged, conflicts) = merge3(

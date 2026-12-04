@@ -929,10 +929,7 @@ fn a_path_can_be_spelt_five_ways() {
     let mut command = rec(&host, &["--record", "./.rc"]);
     command.current_dir(host.home());
     let seen = Seen::of(command.output().unwrap());
-    assert!(
-        seen.err.contains("nothing to record for ./.rc") || seen.out.contains("writes the live"),
-        "{seen:?}"
-    );
+    assert!(seen.out.contains("writes the live content to"), "{seen:?}");
     let seen = run(&host, &["--record", "~/.other"]);
     assert_eq!(seen.code, 1, "{seen:?}");
     assert_eq!(seen.err, "ws: nothing to record for ~/.other\n");
@@ -1062,6 +1059,239 @@ fn a_conflict_is_written_only_as_a_person_resolved_it() {
         assert!(!data.starts_with(b"<<<<<<<") && !data.windows(9).any(|w| w == b"\n<<<<<<< "));
     }
     assert_eq!(host.backup_sets()[0].1.len(), 2);
+}
+
+// --- found in review ----------------------------------------------------------------------
+
+#[test]
+fn record_never_deletes_a_source_that_was_never_deployed() {
+    // In the repo, not here, no baseline: a new file pulled in, or a new host. "Record" has
+    // nothing of this home's to record, and deleting the source would be a guess.
+    let (host, conf, _app) = a_directory("record-undeployed");
+    host.write(&conf.join("new-file"), b"pulled in\n");
+    let doc = listed(&host);
+    assert_eq!(doc["items"][0]["class"], "not deployed");
+    assert_eq!(
+        doc["items"][0]["actions"],
+        serde_json::json!(["apply", "skip"])
+    );
+    for spec in ["~/.config/app", "~/.config/app/new-file"] {
+        let seen = run(&host, &["--record", spec, "--yes"]);
+        assert_eq!(seen.code, 1, "{seen:?}");
+        assert!(seen.out.contains("isn't here to record"), "{seen:?}");
+        assert_eq!(text(&conf.join("new-file")), "pulled in\n");
+    }
+    assert!(host.backup_sets().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_while_mise_renders_is_caught() {
+    use std::os::unix::fs::PermissionsExt;
+    // The files are read last, after mise has been asked for its render again: a save made
+    // while mise ran must stop the plan, not be overwritten with only older bytes kept.
+    let host = Host::new("rec-save-during-render");
+    let (tera, live) = (
+        host.repo().join("dotfiles/zshrc.tera"),
+        host.home().join(".zshrc"),
+    );
+    host.write(&tera, b"# {{ vars.name }}\nalias a=b\n");
+    host.write(&live, b"# me\nalias a=b\nx\ny\nz\n");
+    host.entries(
+        &[("~/.zshrc", "dotfiles/zshrc.tera", "template", "applied")],
+        "",
+    );
+    assert_eq!(host.baseline("record").code, 0);
+    host.write(&live, b"# me\nalias a=b\nx\ny\nz\nlocal\n");
+    host.write(
+        &host.dir.join("diff.txt"),
+        b"--- a\n+++ b\n@@ -1,6 +1,5 @@\n # me\n-alias a=b\n+alias a=c\n x\n y\n z\n-local\n",
+    );
+    host.entries(
+        &[("~/.zshrc", "dotfiles/zshrc.tera", "template", "differs")],
+        "",
+    );
+    // A mise that, the second time it is asked for the diff, saves over the live file as an
+    // editor would while it works.
+    let mise = host.dir.join("bin/mise");
+    std::fs::remove_file(&mise).unwrap();
+    std::fs::write(
+        &mise,
+        "#!/bin/sh\ncase \"$*\" in\n  *'dot status --json'*) cat \"$WSFAKE_DIR/status.json\" ;;\n  *'dot diff'*)\n    n=$(cat \"$WSFAKE_DIR/asked\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$WSFAKE_DIR/asked\"\n    cat \"$WSFAKE_DIR/diff.txt\"\n    [ $n -ge 2 ] && printf 'saved while mise was rendering\\n' >> \"$HOME/.zshrc\" ;;\n  *'dot apply'*) echo applied >> \"$WSFAKE_DIR/applied\" ;;\nesac\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let seen = run(&host, &["--merge", "~/.zshrc", "--yes"]);
+    assert_eq!(seen.code, 1, "{seen:?}");
+    assert!(seen.err.contains(STALE), "{seen:?}");
+    assert_eq!(
+        text(&live),
+        "# me\nalias a=b\nx\ny\nz\nlocal\nsaved while mise was rendering\n"
+    );
+    assert!(host.backup_sets().is_empty());
+    assert_eq!(text(&tera), "# {{ vars.name }}\nalias a=b\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_editor_that_fails_aborts_the_merge() {
+    let (host, src, live) = a_file(
+        "editor-fails",
+        "~/.gitconfig",
+        "dotfiles/gitconfig",
+        b"a\nb\nc\n",
+    );
+    host.write(&live, b"a\nLIVE\nc\n");
+    host.write(&src, b"a\nREPO\nc\n");
+    // It writes half a file and dies. With --yes nothing else would stand in the way.
+    let mut command = rec(&host, &["--merge", "~/.gitconfig", "--yes"]);
+    command
+        .env("WS_EDITOR", editor(&host, "printf 'a\\n' > \"$1\"; exit 1"))
+        .env_remove("WS_NONINTERACTIVE")
+        .env("WS_DEBUG_TTY", "1");
+    let seen = Seen::of(command.output().unwrap());
+    assert_eq!(seen.code, 1, "{seen:?}");
+    assert!(seen.err.contains("the editor ended in failure"), "{seen:?}");
+    assert_eq!(
+        (text(&live), text(&src)),
+        ("a\nLIVE\nc\n".to_string(), "a\nREPO\nc\n".to_string())
+    );
+    assert!(host.backup_sets().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_half_resolved_conflict_in_a_crlf_file_is_not_written() {
+    let (host, src, live) = a_file(
+        "crlf-markers",
+        "~/.rc",
+        "dotfiles/rc",
+        b"one\r\ntwo\r\nthree\r\n",
+    );
+    host.write(&live, b"one\r\nLIVE\r\nthree\r\n");
+    host.write(&src, b"one\r\nREPO\r\nthree\r\n");
+    // The editor removes the labelled marker lines and leaves the separator.
+    let mut command = rec(&host, &["--merge", "~/.rc", "--yes"]);
+    command.env("WS_EDITOR", editor(&host, "grep -v -e '^<<<<<<<' -e '^>>>>>>>' -e '^|||||||' \"$1\" > \"$1.t\"; mv \"$1.t\" \"$1\""));
+    let seen = prompted(command, Some("n\n"), || {});
+    assert_eq!(seen.code, 1, "{seen:?}");
+    assert!(
+        seen.out.contains("Conflict markers are still in the file."),
+        "{seen:?}"
+    );
+    assert_eq!(std::fs::read(&live).unwrap(), b"one\r\nLIVE\r\nthree\r\n");
+    assert_eq!(std::fs::read(&src).unwrap(), b"one\r\nREPO\r\nthree\r\n");
+}
+
+#[test]
+fn a_baseline_key_never_leads_outside_its_entry() {
+    // A damaged or planted index: a key under the entry's name that climbs out of it.
+    let (host, _conf, app) = a_directory("key-escape");
+    host.write(
+        &host.home().join(".ssh/authorized_keys"),
+        b"ssh-ed25519 mine\n",
+    );
+    let index = host.state().join("dotfiles/baseline.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    let record = doc["files"][".config/app/a.toml"].clone();
+    for key in [
+        ".config/app/../../.ssh/authorized_keys",
+        ".config/app/./a.toml",
+        ".config/app//a.toml",
+    ] {
+        doc["files"][key] = record.clone();
+    }
+    std::fs::write(&index, doc.to_string()).unwrap();
+    host.write(&app.join("a.toml"), b"a local\n");
+    let listed = listed(&host);
+    let targets: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(targets, ["~/.config/app/a.toml"]);
+    for action in ["--record", "--apply"] {
+        let _ = run(&host, &[action, "~/.config/app", "--yes"]);
+    }
+    assert!(!host.repo().join(".ssh").exists());
+    assert!(!host.repo().join("dotfiles/.ssh").exists());
+    assert_eq!(
+        text(&host.home().join(".ssh/authorized_keys")),
+        "ssh-ed25519 mine\n"
+    );
+}
+
+#[test]
+fn one_path_names_one_file() {
+    // `a.toml` is a file in the working directory and also another file's baseline key.
+    let (host, conf, app) = a_directory("one-meaning");
+    host.write(&host.repo().join("dotfiles/top"), b"top\n");
+    host.write(&host.home().join("a.toml"), b"top\n");
+    let both = [APP, ("~/a.toml", "dotfiles/top", "copy", "applied")];
+    host.entries(&both, DIR_EXCLUDE);
+    assert_eq!(host.baseline("record").code, 0);
+    host.write(&app.join("a.toml"), b"a local\n");
+    host.write(&host.home().join("a.toml"), b"top local\n");
+    let mut command = rec(&host, &["--record", "a.toml", "--yes"]);
+    command.current_dir(&app);
+    let seen = Seen::of(command.output().unwrap());
+    assert_eq!(seen.code, 0, "{seen:?}");
+    assert_eq!(seen.out.matches("done: record").count(), 1, "{seen:?}");
+    assert_eq!(text(&conf.join("a.toml")), "a local\n");
+    assert_eq!(text(&host.repo().join("dotfiles/top")), "top\n");
+    // From elsewhere the same word is the key.
+    let seen = run(&host, &["--record", "a.toml", "--yes"]);
+    assert_eq!(seen.code, 0, "{seen:?}");
+    assert_eq!(text(&host.repo().join("dotfiles/top")), "top local\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_live_symlink_is_never_replaced_by_a_file() {
+    let (host, _conf, app) = a_directory("symlink");
+    let real = host.home().join("elsewhere/real.toml");
+    host.write(&real, b"a local\n");
+    std::fs::remove_file(app.join("a.toml")).unwrap();
+    std::os::unix::fs::symlink(&real, app.join("a.toml")).unwrap();
+    assert_eq!(class_of(&host, "~/.config/app/a.toml"), "local edit");
+    let seen = run(&host, &["--apply", "~/.config/app/a.toml", "--yes"]);
+    assert_eq!(seen.code, 1, "{seen:?}");
+    assert!(seen.err.contains("is a symbolic link"), "{seen:?}");
+    assert!(app.join("a.toml").symlink_metadata().unwrap().is_symlink());
+    assert_eq!(text(&real), "a local\n");
+    assert!(host.backup_sets().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_write_that_fails_says_what_was_already_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let body = ten_lines();
+    let (host, src, live) = a_file("second-write", "~/ro/rc", "dotfiles/rc", body.as_bytes());
+    host.write(&live, body.replace("line 1\n", "line 1 local\n").as_bytes());
+    host.write(&src, body.replace("line 8\n", "line 8 repo\n").as_bytes());
+    let dir = live.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = std::fs::write(dir.join("probe"), b"").is_ok(); // root writes anywhere
+    let seen = run(&host, &["--merge", "~/ro/rc", "--yes"]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if writable {
+        return;
+    }
+    assert_eq!(seen.code, 1, "{seen:?}");
+    assert!(
+        seen.err.contains("stopped: couldn't write ~/ro/rc ("),
+        "{seen:?}"
+    );
+    assert!(
+        seen.err
+            .contains("Already written: ~/.config/mise/dotfiles/rc."),
+        "{seen:?}"
+    );
+    assert!(seen.out.contains("    restore: "), "{seen:?}");
+    assert_eq!(host.backup_sets()[0].1.len(), 2); // both sides, as they were
 }
 
 // --- the same through the Python, compared ------------------------------------------------

@@ -714,6 +714,12 @@ fn build(model: &mut Model, store: &Store, doc: &Value, home: &Path) -> Result<(
         if entry.mode != "copy" && entry.mode != "template" {
             continue; // symlink and track entries: mise's own history covers `track`
         }
+        if entry.template() && entry.source.is_dir() {
+            bail!(
+                "{} is a template entry whose source is a directory, which ws cannot model",
+                entry.target
+            );
+        }
         model.entries.push(Rc::clone(&entry));
         if entry.is_dir() {
             model.items.extend(dir_items(&entry, store, home)?);
@@ -865,7 +871,12 @@ fn dir_items(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Vec<Item>>
     let base_key = key(&entry.path, home)?;
     let prefix = format!("{base_key}/");
     for known in store.keys_for(&entry.target) {
+        // A key is a path inside the entry, name by name. One that is not (`..`, `.`, an
+        // empty name, a drive or a root: a damaged or planted index) names nothing here.
         if let Some(rel) = known.strip_prefix(&prefix)
+            && rel
+                .split('/')
+                .all(|name| !matches!(name, "" | "." | "..") && !name.contains(['\\', ':']))
             && !entry.excluded(rel)
         {
             rels.insert(rel.to_string());

@@ -624,7 +624,7 @@ moved there).
 | Backups listed, restore commands | The listing equals the Python's; a printed restore command, run, puts the content and the mode back; an older set without modes lists without a `chmod` | `backups_are_listed_alike_after_an_action`, `store_and_backups_are_private`, `a_readable_store_is_tightened` |
 | A model that cannot be built | Nothing is listed and nothing changes; an older binary refuses | `a_model_that_cannot_be_built_changes_nothing`, `an_older_binary_refuses` |
 
-`crates/ws/tests/reconcile.rs` has 36 tests. The Python suite passes both ways (145 tests; 4
+`crates/ws/tests/reconcile.rs` has 44 tests. The Python suite passes both ways (149 tests; 4
 skipped without PowerShell, a fifth through the binary as before).
 
 Also in this stage, the follow-up from stage 5's approval: `ws apply` refuses `--self-update`
@@ -637,7 +637,13 @@ Also in this stage, the follow-up from stage 5's approval: `ws apply` refuses `-
 - Before a merge, the baseline is read from disk again.
 - A backup that cannot be saved prints one line and writes nothing; the Python ended with a
   traceback (also having written nothing).
-- A write that fails after another succeeded says which, and prints the restore commands.
+- A write that fails after another succeeded names the file that failed and the files
+  already written, and prints the restore commands.
+- One path argument names one file: the path meaning first, a baseline key or target only
+  when no path matches. The Python acted on every match.
+- A live path or a source that is a symbolic link is never replaced by a file: the plan is
+  refused. The Python renamed a file over the link.
+- A template entry whose source is a directory is a model that cannot be built.
 - A model that cannot be built (a status ws cannot read, an unreadable file, a live path of
   the wrong kind) stops reconcile with the reason. The Python listed what it could.
 - Control characters in a shown diff are in caret notation, as in `ws apply`.
@@ -648,12 +654,54 @@ Also in this stage, the follow-up from stage 5's approval: `ws apply` refuses `-
 
 - Windows: the tests run in CI there; the picker, the pty tests, the editor tests and the
   comparison with the Python are Unix-only. Nothing was run on a Windows host by hand.
-- Between the check and the writes of one plan nothing looks again (microseconds for ws's
-  own writes; mise's start-up for an entry mise applies).
+- Between the last read of the files and the writes of one plan nothing looks again. The
+  files are read after the slow checks (mise's render, the index), so for ws's own writes
+  that is the time to copy the backups; for an entry mise applies it is also mise's start-up.
+  Neither was measured.
+- ws's own apply of one file in a directory entry gives the live file the source's mode
+  (0750 becomes 0644 when the source is 0644), as `copy` does and as the Python did; the
+  plan does not say so.
+- A path that begins with `-` and contains a space, or looks like a negative number, is
+  refused as a usage error (exit 2) where argparse took it as a path.
+- A line or block edit applied from the picker (`mise dot apply -- <path>`) has no backup
+  set of ws's: mise edits a file in place there, as in the Python.
 - The picker's line/block edit entries (`[a]pply`, `[e]dit`) are ported as they were and
   have no test of their own on either side.
 - `ws _preview` is forwarded to the Python for each preview fzf shows (about 140 ms each on
   this host, as measured for forwarding in stage 1).
+
+**Independent review, and what it changed.** A reviewer with no part in writing this was
+given the branch and asked to break every action that writes under the home or the
+checkout, running the binary in scratch homes. No critical defect; four important ones,
+three of them carried over from the Python:
+
+1. *`--record` on a directory deleted repo sources that were never deployed here* (the
+   listing offered only apply for them; the command line did not consult that). A record
+   now deletes a source only for a file deleted here since the last deploy. Also in the
+   Python. `record_never_deletes_a_source_that_was_never_deployed` (both suites).
+2. *A save made while mise re-rendered a template was overwritten with only older bytes
+   kept.* New with this port's extra render check: the files were read before it. They are
+   now read last, after the render and the index. `a_save_while_mise_renders_is_caught`
+   (a mise that saves over the live file during its second run).
+3. *A merge was written from whatever a failed editor left behind*, with `--yes` skipping
+   the last question. An editor that ends in failure now aborts the merge. Also in the
+   Python. `an_editor_that_fails_aborts_the_merge` (both suites).
+4. *In a CRLF file a separator left behind passed the marker check.* A marker followed by a
+   carriage return is a marker. Also in the Python.
+   `a_half_resolved_conflict_in_a_crlf_file_is_not_written`.
+
+And smaller ones, fixed: a baseline key with `..` or an empty name no longer names a file
+(`a_baseline_key_never_leads_outside_its_entry`, both suites), and `execute` refuses any
+write outside the entry and any repo-side write for a template entry
+(`execute_refuses_to_write_a_templates_source_or_outside_the_entry`); one path, one file
+(`one_path_names_one_file`); links are not replaced (`a_live_symlink_is_never_replaced_by_
+a_file`); a partial failure names what was written (`a_second_write_that_fails_says_what_
+was_already_written`); a baseline that could not be saved is said; the Windows restore
+command uses single quotes, where PowerShell expands nothing; the merge-resolution scratch
+directory no longer shares a name pattern with `merge3`'s. Left as they were, listed above:
+the mode a directory file gets, the two argparse shapes, the picker's line/block edits.
+These fixes were written before their tests; the review's own runs are the evidence the
+scenarios failed before.
 
 Deviations from the plan, stage 6: none in what was built. `reconcile::execute` takes the
 plan, the store and the home; `Plan` carries the item, whose fingerprints are the plan's.

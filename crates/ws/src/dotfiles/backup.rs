@@ -270,7 +270,13 @@ fn backup_rel(path: &Path, repo: &Path, home: &Path) -> std::io::Result<PathBuf>
 /// copy itself is 0600).
 pub fn restore_hint(backup: &str, original: &str, mode: &str) -> String {
     if cfg!(windows) {
-        return format!("Copy-Item -LiteralPath \"{backup}\" -Destination \"{original}\"");
+        // Single quotes: PowerShell expands nothing inside them; a quote is doubled.
+        let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+        return format!(
+            "Copy-Item -LiteralPath {} -Destination {}",
+            quote(backup),
+            quote(original)
+        );
     }
     let mut hint = crate::core::process::shell_join(&["cp", "--", backup, original]);
     if !mode.is_empty() {
