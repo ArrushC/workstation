@@ -206,6 +206,8 @@ def shell_join(argv: list[str]) -> str:
 # environment at start-up, so an editor, a multiplexer or a shell this program starts does
 # not inherit them: a ws.py run from there later was not started by that binary.
 BINARY = os.environ.pop("WS_SELF", None) or None
+# The commands that binary runs itself, as it listed them when it started this program.
+BINARY_NATIVE = frozenset(c for c in os.environ.pop("WS_NATIVE", "").split(",") if c)
 try:
     DEPTH = int(os.environ.pop("WS_DISPATCH_DEPTH", "0") or 0)
 except ValueError:
@@ -221,8 +223,8 @@ def self_argv(*args: str) -> list[str]:
 
 
 def native(argv: list[str]) -> int:
-    """Run a command the ws binary owns (cli.NATIVE) there, and return its exit status. The
-    one way Python reaches a ported command; cli.main is the only caller."""
+    """Run a command the ws binary owns (BINARY_NATIVE) there, and return its exit status.
+    The one way Python reaches a ported command; cli.main is the only caller."""
     if not BINARY:
         return die("this command is the ws binary's now, and it isn't installed: run mise -C ~ run update", 127)
     env = dict(os.environ)

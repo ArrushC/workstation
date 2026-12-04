@@ -1,8 +1,8 @@
 //! Handing a command to the Python CLI (`scripts/ws/ws.py`) while it still owns it.
 //!
 //! Temporary: it goes when the last Python command is ported (phase 2). Python hands a
-//! command back only if it is on its `NATIVE` list, which equals `cli::NATIVE`, so a command
-//! changes hands at most once per process.
+//! command back only if this binary named it as its own (`NATIVE_ENV`), so a command changes
+//! hands at most once per process.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -18,6 +18,13 @@ pub const MAX_DEPTH: u32 = 8;
 /// Tells the Python where this program is, for the commands it hands back and for fzf's
 /// preview callbacks.
 pub const SELF_ENV: &str = "WS_SELF";
+/// Tells the Python which commands this binary runs itself (`cli::NATIVE`, comma-separated).
+/// The Python hands back exactly those and nothing else, so what it hands back is always
+/// something this binary really has, whatever versions the binary and the checkout are: an
+/// older binary beside a newer checkout cannot be sent a command it would only forward again.
+pub const NATIVE_ENV: &str = "WS_NATIVE";
+/// What the two programs say to each other. None of it is for anything else they start.
+pub const HAND_OFF_ENV: &[&str] = &[SELF_ENV, NATIVE_ENV, DEPTH_ENV];
 
 pub fn to_python(args: &[OsString]) -> ExitCode {
     let depth = std::env::var(DEPTH_ENV)
@@ -55,33 +62,12 @@ pub fn to_python(args: &[OsString]) -> ExitCode {
     command
         .arg(&script)
         .args(args)
-        .env(DEPTH_ENV, (depth + 1).to_string());
+        .env(DEPTH_ENV, (depth + 1).to_string())
+        .env(NATIVE_ENV, crate::cli::NATIVE.join(","));
     if let Ok(me) = std::env::current_exe() {
         command.env(SELF_ENV, me);
     }
-    run(command, &python)
-}
-
-/// On Unix this process becomes the Python: its exit status, its signals and Ctrl-C at one of
-/// its prompts then behave exactly as if the shell had started it, and nothing waits behind it.
-#[cfg(unix)]
-fn run(mut command: Command, python: &std::path::Path) -> ExitCode {
-    use std::os::unix::process::CommandExt;
-    let error = command.exec(); // returns only if it could not start
-    eprintln!("ws: could not start {}: {error}", python.display());
-    ExitCode::from(process::NOT_FOUND)
-}
-
-/// Windows has no exec: start it and wait.
-#[cfg(not(unix))]
-fn run(mut command: Command, python: &std::path::Path) -> ExitCode {
-    match command.status() {
-        Ok(status) => process::exit_code(status),
-        Err(error) => {
-            eprintln!("ws: could not start {}: {error}", python.display());
-            ExitCode::from(process::NOT_FOUND)
-        }
-    }
+    process::hand_over(command, &python)
 }
 
 /// `ws.py`: in the checkout, unless a test or a development run names another.

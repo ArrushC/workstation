@@ -55,25 +55,24 @@ class NativeDispatch(Scratch):
         self.calls = self.state / "binary.calls"
         self.binary = str(self.fake("ws-binary", f'printf "%s|%s\\n" "$*" "$WS_DISPATCH_DEPTH" >> "{self.calls}"; exit 5'))
 
-    def started_by_the_binary(self, depth: int = 1):
-        return mock.patch.multiple(core, BINARY=self.binary, DEPTH=depth)
+    def started_by_the_binary(self, native=("status", "update"), depth: int = 1):
+        return mock.patch.multiple(core, BINARY=self.binary, BINARY_NATIVE=frozenset(native), DEPTH=depth)
 
     def test_a_native_command_goes_to_the_binary_when_the_binary_started_python(self):
-        with mock.patch.object(cli, "NATIVE", ("status",)), self.started_by_the_binary():
+        with self.started_by_the_binary():
             rc = cli.main(["status", "--json"])
         self.assertEqual(rc, 5)
         self.assertEqual(self.calls.read_text(), "status --json|2\n")
 
     def test_started_directly_python_keeps_its_own_implementation(self):
-        with mock.patch.object(cli, "NATIVE", ("status",)), mock.patch.object(core, "BINARY", None), \
-                mock.patch.object(commands, "delegated", return_value=0) as own:
+        with mock.patch.multiple(core, BINARY=None, BINARY_NATIVE=frozenset()), mock.patch.object(commands, "delegated", return_value=0) as own:
             rc = cli.main(["status"])
         self.assertEqual(rc, 0)
         own.assert_called_once_with("status", [])
         self.assertFalse(self.calls.exists())
 
     def test_a_command_python_still_owns_is_not_handed_over(self):
-        with mock.patch.object(cli, "NATIVE", ("status",)), self.started_by_the_binary(), redirect_stdout(io.StringIO()) as out:
+        with self.started_by_the_binary(), redirect_stdout(io.StringIO()) as out:
             rc = cli.main(["help"])
         self.assertEqual(rc, 0)
         self.assertIn("workstation commands", out.getvalue())
@@ -84,10 +83,31 @@ class NativeDispatch(Scratch):
         from wslib.catalog import Action
 
         action = Action(id="t", title="t", kind="read", ws=["status", "--json"])
-        with mock.patch.object(cli, "NATIVE", ("status",)), self.started_by_the_binary():
+        with self.started_by_the_binary():
             rc = palette.dispatch(action)
         self.assertEqual(rc, 5)
         self.assertEqual(self.calls.read_text(), "status --json|2\n")
+
+    def test_every_catalogue_ws_action_for_a_native_command_reaches_the_binary(self):
+        from wslib import catalog, palette
+
+        ported = ("edit", "diff", "status", "record", "update")
+        native = [a for a in catalog.load().actions if a.runner == "ws" and a.ws and a.ws[0] in ported and not a.pick]
+        self.assertTrue(native, "the catalogue has ws actions for native commands")
+        with self.started_by_the_binary(native=ported), mock.patch.object(palette.ui, "confirm", return_value=True):
+            for action in native:
+                self.assertEqual(palette.dispatch(action, yes=True), 5, action.id)
+        self.assertEqual(len(self.calls.read_text().splitlines()), len(native))
+
+    def test_an_older_binary_is_not_sent_what_it_does_not_run(self):
+        # The checkout is newer than the binary that started this program: the binary named
+        # only `update` as its own. `status` must not go back to it (it would only forward it
+        # here again); this program runs it, as it did before the binary existed.
+        with self.started_by_the_binary(native=("update",)), mock.patch.object(commands, "delegated", return_value=0) as own:
+            rc = cli.main(["status"])
+        self.assertEqual(rc, 0)
+        own.assert_called_once_with("status", [])
+        self.assertFalse(self.calls.exists())
 
     def test_a_native_command_with_no_binary_says_what_to_run(self):
         from contextlib import redirect_stderr
@@ -106,9 +126,10 @@ class NativeDispatch(Scratch):
     def test_the_hand_off_variables_do_not_reach_other_programs(self):
         # An editor or a shell this program starts must not look "started by the binary".
         code = "import os, sys; sys.path.insert(0, sys.argv[1]); from wslib import core; print(core.BINARY, core.DEPTH, 'WS_SELF' in os.environ, 'WS_DISPATCH_DEPTH' in os.environ)"
-        env = dict(os.environ, WS_SELF="/x/ws", WS_DISPATCH_DEPTH="2")
+        code = code.replace("print(core.BINARY, core.DEPTH,", "print(core.BINARY, core.DEPTH, sorted(core.BINARY_NATIVE), 'WS_NATIVE' in os.environ,")
+        env = dict(os.environ, WS_SELF="/x/ws", WS_DISPATCH_DEPTH="2", WS_NATIVE="status,update")
         out = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/ws")], env=env, capture_output=True, text=True)
-        self.assertEqual(out.stdout.strip(), "/x/ws 2 False False", out.stderr)
+        self.assertEqual(out.stdout.strip(), "/x/ws 2 ['status', 'update'] False False False", out.stderr)
 
 
 class Journal(Scratch):

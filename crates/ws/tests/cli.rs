@@ -89,7 +89,8 @@ fn version_line_shape() {
 
 #[test]
 fn check_repo_is_a_labelled_placeholder() {
-    let out = run(Command::new(WS).args(["check-repo", "."]));
+    let s = Scratch::new("checkrepo");
+    let out = run(s.ws().arg("check-repo").arg(&s.dir));
     assert!(out.status.success());
     assert!(
         text(&out.stderr).contains("placeholder, no compatibility guarantee"),
@@ -255,30 +256,240 @@ fn python_tuple(source: &str, name: &str) -> Vec<String> {
     names
 }
 
-/// The rule that keeps a command from being passed back and forth: the Python's `NATIVE`
-/// list is this program's, both name real Python subcommands, and this program's own
-/// commands are none of them.
+/// Every native command is one the Python CLI has, and this program's own commands are none
+/// of them. (Which commands go back to this binary is not a second list to keep in step: the
+/// binary tells the Python at run time, see `forwarding_names_the_native_commands`.)
 #[test]
-fn native_lists_agree_and_partition_the_commands() {
+fn native_commands_are_python_subcommands() {
     let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
     let source = std::fs::read_to_string(cli_py).unwrap();
     let subcommands: BTreeSet<String> = python_tuple(&source, "SUBCOMMANDS").into_iter().collect();
-    let python_native: BTreeSet<String> = python_tuple(&source, "NATIVE").into_iter().collect();
-    let rust_native: BTreeSet<String> = ws::cli::NATIVE.iter().map(|s| s.to_string()).collect();
-
     assert!(
         subcommands.len() >= 19,
         "could not read SUBCOMMANDS: {subcommands:?}"
     );
-    assert_eq!(
-        python_native, rust_native,
-        "cli.py's NATIVE and cli::NATIVE differ"
-    );
-    assert!(rust_native.is_subset(&subcommands));
+    for native in ws::cli::NATIVE {
+        assert!(
+            subcommands.contains(*native),
+            "{native} is not a Python subcommand"
+        );
+    }
     for own in ws::cli::OWN {
         assert!(
             !subcommands.contains(*own),
             "{own} is also a Python subcommand"
         );
     }
+}
+
+/// The Python hands back only what this binary says it runs itself.
+#[test]
+fn forwarding_names_the_native_commands() {
+    let s = Scratch::new("native-env");
+    let python = s.fake("python");
+    let out = run(s
+        .ws()
+        .env("WS_PYTHON", &python)
+        .env("WSFAKE_RECORD_ENV", "WS_NATIVE")
+        .arg("help"));
+    assert!(out.status.success());
+    let call = s.calls("python").pop().unwrap();
+    assert!(
+        call.ends_with(&format!("\tWS_NATIVE={}", ws::cli::NATIVE.join(","))),
+        "{call}"
+    );
+}
+
+/// mise, and whatever it starts, is no part of the hand-off between ws and its Python.
+#[test]
+fn hand_off_variables_do_not_reach_mise() {
+    let s = with_mise("no-leak");
+    let out = run(s
+        .ws()
+        .env("PATH", path_with(&s.dir))
+        .env("WS_SELF", "/x/ws")
+        .env("WS_NATIVE", "status")
+        .env("WS_DISPATCH_DEPTH", "2")
+        .env("WSFAKE_RECORD_ENV", "WS_SELF,WS_NATIVE,WS_DISPATCH_DEPTH")
+        .arg("status"));
+    assert!(out.status.success());
+    let call = s.calls("mise").pop().unwrap();
+    assert!(
+        call.ends_with("\tWS_SELF=\tWS_NATIVE=\tWS_DISPATCH_DEPTH="),
+        "{call}"
+    );
+}
+
+// --- commands mise implements: ws names them, mise does them -----------------------------
+
+/// A scratch home with a stand-in mise first on PATH.
+fn with_mise(name: &str) -> Scratch {
+    let s = Scratch::new(name);
+    s.fake("mise");
+    s
+}
+
+fn path_with(dir: &Path) -> std::ffi::OsString {
+    let mut dirs = vec![dir.to_path_buf()];
+    dirs.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    std::env::join_paths(dirs).unwrap()
+}
+
+#[test]
+fn mise_delegation_from_another_directory() {
+    let s = with_mise("delegate");
+    std::fs::write(s.dir.join("mise.exit"), "4").unwrap();
+    std::fs::write(s.dir.join("mise.stdout"), "{\"files\": []}\n").unwrap();
+    let elsewhere = s.dir.join("some project");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let home = s.dir.join("home");
+    let home = home.display();
+
+    let out = run(s
+        .ws()
+        .env("PATH", path_with(&s.dir))
+        .current_dir(&elsewhere)
+        .args(["status", "--json"]));
+    // mise's output and exit status are ws's, byte for byte.
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(text(&out.stdout), "{\"files\": []}\n");
+
+    for args in [
+        &["diff", "~/.zshrc"][..],
+        &["edit", "a file"],
+        &["record"],
+        &["record", "-n"],
+    ] {
+        run(s
+            .ws()
+            .env("PATH", path_with(&s.dir))
+            .current_dir(&elsewhere)
+            .args(args));
+    }
+    assert_eq!(
+        s.calls("mise"),
+        [
+            format!("-C\t{home}\tdot\tstatus\t--json"),
+            format!("-C\t{home}\tdot\tdiff\t~/.zshrc"),
+            format!("-C\t{home}\tdot\tedit\ta file"),
+            format!("-C\t{home}\tdot\tadd\t--changed"),
+            format!("-C\t{home}\tdot\tadd\t--changed\t-n"),
+        ]
+    );
+}
+
+#[test]
+fn update_runs_this_hosts_mise_task() {
+    let s = with_mise("update");
+    let out = run(s
+        .ws()
+        .env("PATH", path_with(&s.dir))
+        .args(["update", "--only", "dotfiles"]));
+    assert!(out.status.success());
+    let task = if cfg!(windows) {
+        "update-windows"
+    } else {
+        "update"
+    };
+    let home = s.dir.join("home");
+    assert_eq!(
+        s.calls("mise"),
+        [format!(
+            "-C\t{}\trun\t{task}\t--only\tdotfiles",
+            home.display()
+        )]
+    );
+}
+
+/// Phase 4 gives `ws update` a marker to stop it running inside itself. Until then the
+/// direction is ws -> the mise task, and a marker in the environment must not refuse it.
+#[test]
+fn update_still_delegates_with_the_marker_set() {
+    let s = with_mise("marker");
+    let out = run(s
+        .ws()
+        .env("PATH", path_with(&s.dir))
+        .env("WS_UPDATE_ACTIVE", "1")
+        .arg("update"));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(s.calls("mise").len(), 1);
+}
+
+#[test]
+fn a_delegated_command_without_mise_exits_127() {
+    let s = Scratch::new("nomise");
+    let out = run(s.ws().env("PATH", s.dir.join("empty")).arg("status"));
+    assert_eq!(out.status.code(), Some(127));
+}
+
+/// A scratch checkout whose config.toml pins `version` of this program.
+fn pinning(s: &Scratch, version: &str) -> PathBuf {
+    let repo = s.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("config.toml"),
+        format!("[tools]\n\"github:ArrushC/workstation\" = {{ version = \"{version}\", version_prefix = \"ws-v\" }}\n"),
+    )
+    .unwrap();
+    repo
+}
+
+/// A released binary older than the checkout's pin must not interpret that checkout, but it
+/// must still be able to update the host (that is how the newer binary arrives) and to run
+/// the commands that only name a mise command.
+#[test]
+fn an_older_binary_refuses_repo_commands_but_runs_update() {
+    let s = with_mise("older");
+    let repo = pinning(&s, "99.0.0");
+    let released = |s: &Scratch| {
+        let mut c = s.ws();
+        c.env("PATH", path_with(&s.dir))
+            .env("WS_REPO", &repo)
+            .env("WS_ASSUME_RELEASE", "1");
+        c
+    };
+
+    // The pin that counts is the one in the tree it is asked about, wherever that tree is.
+    let out = run(released(&s)
+        .env_remove("WS_REPO")
+        .arg("check-repo")
+        .arg(&repo));
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("is older than this checkout's pin 99.0.0"),
+        "{err}"
+    );
+    assert!(err.contains("run mise -C ~ run update"), "{err}");
+    assert!(s.calls("mise").is_empty());
+
+    assert!(run(released(&s).arg("update")).status.success());
+    assert!(run(released(&s).arg("status")).status.success());
+    assert_eq!(s.calls("mise").len(), 2);
+}
+
+#[test]
+fn a_binary_at_or_above_the_pin_does_not_refuse() {
+    let s = Scratch::new("current");
+    let repo = pinning(&s, "0.0.1");
+    let out = run(s
+        .ws()
+        .env("WS_REPO", &repo)
+        .env("WS_ASSUME_RELEASE", "1")
+        .args(["check-repo", "."]));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_dev_build_never_refuses() {
+    let s = Scratch::new("dev");
+    let repo = pinning(&s, "99.0.0");
+    let out = run(s
+        .ws()
+        .env("WS_REPO", &repo)
+        .env_remove("WS_ASSUME_RELEASE")
+        .args(["check-repo", "."]));
+    assert!(out.status.success(), "{}", text(&out.stderr));
 }

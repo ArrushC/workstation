@@ -64,6 +64,26 @@ pub fn exit_code(status: ExitStatus) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// Run `command` as the rest of this process. On Unix this process becomes it, so its exit
+/// status, its signals and Ctrl-C at one of its prompts behave exactly as if the shell had
+/// started it. Windows has no exec: start it and wait. `program` is for the message when it
+/// cannot start, which is exit 127 as a shell reports it.
+pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
+    #[cfg(unix)]
+    let error = {
+        use std::os::unix::process::CommandExt;
+        command.exec() // returns only if it could not start
+    };
+    #[cfg(not(unix))]
+    let error = match command.status() {
+        // Windows exit codes are 32 bits wide; leave with the child's own, not one byte of it.
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(error) => error,
+    };
+    eprintln!("ws: could not start {}: {error}", program.display());
+    ExitCode::from(NOT_FOUND)
+}
+
 /// A child's exit code as one byte. Windows codes are wider: a failure whose low byte happens
 /// to be zero (256, or an NTSTATUS such as 0xC0000100) must not come out as success.
 fn byte_code(code: i32) -> u8 {
