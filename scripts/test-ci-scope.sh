@@ -73,6 +73,9 @@ expect "templates" "scripts/nu-init.nu scripts/test-nu-init.sh"
 expect "templates windows" "scripts/lib/claude-settings-merge.sh"
 expect "templates windows" "scripts/lib/claude-settings-merge.jq"
 expect "windows" "disk-budget.toml"
+# The Rust workspace needs none of these jobs: ws-ci.yml covers it.
+expect "" "crates/ws/src/main.rs Cargo.lock"
+expect "" "rust-toolchain.toml .cargo/config.toml Cargo.toml"
 
 # Scopes add up across a change.
 expect "ws templates powershell windows tool_env" "scripts/tool-env.py dotfiles/bashrc.tera bootstrap.ps1"
@@ -102,7 +105,7 @@ if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   while IFS= read -r f; do
     case "$f" in .github/workflows/lint.yml | scripts/ci-scope.sh) continue ;; esac
     [ "$(scopes "$f")" != "$ALL" ] || unruled="$unruled $f"
-  done < <(git -C "$ROOT" ls-files | sed -E 's#^(dotfiles|docs|\.claude|locks|scripts/ws)/.*#\1/x#' | sort -u)
+  done < <(git -C "$ROOT" ls-files | sed -E 's#^(dotfiles|docs|\.claude|locks|scripts/ws|crates)/.*#\1/x#' | sort -u)
   # A file may truly need every scope; none does today.
   [ -z "$unruled" ] || {
     fails=$((fails + 1))

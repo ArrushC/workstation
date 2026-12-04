@@ -1,0 +1,11 @@
+[package]
+name = "ws"
+version = "0.0.1"
+edition.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+# Phase 0: the placeholder is never named `ws`, so it cannot stand in for the working CLI.
+[[bin]]
+name = "ws-spike"
+path = "src/main.rs"
