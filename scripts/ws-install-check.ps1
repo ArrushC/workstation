@@ -1,0 +1,145 @@
+# ws-install-check.ps1 - can a fresh Windows machine get the pinned ws program through mise?
+#
+# Run by .github/workflows/ws-ci.yml on a throwaway Windows runner, from Windows PowerShell
+# 5.1, on a tree whose config.toml pins the tool and whose mise.lock locks it. It copies the
+# checkout to %USERPROFILE%\.config\mise, so it refuses to run unless
+# WS_INSTALL_CHECK_DISPOSABLE=1 says the profile is disposable. Never run it on a workstation.
+#
+#   $env:WS_INSTALL_CHECK_DISPOSABLE = '1'; .\scripts\ws-install-check.ps1 -Case cold, tamper
+#
+# Cases:
+#   cold    `mise install` of the one tool, under locked = true and before miserc.toml exists
+#   tamper  a changed checksum in the lock makes the install fail and leave nothing
+#
+# Each case prints `ok <case>: ...` or `FAIL <case>: ...`; exit 1 on a FAIL. mise itself comes
+# from the runner here: bootstrap.ps1's own download of it is tested by scripts/test-curl.ps1.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'A check that reports to the console.')]
+param(
+    [Parameter(Mandatory = $true)]
+    [ValidateSet('cold', 'tamper')]
+    [string[]]$Case
+)
+
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+
+$Tool = 'github:ArrushC/workstation'
+$Src = Split-Path -Parent $PSScriptRoot
+$Config = Join-Path $env:USERPROFILE '.config\mise'
+$script:Fails = 0
+
+if ($env:WS_INSTALL_CHECK_DISPOSABLE -ne '1') {
+    Write-Host 'ws-install-check: refusing to run: it rewrites %USERPROFILE%\.config\mise.'
+    Write-Host 'It is for throwaway runners; set WS_INSTALL_CHECK_DISPOSABLE=1 there.'
+    exit 2
+}
+
+function Write-Ok([string]$Name, [string]$Detail) { Write-Host "ok ${Name}: $Detail" }
+function Write-Bad([string]$Name, [string]$Detail) {
+    Write-Host "FAIL ${Name}: $Detail"
+    $script:Fails++
+}
+
+# Run a native command through cmd so its stderr is text, not PowerShell 5.1 error records.
+function Invoke-Mise([string]$Arguments) {
+    $out = & cmd.exe /d /c "mise $Arguments 2>&1"
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Out = (@($out) -join "`n") }
+}
+
+function Get-Pinned([string]$Dir) {
+    $line = Get-Content (Join-Path $Dir 'config.toml') | Where-Object { $_.StartsWith("`"$Tool`" = ") } | Select-Object -First 1
+    if ($line -and $line -match '[{ ]version = "([^"]+)"') { return $Matches[1] }
+    return ''
+}
+
+function Test-Cold {
+    if (Test-Path $Config) { Write-Bad 'cold' "$Config already exists: this profile is not fresh"; return }
+    New-Item -ItemType Directory -Force (Split-Path -Parent $Config) | Out-Null
+    Copy-Item -Recurse -Force $Src $Config
+    foreach ($leftover in 'target', 'miserc.toml', 'config.local.toml') {
+        $p = Join-Path $Config $leftover
+        if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+    }
+    $version = Get-Pinned $Config
+    if (-not $version) { Write-Bad 'cold' "config.toml does not pin $Tool"; return }
+
+    $install = Invoke-Mise "-C `"$env:USERPROFILE`" install $Tool"
+    if ($install.Code -ne 0) { Write-Bad 'cold' "mise install failed (locked = true, no miserc.toml): $($install.Out)"; return }
+
+    $where = Invoke-Mise "-C `"$env:USERPROFILE`" where $Tool"
+    if ($where.Code -ne 0) { Write-Bad 'cold' "mise where failed: $($where.Out)"; return }
+    $dir = $where.Out.Trim()
+    $exe = Join-Path $dir 'ws-spike.exe'
+    if (-not (Test-Path $exe)) { Write-Bad 'cold' "no ws-spike.exe in $dir"; return }
+
+    $line = & $exe --version
+    if ($line -notlike "ws-spike $version (*)") { Write-Bad 'cold' "unexpected version line: $line"; return }
+
+    $installs = Split-Path -Parent (Split-Path -Parent $dir)
+    $tools = @(Get-ChildItem -Directory $installs)
+    if ($tools.Count -ne 1) { Write-Bad 'cold' "expected one tool under $installs, found: $($tools.Name -join ', ')"; return }
+    $named = @(Get-ChildItem -Recurse -File $installs | Where-Object { $_.Name -eq 'ws.exe' -or $_.Name -eq 'ws' })
+    if ($named.Count -ne 0) { Write-Bad 'cold' 'a file named ws was installed (phase 0 must only ever install ws-spike)'; return }
+
+    Write-Ok 'cold' "PowerShell $($PSVersionTable.PSVersion): installed only $Tool $version; $line"
+}
+
+function Test-Tamper {
+    $scratch = Join-Path ([IO.Path]::GetTempPath()) ("ws-install-check-" + [guid]::NewGuid().ToString('N'))
+    $copy = Join-Path $scratch 'mise'
+    New-Item -ItemType Directory -Force $scratch | Out-Null
+    Copy-Item -Recurse -Force $Config $copy
+
+    # Change the first hex digit of the windows-x64 checksum in the copy's lock.
+    $lock = Join-Path $copy 'mise.lock'
+    $lines = @(Get-Content $lock)
+    $header = "[tools.`"$Tool`".`"platforms.windows-x64`"]"
+    $inSection = $false
+    $changed = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -eq $header) { $inSection = $true; continue }
+        if ($inSection -and $lines[$i].StartsWith('checksum = "sha256:')) {
+            $digit = $lines[$i].Substring(19, 1)
+            $other = '0'
+            if ($digit -eq '0') { $other = '1' }
+            $lines[$i] = $lines[$i].Substring(0, 19) + $other + $lines[$i].Substring(20)
+            $changed = $true
+            break
+        }
+    }
+    if (-not $changed) { Write-Bad 'tamper' "could not find the tool's windows-x64 checksum in mise.lock"; return }
+    [IO.File]::WriteAllLines($lock, $lines, (New-Object Text.UTF8Encoding($false)))
+
+    $saved = @{ Config = $env:MISE_CONFIG_DIR; Data = $env:MISE_DATA_DIR; Cache = $env:MISE_CACHE_DIR }
+    try {
+        $env:MISE_CONFIG_DIR = $copy
+        $env:MISE_DATA_DIR = Join-Path $scratch 'data'
+        $env:MISE_CACHE_DIR = Join-Path $scratch 'cache'
+        $install = Invoke-Mise "install $Tool"
+    } finally {
+        $env:MISE_CONFIG_DIR = $saved.Config
+        $env:MISE_DATA_DIR = $saved.Data
+        $env:MISE_CACHE_DIR = $saved.Cache
+    }
+    $left = @()
+    $data = Join-Path $scratch 'data\installs'
+    if (Test-Path $data) { $left = @(Get-ChildItem -Recurse -File $data | Where-Object { $_.Name -like 'ws-spike*' }) }
+
+    if ($install.Code -eq 0) {
+        Write-Bad 'tamper' 'the install succeeded against a wrong checksum'
+    } elseif ($left.Count -ne 0) {
+        Write-Bad 'tamper' 'the install failed but left the binary behind'
+    } else {
+        $why = @($install.Out -split "`n" | Where-Object { $_ -match 'checksum|mismatch|sha256' }) | Select-Object -Last 1
+        Write-Ok 'tamper' "refused (exit $($install.Code)): $why"
+    }
+    Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
+}
+
+foreach ($name in $Case) {
+    switch ($name) {
+        'cold' { Test-Cold }
+        'tamper' { Test-Tamper }
+    }
+}
+if ($script:Fails -ne 0) { exit 1 }
