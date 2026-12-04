@@ -2,4 +2,5 @@
 //! before anything is overwritten.
 
 pub mod backup;
+pub mod pyjson;
 pub mod store;

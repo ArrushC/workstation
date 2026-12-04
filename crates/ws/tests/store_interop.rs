@@ -165,6 +165,8 @@ if raw != want:
 print("canonical")
 "#;
 
+const WAITS: Duration = Duration::from_millis(1500);
+
 /// A process holding the store's lock until told to let go.
 struct Holder {
     child: Child,
@@ -191,13 +193,14 @@ impl Holder {
     }
 }
 
-/// `saver` must still be waiting after 400 ms while `holder` has the lock, and must save
-/// once the lock is let go.
+/// `saver` must still be waiting after a second and a half while `holder` has the lock (far
+/// longer than either implementation takes to start and save), and must save once the lock
+/// is let go.
 fn waits_then_saves(holder: Command, mut saver: Command) {
     let holder = Holder::start(holder);
     let started = Instant::now();
     let mut saver = saver.stdout(Stdio::piped()).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(400));
+    std::thread::sleep(WAITS);
     assert!(
         saver.try_wait().unwrap().is_none(),
         "the save went through while the other implementation held the lock"
@@ -206,7 +209,7 @@ fn waits_then_saves(holder: Command, mut saver: Command) {
     let out = saver.wait_with_output().unwrap();
     assert!(out.status.success());
     assert_eq!(stdout(&out).trim(), "saved");
-    assert!(started.elapsed() >= Duration::from_millis(400));
+    assert!(started.elapsed() >= WAITS);
 }
 
 /// With a short timeout, `saver` must give up, say so, and keep its change pending (the
@@ -404,6 +407,101 @@ assert s.content("middle") == b"m"
 "#,
         &[],
     ));
+}
+
+#[test]
+fn python_reads_bytes_rust_wrote() {
+    let Some(s) = Shared::new("bytes") else {
+        return;
+    };
+    // ff fe 00 "x" CR LF 80: not UTF-8, a NUL, a CRLF.
+    ok(s.rust(&["save-hex", "bin", "fffe00780d0a80", "~/bin"]));
+    ok(s.py(
+        r#"
+s = baseline.Store()
+assert not s.problem, s.problem
+assert s.content("bin") == b"\xff\xfe\x00x\r\n\x80", s.content("bin")
+"#,
+        &[],
+    ));
+}
+
+/// A file name that is not UTF-8 reaches the index as a lone surrogate escape, which Python
+/// reads and this program cannot hold. That index is Python's live data: this must leave it
+/// exactly as it is, never set it aside as damaged.
+#[test]
+fn an_index_only_python_can_read_is_left_alone() {
+    let Some(s) = Shared::new("surrogate") else {
+        return;
+    };
+    ok(s.py(
+        r#"
+import os
+s = baseline.Store()
+s.record(os.fsdecode(b".config/caf\xe9.conf"), b"x", "~/.config", "apply")
+s.record("plain", b"p", "~/plain", "apply")
+assert s.save()
+"#,
+        &[],
+    ));
+    let before = std::fs::read(s.index()).unwrap();
+    assert!(String::from_utf8_lossy(&before).contains("\\udce9"));
+    let out = ok(s.rust(&["save", "5000", "mine", "m", "~/m"]));
+    assert_eq!(stdout(&out).trim(), "read-only");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("can't represent"));
+    assert_eq!(
+        std::fs::read(s.index()).unwrap(),
+        before,
+        "the index was rewritten"
+    );
+    let aside = std::fs::read_dir(s.root())
+        .unwrap()
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().contains("damaged"));
+    assert!(!aside, "a valid index was set aside as damaged");
+    // Python still has every baseline.
+    ok(s.py(
+        r#"
+import os
+s = baseline.Store()
+assert sorted(s.files) == sorted([os.fsdecode(b".config/caf\xe9.conf"), "plain"]), s.files
+assert s.content("plain") == b"p"
+"#,
+        &[],
+    ));
+}
+
+/// One home, written two ways in the environment, is one home to both implementations.
+#[cfg(unix)]
+#[test]
+fn a_home_spelled_differently_is_the_same_home() {
+    let Some(s) = Shared::new("home-spelling") else {
+        return;
+    };
+    let spelled = format!("{}//.//", s.home().display()); // repeated separators, a dot, a trailing slash
+    let mut python = s.py(PY_SAVE, &["5", "py", "from python", "~/py"]);
+    python.env("HOME", &spelled);
+    ok(python);
+    // The Rust store as ws itself opens it: state directory and home from the environment.
+    let mut rust = Command::new(WSSTORE);
+    rust.args(["-", "-", "save", "5000", "rs", "from rust", "~/rs"])
+        .env("HOME", &spelled)
+        .env("WS_STATE_DIR", s.dir.join("state"))
+        .env("NO_COLOR", "1");
+    assert_eq!(
+        stdout(&ok(rust)).trim(),
+        "saved",
+        "the same home was taken for another"
+    );
+    assert_eq!(
+        stdout(&ok(s.py(PY_DUMP, &[]))),
+        "py=from python\nrs=from rust\n"
+    );
+    let index = std::fs::read_to_string(s.index()).unwrap();
+    assert!(
+        index.contains(&format!("\"home\": \"{}\"", s.home().display())),
+        "{index}"
+    );
 }
 
 // --- backup sets -------------------------------------------------------------------------

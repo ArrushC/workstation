@@ -109,14 +109,14 @@ lock) and `dotfiles::backup` (backup sets). Each test below names the guarantee 
 | Python's own serializer reproduces an index this wrote, byte for byte | `rust_writes_the_index_as_python_would` (keys with non-ASCII, tab, quote, backslash, emoji, DEL), and again after 160 mixed writes |
 | Records Python wrote are in the next index exactly as Python wrote them, including fields this version does not know | `rust_keeps_pythons_records_byte_for_byte`, `unknown_record_fields_survive_a_save_in_their_order` |
 | Sorted keys, trailing newline, mode 0600; directories 0700; lock file 0600 | `a_saved_index_is_sorted_private_and_ends_with_a_newline` |
-| Content is bytes: not UTF-8, NUL, CRLF all round-trip, through blobs and through backups | `non_utf8_and_crlf_content_round_trips`, `non_utf8_content_round_trips`, `a_set_holds_the_bytes_and_says_where_they_came_from`, and Python reading `b"\xff\xfe\x00not utf-8\r\n"` back after a Rust save |
+| Content is bytes: not UTF-8, NUL, CRLF all round-trip, through blobs and through backups, and across the two implementations in both directions | `python_reads_bytes_rust_wrote`, `non_utf8_and_crlf_content_round_trips`, `non_utf8_content_round_trips`, `a_set_holds_the_bytes_and_says_where_they_came_from`, and Python reading `b"\xff\xfe\x00not utf-8\r\n"` back after a Rust save |
 
 **The lock excludes across the two implementations** (the real Python `Store` and the real
 Rust one, separate processes, one state directory):
 
 | Guarantee | Test |
 |---|---|
-| Python holds the lock: Rust's save is still waiting after 400 ms, and completes when Python lets go; both records are there, read by both | `python_holds_rust_waits_then_saves` |
+| Python holds the lock: Rust's save is still waiting after 1.5 s, and completes when Python lets go; both records are there, read by both | `python_holds_rust_waits_then_saves` |
 | The reverse | `rust_holds_python_waits_then_saves` |
 | Python holds, short timeout: Rust says "baselines not saved: another ws held…", keeps its change pending, and the index is untouched | `python_holds_rust_gives_up_keeping_changes` |
 | The reverse, with Python's own message | `rust_holds_python_gives_up_keeping_changes` |
@@ -149,8 +149,41 @@ original's mode), `only_the_newest_fifty_sets_are_kept`,
 `manifests_from_before_why_and_mode_were_recorded_still_read`,
 `a_path_outside_home_and_checkout_goes_under_abs`.
 
+**Found in the independent review of the persistence and concurrency code, and fixed:**
+
+- *An index Python reads as valid could have been set aside as damaged, and replaced.*
+  Python writes a file name that is not UTF-8 as a lone surrogate escape (`\udce9`), and
+  accepts `NaN`; this program cannot hold either, so its parser rejected the index, classed it
+  "damaged", and the next save would have started a new index with only its own key. Now
+  "damaged" means what it means to the Python: text Python itself could not read
+  (`dotfiles/pyjson.rs` checks syntax as CPython's scanner does). An index Python reads and
+  this cannot hold is read-only here and left byte for byte as it is.
+  `an_index_python_reads_and_this_cannot_is_left_alone`,
+  `a_save_meeting_such_an_index_keeps_its_changes_and_the_index`, and against the real Python:
+  `an_index_only_python_can_read_is_left_alone`.
+- *One home spelled two ways was two homes.* `HOME=/home/u/` gave this program `/home/u/` and
+  Python `/home/u`; each then saw the other's index as another home's and silently recorded
+  nothing. The home is now normalised as Python's `Path` does.
+  `a_home_spelled_differently_is_the_same_home` (through the store as ws itself opens it).
+- *A short file could be renamed into place.* A write error that surfaces only at close (a
+  full disk or a quota on a network home) was dropped. The file is now flushed to disk and the
+  error checked before the rename; this applies to backup copies too.
+- A version number of any size is a version (read-only), not "no version" (replaceable):
+  `a_version_of_any_size_is_a_version`.
+- Numbers in fields this version does not know are written back exactly as Python wrote them:
+  `numbers_this_version_does_not_know_are_written_back_as_python_wrote_them`.
+- Nothing in a path can take a backup copy out of its set (`..`, a root, a Windows UNC
+  prefix): `nothing_in_a_path_takes_the_copy_out_of_the_set`.
+- A file saved twice in one set counts once, as in the Python: `a_file_saved_twice_counts_once`.
+- The lock is tried again until the deadline on any error, as the Python does.
+- The waiting tests now hold the lock for 1.5 s, so a slow start cannot pass for a wait.
+
 Not verified, or different on purpose:
 
+- An index holding a file name that is not UTF-8 is read-only to this program. Managed
+  targets come from `config.toml` and the checkout, so such a key is not expected; if one
+  appears after the Python is gone, baselines on that host cannot be recorded until it is
+  removed. The message says why.
 - A home directory or a backed-up path that is not valid UTF-8 is written to the index and
   the manifest with replacement characters. The Python would have raised. Neither is tested.
 - On Windows a rename onto the index is retried for at most a second on "access denied" or

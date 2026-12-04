@@ -34,5 +34,7 @@ anyhow = "1"
 # Local time for backup set names (the Python used it; the names are parsed back), UTC for records.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # preserve_order: a record's fields, known or not, are written back in the order they were read.
-serde_json = { version = "1", features = ["preserve_order"] }
+# arbitrary_precision: a number in a field this version does not know is written back exactly
+# as it was read, whatever its size or spelling.
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "0.10"

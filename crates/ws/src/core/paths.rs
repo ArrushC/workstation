@@ -20,6 +20,14 @@ pub fn home() -> Result<PathBuf> {
     }
 }
 
+/// The home directory as the index records it: the text Python's `str(Path.home())` gives,
+/// so both implementations name one home the same way. That is the path with repeated
+/// separators, `.` components and a trailing separator removed (`/home/u/` is `/home/u`).
+pub fn home_string() -> Result<String> {
+    let normal: PathBuf = home()?.components().collect();
+    Ok(normal.to_string_lossy().into_owned())
+}
+
 /// This host's checkout: mise's global config directory.
 pub fn repo() -> Result<PathBuf> {
     match env("WS_REPO") {

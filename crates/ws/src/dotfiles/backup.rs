@@ -32,7 +32,8 @@ pub struct BackupSet {
     dir: Option<PathBuf>,
     /// (original, its copy), in the order saved.
     pub saved: Vec<(PathBuf, PathBuf)>,
-    reasons: Vec<String>,
+    /// original -> why it was saved (the last reason, if it was saved twice).
+    reasons: BTreeMap<PathBuf, String>,
 }
 
 impl BackupSet {
@@ -46,7 +47,7 @@ impl BackupSet {
             home: home.to_path_buf(),
             dir: None,
             saved: Vec::new(),
-            reasons: Vec::new(),
+            reasons: BTreeMap::new(),
         }
     }
 
@@ -115,14 +116,14 @@ impl BackupSet {
         )?;
 
         self.saved.push((path.to_path_buf(), dest.clone()));
-        self.reasons.push(why.to_string());
+        self.reasons.insert(path.to_path_buf(), why.to_string());
         Ok(Some(dest))
     }
 
     /// How many files were saved for each reason.
     pub fn counts(&self) -> BTreeMap<String, usize> {
         let mut counts = BTreeMap::new();
-        for why in &self.reasons {
+        for why in self.reasons.values() {
             *counts.entry(why.clone()).or_insert(0) += 1;
         }
         counts
@@ -173,22 +174,27 @@ fn mode_of(path: &Path) -> String {
 /// (the checkout first: it lies inside the home), else under `abs/` by its whole path, the
 /// Windows drive letter without its colon.
 fn backup_rel(path: &Path, repo: &Path, home: &Path) -> PathBuf {
-    for (prefix, root) in [("repo", repo), ("home", home)] {
-        if let Ok(rel) = path.strip_prefix(root) {
-            return Path::new(prefix).join(rel);
-        }
-    }
-    let mut rel = PathBuf::from("abs");
-    for part in path.components() {
+    let (mut rel, rest) = [("repo", repo), ("home", home)]
+        .into_iter()
+        .find_map(|(prefix, root)| Some((PathBuf::from(prefix), path.strip_prefix(root).ok()?)))
+        .unwrap_or((PathBuf::from("abs"), path));
+    // Only plain names go into the set's path: a root, a `..` or a Windows prefix pushed onto
+    // it would put the copy outside the set (a `\\\\server\\share` prefix would replace it whole).
+    for part in rest.components() {
         match part {
+            Component::Normal(name) => rel.push(name),
             Component::Prefix(prefix) => {
-                let drive = prefix.as_os_str().to_string_lossy().replace(':', "");
+                let drive: String = prefix
+                    .as_os_str()
+                    .to_string_lossy()
+                    .chars()
+                    .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                    .collect();
                 if !drive.is_empty() {
                     rel.push(drive);
                 }
             }
-            Component::RootDir => {}
-            other => rel.push(other),
+            Component::RootDir | Component::CurDir | Component::ParentDir => {}
         }
     }
     rel
@@ -236,7 +242,9 @@ pub fn backup_sets(store_root: &Path) -> Vec<(PathBuf, Vec<Entry>)> {
     sets.reverse();
     sets.into_iter()
         .map(|dir| {
-            let manifest = std::fs::read_to_string(dir.join("MANIFEST.tsv")).unwrap_or_default();
+            // Read as bytes: one line that is not UTF-8 must not hide the rest of the set.
+            let manifest = std::fs::read(dir.join("MANIFEST.tsv")).unwrap_or_default();
+            let manifest = String::from_utf8_lossy(&manifest);
             let entries = manifest
                 .lines()
                 .filter_map(|line| {
@@ -385,6 +393,38 @@ mod tests {
         assert_eq!(
             backup_rel(Path::new(r"D:\data\x"), repo, home),
             Path::new(r"abs\D\data\x")
+        );
+    }
+
+    #[test]
+    fn nothing_in_a_path_takes_the_copy_out_of_the_set() {
+        let home = Path::new("/home/u");
+        let repo = Path::new("/home/u/.config/mise");
+        assert_eq!(
+            backup_rel(Path::new("/home/u/a/../../../etc/x"), repo, home),
+            Path::new("home/a/etc/x")
+        );
+        assert_eq!(
+            backup_rel(Path::new("/../../x"), repo, home),
+            Path::new("abs/x")
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            backup_rel(Path::new(r"\\server\share\dir\x"), repo, home),
+            Path::new(r"abs\servershare\dir\x")
+        );
+    }
+
+    #[test]
+    fn a_file_saved_twice_counts_once() {
+        let s = Scratch::new("twice");
+        let mut set = s.set("pre-apply");
+        let file = s.home().join("f");
+        set.save(&file, Some(b"one"), NO_BASELINE).unwrap();
+        set.save(&file, Some(b"two"), LOCAL_EDIT).unwrap();
+        assert_eq!(
+            set.counts().into_iter().collect::<Vec<_>>(),
+            [(LOCAL_EDIT.to_string(), 1)]
         );
     }
 

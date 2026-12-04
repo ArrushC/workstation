@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use super::pyjson;
 use crate::core::fs::{self, PRIVATE};
 use crate::core::{term, time};
 
@@ -75,6 +76,10 @@ pub enum IndexState {
     /// Written for another home (a scratch HOME sharing the state directory).
     OtherHome(String),
     Unreadable(String),
+    /// Valid, and readable by the Python that also writes it, but holding something this
+    /// program cannot keep in memory (a file name that is not UTF-8, `NaN`). It is live data:
+    /// never set aside as damaged.
+    Unsupported(String),
 }
 
 pub struct Store {
@@ -95,8 +100,7 @@ impl Store {
     /// The store for this host: `<state>/dotfiles`, for the current home.
     pub fn open_default() -> anyhow::Result<Store> {
         let root = crate::core::paths::state_dir()?.join("dotfiles");
-        let home = crate::core::paths::home()?;
-        Ok(Store::open(&root, &home.to_string_lossy()))
+        Ok(Store::open(&root, &crate::core::paths::home_string()?))
     }
 
     /// Open the store at `root` for `home`. An index that cannot be used is reported on
@@ -136,6 +140,10 @@ impl Store {
             IndexState::Unreadable(why) => term::warn(&format!(
                 "can't read {index} ({why}); baselines are read-only until it can be read."
             )),
+            IndexState::Unsupported(why) => term::warn(&format!(
+                "{index} holds something this ws can't represent ({why}), so baselines are read-only here: \
+                 nothing is recorded or removed."
+            )),
             IndexState::OtherHome(_) => {}
         }
         store.state = state;
@@ -156,7 +164,10 @@ impl Store {
     pub fn read_only(&self) -> bool {
         matches!(
             self.state,
-            IndexState::OtherVersion(_) | IndexState::OtherHome(_) | IndexState::Unreadable(_)
+            IndexState::OtherVersion(_)
+                | IndexState::OtherHome(_)
+                | IndexState::Unreadable(_)
+                | IndexState::Unsupported(_)
         )
     }
 
@@ -170,7 +181,8 @@ impl Store {
             IndexState::Damaged(why)
             | IndexState::OtherVersion(why)
             | IndexState::OtherHome(why)
-            | IndexState::Unreadable(why) => why,
+            | IndexState::Unreadable(why)
+            | IndexState::Unsupported(why) => why,
             IndexState::Ok | IndexState::Missing => "",
         }
     }
@@ -260,6 +272,12 @@ impl Store {
         match &state {
             IndexState::OtherVersion(why) | IndexState::OtherHome(why) => {
                 term::warn(&format!("baselines not saved: {index} {why}"));
+                return false;
+            }
+            IndexState::Unsupported(why) => {
+                term::warn(&format!(
+                    "baselines not saved: {index} holds something this ws can't represent ({why})"
+                ));
                 return false;
             }
             IndexState::Unreadable(why) => {
@@ -398,7 +416,18 @@ impl Store {
         };
         let data: Value = match serde_json::from_slice(&raw) {
             Ok(data) => data,
-            Err(error) => return (IndexState::Damaged(format!("not JSON: {error}")), none()),
+            // Damaged only if the Python could not read it either. Text it accepts and this
+            // cannot hold (a lone surrogate from a file name that is not UTF-8, NaN) is a
+            // valid index: read-only here, and left exactly as it is.
+            Err(error) => {
+                let python_reads_it = std::str::from_utf8(&raw).is_ok_and(pyjson::python_accepts);
+                let state = if python_reads_it {
+                    IndexState::Unsupported(error.to_string())
+                } else {
+                    IndexState::Damaged(format!("not JSON: {error}"))
+                };
+                return (state, none());
+            }
         };
         let Value::Object(mut data) = data else {
             return (IndexState::Damaged("not a JSON object".into()), none());
@@ -417,15 +446,14 @@ impl Store {
                 );
             }
         }
+        // An integer of any size is a version (Python has no upper limit); anything else,
+        // `true` and `1.0` included, is no version at all.
         let version = match data.get("version") {
-            Some(Value::Number(n)) if n.is_i64() || n.is_u64() => n.as_i64(),
+            Some(Value::Number(n)) if is_integer(&n.to_string()) => n.to_string(),
             _ => return (IndexState::Damaged("no format version".into()), none()),
         };
-        if version != Some(VERSION) {
-            let shown = data
-                .get("version")
-                .map(Value::to_string)
-                .unwrap_or_default();
+        if version != VERSION.to_string() {
+            let shown = version;
             return (
                 IndexState::OtherVersion(format!(
                     "is format version {shown}, and this ws reads version {VERSION}"
@@ -476,9 +504,8 @@ impl Store {
             match file.try_lock() {
                 Ok(()) => return Ok(StoreLock { file }),
                 Err(std::fs::TryLockError::WouldBlock) => {}
-                Err(std::fs::TryLockError::Error(error)) => {
-                    return Err(format!("can't lock {} ({error})", path.display()));
-                }
+                // Tried again until the deadline, as the Python does with any error here.
+                Err(std::fs::TryLockError::Error(_)) => {}
             }
             if Instant::now() > deadline {
                 return Err(format!(
@@ -501,6 +528,12 @@ impl Drop for StoreLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();
     }
+}
+
+/// `-?digits`, as JSON writes an integer.
+fn is_integer(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn digests(files: &Map<String, Value>) -> impl Iterator<Item = &str> {
@@ -828,6 +861,93 @@ mod tests {
             );
             assert!(!store.read_only()); // its next save keeps it and starts afresh
         }
+    }
+
+    /// What Python reads and this cannot hold is somebody's live index, not a damaged one.
+    #[test]
+    fn an_index_python_reads_and_this_cannot_is_left_alone() {
+        let s = Scratch::new("unsupported");
+        let digest = "2".repeat(64);
+        let record = format!(r#"{{"sha256": "{digest}", "entry": "~/k"}}"#);
+        let indexes = [
+            // A file name that is not UTF-8, as Python's json writes it: a lone surrogate.
+            format!(
+                r#"{{"version": 1, "home": "/home/scratch", "files": {{".config/caf\udce9.conf": {record}}}}}"#
+            ),
+            format!(
+                r#"{{"version": 1, "home": "/home/scratch", "files": {{"k": {record}}}, "extra": NaN}}"#
+            ),
+            format!(
+                r#"{{"version": 1, "home": "/home/scratch", "files": {{"k": {record}}}, "extra": -Infinity}}"#
+            ),
+        ];
+        for index in indexes {
+            s.write_index(index.as_bytes());
+            let mut store = s.store();
+            assert!(
+                matches!(store.state(), IndexState::Unsupported(_)),
+                "{index}: {:?}",
+                store.state()
+            );
+            assert!(store.read_only());
+            assert!(!store.record("mine", b"m", "~/m", "t"));
+            store.forget("k");
+            assert!(store.save()); // nothing was taken on, so nothing to save
+            assert_eq!(std::fs::read(s.index()).unwrap(), index.as_bytes()); // untouched
+            assert!(s.damaged().is_empty()); // and never set aside
+        }
+    }
+
+    #[test]
+    fn a_save_meeting_such_an_index_keeps_its_changes_and_the_index() {
+        let s = Scratch::new("unsupported-meanwhile");
+        let mut store = s.store();
+        store.record("mine", b"m", "~/m", "t");
+        let theirs = br#"{"version": 1, "home": "/home/scratch", "files": {}, "n": NaN}"#;
+        s.write_index(theirs);
+        assert!(!store.save());
+        assert!(store.dirty());
+        assert_eq!(std::fs::read(s.index()).unwrap(), theirs);
+        assert!(s.damaged().is_empty());
+    }
+
+    #[test]
+    fn numbers_this_version_does_not_know_are_written_back_as_python_wrote_them() {
+        // In the spellings Python's own encoder produces (it is the only other writer).
+        let s = Scratch::new("numbers");
+        let digest = "3".repeat(64);
+        s.write_index(
+            format!(r#"{{"version": 1, "home": "/home/scratch", "files": {{"k": {{"sha256": "{digest}", "entry": "~/k", "a": 1e-07, "b": 18446744073709551616, "c": 9007199254740993.0, "d": -0.0, "e": 1e+300}}}}}}"#).as_bytes(),
+        );
+        let mut store = s.store();
+        assert_eq!(store.state(), &IndexState::Ok);
+        store.record("other", b"o", "~/o", "t");
+        assert!(store.save());
+        let raw = std::fs::read_to_string(s.index()).unwrap();
+        for kept in [
+            "\"a\": 1e-07,",
+            "\"b\": 18446744073709551616,",
+            "\"c\": 9007199254740993.0,",
+            "\"d\": -0.0,",
+            "\"e\": 1e+300\n",
+        ] {
+            assert!(raw.contains(kept), "{kept} missing from\n{raw}");
+        }
+    }
+
+    #[test]
+    fn a_version_of_any_size_is_a_version() {
+        let s = Scratch::new("bigversion");
+        s.write_index(
+            br#"{"version": 18446744073709551616, "home": "/home/scratch", "files": {}}"#,
+        );
+        let store = s.store();
+        assert!(
+            matches!(store.state(), IndexState::OtherVersion(_)),
+            "{:?}",
+            store.state()
+        );
+        assert!(store.read_only()); // not damaged: never replaced
     }
 
     #[test]

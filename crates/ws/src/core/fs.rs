@@ -60,6 +60,9 @@ fn write_then_rename(tmp: &Path, path: &Path, data: &[u8], mode: Option<u32>) ->
     }
     #[cfg(not(unix))]
     let _ = mode;
+    // A failed write can surface only now (a full disk or a quota on a network home reports
+    // at flush or close). Find out before the rename puts a short file in the real one's place.
+    file.sync_all()?;
     drop(file);
     rename_over(tmp, path)
 }
@@ -99,8 +102,10 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
             std::fs::create_dir_all(parent)?;
         }
         match make_private(path) {
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-            _ => {}
+            // Another process made it first: fine, if it is a directory.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => {}
+            Err(error) => return Err(error),
+            Ok(()) => {}
         }
     }
     #[cfg(unix)]
@@ -116,6 +121,7 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
 /// Create one directory, 0700 from the start. Fails if it exists: that is how a backup set
 /// is claimed.
 pub fn make_private(path: &Path) -> io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
