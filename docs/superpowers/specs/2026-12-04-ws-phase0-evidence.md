@@ -1,29 +1,68 @@
 # ws Phase 0: acceptance evidence
 
-Status: all criteria run except the two that need the owner's hosts (2026-12-04). Criteria are those of the design's section 14, Phase 0.
+Status: complete (2026-12-04). Verdict: proceed to phase 1, on the owner's approval. Criteria are those of the design's section 14, Phase 0.
 Every entry is labelled **verified** (run; where and what it printed), **from documentation**
 (read, not run) or **not testable here**. Runs are in `ArrushC/workstation` Actions.
+
+## Verdict
+
+All eleven criteria were run. Ten pass. One (10) passes in part: the toolchain stays out of the
+toolbelt and CI builds with it, but mise will not install it under `locked = true`; a
+one-command alternative works and the owner has accepted it as a development-only exception.
+The three criteria that would have sent the design back (4, 5, 6) pass.
+
+**Recommendation: proceed to phase 1.** GitHub Actions built and attested the program three
+times without a manual step, GitHub Releases published it immutably, and mise installed it by
+locked checksum on EL8, EL9, WSL and Windows with nothing else present. A failed publication
+left nothing published and recovered on a rerun.
 
 ## Results
 
 | # | Criterion | Label | Result |
 |---|---|---|---|
-| 1 | A version bump produces a published, immutable, attested release with no manual step | verified (GitHub Actions, twice) | pass |
+| 1 | A version bump produces a published, immutable, attested release with no manual step | verified (GitHub Actions, three releases) | pass |
 | 2 | A rerun for a published version changes nothing; a run that fails mid-way publishes nothing and recovers on rerun | verified | pass |
 | 3 | The pin PR is opened by the App and its checks run without approval | verified | pass |
 | 4 | `mise lock` verifies the attestation and records provenance for both platforms | verified | pass |
 | 5 | With only git and curl, "install mise, then install the one tool" works under `locked = true` before `miserc.toml` exists and installs nothing else | verified (EL8 and EL9 containers; WSL) | pass |
 | 6 | Installing from a scratch copy of config and lock lands in the normal install directory | verified (EL8 and EL9 containers) | pass |
-| 7 | The binary runs on EL8, EL9, WSL, Windows, from PowerShell 5.1 and from a hook before the tools phase | verified in containers, on WSL and on a Windows runner; real EL8 and Windows hosts pending (owner) | pass so far |
-| 8 | Windows: N+1 installs while N runs; endpoint security does not interfere | pending (owner's host) | |
+| 7 | The binary runs on EL8, EL9, WSL, Windows, from PowerShell 5.1 and from a hook before the tools phase | verified, including a native RHEL 8.10 host with a directory account and a native Windows host | pass |
+| 8 | Windows: N+1 installs while N runs; endpoint security does not interfere | verified (native Windows host) | pass |
 | 9 | `mise prune` with the exclusion keeps a non-pinned version; `mise uninstall` removes it | verified (EL8 and EL9 containers) | pass |
-| 10 | The Rust pin stays out of the toolbelt; a developer can add it; CI builds with it | verified, with one part failing as designed and a working alternative | partial: see below |
+| 10 | The Rust pin stays out of the toolbelt; a developer can add it; CI builds with it | verified; the locked install is refused, a scoped alternative works | partial, accepted |
 | 11 | A tampered checksum fails the install | verified (EL8, EL9 containers; Windows runner) | pass |
+
+## Outstanding limitations
+
+- **Native EL9 outside WSL**: not testable here (no such host identified). EL9 is covered by
+  containers and by WSL AlmaLinux 9.8.
+- **Cold start on a real machine**: criterion 5 ran in clean containers. On the real hosts
+  mise was already installed; a first-ever bootstrap of a real machine is a phase 4 test.
+- **The placeholder is not the program**: it resolves no user, opens no files and runs for
+  milliseconds. That a static musl binary starts under an SSSD account is verified; that the
+  real `ws` never looks a user up through libc is a phase 1 rule with its own test.
+- **Endpoint security** was quiet for a 250 KB placeholder on one Windows laptop on one day.
+  A larger binary that spawns processes and rewrites dotfiles may be judged differently.
+- **Token-less install on Windows**: the Linux legs ran with an empty environment; the
+  Windows runner had a token from the mise action, and the owner's laptop may have one too.
+- **Rust through mise** needs lock mode off for that one command (accepted). Phase 1 wraps it
+  in a task and checks that the overrides appear nowhere else.
+- **`check-repo` is a placeholder** and gives no compatibility guarantee until phase 1.
+- **The pin PR (#175) is unmerged by design.** No workstation has the tool pinned; the
+  "pin merged, hosts update" path is first exercised in phase 1.
+- **Deferred review minors** (accepted for phase 0, to revisit before production use): the
+  Rust CI also runs on toolbelt bumps; a hand-pushed `ws-v*` tag with no release reads as
+  published; re-running an old unpublished run would publish a lower version that GitHub marks
+  "Latest" (the pin is unaffected); unauthenticated mise in CI containers could meet GitHub's
+  anonymous rate limit.
+- **Repository rules** recommended in the design (6.3) are not enabled; that is the owner's
+  decision.
 
 ## Detail
 
 **1. Release.** Merge of #174 (`b1a6020`) started run 47333245224 with no manual step; all nine
-jobs succeeded. `gh release view ws-v0.0.1`: not a draft, `isImmutable: true`, target
+jobs succeeded. The same happened unattended for 0.0.3 (#178, `6fe19e7`, run 47348314653:
+published, immutable, both assets, pin PR moved to 0.0.3). `gh release view ws-v0.0.1`: not a draft, `isImmutable: true`, target
 `b1a6020`, assets `ws-0.0.1-x86_64-unknown-linux-musl.tar.gz` (209,150 bytes) and
 `ws-0.0.1-x86_64-pc-windows-msvc.zip` (125,022 bytes). `gh attestation verify <asset> --repo
 ArrushC/workstation` exits 0 for both; the attestation names
@@ -109,11 +148,49 @@ listed by `mise prune --dry-run`, not listed and not removed with
   `mise bootstrap --only dotfiles` printed `HOOK-pre-dotfiles: ws-spike 0.0.2 (72d345b5fa5c)`
   under "pre-dotfiles hooks", before "dotfiles", with only that one tool installed.
 
-Pending (owner): the EL8 directory-account host and the real Windows host, with the commands
-in the design's Appendix A4.
+- A native RHEL 8.10 host with an SSSD directory account (run by the owner with the command
+  in the design's Appendix A4):
 
-**8. Windows, N running while N+1 installs.** Pending (owner). The placeholder has a bounded
-`hold` command, so this is tested with a real running process.
+  ```
+  mise ████████████████ 1/1 · installed 1 tool in 525ms
+  runs: ws-spike 0.0.3 (6fe19e784df0)
+  installed under: data/installs/github-arrush-c-workstation/0.0.3
+  installed tools: github-arrush-c-workstation
+  account: <redacted>; entries in /etc/passwd: 0; glibc: 2.28; os: Red Hat Enterprise Linux 8.10 (Ootpa)
+  mise: 2026.12.0; scratch size: 6.8M
+  RESULT: completed
+  ```
+
+  The only warnings were mise announcing 2026.12.2.
+- Native Windows host (the owner's laptop, Windows PowerShell 5.1.26100.9711): `installed 1
+  tool in 750ms`, `pinned runs: ws-spike 0.0.3 (6fe19e784df0)`.
+
+**8. Windows, N running while N+1 installs (native host, run by the owner).** With 0.0.2
+started as `ws-spike.exe hold 300`:
+
+```
+--- install the pinned version while the older one runs
+    mise ✓ github:ArrushC/workstation@0.0.3  212ms  … installed 1 tool in 234ms
+older still running: True
+pinned runs: ws-spike 0.0.3 (6fe19e784df0)
+older runs:  ws-spike 0.0.2 (72d345b5fa5c)
+--- uninstall the older version while it runs (may fail)
+    mise ERROR failed to remove: …\installs\github-arrush-c-workstation\0.0.2
+    A file under it is in use. …
+    mise ERROR Access is denied. (os error 5)
+    (exit 1)
+older directory still there: True; process still running: True
+--- uninstall the older version after it exited
+    mise ✓ github:ArrushC/workstation@0.0.2  1ms
+pinned still runs: ws-spike 0.0.3 (6fe19e784df0)
+RESULT: completed
+```
+
+So a new version installs beside a running one, a running version cannot be removed and is
+left intact, and it can be removed once it exits: what the design's retention rule (section
+9) assumes. No endpoint-security prompt, block or quarantine was observed. The run used an
+earlier form of the command than Appendix A4 now holds; the later form adds assertions and
+was not re-run on Windows.
 
 **10. Rust pin.**
 

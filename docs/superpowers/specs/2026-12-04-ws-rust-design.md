@@ -1,6 +1,7 @@
 # ws in Rust: design and phase plan
 
-Date: 2026-12-04. Status: for review. Nothing here is built yet.
+Date: 2026-12-04. Status: approved; phase 0 complete (see
+`2026-12-04-ws-phase0-evidence.md`). Phase 1 awaits the owner's approval.
 
 ## 1. Intent
 
@@ -601,8 +602,10 @@ If 5, 6 or 4 fails, the design returns for revision before any port.
 
 - (Phase 0 has since verified the mise behaviour in criteria 4, 5, 6 and 9, and found
   criterion 10's limit; see `2026-12-04-ws-phase0-evidence.md`.)
-- On a real Windows host: only a GitHub Windows runner has run the binary and the install.
-- Check Point's reaction to a new unsigned executable.
+- (Phase 0 also ran the install and the binary on a native Windows host and a native EL8
+  host with a directory account.)
+- Endpoint security's reaction to the real program: quiet for the placeholder on one Windows
+  host, which says little about a larger binary that spawns processes and rewrites dotfiles.
 - A native (non-WSL) EL9 host: none identified; containers stand in until one is.
 - Where lint's 33 s goes: not profiled.
 - Whether a repository ruleset can let the App bypass required checks on this account (6.3).
@@ -650,60 +653,149 @@ Then delete the `.pem` (the App page can issue a new one). Keep it out of the ch
 
 **A4. Host tests (criteria 7 and 8).** Each runs in a throwaway directory, installs one tool
 there, and deletes it. Nothing is applied to the real home, no dotfile or setting changes, no
-sudo, no elevation. The downloads are this repository's own release assets from github.com,
-through the mise already on the host. On a managed host stay inside what its policy allows: if
-endpoint security blocks, quarantines or prompts, stop and record that as the result; do not
-allow-list, disable or work around it.
+sudo, no elevation, and no environment variable is left changed. The downloads are this
+repository's own release assets from github.com, through the mise already on the host. On a
+managed host stay inside what its policy allows: if endpoint security blocks, quarantines or
+prompts, stop and record that as the result; do not allow-list, disable or work around it.
 
-Linux (the EL8 directory-account host). Run on WSL AlmaLinux 9.8 on 2026-12-04 exactly as
-written:
+Both stop at the first unexpected failure with a `RESULT: stopped:` line, check that the
+install path is inside their own scratch directory before running or removing anything, and
+clean up on any exit.
+
+Linux. Run as written on WSL AlmaLinux 9.8 and on a RHEL 8.10 host with a directory account,
+2026-12-04:
 
 ```sh
-cd /tmp && t=$(mktemp -d) &&
-git clone -q --depth 1 --branch automation/ws-pin https://github.com/ArrushC/workstation.git "$t/xdg/mise" &&
-(cd /tmp && env -u MISE_CONFIG_DIR -u MISE_ENV XDG_CONFIG_HOME="$t/xdg" MISE_DATA_DIR="$t/data" \
-  MISE_CACHE_DIR="$t/cache" MISE_STATE_DIR="$t/state" sh -c '
-    mise install github:ArrushC/workstation 2>&1 | tail -1
-    "$(mise where github:ArrushC/workstation 2>/dev/null)/ws-spike" --version
-    ls "$MISE_DATA_DIR/installs"')
-echo "account: $(id -un); in /etc/passwd: $(grep -c "^$(id -un):" /etc/passwd); glibc: $(ldd --version | head -1 | awk '{print $NF}')"
-rm -rf "$t"
+bash <<'EOF'
+set -euo pipefail
+tool=github:ArrushC/workstation
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+git clone -q --depth 1 --branch automation/ws-pin https://github.com/ArrushC/workstation.git "$t/xdg/mise"
+scratch() { (cd /tmp && env -u MISE_CONFIG_DIR -u MISE_ENV -u MISE_LOCKED XDG_CONFIG_HOME="$t/xdg" \
+  MISE_DATA_DIR="$t/data" MISE_CACHE_DIR="$t/cache" MISE_STATE_DIR="$t/state" "$@"); }
+scratch mise install "$tool" 2>&1 | tail -1
+dir=$(scratch mise where "$tool" 2>/dev/null)
+case "$dir" in
+"$t"/data/installs/*) ;;
+*) echo "RESULT: stopped: install path is outside the scratch directory: $dir"; exit 1 ;;
+esac
+bin="$dir/ws-spike"
+[ -x "$bin" ] || { echo "RESULT: stopped: no executable at $bin"; exit 1; }
+version=$("$bin" --version) || { echo "RESULT: stopped: ws-spike exited $?"; exit 1; }
+case "$version" in
+"ws-spike "*" ("*")") ;;
+*) echo "RESULT: stopped: unexpected version output: $version"; exit 1 ;;
+esac
+tools=$(ls "$t/data/installs")
+passwd_entries=$(grep -c "^$(id -un):" /etc/passwd || true)
+echo "runs: $version"
+echo "installed under: ${dir#"$t"/}"
+echo "installed tools: $(echo $tools)"
+echo "account: $(id -un); entries in /etc/passwd: $passwd_entries; glibc: $(ldd --version | head -1 | awk '{print $NF}'); os: $(. /etc/os-release && echo "$PRETTY_NAME")"
+echo "mise: $(mise --version | awk '{print $1}'); scratch size: $(du -sh "$t" | cut -f1)"
+echo "RESULT: completed"
+EOF
 ```
 
-Expected: `installed 1 tool`, `ws-spike <pinned version> (<commit>)`, one directory
-`github-arrush-c-workstation`. On a directory (SSSD) account the `/etc/passwd` count is 0.
-
-Windows, in Windows PowerShell 5.1 (`powershell`, not `pwsh`). Not yet run anywhere but a
-GitHub runner; `MISE_CONFIG_DIR` is used because that is the form the runner check exercised:
+Windows, in Windows PowerShell 5.1 (`powershell`, not `pwsh`). An earlier form of this block
+ran successfully on a native host on 2026-12-04. This form adds what the owner asked for
+afterwards (exit codes of direct invocations, an assertion that the older process is still
+running, path checks before running or removing) and **has not been run**:
 
 ```powershell
-$t = Join-Path $env:TEMP ("ws-spike-" + [guid]::NewGuid().ToString('N'))
-$tool = 'github:ArrushC/workstation'
-git clone -q --depth 1 --branch automation/ws-pin https://github.com/ArrushC/workstation.git "$t\mise"
-$env:MISE_CONFIG_DIR = "$t\mise"; $env:MISE_DATA_DIR = "$t\data"; $env:MISE_CACHE_DIR = "$t\cache"; $env:MISE_STATE_DIR = "$t\state"
-Set-Location $env:TEMP
+& {
+    $ErrorActionPreference = 'Stop'
+    $tool = 'github:ArrushC/workstation'
+    $older = '0.0.2'
+    $names = 'MISE_CONFIG_DIR', 'MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_STATE_DIR', 'MISE_LOCKED'
+    $saved = @{}
+    foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n, 'Process') }
+    $start = Get-Location
+    $t = Join-Path $env:TEMP ('ws-spike-' + [guid]::NewGuid().ToString('N'))
+    $proc = $null
 
-# Criterion 7: the pinned version installs and runs.
-mise install $tool
-$new = mise where $tool 2>$null
-& "$new\ws-spike.exe" --version
-Get-ChildItem "$t\data\installs" | Select-Object Name
+    function Step([string]$What, [string]$Command, [switch]$MayFail) {
+        Write-Host "--- $What"
+        $out = & cmd.exe /d /c "$Command 2>&1"
+        $code = $LASTEXITCODE
+        $out | ForEach-Object { Write-Host "    $_" }
+        if ($MayFail) { Write-Host "    (exit $code)" }
+        elseif ($code -ne 0) { throw "$What failed (exit $code)" }
+    }
+    # Only ever run or remove something inside this run's own scratch directory.
+    function Assert-Inside([string]$Path) {
+        $root = [IO.Path]::GetFullPath("$t\data\installs").TrimEnd('\') + '\'
+        $full = [IO.Path]::GetFullPath($Path)
+        if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "path is outside the scratch directory: $full"
+        }
+    }
+    function Get-Version([string]$Exe) {
+        Assert-Inside $Exe
+        if (-not (Test-Path $Exe)) { throw "no executable at $Exe" }
+        $line = & $Exe --version
+        if ($LASTEXITCODE -ne 0) { throw "$Exe exited $LASTEXITCODE" }
+        if ($line -notlike 'ws-spike * (*)') { throw "unexpected version output: $line" }
+        return $line
+    }
 
-# Criterion 8: an older version keeps running while the pinned one is installed again.
-mise uninstall "$tool"                       # back to nothing installed
-$env:MISE_LOCKED = '0'; mise install "$tool@0.0.1"; Remove-Item Env:MISE_LOCKED
-$old = Join-Path (Split-Path -Parent $new) '0.0.1'
-$p = Start-Process -FilePath "$old\ws-spike.exe" -ArgumentList 'hold', '300' -PassThru -WindowStyle Hidden
-mise install $tool                           # installs the pinned version beside it
-"old still running: $(-not $p.HasExited)"
-& "$new\ws-spike.exe" --version
-& "$old\ws-spike.exe" --version
-mise uninstall "$tool@0.0.1"                 # expected to fail while the process runs: record what it says
-Stop-Process -Id $p.Id; Start-Sleep 1
-mise uninstall "$tool@0.0.1"                 # now it should go
+    try {
+        Step 'clone the pin branch into a temp directory' "git clone -q --depth 1 --branch automation/ws-pin https://github.com/ArrushC/workstation.git `"$t\mise`""
+        $env:MISE_CONFIG_DIR = "$t\mise"; $env:MISE_DATA_DIR = "$t\data"
+        $env:MISE_CACHE_DIR = "$t\cache"; $env:MISE_STATE_DIR = "$t\state"
+        [Environment]::SetEnvironmentVariable('MISE_LOCKED', $null, 'Process')
+        Set-Location $env:TEMP
 
-Remove-Item Env:MISE_CONFIG_DIR, Env:MISE_DATA_DIR, Env:MISE_CACHE_DIR, Env:MISE_STATE_DIR
-Remove-Item -Recurse -Force $t
+        Step 'install the pinned version' "mise install $tool"
+        $new = (& cmd.exe /d /c "mise where $tool 2>nul" | Select-Object -Last 1)
+        if ($LASTEXITCODE -ne 0 -or -not $new) { throw 'mise where failed' }
+        $new = $new.Trim()
+        Assert-Inside $new
+        Write-Host ("pinned runs: " + (Get-Version "$new\ws-spike.exe"))
+        Write-Host ("installed tools: " + ((Get-ChildItem -Directory "$t\data\installs").Name -join ', '))
+
+        Step 'remove it again' "mise uninstall $tool"
+        $env:MISE_LOCKED = '0'
+        Step "install the older $older" "mise install $tool@$older"
+        [Environment]::SetEnvironmentVariable('MISE_LOCKED', $null, 'Process')
+        $old = Join-Path (Split-Path -Parent $new) $older
+        Assert-Inside $old
+        $proc = Start-Process -FilePath "$old\ws-spike.exe" -ArgumentList 'hold', '300' -PassThru -WindowStyle Hidden
+        Start-Sleep -Seconds 1
+        if ($proc.HasExited) { throw 'the older version did not stay running' }
+
+        Step 'install the pinned version while the older one runs' "mise install $tool"
+        if ($proc.HasExited) { throw 'the older process ended when the pinned version was installed' }
+        Write-Host 'older still running: True'
+        Write-Host ("pinned runs: " + (Get-Version "$new\ws-spike.exe"))
+        Write-Host ("older runs:  " + (Get-Version "$old\ws-spike.exe"))
+
+        Step 'uninstall the older version while it runs (may fail)' "mise uninstall $tool@$older" -MayFail
+        Write-Host ("older directory still there: " + (Test-Path $old) + "; process still running: " + (-not $proc.HasExited))
+
+        Stop-Process -Id $proc.Id -Force
+        $proc.WaitForExit(5000) | Out-Null
+        $proc = $null
+        if (Test-Path $old) { Step 'uninstall the older version after it exited' "mise uninstall $tool@$older" }
+        if (Test-Path $old) { throw 'the older version is still installed after its process ended' }
+        Write-Host ("pinned still runs: " + (Get-Version "$new\ws-spike.exe"))
+        Write-Host 'RESULT: completed'
+    } catch {
+        Write-Host "RESULT: stopped: $_"
+    } finally {
+        if ($proc -and -not $proc.HasExited) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            $proc.WaitForExit(5000) | Out-Null
+        }
+        foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n], 'Process') }
+        Set-Location $start
+        if ((Test-Path $t) -and $t.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) {
+            Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
+            if (Test-Path $t) { Write-Host "left behind, delete by hand: $t" }
+        }
+    }
+}
 ```
 
-The `hold` process ends by itself after 300 seconds if anything above stops early.
+The `hold` process ends by itself after 300 seconds if anything stops early.
