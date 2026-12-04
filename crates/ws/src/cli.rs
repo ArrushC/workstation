@@ -4,13 +4,14 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-use crate::{forward, version};
+use crate::core::paths;
+use crate::{commands, forward, version};
 
 /// The Python CLI's subcommands that this program now runs itself. `wslib/cli.py` holds the
 /// same list under the same name, and a test keeps the two equal: Python hands exactly these
 /// to this program, and this program hands everything else to Python, so no command can be
 /// passed back and forth.
-pub const NATIVE: &[&str] = &[];
+pub const NATIVE: &[&str] = &["edit", "diff", "status", "record", "update"];
 
 /// Commands that exist only here; the Python never had them.
 pub const OWN: &[&str] = &["--version", "check-repo"];
@@ -22,11 +23,26 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
             println!("{}", version::line());
             ExitCode::SUCCESS
         }
-        "check-repo" => check_repo(&args[1..]),
+        "check-repo" => guarded(|| check_repo(&args[1..])),
+        "edit" | "diff" | "status" | "record" | "update" => commands::delegated(first, &args[1..]),
         // Everything else is the Python's until it is ported, including search words for the
         // palette and `--help`.
         _ => forward::to_python(&args),
     }
+}
+
+/// Run a command that reads this checkout's own data, unless this binary is older than the
+/// one the checkout pins: an old binary must not interpret a newer checkout. The pass-through
+/// commands and `update` are never guarded: `update` is how a host gets the newer binary.
+fn guarded(run: impl FnOnce() -> ExitCode) -> ExitCode {
+    let pinned = paths::repo().ok().and_then(|repo| version::pinned(&repo));
+    if let Some(refusal) =
+        version::refusal(&version::current(), version::is_dev(), pinned.as_deref())
+    {
+        eprintln!("ws: {refusal}");
+        return ExitCode::FAILURE;
+    }
+    run()
 }
 
 /// Phase 1 replaces this with real checks (plan, task 7.1). Until then it accepts every tree

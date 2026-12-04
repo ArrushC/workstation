@@ -83,11 +83,23 @@ class NativeDispatch(Scratch):
         from wslib import palette
         from wslib.catalog import Action
 
+        # The real list: `status` is the binary's own since phase 1, stage 2.
+        self.assertIn("status", cli.NATIVE)
         action = Action(id="t", title="t", kind="read", ws=["status", "--json"])
-        with mock.patch.object(cli, "NATIVE", ("status",)), self.started_by_the_binary():
+        with self.started_by_the_binary():
             rc = palette.dispatch(action)
         self.assertEqual(rc, 5)
         self.assertEqual(self.calls.read_text(), "status --json|2\n")
+
+    def test_every_catalogue_ws_action_for_a_native_command_reaches_the_binary(self):
+        from wslib import catalog, palette
+
+        native = [a for a in catalog.load().actions if a.runner == "ws" and a.ws and a.ws[0] in cli.NATIVE and not a.pick]
+        self.assertTrue(native, "the catalogue has ws actions for native commands")
+        with self.started_by_the_binary(), mock.patch.object(palette.ui, "confirm", return_value=True):
+            for action in native:
+                self.assertEqual(palette.dispatch(action, yes=True), 5, action.id)
+        self.assertEqual(len(self.calls.read_text().splitlines()), len(native))
 
     def test_a_native_command_with_no_binary_says_what_to_run(self):
         from contextlib import redirect_stderr

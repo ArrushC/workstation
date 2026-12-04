@@ -13,7 +13,7 @@ SUBCOMMANDS = (*COMPLETED, "baseline", "complete")
 # The subcommands the ws binary (crates/ws) runs itself. Its cli::NATIVE is the same list; a
 # test there keeps the two equal. _main hands exactly these to the binary, and the binary
 # hands everything else to this program, so no command is passed back and forth.
-NATIVE = ()
+NATIVE = ("edit", "diff", "status", "record", "update")
 
 
 def _reconcile_parser() -> argparse.ArgumentParser:

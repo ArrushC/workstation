@@ -59,29 +59,7 @@ pub fn to_python(args: &[OsString]) -> ExitCode {
     if let Ok(me) = std::env::current_exe() {
         command.env(SELF_ENV, me);
     }
-    run(command, &python)
-}
-
-/// On Unix this process becomes the Python: its exit status, its signals and Ctrl-C at one of
-/// its prompts then behave exactly as if the shell had started it, and nothing waits behind it.
-#[cfg(unix)]
-fn run(mut command: Command, python: &std::path::Path) -> ExitCode {
-    use std::os::unix::process::CommandExt;
-    let error = command.exec(); // returns only if it could not start
-    eprintln!("ws: could not start {}: {error}", python.display());
-    ExitCode::from(process::NOT_FOUND)
-}
-
-/// Windows has no exec: start it and wait.
-#[cfg(not(unix))]
-fn run(mut command: Command, python: &std::path::Path) -> ExitCode {
-    match command.status() {
-        Ok(status) => process::exit_code(status),
-        Err(error) => {
-            eprintln!("ws: could not start {}: {error}", python.display());
-            ExitCode::from(process::NOT_FOUND)
-        }
-    }
+    process::hand_over(command, &python)
 }
 
 /// `ws.py`: in the checkout, unless a test or a development run names another.
