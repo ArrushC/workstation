@@ -442,28 +442,123 @@ fn something_of_the_wrong_kind_in_the_way_stops_it() {
     }
 }
 
+/// Arguments that are not passed on, as mise 2026.12.0 reads them (measured: it takes its
+/// global `-C`/`-E` after a subcommand, in every spelling here; lets short options share a
+/// dash; and runs a bare word as a subcommand, `unapply` among them).
+const REFUSED_ARGS: &[&[&str]] = &[
+    &["-C", "/x"],
+    &["-C/x"],
+    &["-C=/x"],
+    &["-nC", "/x"],
+    &["--cd", "/x"],
+    &["--cd=/x"],
+    &["-E", "x"],
+    &["-Ex"],
+    &["-yE", "x"],
+    &["--env=x"],
+    &["--from", "u"],
+    &["--adopt=o/r"],
+    &["--update"],
+    &["--prompt-vars"],
+    &["--config-dir", "d"],
+    &["--from-dir=d"],
+    &["--replace-history"],
+    &["--take-remote-all"],
+    &["status"],
+    &["--force-dotfiles", "unapply"],
+    &["--only", "tools", "plan"],
+    &["-j", "4", "remote"],
+    &[""],
+    &["-"],
+];
+
 #[test]
-fn an_argument_that_changes_the_config_mise_applies_is_refused() {
+fn an_argument_that_changes_what_mise_applies_is_refused() {
     let host = deployed("other-config");
     host.entries(&[RC], "");
-    for args in [
-        &["-C", "/elsewhere"][..],
-        &["-C/elsewhere"],
-        &["--cd", "/elsewhere"],
-        &["--cd=/elsewhere"],
-        &["--force-dotfiles", "-E", "other"],
-        &["--env=other"],
-    ] {
+    for args in REFUSED_ARGS {
         let seen = run(&host, args);
         assert_eq!(seen.code, 1, "{args:?}: {seen:?}");
         assert!(
-            seen.err.contains("changes which config mise applies"),
+            seen.err.starts_with("wsa: refusing: "),
             "{args:?}: {seen:?}"
         );
+        assert!(seen.err.contains("Nothing applied."), "{args:?}: {seen:?}");
         assert_eq!(bootstraps(&host), Vec::<String>::new(), "{args:?}");
     }
-    // After `--` it is not mise's option any more.
-    assert_eq!(run(&host, &["--", "-C"]).code, 0);
+    assert_eq!(calls(&host, "bootstrap"), 0);
+}
+
+#[test]
+fn a_file_put_at_risk_while_the_backup_is_written_stops_it() {
+    // ~/.rc file is asked about and backed up. ~/.other was in sync and is saved, edited,
+    // while that copy is written: it has no copy, and the hook is about to be told to take
+    // none. The last check looks at every managed file, not only the ones just copied.
+    let host = deployed("risk-after-backup");
+    let (other_src, other) = (
+        host.repo().join("dotfiles/other"),
+        host.home().join(".other"),
+    );
+    host.write(&other_src, b"x\n");
+    host.write(&other, b"x\n");
+    host.entries(&[RC, ("~/.other", "dotfiles/other", "copy", "applied")], "");
+    assert_eq!(host.baseline("record").code, 0);
+    host.write(&live(&host), b"one\nlocal\n");
+    let seen = answered_with(
+        &host,
+        &[],
+        &[("WS_DEBUG_EDIT_AFTER_BACKUP", other.to_str().unwrap())],
+        Some("y\n"),
+        || {},
+    );
+    stopped(
+        &host,
+        &seen,
+        "~/.other changed while the backup was being written",
+    );
+    assert!(!seen.out.contains("backed up 1 file(s) first"), "{seen:?}");
+    assert_eq!(
+        std::fs::read(&other).unwrap(),
+        b"saved while the backup was written\n"
+    );
+}
+
+#[test]
+fn a_yes_about_a_render_nobody_can_see_says_so_and_still_notices_what_it_can() {
+    let unseen = "for 1 of these mise gave no diff that ws can show or check, so a yes covers whatever mise writes there";
+    // Unchanged: the question says what a yes covers, and the apply goes ahead backed up.
+    let host = a_template("unseen-same", b"# me\ncaf\xe9\n", BINARY);
+    let seen = yes(&host, || {});
+    assert_eq!(seen.code, 0, "{seen:?}");
+    assert!(seen.out.contains(unseen), "{seen:?}");
+    assert_eq!(
+        bootstraps(&host),
+        ["bootstrap --only dotfiles --yes WS_BACKED_UP=1"]
+    );
+    // The template file changed while the prompt waited: mise says the same words, and
+    // would now write something else.
+    let host = a_template("unseen-template", b"# me\ncaf\xe9\n", BINARY);
+    let seen = yes(&host, || {
+        host.write(
+            &host.repo().join("dotfiles/zshrc.tera"),
+            b"# another template\n",
+        )
+    });
+    stopped(&host, &seen, "~/.zshrc changed while you were deciding");
+    assert!(host.backup_sets().is_empty());
+    // mise's reason changed: one unknown is not another.
+    let host = a_template("unseen-reason", b"# me\ncaf\xe9\n", BINARY);
+    let seen = yes(&host, || {
+        host.write(
+            &host.dir.join("diff.txt"),
+            b"--- a\n+++ b\n@@ -1 +1 @@\n-not what is there\n+x\n",
+        )
+    });
+    stopped(&host, &seen, "~/.zshrc changed while you were deciding");
+    // A diff ws can show never carries the line.
+    let host = deployed("unseen-none");
+    host.write(&live(&host), b"one\nlocal\n");
+    assert!(!run(&host, &[]).out.contains("mise gave no diff"));
 }
 
 #[test]
@@ -481,7 +576,7 @@ fn a_save_while_the_backup_is_written_stops_it() {
     stopped(
         &host,
         &seen,
-        "~/.rc file changed while it was being backed up",
+        "~/.rc file changed while the backup was being written",
     );
     assert!(!seen.out.contains("backed up 1 file(s) first"), "{seen:?}");
 }
@@ -759,8 +854,9 @@ fn the_recheck_goes_through_mises_render() {
     let seen = yes(&host, || {});
     assert_eq!(seen.code, 0, "{seen:?}");
     // Asked for the status and for the render before the question, and both again after it.
-    assert_eq!(calls(&host, "dot status --json"), 2);
-    assert_eq!(calls(&host, "dot diff -- ~/.zshrc"), 2);
+    // and once more after the backup was written.
+    assert_eq!(calls(&host, "dot status --json"), 3);
+    assert_eq!(calls(&host, "dot diff -- ~/.zshrc"), 3);
     assert_eq!(
         bootstraps(&host),
         ["bootstrap --only dotfiles --yes WS_BACKED_UP=1"]
@@ -783,12 +879,22 @@ fn arguments_reach_mise_as_given() {
     host.entries(&[RC], "");
     let odd = [
         "--force-dotfiles",
+        "--only",
         "two words",
-        "",
         "--skip=a,b",
+        "-j",
+        "4",
+        "-j8",
+        "-vq",
+        "--jobs",
+        "2",
+        "--prune-dotfiles",
+        "-n",
         "--",
         "-h",
         "*",
+        "",
+        "-C",
     ];
     let seen = run(&host, &odd);
     assert_eq!(seen.code, 0, "{seen:?}");
@@ -1440,6 +1546,58 @@ mod against_python {
             ("nothing-managed", |_| {}),
         ] {
             compare(name, setup);
+        }
+    }
+
+    /// The argument rules, which the Python was given too: the same refusals, word for word,
+    /// and the same arguments passed on.
+    #[test]
+    fn arguments_are_refused_and_passed_on_alike() {
+        let Some(python) = python() else { return };
+        let passed: &[&[&str]] = &[
+            &[
+                "--force-dotfiles",
+                "--only",
+                "tools",
+                "--skip=task",
+                "-j",
+                "4",
+                "-j8",
+                "-vq",
+            ],
+            &[
+                "--jobs",
+                "2",
+                "--prune-dotfiles",
+                "-n",
+                "--",
+                "anything",
+                "-C",
+            ],
+        ];
+        for (n, args) in REFUSED_ARGS.iter().chain(passed).enumerate() {
+            let py_host = Host::new(&format!("apply-py-args-{n}"));
+            let rs_host = Host::new(&format!("apply-rs-args-{n}"));
+            in_sync(&py_host);
+            in_sync(&rs_host);
+            let mut old = Command::new(&python);
+            old.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/ws.py"))
+                .arg("apply")
+                .args(*args);
+            py_host.env(&mut old);
+            old.env("WSFAKE_RECORD_ENV", "WS_BACKED_UP");
+            let (old, new) = (Seen::of(old.output().unwrap()), run(&rs_host, args));
+            assert_eq!(
+                new.code, old.code,
+                "{args:?}\npython: {old:?}\nrust: {new:?}"
+            );
+            assert_eq!(
+                new.code,
+                if n < REFUSED_ARGS.len() { 1 } else { 0 },
+                "{args:?}: {new:?}"
+            );
+            assert_eq!(new.err, old.err, "{args:?}");
+            assert_eq!(bootstraps(&rs_host), bootstraps(&py_host), "{args:?}");
         }
     }
 

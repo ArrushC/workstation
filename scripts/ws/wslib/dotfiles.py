@@ -208,6 +208,40 @@ def render(entry: Entry, live: bytes | None) -> tuple[bytes | None, str]:
     return new, ""
 
 
+class WrongKind(OSError):
+    """A live path is there but isn't what the repo has (see wrong_kind)."""
+
+
+def wrong_kind(model: Model) -> list[str]:
+    """Each live path that is there but isn't what the repo has: a directory where the repo has
+    a file, a file where it has a directory, or a file (or dangling link) where a parent
+    directory should be. core.read_bytes reads all three as "missing", so nothing is at risk;
+    but mise bootstrap --force-dotfiles replaces such a thing whole. Checked before an apply."""
+    out: list[str] = []
+
+    def check(live: Path, is_dir: bool) -> None:
+        def said(p: Path) -> None:
+            kind = "directory where the repo has a file" if p.is_dir() else "file where the repo has a directory"
+            msg = f"{core.tilde(p)} is not what the repo has there (a {kind}), so ws cannot tell what an apply would replace"
+            if msg not in out:
+                out.append(msg)
+
+        if os.path.lexists(live) and live.is_dir() != is_dir:
+            return said(live)
+        for parent in live.parents:
+            if parent == core.home() or parent.parent == parent:
+                break
+            if os.path.lexists(parent) and not parent.is_dir():
+                return said(parent)
+
+    for entry in model.entries:
+        check(entry.path, entry.is_dir)
+    for item in model.items:
+        if item.live != item.entry.path:
+            check(item.live, False)
+    return out
+
+
 def load(store: Store, *, render_templates: bool = True, status_doc: dict[str, object] | None = None) -> Model:
     model = Model()
     doc = status_doc

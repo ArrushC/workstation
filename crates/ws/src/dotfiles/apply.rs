@@ -17,10 +17,23 @@
 //! replace one changed (for a template mise renders it again, so a change to its `.tera` file
 //! or to any variable it uses shows), nothing is applied. The files are then backed up here,
 //! the bytes that second check read, and only when every one of them is saved is mise told
-//! (`WS_BACKED_UP=1`) that its pre-dotfiles hook need not take a second copy. The files are
-//! read once more after the copies are written. From then until mise writes (the time mise
-//! takes to start and run its hooks, well under a second on the hosts measured, but not
-//! nothing) a file saved again would be overwritten with only its earlier bytes kept.
+//! (`WS_BACKED_UP=1`) that its pre-dotfiles hook need not take a second copy. Before that
+//! the whole check runs a third time, after the copies are written: every managed file, so
+//! one that was safe and became at risk meanwhile stops the apply too.
+//!
+//! What remains: from that third check until mise writes each file, nothing looks again.
+//! That is the time mise takes to start, run its pre-dotfiles hook (silent, having been told
+//! a backup exists) and reach the file. A file saved in that window is overwritten, with its
+//! earlier bytes in the backup if it was already at risk and no copy at all if it was not.
+//! Closing it would take a lock every editor honoured; nothing here pretends to.
+//!
+//! Where mise can show no diff for a template (a live file that is not valid UTF-8, a patch
+//! that does not apply), the replacement cannot be seen. The question says so: a yes then
+//! covers whatever mise writes there. What can be seen, mise's words and the template file,
+//! is still compared across the checks.
+//!
+//! Arguments go to mise as given, except those that would make it apply something other
+//! than what was checked (`refused_argument`).
 //!
 //! Fail closed (design 5.4). If the check cannot run (mise's status fails or is not the
 //! document ws reads, a file cannot be read, the store cannot be opened, this binary is older
@@ -87,7 +100,7 @@ enum Decision {
     Apply { backed_up: bool },
 }
 
-/// `args` go to `mise bootstrap` as given, except `-h`. `refusal`: why this binary must not
+/// `args` go to `mise bootstrap` as given, except `-h` and what `refused_argument` keeps back. `refusal`: why this binary must not
 /// judge this checkout (it is older than the checkout's pin), when that is so.
 pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
     match help(args) {
@@ -104,12 +117,8 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
         }
         None => {}
     }
-    if let Some(arg) = other_config(args) {
-        err(&format!(
-            "wsa: refusing: {arg} changes which config mise applies, so the check and the backup would be \
-             of one config and the apply of another. Nothing applied. Without it, wsa applies this \
-             home's own checkout."
-        ));
+    if let Some(why) = refused_argument(args) {
+        err(&format!("wsa: refusing: {why} Nothing applied."));
         return ExitCode::FAILURE;
     }
     // Whatever goes wrong while deciding, a panic included, nothing is applied.
@@ -147,18 +156,63 @@ fn help(args: &[OsString]) -> Option<Result<(), String>> {
     None
 }
 
-/// An argument that would make mise apply another config than the one the check looked at:
-/// mise takes its own `-C`/`--cd` and `-E`/`--env` after a subcommand too, and the check, the
-/// backup and the pre-dotfiles hook are all pinned to this home without them.
-fn other_config(args: &[OsString]) -> Option<String> {
+/// Long options of `mise bootstrap` that change what is applied after the check has looked:
+/// another directory or environment (mise takes its global `--cd` and `--env` after a
+/// subcommand too), another repository or config directory, a checkout fast-forwarded first
+/// (`--update`), or template variables asked for at apply time (`--prompt-vars`).
+const NOT_PASSED_ON: &[&str] = &[
+    "--cd",
+    "--env",
+    "--from",
+    "--from-dir",
+    "--config-dir",
+    "--adopt",
+    "--replace-history",
+    "--take-remote-all",
+    "--update",
+    "--prompt-vars",
+];
+/// Long options whose value is the next argument.
+const TAKES_A_VALUE: &[&str] = &["--only", "--skip", "--jobs"];
+
+/// Why an argument is not passed to mise, when one is not. Everything else is passed as
+/// given. Checked against mise 2026.12.0's `bootstrap --help` and its parsing: it has no
+/// abbreviated long options, takes `--name=value` and `-Cvalue`, lets short options share
+/// a dash (`-nC dir`), and reads a bare word as a subcommand (`status`, `unapply`, …),
+/// which is another command altogether. After `--` mise itself accepts nothing.
+fn refused_argument(args: &[OsString]) -> Option<String> {
+    const WHY: &str = "changes what mise applies, so wsa's check and backup would not be of what the apply writes.";
+    let mut value_next = false;
     for arg in args {
-        let Some(arg) = arg.to_str() else { continue };
+        if std::mem::take(&mut value_next) {
+            continue;
+        }
+        let arg = arg.to_string_lossy();
         if arg == "--" {
             return None;
         }
-        let long = |name: &str| arg == name || arg.starts_with(&format!("{name}="));
-        if long("--cd") || long("--env") || arg.starts_with("-C") || arg.starts_with("-E") {
-            return Some(arg.to_string());
+        if arg.starts_with("--") {
+            let name = arg.split('=').next().unwrap_or_default();
+            if NOT_PASSED_ON.contains(&name) {
+                return Some(format!("{name} {WHY}"));
+            }
+            value_next = TAKES_A_VALUE.contains(&name) && !arg.contains('=');
+        } else if arg.len() > 1 && arg.starts_with('-') {
+            // Short options sharing a dash. After `j` the rest is its value.
+            for (at, letter) in arg.char_indices().skip(1) {
+                match letter {
+                    'C' | 'E' => return Some(format!("-{letter} {WHY}")),
+                    'j' => {
+                        value_next = at + 1 == arg.len();
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            return Some(format!(
+                "'{arg}' is not an option, and mise would read it as a bootstrap subcommand: wsa only applies this home's dotfiles."
+            ));
         }
     }
     None
@@ -205,6 +259,9 @@ struct Found {
     /// mise named no config root though it listed files: that one check could not run.
     no_root: bool,
     store_root: PathBuf,
+    /// For each file at risk whose replacement mise could not show (by live path): a digest
+    /// of what could be seen of it, which is what mise said and the template file's bytes.
+    unseen: BTreeMap<String, String>,
 }
 
 fn decide(refusal: Option<String>) -> Decision {
@@ -247,7 +304,12 @@ fn decide(refusal: Option<String>) -> Decision {
     }
     // The answer covers what was shown. Check again, and back the files up here, so a
     // change while the prompt waited, or a backup that fails, stops the apply.
-    let fresh = match still_as_shown(&found.risky, &home) {
+    let fresh = match still_as_shown(
+        &found,
+        &home,
+        "while you were deciding",
+        "after your answer",
+    ) {
         Ok(fresh) => fresh,
         Err(problem) => {
             err(&format!("wsa: nothing applied: {problem}"));
@@ -262,19 +324,17 @@ fn decide(refusal: Option<String>) -> Decision {
             if let Some(path) = std::env::var_os("WS_DEBUG_EDIT_AFTER_BACKUP") {
                 let _ = std::fs::write(path, b"saved while the backup was written\n");
             }
-            let moved: Vec<String> = fresh
-                .risky
-                .iter()
-                .filter(|(item, _)| {
-                    crate::core::fs::read_bytes(&item.live).ok() != Some(item.live_data.clone())
-                })
-                .map(|(item, _)| model::tilde(&item.live, &home))
-                .collect();
-            if !moved.is_empty() {
+            // The whole check, a third time: not only the files just copied. A managed file
+            // that was safe and is now at risk has no copy, and the hook is about to be told
+            // not to take one.
+            if let Err(problem) = still_as_shown(
+                &fresh,
+                &home,
+                "while the backup was being written",
+                "after the backup",
+            ) {
                 err(&format!(
-                    "wsa: nothing applied: {} changed while it was being backed up (the copy in {dir} is of \
-                     what it was before). Run wsa again to review it.",
-                    moved.join(", ")
+                    "wsa: nothing applied: {problem} (What was backed up before that is in {dir}.)"
                 ));
                 return Decision::Stop;
             }
@@ -351,6 +411,7 @@ fn check(home: &Path) -> Result<Found, Problem> {
     }
     let checked = model.items.len();
     let mut risky = Vec::new();
+    let mut unseen = BTreeMap::new();
     for mut item in std::mem::take(&mut model.items) {
         let Some(why) = model::at_risk(&item) else {
             continue;
@@ -365,8 +426,19 @@ fn check(home: &Path) -> Result<Found, Problem> {
                         continue;
                     }
                 }
-                // Not known: it stays at risk, and is shown without a diff.
-                Err(why_not) => item.note = why_not,
+                // Not known: it stays at risk, and is shown without a diff. What can be
+                // seen of the replacement is kept, so a change in that is still a change.
+                Err(unknown) => {
+                    let template = crate::core::fs::read_bytes(&item.source)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    unseen.insert(
+                        item.live.to_string_lossy().into_owned(),
+                        store::sha(&[&unknown.said[..], b"\0", &template[..]].concat()),
+                    );
+                    item.note = unknown.why;
+                }
             }
         }
         risky.push((item, why));
@@ -376,6 +448,7 @@ fn check(home: &Path) -> Result<Found, Problem> {
         checked,
         no_root,
         store_root: store.root().to_path_buf(),
+        unseen,
     })
 }
 
@@ -417,21 +490,30 @@ fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 /// What an answer was given about: each file at risk, its content as read, why, and what
-/// would replace it (for a template, mise's render, so a change to any of its inputs shows).
-type Shown = BTreeMap<String, (String, &'static str, Option<String>)>;
+/// would replace it. For a template that is mise's render, so a change to any of its inputs
+/// shows. Where mise could not show the render, it is what could be seen instead: mise's
+/// own words and the template file. That catches a changed template and a changed reason;
+/// it cannot catch a variable changing under a render nobody can see, which is why the
+/// question says a yes covers whatever mise writes there.
+type Shown = BTreeMap<String, (String, &'static str, String)>;
 
-fn shown(risky: &[(Item, &'static str)]) -> Shown {
+fn shown(found: &Found) -> Shown {
     let digest = |data: &Option<Vec<u8>>| data.as_deref().map(store::sha);
-    risky
+    found
+        .risky
         .iter()
         .map(|(item, why)| {
+            let path = item.live.to_string_lossy().into_owned();
             let replaced_by = if item.intended_known {
-                digest(&item.intended)
+                format!("is:{}", digest(&item.intended).unwrap_or_default())
             } else {
-                None
+                format!(
+                    "unseen:{}",
+                    found.unseen.get(&path).cloned().unwrap_or_default()
+                )
             };
             (
-                item.live.to_string_lossy().into_owned(),
+                path,
                 (
                     digest(&item.live_data).unwrap_or_default(),
                     *why,
@@ -445,7 +527,12 @@ fn shown(risky: &[(Item, &'static str)]) -> Shown {
 /// A fresh check's findings, when that is exactly what was shown;
 /// otherwise why not. A check that cannot run now refuses, whatever the environment says:
 /// the answer cannot be shown to still hold.
-fn still_as_shown(before: &[(Item, &'static str)], home: &Path) -> Result<Found, String> {
+fn still_as_shown(
+    before: &Found,
+    home: &Path,
+    during: &str,
+    after_what: &str,
+) -> Result<Found, String> {
     let fresh = match check(home) {
         Ok(found) => found,
         Err(Problem::WrongRoot(root)) => {
@@ -455,11 +542,11 @@ fn still_as_shown(before: &[(Item, &'static str)], home: &Path) -> Result<Found,
         }
         Err(Problem::CouldntRun(why)) => {
             return Err(format!(
-                "couldn't check again after your answer ({why}). Run wsa again to review it."
+                "couldn't check again {after_what} ({why}). Run wsa again to review it."
             ));
         }
     };
-    let (before, after) = (shown(before), shown(&fresh.risky));
+    let (before, after) = (shown(before), shown(&fresh));
     if before == after {
         return Ok(fresh); // back up the bytes just checked
     }
@@ -472,7 +559,7 @@ fn still_as_shown(before: &[(Item, &'static str)], home: &Path) -> Result<Found,
         .map(|path| model::tilde(Path::new(path), home))
         .collect();
     Err(format!(
-        "{} changed while you were deciding, so your answer no longer covers what the apply would \
+        "{} changed {during}, so your answer no longer covers what the apply would \
          overwrite. Run wsa again to review it.",
         moved.join(", ")
     ))
@@ -560,6 +647,16 @@ fn confirm(risky: &[(Item, &'static str)], home: &Path) -> bool {
         };
         out(&format!("  {}  ({what})", model::tilde(&item.live, home)));
     }
+    let unseen = risky
+        .iter()
+        .filter(|(item, _)| !item.intended_known)
+        .count();
+    if unseen > 0 {
+        out(&format!(
+            "wsa: for {unseen} of these mise gave no diff that ws can show or check, so a yes covers \
+             whatever mise writes there."
+        ));
+    }
     if !term::interactive() {
         err(&format!(
             "wsa: refusing to overwrite them non-interactively. Nothing applied. Keep an edit with ws \
@@ -629,6 +726,48 @@ mod tests {
             assert_eq!(asks(no), None, "{no:?}");
         }
         assert_eq!(asks(&["--help=1"]), Some(Err("1".to_string())));
+    }
+
+    #[test]
+    fn only_arguments_that_change_what_is_applied_are_kept_back() {
+        let refused = |args: &[&str]| {
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            refused_argument(&args)
+        };
+        for passes in [
+            &[][..],
+            &[
+                "--force-dotfiles",
+                "--dry-run",
+                "-n",
+                "-y",
+                "-vq",
+                "--prune-dotfiles",
+            ],
+            &[
+                "--only", "tools", "--skip", "task", "--jobs", "4", "-j", "4", "-j4", "-nj", "4",
+            ],
+            &["--only=tools,task", "--jobs=2"],
+            &["--", "status", "-C", "/x"], // mise itself takes nothing after `--`
+            &["--environment", "--cdx", "--updates"], // not those options: mise's to reject
+            &["-jC"],                      // `C` is -j's value here, and mise rejects it
+        ] {
+            assert_eq!(refused(passes), None, "{passes:?}");
+        }
+        for (args, names) in [
+            (&["-C", "/x"][..], "-C "),
+            (&["-nyC/x"], "-C "),
+            (&["-qE", "x"], "-E "),
+            (&["--only", "tools", "--env=x"], "--env "),
+            (&["--update"], "--update "),
+            (&["unapply"], "'unapply' is not an option"),
+            (&["--only", "tools", "status"], "'status' is not an option"),
+            (&["-j", "4", "plan"], "'plan' is not an option"),
+            (&["--only=tools", "tools"], "'tools' is not an option"),
+        ] {
+            let why = refused(args).unwrap_or_default();
+            assert!(why.starts_with(names), "{args:?}: {why}");
+        }
     }
 
     #[test]

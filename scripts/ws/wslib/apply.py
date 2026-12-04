@@ -35,8 +35,51 @@ from .baseline import LOCAL_EDIT, Store
 RAW = "mise -C ~ bootstrap --only dotfiles --yes"
 
 
+# Options of `mise bootstrap` that change what is applied after the check has looked: another
+# directory or environment (mise takes its global --cd and --env after a subcommand too),
+# another repository or config directory, a checkout fast-forwarded first, or template
+# variables asked for at apply time. Checked against mise 2026.12.0.
+NOT_PASSED_ON = ("--cd", "--env", "--from", "--from-dir", "--config-dir", "--adopt", "--replace-history",
+                 "--take-remote-all", "--update", "--prompt-vars")
+TAKES_A_VALUE = ("--only", "--skip", "--jobs")
+
+
+def refused_argument(extra: list[str]) -> str:
+    """Why an argument isn't passed to mise, or "". mise has no abbreviated long options, takes
+    --name=value and -Cvalue, lets short options share a dash (-nC dir), and reads a bare word
+    as a subcommand (status, unapply, ...), which is another command altogether."""
+    why = "changes what mise applies, so wsa's check and backup would not be of what the apply writes."
+    value_next = False
+    for arg in extra:
+        if value_next:
+            value_next = False
+            continue
+        if arg == "--":
+            return ""
+        if arg.startswith("--"):
+            name = arg.split("=")[0]
+            if name in NOT_PASSED_ON:
+                return f"{name} {why}"
+            value_next = name in TAKES_A_VALUE and "=" not in arg
+        elif len(arg) > 1 and arg.startswith("-"):
+            for at, letter in enumerate(arg[1:], 1):
+                if letter in "CE":
+                    return f"-{letter} {why}"
+                if letter == "j":
+                    value_next = at + 1 == len(arg)
+                    break
+        else:
+            return (f"'{arg}' is not an option, and mise would read it as a bootstrap subcommand: "
+                    "wsa only applies this home's dotfiles.")
+    return ""
+
+
 def main(extra: list[str]) -> int:
-    """`extra` goes to mise bootstrap as given."""
+    """`extra` goes to mise bootstrap as given, but for refused_argument's."""
+    refused = refused_argument(extra)
+    if refused:
+        print(f"wsa: refusing: {refused} Nothing applied.", file=sys.stderr)
+        return 1
     doc, err = dotfiles.status()
     if doc is not None:
         root = config_root(doc)
@@ -49,6 +92,11 @@ def main(extra: list[str]) -> int:
             _warn("wsa: mise dot status named no config root, so the wrong-checkout check couldn't run; continuing")
         try:
             risky, checked = local_edits(doc)
+        except dotfiles.WrongKind as e:
+            # mise, forced, replaces such a thing whole, and nothing here can say what would be
+            # lost. Never "couldn't check, so apply": refuse.
+            print(f"wsa: nothing applied: {e}. Move it aside, then run wsa again.", file=sys.stderr)
+            return 1
         except OSError as e:
             doc, err = None, str(e)
         else:
@@ -145,7 +193,11 @@ def local_edits(doc: dict[str, object]) -> tuple[list[tuple[dotfiles.Item, str]]
     template's render comes from mise's diff only for these, and one that renders to the live
     file isn't at risk after all (its difference was the mode)."""
     out: list[tuple[dotfiles.Item, str]] = []
-    items = dotfiles.load(Store(), render_templates=False, status_doc=doc).items
+    model = dotfiles.load(Store(), render_templates=False, status_doc=doc)
+    wrong = dotfiles.wrong_kind(model)
+    if wrong:
+        raise dotfiles.WrongKind("; ".join(wrong))
+    items = model.items
     for item in items:
         why = dotfiles.at_risk(item)
         if why and not item.intended_known:
@@ -169,6 +221,10 @@ def _confirm(risky: list[tuple[dotfiles.Item, str]]) -> bool:
     print(core.paint("wsa: the apply would overwrite these, and the baseline doesn't hold them:", "yellow"))
     for item, why in risky:
         print(f"  {core.tilde(item.live)}  ({'edited here since the last deploy' if why == LOCAL_EDIT else 'differs, and no baseline says which side changed'})")
+    unseen = sum(1 for item, _ in risky if not item.intended_known)
+    if unseen:
+        print(f"wsa: for {unseen} of these mise gave no diff that ws can show or check, so a yes covers "
+              "whatever mise writes there.")
     if not core.interactive():
         print(f"wsa: refusing to overwrite them non-interactively. Nothing applied. Keep an edit with ws reconcile "
               f"(record or merge), or overwrite them anyway with {RAW} (its pre-dotfiles hook backs them up "

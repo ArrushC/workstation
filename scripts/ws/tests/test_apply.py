@@ -127,6 +127,53 @@ class Apply(Scratch):
             rc, out, err = self.wsa()
             self.refused(rc, err)
             self.assertIn("~/.zshrc: no diff to show (mise showed no", out)
+            self.assertIn("for 1 of these mise gave no diff that ws can show or check, so a yes covers", out)
+
+    def test_something_of_the_wrong_kind_in_the_way_refuses(self) -> None:
+        # mise, forced, replaces a directory with a file (and the reverse) whole.
+        self.live.unlink()
+        self.write(self.live / "notes.txt", "precious\n")
+        rc, out, err = self.wsa("--force-dotfiles")
+        self.assertEqual(rc, 1)
+        self.assertIn("wsa: nothing applied: ~/.rc file is not what the repo has there (a directory where", err)
+        self.assertNotIn(RAN, out)
+        self.assertEqual(self.bootstraps(), [])
+        # A file where the repo has a directory, and a file in place of a parent directory.
+        for wrong in (".config/tool", ".config/tool/sub"):
+            with self.subTest(wrong):
+                import shutil
+                shutil.rmtree(self.home / ".config", ignore_errors=True)
+                shutil.rmtree(self.live, ignore_errors=True)
+                self.write(self.live, "one\n")
+                self.write(self.repo / "dotfiles/tool/sub/deep", "deep\n")
+                self.write(self.home / wrong, "precious\n")
+                st = self.entries({"target": "~/.rc file", "source": "dotfiles/rc file"},
+                                  {"target": "~/.config/tool", "source": "dotfiles/tool"})
+                self.fake_mise(st)
+                rc, _, err = self.wsa("--force-dotfiles")
+                self.assertEqual(rc, 1)
+                self.assertIn(f"~/{wrong} is not what the repo has there (a file where", err)
+                self.assertEqual(self.bootstraps(), [])
+                self.assertEqual((self.home / wrong).read_text(), "precious\n")
+
+    def test_arguments_that_change_what_mise_applies_are_refused(self) -> None:
+        for args in (["-C", "/x"], ["-C/x"], ["-C=/x"], ["-nC", "/x"], ["--cd", "/x"], ["--cd=/x"], ["-E", "x"],
+                     ["-Ex"], ["-yE", "x"], ["--env=x"], ["--from", "u"], ["--adopt=o/r"], ["--update"],
+                     ["--prompt-vars"], ["--config-dir", "d"], ["--from-dir=d"], ["--replace-history"],
+                     ["--take-remote-all"], ["status"], ["--force-dotfiles", "unapply"], ["--only", "tools", "plan"],
+                     ["-j", "4", "remote"], [""], ["-"]):
+            with self.subTest(args):
+                rc, _, err = self.wsa(*args)
+                self.assertEqual(rc, 1)
+                self.assertIn("wsa: refusing: ", err)
+                self.assertIn("Nothing applied.", err)
+                self.assertEqual(self.bootstraps(), [])
+        # Ordinary options, and the values of the ones that take one, pass as given.
+        ok = ["--force-dotfiles", "--only", "tools", "--skip=task", "-j", "4", "-j8", "-vq", "--jobs", "2",
+              "--prune-dotfiles", "--dry-run", "-n", "--", "anything", "-C"]
+        rc, _, err = self.wsa(*ok)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(self.bootstraps(), ["bootstrap --only dotfiles --yes " + " ".join(ok)])
 
     def test_a_template_that_cant_be_rendered_still_asks(self) -> None:
         self.write(self.repo / "dotfiles/zshrc.tera", "# {{ vars.name }}\n")

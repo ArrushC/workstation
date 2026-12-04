@@ -441,8 +441,8 @@ the Python until stage 9, so nothing a person types changes with this release.
 | Against the Python, where nobody can be asked | 16 scenarios built twice and run through each: exit status, standard output, standard error, the state directory, and what mise was asked, all equal | `apply_matches_the_python_where_nobody_can_be_asked` |
 
 The Python's twenty `test_apply.py` tests have twenty counterparts of the same names in
-`crates/ws/tests/apply.rs` (51 tests in all); two changed with design 5.4 and are marked
-there. The Python suite passes both ways (142 tests; 4 skipped without PowerShell, a fifth
+`crates/ws/tests/apply.rs` (54 tests in all); two changed with design 5.4 and are marked
+there. The Python suite passes both ways (145 tests; 4 skipped without PowerShell, a fifth
 through the binary as before). Through the binary that includes `test_mise.py::RealMise`:
 real mise 2026.12.0, a real template, `ws apply` answered at a pty.
 
@@ -454,7 +454,8 @@ every patch applied exactly, and the four files were shown and refused with exit
 
 **Deliberate differences from the Python:**
 
-- `-C`, `--cd`, `-E` and `--env` among the arguments are refused (review finding 3).
+- Arguments that change what mise applies, and bare words, are refused (the list is under
+  "Owner's review" below). The Python does the same now.
 - A live path of the wrong kind stops the apply and the hook (review finding 2).
 - Control characters in the diff shown are in caret notation.
 
@@ -475,11 +476,18 @@ every patch applied exactly, and the four files were shown and refused with exit
 
 - Windows: the tests run in CI there (see the PR's checks); nothing was run on a Windows
   host by hand. The pty test and the comparison with the Python are Unix-only.
-- Time passes between the last look at a file and mise's write. The files at risk are read
-  once more after their copies are written (`a_save_while_the_backup_is_written_stops_it`);
-  from then until mise writes is the time mise takes to start and run its hooks. That was
-  not measured here. A file saved again in that window is overwritten with only its earlier
-  bytes kept.
+- **The race that remains** (accepted by the owner; no lock, watcher or transaction is to be
+  built for it in this phase). The last look at any file is the third check, after the
+  backup is written. From then until mise writes each file nothing looks again: mise starts,
+  runs its pre-dotfiles hook (silent, because it was told a backup exists) and reaches the
+  file. That time was not measured. A file saved in that window is overwritten: with its
+  earlier bytes in the backup if it was already at risk, with no copy if it was not.
+  When nothing was at risk and `ws` backed nothing up, the hook is not silenced and takes its
+  own look as mise applies, which leaves the shorter window between the hook and the write.
+- **A render nobody can see.** Where mise shows no diff ws can apply, the comparison across
+  the checks uses what can be seen: mise's output and the template file's bytes. A variable
+  that changes under such a template while the prompt waits is not detected; the question
+  says a yes covers whatever mise writes there, and the live file is backed up first.
 - The config root compared with the home is the first entry's, as in the Python. A status
   whose later entries come from another root is not refused; those entries are still
   modelled and judged like any other.
@@ -523,6 +531,46 @@ asked to judge; and the files are read once more after the backup (above). Left 
 are, with the reason in the list above: the first-entry config root, and two entries naming
 one live path. The fixes for 1 to 3 were written before their tests; the review's own runs
 are the evidence that the tests' scenarios failed before.
+
+**Owner's review before merge: four points, and what was done.**
+
+1. *The look after the backup read only the files just copied.* A managed file that was safe
+   and became at risk while the copies were written had no copy, and `WS_BACKED_UP=1` then
+   silenced the hook. Now the whole check runs a third time after the backup and is compared
+   with the second: `a_file_put_at_risk_while_the_backup_is_written_stops_it` (a second,
+   in-sync file edited at that moment), `a_save_while_the_backup_is_written_stops_it`. mise's
+   status and each render are asked three times (`the_recheck_goes_through_mises_render`).
+2. *Two unknown renders compared equal.* Each is now compared by what can be seen of it, and
+   the question states the scope of a yes:
+   `a_yes_about_a_render_nobody_can_see_says_so_and_still_notices_what_it_can` (unchanged
+   applies; the template file changed stops; mise's reason changed stops). The Python prints
+   the same scope line; its comparison is unchanged.
+3. *Backports to the Python, which `wsa` and the hook run today.* A live path of the wrong
+   kind: `ws apply` refuses (exit 1, not "couldn't check, so apply") and the pre-dotfiles
+   hook stops the apply (exit 3; `WS_BACKED_UP=1` is the existing way past):
+   `test_something_of_the_wrong_kind_in_the_way_refuses` (three shapes, with
+   `--force-dotfiles`), `test_something_of_the_wrong_kind_in_the_way_stops_the_apply`. The
+   argument rules: the same function in both, `test_arguments_that_change_what_mise_applies_
+   are_refused`, and `arguments_are_refused_and_passed_on_alike` compares the two word for
+   word on 26 argument lists. By hand against real mise: both implementations refuse a
+   directory in a file's place under `--force-dotfiles`, and its content is still there.
+4. *The argument rules against the pinned mise.* Read from `mise bootstrap --help`
+   (2026.12.0) and tried with `--dry-run` in a scratch home:
+   - mise has no abbreviated long options (`--en`, `--forc` are errors);
+   - `-C dir`, `-Cdir`, `-C=dir`, `--cd dir`, `--cd=dir`, `-E x`, `-Ex`, `--env=x` are all
+     taken after the subcommand, and short options share a dash (`-nC dir`, `-nE x`);
+   - **a bare word is a subcommand**: `wsa status` ran `mise bootstrap status`, and
+     `unapply`, `remote`, `pull` are reachable the same way;
+   - after `--` mise accepts nothing.
+
+   Refused: `-C`/`--cd`, `-E`/`--env` (in any of those spellings), `--from`, `--from-dir`,
+   `--config-dir`, `--adopt`, `--replace-history`, `--take-remote-all` (another repository or
+   config), `--update` (fast-forwards the checkout, then applies the new commit),
+   `--prompt-vars` (asks for template variables at apply time), and any bare word that is
+   not the value of `--only`, `--skip`, `-j` or `--jobs`. Everything else passes as given,
+   including options this list does not know. No option of `mise bootstrap` turns hooks off;
+   `--dry-run` prints them instead of running them and applies nothing. `--self-update` is
+   passed on: it changes mise, not the config.
 
 Deviations from the plan, stage 5:
 

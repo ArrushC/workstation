@@ -58,6 +58,15 @@ class SnapshotHook(Scratch):
         self.assertIn("WS_BACKED_UP=1", p.stderr)  # how to overwrite anyway
         self.assertNotIn("nothing to back up", p.stdout)
 
+    def test_something_of_the_wrong_kind_in_the_way_stops_the_apply(self) -> None:
+        # A directory where the repo has a file: mise, forced, replaces it whole.
+        self.live.unlink()
+        self.write(self.live / "notes.txt", "precious\n")
+        p = self.hook(rc=cli.STOP_APPLY)
+        self.assertIn("PRE-APPLY CHECK FAILED", p.stderr)
+        self.assertIn("~/.rc is not what the repo has there (a directory where the repo has a file)", p.stderr)
+        self.hook(rc=0, WS_BACKED_UP="1")  # the caller's own promise is still the way past
+
     # The ws binary stops the apply here instead (design 5.4: it is installed before the
     # tools phase, so "the check couldn't run" is no longer the normal state of a new host).
     # This test holds the Python's behaviour, which hosts run until the hooks switch.

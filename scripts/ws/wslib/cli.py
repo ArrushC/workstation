@@ -170,7 +170,7 @@ def baseline(args: list[str]) -> int:
     says so and lets the apply go ahead, since no file is then known to need a backup."""
     from . import core
     from .baseline import Store
-    from .dotfiles import load, record_agreed, snapshot
+    from .dotfiles import load, record_agreed, snapshot, wrong_kind
 
     what = args[0] if args else "status"
     try:
@@ -194,6 +194,15 @@ def baseline(args: list[str]) -> int:
             if n:
                 print(f"ws: dotfile baselines updated ({n})")
         elif what == "snapshot":
+            wrong = wrong_kind(model)
+            if wrong:
+                # Not "the check couldn't run, go ahead": mise, forced, replaces these whole.
+                print(core.paint(
+                    "ws: PRE-APPLY CHECK FAILED: " + "; ".join(wrong) + ". The apply is stopped, so nothing "
+                    "there is replaced without a backup. Move it aside, then run it again; to let mise "
+                    "replace it without one, set WS_BACKED_UP=1 for that run.", "red", on=core.color_on(sys.stderr)),
+                    file=sys.stderr)
+                return STOP_APPLY
             b, failed = snapshot(model, store)
             if b.saved:
                 print(f"ws: backed up {snapshot_words(b.counts())} the apply may overwrite: {b.dir}")

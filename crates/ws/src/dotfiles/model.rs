@@ -370,35 +370,55 @@ pub fn status() -> std::result::Result<Value, String> {
 ///
 /// A diff with no content hunk means the difference is not in the content (the mode alone),
 /// so the intended content is the live file's.
-pub fn render(entry: &Entry, live: Option<&[u8]>) -> std::result::Result<Vec<u8>, String> {
+pub fn render(entry: &Entry, live: Option<&[u8]>) -> std::result::Result<Vec<u8>, Unrendered> {
+    let unknown = |why: String, said: &[u8]| Unrendered {
+        why,
+        said: said.to_vec(),
+    };
     let argv = process::mise_argv(["dot", "diff", "--", entry.target.as_str()])
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| unknown(format!("{e:#}"), b""))?;
     let out = Command::new(&argv[0])
         .args(&argv[1..])
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("mise could not be started ({error})"))?;
+        .map_err(|error| unknown(format!("mise could not be started ({error})"), b""))?;
+    // Everything mise said, for telling one unknown render from another.
+    let said = [&out.stdout[..], b"\0", &out.stderr[..]].concat();
     if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr);
-        return Err(said
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let last = stderr
             .trim()
             .lines()
             .last()
-            .unwrap_or("mise dot diff failed")
-            .to_string());
+            .unwrap_or("mise dot diff failed");
+        return Err(unknown(last.to_string(), &said));
     }
     if !out.stdout.windows(2).any(|pair| pair == b"@@") {
         return match no_hunk(&String::from_utf8_lossy(&out.stdout)) {
-            Ok(()) => live
-                .map(<[u8]>::to_vec)
-                .ok_or_else(|| "mise showed no content for a missing file".to_string()),
-            Err(why) => Err(why),
+            Ok(()) => live.map(<[u8]>::to_vec).ok_or_else(|| {
+                unknown(
+                    "mise showed no content for a missing file".to_string(),
+                    &said,
+                )
+            }),
+            Err(why) => Err(unknown(why, &said)),
         };
     }
     super::diffs::apply_unified(live.unwrap_or_default(), &out.stdout).ok_or_else(|| {
-        "mise's diff didn't apply to the live file, so its render is unknown".to_string()
+        unknown(
+            "mise's diff didn't apply to the live file, so its render is unknown".to_string(),
+            &said,
+        )
     })
+}
+
+/// A render that is not known.
+pub struct Unrendered {
+    /// Why, for a person.
+    pub why: String,
+    /// What mise printed (standard output, a NUL, standard error), as it printed it.
+    pub said: Vec<u8>,
 }
 
 /// What a `mise dot diff` with no content hunk means. `Ok`: mise said the permissions differ
