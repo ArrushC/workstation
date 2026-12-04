@@ -23,6 +23,8 @@ enum Cmd {
     VersionCheck,
     /// Print what the release workflow should do: publish, duplicate or conflict
     ReleaseState,
+    /// Print the version crates/ws declares
+    DeclaredVersion,
 }
 
 fn main() -> ExitCode {
@@ -41,6 +43,10 @@ fn run(command: Cmd) -> Result<ExitCode> {
             for path in RELEASE_INPUTS {
                 println!("{path}");
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::DeclaredVersion => {
+            println!("{}", declared_version(&repo_root()?)?);
             Ok(ExitCode::SUCCESS)
         }
         Cmd::VersionCheck => {

@@ -16,7 +16,6 @@ fn workflow(name: &str) -> serde_yaml_ng::Value {
 /// A release happens when a release input changes on main, so the workflow's path filter
 /// must be exactly the list the version rule uses. A directory is written `dir/**` there.
 #[test]
-#[ignore = "ws-release.yml arrives with the release workflow"]
 fn release_workflow_paths_match_inputs() {
     let doc = workflow("ws-release.yml");
     let filter: BTreeSet<String> = doc["on"]["push"]["paths"]

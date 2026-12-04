@@ -1,0 +1,270 @@
+name: ws-release
+# Builds, attests and publishes the ws program when its declared version has no release yet,
+# then proposes the pin (design: docs/superpowers/specs/2026-12-04-ws-rust-design.md, 6.3).
+#
+# - A push to main that touches a release input starts it. The path list below is the list in
+#   crates/wsdev/src/release.rs; a test holds them equal.
+# - It also runs daily. Every step is safe to repeat, so that run publishes a version a failed
+#   run left unpublished and refreshes the pin PR if the pin is behind.
+# - One run at a time, never cancelled part-way. GitHub keeps a single pending run, so a
+#   burst of merges may skip a version in between; the pin only moves to the highest one.
+# - The pin PR is opened by a GitHub App (variable WS_APP_ID, secret WS_APP_PRIVATE_KEY) so its
+#   checks start without an approval. Nothing here merges anything.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/ws/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - '.github/workflows/ws-release.yml'
+  schedule:
+    - cron: '23 5 * * *' # daily 05:23 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: ws-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # publish: the declared version has no release. duplicate: it has one, from these sources.
+  # conflict (fails): it has one from different sources, so two changes claimed one version.
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      state: ${{ steps.plan.outputs.state }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Decide what this run does
+        id: plan
+        run: |
+          set -euo pipefail
+          version=$(cargo run -q -p wsdev --locked -- declared-version)
+          state=$(cargo run -q -p wsdev --locked -- release-state)
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "state=$state" >>"$GITHUB_OUTPUT"
+          echo "ws $version: $state" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.state == 'publish'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  build:
+    needs: [plan, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      WS_RELEASE: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add "$TARGET"
+          WS_BUILD_COMMIT="${GITHUB_SHA::12}" cargo build --release --locked -p ws --target "$TARGET"
+      # Each archive holds the one executable at its root and nothing else.
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          mkdir dist
+          tar -C "target/$TARGET/release" -czf "dist/ws-$VERSION-$TARGET.tar.gz" ws-spike
+          [ "$(tar -tzf "dist/ws-$VERSION-$TARGET.tar.gz")" = ws-spike ]
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory dist | Out-Null
+          $zip = "dist/ws-$env:VERSION-$env:TARGET.zip"
+          Compress-Archive -Path "target/$env:TARGET/release/ws-spike.exe" -DestinationPath $zip
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          $names = @($archive.Entries | ForEach-Object FullName)
+          $archive.Dispose()
+          if ($names.Count -ne 1 -or $names[0] -ne 'ws-spike.exe') { throw "unexpected archive contents: $names" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ws-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  # The binaries that will be published, run where they have to work: EL8 and EL9 userlands
+  # (glibc 2.28 and 2.34; the binary is static and must not care) and Windows PowerShell 5.1.
+  smoke-linux:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ws-x86_64-unknown-linux-musl
+          path: dist
+      - name: Run in AlmaLinux 8 and 9
+        run: |
+          set -euo pipefail
+          mkdir bin
+          tar -C bin -xzf "dist/ws-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          want="ws-spike $VERSION (${GITHUB_SHA::12})"
+          file bin/ws-spike | tee /dev/stderr | grep -q 'static'
+          for image in almalinux:8 almalinux:9; do
+            got=$(docker run --rm -v "$PWD/bin:/w:ro" "$image" /w/ws-spike --version)
+            echo "$image: $got"
+            [ "$got" = "$want" ]
+          done
+          ls -l bin/ws-spike | tee -a "$GITHUB_STEP_SUMMARY"
+
+  smoke-windows:
+    needs: [plan, build]
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ws-x86_64-pc-windows-msvc
+          path: dist
+      - name: Run from Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive "dist\ws-$env:VERSION-x86_64-pc-windows-msvc.zip" -DestinationPath bin
+          $want = "ws-spike $env:VERSION ($($env:GITHUB_SHA.Substring(0, 12)))"
+          $got = & .\bin\ws-spike.exe --version
+          "PowerShell $($PSVersionTable.PSVersion): $got"
+          if ($got -ne $want) { throw "expected '$want'" }
+
+  publish:
+    needs: [plan, smoke-linux, smoke-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the release and its tag
+      id-token: write # signing the attestation
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ws-v${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ws-*
+          path: dist
+          merge-multiple: true
+      - name: Attest the assets
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/ws-*
+      # A draft has no tag, so a run that stops before the last step publishes nothing; the
+      # next run removes the leftover draft and starts again.
+      - name: Create the release as a draft
+        run: |
+          set -euo pipefail
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "$TAG is already published; nothing to do"
+              echo "published=1" >>"$GITHUB_ENV"
+              exit 0
+            fi
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" \
+            --notes "Built from $GITHUB_SHA by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}." \
+            dist/*
+      # Phase 0 only: lets the owner make one run stop here, to show that a failed run
+      # publishes nothing and that the rerun recovers. Removed at the end of phase 0.
+      - name: Injected failure (phase 0 test)
+        if: vars.WS_RELEASE_INJECT_FAILURE == 'draft'
+        run: |
+          echo "stopping before publication because WS_RELEASE_INJECT_FAILURE=draft"
+          exit 1
+      - name: Publish
+        if: env.published != '1'
+        run: gh release edit "$TAG" --draft=false
+
+  # Runs after a publication, for a duplicate, and on the daily run: whenever the highest
+  # published release is above main's pin, the pin PR is (re)written to that release.
+  pin:
+    needs: [plan, publish]
+    if: ${{ always() && needs.plan.result == 'success' && (needs.publish.result == 'success' || needs.plan.outputs.state == 'duplicate') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Token for the pin PR
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.WS_APP_ID }}
+          private-key: ${{ secrets.WS_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+      - uses: jdx/mise-action@v4
+        with:
+          version: 2026.12.0
+          install: false
+          cache: true
+      - name: Move the pin to the highest published release
+        id: pin
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: scripts/ws-pin.sh
+      # Phase 0: a draft, kept as evidence and not merged, so no workstation installs the
+      # placeholder. The branch is rewritten by each run; nothing else is committed to it.
+      - name: Create or update the pin PR
+        if: steps.pin.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ steps.app.outputs.token }}
+          branch: automation/ws-pin
+          delete-branch: true
+          draft: true
+          add-paths: |
+            config.toml
+            mise.lock
+            dotfiles/claude/CLAUDE.md
+          title: 'chore(ws): pin ws-v${{ steps.pin.outputs.version }}'
+          commit-message: 'chore(ws): pin ws-v${{ steps.pin.outputs.version }}'
+          body: |
+            Pins the ws program to the published release `ws-v${{ steps.pin.outputs.version }}` and locks it for both platforms (checksum and GitHub attestation recorded in `mise.lock`).
+
+            **Phase 0: evidence only, do not merge.** The release holds a placeholder (`ws-spike`).
