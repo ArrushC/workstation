@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#MISE description="Development only: install the Rust toolchain rust-toolchain.toml pins, to build and test crates/ (never needed to set up or update a host)"
+# For working on the ws program in crates/. No workstation needs this: hosts install the
+# released ws binary, and nothing in a bootstrap or an update runs this task
+# (check_rust_toolchain_scope holds that).
+#
+# mise refuses to install a tool that is not in the lock file (locked = true, config.toml),
+# and the toolchain is deliberately not a toolbelt tool. So this one command, and only this
+# one, runs mise with lock mode off, without writing a lock file, and with the toolchain
+# file enabled for itself alone. No setting changes; the lock files are untouched.
+set -euo pipefail
+root="$(dirname "$(dirname "$(readlink -f "$0")")")"
+cd "$root"
+MISE_LOCKED=0 MISE_LOCKFILE=false MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=rust mise install rust
+# rustup's cargo reads rust-toolchain.toml itself, so from here on mise is not involved.
+bin="${MISE_CARGO_HOME:-${CARGO_HOME:-$HOME/.cargo}}/bin"
+"$bin/cargo" --version
+echo "cargo is in $bin: put it on PATH for this shell (export PATH=\"$bin:\$PATH\"), then cargo test --workspace"
