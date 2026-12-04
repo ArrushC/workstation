@@ -88,6 +88,7 @@ Nothing on any host changes. Afterwards the release holds a binary named `ws` th
   - `wsdev release-state --published <v,v,…>`: the workflow passes the versions of published releases (from `gh release list`), so a hand-pushed tag no longer reads as published. `Stale` fails the run: an old run re-started later cannot publish a lower version. *(deferred findings 2 and 3)*
   - `ws-ci.yml` triggers on Rust paths only. The install and compatibility checks move to `ws-compat.yml`, which runs on every PR: Linux legs always, the Windows leg when `config.toml`, a lock, a `ws-*` script or workflow changed. *(deferred finding 1)*
   - `scripts/ws-pin.sh`: `FLOOR=0.1.0` and `PRODUCTION=0`; it prints `production=false|true` beside `changed=` and `version=`. The workflow opens the PR as a draft titled `[not for merge] chore(ws): pin ws-v<v>` while that is false. `ws-compat.yml` gains the job `production-pin`: on a PR from `automation/ws-pin` it fails with "the first production pin is not approved yet (phase 1, stage 7)" while `PRODUCTION=0` on `main`. Tests in `test-ws-pin.sh`: `production flag is reported`, `floor and production are independent`.
+  - The "already proposed" shortcut compares two things, not one: the version on the pin branch and whether the open PR's draft state matches `PRODUCTION`. Only when both match is the PR left alone. When the version is unchanged but `PRODUCTION` went from 0 to 1, the job retitles the PR and marks it ready (`gh pr ready`; the PR action does not un-draft an existing PR). The decision is a small script, `scripts/ws-pin-state.sh <want-version> <branch-version> <pr-is-draft> <production>`, printing `skip`, `rewrite` or `promote`, with a table test (`scripts/test-ws-pin.sh`): same version and matching state is `skip`; a new version is `rewrite`; same version, draft, production on is `promote`; same version, ready, production off is `rewrite` (back to a draft).
   - Install checks expect `ws`, run `ws --version` and `ws check-repo`, and fail on a tree pinning below the floor or containing `ws-spike`.
   - The cold install stays token-less; on a failure whose output names a rate limit the check retries once after 60 s and says so. *(deferred finding 4)*
 - [ ] **Step 3:** `bash scripts/test-ws-pin.sh`, `cargo test -p wsdev`, `mise run lint`: green.
@@ -189,9 +190,9 @@ The order inside the PR is the dependency order: diffs, then the model that uses
 | `baseline record`, any failure | a message | 0 |
 
   Added: `the_hook_never_exits_with_any_other_code` (a panic or an internal error inside `snapshot` is caught and mapped to 3 with its message; inside `record`, to 0).
-- [ ] Implement `baseline record|snapshot|status`, and `reconcile --list` / `--json` (read-only; `reconcile` stays forwarded for every other flag, which the forwarder decides by flag).
+- [ ] Implement `baseline record|snapshot|status`. The listing that `reconcile --list` and `--json` print is built and tested here as a library function (`reconcile::listing`), but **`reconcile` stays wholly forwarded until stage 6**: a command is on exactly one list, never split by argument, so the partition test needs no special case.
 - [ ] The Python keeps its old behaviour for "the check cannot run" until it is deleted (it is what hosts run until stage 8), so `test_a_check_that_cant_run_goes_ahead_and_says_so` is skipped when `WS_BIN` is set, with the reason printed, and the differential harness lists it as a deliberate difference.
-- [ ] Differential cases for the three `baseline` actions and both read-only `reconcile` forms; `cargo test`; oracle run; commit; PR.
+- [ ] Differential cases for the three `baseline` actions; the listing is compared with Python's `reconcile --list` and `--json` output by a test that calls the library function directly; `cargo test`; oracle run; commit; PR.
 
 ---
 
@@ -247,7 +248,7 @@ Contracts checked in phase 1, each with a failing fixture tree in `crates/ws/tes
 ### Task 7.2: merge the pin (the dark launch)
 
 - [ ] Present the stage 7 acceptance evidence: the gate green on the pin PR; `check-repo` failing each contract's fixture and passing the real checkout; install checks on EL8, EL9 and Windows; the differential harness and the oracle green for every ported command; the forward list exactly as stated after stage 6.
-- [ ] **OWNER:** explicitly approve the first production pin. Only then: a PR sets `PRODUCTION=1` in `scripts/ws-pin.sh` and adds `github:ArrushC/workstation` to the bumper's `EXCLUDE` with its reason. After it merges, the next run of the pin job marks the pin PR ready (no longer a draft, title without the prefix) and `production-pin` passes.
+- [ ] **OWNER:** explicitly approve the first production pin. Only then: a PR sets `PRODUCTION=1` in `scripts/ws-pin.sh` and adds `github:ArrushC/workstation` to the bumper's `EXCLUDE` with its reason. After it merges, the next run of the pin job (started by hand, since nothing was released) reports `promote` for the unchanged version, marks the pin PR ready, retitles it without the prefix, and `production-pin` passes. This transition is exercised for real here and recorded.
 - [ ] **OWNER:** merge the pin PR.
 - [ ] Verify on each host after the owner's ordinary `ws update` (WSL by the agent in scratch form; the EL8 host and Windows by the owner): the tool is installed, `<mise where>/ws --version` matches the pin, `ws check-repo ~/.config/mise` passes, and with `WS_STATE_DIR` set to a scratch directory `ws status --json`, `ws reconcile --list` and `ws baseline status` run read-only against the real home. Record glibc, account type, PowerShell version and any endpoint-security prompt.
 - [ ] Confirm nothing uses the binary yet: the wrappers and hooks in the deployed tree still name `ws.py`.
