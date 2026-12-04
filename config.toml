@@ -26,6 +26,7 @@ vcpkg_version = "2026.10.16"     # microsoft/vcpkg release tag checked out by ta
 zjstatus_zellij_floor = "0.45.0" # zjstatus' stated zellij floor; check-invariants asserts tools.zellij >= this (not a pin — never bumped by the bumper)
 
 [tools]
+"github:ArrushC/workstation" = { version = "0.1.5", version_prefix = "ws-v", platforms = { linux-x64 = { asset_pattern = "ws-{{version}}-x86_64-unknown-linux-musl.tar.gz" }, windows-x64 = { asset_pattern = "ws-{{version}}-x86_64-pc-windows-msvc.zip" } } }
 # Install the full toolbelt by default on every supported host.
 # Tools for both OSes (%USERPROFILE%\.config\mise is this same checkout on Windows).
 # Windows-only entries carry `os = ["windows"]`; Linux-only tools live in config.linux.toml.
