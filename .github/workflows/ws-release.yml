@@ -215,13 +215,6 @@ jobs:
           gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" \
             --notes "Built from $GITHUB_SHA by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}." \
             dist/*
-      # Phase 0 only: lets the owner make one run stop here, to show that a failed run
-      # publishes nothing and that the rerun recovers. Removed at the end of phase 0.
-      - name: Injected failure (phase 0 test)
-        if: vars.WS_RELEASE_INJECT_FAILURE == 'draft'
-        run: |
-          echo "stopping before publication because WS_RELEASE_INJECT_FAILURE=draft"
-          exit 1
       - name: Publish
         if: env.published != '1'
         run: gh release edit "$TAG" --draft=false
