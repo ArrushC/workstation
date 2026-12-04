@@ -3,5 +3,6 @@
 pub mod cli;
 pub mod commands;
 pub mod core;
+pub mod dotfiles;
 pub mod forward;
 pub mod version;

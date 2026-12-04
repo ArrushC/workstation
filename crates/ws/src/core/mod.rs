@@ -1,4 +1,8 @@
-//! What every command builds on: where things live and how other programs are run.
+//! What every command builds on: where things live, how files are written, how other
+//! programs are run.
 
+pub mod fs;
 pub mod paths;
 pub mod process;
+pub mod term;
+pub mod time;

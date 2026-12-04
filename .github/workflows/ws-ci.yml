@@ -49,6 +49,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The comparisons with the Python implementation (tests/differential.rs,
+      # tests/store_interop.rs) need a Python 3.11+; in CI they fail rather than skip.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - run: cargo test --workspace --locked
 
   # A change to the ws program's sources must raise its version above the highest release
