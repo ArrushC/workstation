@@ -472,12 +472,17 @@ The rule in every phase: the dispatch chain has one direction and ends at `mise 
 | CI | builds from source; the compatibility gate alone uses the released binary | on runners |
 
 - The toolchain pin is `rust-toolchain.toml` at the repository root (channel, minimal profile,
-  clippy, rustfmt). mise is told to read that file for `rust`, so it applies only when working
-  inside the checkout: the toolbelt install, which runs from the home directory, never sees
-  it, and `mise install rust` in the checkout adds it. CI reads the same file. A toolchain bump
-  is a release input, so it is a deliberate PR with a version bump, not a weekly bumper item.
-  If the spike shows mise cannot do this under `locked = true`, the fallback is a lazy `rust`
-  pin in `config.toml` as a named exception to the "only cht.sh is lazy" rule.
+  clippy, rustfmt, the musl target). rustup and CI read it directly. mise does not see it from
+  the home directory, so the toolbelt install never includes Rust (verified in phase 0). A
+  toolchain bump is a release input, so it is a deliberate PR with a version bump, not a weekly
+  bumper item.
+- Getting the toolchain through mise, as phase 0 found it: under `locked = true`,
+  `mise install rust` in the checkout is refused ("rust@1.100.1 is not in the lockfile"), and
+  enabling the toolchain file in `config.toml` would also change how mise treats every other
+  Rust project on the host. What works, and leaves the lock files untouched, is one command
+  with three overrides: `MISE_LOCKED=0 MISE_LOCKFILE=false
+  MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=rust mise install rust`, run in the checkout.
+  Phase 1 wraps it in a task; no setting changes.
 - `mise run lint` without a toolchain fails with one line naming the command that installs it.
   It never skips.
 - Nothing in a shell's startup, prompt or completion path runs Cargo or the compiler.
@@ -594,8 +599,9 @@ If 5, 6 or 4 fails, the design returns for revision before any port.
 
 ## 15. Not yet verified
 
-- mise behaviour in criteria 4, 5, 6, 9 and 10 (read from documentation and help text, not run).
-- Everything on Windows: nothing was executed there during the investigation.
+- (Phase 0 has since verified the mise behaviour in criteria 4, 5, 6 and 9, and found
+  criterion 10's limit; see `2026-12-04-ws-phase0-evidence.md`.)
+- On a real Windows host: only a GitHub Windows runner has run the binary and the install.
 - Check Point's reaction to a new unsigned executable.
 - A native (non-WSL) EL9 host: none identified; containers stand in until one is.
 - Where lint's 33 s goes: not profiled.
@@ -642,40 +648,62 @@ gh secret set WS_APP_PRIVATE_KEY --repo ArrushC/workstation < '<downloaded>.pem'
 
 Then delete the `.pem` (the App page can issue a new one). Keep it out of the checkout.
 
-**A4. Host tests (criteria 5 to 9).** Each runs in throwaway directories, installs one tool,
-and is removed afterwards. Nothing is applied to the real home, no dotfile or setting changes,
-no sudo, no elevation. The downloads are this repository's own release assets from
-github.com, through the mise already on the host. On a managed host stay inside what its
-policy allows: if endpoint security blocks, quarantines or prompts, stop and record that as
-the result; do not allow-list, disable or work around it.
+**A4. Host tests (criteria 7 and 8).** Each runs in a throwaway directory, installs one tool
+there, and deletes it. Nothing is applied to the real home, no dotfile or setting changes, no
+sudo, no elevation. The downloads are this repository's own release assets from github.com,
+through the mise already on the host. On a managed host stay inside what its policy allows: if
+endpoint security blocks, quarantines or prompts, stop and record that as the result; do not
+allow-list, disable or work around it.
 
-Linux (WSL, and the EL8 directory-account host), from the checkout on the spike's branch:
+Linux (the EL8 directory-account host). Run on WSL AlmaLinux 9.8 on 2026-12-04 exactly as
+written:
 
 ```sh
-t=$(mktemp -d)
-MISE_DATA_DIR=$t/data MISE_CACHE_DIR=$t/cache MISE_STATE_DIR=$t/state \
-  mise -C "$HOME" install github:ArrushC/workstation
-MISE_DATA_DIR=$t/data mise -C "$HOME" where github:ArrushC/workstation   # prints the install dir
-"$(MISE_DATA_DIR=$t/data mise -C "$HOME" where github:ArrushC/workstation)/ws" --version
-ls "$t/data/installs"        # expect only the one tool
+cd /tmp && t=$(mktemp -d) &&
+git clone -q --depth 1 --branch automation/ws-pin https://github.com/ArrushC/workstation.git "$t/xdg/mise" &&
+(cd /tmp && env -u MISE_CONFIG_DIR -u MISE_ENV XDG_CONFIG_HOME="$t/xdg" MISE_DATA_DIR="$t/data" \
+  MISE_CACHE_DIR="$t/cache" MISE_STATE_DIR="$t/state" sh -c '
+    mise install github:ArrushC/workstation 2>&1 | tail -1
+    "$(mise where github:ArrushC/workstation 2>/dev/null)/ws-spike" --version
+    ls "$MISE_DATA_DIR/installs"')
+echo "account: $(id -un); in /etc/passwd: $(grep -c "^$(id -un):" /etc/passwd); glibc: $(ldd --version | head -1 | awk '{print $NF}')"
 rm -rf "$t"
 ```
 
-Windows, in Windows PowerShell 5.1, same idea:
+Expected: `installed 1 tool`, `ws-spike <pinned version> (<commit>)`, one directory
+`github-arrush-c-workstation`. On a directory (SSSD) account the `/etc/passwd` count is 0.
+
+Windows, in Windows PowerShell 5.1 (`powershell`, not `pwsh`). Not yet run anywhere but a
+GitHub runner; `MISE_CONFIG_DIR` is used because that is the form the runner check exercised:
 
 ```powershell
-$t = Join-Path $env:TEMP ("ws-spike-" + [guid]::NewGuid()); New-Item -ItemType Directory $t | Out-Null
-$env:MISE_DATA_DIR="$t\data"; $env:MISE_CACHE_DIR="$t\cache"; $env:MISE_STATE_DIR="$t\state"
-mise -C $env:USERPROFILE install github:ArrushC/workstation
-$d = mise -C $env:USERPROFILE where github:ArrushC/workstation
-& "$d\ws.exe" --version
-Get-ChildItem "$t\data\installs"
-Remove-Item Env:MISE_DATA_DIR, Env:MISE_CACHE_DIR, Env:MISE_STATE_DIR; Remove-Item -Recurse -Force $t
+$t = Join-Path $env:TEMP ("ws-spike-" + [guid]::NewGuid().ToString('N'))
+$tool = 'github:ArrushC/workstation'
+git clone -q --depth 1 --branch automation/ws-pin https://github.com/ArrushC/workstation.git "$t\mise"
+$env:MISE_CONFIG_DIR = "$t\mise"; $env:MISE_DATA_DIR = "$t\data"; $env:MISE_CACHE_DIR = "$t\cache"; $env:MISE_STATE_DIR = "$t\state"
+Set-Location $env:TEMP
+
+# Criterion 7: the pinned version installs and runs.
+mise install $tool
+$new = mise where $tool 2>$null
+& "$new\ws-spike.exe" --version
+Get-ChildItem "$t\data\installs" | Select-Object Name
+
+# Criterion 8: an older version keeps running while the pinned one is installed again.
+mise uninstall "$tool"                       # back to nothing installed
+$env:MISE_LOCKED = '0'; mise install "$tool@0.0.1"; Remove-Item Env:MISE_LOCKED
+$old = Join-Path (Split-Path -Parent $new) '0.0.1'
+$p = Start-Process -FilePath "$old\ws-spike.exe" -ArgumentList 'hold', '300' -PassThru -WindowStyle Hidden
+mise install $tool                           # installs the pinned version beside it
+"old still running: $(-not $p.HasExited)"
+& "$new\ws-spike.exe" --version
+& "$old\ws-spike.exe" --version
+mise uninstall "$tool@0.0.1"                 # expected to fail while the process runs: record what it says
+Stop-Process -Id $p.Id; Start-Sleep 1
+mise uninstall "$tool@0.0.1"                 # now it should go
+
+Remove-Item Env:MISE_CONFIG_DIR, Env:MISE_DATA_DIR, Env:MISE_CACHE_DIR, Env:MISE_STATE_DIR
+Remove-Item -Recurse -Force $t
 ```
 
-These are written from mise's documentation and have not been run; the spike's PR carries the
-final versions, including the "version N keeps running while N+1 installs" step for criterion
-8 and the scratch-config install for criterion 6. A cold host with no mise at all (criterion
-5 in full) is tested in a clean container in CI; on a real machine it would mean a real
-bootstrap, which the spike does not ask for.
-
+The `hold` process ends by itself after 300 seconds if anything above stops early.
