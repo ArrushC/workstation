@@ -182,14 +182,50 @@ original's mode), `only_the_newest_fifty_sets_are_kept`,
 - The lock is tried again until the deadline on any error, as the Python does.
 - The waiting tests now hold the lock for 1.5 s, so a slow start cannot pass for a wait.
 
+**Three persistence-safety points raised by the owner before the merge, and addressed:**
+
+- *No path is ever written to persistent state with characters replaced.* The index and a
+  backup manifest hold text. A home directory that is not valid UTF-8 now stops the store
+  from opening by default, with a message, where it would have been recorded with
+  replacement characters (naming a directory that does not exist). A file whose path is not
+  valid UTF-8, or has a tab or line break in it, is refused by a backup set before anything
+  is written: no set is claimed, no copy made. File *contents* are untouched by this: any
+  bytes at all are stored and backed up as they are.
+  `a_path_the_manifest_cannot_hold_exactly_is_refused_before_anything_is_written`, and the
+  home cases in `follows_the_python_rules`.
+- *A manifest line that did not reach the disk fails the save.* The manifest is flushed and
+  the result checked before `save` returns, as for the copy itself, and the file is entered
+  in the set's own record only after that.
+  `a_manifest_that_cannot_be_written_fails_the_save` points the manifest at a full device
+  and expects the save to fail with "no space left" and the file not to be counted as saved.
+- *Two different files can never share one copy.* A path with a `..` in it, a relative path,
+  and a Windows network-share or verbatim path are refused with a reason; the earlier fix
+  had dropped the `..`, which could have sent two files to one place. Ordinary paths go
+  exactly where they always went (`home/…`, `repo/…`, `abs/…`, a drive letter without its
+  colon). Behind that, a save whose destination is already another file's copy is refused
+  and the first copy left as it is. `a_path_that_is_not_plain_and_resolved_is_refused`,
+  `two_files_never_share_one_copy`.
+
+**What "safe" does and does not mean here** (also at the top of `core/fs.rs`):
+
+- *A process that dies:* every write goes to a temporary file and is renamed over the real
+  one, so the real file is the old content or the new, whole. Tested.
+- *Power loss:* the new file's content is flushed before the rename, so a short or empty
+  file is never renamed into place. The rename itself is not made durable (the directory is
+  not synced; Windows has no way to, and the Python never did). After a power cut the index
+  may be the previous one, as if the last save had not happened; it is never a mixture.
+  Not tested: it cannot be, short of cutting power.
+- *Permissions:* 0600 files and 0700 directories are Unix permission bits, set whatever the
+  umask, and tested there. On Windows no permission is set or checked: files take the access
+  rules of the directory they are created in, which for the state directory is the user's
+  own profile.
+
 Not verified, or different on purpose:
 
 - An index holding a file name that is not UTF-8 is read-only to this program. Managed
   targets come from `config.toml` and the checkout, so such a key is not expected; if one
   appears after the Python is gone, baselines on that host cannot be recorded until it is
   removed. The message says why.
-- A home directory or a backed-up path that is not valid UTF-8 is written to the index and
-  the manifest with replacement characters. The Python would have raised. Neither is tested.
 - On Windows a rename onto the index is retried for at most a second on "access denied" or
   "sharing violation" (the endpoint-protection case). The Python's store did not retry.
 - When the lock file cannot be opened at all, a save here returns "not saved" with the

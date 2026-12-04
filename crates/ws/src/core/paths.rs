@@ -25,7 +25,15 @@ pub fn home() -> Result<PathBuf> {
 /// separators, `.` components and a trailing separator removed (`/home/u/` is `/home/u`).
 pub fn home_string() -> Result<String> {
     let normal: PathBuf = home()?.components().collect();
-    Ok(normal.to_string_lossy().into_owned())
+    // The index is JSON, which holds text. A home that is not valid UTF-8 cannot be written
+    // there exactly, and writing something close to it would name a different directory.
+    match normal.to_str() {
+        Some(text) => Ok(text.to_string()),
+        None => bail!(
+            "the home directory's path is not valid UTF-8 ({}), so ws cannot record it in the baseline index",
+            normal.display()
+        ),
+    }
 }
 
 /// This host's checkout: mise's global config directory.
@@ -119,6 +127,24 @@ mod tests {
         assert_eq!(repo().unwrap(), PathBuf::from("/r"));
         assert_eq!(state_dir().unwrap(), PathBuf::from("/st"));
         assert_eq!(config_dir().unwrap(), PathBuf::from("/cf"));
+        // The home as the index records it: as Python's Path writes it.
+        unsafe { std::env::set_var(home_var, "/h//.//sub/") };
+        #[cfg(unix)]
+        assert_eq!(home_string().unwrap(), "/h/sub");
+        // A home that is not valid UTF-8 cannot be written to the index exactly: an error
+        // that says so, never a path with characters replaced.
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            unsafe { std::env::set_var(home_var, std::ffi::OsStr::from_bytes(b"/h/caf\xe9")) };
+            assert!(home().is_ok());
+            assert!(
+                home_string()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not valid UTF-8")
+            );
+        }
         // An empty value is no value; no home is an error, never a guess.
         unsafe {
             std::env::set_var("WS_REPO", "");

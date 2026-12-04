@@ -1,5 +1,22 @@
 //! Files, written so that a crash never leaves half of one and a private one is never
 //! readable on the way.
+//!
+//! Two guarantees, and where each stops:
+//!
+//! - **A process that dies.** A write goes to a sibling temporary file and is renamed over
+//!   the real one, and a rename is all or nothing. Whenever ws is killed, the real file is
+//!   either the old content or the new, whole. This is what the tests hold.
+//! - **Power loss.** The file's content is flushed to disk before the rename, so the new
+//!   file is never renamed into place short or empty. The rename itself is not flushed
+//!   (that needs the directory synced, which Windows does not offer and the Python never
+//!   did): after a power cut the real file may still be the old one, as if the write had
+//!   not happened. It is never a mixture. Nothing here promises that the newest write
+//!   survives a power cut.
+//!
+//! - **Private.** On Unix, files are created 0600 and directories 0700, whatever the umask.
+//!   On Windows there are no such bits and none are set: a file gets the access rules of
+//!   the directory it is created in, which for the state directory (`%LOCALAPPDATA%`) is
+//!   the user's own profile. Nothing here tightens or checks Windows access rules.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

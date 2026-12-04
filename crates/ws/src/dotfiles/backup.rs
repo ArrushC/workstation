@@ -65,6 +65,11 @@ impl BackupSet {
         data: Option<&[u8]>,
         why: &str,
     ) -> std::io::Result<Option<PathBuf>> {
+        // Refused before anything is written: a manifest line is tab-separated text, so it can
+        // name only a path that is valid UTF-8 and has no tab or line break in it. Recording
+        // something close to the path instead would point a restore at a file that isn't there.
+        let original = manifest_text(path, "the file to back up")?;
+        let rel = backup_rel(path, &self.repo, &self.home)?;
         let read;
         let data = match data {
             Some(data) => data,
@@ -85,13 +90,28 @@ impl BackupSet {
                 dir
             }
         };
-        let rel = backup_rel(path, &self.repo, &self.home);
+        let dest = dir.join(&rel);
+        let copy = manifest_text(&dest, "the backup copy")?;
+        // Two different files must never share one copy: the second would overwrite the
+        // first's backup. (The same file saved again replaces its own copy, as before.)
+        if let Some((other, _)) = self
+            .saved
+            .iter()
+            .find(|(saved, at)| *at == dest && saved != path)
+        {
+            return Err(invalid(format!(
+                "{} and {} would share one backup copy ({}); refusing to overwrite a backup",
+                other.display(),
+                path.display(),
+                dest.display()
+            )));
+        }
         // One level at a time: creating all the parents at once would leave them 0755.
-        let mut dest = dir.clone();
+        let mut level = dir.clone();
         if let Some(parent) = rel.parent() {
             for part in parent.components() {
-                dest.push(part);
-                match fs::make_private(&dest) {
+                level.push(part);
+                match fs::make_private(&level) {
                     Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
                         return Err(error);
                     }
@@ -99,7 +119,6 @@ impl BackupSet {
                 }
             }
         }
-        let dest = dir.join(&rel);
         fs::atomic_write(&dest, data, Some(PRIVATE))?;
         let mode = mode_of(path);
 
@@ -111,9 +130,11 @@ impl BackupSet {
             options.mode(PRIVATE);
         }
         let mut manifest = options.open(dir.join("MANIFEST.tsv"))?;
-        manifest.write_all(
-            format!("{}\t{}\t{why}\t{mode}\n", path.display(), dest.display()).as_bytes(),
-        )?;
+        manifest.write_all(format!("{original}\t{copy}\t{why}\t{mode}\n").as_bytes())?;
+        // As for the copy itself: a failure that shows only when the data reaches the disk
+        // (a full disk, a quota) is found here, before this save is reported as done. A copy
+        // the manifest does not list is a backup nobody can find.
+        manifest.sync_all()?;
 
         self.saved.push((path.to_path_buf(), dest.clone()));
         self.reasons.insert(path.to_path_buf(), why.to_string());
@@ -170,34 +191,70 @@ fn mode_of(path: &Path) -> String {
     }
 }
 
+fn invalid(message: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, message)
+}
+
+/// `path` as a manifest field, exactly: valid UTF-8, with no tab or line break. Anything
+/// else cannot be written to the manifest without changing it, so it is an error that says so.
+fn manifest_text(path: &Path, what: &str) -> std::io::Result<String> {
+    let Some(text) = path.to_str() else {
+        return Err(invalid(format!(
+            "the path of {what} is not valid UTF-8 ({}), so a backup set cannot record it",
+            path.display()
+        )));
+    };
+    if text.contains(['\t', '\n', '\r']) {
+        return Err(invalid(format!(
+            "the path of {what} contains a tab or a line break ({text:?}), so a backup set cannot record it"
+        )));
+    }
+    Ok(text.to_string())
+}
+
 /// Where in a set a file's copy goes: under `repo/` or `home/` by its path relative to them
 /// (the checkout first: it lies inside the home), else under `abs/` by its whole path, the
 /// Windows drive letter without its colon.
-fn backup_rel(path: &Path, repo: &Path, home: &Path) -> PathBuf {
+///
+/// The path must be absolute and already resolved: one with a `..` in it is refused, because
+/// dropping the `..` could send two different files to one copy, and keeping it could put
+/// the copy outside the set.
+fn backup_rel(path: &Path, repo: &Path, home: &Path) -> std::io::Result<PathBuf> {
+    if !path.is_absolute() {
+        return Err(invalid(format!(
+            "{} is not an absolute path, so it cannot be backed up",
+            path.display()
+        )));
+    }
     let (mut rel, rest) = [("repo", repo), ("home", home)]
         .into_iter()
         .find_map(|(prefix, root)| Some((PathBuf::from(prefix), path.strip_prefix(root).ok()?)))
         .unwrap_or((PathBuf::from("abs"), path));
-    // Only plain names go into the set's path: a root, a `..` or a Windows prefix pushed onto
-    // it would put the copy outside the set (a `\\\\server\\share` prefix would replace it whole).
     for part in rest.components() {
         match part {
             Component::Normal(name) => rel.push(name),
-            Component::Prefix(prefix) => {
-                let drive: String = prefix
-                    .as_os_str()
-                    .to_string_lossy()
-                    .chars()
-                    .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
-                    .collect();
-                if !drive.is_empty() {
-                    rel.push(drive);
+            // `C:` becomes `C`, as it always has. Any other prefix (a network share, a
+            // verbatim path) has no place in the layout: pushed as it is it would replace the
+            // set's own path, and squeezed into a name it could collide with another.
+            Component::Prefix(prefix) => match prefix.kind() {
+                std::path::Prefix::Disk(letter) => rel.push((letter as char).to_string()),
+                _ => {
+                    return Err(invalid(format!(
+                        "{} is on a network share or uses a path form a backup set has no place for",
+                        path.display()
+                    )));
                 }
+            },
+            Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(invalid(format!(
+                    "{} has a `..` in it: a backup needs the file's resolved path",
+                    path.display()
+                )));
             }
-            Component::RootDir | Component::CurDir | Component::ParentDir => {}
         }
     }
-    rel
+    Ok(rel)
 }
 
 /// Keep the `keep` newest sets (their names sort by time) and remove the rest.
@@ -375,44 +432,116 @@ mod tests {
 
     #[test]
     fn a_path_outside_home_and_checkout_goes_under_abs() {
-        let home = Path::new("/home/u");
-        let repo = Path::new("/home/u/.config/mise");
+        let home = Path::new(if cfg!(windows) {
+            r"C:\Users\u"
+        } else {
+            "/home/u"
+        });
+        let repo = home.join(".config").join("mise");
+        let rel = |path: &Path| backup_rel(path, &repo, home).unwrap();
+        assert_eq!(rel(&home.join(".zshrc")), Path::new("home").join(".zshrc"));
         assert_eq!(
-            backup_rel(Path::new("/home/u/.zshrc"), repo, home),
-            Path::new("home/.zshrc")
+            rel(&repo.join("dotfiles").join("a")),
+            Path::new("repo").join("dotfiles").join("a")
         );
+        #[cfg(unix)]
         assert_eq!(
-            backup_rel(Path::new("/home/u/.config/mise/dotfiles/a"), repo, home),
-            Path::new("repo/dotfiles/a")
-        );
-        assert_eq!(
-            backup_rel(Path::new("/etc/wsl.conf"), repo, home),
+            rel(Path::new("/etc/wsl.conf")),
             Path::new("abs/etc/wsl.conf")
         );
         #[cfg(windows)]
-        assert_eq!(
-            backup_rel(Path::new(r"D:\data\x"), repo, home),
-            Path::new(r"abs\D\data\x")
-        );
+        assert_eq!(rel(Path::new(r"D:\data\x")), Path::new(r"abs\D\data\x"));
+    }
+
+    /// A path that could be read two ways is refused, never guessed at: guessing is how two
+    /// different files end up sharing one copy.
+    #[test]
+    fn a_path_that_is_not_plain_and_resolved_is_refused() {
+        let home = Path::new(if cfg!(windows) {
+            r"C:\Users\u"
+        } else {
+            "/home/u"
+        });
+        let repo = home.join(".config").join("mise");
+        let refused = |path: &Path| backup_rel(path, &repo, home).unwrap_err().to_string();
+        assert!(refused(&home.join("a").join("..").join("x")).contains("`..`"));
+        assert!(refused(Path::new("relative/x")).contains("not an absolute path"));
+        #[cfg(windows)]
+        assert!(refused(Path::new(r"\\server\share\dir\x")).contains("network share"));
     }
 
     #[test]
-    fn nothing_in_a_path_takes_the_copy_out_of_the_set() {
-        let home = Path::new("/home/u");
-        let repo = Path::new("/home/u/.config/mise");
-        assert_eq!(
-            backup_rel(Path::new("/home/u/a/../../../etc/x"), repo, home),
-            Path::new("home/a/etc/x")
+    fn two_files_never_share_one_copy() {
+        let s = Scratch::new("share");
+        let mut set = s.set("pre-apply");
+        let one = s.home().join("dir").join("f");
+        set.save(&one, Some(b"one"), "t").unwrap();
+        // The same file again replaces its own copy, as it always has.
+        let again = set.save(&one, Some(b"one, later"), "t").unwrap().unwrap();
+        assert_eq!(std::fs::read(&again).unwrap(), b"one, later");
+        // Every path that is accepted has a place of its own, so no two accepted files can
+        // meet. The check behind that is still there, and is exercised here directly: with
+        // another file on record at this copy, saving this one is refused and the copy stands.
+        set.saved
+            .push((s.home().join("somewhere-else"), again.clone()));
+        let error = set
+            .save(&one, Some(b"would overwrite"), "t")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("would share one backup copy"), "{error}");
+        assert_eq!(std::fs::read(&again).unwrap(), b"one, later");
+        assert_eq!(backup_sets(&s.store())[0].1.len(), 2); // two lines, both for the one file
+    }
+
+    #[test]
+    fn a_path_the_manifest_cannot_hold_exactly_is_refused_before_anything_is_written() {
+        let s = Scratch::new("manifest-text");
+        let mut set = s.set("pre-apply");
+        let error = set
+            .save(&s.home().join("tab\there"), Some(b"x"), "t")
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("tab or a line break"), "{error}");
+        assert!(
+            set.save(&s.home().join("line\nbreak"), Some(b"x"), "t")
+                .is_err()
         );
-        assert_eq!(
-            backup_rel(Path::new("/../../x"), repo, home),
-            Path::new("abs/x")
-        );
-        #[cfg(windows)]
-        assert_eq!(
-            backup_rel(Path::new(r"\\server\share\dir\x"), repo, home),
-            Path::new(r"abs\servershare\dir\x")
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let name = std::ffi::OsStr::from_bytes(b"caf\xe9.conf");
+            let error = set.save(&s.home().join(name), Some(b"x"), "t").unwrap_err();
+            assert!(error.to_string().contains("not valid UTF-8"), "{error}");
+        }
+        // Refused up front: no set was claimed, no copy made, no manifest started.
+        assert!(set.dir().is_none());
+        assert!(backup_sets(&s.store()).is_empty());
+        // The content has no such limit: bytes that are not UTF-8 are a file's own business.
+        let copy = set
+            .save(&s.home().join("fine"), Some(&[0xff, 0x00, 0xfe]), "t")
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(copy).unwrap(), [0xff, 0x00, 0xfe]);
+    }
+
+    /// The manifest line is part of the backup: if it cannot be written, the save failed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_manifest_that_cannot_be_written_fails_the_save() {
+        let s = Scratch::new("manifest-full");
+        let mut set = s.set("pre-apply");
+        set.save(&s.home().join("first"), Some(b"1"), "t").unwrap();
+        let manifest = set.dir().unwrap().join("MANIFEST.tsv");
+        // From here on every write to the manifest meets a full disk.
+        std::fs::remove_file(&manifest).unwrap();
+        std::os::unix::fs::symlink("/dev/full", &manifest).unwrap();
+        let error = set
+            .save(&s.home().join("second"), Some(b"2"), "t")
+            .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(28), "{error}"); // ENOSPC
+        // Not reported as saved, in the result or in the set's own record.
+        assert_eq!(set.saved.len(), 1);
+        assert_eq!(set.counts().values().sum::<usize>(), 1);
     }
 
     #[test]
