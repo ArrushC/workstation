@@ -508,6 +508,170 @@ fn a_status_of_the_wrong_shape_stops_the_apply() {
     }
 }
 
+/// With a local edit present, a status that does not say everything the check relies on must
+/// stop the apply: an entry that cannot be read is not a file that is safe.
+#[test]
+fn an_incomplete_or_malformed_status_entry_stops_the_apply() {
+    let entry = |change: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| -> String {
+        let host = Host::new("entry-shape-template");
+        let source = host.repo().join("dotfiles/rc");
+        let mut entry = serde_json::json!({
+            "target": "~/.rc", "source": source, "mode": "copy", "state": "differs",
+            "origin": {"config": host.repo().join("config.toml"), "config_root": host.home(), "source": source},
+        });
+        change(entry.as_object_mut().unwrap());
+        serde_json::json!({"files": [entry], "edits": []}).to_string()
+    };
+    let no_source: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>) = &|e| {
+        e.remove("source");
+        e.remove("origin");
+    };
+    let cases: Vec<(&str, String)> = vec![
+        (
+            "no state",
+            entry(&|e| {
+                e.remove("state");
+            }),
+        ),
+        (
+            "an empty state",
+            entry(&|e| {
+                e.insert("state".into(), "".into());
+            }),
+        ),
+        (
+            "a state ws cannot judge",
+            entry(&|e| {
+                e.insert("state".into(), "would_remove".into());
+            }),
+        ),
+        (
+            "a state that is not text",
+            entry(&|e| {
+                e.insert("state".into(), serde_json::json!(1));
+            }),
+        ),
+        (
+            "no mode",
+            entry(&|e| {
+                e.remove("mode");
+            }),
+        ),
+        (
+            "a mode ws does not know",
+            entry(&|e| {
+                e.insert("mode".into(), "merge".into());
+            }),
+        ),
+        (
+            "no target",
+            entry(&|e| {
+                e.remove("target");
+            }),
+        ),
+        (
+            "an empty target",
+            entry(&|e| {
+                e.insert("target".into(), "".into());
+            }),
+        ),
+        ("no source at all", entry(no_source)),
+        (
+            "empty sources",
+            entry(&|e| {
+                e.insert("source".into(), "".into());
+                e.insert("origin".into(), serde_json::json!({"source": ""}));
+            }),
+        ),
+        (
+            "a source that is not text",
+            entry(&|e| {
+                e.insert("source".into(), serde_json::json!([1]));
+            }),
+        ),
+        (
+            "an origin that is not an object",
+            entry(&|e| {
+                e.insert("origin".into(), "x".into());
+            }),
+        ),
+        (
+            "an entry that is not an object",
+            "{\"files\": [\"~/.rc\"], \"edits\": []}".to_string(),
+        ),
+        (
+            "edits that are not a list",
+            "{\"files\": [], \"edits\": 3}".to_string(),
+        ),
+        (
+            "cut short",
+            "{\"files\": [{\"target\": \"~/.rc\", \"mode\": \"co".to_string(),
+        ),
+    ];
+    for (what, status) in cases {
+        let host = Host::with_a_local_edit("entry-shape");
+        // The same paths as the host under test, whatever scratch directory built the entry.
+        let status = status.replace("entry-shape-template", "entry-shape");
+        host.mise_says(&status, 0);
+        let seen = host.baseline("snapshot");
+        assert_eq!(seen.code, 3, "{what}: {seen:?}");
+        assert!(
+            seen.err.contains("PRE-APPLY CHECK FAILED"),
+            "{what}: {seen:?}"
+        );
+        assert!(!seen.out.contains("nothing to back up"), "{what}: {seen:?}");
+        assert!(host.backup_sets().is_empty(), "{what}");
+        assert_eq!(
+            std::fs::read(host.home().join(".rc")).unwrap(),
+            b"one\nlocal\n",
+            "{what}"
+        );
+        // The approved override, and only that, lets the apply go ahead; and it says so.
+        let seen = Seen::of(
+            host.ws(&["baseline", "snapshot"])
+                .env("WS_NO_BACKUP", "1")
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(seen.code, 0, "{what}: {seen:?}");
+        assert!(
+            seen.err.contains("WS_NO_BACKUP=1 is set"),
+            "{what}: {seen:?}"
+        );
+        // record never fails, and records nothing from a status it could not read.
+        let before = std::fs::read(host.state().join("dotfiles/baseline.json")).unwrap();
+        assert_eq!(host.baseline("record").code, 0, "{what}");
+        assert_eq!(
+            std::fs::read(host.state().join("dotfiles/baseline.json")).unwrap(),
+            before,
+            "{what}"
+        );
+    }
+}
+
+/// mise's output is read strictly: bytes that are not UTF-8 are output that could not be
+/// read, never read with characters replaced (that would change the paths being checked).
+#[test]
+fn a_status_that_is_not_valid_utf8_stops_the_apply() {
+    let host = Host::with_a_local_edit("encoding");
+    let good = std::fs::read(host.dir.join("status.json")).unwrap();
+    // The same status with one byte of the target's name made invalid.
+    let at = good.windows(4).position(|w| w == b"/.rc").unwrap() + 2;
+    let mut bad = good.clone();
+    bad[at] = 0xff;
+    std::fs::write(host.dir.join("status.json"), &bad).unwrap();
+    let seen = host.baseline("snapshot");
+    assert_eq!(seen.code, 3, "{seen:?}");
+    assert!(seen.err.contains("not valid UTF-8"), "{seen:?}");
+    assert!(host.backup_sets().is_empty());
+    assert_eq!(host.baseline("record").code, 0);
+    // The untouched status is still read, and the edit backed up.
+    std::fs::write(host.dir.join("status.json"), &good).unwrap();
+    let seen = host.baseline("snapshot");
+    assert_eq!(seen.code, 0, "{seen:?}");
+    assert!(seen.out.contains("backed up 1 local edit(s)"), "{seen:?}");
+}
+
 /// The exit status does not depend on being able to say why. A full disk is a likely reason
 /// for a backup to fail, and then the message cannot be written either.
 #[cfg(target_os = "linux")]

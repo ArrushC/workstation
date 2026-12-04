@@ -356,7 +356,11 @@ pub fn status() -> std::result::Result<Value, String> {
             said
         });
     }
-    serde_json::from_str(&String::from_utf8_lossy(&out.stdout))
+    // Strictly: output that is not valid UTF-8 is output that could not be read. Reading it
+    // with characters replaced would change the very paths the check is about.
+    let text = std::str::from_utf8(&out.stdout)
+        .map_err(|e| format!("mise dot status --json: output that is not valid UTF-8 ({e})"))?;
+    serde_json::from_str(text)
         .map_err(|e| format!("mise dot status --json: unreadable output ({e})"))
 }
 
@@ -391,23 +395,91 @@ pub fn load(store: &Store, how: Load) -> Model {
     model
 }
 
-/// The status document must be what mise prints: an object whose `files` is a list of
-/// entries, each naming its target and mode. Anything else is not "no managed files": it is
-/// a status that could not be read, and nothing may be concluded from it.
-fn files_of(doc: &Value) -> Result<&Vec<Value>> {
-    let Some(files) = doc
-        .as_object()
-        .and_then(|doc| doc.get("files"))
-        .and_then(Value::as_array)
-    else {
-        bail!("mise dot status --json: not the document ws reads (no list of files)");
+/// The modes whose files ws answers for: an apply overwrites the live file with content.
+const MANAGED_MODES: [&str; 2] = ["copy", "template"];
+/// The modes mise looks after without ws: links, and `track`, which has mise's own history.
+const UNMANAGED_MODES: [&str; 3] = ["symlink", "symlink-each", "track"];
+/// The states a managed entry can be in and ws can reason about. Anything else (an entry
+/// mise would remove, a state a later mise adds) is one ws cannot judge.
+const MANAGED_STATES: [&str; 4] = ["applied", "missing", "differs", "source_missing"];
+
+/// The text of a field, when it is a string that is not empty.
+fn string(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+}
+
+/// The status document must be what the pinned mise prints, and say everything ws relies on:
+///
+/// - an object whose `files` is a list (and whose `edits`, if there, is a list);
+/// - every entry an object with a `target`, a `mode` and a `state`, each a string that is
+///   not empty, and a mode that ws knows;
+/// - every entry ws answers for (`copy`, `template`) also with a state ws can reason about
+///   and a source: `origin.source`, else `source`, a string that is not empty.
+///
+/// Anything else is not "no managed files" and is not "this file is safe": it is a status
+/// that could not be read, and nothing may be concluded from it. Fields mise prints that ws
+/// does not use (`nested`, `omitted`, `history`, `origin.environment`) are not looked at.
+pub fn validate_status(doc: &Value) -> Result<&Vec<Value>> {
+    const WHAT: &str = "mise dot status --json: not the document ws reads";
+    let Some(doc) = doc.as_object() else {
+        bail!("{WHAT} (not an object)")
     };
-    for file in files {
-        let named = |field: &str| file.get(field).is_some_and(Value::is_string);
-        if !file.is_object() || !named("target") || !named("mode") {
-            bail!(
-                "mise dot status --json: not the document ws reads (an entry without a target and a mode)"
-            );
+    let Some(files) = doc.get("files").and_then(Value::as_array) else {
+        bail!("{WHAT} (no list of files)");
+    };
+    if doc.get("edits").is_some_and(|edits| !edits.is_array()) {
+        bail!("{WHAT} (`edits` is not a list)");
+    }
+    for (n, file) in files.iter().enumerate() {
+        let Some(file) = file.as_object() else {
+            bail!("{WHAT} (entry {n} is not an object)")
+        };
+        let Some(target) = string(file.get("target")) else {
+            bail!("{WHAT} (entry {n} has no target)")
+        };
+        let Some(mode) = string(file.get("mode")) else {
+            bail!("{WHAT} ({target} has no mode)")
+        };
+        let Some(state) = string(file.get("state")) else {
+            bail!("{WHAT} ({target} has no state)")
+        };
+        if UNMANAGED_MODES.contains(&mode) {
+            continue;
+        }
+        if !MANAGED_MODES.contains(&mode) {
+            bail!("{WHAT} ({target} has mode `{mode}`, which this ws does not know)");
+        }
+        if !MANAGED_STATES.contains(&state) {
+            bail!("{WHAT} ({target} is in state `{state}`, which this ws cannot judge)");
+        }
+        let origin = match file.get("origin") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(origin)) => Some(origin),
+            Some(_) => bail!("{WHAT} ({target} has an origin that is not an object)"),
+        };
+        if let Some(origin) = origin {
+            for field in ["source", "config"] {
+                if origin
+                    .get(field)
+                    .is_some_and(|value| !value.is_null() && !value.is_string())
+                {
+                    bail!("{WHAT} ({target} has an origin.{field} that is not text)");
+                }
+            }
+        }
+        if file
+            .get("source")
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+        {
+            bail!("{WHAT} ({target} has a source that is not text)");
+        }
+        let source = origin
+            .and_then(|origin| string(origin.get("source")))
+            .or_else(|| string(file.get("source")));
+        if source.is_none() {
+            bail!("{WHAT} ({target} has no source)");
         }
     }
     Ok(files)
@@ -421,7 +493,7 @@ fn build(model: &mut Model, store: &Store, doc: &Value, home: &Path) -> Result<(
             .unwrap_or_default()
             .to_string()
     };
-    for file in files_of(doc)? {
+    for file in validate_status(doc)? {
         let Some(file) = file.as_object() else {
             continue;
         };
@@ -921,27 +993,219 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
+    /// A real entry, as the pinned mise prints one, with one field changed or taken away.
+    fn entry_with(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> Value {
+        let mut entry = json!({
+            "target": "~/.rc", "source": "~/.config/mise/dotfiles/rc", "mode": "copy", "state": "differs",
+            "origin": {"config": "/h/.config/mise/config.toml", "config_root": "/h", "environment": [],
+                       "source": "/h/.config/mise/dotfiles/rc"},
+            "omitted": 0, "nested": 0,
+        });
+        change(entry.as_object_mut().unwrap());
+        json!({"files": [entry], "edits": [], "history": {}})
+    }
+
     #[test]
-    fn a_status_of_the_wrong_shape_is_an_error_not_an_empty_model() {
+    fn a_status_that_does_not_say_what_ws_relies_on_is_an_error_not_a_model() {
         let s = Scratch::new("shape");
-        for doc in [
-            json!([]),
-            json!(null),
-            json!("x"),
-            json!({}),
-            json!({"files": {}}),
-            json!({"error": "boom"}),
-            json!({"files": [1, "x"]}),
-            json!({"files": [{"target": "~/.rc"}]}),
-            json!({"files": [{"target": 3, "mode": "copy"}]}),
-        ] {
+        let origin = |entry: &mut serde_json::Map<String, Value>| {
+            entry["origin"].as_object_mut().unwrap().clone()
+        };
+        let cases: Vec<(&str, Value)> = vec![
+            ("a list", json!([])),
+            ("null", json!(null)),
+            ("text", json!("x")),
+            ("no files", json!({})),
+            ("files not a list", json!({"files": {}})),
+            ("an error object", json!({"error": "boom"})),
+            ("edits not a list", json!({"files": [], "edits": {}})),
+            ("entries that are not objects", json!({"files": [1, "x"]})),
+            (
+                "no target",
+                entry_with(|e| {
+                    e.remove("target");
+                }),
+            ),
+            (
+                "an empty target",
+                entry_with(|e| {
+                    e.insert("target".into(), json!(""));
+                }),
+            ),
+            (
+                "a target that is not text",
+                entry_with(|e| {
+                    e.insert("target".into(), json!(3));
+                }),
+            ),
+            (
+                "no mode",
+                entry_with(|e| {
+                    e.remove("mode");
+                }),
+            ),
+            (
+                "a mode ws does not know",
+                entry_with(|e| {
+                    e.insert("mode".into(), json!("merge"));
+                }),
+            ),
+            (
+                "no state",
+                entry_with(|e| {
+                    e.remove("state");
+                }),
+            ),
+            (
+                "an empty state",
+                entry_with(|e| {
+                    e.insert("state".into(), json!(""));
+                }),
+            ),
+            (
+                "a state that is not text",
+                entry_with(|e| {
+                    e.insert("state".into(), json!(null));
+                }),
+            ),
+            (
+                "a state ws cannot judge",
+                entry_with(|e| {
+                    e.insert("state".into(), json!("would_remove"));
+                }),
+            ),
+            (
+                "no source anywhere",
+                entry_with(|e| {
+                    e.remove("source");
+                    let mut o = origin(e);
+                    o.remove("source");
+                    e.insert("origin".into(), Value::Object(o));
+                }),
+            ),
+            (
+                "empty sources",
+                entry_with(|e| {
+                    e.insert("source".into(), json!(""));
+                    let mut o = origin(e);
+                    o.insert("source".into(), json!(""));
+                    e.insert("origin".into(), Value::Object(o));
+                }),
+            ),
+            (
+                "a source that is not text",
+                entry_with(|e| {
+                    e.insert("source".into(), json!(["x"]));
+                }),
+            ),
+            (
+                "an origin that is not an object",
+                entry_with(|e| {
+                    e.insert("origin".into(), json!("x"));
+                }),
+            ),
+            (
+                "an origin.source that is not text",
+                entry_with(|e| {
+                    let mut o = origin(e);
+                    o.insert("source".into(), json!(7));
+                    e.insert("origin".into(), Value::Object(o));
+                }),
+            ),
+        ];
+        for (what, doc) in cases {
             let model = s.load(&s.store(), doc.clone());
-            assert!(!model.errors.is_empty(), "{doc} was read as a status");
-            assert!(model.items.is_empty() && !model.status_ok, "{doc}");
+            assert!(!model.errors.is_empty(), "{what}: read as a status: {doc}");
+            assert!(
+                model.items.is_empty() && model.entries.is_empty() && !model.status_ok,
+                "{what}"
+            );
+            assert!(
+                model.errors[0].contains("not the document ws reads"),
+                "{what}: {:?}",
+                model.errors
+            );
         }
-        // What mise prints when nothing is managed is fine, and is not an error.
-        let model = s.load(&s.store(), json!({"files": [], "edits": []}));
-        assert!(model.errors.is_empty() && model.status_ok);
+    }
+
+    #[test]
+    fn what_mise_legitimately_prints_is_accepted() {
+        let s = Scratch::new("legit");
+        // Nothing managed.
+        assert!(
+            s.load(&s.store(), json!({"files": [], "edits": []}))
+                .errors
+                .is_empty()
+        );
+        // No `edits`, no `history`: both are optional to ws.
+        assert!(validate_status(&json!({"files": []})).is_ok());
+        // Every state ws reasons about, for both managed modes.
+        for mode in MANAGED_MODES {
+            for state in MANAGED_STATES {
+                let doc = entry_with(|e| {
+                    e.insert("mode".into(), json!(mode));
+                    e.insert("state".into(), json!(state));
+                });
+                assert!(validate_status(&doc).is_ok(), "{mode} {state}");
+            }
+        }
+        // The source may be given by either field alone.
+        assert!(
+            validate_status(&entry_with(|e| {
+                e.remove("source");
+            }))
+            .is_ok()
+        );
+        assert!(
+            validate_status(&entry_with(|e| {
+                e.remove("origin");
+            }))
+            .is_ok()
+        );
+        assert!(
+            validate_status(&entry_with(|e| {
+                e.insert("origin".into(), json!(null));
+            }))
+            .is_ok()
+        );
+        // Entries mise looks after itself need nothing but a target, a mode and a state.
+        for mode in UNMANAGED_MODES {
+            let doc = entry_with(|e| {
+                e.insert("mode".into(), json!(mode));
+                e.insert("state".into(), json!("tracked"));
+                e.remove("source");
+                e.remove("origin");
+            });
+            assert!(validate_status(&doc).is_ok(), "{mode}");
+        }
+        // A field ws does not use, of a kind it has never seen, is not its business.
+        assert!(
+            validate_status(&entry_with(|e| {
+                e.insert("something_new".into(), json!({"a": [1]}));
+            }))
+            .is_ok()
+        );
+    }
+
+    /// The document the pinned mise printed on a real host (paths under the home rewritten).
+    #[test]
+    fn the_pinned_mises_own_status_is_accepted() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/mise-2026.12.0-dot-status.json");
+        let doc: Value = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+        let files = validate_status(&doc).unwrap();
+        assert_eq!(files.len(), 47);
+        // And it is read as 47 managed entries, each with the source mise named.
+        let s = Scratch::new("pinned");
+        let model = s.load(&s.store(), doc);
+        assert!(model.errors.is_empty(), "{:?}", model.errors);
+        assert_eq!(model.entries.len(), 47);
+        assert!(
+            model
+                .entries
+                .iter()
+                .all(|entry| entry.source.starts_with("/home/u/.config/mise/dotfiles"))
+        );
     }
 
     #[test]

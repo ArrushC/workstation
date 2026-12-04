@@ -347,6 +347,39 @@ have).
   said now, as in the Python: where the copies are, then what could not be copied.
   `some_copied_and_one_not_says_both_and_stops`.
 
+**Raised by the owner before the merge: a status entry that does not say enough must not
+read as safe.** The first fix checked only that each entry had a target and a mode; a missing
+`source` or `state` still became an empty string, and an entry with an empty source read as
+"removed from the repo", which is not at risk. Now (`validate_status`):
+
+- every entry must have a `target`, a `mode` and a `state`, each text that is not empty, and
+  a mode ws knows (`copy`, `template`, and the ones mise looks after itself: `symlink`,
+  `symlink-each`, `track`);
+- an entry ws answers for (`copy`, `template`) must also be in a state ws can reason about
+  (`applied`, `missing`, `differs`, `source_missing`) and name its source (`origin.source`,
+  else `source`). A state such as `would_remove`, or one a later mise adds, is a check that
+  could not run, not an ordinary entry;
+- mise's output is decoded strictly: bytes that are not valid UTF-8 are output that could
+  not be read, never read with characters replaced.
+
+Checked against what the pinned mise really prints. On this host mise 2026.12.0 gives every
+entry `target`, `source`, `mode`, `state`, `origin {config, config_root, environment,
+source}`, `nested` and `omitted`, all text where ws reads them; that document (47 entries,
+home path rewritten) is a test fixture and is accepted whole
+(`the_pinned_mises_own_status_is_accepted`), as are a source given by either field alone, an
+absent or null `origin`, absent `edits`, and fields ws has never seen
+(`what_mise_legitimately_prints_is_accepted`). Against the real home with the real mise the
+hook still reports `109 managed file(s) checked`.
+
+Regression tests, each with a local edit present, each expecting exit 3, no backup set, the
+live file untouched, exit 0 only with `WS_NO_BACKUP=1` (with its warning), and `record`
+exiting 0 without changing the index:
+`an_incomplete_or_malformed_status_entry_stops_the_apply` (15 cases: no, empty, non-text or
+unknown state; no or unknown mode; no or empty target; no, empty or non-text source; an origin
+that is not an object; an entry that is not an object; `edits` that is not a list; output cut
+short), `a_status_that_is_not_valid_utf8_stops_the_apply`, and 22 shapes at the model's level
+in `a_status_that_does_not_say_what_ws_relies_on_is_an_error_not_a_model`.
+
 The comparison with the Python now includes standard error: the messages are the same, word
 for word, in every scenario.
 
@@ -390,6 +423,12 @@ Raised by the owner at stage 3; neither blocks the stages before activation.
   are one file but two spellings; they would be given two places in a set that are the same
   place on disk. To settle before activation: whether mise can report one file under two
   spellings, and, if it can, compare destinations case-insensitively on Windows.
+
+- **A clean full-toolbelt install.** On the pin PR for 0.1.2 the `disk-budget` Linux job
+  failed on an HTTP 502 from mise's version service for an unrelated tool (`television`); in
+  the same run `ws` 0.1.2 and 116 other tools installed. Not caused by this work, and not a
+  blocker for the stages before activation; but the pin PR that is to be merged must show
+  that job passing on both platforms first.
 
 ## Known, to resolve before stage 9
 
