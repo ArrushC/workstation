@@ -12,13 +12,44 @@ fn env_is(name: &str, value: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| v == value)
 }
 
-/// Colour on standard error: never with `NO_COLOR`, always with `WS_COLOR=1`, else when it is
-/// a terminal.
-pub fn color_on_stderr() -> bool {
+/// Colour: never with `NO_COLOR`, always with `WS_COLOR=1`, else when the stream is a terminal.
+fn color_on(is_terminal: bool) -> bool {
     if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
         return false;
     }
-    env_is("WS_COLOR", "1") || std::io::stderr().is_terminal()
+    env_is("WS_COLOR", "1") || is_terminal
+}
+
+pub fn color_on_stderr() -> bool {
+    color_on(std::io::stderr().is_terminal())
+}
+
+pub fn color_on_stdout() -> bool {
+    color_on(std::io::stdout().is_terminal())
+}
+
+/// Whether a person can be asked: standard input and output are both a terminal, and
+/// `WS_NONINTERACTIVE` is not `1`.
+pub fn interactive() -> bool {
+    if env_is("WS_NONINTERACTIVE", "1") {
+        return false;
+    }
+    // Debug builds only (the tests' builds): answer a prompt through a pipe. A released
+    // binary asks only at a real terminal.
+    #[cfg(debug_assertions)]
+    if env_is("WS_DEBUG_TTY", "1") {
+        return true;
+    }
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+/// `text` in an SGR style (`33` yellow, `31` red, …) when `on`.
+pub fn paint(text: &str, style: &str, on: bool) -> String {
+    if on {
+        format!("\x1b[{style}m{text}\x1b[0m")
+    } else {
+        text.to_string()
+    }
 }
 
 /// `ws: <message>` on standard error, red when colour is on: something was stopped.

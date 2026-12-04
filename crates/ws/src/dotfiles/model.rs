@@ -364,9 +364,43 @@ pub fn status() -> std::result::Result<Value, String> {
         .map_err(|e| format!("mise dot status --json: unreadable output ({e})"))
 }
 
+/// A template's intended content: the live file with mise's own diff applied, byte for
+/// byte. ws never renders a template itself: mise does, and `mise dot diff` is how it says
+/// what it would write. `Err` is why the render is not known.
+///
+/// A diff with no content hunk means the difference is not in the content (the mode alone),
+/// so the intended content is the live file's.
+pub fn render(entry: &Entry, live: Option<&[u8]>) -> std::result::Result<Vec<u8>, String> {
+    let argv = process::mise_argv(["dot", "diff", "--", entry.target.as_str()])
+        .map_err(|e| format!("{e:#}"))?;
+    let out = Command::new(&argv[0])
+        .args(&argv[1..])
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("mise could not be started ({error})"))?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        return Err(said
+            .trim()
+            .lines()
+            .last()
+            .unwrap_or("mise dot diff failed")
+            .to_string());
+    }
+    if !out.stdout.windows(2).any(|pair| pair == b"@@") {
+        return live
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| "mise showed no content for a missing file".to_string());
+    }
+    super::diffs::apply_unified(live.unwrap_or_default(), &out.stdout).ok_or_else(|| {
+        "mise's diff didn't apply to the live file, so its render is unknown".to_string()
+    })
+}
+
 /// How a model is built. Templates that differ are not rendered here: their intended
 /// content is unknown (`Class::Unknown`) and they are treated as at risk unless the baseline
-/// holds the live file. (`ws apply` and `ws reconcile` render them; that arrives with them.)
+/// holds the live file. (`ws apply` renders the ones it needs with `render`.)
 pub struct Load<'a> {
     /// `None`: ask mise. A test gives the document itself.
     pub status: Option<Value>,

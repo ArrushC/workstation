@@ -408,6 +408,94 @@ Deviations from the plan, stage 4:
   into "stop the apply". The binary is 1.2 MB (it was 0.5 MB); most of that is the TOML
   parser for exclude lists.
 
+## Stage 5: `apply` (release 0.1.4)
+
+Entry: stage 4's release verified. `ws-v0.1.3` is published, immutable, built from `acf9f92`,
+and `gh attestation verify` passes for both assets. The pin job rewrote draft PR #175 to
+0.1.3 (`production: false -> rewrite`). On it: `pinned-binary-linux` (AlmaLinux 8 and 9) and
+`pinned-binary-windows` pass, the full-toolbelt `linux` and `windows` jobs pass, and
+`production-pin` fails, as it is meant to while activation is off.
+
+What is native now: `apply`. Who does what is unchanged from the Python and stated at the top
+of `crates/ws/src/dotfiles/apply.rs`: mise applies the dotfiles and renders the templates;
+`ws` looks first, asks, checks again, backs up, and then runs
+`mise -C <home> bootstrap --only dotfiles --yes <the caller's arguments>`. `ws` writes no
+dotfile and renders no template. Production activation is still off: the shells' `wsa` runs
+the Python until stage 9, so nothing a person types changes with this release.
+
+**Verified** (Linux, WSL host; `cargo test --workspace` and the Python suite, both ways):
+
+| Priority | How it is held | Where |
+|---|---|---|
+| CLI, argument forwarding, exit codes | Every argument after `apply` reaches mise as given (spaces, an empty one, `--`, `*`); `-h`/`--help` as argparse read it (prefixes, `-hx`, not after `--`, `--help=1` is exit 2). A stop or refusal is 1; otherwise the status is mise's own (0, 1, 2, 3, 7, 130 pass through); the hook's stop is 3 in the same situations | `arguments_reach_mise_as_given`, `help_is_printed_and_nothing_runs`, `help_is_read_as_argparse_read_it`, `apply_stops_are_1_and_the_hook_stop_is_3` |
+| Confirmation | Shown, then asked only at a terminal; refused where nobody can be asked. Only an answer starting with `y` applies; an empty line, `n`, the end of input and input that is not text do not | `a_local_only_edit_is_shown_and_refused_without_a_terminal`, `it_asks_and_does_what_it_is_told`, `only_a_yes_is_a_yes` (10 answers), `an_answer_that_is_not_text_is_a_no`, `through_a_real_terminal` (a pty, no test switch) |
+| Template rendering, byte-preserving | The render is the live file with `mise dot diff`'s own patch applied (`apply_unified`, stage 4); a diff with no hunk is a mode difference; a patch that does not apply exactly, or a `mise dot diff` that fails, leaves the file at risk and shown as "no diff to show" | `a_template_differing_only_in_mode_applies`, `a_template_that_cant_be_rendered_still_asks`, `a_render_mise_cannot_give_is_shown_as_unknown_and_still_asks`; against real mise below |
+| Diff display | A picture only: `diffs::unified` takes two byte strings already in hand and returns bytes to print; it has no path to a file. Its output applies back to the same bytes | `what_a_diff_shows_applies_back_to_the_same_bytes`, `a_missing_final_newline_is_said_and_crlf_is_shown_as_it_is`, `the_diff_shown_agrees_with_difflib_on_a_corpus` |
+| Revalidation after a yes | The whole check runs again: mise's status, the config root, every live file, every source, the baseline, and each template through mise's render | `the_recheck_goes_through_mises_render` (status and `dot diff` are each asked twice), `another_checkout_while_the_prompt_waits_stops_it`, `a_recheck_that_cant_run_stops_it` |
+| Created, deleted, modified while the prompt waits | Each stops the apply with nothing backed up and nothing run: the file edited again; deleted; put back as the repo has it; another file put at risk; the repo side changed; the template's render changed; the baseline gone | `an_edit_while_the_prompt_waits_stops_the_apply`, `a_file_deleted_or_put_right_while_the_prompt_waits_stops_it`, `a_file_put_at_risk_while_the_prompt_waits_stops_it`, `the_repo_side_changing_while_the_prompt_waits_stops_it`, `a_template_render_changed_while_the_prompt_waits_stops_it`, `the_baseline_changing_while_the_prompt_waits_stops_it` |
+| The backup is what was checked | The bytes the second check read are the bytes saved (CRLF, not UTF-8, a NUL, no final newline) | `the_backup_holds_the_bytes_the_second_check_read`, `it_asks_and_does_what_it_is_told` |
+| No silent backup failure | Any file not saved is an error: an I/O failure, a path the set refuses, or a save that reports nothing written. One failure among several stops the apply and names the file and where the others went | `a_backup_that_fails_stops_it`, `one_backup_failing_among_several_stops_it_and_is_not_called_backed_up` |
+| `WS_BACKED_UP=1` only after every backup | Set in one place (`bootstrap`), only on `Decision::Apply { backed_up: true }`, which only a fully successful `back_up` returns. Not set when nothing was at risk (the hook then looks for itself), nor past a failed backup under the override | `it_asks_and_does_what_it_is_told`, `without_a_prompt_the_hook_backs_up`, `a_status_that_fails_stops_unless_overridden`, the second half of `one_backup_failing_among_several…` |
+| Fail closed | No model, no apply: mise's status failing or not the document ws reads (6 shapes), an unreadable file, mise missing, a binary older than the pin, a panic inside the check | `a_status_that_fails_stops_unless_overridden`, `a_status_ws_cannot_read_stops_it`, `an_unreadable_file_is_a_check_that_couldnt_run`, `mise_missing_is_a_check_that_couldnt_run`, `an_older_binary_stops_unless_overridden`, `an_unexpected_failure_inside_the_check_stops_it` |
+| `WS_NO_BACKUP=1` | Past a check that cannot run and past a backup that fails, with a warning each time, and without `WS_BACKED_UP`. It is not consent: a local edit still asks, a wrong config root still refuses, a re-check that cannot run still stops | `a_status_that_fails_stops_unless_overridden`, `the_override_never_answers_the_question`, `a_wrong_config_root_always_refuses`, `a_recheck_that_cant_run_stops_it` |
+| Against the Python, where nobody can be asked | 15 scenarios built twice and run through each: exit status, standard output, standard error, the state directory, and what mise was asked, all equal | `apply_matches_the_python_where_nobody_can_be_asked` |
+
+The Python's twenty `test_apply.py` tests have twenty counterparts of the same names in
+`crates/ws/tests/apply.rs` (45 tests in all); two changed with design 5.4 and are marked
+there. The Python suite passes both ways (141 tests; 4 skipped without PowerShell, a fifth
+through the binary as before). Through the binary that includes `test_mise.py::RealMise`:
+real mise 2026.12.0, a real template, `ws apply` answered at a pty.
+
+Against real mise, by hand in a scratch home (not a test): four templates whose variable
+changed after a local edit, one with no final newline, one with CRLF line ends, one of twelve
+lines edited in two places, one never deployed over an existing file. `mise dot diff` printed
+a two-line preamble before each patch and `\ No newline at end of file` where it applied;
+every patch applied exactly, and the four files were shown and refused with exit 1.
+
+**Deliberate differences from the Python:**
+
+- A first check that cannot run stops the apply (exit 1) instead of warning and applying
+  (design 5.4). `WS_NO_BACKUP=1` restores the old outcome for one run.
+- A backup that fails says how to go past it (`WS_NO_BACKUP=1`), and the override does so.
+- Ctrl-C at the prompt ends the program by the signal (the shell sees 130) instead of
+  printing "nothing applied" and exiting 1. Nothing is applied either way. Catching the
+  signal would need unsafe code or a new dependency for a message.
+- The help text is wrapped at 80 columns, not to the terminal's width.
+- `mise` missing when the apply itself is to run is exit 127 with a message, as for the
+  other commands mise implements; the Python raised an error.
+- Where two alignments of a diff are equally short, the lines shown can differ from
+  difflib's (which is not a shortest-script differ); on the corpus at least nine in ten are
+  the same text, and every one applies back to the same bytes.
+
+**Not verified, or known and left as it was:**
+
+- Windows: the tests run in CI there (see the PR's checks); nothing was run on a Windows
+  host by hand. The pty test and the comparison with the Python are Unix-only.
+- A few milliseconds pass between the second check and mise's write, as in the Python. A
+  file saved in that window, after `ws` backed up the earlier bytes and told the hook not to,
+  is overwritten without a copy of that last save.
+- A template is dropped from the at-risk list when mise's diff for it has no content hunk.
+  That is mise's word, taken as the Python took it. When `ws apply` then applies without
+  having backed anything up, the pre-dotfiles hook, which does not render, still backs up
+  any differing template the baseline does not hold.
+- A caller's own `WS_BACKED_UP=1` in the environment of `ws apply` is passed on to mise as
+  it came, as in the Python. `ws apply` does not act on it itself.
+
+Deviations from the plan, stage 5:
+
+- No `similar` dependency: the display diff is about 120 lines in `diffs.rs`, a longest
+  common subsequence with the common start and end set aside.
+- No `ui.rs` yet. The one prompt lives in `apply.rs`; `pager` and `editor_argv` have no
+  caller before stage 6 and arrive with it.
+- The Python's two changed tests are not skipped under `WS_BIN`: `test_apply.py` calls the
+  Python in process and never reaches the binary, so they still test the Python as it is.
+- The test helpers for a scratch host moved from `tests/baseline.rs` to
+  `tests/support/host.rs`, shared by both files.
+
+For stage 8, when `wsa` first reaches this code: the README's recovery section must name
+`WS_NO_BACKUP=1`, and `CLAUDE.md`'s line that a check which cannot run "warns and applies"
+changes with it.
+
 ## Qualifications to settle before production activation (stage 7)
 
 Raised by the owner at stage 3; neither blocks the stages before activation.
@@ -428,7 +516,8 @@ Raised by the owner at stage 3; neither blocks the stages before activation.
   failed on an HTTP 502 from mise's version service for an unrelated tool (`television`); in
   the same run `ws` 0.1.2 and 116 other tools installed. Not caused by this work, and not a
   blocker for the stages before activation; but the pin PR that is to be merged must show
-  that job passing on both platforms first.
+  that job passing on both platforms first. (On the pin PR for 0.1.3 both passed; the
+  requirement stands for the PR that is merged.)
 
 ## Known, to resolve before stage 9
 
