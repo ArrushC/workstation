@@ -192,12 +192,54 @@ def render(entry: Entry, live: bytes | None) -> tuple[bytes | None, str]:
         return None, (proc.stderr.strip().splitlines() or ["mise dot diff failed"])[-1]
     out = proc.stdout
     if "@@" not in out:
-        # No content hunk: the difference is the mode alone (or nothing).
+        # No content hunk. Only mise saying the permissions differ, and nothing else, means the
+        # content is the live file's: for a live file that isn't valid UTF-8 it prints "binary
+        # content differs" and no hunk, and that content does differ. Silence isn't "the same".
+        details = [ln.strip() for ln in out.splitlines() if ln[:1] in (" ", "\t") and ln.strip()]
+        other = [d for d in details if not d.startswith("permissions differ")]
+        if other:
+            return None, f"mise showed no text diff: {other[-1]}"
+        if not details:
+            return None, "mise showed no difference to judge"
         return (live if live is not None else None), ("" if live is not None else "mise showed no content for a missing file")
     new = diffs.apply_unified(live or b"", out)
     if new is None:
         return None, "mise's diff didn't apply to the live file, so its render is unknown"
     return new, ""
+
+
+class WrongKind(OSError):
+    """A live path is there but isn't what the repo has (see wrong_kind)."""
+
+
+def wrong_kind(model: Model) -> list[str]:
+    """Each live path that is there but isn't what the repo has: a directory where the repo has
+    a file, a file where it has a directory, or a file (or dangling link) where a parent
+    directory should be. core.read_bytes reads all three as "missing", so nothing is at risk;
+    but mise bootstrap --force-dotfiles replaces such a thing whole. Checked before an apply."""
+    out: list[str] = []
+
+    def check(live: Path, is_dir: bool) -> None:
+        def said(p: Path) -> None:
+            kind = "directory where the repo has a file" if p.is_dir() else "file where the repo has a directory"
+            msg = f"{core.tilde(p)} is not what the repo has there (a {kind}), so ws cannot tell what an apply would replace"
+            if msg not in out:
+                out.append(msg)
+
+        if os.path.lexists(live) and live.is_dir() != is_dir:
+            return said(live)
+        for parent in live.parents:
+            if parent == core.home() or parent.parent == parent:
+                break
+            if os.path.lexists(parent) and not parent.is_dir():
+                return said(parent)
+
+    for entry in model.entries:
+        check(entry.path, entry.is_dir)
+    for item in model.items:
+        if item.live != item.entry.path:
+            check(item.live, False)
+    return out
 
 
 def load(store: Store, *, render_templates: bool = True, status_doc: dict[str, object] | None = None) -> Model:

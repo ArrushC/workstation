@@ -12,7 +12,9 @@ use crate::{commands, forward, version};
 /// command to the Python it passes this list along (`forward::NATIVE_ENV`), and the Python
 /// hands back exactly these: so no command can be passed back and forth, whichever versions
 /// of the two meet.
-pub const NATIVE: &[&str] = &["edit", "diff", "status", "record", "update", "baseline"];
+pub const NATIVE: &[&str] = &[
+    "edit", "diff", "status", "record", "update", "baseline", "apply",
+];
 
 /// Commands that exist only here; the Python never had them.
 pub const OWN: &[&str] = &["--version", "check-repo"];
@@ -27,6 +29,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         "check-repo" => check_repo(&args[1..]),
         "edit" | "diff" | "status" | "record" | "update" => commands::delegated(first, &args[1..]),
         "baseline" => baseline(&args[1..]),
+        "apply" => crate::dotfiles::apply::main(&args[1..], pin_refusal()),
         // Everything else is the Python's until it is ported, including search words for the
         // palette and `--help`.
         _ => forward::to_python(&args),
@@ -54,9 +57,14 @@ fn guarded(repo: Option<&Path>, run: impl FnOnce() -> ExitCode) -> ExitCode {
 /// would overwrite; what that means for each hook (stop the apply, or say so and carry on) is
 /// the hook's to decide, after the caller's own promises (`WS_BACKED_UP`, `WS_NO_BACKUP`).
 fn baseline(args: &[OsString]) -> ExitCode {
+    crate::dotfiles::hook::main(args, pin_refusal())
+}
+
+/// Why this binary must not judge this checkout (it is older than the checkout's pin), when
+/// that is so. `ws apply` treats it as the hook does: a check that could not run.
+fn pin_refusal() -> Option<String> {
     let pinned = paths::repo().ok().and_then(|repo| version::pinned(&repo));
-    let refusal = version::refusal(&version::current(), version::is_dev(), pinned.as_deref());
-    crate::dotfiles::hook::main(args, refusal)
+    version::refusal(&version::current(), version::is_dev(), pinned.as_deref())
 }
 
 /// Phase 1 replaces this with real checks (plan, task 7.1). Until then it accepts every tree

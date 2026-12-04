@@ -364,9 +364,89 @@ pub fn status() -> std::result::Result<Value, String> {
         .map_err(|e| format!("mise dot status --json: unreadable output ({e})"))
 }
 
+/// A template's intended content: the live file with mise's own diff applied, byte for
+/// byte. ws never renders a template itself: mise does, and `mise dot diff` is how it says
+/// what it would write. `Err` is why the render is not known.
+///
+/// A diff with no content hunk means the difference is not in the content (the mode alone),
+/// so the intended content is the live file's.
+pub fn render(entry: &Entry, live: Option<&[u8]>) -> std::result::Result<Vec<u8>, Unrendered> {
+    let unknown = |why: String, said: &[u8]| Unrendered {
+        why,
+        said: said.to_vec(),
+    };
+    let argv = process::mise_argv(["dot", "diff", "--", entry.target.as_str()])
+        .map_err(|e| unknown(format!("{e:#}"), b""))?;
+    let out = Command::new(&argv[0])
+        .args(&argv[1..])
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| unknown(format!("mise could not be started ({error})"), b""))?;
+    // Everything mise said, for telling one unknown render from another.
+    let said = [&out.stdout[..], b"\0", &out.stderr[..]].concat();
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let last = stderr
+            .trim()
+            .lines()
+            .last()
+            .unwrap_or("mise dot diff failed");
+        return Err(unknown(last.to_string(), &said));
+    }
+    if !out.stdout.windows(2).any(|pair| pair == b"@@") {
+        return match no_hunk(&String::from_utf8_lossy(&out.stdout)) {
+            Ok(()) => live.map(<[u8]>::to_vec).ok_or_else(|| {
+                unknown(
+                    "mise showed no content for a missing file".to_string(),
+                    &said,
+                )
+            }),
+            Err(why) => Err(unknown(why, &said)),
+        };
+    }
+    super::diffs::apply_unified(live.unwrap_or_default(), &out.stdout).ok_or_else(|| {
+        unknown(
+            "mise's diff didn't apply to the live file, so its render is unknown".to_string(),
+            &said,
+        )
+    })
+}
+
+/// A render that is not known.
+pub struct Unrendered {
+    /// Why, for a person.
+    pub why: String,
+    /// What mise printed (standard output, a NUL, standard error), as it printed it.
+    pub said: Vec<u8>,
+}
+
+/// What a `mise dot diff` with no content hunk means. `Ok`: mise said the permissions differ
+/// and nothing else, so the content is the live file's. Anything else is not known: mise
+/// prints `binary content differs` and no hunk for a live file that is not valid UTF-8, and
+/// that file's content does differ. Silence is never read as "the same".
+fn no_hunk(said: &str) -> std::result::Result<(), String> {
+    // The details are the indented lines under `dotfile differs: <target>`.
+    let details: Vec<&str> = said
+        .lines()
+        .filter(|line| line.starts_with([' ', '\t']))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    match details
+        .iter()
+        .rev()
+        .find(|line| !line.starts_with("permissions differ"))
+    {
+        Some(other) => Err(format!("mise showed no text diff: {other}")),
+        None if details.is_empty() => Err("mise showed no difference to judge".to_string()),
+        None => Ok(()),
+    }
+}
+
 /// How a model is built. Templates that differ are not rendered here: their intended
 /// content is unknown (`Class::Unknown`) and they are treated as at risk unless the baseline
-/// holds the live file. (`ws apply` and `ws reconcile` render them; that arrives with them.)
+/// holds the live file. (`ws apply` renders the ones it needs with `render`.)
 pub struct Load<'a> {
     /// `None`: ask mise. A test gives the document itself.
     pub status: Option<Value>,
@@ -582,7 +662,39 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     fs::read_bytes(path).with_context(|| format!("can't read {}", path.display()))
 }
 
+/// Refuse a live path that is there but is not what the repo has: a directory where the repo
+/// has a file, a file where it has a directory, or a file (or dangling link) where one of its
+/// parent directories should be. mise, forced, replaces such a thing whole, and nothing here
+/// can say what would be lost: the model cannot be built.
+fn right_kind(live: &Path, is_dir: bool, home: &Path) -> Result<()> {
+    let there = |path: &Path| path.symlink_metadata().is_ok();
+    let what = |path: &Path| {
+        format!(
+            "{} is not what the repo has there (a {}), so ws cannot tell what an apply would replace",
+            tilde(path, home),
+            if path.is_dir() {
+                "directory where the repo has a file"
+            } else {
+                "file where the repo has a directory"
+            }
+        )
+    };
+    if there(live) && live.is_dir() != is_dir {
+        bail!(what(live));
+    }
+    for parent in live.ancestors().skip(1) {
+        if parent == home || parent.parent().is_none() {
+            break;
+        }
+        if there(parent) && !parent.is_dir() {
+            bail!(what(parent));
+        }
+    }
+    Ok(())
+}
+
 fn file_item(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Item> {
+    right_kind(&entry.path, false, home)?;
     let live = read(&entry.path)?;
     let source = read(&entry.source)?;
     let key = key(&entry.path, home)?;
@@ -626,6 +738,7 @@ fn dir_items(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Vec<Item>>
     if entry.source.is_dir() {
         walk(entry, &entry.source, "", &mut rels)?;
     }
+    right_kind(&entry.path, true, home)?;
     let base_key = key(&entry.path, home)?;
     let prefix = format!("{base_key}/");
     for known in store.keys_for(&entry.target) {
@@ -639,6 +752,7 @@ fn dir_items(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Vec<Item>>
     for rel in rels {
         let live_path = join_rel(&entry.path, &rel);
         let source_path = join_rel(&entry.source, &rel);
+        right_kind(&live_path, false, home)?;
         let live = read(&live_path)?;
         let want = read(&source_path)?;
         let key = key(&live_path, home)?;
@@ -794,6 +908,42 @@ pub fn describe(error: &std::io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_diff_with_no_hunk_is_the_mode_alone_only_when_mise_says_so() {
+        // mise 2026.12.0's own words.
+        assert_eq!(
+            no_hunk(
+                "dotfile differs: ~/.x\n  permissions differ: 0755 (current) -> 0644 (desired)\n"
+            ),
+            Ok(())
+        );
+        for (said, why) in [
+            (
+                "dotfile differs: ~/.x\n  content differs: a -> ~/.x\n  binary content differs\n",
+                "mise showed no text diff: binary content differs",
+            ),
+            (
+                "dotfile differs: ~/.x\n  content differs: a -> ~/.x\n  binary content differs\n  permissions differ: 0755 (current) -> 0644 (desired)\n",
+                "mise showed no text diff: binary content differs",
+            ),
+            (
+                "dotfile differs: ~/.x\n\tsomething new\n",
+                "mise showed no text diff: something new",
+            ),
+            ("", "mise showed no difference to judge"),
+            (
+                "dotfile differs: ~/.x\n",
+                "mise showed no difference to judge",
+            ),
+            (
+                "permissions differ: not indented, so not a detail\n",
+                "mise showed no difference to judge",
+            ),
+        ] {
+            assert_eq!(no_hunk(said), Err(why.to_string()), "{said:?}");
+        }
+    }
     use serde_json::json;
 
     /// A scratch home with a checkout, a state directory and helpers to describe entries.
