@@ -100,6 +100,8 @@ impl Shared {
             .env("WS_REPO", self.home().join(".config").join("mise"))
             .env("NO_COLOR", "1")
             .env("PYTHONDONTWRITEBYTECODE", "1")
+            // Keys are printed with whatever characters they hold, whatever the console's code page.
+            .env("PYTHONIOENCODING", "utf-8")
             .env_remove("XDG_STATE_HOME")
             .env_remove("WS_SELF")
             // cargo sets this for the test binary; it is nothing to do with the Python.
@@ -376,9 +378,9 @@ s.record("alpha", b"\xff\xfe\x00not utf-8\r\n", "~/a", "apply")
 assert s.save()
 import json
 p = core.state_dir() / "dotfiles" / "baseline.json"
-doc = json.loads(p.read_text())
+doc = json.loads(p.read_bytes())
 doc["files"]["alpha"]["future"] = {"nested": [1, 2]}
-p.write_text(json.dumps(doc, indent=1) + "\n")
+p.write_bytes((json.dumps(doc, indent=1) + "\n").encode())  # bytes: as the store itself writes it
 "#,
         &[],
     ));
@@ -428,7 +430,8 @@ assert s.content("bin") == b"\xff\xfe\x00x\r\n\x80", s.content("bin")
 
 /// A file name that is not UTF-8 reaches the index as a lone surrogate escape, which Python
 /// reads and this program cannot hold. That index is Python's live data: this must leave it
-/// exactly as it is, never set it aside as damaged.
+/// exactly as it is, never set it aside as damaged. (Unix: Windows file names are Unicode.)
+#[cfg(unix)]
 #[test]
 fn an_index_only_python_can_read_is_left_alone() {
     let Some(s) = Shared::new("surrogate") else {
