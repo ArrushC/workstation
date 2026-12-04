@@ -34,6 +34,7 @@ fn check_repo_is_a_labelled_placeholder() {
         err.contains("placeholder: no compatibility guarantee"),
         "{err}"
     );
+    assert!(err.contains("(asked about .)"), "{err}");
 }
 
 #[test]
