@@ -34,6 +34,8 @@ permissions:
 jobs:
   # publish: the declared version has no release. duplicate: it has one, from these sources.
   # conflict (fails): it has one from different sources, so two changes claimed one version.
+  # stale (fails): it has none but a higher version does, so this is an old run started again.
+  # "Has a release" means GitHub lists one as published: a tag pushed by hand does not count.
   plan:
     if: github.ref == 'refs/heads/main' && github.repository == 'ArrushC/workstation'
     runs-on: ubuntu-latest
@@ -50,10 +52,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Decide what this run does
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          published=$(gh release list --limit 200 --json tagName,isDraft,isPrerelease |
+            jq -r '[.[] | select((.isDraft | not) and (.isPrerelease | not)) | .tagName | select(startswith("ws-v"))] | join(",")')
+          echo "published: ${published:-none}"
           version=$(cargo run -q -p wsdev --locked -- declared-version)
-          state=$(cargo run -q -p wsdev --locked -- release-state)
+          state=$(cargo run -q -p wsdev --locked -- release-state --published "$published")
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "state=$state" >>"$GITHUB_OUTPUT"
           echo "ws $version: $state" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -106,8 +113,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir dist
-          tar -C "crates/target/$TARGET/release" -czf "dist/ws-$VERSION-$TARGET.tar.gz" ws-spike
-          [ "$(tar -tzf "dist/ws-$VERSION-$TARGET.tar.gz")" = ws-spike ]
+          tar -C "crates/target/$TARGET/release" -czf "dist/ws-$VERSION-$TARGET.tar.gz" ws
+          [ "$(tar -tzf "dist/ws-$VERSION-$TARGET.tar.gz")" = ws ]
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -115,12 +122,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory dist | Out-Null
           $zip = "dist/ws-$env:VERSION-$env:TARGET.zip"
-          Compress-Archive -Path "crates/target/$env:TARGET/release/ws-spike.exe" -DestinationPath $zip
+          Compress-Archive -Path "crates/target/$env:TARGET/release/ws.exe" -DestinationPath $zip
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
           $names = @($archive.Entries | ForEach-Object FullName)
           $archive.Dispose()
-          if ($names.Count -ne 1 -or $names[0] -ne 'ws-spike.exe') { throw "unexpected archive contents: $names" }
+          if ($names.Count -ne 1 -or $names[0] -ne 'ws.exe') { throw "unexpected archive contents: $names" }
       - uses: actions/upload-artifact@v4
         with:
           name: ws-${{ matrix.target }}
@@ -144,14 +151,14 @@ jobs:
           set -euo pipefail
           mkdir bin
           tar -C bin -xzf "dist/ws-$VERSION-x86_64-unknown-linux-musl.tar.gz"
-          want="ws-spike $VERSION (${GITHUB_SHA::12})"
-          file bin/ws-spike | tee /dev/stderr | grep -q 'static'
+          want="ws $VERSION (${GITHUB_SHA::12})"
+          file bin/ws | tee /dev/stderr | grep -q 'static'
           for image in almalinux:8 almalinux:9; do
-            got=$(docker run --rm -v "$PWD/bin:/w:ro" "$image" /w/ws-spike --version)
+            got=$(docker run --rm -v "$PWD/bin:/w:ro" "$image" /w/ws --version)
             echo "$image: $got"
             [ "$got" = "$want" ]
           done
-          ls -l bin/ws-spike | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -l bin/ws | tee -a "$GITHUB_STEP_SUMMARY"
 
   smoke-windows:
     needs: [plan, build]
@@ -168,8 +175,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Expand-Archive "dist\ws-$env:VERSION-x86_64-pc-windows-msvc.zip" -DestinationPath bin
-          $want = "ws-spike $env:VERSION ($($env:GITHUB_SHA.Substring(0, 12)))"
-          $got = & .\bin\ws-spike.exe --version
+          $want = "ws $env:VERSION ($($env:GITHUB_SHA.Substring(0, 12)))"
+          $got = & .\bin\ws.exe --version
           "PowerShell $($PSVersionTable.PSVersion): $got"
           if ($got -ne $want) { throw "expected '$want'" }
 
@@ -241,44 +248,83 @@ jobs:
           version: 2026.12.0
           install: false
           cache: true
-      # The open pin PR already proposes that release: leave it alone. Without this the daily
-      # run would rewrite the branch, and restart its checks, for as long as it is unmerged.
-      - name: Is that release already proposed?
-        id: proposed
+      # What to do with the pin PR (scripts/ws-pin-state.sh). Its state counts as well as its
+      # version: a PR that already proposes the release is left alone, so the daily run does
+      # not rewrite the branch; approving production moves no version and still promotes it.
+      - name: Decide what to do with the pin PR
+        id: state
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           set -euo pipefail
-          want=$(scripts/ws-pin.sh --dry-run | sed -n 's/^version=//p')
+          dry=$(scripts/ws-pin.sh --dry-run)
+          want=""
+          if grep -qx 'changed=true' <<<"$dry"; then want=$(sed -n 's/^version=//p' <<<"$dry"); fi
+          production=$(scripts/ws-pin.sh --production)
           have=""
           if git fetch -q origin automation/ws-pin 2>/dev/null; then
             have=$(git show FETCH_HEAD:config.toml | sed -n 's|^"github:ArrushC/workstation" = {.*[{ ]version = "\([^"]*\)".*|\1|p' | head -1)
           fi
-          echo "highest release: ${want:-none}; pin PR branch: ${have:-none}"
-          if [ -n "$want" ] && [ "$want" = "$have" ]; then echo "yes=true" >>"$GITHUB_OUTPUT"; fi
+          pr=$(gh pr list --head automation/ws-pin --state open --json number,isDraft --jq '.[0] // empty')
+          [ -n "$pr" ] || pr='{}'
+          number=$(jq -r '.number // empty' <<<"$pr")
+          draft=$(jq -r 'if has("isDraft") then (.isDraft | tostring) else "none" end' <<<"$pr")
+          action=$(scripts/ws-pin-state.sh "$want" "$have" "$draft" "$production")
+          echo "release to propose: ${want:-none}; pin branch: ${have:-none}; PR: ${number:-none} (draft: $draft); production: $production -> $action"
+          {
+            echo "action=$action"
+            echo "production=$production"
+            echo "version=$want"
+            echo "number=$number"
+            if [ "$production" = true ]; then
+              echo "title=chore(ws): pin ws-v$want"
+              echo "draft=false"
+            else
+              echo "title=[not for merge] chore(ws): pin ws-v$want"
+              echo "draft=always-true"
+            fi
+          } >>"$GITHUB_OUTPUT"
       - name: Move the pin to the highest published release
         id: pin
-        if: steps.proposed.outputs.yes != 'true'
+        if: steps.state.outputs.action == 'rewrite'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: scripts/ws-pin.sh
-      # Phase 0: a draft, kept as evidence and not merged, so no workstation installs the
-      # placeholder. The branch is rewritten by each run; nothing else is committed to it.
+      # A draft until the owner approves production (PRODUCTION in scripts/ws-pin.sh): GitHub
+      # does not merge a draft, and ws-compat.yml's production-pin check fails on it. The
+      # branch is rewritten by each run; nothing else is committed to it.
       - name: Create or update the pin PR
-        if: steps.pin.outputs.changed == 'true'
+        if: steps.state.outputs.action == 'rewrite' && steps.pin.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ steps.app.outputs.token }}
           branch: automation/ws-pin
           delete-branch: true
-          draft: true
+          draft: ${{ steps.state.outputs.draft }}
           add-paths: |
             config.toml
             mise.lock
             dotfiles/claude/CLAUDE.md
-          title: 'chore(ws): pin ws-v${{ steps.pin.outputs.version }}'
-          commit-message: 'chore(ws): pin ws-v${{ steps.pin.outputs.version }}'
+          title: ${{ steps.state.outputs.title }}
+          commit-message: 'chore(ws): pin ws-v${{ steps.state.outputs.version }}'
           body: |
-            Pins the ws program to the published release `ws-v${{ steps.pin.outputs.version }}` and locks it for both platforms (checksum and GitHub attestation recorded in `mise.lock`).
+            Pins the ws program to the published release `ws-v${{ steps.state.outputs.version }}` and locks it for both platforms (checksum and GitHub attestation recorded in `mise.lock`).
 
-            **Phase 0: evidence only, do not merge.** The release holds a placeholder (`ws-spike`).
+            Merging this makes every host install that release on its next `ws update`.
+
+            ${{ steps.state.outputs.production == 'true' && 'Production pins are approved: this is ready to review and merge.' || '**Not for merge.** The first production pin is not approved yet (phase 1, stage 7): this PR is a draft and its `production-pin` check fails until `PRODUCTION=1` in `scripts/ws-pin.sh`.' }}
+      # Production was approved and the release is unchanged: no rewrite, just make it mergeable.
+      - name: Promote the pin PR
+        if: steps.state.outputs.action == 'promote'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ steps.state.outputs.number }}
+          TITLE: ${{ steps.state.outputs.title }}
+        run: |
+          set -euo pipefail
+          gh pr ready "$NUMBER"
+          gh pr edit "$NUMBER" --title "$TITLE" --body "Pins the ws program to the published release \`ws-v${{ steps.state.outputs.version }}\` and locks it for both platforms.
+
+          Merging this makes every host install that release on its next \`ws update\`.
+
+          Production pins are approved: this is ready to review and merge."

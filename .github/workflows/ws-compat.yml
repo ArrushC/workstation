@@ -1,0 +1,88 @@
+name: ws-compat
+# Can the released ws program that a tree pins be installed on a fresh machine, and does it
+# accept that tree? Runs on every pull request, because any change can touch what the binary
+# reads. On a tree that pins nothing (main, until the first production pin) the steps are
+# skipped.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ws-compat-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  pinned-binary-linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['almalinux:8', 'almalinux:9']
+    steps:
+      - uses: actions/checkout@v5
+      - name: Is the tool pinned in this tree?
+        id: pinned
+        run: |
+          if grep -q '^"github:ArrushC/workstation" = ' config.toml; then echo "yes=true" >>"$GITHUB_OUTPUT"; else echo "not pinned in this tree: nothing to check"; fi
+      # A clean EL userland with only what the launcher documents as prerequisites. The
+      # checkout is copied in, so the container never writes to the runner's workspace.
+      - name: Cold install in ${{ matrix.image }}
+        if: steps.pinned.outputs.yes == 'true'
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -e WS_INSTALL_CHECK_DISPOSABLE=1 "${{ matrix.image }}" bash -c '
+            set -euo pipefail
+            dnf -y -q install git tar gzip findutils >/dev/null
+            cp -a /src /tmp/checkout
+            /tmp/checkout/scripts/ws-install-check.sh no-runtimes cold tamper scratch-config prune
+          '
+
+  # The Windows leg costs a runner start, so it runs only when what it tests changed.
+  pinned-binary-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Is the tool pinned, and did anything this checks change?
+        id: pinned
+        shell: bash
+        run: |
+          grep -q '^"github:ArrushC/workstation" = ' config.toml || { echo "not pinned in this tree: nothing to check"; exit 0; }
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD) || changed="config.toml"
+            grep -qE '^(config\.toml|config\.windows\.toml|mise\.lock|scripts/ws-|\.github/workflows/ws-)' <<<"$changed" ||
+              { echo "nothing the Windows install check reads changed"; exit 0; }
+          fi
+          echo "yes=true" >>"$GITHUB_OUTPUT"
+      - uses: jdx/mise-action@v4
+        if: steps.pinned.outputs.yes == 'true'
+        with:
+          version: 2026.12.0
+          install: false
+          cache: false
+      - name: Cold install from Windows PowerShell 5.1
+        if: steps.pinned.outputs.yes == 'true'
+        shell: powershell
+        env:
+          WS_INSTALL_CHECK_DISPOSABLE: '1'
+        run: .\scripts\ws-install-check.ps1 -Case cold, tamper
+
+  # A pin PR must not be mergeable by accident. Until the owner approves the first production
+  # pin (PRODUCTION=1 in scripts/ws-pin.sh, phase 1 stage 7) this fails on every pin PR.
+  production-pin:
+    if: github.event_name == 'pull_request' && github.head_ref == 'automation/ws-pin'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Has production been approved?
+        run: |
+          if [ "$(scripts/ws-pin.sh --production)" = true ]; then
+            echo "production pins are approved"
+          else
+            echo "::error::The first production pin is not approved yet (phase 1, stage 7): PRODUCTION=0 in scripts/ws-pin.sh. This pin PR is not for merge."
+            exit 1
+          fi

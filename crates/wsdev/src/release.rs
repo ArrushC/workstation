@@ -124,6 +124,9 @@ pub enum State {
     Duplicate,
     /// Published already from different inputs: two changes claimed one version.
     Conflict,
+    /// Not published, but lower than a version that is: an old run started again. Publishing
+    /// it now would put an older program out as the newest release.
+    Stale,
 }
 
 /// What the release workflow should do with the declared version. `published` holds the
@@ -134,7 +137,10 @@ pub fn release_state(
     inputs_differ: impl FnOnce(&Version) -> Result<bool>,
 ) -> Result<State> {
     if !published.contains(declared) {
-        return Ok(State::Publish);
+        return Ok(match published.iter().max() {
+            Some(highest) if declared < highest => State::Stale,
+            _ => State::Publish,
+        });
     }
     Ok(if inputs_differ(declared)? {
         State::Conflict
@@ -245,6 +251,15 @@ mod tests {
         // A draft release has no tag, so it never appears in `published`.
         let got = release_state(&v("0.0.2"), &[], |_| unreachable!()).unwrap();
         assert_eq!(got, State::Publish);
+    }
+
+    #[test]
+    fn lower_than_highest_is_refused() {
+        // 0.0.2 was never published (its run failed) and 0.0.3 since was: re-running the old
+        // run must not publish 0.0.2 now.
+        let got =
+            release_state(&v("0.0.2"), &[v("0.0.1"), v("0.0.3")], |_| unreachable!()).unwrap();
+        assert_eq!(got, State::Stale);
     }
 
     #[test]

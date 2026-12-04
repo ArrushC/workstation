@@ -24,6 +24,7 @@
 set -uo pipefail
 
 TOOL="github:ArrushC/workstation"
+FLOOR="0.1.0" # releases below it are phase 0's placeholders (scripts/ws-pin.sh)
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="$HOME/.config/mise"
 INSTALLS="$HOME/.local/share/mise/installs"
@@ -65,10 +66,10 @@ tool_dir() {
 runs() {
   local dir bin line
   dir="$(tool_dir)" || return 1
-  bin="$(find "$dir/$1/" -type f -name ws-spike 2>/dev/null | head -1)"
+  bin="$(find "$dir/$1/" -type f -name ws 2>/dev/null | head -1)"
   [ -n "$bin" ] && [ -x "$bin" ] || return 1
   line="$("$bin" --version)" || return 1
-  case "$line" in "ws-spike $1 ("*")") return 0 ;; esac
+  case "$line" in "ws $1 ("*")") return 0 ;; esac
   echo "unexpected version line: $line" >&2
   return 1
 }
@@ -87,7 +88,7 @@ case_no_runtimes() {
 }
 
 case_cold() {
-  local v n
+  local v n bin
   [ ! -e "$CONFIG" ] || {
     bad cold "$CONFIG already exists: this home is not fresh"
     return
@@ -98,6 +99,10 @@ case_cold() {
   v="$(pinned "$CONFIG")"
   [ -n "$v" ] || {
     bad cold "config.toml does not pin $TOOL"
+    return
+  }
+  [ "$(printf '%s\n%s\n' "$FLOOR" "$v" | sort -V | head -1)" = "$FLOOR" ] || {
+    bad cold "this tree pins $v, a placeholder below $FLOOR: it must never be installed on a host"
     return
   }
   # The launcher's own function: the pinned mise, checked against the pinned sha256.
@@ -113,23 +118,40 @@ case_cold() {
   }
   mkdir -p "$HOME/.only-mise"
   ln -sf "$HOME/.local/bin/mise" "$HOME/.only-mise/mise"
-  env -i HOME="$HOME" PATH="$HOME/.only-mise" mise -C "$HOME" install "$TOOL" || {
-    bad cold "mise install $TOOL failed (locked = true, no miserc.toml, only mise on PATH)"
-    return
-  }
+  # No token, so GitHub's anonymous rate limit applies: on that one cause, wait and try once
+  # more, and say so. Any other failure is a failure.
+  if ! env -i HOME="$HOME" PATH="$HOME/.only-mise" mise -C "$HOME" install "$TOOL" 2>"$HOME/.install.err"; then
+    cat "$HOME/.install.err" >&2
+    if grep -qiE 'rate limit|HTTP status client error \((403|429)' "$HOME/.install.err"; then
+      echo "note cold: GitHub's anonymous rate limit; retrying once in 60 s" >&2
+      sleep 60
+      env -i HOME="$HOME" PATH="$HOME/.only-mise" mise -C "$HOME" install "$TOOL" || {
+        bad cold "mise install $TOOL failed again after a rate-limit wait"
+        return
+      }
+    else
+      bad cold "mise install $TOOL failed (locked = true, no miserc.toml, only mise on PATH)"
+      return
+    fi
+  fi
   n="$(find "$INSTALLS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
   [ "$n" = 1 ] || {
     bad cold "expected one tool under installs/, found $n: $(ls "$INSTALLS" | tr '\n' ' ')"
     return
   }
   runs "$v" || {
-    bad cold "the installed ws-spike $v did not run"
+    bad cold "the installed ws $v did not run"
     return
   }
-  if find "$INSTALLS" \( -name ws -o -name ws.exe \) | grep -q .; then
-    bad cold "a file named ws was installed (phase 0 must only ever install ws-spike)"
+  if find "$INSTALLS" -name 'ws-spike*' | grep -q .; then
+    bad cold "the phase 0 placeholder (ws-spike) was installed"
     return
   fi
+  bin="$(find "$(tool_dir)/$v/" -type f -name ws | head -1)"
+  "$bin" check-repo "$CONFIG" || {
+    bad cold "the pinned ws does not accept the tree that pins it (ws check-repo)"
+    return
+  }
   ok cold "mise $(mise --version | awk '{print $1}') alone installed only $TOOL $v, which runs"
 }
 
@@ -159,7 +181,7 @@ case_tamper() {
   rc=$?
   if [ "$rc" -eq 0 ]; then
     bad tamper "the install succeeded against a wrong checksum"
-  elif find "$t/data/installs" -name 'ws-spike*' 2>/dev/null | grep -q .; then
+  elif find "$t/data/installs" -type f -name ws 2>/dev/null | grep -q .; then
     bad tamper "the install failed but left the binary behind"
   elif ! grep -qiE 'checksum|mismatch' "$t/out"; then
     bad tamper "the install failed, but not over the checksum: $(tail -3 "$t/out" | tr '\n' ' ' | cut -c1-300)"
