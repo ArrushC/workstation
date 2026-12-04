@@ -101,22 +101,58 @@ runtime, no TUI framework, no HTTP client (mise and the launchers download).
 
 ### 5.3 How ws is found
 
-- Linux interactive shells: mise's activation puts the install directory on `PATH`; the `ws`
-  shell function calls the binary directly. No shim, no `mise which`.
-- Windows shells: the path is resolved once at provisioning (the existing generated init files),
-  not per call. If that path is gone (an old shell after a cleanup), the wrapper resolves it
-  again through mise, once.
-- Hooks and tasks: resolved through mise once per task run. The hook tasks and `tasks/update`
-  first make sure the pinned `ws` is installed (`mise install` of that one tool), as the
-  launcher does. If that install fails, the pre-apply hook says `no pre-apply backup` and the
-  apply goes ahead: the existing, stated rule for a check that cannot run.
-- A shell whose pinned `ws` is not installed (a checkout moved by hand) has no `ws` on `PATH`
-  on Linux. The wrapper then prints the one-tool install command and the launcher command.
+mise installs every version; one pointer says which is active. Nothing resolves `ws` through
+mise per call, and nothing depends on the current directory or a project's mise config.
+
+- **The active pointer.** Linux: the symlink `~/.local/bin/ws` to the binary inside mise's
+  install directory. Windows (no unprivileged symlinks): a one-line file holding that path,
+  plus a `ws.cmd` beside the existing launchers for callers that are not a shell. `ws` writes
+  the pointer atomically (the launcher writer's rename-retry code) at the end of a successful
+  bootstrap, update or rollback, to its own path. This is the pattern `ccline` and `hc`
+  already use; it points into mise's install and installs nothing itself.
+- **Shells.** The `ws` function in all four shells calls the pointer by absolute path, never a
+  `PATH` lookup, a shim or `mise which`. On Windows the two profiles read the one-line file on
+  each call (a file read, no process). So an open shell uses the new binary on its next `ws`
+  call, in any directory, and a cached path cannot go stale.
+- **Non-interactive SSH and scripts.** `~/.local/bin` is already on `PATH` there; `ws`
+  resolves to the pointer.
+- **Hooks and tasks.** They use the pointer when it exists and reports the pinned version;
+  otherwise they install the pinned `ws` (`mise install` of that one tool) and take its path
+  from mise, once per task run. This is the path on a first bootstrap, before a pointer exists.
+- **An old binary cannot be used silently.** Between a pull and the end of provisioning the
+  pointer still names the old version; every repo-processing command compares its own version
+  with the checkout's pin and refuses if it is older (section 7), and `ws update` hands over.
+- **Development.** `cargo run -p ws` with `WS_REPO` set to the worktree; it never writes the
+  pointer.
 - Native tasks that need `is_wsl`, a `config.local.toml` value or lingering call `ws`
   subcommands; `scripts/lib/bootstrap-fn.sh` and the shell copies go in phase 4.
 
 The rc wrappers keep only what a child cannot do: `cd`, prompt insertion, completion binding.
 The `WS_OUT` protocol (`cd\t<path>`, `insert\t<command>`) is unchanged.
+
+Resolution tests: from a project directory whose own mise config pins other tools; an
+interactive shell opened before an upgrade; `ssh host ws --version`; a hook before the tools
+phase; a development build beside an installed one. Each asserts which binary ran.
+
+### 5.4 Pre-apply backup: fail closed
+
+The hook used to skip when Python was missing. With `ws` a provisioning prerequisite that
+reason is gone, so an apply that cannot be backed up does not happen.
+
+| Outcome of the pre-apply check | Message | Apply |
+|---|---|---|
+| Local edits backed up | `backed up N local edit(s)` | proceeds |
+| Nothing the apply would overwrite | `pre-apply backup: nothing to back up` | proceeds |
+| Caller already backed up (`WS_BACKED_UP=1`, set by `ws apply` and reconcile) | none | proceeds |
+| A file could not be backed up | names the file | stops, exit 3 |
+| The check could not run (`ws` missing or failing, `mise dot status` failing) | says what failed and how to fix it | stops, exit 3 |
+
+- The same rule applies to `ws apply`, which today warns and applies when its check cannot run.
+- Override for recovery only: `WS_NO_BACKUP=1` lets the apply proceed and prints a warning on
+  every use. It is documented in the README's recovery section and nowhere set by our code.
+- Exit 3 stays the one "stop the apply" code, so the Windows task's test becomes "3 or above".
+- `post-dotfiles` (recording the baseline) still never fails a bootstrap.
+- Effective from phase 1, when the launchers and the update task install `ws` first.
 
 ## 6. Distribution
 
@@ -143,9 +179,12 @@ cannot change.
 ### 6.2 Version and release policy
 
 - The version in `crates/ws/Cargo.toml` is an ordering, not an API promise.
-- **Release inputs** are `crates/ws/**`, the workspace `Cargo.toml`, `Cargo.lock` and
-  `rust-toolchain.toml`. `crates/wsdev/**`, dotfiles, configs and docs are not. (A `Cargo.lock`
-  change made only for `wsdev` still counts: a rare, harmless extra release.)
+- **Release inputs** are everything that can change the shipped executable: `crates/ws/**`
+  (sources, `build.rs`, and every embedded file, which must live there), the workspace
+  `Cargo.toml` (profiles and build settings), `Cargo.lock`, `rust-toolchain.toml`,
+  `.cargo/config.toml`, and the release workflow file. `crates/wsdev/**`, dotfiles, configs and
+  docs are not. The list is one constant that the check and the workflow's path filter both
+  read. (A `Cargo.lock` change made only for `wsdev` still counts: a rare, harmless release.)
 - **Rule:** if the release inputs differ from those at the highest published tag, the declared
   version must be greater than that tag's. The check runs in CI with tags fetched, on PRs
   (against the merge result) and on `main`. So every merged change to the program carries a
@@ -191,6 +230,26 @@ The weekly bumper lists `ws` in `EXCLUDE`: the release workflow owns that pin.
 Pin PRs touch `config.toml` and locks only, which are not release inputs, so there is no loop.
 The pin branch is rewritten by each release, so nothing else is ever committed to it.
 
+**Nothing stays behind silently.** The same workflow also runs daily. Being idempotent, that
+run publishes `main`'s declared version if a failed or superseded run left it unpublished, and
+opens or refreshes the pin PR if the highest release is above the pin. A failed run notifies
+through GitHub as any workflow does; an unmerged pin PR is visible in the PR list and as a
+`ws health` row ("pinned X, latest release Y"). Merging stays the owner's act.
+
+**Repository rules (recommendation only; nothing is enabled without the owner).** Three rules
+would strengthen the guarantees above without changing the review habit:
+
+1. On `main`: require the lint and compatibility checks to pass on an up-to-date branch. This
+   closes the "two PRs, one version" case before merge and ends stale-check merges.
+2. On `main`: block force pushes and deletion.
+3. On tags `ws-v*`: block update and deletion (immutable releases cover released tags; this
+   covers the rest).
+
+No approval count is required, so a sole owner still merges their own PRs. One thing to settle
+before enabling rule 1: `disk-budget.yml` pushes `disk-budget.toml` straight to `main`, which
+the rule would block unless that job uses the App and the App is on the bypass list. Whether
+rulesets accept that bypass on this account is unverified.
+
 The first pin: the spike merges the crate and workflow first, a release is published, and the
 pin arrives as the first pin PR. `main` briefly has a release and no pin, which is harmless.
 
@@ -198,11 +257,25 @@ pin arrives as the first pin PR. `main` briefly has a release and no pin, which 
 
 **The pin in a checkout names the binary that processes that checkout.** No other manifest.
 
-- `ws check-repo <dir>` loads everything `ws` reads from a checkout (the action catalogue, the
-  hook wiring it relies on, the files provisioning consumes) with strict parsing and exits
-  non-zero on anything it does not understand.
-- CI gate on every PR: install the *pinned, released* binary through mise and run
-  `check-repo` on the PR's tree. `main` is therefore always loadable by the binary it pins.
+- `ws check-repo <dir>` answers "can this binary operate this tree", which is more than "does
+  it parse". It checks, at least:
+  - the action catalogue: strict parse, every runner kind known, ids unique, every task an
+    action names exists;
+  - every `ws <subcommand>` that a hook, task or shell wrapper in the tree invokes exists in
+    this binary with the flags used (checked against the binary's own command table);
+  - every mise task and hook phase the binary relies on is declared, with the wiring it
+    expects (`pre-dotfiles`, `post-dotfiles`, the update task);
+  - the `ws` tool entry and its two asset patterns;
+  - the inputs it consumes parse under its schemas: `config.local.toml` and miserc shapes, the
+    dependency environment manifests, the Claude settings layers, `disk-budget.toml`;
+  - the state-format versions it would write are the ones the tree's tests pin.
+  Each later phase adds the contracts of what it ports. The list lives beside the code it
+  protects, so a new contract and its check arrive in one change.
+- CI gate on every PR: install the *pinned, released* binary through mise, run `check-repo`
+  on the PR's tree, then run that binary's read-only commands and the baseline hooks against
+  the tree in a scratch home. `main` is therefore always operable by the binary it pins.
+- **Phase 0's `check-repo` accepts everything.** It exists to exercise the workflow. The gate
+  is a compatibility guarantee from phase 1 on, and is described as such only from then.
 - A change that needs new program behaviour lands in two steps:
   1. A PR with the Rust change and a version bump. The new binary accepts old and new data.
      CI tests it from source. Merge, release, pin PR appears.
@@ -212,6 +285,13 @@ pin arrives as the first pin PR. `main` briefly has a release and no pin, which 
   commit is for diagnostics only.
 - A binary newer than the pin (a developer build) proceeds. A binary older than the pin
   refuses repo-processing commands and names the recovery command (section 8.4).
+- **Local modifications.** What gets provisioned is the working tree, not the commit. So the
+  update validates a *candidate tree*: the exported target with the working tree's modified
+  tracked files and the per-host ignored files (`config.local.toml`, `miserc.toml`) copied
+  over it. That is exactly the tree a fast-forward will leave, because git refuses the
+  fast-forward when a locally modified file also changed upstream. The pin, the install and
+  `check-repo` all read the candidate tree. If it fails, the update stops before activation
+  and names the locally modified files involved; nothing of the user's is touched.
 
 ## 8. Update, handover, recovery
 
@@ -220,8 +300,9 @@ pin arrives as the first pin PR. `main` briefly has a release and no pin, which 
 1. Take the update locks (8.2). If held: say who holds them and stop.
 2. `git fetch --prune`. Target is the upstream of the current branch. If the target is not
    `HEAD` or a descendant of it: stop with git's situation explained.
-3. Export the target tree to a scratch directory. When `HEAD` already is the target, the
-   checkout itself is the target tree and steps 3 and 7 do nothing; 4 to 6 still run.
+3. Build the candidate tree in a scratch directory (section 7, local modifications): the
+   exported target plus the working tree's local changes. When `HEAD` already is the target,
+   the checkout itself is the candidate and steps 3 and 7 do nothing; 4 to 6 still run.
 4. If the target's mise pin differs from the installed mise: run the *exported* launcher's
    mise-only entry (it verifies the pinned hash; on Windows it already renames a running
    `mise.exe`). A newer mise accepts the old config, so nothing is broken if later steps stop.
@@ -231,9 +312,11 @@ pin arrives as the first pin PR. `main` briefly has a release and no pin, which 
 7. `git merge --ff-only <target>`. Git refuses if local edits would be overwritten; stop.
 8. If the required version is not the running one: hand over (8.2) and exit with the child's
    status. The child starts at step 9; it does not fetch again.
-9. miserc, sudo skip decision, disk check, `mise bootstrap` (all hooks, as today).
+9. Re-run `check-repo` on the real working tree (it should equal the candidate; a difference
+   stops here, before anything is applied). Then miserc, sudo skip decision, disk check,
+   `mise bootstrap` (all hooks, as today).
 10. On success record the pair `{commit, ws version}` as `current`, moving the old `current`
-    to `previous`.
+    to `previous`, and point the active pointer (5.3) at this binary.
 
 Up to and including step 7, a failure leaves the checkout and the `ws` that processes it
 unchanged; rerun when the cause is fixed. Two things may have changed and are accepted resting
@@ -251,9 +334,34 @@ Two lock files in the state directory, always taken in the same order:
 - **session lock**: held by the process the person started.
 - **worker lock**: held by whichever process is doing the work.
 
-`ws update`, `ws bootstrap` and `ws apply` take session then worker, non-blocking. No other
-command takes them, so the `ws` commands that hooks run inside `mise bootstrap` (baseline
-snapshot and record, environment sync, settings merge) are never refused by their own parent.
+Together they are the **provisioning lock**. Which operations need it:
+
+| Operation | Exclusion |
+|---|---|
+| `ws update`, `ws bootstrap`, `ws apply`, `ws rollback` | provisioning lock, for the whole run |
+| Reconcile actions that write `$HOME` or the repo (apply, merge, record) | provisioning lock, taken when the action executes, never across a prompt; listing and browsing take none |
+| Cleanup (superseded environments, `mise prune`, old `ws` versions) | provisioning lock |
+| Baseline store writes | its own `baseline.lock`, as today |
+| Dependency environment build | its own install lock, as today |
+| Backup sets, run and bench records | none needed: each claims a unique directory |
+| `ws` commands run by hooks inside `mise bootstrap` (snapshot, record, environment sync, settings merge) | none of their own: they run under the provisioning lock their ancestor holds, and say so through an inherited marker |
+| `mise bootstrap`, `mise dot apply`, `mise install`, `mise prune`, `git pull`, dnf, winget run by hand | outside ws's control |
+
+For the last row there is one cheap guard and one stated limit. The pre-apply hook, when it
+runs without the marker (someone ran `mise bootstrap` directly), refuses with exit 3 if the
+provisioning lock is held: a direct bootstrap cannot overwrite dotfiles under a running
+update. The reverse cannot be detected: `ws update` started while a hand-run `mise bootstrap`
+is already going will proceed. mise's own install locking still protects tool installs.
+
+**Orphans.** If the worker `ws` is killed while its `mise bootstrap` child keeps running, the
+lock must not appear free.
+
+- Linux: the worker lock's file descriptor is inherited by the provisioning child on purpose.
+  The lock stays held until every descendant holding it exits. Exact.
+- Windows: file locks are not inherited. The worker writes its child's process id and image
+  name beside the lock; a new entrant that obtains the lock refuses while that process is
+  alive. Limit: a recycled process id with the same image name would be mistaken for it, for
+  as long as that unrelated process lives. Closing that fully needs job objects; not planned.
 
 Handover is the same on both OSes: spawn the required binary as a child and wait (no process
 replacement, so there is one code path and Windows needs no special case).
@@ -265,6 +373,8 @@ replacement, so there is one code path and Windows needs no special case).
    by someone else. Any mismatch: exit with an error, do nothing.
 3. A child started by handover never hands over again.
 4. The parent waits, removes the record, releases the session lock, returns the child's status.
+
+Rollback uses the same handover, with the recorded pair's binary as the child.
 
 No gap: between release and re-take of the worker lock the parent still holds the session
 lock, which every other entrant needs first. If the parent is killed, the child still holds
@@ -287,13 +397,54 @@ parent `ws.exe` stays running while the child works; its file is never touched.
   unwanted). It refuses a dirty tree (nothing is discarded), detaches the checkout at that
   commit, and runs that pair's binary to apply it. mise is left at its newer version. While detached, `ws update` says so and names `git switch <branch>` as the way back.
   It reads only the state file and git, so it works when the current config cannot be loaded.
+  What rollback is, and is not:
+
+  | | Items |
+  |---|---|
+  | Restored exactly | the checkout (at the pair's commit); the active `ws` binary |
+  | Reapplied from that revision by `mise bootstrap` | dotfiles (after the usual pre-apply backup); pinned tool versions (reinstalled if cleaned up); dependency environments; Claude settings merge; generated terminal launcher files; declared `/etc` files and services; every hook |
+  | Left as it is | mise itself (stays newer); dnf packages and winget apps the newer revision added; `/etc` files, services, repositories and group memberships the older revision does not declare; Docker Engine or Kiri; the login shell and lingering; apps that update themselves (Claude Code, Herdr, Kiri, WezTerm nightly); the vcpkg checkout; the baseline store, backup sets and all ws state; user data |
+  | Manual, if wanted | removing packages or apps; undoing what an external installer did; restoring a dotfile's earlier content from a backup set |
+
+  It is a repository and provisioning rollback, not a system restore. It takes the
+  provisioning lock and uses the handover in 8.2.
 - **A checkout moved by hand** (`git pull` outside ws) to a revision needing a newer binary:
   `mise run update` still works, because the task installs the pinned `ws` first. A `ws`
   started some other way and older than the pin refuses repo-processing commands and prints
-  that command; on Linux the shell wrapper prints it when no `ws` is on `PATH` (5.3).
+  that command. The active pointer still names the old binary until provisioning succeeds,
+  so there is always a `ws` to run.
 - **Last resort, independent of ws and of mise loading its config**: rerun `bootstrap.sh` or
   `bootstrap.ps1`. It needs git and curl only, and reinstalls the pinned mise and `ws` for the
   checkout as it stands.
+
+### 8.5 Who runs an update, phase by phase
+
+The rule in every phase: the dispatch chain has one direction and ends at `mise bootstrap`.
+
+| Revision | `ws update` (what the shells' `wsu` runs) | `tasks/update`, `update.ps1` |
+|---|---|---|
+| Today | Python: `mise run update` | pull, re-run the pulled copy, miserc, `mise bootstrap` |
+| Phases 1 to 3 | Rust: `mise run update`, ported as itself in phase 1 and never forwarded to Python | as today, plus one step before `mise bootstrap`: install the pinned `ws` |
+| Phase 4 on | Rust: the implementation in 8.1. It never runs `mise run update` | mise-only launcher entry, install the pinned `ws`, then `ws update`. Nothing else |
+
+- Direction in phases 1 to 3: `ws` to task to `mise bootstrap`; the task never calls
+  `ws update`. Direction from phase 4: task to `ws` to `mise bootstrap`; `ws update` never
+  calls the task. The flip happens in one PR that changes both sides.
+- Forwarding to Python covers a fixed list of not-yet-ported commands. `update`, `apply`,
+  `baseline` and the mise pass-throughs are never on it. `ws.py` never starts the binary.
+- Tripwire: `ws update` exports a marker to its children and refuses to start when it finds
+  the marker without a valid handover record; the update task refuses when it finds it. A
+  mistake becomes one clear error instead of a loop.
+- **Skipping phases.** A host at any earlier revision runs its own old update: it pulls, then
+  re-runs the *pulled* `tasks/update` or `update.ps1`, which is the tip's. From there the row
+  for the tip applies. So the only contract across history is "the pulled update entry is
+  re-run after the pull", which has held since `e00d830`.
+- **Tests.** An upgrade matrix in CI: from the last pre-migration commit and from the merge
+  commit of each finished phase, run that revision's real update entry in a scratch home to
+  the tip, with a recording stand-in for `mise bootstrap` and for installs. Assert it reaches
+  `mise bootstrap` exactly once, terminates, and that no command was dispatched twice. Each
+  phase adds its own merge commit to the matrix. Before merging phases 1 and 4 the owner runs
+  a real `ws update` across the change on WSL, Windows and the EL8 host.
 
 ## 9. Retention and cleanup
 
@@ -340,6 +491,10 @@ parent `ws.exe` stays running while the child works; its file is never touched.
   deleted when its Rust passes them.
 - State formats are unchanged (`baseline.json` v1, blobs, backup sets, `MANIFEST.tsv`,
   registry, run records), byte-compatible where two versions could coexist. No migration code.
+- Termination at each handover boundary: before the record is written; after the worker lock
+  is released and before the child takes it; child holding the lock before provisioning;
+  parent killed while the child runs; child killed while its provisioning subprocess still
+  runs (the lock must still refuse a new entrant, by the mechanism of each OS).
 - Failure injection and concurrency, at minimum: handover with a wrong nonce, wrong version,
   moved `HEAD`, killed parent, killed child; two simultaneous updates; install failure before
   activation; `check-repo` failure; dirty tree at fast-forward; rename blocked on Windows;
@@ -376,7 +531,7 @@ Each phase is one or more PRs, leaves `main` working, and names what it deletes.
 | Phase | Content | Depends on | Removes |
 |---|---|---|---|
 | 0 | Distribution spike (below) | owner actions | nothing |
-| 1 | Foundation; `check-repo`; baseline hooks; then dotfile core (status, apply, reconcile, backups); wrappers call the binary, which forwards unported commands to `ws.py` | 0 | Python baseline hooks, "no python3 yet" paths |
+| 1 | Foundation; real `check-repo` and its CI gate; the active pointer; baseline hooks, fail closed (5.4); `ws update` as a pass-through (8.5); then dotfile core (status, apply, reconcile, backups); wrappers call the binary, which forwards unported commands to `ws.py` | 0 | Python baseline hooks, "no python3 yet" paths |
 | 2 | Rest of the CLI: palette, help, completion, open, resume, runs, bench, backup, services, debug | 1 | `scripts/ws/`, the forwarding, the 3.6 rules |
 | 3 | Dependency environments, Claude settings merge, tool-memory block | 1 | `tool-env.py`, merge wrappers and jq filter |
 | 4 | Bootstrap and update: `ws bootstrap`, `ws update` with 8.1 to 8.4, launchers reduced, Windows launcher files, asymmetries resolved the Linux way | 1, 3 | duplicated policy in both launchers, `bootstrap-fn.sh`; `tasks/update` and `update.ps1` shrink to "install the pinned ws, run `ws update`" |
@@ -397,8 +552,11 @@ across phase 1 and phase 4 with a plain `ws update`; no one-time code is involve
 Scope: a crate whose only command is `ws --version` (and a `check-repo` that accepts
 everything), the release workflow, the pin entry and locks, and the checks below. No port.
 
-Owner actions needed first: enable immutable releases; create the GitHub App and store its ID
-and key as repository secrets.
+Owner actions needed first are in Appendix A.
+
+Evidence is labelled one of three ways and never merged: **verified** (run, with where and
+the output), **from documentation** (read, not run), **not testable here** (no representative
+host; says which).
 
 Acceptance criteria, each recorded with its evidence in the spike's PR:
 
@@ -433,9 +591,83 @@ If 5, 6 or 4 fails, the design returns for revision before any port.
 - Check Point's reaction to a new unsigned executable.
 - A native (non-WSL) EL9 host: none identified; containers stand in until one is.
 - Where lint's 33 s goes: not profiled.
+- Whether a repository ruleset can let the App bypass required checks on this account (6.3).
+- The Windows orphan guard's process-id check (8.2) is a design, not a measured behaviour.
+- The host commands in Appendix A.
 
 ## 16. Left to the builder
 
 Module internals; error type layout; test fixture helpers; the exact text of messages (except
 the hook strings tests already pin); how the pin job edits the pin (the bumper's existing
 editing path is the obvious one); cache configuration in CI; the name of the cleanup command.
+
+## Appendix A. Phase 0 owner instructions
+
+None of this is done by the agent. No secret is pasted into a chat, a commit or a PR.
+
+**A1. Immutable releases.** Repository Settings, General, Releases: enable release
+immutability. Or `gh api -X PUT repos/ArrushC/workstation/immutable-releases`. Check with
+`gh api repos/ArrushC/workstation/immutable-releases` (expects `"enabled": true`). It applies
+to releases published afterwards.
+
+**A2. GitHub App.**
+
+1. GitHub, your account Settings, Developer settings, GitHub Apps, New GitHub App.
+2. Name: anything unique (for example `workstation-pins`). Homepage URL: the repository URL.
+   Webhook: untick Active.
+3. Repository permissions: Contents read and write; Pull requests read and write. Leave
+   everything else at No access (Metadata read-only is added automatically). No account
+   permissions, no events.
+4. "Where can this GitHub App be installed": only on this account. Create.
+5. On the App's page: note the App ID; Generate a private key (a `.pem` downloads).
+6. Install App, your account, "Only select repositories", choose `workstation`.
+
+The App can then write branches and PRs in this one repository and nothing else. It cannot
+change workflows, settings or secrets, and it does not merge.
+
+**A3. Secrets.** From the directory holding the downloaded key:
+
+```sh
+gh variable set WS_APP_ID --repo ArrushC/workstation --body '<the App ID>'
+gh secret set WS_APP_PRIVATE_KEY --repo ArrushC/workstation < '<downloaded>.pem'
+```
+
+Then delete the `.pem` (the App page can issue a new one). Keep it out of the checkout.
+
+**A4. Host tests (criteria 5 to 9).** Each runs in throwaway directories, installs one tool,
+and is removed afterwards. Nothing is applied to the real home, no dotfile or setting changes,
+no sudo, no elevation. The downloads are this repository's own release assets from
+github.com, through the mise already on the host. On a managed host stay inside what its
+policy allows: if endpoint security blocks, quarantines or prompts, stop and record that as
+the result; do not allow-list, disable or work around it.
+
+Linux (WSL, and the EL8 directory-account host), from the checkout on the spike's branch:
+
+```sh
+t=$(mktemp -d)
+MISE_DATA_DIR=$t/data MISE_CACHE_DIR=$t/cache MISE_STATE_DIR=$t/state \
+  mise -C "$HOME" install github:ArrushC/workstation
+MISE_DATA_DIR=$t/data mise -C "$HOME" where github:ArrushC/workstation   # prints the install dir
+"$(MISE_DATA_DIR=$t/data mise -C "$HOME" where github:ArrushC/workstation)/ws" --version
+ls "$t/data/installs"        # expect only the one tool
+rm -rf "$t"
+```
+
+Windows, in Windows PowerShell 5.1, same idea:
+
+```powershell
+$t = Join-Path $env:TEMP ("ws-spike-" + [guid]::NewGuid()); New-Item -ItemType Directory $t | Out-Null
+$env:MISE_DATA_DIR="$t\data"; $env:MISE_CACHE_DIR="$t\cache"; $env:MISE_STATE_DIR="$t\state"
+mise -C $env:USERPROFILE install github:ArrushC/workstation
+$d = mise -C $env:USERPROFILE where github:ArrushC/workstation
+& "$d\ws.exe" --version
+Get-ChildItem "$t\data\installs"
+Remove-Item Env:MISE_DATA_DIR, Env:MISE_CACHE_DIR, Env:MISE_STATE_DIR; Remove-Item -Recurse -Force $t
+```
+
+These are written from mise's documentation and have not been run; the spike's PR carries the
+final versions, including the "version N keeps running while N+1 installs" step for criterion
+8 and the scratch-config install for criterion 6. A cold host with no mise at all (criterion
+5 in full) is tested in a clean container in CI; on a real machine it would mean a real
+bootstrap, which the spike does not ask for.
+
