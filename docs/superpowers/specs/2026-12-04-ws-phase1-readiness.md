@@ -1,0 +1,116 @@
+# ws Phase 1: production-readiness assessment
+
+Written at stage 7.1, before any production activation. "Production" here means two steps
+that have not happened: the first pin merged to `main` (stage 7.2, which puts the binary on
+every host and changes nothing a person types), and the hooks, launchers and wrappers
+switching to it (stages 8 and 9). This says where each thing stands. The evidence for every
+"verified" line is in `2026-12-04-ws-phase1-evidence.md` under the stage named.
+
+## What is in the binary
+
+Native: `edit`, `diff`, `status`, `record`, `update` (handed to mise), `baseline` (the two
+bootstrap hooks and the store's status), `apply`, `reconcile` with its picker, `check-repo`,
+`activate`. Forwarded to the Python: `actions`, `backup`, `bench`, `complete`, `debug`,
+`health`, `help`, `open`, `resume`, `runs`, `services`, the palette, `_preview`.
+
+Released so far: 0.1.0 to 0.1.5, each built by CI, published as an immutable release with
+attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows from the pin.
+
+## Verified
+
+| Area | What was shown | Stage |
+|---|---|---|
+| Distribution | Build, immutable release, attestation, mise install under `locked = true`, a tampered asset refused, a failed publication leaving no tag and no pin change, re-run recovery | phase 0; every release since |
+| Real hosts | The phase-0 binary installed and ran on a native RHEL 8.10 host with a directory (SSSD) account and on a native Windows host (PowerShell 5.1), by the owner | phase 0 |
+| Version skew | The binary tells the Python which commands are its own at run time; an older binary is served by the Python; a released binary older than the checkout's pin refuses repo-processing commands and names the recovery command | 2 |
+| Store compatibility | The baseline index is written byte for byte as the Python writes it; the lock excludes the Python's on Linux and Windows; mixed writers lose nothing; an index only the Python can read is left alone | 3 |
+| Backups | Private (0600/0700), never two files in one copy, a manifest write that fails is an error, paths that cannot be recorded are refused | 3 |
+| Pre-apply hook | Fails closed: a file that cannot be backed up, or a check that cannot run, stops the apply (exit 3); `WS_NO_BACKUP=1` is the stated way past; exit status decided before anything is printed | 4 |
+| `apply` | Asks before a local edit is lost; three checks (before the question, after the answer, after the backup); backs up the bytes checked; tells mise a backup exists only when every one was saved; refuses arguments that change what mise applies; equal to the Python on 16 scenarios where nobody can be asked | 5 |
+| `reconcile` | Every flag equal to the Python on ten scenarios (output, store, files, what mise was asked to do); plans rechecked before and after their backups; both sides backed up; never a render over a `.tera`, never conflict markers unattended; the real fzf and the real mise through the binary | 6 |
+| Compatibility gate | Seven contracts; 75 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook held to a few shapes that pass a failure on; today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
+| One pin parser | Every guard reads the pin as TOML, as mise does; the gate also holds it to the line the scripts read | 7.1 |
+| Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time; never over a file or link it did not write | 7.1 |
+| Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test | 5, 6, 7.1 |
+
+Test counts at this stage: 301 Rust tests in the workspace; 149 Python tests, run both
+directly and through the binary.
+
+## Remaining limitations (accepted, documented, not planned to change in phase 1)
+
+- **The last race.** After the final check, nothing looks again before the write: for
+  `ws apply` that is mise's start-up and its hooks; for `reconcile` the writes themselves,
+  or mise's start-up for an entry mise applies. A file saved in that window is overwritten,
+  with the bytes of the last check in the backup when it was already at risk. Not measured.
+- **A render nobody can see.** A template mise can show no text diff for (a live file that
+  is not valid UTF-8) is asked about without a diff; a variable changing under it while the
+  prompt waits is not detectable. The question says a yes covers whatever mise writes.
+- **Power loss.** Each file is whole or absent when a process dies. Across a power cut the
+  index, blobs and directory entries are not made consistent as a group, and the newest
+  write may not survive. The one ordering kept: a blob is flushed before the index that
+  names it.
+- **Ctrl-C at a prompt** ends the binary by the signal (the shell sees 130), where the
+  Python printed "nothing applied" and exited 1. Nothing is applied either way.
+- **Unix-only tests.** The picker, pty, editor and Python-comparison tests do not run on
+  Windows; the rest do, in CI.
+- **Deliberate differences from the Python** are listed stage by stage in the evidence file.
+  The ones a person would notice: a check that cannot run stops an apply; `ws apply`
+  refuses a list of mise options and bare words; a live path of the wrong kind stops apply
+  and reconcile; a symbolic link is never replaced by a file; a record never deletes a
+  source that was never deployed. Most are also in the Python now.
+
+## Deferred work (known, scheduled, none of it needed for the first pin)
+
+| Item | When |
+|---|---|
+| Hooks call the binary; the task wrapper maps any non-zero to 3; `ws activate` in `post-tools` | stage 8 |
+| README recovery section names `WS_NO_BACKUP=1`; `CLAUDE.md` lines that describe the Python's behaviour | stage 8 |
+| Shell wrappers call the pointer; old-wrapper bridge tests; a shell opened before the switch | stage 9 |
+| An older binary meeting a tree whose ported Python is gone: a clear failure and a working recovery path | before stage 9's deletion |
+| Windows: the forwarder waits for the Python instead of replacing itself, so Ctrl-C at a Python prompt can return the shell slightly early | before stage 9 |
+| A shell-reload notice when wrappers change | phase 2 |
+| `_preview` and the palette native (each preview is a forwarded call today) | phase 2 |
+| `ws update` owning the update, and writing the pointer itself | phase 4 |
+
+## Not verified
+
+- The released 0.1.6 binary's real `check-repo` in the `pinned-binary-*` CI jobs. Until
+  0.1.6 is released, every release's gate run used the placeholder. The pin PR for 0.1.6
+  will be the first real run of the gate.
+- Any native command on a real EL8 or Windows host. Since phase 0, real-host evidence is
+  only of the placeholder binary; everything since is CI (AlmaLinux 8/9 containers, a
+  Windows runner) and this WSL host.
+- `ws activate` from a real mise install directory, on any host.
+- Anything on Windows by hand: endpoint-security behaviour with the larger binary, the
+  launcher `ws.cmd` outside CI, the picker.
+- A Windows account whose profile path has characters outside ASCII. `ws activate` refuses
+  there, because `ws.cmd` would misread the path. Such a host cannot take stage 8 as
+  designed.
+- How long the windows named under "the last race" are.
+
+## Blockers
+
+**For stage 7.2 (merging the first pin): none in the code that I know of.** What stands
+between here and that merge is, in order:
+
+1. This PR merged and 0.1.6 released; then the pin PR for 0.1.6 must show the gate (the
+   real `check-repo`) and the install checks passing on all three platforms, and the
+   full-toolbelt `linux` and `windows` jobs passing on that same PR.
+2. The owner's explicit approval of the first production pin. Only then does a PR set
+   `PRODUCTION=1` and add the tool to the bumper's `EXCLUDE`.
+3. After the pin merges, the owner's checks on the real EL8 and Windows hosts (stage 7.2's
+   list), with what endpoint security says.
+
+Merging the first pin changes no behaviour: nothing in the tree runs the binary until
+stage 8. The step that changes behaviour is stage 8, and its own acceptance (hooks through
+the binary on real hosts) is not part of this assessment.
+
+**For stage 8: three things already known.**
+
+1. A hook must run `ws` in a form `check-repo` reads, and the pre-apply task must pass a
+   failed snapshot on in one of the gate's shapes (`CALL || exit 3` is the simplest). A path
+   kept in a shell variable fails the hook-wiring contract. That is by design.
+2. On Windows, hooks must reach the launcher by its full path (or `call` it from a batch
+   file), and must start the binary for `ws activate` by its versioned path.
+3. A Windows profile path outside ASCII needs an answer other than `ws.cmd` reading
+   `ws.path`. If no host has one, it can stay a documented refusal; the owner knows.

@@ -23,7 +23,13 @@ impl Tree {
     fn write(&self, rel: &str, text: &str) {
         let path = self.dir.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        std::fs::write(&path, text).unwrap();
+        // A task script is one mise runs only when it is executable.
+        #[cfg(unix)]
+        if rel.starts_with("tasks/") {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     fn read(&self, rel: &str) -> String {
@@ -110,7 +116,7 @@ impl Tree {
         );
         tree.write(
             "tasks/dotfiles-snapshot",
-            "#!/usr/bin/env bash\nws=\"$HOME/.local/bin/ws\"\n\"$HOME/.local/bin/ws\" baseline snapshot\nrc=$?\n[ \"$rc\" -ne 0 ] && exit 3\nexit 0\n",
+            "#!/usr/bin/env bash\nws=\"$HOME/.local/bin/ws\"\n\"$HOME/.local/bin/ws\" baseline snapshot || exit 3\n",
         );
         tree.write(
             "tasks/dotfiles-baseline",
@@ -220,6 +226,26 @@ fn each_broken_contract_is_named() {
         (
             "tool entry",
             true,
+            |t| t.replace("config.toml", "version = \"0.1.6\"", "version = \"00.1.6\""),
+            "config.toml",
+            "not MAJOR.MINOR.PATCH",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "version = \"0.1.6\"",
+                    "version = \"0.1.6-rc1\"",
+                )
+            },
+            "config.toml",
+            "not MAJOR.MINOR.PATCH",
+        ),
+        (
+            "tool entry",
+            true,
             |t| {
                 t.replace(
                     "config.toml",
@@ -245,6 +271,73 @@ fn each_broken_contract_is_named() {
             },
             "config.toml",
             "platforms.linux-x64.asset_pattern is missing",
+        ),
+        // Spelt another way: valid TOML, read by mise, not seen by the scripts that read the line.
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "\"github:ArrushC/workstation\" = { version",
+                    "  'github:ArrushC/workstation' = { version",
+                )
+            },
+            "config.toml",
+            "not written as scripts/ws-pin.sh writes it",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "{ version = \"0.1.6\"",
+                    "{ min_version = \"0.1.0\", version = \"0.1.6\"",
+                )
+            },
+            "config.toml",
+            "a key ws does not expect, `min_version`",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "version_prefix = \"ws-v\"",
+                    "version_prefix = \"ws-v\", os = [\"windows\"]",
+                )
+            },
+            "config.toml",
+            "a key ws does not expect, `os`",
+        ),
+        (
+            "tool entry",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    &pin_line("0.1.6"),
+                    "\"github:ArrushC/workstation\" = \"0.1.6\"",
+                )
+            },
+            "config.toml",
+            "is not a table",
+        ),
+        // The binary run from a shell file with nothing pinned.
+        (
+            "tool entry",
+            false,
+            |t| {
+                t.replace(
+                    "dotfiles/zshrc.tera",
+                    "python-cli \"$HOME/.config/mise/scripts/ws/ws.py\" \"$@\"",
+                    "\"$HOME/.local/bin/ws\" \"$@\"",
+                )
+            },
+            "config.toml",
+            "runs the ws binary",
         ),
         // --- subcommands in use
         (
@@ -294,6 +387,32 @@ fn each_broken_contract_is_named() {
         ),
         (
             "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/actions.toml",
+                    "ws = [\"reconcile\"]",
+                    "ws = [\"reconcile\", \"nonsense\"]",
+                )
+            },
+            "scripts/ws/actions.toml [reconcile]",
+            "takes no argument `nonsense`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/actions.toml",
+                    "ws = [\"reconcile\"]",
+                    "ws = [\"reconcile\", \"--list=1\"]",
+                )
+            },
+            "scripts/ws/actions.toml [reconcile]",
+            "no option --list=1",
+        ),
+        (
+            "subcommands in use",
             true,
             |t| {
                 t.replace(
@@ -304,6 +423,19 @@ fn each_broken_contract_is_named() {
             },
             "tasks/dotfiles-baseline:2",
             "no action `save`",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-baseline",
+                    "baseline record",
+                    "baseline record; \"$HOME/.local/bin/ws\" baseline status --frob",
+                )
+            },
+            "tasks/dotfiles-baseline:2",
+            "takes no argument `--frob`",
         ),
         (
             "subcommands in use",
@@ -322,7 +454,7 @@ fn each_broken_contract_is_named() {
             "subcommands in use",
             true,
             |t| t.replace("config.linux.toml", "ws activate\"", "ws activate now\""),
-            "config.linux.toml [tasks.ws-activate] run:1",
+            "config.linux.toml [tasks.ws-activate] run",
             "takes no argument",
         ),
         (
@@ -332,6 +464,43 @@ fn each_broken_contract_is_named() {
             "tasks/extra:2",
             "opens the palette",
         ),
+        // Wherever the binary is the command, not only at the start of a line.
+        (
+            "subcommands in use",
+            true,
+            |t| {
+                t.write("tasks/extra", "#!/bin/sh\nif ! env X=1 \"$HOME/.local/bin/ws\" frobnicate; then\n  exit 1\nfi\n")
+            },
+            "tasks/extra:2",
+            "`ws frobnicate`",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| t.write("tasks/extra", "#!/bin/sh\nx=\"$(command ws frobnicate)\"\n"),
+            "tasks/extra:2",
+            "`ws frobnicate`",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| t.write("tasks/extra", "#!/bin/sh\nexec sh -c 'ws frobnicate'\n"),
+            "tasks/extra:2",
+            "`ws frobnicate`",
+        ),
+        (
+            "subcommands in use",
+            true,
+            |t| {
+                t.replace(
+                    "dotfiles/zshrc.tera",
+                    "wsh() {",
+                    "wsx() { \"$HOME/.local/bin/ws\" frobnicate; }\nwsh() {",
+                )
+            },
+            "dotfiles/zshrc.tera:8",
+            "`ws frobnicate`",
+        ),
         // --- forwarding target
         (
             "forwarding target",
@@ -339,6 +508,13 @@ fn each_broken_contract_is_named() {
             |t| t.remove("scripts/ws/wslib/core.py"),
             "scripts/ws/wslib/core.py",
             "missing",
+        ),
+        (
+            "forwarding target",
+            false,
+            |t| t.write("scripts/ws/ws.py", "# nothing here\n"),
+            "scripts/ws/ws.py",
+            "missing or empty",
         ),
         (
             "forwarding target",
@@ -360,8 +536,8 @@ fn each_broken_contract_is_named() {
             |t| {
                 t.replace(
                     "scripts/ws/wslib/cli.py",
-                    "core.BINARY_NATIVE and core.BINARY",
-                    "False",
+                    "    if argv and argv[0] in core.BINARY_NATIVE and core.BINARY:",
+                    "    # core.BINARY_NATIVE used to be consulted here\n    if False:",
                 )
             },
             "scripts/ws/wslib/cli.py",
@@ -427,6 +603,7 @@ fn each_broken_contract_is_named() {
             "config.linux.toml [bootstrap.hooks] post-dotfiles",
             "does not lead to",
         ),
+        // The hook line itself swallows the failure, or is not a command at all.
         (
             "hook wiring",
             false,
@@ -438,7 +615,201 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "could never stop an apply",
+            "failure would not be the",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "dotfiles-snapshot\"",
+                    "dotfiles-snapshot; true\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "failure would not be the",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "dotfiles-snapshot\"",
+                    "dotfiles-snapshot ||  :\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "failure would not be the",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"echo mise run --skip-tools dotfiles-snapshot\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "does not lead to",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "dotfiles-snapshot\"",
+                    "dotfiles-snapshot --help\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "arguments (--help)",
+        ),
+        // The task swallows it, each way; or never reaches the call.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "baseline snapshot\n",
+                    "baseline snapshot || true\n",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not in a form that passes its failure on",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "rc=$?\n[ \"$rc\" -eq 3 ] && exit 3\n",
+                    "",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not in a form that passes its failure on",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "py=$(command -v python3) || exit 0\n",
+                    "exit 0\n",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "certain to be reached",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot",
+                    "if false; then\n  \"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\nfi",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "certain to be reached",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot",
+                    "echo \"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "does not lead to",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot",
+                    "cat <<EOF\n\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\nEOF",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "does not lead to",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "|| (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0",
+                    "& exit /b 0",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "not in a form that passes its failure on",
+        ),
+        // Each OS's hook is read as that OS runs it.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace("config.windows.toml", "run_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0'\nrun = \"true\"", "run_windows = 'exit /b 0'\nrun = 'python ws.py baseline snapshot'")
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "does not lead to",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "--skip-tools dotfiles-snapshot\"",
+                    "--skip-tools dotfiles-snapshot-win\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "does not lead to",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "--skip-tools dotfiles-baseline ||",
+                    "--skip-tools dotfiles-baseline-win ||",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
+        ),
+        // A hook in config.toml runs on both OSes as well, and is held to the same.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[dotfiles]",
+                    "[bootstrap.hooks]\npre-dotfiles = \"true\"\n\n[dotfiles]",
+                )
+            },
+            "config.toml [bootstrap.hooks] pre-dotfiles",
+            "does not lead to",
         ),
         // --- update entry
         (
@@ -447,6 +818,13 @@ fn each_broken_contract_is_named() {
             |t| t.remove("tasks/update"),
             "tasks/update",
             "`update` task is missing",
+        ),
+        (
+            "update entry",
+            false,
+            |t| t.write("tasks/update", "#!/usr/bin/env bash\n# nothing yet\n"),
+            "tasks/update",
+            "runs nothing",
         ),
         (
             "update entry",
@@ -509,6 +887,19 @@ fn each_broken_contract_is_named() {
             "config.linux.toml [dotfiles] \"~/.config/x/settings\"",
             "is not a table",
         ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "{ line = \"a = 1\" }",
+                    "{ line = \"a = 1\", mode = \"symlink\" }",
+                )
+            },
+            "config.linux.toml [dotfiles] \"~/.config/x/settings\"",
+            "both a whole-file entry",
+        ),
         // --- state format
         (
             "state format",
@@ -523,6 +914,26 @@ fn each_broken_contract_is_named() {
             |t| t.replace("scripts/ws/wslib/baseline.py", "VERSION = 1", "FORMAT = 1"),
             "scripts/ws/wslib/baseline.py",
             "does not say which",
+        ),
+        (
+            "state format",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/wslib/baseline.py",
+                    "VERSION = 1",
+                    "DECOY = '''\nVERSION = 1\n'''\nVERSION = 2",
+                )
+            },
+            "scripts/ws/wslib/baseline.py",
+            "more than once",
+        ),
+        (
+            "state format",
+            false,
+            |t| t.remove("scripts/ws/wslib/baseline.py"),
+            "scripts/ws/wslib/baseline.py",
+            "nothing says which",
         ),
         (
             "state format",
@@ -847,6 +1258,77 @@ fn activate_moves_its_own_pointer_and_only_its_own() {
 
 #[cfg(unix)]
 #[test]
+fn two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns() {
+    // Two install paths of the pinned version, activated together, again and again. Whoever
+    // wins, the link must be one the record names: either can be activated afterwards.
+    let host = Host::pinning("activate-two", env!("CARGO_PKG_VERSION"));
+    let mut exes = Vec::new();
+    for name in ["a", "b"] {
+        let exe = host.tree.dir.join(format!("installs/{name}/ws"));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(WS, &exe).unwrap();
+        exes.push(exe.canonicalize().unwrap());
+    }
+    for round in 0..40 {
+        std::thread::scope(|scope| {
+            for exe in &exes {
+                let host = &host;
+                scope.spawn(move || {
+                    let out = host.activate(exe);
+                    assert_eq!(out.status.code(), Some(0), "round {round}: {}", said(&out));
+                });
+            }
+        });
+        let target = std::fs::read_link(host.bin().join("ws")).unwrap();
+        assert!(
+            exes.contains(&target),
+            "round {round}: {}",
+            target.display()
+        );
+        let record = std::fs::read_to_string(host.tree.dir.join("state/ws-pointer")).unwrap();
+        assert_eq!(record.trim_end(), target.to_str().unwrap(), "round {round}");
+        assert_eq!(listing(&host.bin()), ["ws"], "round {round}");
+    }
+    for exe in &exes {
+        let out = host.activate(exe);
+        assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_killed_activation_left_behind_is_cleared_or_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = Path::new(WS).canonicalize().unwrap();
+    // A temporary link from a run that never finished: gone after the next activation.
+    let host = Host::pinning("activate-stale", env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(host.bin()).unwrap();
+    std::os::unix::fs::symlink("/nowhere", host.bin().join(".ws.ws-tmp-99999")).unwrap();
+    // A file of that name that is not a link is somebody's, and stays.
+    std::fs::write(host.bin().join(".ws.ws-tmp-notes"), "mine").unwrap();
+    assert_eq!(host.activate(&exe).status.code(), Some(0));
+    assert_eq!(listing(&host.bin()), [".ws.ws-tmp-notes", "ws"]);
+    // A record that cannot be read: ws cannot tell whose the link is, and says that.
+    let other = host.tree.dir.join("installs/other/ws");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::copy(WS, &other).unwrap();
+    let record = host.tree.dir.join("state/ws-pointer");
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&record).is_err() {
+        let out = host.activate(&other.canonicalize().unwrap());
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(
+            said(&out).contains("cannot tell whether the link"),
+            "{}",
+            said(&out)
+        );
+        assert_eq!(std::fs::read_link(host.bin().join("ws")).unwrap(), exe);
+    }
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
 fn activate_refuses_a_foreign_file() {
     let exe = Path::new(WS).canonicalize().unwrap();
     // Somebody's own script, a directory, and a link to another program.
@@ -956,6 +1438,28 @@ fn activate_writes_the_path_file_and_the_launcher() {
     assert!(
         String::from_utf8_lossy(&version.stdout).starts_with("ws "),
         "{version:?}"
+    );
+    // Arguments reach it whole, and its exit status is the launcher's.
+    let usage = Command::new("cmd.exe")
+        .args(["/d", "/c"])
+        .arg(host.bin().join("ws.cmd"))
+        .args(["check-repo", "one dir", "two!"])
+        .output()
+        .unwrap();
+    assert_eq!(usage.status.code(), Some(2), "{usage:?}");
+    // With the path file gone the launcher says so and fails, whatever WS_EXE the caller has.
+    std::fs::remove_file(host.bin().join("ws.path")).unwrap();
+    let lost = Command::new("cmd.exe")
+        .args(["/d", "/c"])
+        .arg(host.bin().join("ws.cmd"))
+        .arg("--version")
+        .env("WS_EXE", "C:\\Windows\\System32\\whoami.exe")
+        .output()
+        .unwrap();
+    assert_eq!(lost.status.code(), Some(127), "{lost:?}");
+    assert!(
+        String::from_utf8_lossy(&lost.stderr).contains("names no binary"),
+        "{lost:?}"
     );
     // A launcher that is not ours is left alone.
     let host = Host::pinning("activate-win-foreign", env!("CARGO_PKG_VERSION"));

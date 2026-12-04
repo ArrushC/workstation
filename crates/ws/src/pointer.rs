@@ -18,6 +18,13 @@
 //! refused, never overwritten. On Windows the directory is this program's own by name, and a
 //! `ws.cmd` there with other content is refused.
 //!
+//! What is not checked: that the binary lies inside mise's install directory. Whoever runs
+//! `ws activate` chooses the binary by running it; a copy of the pinned release elsewhere
+//! would be activated too. On Windows the path recorded is the one the binary was started
+//! by, so it must be started by its versioned path, not through a `latest` link. The
+//! launcher reads `ws.path` as the console's code page reads it, so a path with characters
+//! outside ASCII is refused here rather than written for `ws.cmd` to misread.
+//!
 //! How it is replaced: the new link (or file) is made under a temporary name beside the old
 //! one and renamed over it. A rename is all or nothing, so whenever this process dies the
 //! pointer is the old one or the new one, never missing and never half written. That is a
@@ -35,8 +42,20 @@ use crate::core::{fs, paths};
 use crate::version;
 
 /// What `ws.cmd` holds: run the binary whose path is in `ws.path` beside it.
-pub const CMD: &str =
-    "@echo off\r\nsetlocal\r\nset /p WS_EXE=<\"%~dp0ws.path\"\r\n\"%WS_EXE%\" %*\r\n";
+///
+/// - `DisableDelayedExpansion`: a `!` in a path or an argument stays a `!`.
+/// - `WS_EXE` is cleared first: with `ws.path` missing or empty, `set /p` would leave a
+///   value inherited from the caller in place, and that would be run.
+/// - Nothing after the last line, so its exit code is the launcher's. From another batch
+///   file it must be run with `call`, as any batch file must.
+pub const CMD: &str = concat!(
+    "@echo off\r\n",
+    "setlocal DisableDelayedExpansion\r\n",
+    "set \"WS_EXE=\"\r\n",
+    "set /p WS_EXE=<\"%~dp0ws.path\"\r\n",
+    "if not defined WS_EXE (echo ws: ws.path names no binary: run mise run update-windows 1>&2 & exit /b 127)\r\n",
+    "\"%WS_EXE%\" %*\r\n",
+);
 
 /// What an activation did.
 #[derive(Debug, PartialEq, Eq)]
@@ -74,15 +93,9 @@ pub fn refusal(current: &str, is_dev: bool, pinned: Option<&str>) -> Option<Stri
     let Some(pinned) = pinned else {
         return Some("this checkout pins no ws, so there is no version to activate".to_string());
     };
-    let numbers = |version: &str| -> Option<Vec<u64>> {
-        version
-            .split('-')
-            .next()?
-            .split('.')
-            .map(|field| field.parse().ok())
-            .collect()
-    };
-    if numbers(current).is_some() && numbers(current) == numbers(pinned) {
+    // Exactly the pin, as text: `0.1.6` is not `00.1.6`, `+0.1.6` or `0.1.6-rc1`. (A test
+    // build that stands for a release carries `-dev`, and only that is set aside.)
+    if current.strip_suffix("-dev").unwrap_or(current) == pinned {
         return None;
     }
     Some(format!(
@@ -124,8 +137,37 @@ fn record(path: &Path, targets: &[&Path]) -> Result<()> {
 /// wrote are kept.
 #[cfg(unix)]
 pub fn link(dir: &Path, exe: &Path, record_at: &Path) -> Result<Outcome> {
+    if exe.to_str().is_none_or(|text| text.contains(['\r', '\n'])) {
+        bail!(
+            "the path of this binary is not valid UTF-8 or has a line break in it ({}), so it cannot be recorded",
+            exe.display()
+        );
+    }
     let link = dir.join("ws");
-    let ours = recorded(record_at);
+    // One activation at a time: two of different binaries, each reading the record before
+    // the other wrote it, could otherwise leave a link the record does not name, which no
+    // later activation would replace.
+    if let Some(parent) = record_at.parent() {
+        fs::private_dir(parent).with_context(|| format!("can't create {}", parent.display()))?;
+    }
+    let lock_path = record_at.with_extension("lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("can't open {}", lock_path.display()))?;
+    lock.lock()
+        .with_context(|| format!("can't lock {}", lock_path.display()))?;
+    let ours = match std::fs::read(record_at) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => bail!(
+            "can't read {} ({error}), so ws cannot tell whether the link at {} is its own",
+            record_at.display(),
+            link.display()
+        ),
+        Ok(_) => recorded(record_at),
+    };
     match link.symlink_metadata() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => bail!("can't look at {} ({error})", link.display()),
@@ -157,11 +199,29 @@ pub fn link(dir: &Path, exe: &Path, record_at: &Path) -> Result<Outcome> {
     std::fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
     // The record names the old targets and the new one before the link moves, and only the
     // new one after: wherever this stops, the link that is there is one the record names.
-    let mut both: Vec<&Path> = ours.iter().map(PathBuf::as_path).collect();
+    let mut both: Vec<&Path> = ours
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|target| *target != exe)
+        .collect();
     both.push(exe);
     record(record_at, &both)?;
+    // Under the lock nobody else is making one: a temporary link left by a run that was
+    // killed is cleared away.
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".ws.ws-tmp-")
+            && entry
+                .path()
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_symlink())
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
     let temporary = dir.join(format!(".ws.ws-tmp-{}", std::process::id()));
-    let _ = std::fs::remove_file(&temporary);
     std::os::unix::fs::symlink(exe, &temporary)
         .with_context(|| format!("can't create a link in {}", dir.display()))?;
     if let Err(error) = std::fs::rename(&temporary, &link) {
@@ -183,6 +243,12 @@ pub fn files(dir: &Path, exe: &Path) -> Result<Outcome> {
     };
     if text.contains(['\r', '\n']) {
         bail!("the path of this binary has a line break in it, so it cannot be written to ws.path");
+    }
+    if !text.is_ascii() {
+        bail!(
+            "the path of this binary has characters outside ASCII ({text}), which ws.cmd would read \
+             in the console's code page and get wrong: not activated"
+        );
     }
     let (path_file, cmd_file) = (dir.join("ws.path"), dir.join("ws.cmd"));
     for file in [&path_file, &cmd_file] {
@@ -209,14 +275,15 @@ pub fn files(dir: &Path, exe: &Path) -> Result<Outcome> {
         return Ok(Outcome::Already);
     }
     std::fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
-    // The launcher first: it reads the path file each time, so until the path file moves it
-    // still starts the old binary.
+    // The path file first, then the launcher when there is none yet: a launcher never
+    // exists without a path to read. (An existing launcher reads the path file each time,
+    // so it starts the old binary until the rename and the new one after.)
+    fs::atomic_write(&path_file, wanted.as_bytes(), None)
+        .with_context(|| format!("can't write {}", path_file.display()))?;
     if cmd_now.is_none() {
         fs::atomic_write(&cmd_file, CMD.as_bytes(), None)
             .with_context(|| format!("can't write {}", cmd_file.display()))?;
     }
-    fs::atomic_write(&path_file, wanted.as_bytes(), None)
-        .with_context(|| format!("can't write {}", path_file.display()))?;
     Ok(Outcome::Written)
 }
 
@@ -243,6 +310,12 @@ pub fn main(args: &[OsString]) -> ExitCode {
             bail!(why);
         }
         let exe = std::env::current_exe().context("can't tell where this binary is")?;
+        if !exe.is_file() {
+            bail!(
+                "{} is not there any more (was it replaced while running?), so it is not activated",
+                exe.display()
+            );
+        }
         let dir = directory()?;
         #[cfg(unix)]
         let outcome = link(&dir, &exe, &paths::state_dir()?.join("ws-pointer"))?;
@@ -296,6 +369,9 @@ mod tests {
             ("0.3.0", "0.2.0"),
             ("0.2.0", "0.2"),
             ("0.2.0", "nonsense"),
+            ("0.2.0", "+0.2.0"),
+            ("0.2.0", "00.2.0"),
+            ("0.2.0", "0.2.0-rc1"),
         ] {
             let why = refusal(mine, false, Some(pin)).unwrap();
             assert!(
@@ -345,6 +421,18 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["ws.cmd", "ws.path"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_path_the_launcher_would_misread_is_refused() {
+        let dir = scratch("non-ascii");
+        let error = files(&dir, Path::new("C:\\Users\\Jos\u{e9}\\ws.exe"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("outside ASCII"), "{error}");
+        assert!(files(&dir, Path::new("C:\\x\ny\\ws.exe")).is_err());
+        assert!(!dir.join("ws.path").exists() && !dir.join("ws.cmd").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

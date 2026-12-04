@@ -88,6 +88,13 @@ fn pin_refusal() -> Option<String> {
 /// Can this binary operate that tree? Exit 0 with no findings, 1 with any, 2 for misuse.
 /// An older binary than the tree pins refuses outright: it cannot judge a newer tree.
 fn check_repo(args: &[OsString]) -> ExitCode {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!(
+            "usage: ws check-repo [--json] <dir>\n\nCan this ws operate that tree? Exit 0 when it can, 1 with each \
+             contract it breaks named, 2 for misuse."
+        );
+        return ExitCode::SUCCESS;
+    }
     let as_json = args.iter().any(|arg| arg == "--json");
     let dirs: Vec<&OsString> = args.iter().filter(|arg| *arg != "--json").collect();
     let [dir] = dirs.as_slice() else {
