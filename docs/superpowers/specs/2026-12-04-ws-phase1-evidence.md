@@ -101,7 +101,7 @@ with only `production-pin` failing.
 What was built: `core::fs` (atomic private writes), `dotfiles::store` (the index, blobs and
 lock) and `dotfiles::backup` (backup sets). Each test below names the guarantee it holds.
 
-**The format is the Python's, byte for byte** (verified on Linux; Windows in CI):
+**The format is the Python's, byte for byte** (verified on Linux, WSL and CI, and on Windows in CI, against Python 3.13 and 3.14):
 
 | Guarantee | Test |
 |---|---|
@@ -112,7 +112,8 @@ lock) and `dotfiles::backup` (backup sets). Each test below names the guarantee 
 | Content is bytes: not UTF-8, NUL, CRLF all round-trip, through blobs and through backups, and across the two implementations in both directions | `python_reads_bytes_rust_wrote`, `non_utf8_and_crlf_content_round_trips`, `non_utf8_content_round_trips`, `a_set_holds_the_bytes_and_says_where_they_came_from`, and Python reading `b"\xff\xfe\x00not utf-8\r\n"` back after a Rust save |
 
 **The lock excludes across the two implementations** (the real Python `Store` and the real
-Rust one, separate processes, one state directory):
+Rust one, separate processes, one state directory; verified on Linux and on Windows, where
+all five tests below pass on the GitHub runner):
 
 | Guarantee | Test |
 |---|---|
@@ -124,7 +125,10 @@ Rust one, separate processes, one state directory):
 
 The lock is the one the Python takes on the same file: `flock` on Unix; on Windows the
 standard library's exclusive lock on `baseline.lock`, which covers the one byte
-`msvcrt.locking` takes.
+`msvcrt.locking` takes. That the two exclude each other on Windows was the one
+assumption that could have sent this stage back to design; it is now measured, not assumed.
+Windows found two things on the way: opening a directory as a file is "access denied" there
+(now also read as "nothing there"), and a lint that only that build has.
 
 **An index that cannot be used, and interrupted writes** (one Rust test per Python test in
 `tests/test_store.py`, same names):
