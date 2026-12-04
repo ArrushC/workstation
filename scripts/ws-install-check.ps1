@@ -41,8 +41,11 @@ function Write-Bad([string]$Name, [string]$Detail) {
 }
 
 # Run a native command through cmd so its stderr is text, not PowerShell 5.1 error records.
-function Invoke-Mise([string]$Arguments) {
-    $out = & cmd.exe /d /c "mise $Arguments 2>&1"
+# -StdoutOnly drops stderr: for a command whose stdout is a value (mise prints warnings there).
+function Invoke-Mise([string]$Arguments, [switch]$StdoutOnly) {
+    $redirect = '2>&1'
+    if ($StdoutOnly) { $redirect = '2>nul' }
+    $out = & cmd.exe /d /c "mise $Arguments $redirect"
     return [pscustomobject]@{ Code = $LASTEXITCODE; Out = (@($out) -join "`n") }
 }
 
@@ -66,7 +69,7 @@ function Test-Cold {
     $install = Invoke-Mise "-C `"$env:USERPROFILE`" install $Tool"
     if ($install.Code -ne 0) { Write-Bad 'cold' "mise install failed (locked = true, no miserc.toml): $($install.Out)"; return }
 
-    $where = Invoke-Mise "-C `"$env:USERPROFILE`" where $Tool"
+    $where = Invoke-Mise "-C `"$env:USERPROFILE`" where $Tool" -StdoutOnly
     if ($where.Code -ne 0) { Write-Bad 'cold' "mise where failed: $($where.Out)"; return }
     $dir = $where.Out.Trim()
     $exe = Join-Path $dir 'ws-spike.exe'

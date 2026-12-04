@@ -60,8 +60,10 @@ releases() {
 fresh() {
   rm -rf "$T/root"
   mkdir -p "$T/root/dotfiles/claude"
+  # Without the tool's own line and lock entries, so the fixture is the same whether or not
+  # the tree under test already pins it (the pin PR's does).
   grep -vF "$TOOL = " "$ROOT/config.toml" >"$T/root/config.toml"
-  cp "$ROOT/mise.lock" "$T/root/mise.lock"
+  awk -v tool="$TOOL" '/^\[/ { skip = index($0, tool) > 0 } !skip { print }' "$ROOT/mise.lock" >"$T/root/mise.lock"
   echo tools >"$T/root/dotfiles/claude/CLAUDE.md"
   if [ -n "${1:-}" ]; then
     sed -i "s|^\[tools\]\$|[tools]\n$TOOL = { version = \"$1\", version_prefix = \"ws-v\" }|" "$T/root/config.toml"
