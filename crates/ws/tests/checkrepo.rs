@@ -671,7 +671,9 @@ fn the_real_checkout_with_a_pin_passes() {
     }
     assert_eq!(findings(&tree), [], "the copy alone");
     let config = tree.read("config.toml");
-    let at = config.find("[tools]\n").expect("a [tools] table") + "[tools]\n".len();
+    // After the `[tools]` line, whatever ends it (a Windows checkout has CRLF).
+    let table = config.find("[tools]").expect("a [tools] table");
+    let at = table + config[table..].find('\n').expect("a line end") + 1;
     let version = env!("CARGO_PKG_VERSION");
     tree.write(
         "config.toml",
@@ -710,16 +712,26 @@ impl Host {
     }
 
     fn activate(&self, exe: &Path) -> Output {
-        Command::new(exe)
+        let mut command = Command::new(exe);
+        command
             .arg("activate")
             .env("WS_REPO", self.tree.dir.join("repo"))
             .env("WS_POINTER_DIR", self.bin())
             .env("WS_STATE_DIR", self.tree.dir.join("state"))
             .env("HOME", &self.tree.dir)
             .env("USERPROFILE", &self.tree.dir)
-            .env("WS_ASSUME_RELEASE", "1")
-            .output()
-            .unwrap()
+            .env("WS_ASSUME_RELEASE", "1");
+        // A binary this test has just copied can be "text file busy" for a moment while
+        // another test thread is starting a process: wait for that to pass.
+        for _ in 0..200 {
+            match command.output() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                other => return other.unwrap(),
+            }
+        }
+        panic!("{} stayed busy", exe.display());
     }
 }
 
