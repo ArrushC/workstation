@@ -20,8 +20,12 @@ export MISE_YES=1
 # `installs` counts, as before. Nothing to install needs no room: the budget
 # also counts the caches, which `installs` doesn't, so a host with every tool
 # already installed would otherwise still need about 2 GB free for an update that
-# writes nothing. WORKSTATION_SKIP_DISK_CHECK=1 goes ahead anyway; a missing
-# budget or an unreadable df skips the check.
+# writes nothing. When every missing tool has an earlier install on this host (a pin
+# bump, or a mise that renamed its install directory), the need is twice what those
+# held (the download beside the unpacked copy) plus the 1 GB, if that is less: the
+# budget figure asks a host short of four small tools for several GB.
+# WORKSTATION_SKIP_DISK_CHECK=1 goes ahead anyway; a missing budget or an unreadable
+# df skips the check.
 gb() { awk -v mb="$1" 'BEGIN { printf "%.1f GB", mb / 1024 }'; }
 # KB held by the installed versions the config asks for (mise's `active`); fails
 # when that can't be told.
@@ -35,6 +39,29 @@ current_kb() {
     kb="$(du -sk "$path/" 2>/dev/null | cut -f1)" || true
     total=$((total + ${kb:-0}))
   done <<<"$paths"
+  printf '%s\n' "$total"
+}
+# KB the missing tools held in their largest earlier install; fails when nothing is
+# listed as missing or one of them has no earlier install to measure.
+missing_kb() {
+  local paths path dir v kb biggest total=0 n=0
+  command -v jq >/dev/null 2>&1 || return 1
+  paths="$(mise ls --missing --json 2>/dev/null | jq -r '.[][] | .install_path // empty' 2>/dev/null)" || return 1
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    dir="$(dirname "$path")"
+    biggest=0
+    for v in "$dir"/*/; do
+      v="${v%/}"
+      [ -d "$v" ] && [ ! -L "$v" ] || continue
+      kb="$(du -sk "$v/" 2>/dev/null | cut -f1)" || true
+      [ "${kb:-0}" -gt "$biggest" ] && biggest="$kb"
+    done
+    [ "$biggest" -gt 0 ] || return 1
+    total=$((total + biggest))
+    n=$((n + 1))
+  done <<<"$paths"
+  [ "$n" -gt 0 ] || return 1
   printf '%s\n' "$total"
 }
 # Short of room: remove the superseded versions of every tool except the runtimes
@@ -53,13 +80,17 @@ free_superseded() {
 }
 # Sets need and have (MB); have is empty when df can't say.
 measure_disk() {
-  local used=0 kb probe
+  local used=0 kb probe known
   if [ -d "$data/installs" ]; then
     kb="$(current_kb)" || kb=""
     if [ -z "$kb" ]; then kb="$(du -sk "$data/installs" 2>/dev/null | cut -f1)" || true; fi
     used=$((${kb:-0} / 1024))
   fi
   need=$((budget > used ? budget - used + 1024 : 1024))
+  if known="$(missing_kb)"; then
+    known=$((known * 2 / 1024 + 1024))
+    if [ "$known" -lt "$need" ]; then need="$known"; fi
+  fi
   probe="$data"
   until [ -e "$probe" ]; do probe="$(dirname "$probe")"; done
   have="$(df -Pk "$probe" 2>/dev/null | awk 'NR == 2 { print int($4 / 1024) }')" || true

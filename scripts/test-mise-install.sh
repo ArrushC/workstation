@@ -14,6 +14,7 @@ case "$1 ${2:-}" in
 "where node") [ -f "$FAKE_NODE" ] && exit 0 || exit 1 ;;
 "ls --prunable") [ -n "${FAKE_PRUNABLE:-}" ] && { printf '%s\n' "$FAKE_PRUNABLE"; exit 0; } || exit 1 ;;
 "prune --yes") shift 2; echo "prune $*" >>"$log"; : >"${FAKE_PRUNED:?}"; exit 0 ;;
+"ls --missing") [ -n "${FAKE_MISSING:-}" ] && { printf '%s\n' "$FAKE_MISSING"; exit 0; } || exit 1 ;;
 "ls --installed") [ -n "${FAKE_LS:-}" ] && { printf '%s\n' "$FAKE_LS"; exit 0; } || exit 1 ;;
 "install --dry-run-code") [ -n "${FAKE_NOTHING_MISSING:-}" ] && exit 0 || exit 1 ;;
 "install --force") echo "install --force $3" >>"$log"; exit 0 ;;
@@ -149,6 +150,27 @@ grep -q '^prune' "$FAKE_LOG" && fail "disk check: pruned a runtime"
 rc12=0
 FAKE_FREE_KB="$(gbkb 4.5)" bash "$mi" >/dev/null 2>&1 || rc12=$?
 [ "$rc12" = 1 ] || fail "disk check: 4.5 GB must not be enough (linux budget 5000 MB + 1 GB), got $rc12"
+# 12b-d. Every missing tool has an earlier install here (0.5 GB each by the du stub):
+# the need is twice that plus 1 GB = 2048 MB, not the budget's 5000 - 512 + 1024.
+mkdir -p "$installs/pypi-harlequin/2.14.0~uv~old"
+ln -s "2.14.0~uv~old" "$installs/pypi-harlequin/latest"
+missing="{\"pypi:harlequin\":[{\"version\":\"2.14.0\",\"install_path\":\"$installs/pypi-harlequin/2.14.0\",\"installed\":false}]}"
+: >"$FAKE_LOG"
+FAKE_MISSING="$missing" FAKE_FREE_KB="$(gbkb 2.5)" FAKE_USED_KB="$(gbkb 0.5)" bash "$mi" >/dev/null 2>&1 ||
+  fail "disk check: a missing tool with an earlier install must need only twice its size plus 1 GB"
+grep -qx install "$FAKE_LOG" || fail "disk check (earlier install, 2.5 GB free): mise install did not run"
+# 12c. still short of that: stops, and says the smaller figure.
+rc12c=0
+out12c="$(FAKE_MISSING="$missing" FAKE_FREE_KB="$(gbkb 1.5)" FAKE_USED_KB="$(gbkb 0.5)" bash "$mi" 2>&1)" || rc12c=$?
+[ "$rc12c" = 1 ] || fail "disk check: 1.5 GB must not be enough for a 0.5 GB tool (2.0 GB needed), got $rc12c"
+printf '%s\n' "$out12c" | grep -q 'about 2.0 GB needed' || fail "disk check (earlier install): wrong need: $out12c"
+# 12d. one missing tool was never installed here: the budget figure stands.
+never="{\"pypi:harlequin\":[{\"install_path\":\"$installs/pypi-harlequin/2.14.0\"}],\"zig\":[{\"install_path\":\"$installs/zig/1\"}]}"
+rc12d=0
+out12d="$(FAKE_MISSING="$never" FAKE_FREE_KB="$(gbkb 2.5)" FAKE_USED_KB="$(gbkb 0.5)" bash "$mi" 2>&1)" || rc12d=$?
+[ "$rc12d" = 1 ] || fail "disk check: a tool never installed here must keep the budget figure, got $rc12d"
+printf '%s\n' "$out12d" | grep -q 'about 5.4 GB needed' || fail "disk check (never installed): wrong need: $out12d"
+rm -rf "$installs"
 # 13. the override goes ahead, with a warning.
 : >"$FAKE_LOG"
 out13="$(FAKE_PRUNABLE="$prunable" WORKSTATION_SKIP_DISK_CHECK=1 FAKE_FREE_KB="$(gbkb 1)" bash "$mi" 2>&1)" ||

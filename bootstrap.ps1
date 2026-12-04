@@ -644,12 +644,45 @@ function Assert-ToolsDiskSpace {
     Write-Fail "Not enough disk space for the mise tools: $msg. Nothing was installed. Free some space (Settings > System > Storage), then re-run; `$env:WORKSTATION_SKIP_DISK_CHECK = '1' skips this check. Caches that are safe to clear (they are rebuilt on demand): mise cache clear; uv cache clean; go clean -cache."
 }
 
-# The budget less what the current versions already hold, plus 1 GB.
+# The budget less what the current versions already hold, plus 1 GB. When every missing
+# tool has an earlier install on this host (a pin bump, or a mise that renamed its install
+# directory), twice what those held plus the 1 GB, if that is less: the budget figure asks
+# a host short of a few small tools for several GB.
 function Get-ToolsNeedMB {
     param([int]$BudgetMB, [string]$Data)
     $usedMB = Get-CurrentToolsMB
     if ($null -eq $usedMB) { $usedMB = Get-DirSizeMB (Join-Path $Data 'installs') }
-    [math]::Max($BudgetMB - $usedMB, 0) + 1024
+    $needMB = [math]::Max($BudgetMB - $usedMB, 0) + 1024
+    $knownMB = Get-MissingToolsMB
+    if ($null -ne $knownMB) { $needMB = [math]::Min($needMB, $knownMB * 2 + 1024) }
+    $needMB
+}
+
+# MB the missing tools held in their largest earlier install; $null when nothing is listed
+# as missing or one of them has no earlier install to measure.
+function Get-MissingToolsMB {
+    $tools = Get-MiseToolList '--missing'
+    if ($null -eq $tools) { return $null }
+    $mb = 0; $n = 0
+    foreach ($tool in $tools.PSObject.Properties) {
+        foreach ($v in @($tool.Value)) {
+            $path = $v.PSObject.Properties['install_path']
+            if (-not $path -or -not $path.Value) { continue }
+            $dir = Split-Path -Parent $path.Value
+            $biggest = 0
+            if (Test-Path -LiteralPath $dir) {
+                # Real version folders only: mise's `latest` and prefix entries are links.
+                foreach ($d in @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+                    $size = Get-DirSizeMB $d.FullName
+                    if ($size -gt $biggest) { $biggest = $size }
+                }
+            }
+            if ($biggest -le 0) { return $null }
+            $mb += $biggest; $n++
+        }
+    }
+    if ($n -eq 0) { return $null }
+    $mb
 }
 
 # mise's `ls --json` (tool -> versions) for one filter flag; $null when mise can't say.
