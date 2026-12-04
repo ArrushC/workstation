@@ -628,24 +628,6 @@ or empty target. `verify --include <path>` can limit a restore drill; temporary 
 removed afterwards. Run `ws backup verify` from your existing scheduler for periodic restore
 checks. Snapshot pruning and scheduling remain explicit restic/system scheduler operations.
 
-## Removed: ws-agent
-
-`ws-agent` (queued agent jobs, its `serve` service, inbox, panel and the `workstation-orchestration` Claude Code plugin) is gone from this repository. Removing it here doesn't remove what an earlier `ws update` installed, so run this once on each Linux host that had it, after `ws update`:
-
-```bash
-~/.config/mise/scripts/retire-ws-agent.sh         # lists what it would remove
-~/.config/mise/scripts/retire-ws-agent.sh --yes   # removes it
-```
-
-It stops and removes the `dev.mise.ws-agent-serve` user service, `~/.local/bin/ws-agent`, `~/.claude/skills/workstation-orchestration` and its key in `~/.claude/settings.json`, `~/.config/workstation/agents.toml`, the `agent-*` state under `~/.local/state/workstation` (job records, patches and logs) and pueue's `agents` group when it is empty. pueue and pueued, bubblewrap, subversion, Codex and every other `ws` state stay. On Windows, in PowerShell:
-
-```powershell
-Remove-Item ~\.local\bin\ws-agent, ~\.local\bin\ws-agent.cmd, ~\.local\bin\ws-agent.ps1 -ErrorAction Ignore
-Remove-Item ~\.claude\skills\workstation-orchestration -Recurse -ErrorAction Ignore
-```
-
-then delete the `"workstation-orchestration@skills-dir"` line from `~\.claude\settings.json`. Restart any open Claude Code session afterwards.
-
 ## Adding things
 
 **A tool.** One line in the right file for CLI tools; library bundles use their environment manifests. `config.toml` holds tools for both OSes (add `os = ["linux"]` or `os = ["windows"]` for single-OS ones) and `config.linux.toml` the Linux toolbelt. Prefer the aqua registry short name; use `github:` with `asset_pattern` only when the registry picks the wrong asset. Every Linux asset must run on EL8's glibc 2.28: prefer a musl build (see the gping, yazi, delta and bottom entries); when a project ships only newer-glibc builds, take conda-forge's (`conda:`, built against glibc 2.17 or 2.28; see helix and ast-grep). After an install, `tasks/verify-tools` checks every binary runs on the host, and `disk-budget.yml` checks them against glibc 2.28 in CI.
