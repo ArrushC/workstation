@@ -12,4 +12,5 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
-panic = "abort"
+# Not panic = "abort": the pre-apply hook turns an unexpected failure into "stop the apply"
+# (exit 3), which it can only do if a panic unwinds to it.

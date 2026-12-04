@@ -2,5 +2,8 @@
 //! before anything is overwritten.
 
 pub mod backup;
+pub mod diffs;
+pub mod hook;
+pub mod model;
 pub mod pyjson;
 pub mod store;

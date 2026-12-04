@@ -40,6 +40,20 @@ pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+/// Whether any execute bit is set. Always false on Windows, which has none.
+pub fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// The sibling a write goes to first. Named with a leading dot, which blob cleanup skips, and
 /// with this process's id, so two writers never share one.
 fn temp_for(path: &Path) -> PathBuf {

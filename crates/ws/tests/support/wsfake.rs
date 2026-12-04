@@ -4,7 +4,10 @@
 //! - appends one line per call to `<name>.calls`: its arguments, tab-separated, then for each
 //!   variable named in `WSFAKE_RECORD_ENV` (comma-separated) `\tNAME=value`;
 //! - prints `<name>.stdout` if that file exists;
-//! - exits with the number in `<name>.exit`, or 0.
+//! - exits with the number in `<name>.exit`, or 0;
+//! - or, when `<name>.rules` exists, answers by what it was asked: each line is
+//!   `text<TAB>file<TAB>exit`, and the first whose text is in the space-joined arguments
+//!   decides the file printed (relative to `WSFAKE_DIR`; empty for none) and the exit status.
 //!
 //! `<name>` is its own file name without an extension.
 
@@ -38,6 +41,26 @@ fn main() -> ExitCode {
         .open(dir.join(format!("{name}.calls")));
     if let Ok(mut calls) = calls {
         let _ = calls.write_all(line.as_bytes());
+    }
+
+    if let Ok(rules) = std::fs::read_to_string(dir.join(format!("{name}.rules"))) {
+        let asked = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+        for rule in rules.lines() {
+            let mut fields = rule.split('\t');
+            let (Some(text), Some(file), Some(exit)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if asked.contains(text) {
+                if !file.is_empty()
+                    && let Ok(out) = std::fs::read(dir.join(file))
+                {
+                    let _ = std::io::stdout().write_all(&out);
+                }
+                return ExitCode::from(exit.trim().parse::<u8>().unwrap_or(0));
+            }
+        }
     }
 
     if let Ok(out) = std::fs::read(dir.join(format!("{name}.stdout"))) {

@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import WS, WS_CMD, Scratch
+from helpers import WS, WS_BIN, WS_CMD, Scratch
 
 from wslib import baseline, cli, dotfiles
 
@@ -58,6 +58,10 @@ class SnapshotHook(Scratch):
         self.assertIn("WS_BACKED_UP=1", p.stderr)  # how to overwrite anyway
         self.assertNotIn("nothing to back up", p.stdout)
 
+    # The ws binary stops the apply here instead (design 5.4: it is installed before the
+    # tools phase, so "the check couldn't run" is no longer the normal state of a new host).
+    # This test holds the Python's behaviour, which hosts run until the hooks switch.
+    @unittest.skipIf(WS_BIN, "deliberate difference: the ws binary fails closed (crates/ws/tests/baseline.rs)")
     def test_a_check_that_cant_run_goes_ahead_and_says_so(self) -> None:
         self.write(self.live, "one\nlocal\n")
         self.fake("mise", "echo 'not json'")
