@@ -16,7 +16,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import REPO, Scratch
+from helpers import REPO, WS_CMD, Scratch
 
 from wslib import catalog, palette
 from wslib.catalog import Action
@@ -177,7 +177,7 @@ esac""")
 
 class Cli(Scratch):
     def run_ws(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), *args], capture_output=True,
+        return subprocess.run([*WS_CMD, *args], capture_output=True,
                               text=True, env=dict(os.environ, **(env or {})))
 
     def test_hooks_never_fail(self) -> None:

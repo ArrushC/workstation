@@ -17,7 +17,7 @@ import termios
 import time
 import unittest
 
-from helpers import REPO, Scratch
+from helpers import REPO, WS_CMD, Scratch
 
 WS_PY = str(REPO / "scripts/ws/ws.py")
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]|\r")
@@ -82,7 +82,7 @@ class Pickers(Scratch):
 
     def test_palette_asks_before_a_change(self) -> None:
         self.fake_mise(log=self.log)
-        t = Tty([sys.executable, WS_PY, "rebuild", "python"])
+        t = Tty([*WS_CMD, "rebuild", "python"])
         t.expect(r"Rebuild the Python env")
         t.expect(r"kind:\s+change")           # the preview says what kind of action it is
         t.send(b"\r")
@@ -91,7 +91,7 @@ class Pickers(Scratch):
         t.expect(r"cancelled: nothing ran")
         self.assertEqual(t.wait(), 0)
         self.assertNotIn("python-env", self.log.read_text() if self.log.exists() else "")
-        t = Tty([sys.executable, WS_PY, "rebuild", "python"])
+        t = Tty([*WS_CMD, "rebuild", "python"])
         t.expect(r"Rebuild the Python env")
         t.send(b"\r")
         t.expect(r"Run it\?")
@@ -101,7 +101,7 @@ class Pickers(Scratch):
 
     def test_palette_escape(self) -> None:
         self.fake_mise(log=self.log)
-        t = Tty([sys.executable, WS_PY])
+        t = Tty([*WS_CMD])
         t.expect(r"Reconcile dotfiles")
         t.send(b"\x1b")
         self.assertEqual(t.wait(), 0)
@@ -118,7 +118,7 @@ class Pickers(Scratch):
         dotfiles.record_agreed(dotfiles.load(store, status_doc=st), store, "test")
         self.write(live, "one\nlive edit\n")
         self.fake_mise(st, log=self.log)
-        t = Tty([sys.executable, WS_PY, "reconcile"])
+        t = Tty([*WS_CMD, "reconcile"])
         t.expect(r"local\s+~/\.rc file")
         t.expect(r"baseline: yes")            # the preview, with the local change below it
         t.expect(r"\+live edit")
@@ -137,7 +137,7 @@ class Pickers(Scratch):
         self.write(self.repo / "dotfiles/rc", "repo\n")
         self.write(self.home / ".rc", "live\n")
         self.fake_mise(st, log=self.log)
-        t = Tty([sys.executable, WS_PY, "reconcile"])
+        t = Tty([*WS_CMD, "reconcile"])
         t.expect(r"\?\s+~/\.rc")
         t.expect(r"no baseline")
         t.send(b"\r")                          # into the action menu
@@ -158,7 +158,7 @@ class Pickers(Scratch):
         self.fake_mise(log=self.log)
         os.environ["WS_NO_EXEC"] = "1"
         os.environ["WS_MUX"] = "zellij"  # the fake above; a host's own hc must not take over
-        t = Tty([sys.executable, WS_PY, "open"])
+        t = Tty([*WS_CMD, "open"])
         t.expect(r"my app")
         t.expect(r"session: my-app-[0-9a-f]{6} \(none yet: create\)")
         t.send(b"\r")

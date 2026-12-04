@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import WS, Scratch
+from helpers import WS, WS_CMD, Scratch
 
 from wslib import baseline, cli, dotfiles
 
@@ -28,7 +28,7 @@ class SnapshotHook(Scratch):
         dotfiles.record_agreed(dotfiles.load(store, status_doc=self.status), store, "t")
 
     def hook(self, rc: int = 0, **env: str) -> subprocess.CompletedProcess[str]:
-        p = subprocess.run([sys.executable, str(WS / "ws.py"), "baseline", "snapshot"], capture_output=True,
+        p = subprocess.run([*WS_CMD, "baseline", "snapshot"], capture_output=True,
                            text=True, env=dict(os.environ, **env))
         self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
         return p

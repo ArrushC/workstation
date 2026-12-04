@@ -1,0 +1,5 @@
+# No user lookup through libc: a static musl binary cannot resolve a directory (SSSD) account.
+# core::paths::home() reads the environment and fails loudly when it is not set.
+disallowed-methods = [
+    { path = "std::env::home_dir", reason = "use core::paths::home(): it never asks libc who the user is" },
+]

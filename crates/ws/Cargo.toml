@@ -1,11 +1,25 @@
 [package]
 name = "ws"
-version = "0.0.3"
+version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 build = "build.rs"
+description = "The workstation CLI. Released from this repository and installed by mise."
 
-# Phase 0: the placeholder is never named `ws`, so it cannot stand in for the working CLI.
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
-name = "ws-spike"
+name = "ws"
 path = "src/main.rs"
+
+# A stand-in for mise, python, git or fzf in tests: it records how it was called and answers
+# from files. Built with the package so integration tests can find it; never packaged.
+[[bin]]
+name = "wsfake"
+path = "tests/support/wsfake.rs"
+test = false
+doc = false
+
+[dependencies]
+anyhow = "1"

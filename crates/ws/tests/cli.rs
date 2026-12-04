@@ -1,25 +1,87 @@
+//! The binary as a whole: what it answers itself, and how it hands the rest to the Python.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const BIN: &str = env!("CARGO_BIN_EXE_ws-spike");
+const WS: &str = env!("CARGO_BIN_EXE_ws");
+const FAKE: &str = env!("CARGO_BIN_EXE_wsfake");
 
-fn run(args: &[&str]) -> Output {
-    Command::new(BIN).args(args).output().unwrap()
+/// A scratch directory with a stand-in `python` and a `ws.py` for it to be handed.
+struct Scratch {
+    dir: PathBuf,
+}
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ws-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        std::fs::write(dir.join("ws.py"), "").unwrap();
+        Scratch { dir }
+    }
+
+    /// The stand-in, copied under `name`; returns its path.
+    fn fake(&self, name: &str) -> PathBuf {
+        let exe = if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_string()
+        };
+        let path = self.dir.join(exe);
+        std::fs::copy(FAKE, &path).unwrap();
+        path
+    }
+
+    fn ws(&self) -> Command {
+        let mut command = Command::new(WS);
+        command
+            .env_remove("WS_DISPATCH_DEPTH")
+            .env_remove("WS_SELF")
+            .env_remove("WS_REPO")
+            .env("HOME", self.dir.join("home"))
+            .env("USERPROFILE", self.dir.join("home"))
+            .env("WSFAKE_DIR", &self.dir)
+            .env("WS_FORWARD_SCRIPT", self.dir.join("ws.py"));
+        command
+    }
+
+    fn calls(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join(format!("{name}.calls")))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn run(command: &mut Command) -> Output {
+    command.output().unwrap()
 }
 
 #[test]
-fn binary_is_not_named_ws() {
-    let stem = std::path::Path::new(BIN).file_stem().unwrap();
-    assert_eq!(stem, "ws-spike");
+fn binary_is_named_ws() {
+    assert_eq!(Path::new(WS).file_stem().unwrap(), "ws");
 }
 
 #[test]
 fn version_line_shape() {
-    let out = run(&["--version"]);
+    let out = run(Command::new(WS).arg("--version"));
     assert!(out.status.success());
-    let line = String::from_utf8(out.stdout).unwrap();
+    let line = text(&out.stdout);
     // A local build never claims to be a release.
     assert!(
-        line.starts_with(concat!("ws-spike ", env!("CARGO_PKG_VERSION"), "-dev (")),
+        line.starts_with(concat!("ws ", env!("CARGO_PKG_VERSION"), "-dev (")),
         "{line}"
     );
     assert!(line.trim_end().ends_with(')'));
@@ -27,28 +89,196 @@ fn version_line_shape() {
 
 #[test]
 fn check_repo_is_a_labelled_placeholder() {
-    let out = run(&["check-repo", "."]);
+    let out = run(Command::new(WS).args(["check-repo", "."]));
     assert!(out.status.success());
-    let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        err.contains("placeholder: no compatibility guarantee"),
-        "{err}"
+        text(&out.stderr).contains("placeholder, no compatibility guarantee"),
+        "{}",
+        text(&out.stderr)
     );
-    assert!(err.contains("(asked about .)"), "{err}");
+    assert_eq!(
+        run(Command::new(WS).arg("check-repo")).status.code(),
+        Some(2)
+    );
 }
 
 #[test]
-fn unknown_command_exits_2() {
-    assert_eq!(run(&["help"]).status.code(), Some(2));
-    assert_eq!(run(&[]).status.code(), Some(2));
-    assert_eq!(run(&["check-repo"]).status.code(), Some(2));
+fn forwarding_passes_arguments_and_exit_code() {
+    let s = Scratch::new("forward");
+    let python = s.fake("python");
+    std::fs::write(s.dir.join("python.exit"), "7").unwrap();
+    std::fs::write(s.dir.join("python.stdout"), "from python\n").unwrap();
+    let out = run(s
+        .ws()
+        .env("WS_PYTHON", &python)
+        .args(["open", "my project", "--tab"]));
+    assert_eq!(out.status.code(), Some(7));
+    assert_eq!(text(&out.stdout), "from python\n");
+    let script = s.dir.join("ws.py");
+    assert_eq!(
+        s.calls("python"),
+        [format!("{}\topen\tmy project\t--tab", script.display())]
+    );
 }
 
 #[test]
-fn hold_is_bounded() {
-    assert_eq!(run(&["hold", "0"]).status.code(), Some(0));
-    // Over the bound, or not a number: refused, so a stray process can't linger.
-    assert_eq!(run(&["hold", "601"]).status.code(), Some(2));
-    assert_eq!(run(&["hold", "soon"]).status.code(), Some(2));
-    assert_eq!(run(&["hold"]).status.code(), Some(2));
+fn search_words_and_help_go_to_python_too() {
+    let s = Scratch::new("words");
+    let python = s.fake("python");
+    for args in [&["rebuild", "python"][..], &["--help"], &[]] {
+        assert!(
+            run(s.ws().env("WS_PYTHON", &python).args(args))
+                .status
+                .success()
+        );
+    }
+    assert_eq!(s.calls("python").len(), 3);
+}
+
+#[test]
+fn forwarding_sets_ws_self_and_counts_the_hand_off() {
+    let s = Scratch::new("self");
+    let python = s.fake("python");
+    let out = run(s
+        .ws()
+        .env("WS_PYTHON", &python)
+        .env("WSFAKE_RECORD_ENV", "WS_SELF,WS_DISPATCH_DEPTH")
+        .arg("help"));
+    assert!(out.status.success());
+    let call = s.calls("python").pop().unwrap();
+    let me = std::fs::canonicalize(WS).unwrap();
+    let recorded = call
+        .split('\t')
+        .find_map(|f| f.strip_prefix("WS_SELF="))
+        .unwrap();
+    assert_eq!(std::fs::canonicalize(recorded).unwrap(), me);
+    assert!(call.ends_with("\tWS_DISPATCH_DEPTH=1"), "{call}");
+}
+
+#[test]
+fn a_dispatch_chain_deeper_than_eight_is_refused() {
+    let s = Scratch::new("depth");
+    let python = s.fake("python");
+    let out = run(s
+        .ws()
+        .env("WS_PYTHON", &python)
+        .env("WS_DISPATCH_DEPTH", "8")
+        .arg("help"));
+    assert_eq!(out.status.code(), Some(70));
+    assert!(text(&out.stderr).contains("refusing to hand a command over again"));
+    assert!(s.calls("python").is_empty());
+}
+
+#[test]
+fn forwarding_without_python_says_so_and_exits_127() {
+    let s = Scratch::new("nopython");
+    // No WS_PYTHON, no mise and no python on PATH.
+    let out = run(s
+        .ws()
+        .env_remove("WS_PYTHON")
+        .env("PATH", s.dir.join("empty"))
+        .arg("help"));
+    assert_eq!(out.status.code(), Some(127));
+    assert!(
+        text(&out.stderr).contains("run mise -C ~ run update"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn forwarding_without_the_script_says_so_and_exits_127() {
+    let s = Scratch::new("noscript");
+    let python = s.fake("python");
+    std::fs::remove_file(s.dir.join("ws.py")).unwrap();
+    let out = run(s.ws().env("WS_PYTHON", &python).arg("help"));
+    assert_eq!(out.status.code(), Some(127));
+    assert!(s.calls("python").is_empty());
+}
+
+#[test]
+fn python_is_found_through_mise_for_the_home_directory() {
+    let s = Scratch::new("mise");
+    let python = s.fake("python");
+    s.fake("mise");
+    std::fs::write(s.dir.join("mise.stdout"), format!("{}\n", python.display())).unwrap();
+    let out = run(s
+        .ws()
+        .env_remove("WS_PYTHON")
+        .env("PATH", &s.dir)
+        .arg("help"));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let name = if cfg!(windows) { "python" } else { "python3" };
+    let home = s.dir.join("home");
+    assert_eq!(
+        s.calls("mise"),
+        [format!("-C\t{}\twhich\t{name}", home.display())]
+    );
+    assert_eq!(s.calls("python").len(), 1);
+}
+
+#[test]
+fn home_unset_is_an_error_not_a_lookup() {
+    let s = Scratch::new("nohome");
+    let python = s.fake("python");
+    let out = run(s
+        .ws()
+        .env("WS_PYTHON", &python)
+        .env_remove("WS_FORWARD_SCRIPT")
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .arg("help"));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        text(&out.stderr).contains("is not set"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+/// Quoted names inside `NAME = ( … )` in the Python source, with `*OTHER` expanded.
+fn python_tuple(source: &str, name: &str) -> Vec<String> {
+    let start = source
+        .find(&format!("\n{name} = ("))
+        .unwrap_or_else(|| panic!("no {name} tuple in cli.py"));
+    let body = &source[start..];
+    let body = &body[body.find('(').unwrap() + 1..body.find(')').unwrap()];
+    let mut names = Vec::new();
+    for part in body.split(',') {
+        let part = part.trim();
+        if let Some(other) = part.strip_prefix('*') {
+            names.extend(python_tuple(source, other));
+        } else if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
+            names.push(part[1..part.len() - 1].to_string());
+        }
+    }
+    names
+}
+
+/// The rule that keeps a command from being passed back and forth: the Python's `NATIVE`
+/// list is this program's, both name real Python subcommands, and this program's own
+/// commands are none of them.
+#[test]
+fn native_lists_agree_and_partition_the_commands() {
+    let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
+    let source = std::fs::read_to_string(cli_py).unwrap();
+    let subcommands: BTreeSet<String> = python_tuple(&source, "SUBCOMMANDS").into_iter().collect();
+    let python_native: BTreeSet<String> = python_tuple(&source, "NATIVE").into_iter().collect();
+    let rust_native: BTreeSet<String> = ws::cli::NATIVE.iter().map(|s| s.to_string()).collect();
+
+    assert!(
+        subcommands.len() >= 19,
+        "could not read SUBCOMMANDS: {subcommands:?}"
+    );
+    assert_eq!(
+        python_native, rust_native,
+        "cli.py's NATIVE and cli::NATIVE differ"
+    );
+    assert!(rust_native.is_subset(&subcommands));
+    for own in ws::cli::OWN {
+        assert!(
+            !subcommands.contains(*own),
+            "{own} is also a Python subcommand"
+        );
+    }
 }
