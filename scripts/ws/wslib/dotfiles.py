@@ -192,7 +192,15 @@ def render(entry: Entry, live: bytes | None) -> tuple[bytes | None, str]:
         return None, (proc.stderr.strip().splitlines() or ["mise dot diff failed"])[-1]
     out = proc.stdout
     if "@@" not in out:
-        # No content hunk: the difference is the mode alone (or nothing).
+        # No content hunk. Only mise saying the permissions differ, and nothing else, means the
+        # content is the live file's: for a live file that isn't valid UTF-8 it prints "binary
+        # content differs" and no hunk, and that content does differ. Silence isn't "the same".
+        details = [ln.strip() for ln in out.splitlines() if ln[:1] in (" ", "\t") and ln.strip()]
+        other = [d for d in details if not d.startswith("permissions differ")]
+        if other:
+            return None, f"mise showed no text diff: {other[-1]}"
+        if not details:
+            return None, "mise showed no difference to judge"
         return (live if live is not None else None), ("" if live is not None else "mise showed no content for a missing file")
     new = diffs.apply_unified(live or b"", out)
     if new is None:

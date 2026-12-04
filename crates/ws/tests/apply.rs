@@ -272,7 +272,7 @@ fn a_template_differing_only_in_mode_applies() {
     let host = a_template(
         "template-mode",
         b"# me\n",
-        "dotfile differs: ~/.zshrc\n  mode differs: 0644 -> 0755\n",
+        "dotfile differs: ~/.zshrc\n  permissions differ: 0755 (current) -> 0644 (desired)\n",
     );
     let seen = run(&host, &[]);
     assert_eq!(seen.code, 0, "{seen:?}");
@@ -303,6 +303,187 @@ fn a_template_that_cant_be_rendered_still_asks() {
             .contains("~/.zshrc: no diff to show (mise's diff didn't apply"),
         "{seen:?}"
     );
+}
+
+/// What mise 2026.12.0 prints for a template whose live file is not valid UTF-8: no hunk,
+/// and the content differs. (Found in review: "no hunk" was read as "the mode alone".)
+const BINARY: &str = "dotfile differs: ~/.zshrc\n  content differs: ~/.config/mise/dotfiles/zshrc.tera -> ~/.zshrc\n  binary content differs\n";
+
+#[test]
+fn a_template_mise_shows_no_text_diff_for_still_asks() {
+    for (n, said) in [
+        BINARY,
+        // with the mode differing as well
+        "dotfile differs: ~/.zshrc\n  content differs: a -> b\n  binary content differs\n  permissions differ: 0755 (current) -> 0644 (desired)\n",
+        // something a later mise might say
+        "dotfile differs: ~/.zshrc\n  file type differs\n",
+        // nothing at all, though the status says it differs
+        "",
+        "dotfile differs: ~/.zshrc\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let host = a_template(&format!("template-binary-{n}"), b"# me\ncaf\xe9 edited here\n", said);
+        let seen = run(&host, &["--force-dotfiles"]);
+        refused(&host, &seen);
+        assert!(seen.out.contains("~/.zshrc: no diff to show (mise showed no"), "{said:?}: {seen:?}");
+        assert!(!seen.out.contains(RAN), "{said:?}");
+    }
+}
+
+#[test]
+fn every_file_at_risk_is_backed_up_before_mise_is_told_so() {
+    // A copy with a local edit beside a template mise shows no text diff for: both are asked
+    // about, and both are saved, before WS_BACKED_UP=1 silences the hook.
+    let host = deployed("two-kinds");
+    host.write(&live(&host), b"one\nlocal\n");
+    host.write(
+        &host.repo().join("dotfiles/zshrc.tera"),
+        b"# {{ vars.name }}\n",
+    );
+    host.write(&host.home().join(".zshrc"), b"# me\ncaf\xe9 edited here\n");
+    host.write(&host.dir.join("binary.txt"), BINARY.as_bytes());
+    std::fs::write(
+        host.dir.join("extra.rules"),
+        "dot diff -- ~/.zshrc\tbinary.txt\t0\n",
+    )
+    .unwrap();
+    host.entries(
+        &[
+            RC_DIFFERS,
+            ("~/.zshrc", "dotfiles/zshrc.tera", "template", "differs"),
+        ],
+        "",
+    );
+    let seen = yes(&host, || {});
+    assert_eq!(seen.code, 0, "{seen:?}");
+    assert!(
+        seen.out
+            .contains("~/.zshrc  (differs, and no baseline says"),
+        "{seen:?}"
+    );
+    assert!(seen.out.contains("backed up 2 file(s) first"), "{seen:?}");
+    let mut saved: Vec<Vec<u8>> = host.backup_sets()[0]
+        .1
+        .iter()
+        .map(|entry| std::fs::read(&entry.backup).unwrap())
+        .collect();
+    saved.sort();
+    assert_eq!(
+        saved,
+        [
+            b"# me\ncaf\xe9 edited here\n".to_vec(),
+            b"one\nlocal\n".to_vec()
+        ]
+    );
+    assert_eq!(
+        bootstraps(&host),
+        ["bootstrap --only dotfiles --yes WS_BACKED_UP=1"]
+    );
+}
+
+#[test]
+fn a_real_diff_with_a_mode_line_after_the_hunk_is_rendered() {
+    // mise 2026.12.0, content and permissions both differing.
+    let host = a_template(
+        "template-both",
+        b"hello Scratch Host\nmore\n",
+        "dotfile differs: ~/.zshrc\n  content differs: ~/.config/mise/dotfiles/zshrc.tera -> ~/.zshrc\n--- ~/.zshrc (current)\n+++ ~/.config/mise/dotfiles/zshrc.tera (desired)\n@@ -1,2 +1 @@\n hello Scratch Host\n-more\n  permissions differ: 0755 (current) -> 0644 (desired)\n",
+    );
+    let seen = run(&host, &[]);
+    refused(&host, &seen);
+    assert!(
+        seen.out
+            .contains("@@ -1,2 +1 @@\n hello Scratch Host\n-more\n"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn something_of_the_wrong_kind_in_the_way_stops_it() {
+    // mise, forced, replaces a directory with a file and a file with a directory, whole.
+    // ws cannot say what would be lost there, so nothing is applied; the hook stops it too.
+    type Arrange = fn(&Host);
+    let cases: [(&str, Arrange); 3] = [
+        ("dir-for-file", |host| {
+            std::fs::remove_file(live(host)).unwrap();
+            host.write(&live(host).join("notes.txt"), b"precious\n");
+        }),
+        ("file-for-dir", |host| {
+            host.write(&host.repo().join("dotfiles/tool/main"), b"main\n");
+            host.write(&host.home().join(".config/tool"), b"precious\n");
+            host.entries(
+                &[RC, ("~/.config/tool", "dotfiles/tool", "copy", "differs")],
+                "",
+            );
+        }),
+        ("file-for-parent", |host| {
+            host.write(&host.repo().join("dotfiles/tool/sub/deep"), b"deep\n");
+            host.write(&host.home().join(".config/tool/sub"), b"precious\n");
+            host.entries(
+                &[RC, ("~/.config/tool", "dotfiles/tool", "copy", "differs")],
+                "",
+            );
+        }),
+    ];
+    for (name, arrange) in cases {
+        let host = deployed(name);
+        arrange(&host);
+        let seen = run(&host, &["--force-dotfiles"]);
+        stopped(&host, &seen, COULDNT);
+        assert!(
+            seen.err.contains("is not what the repo has there"),
+            "{name}: {seen:?}"
+        );
+        assert!(!seen.out.contains(RAN), "{name}");
+        let hook = host.baseline("snapshot");
+        assert_eq!(hook.code, 3, "{name}: {hook:?}");
+    }
+}
+
+#[test]
+fn an_argument_that_changes_the_config_mise_applies_is_refused() {
+    let host = deployed("other-config");
+    host.entries(&[RC], "");
+    for args in [
+        &["-C", "/elsewhere"][..],
+        &["-C/elsewhere"],
+        &["--cd", "/elsewhere"],
+        &["--cd=/elsewhere"],
+        &["--force-dotfiles", "-E", "other"],
+        &["--env=other"],
+    ] {
+        let seen = run(&host, args);
+        assert_eq!(seen.code, 1, "{args:?}: {seen:?}");
+        assert!(
+            seen.err.contains("changes which config mise applies"),
+            "{args:?}: {seen:?}"
+        );
+        assert_eq!(bootstraps(&host), Vec::<String>::new(), "{args:?}");
+    }
+    // After `--` it is not mise's option any more.
+    assert_eq!(run(&host, &["--", "-C"]).code, 0);
+}
+
+#[test]
+fn a_save_while_the_backup_is_written_stops_it() {
+    let host = deployed("edit-after-backup");
+    host.write(&live(&host), b"one\nlocal\n");
+    let path = live(&host);
+    let seen = answered_with(
+        &host,
+        &[],
+        &[("WS_DEBUG_EDIT_AFTER_BACKUP", path.to_str().unwrap())],
+        Some("y\n"),
+        || {},
+    );
+    stopped(
+        &host,
+        &seen,
+        "~/.rc file changed while it was being backed up",
+    );
+    assert!(!seen.out.contains("backed up 1 file(s) first"), "{seen:?}");
 }
 
 #[test]
@@ -1183,8 +1364,14 @@ mod against_python {
         template_edited(host);
         host.write(
             &host.dir.join("diff.txt"),
-            b"dotfile differs: ~/.zshrc\n  mode differs: 0644 -> 0755\n",
+            b"dotfile differs: ~/.zshrc\n  permissions differ: 0755 (current) -> 0644 (desired)\n",
         );
+    }
+
+    fn template_binary(host: &Host) {
+        template_edited(host);
+        host.write(&host.home().join(".zshrc"), b"# me\ncaf\xe9\n");
+        host.write(&host.dir.join("diff.txt"), BINARY.as_bytes());
     }
 
     fn template_unknown(host: &Host) {
@@ -1245,6 +1432,7 @@ mod against_python {
             ("template-edited", template_edited),
             ("template-mode-only", template_mode_only),
             ("template-unknown", template_unknown),
+            ("template-binary", template_binary),
             ("odd-entries", odd_entries),
             ("wrong-root", wrong_root),
             ("no-root", no_root),

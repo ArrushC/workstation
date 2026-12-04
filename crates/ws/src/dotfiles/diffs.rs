@@ -150,7 +150,8 @@ pub enum Paint {
 /// A unified diff from `a` to `b`, for a person to read: empty when they are equal, one line
 /// when either is binary. `None` means the file does not exist. Nothing here changes or is
 /// used to change a file: it is a picture of two contents that are already in hand, written
-/// out byte for byte (a line that is not UTF-8 is shown as the bytes it is).
+/// out as they are (a line that is not UTF-8 is shown as the bytes it is), except that
+/// control characters are made visible (`visible`).
 ///
 /// The layout is the one `diff -u` and Python's difflib use: three lines of context, hunks
 /// merged when their contexts touch, `\ No newline at end of file` after a last line that
@@ -178,12 +179,13 @@ pub fn unified(
             Some(body) => (body, false),
             None => (line, true),
         };
+        let body = visible(body);
         if paint == Paint::Color && !style.is_empty() {
             out.extend_from_slice(format!("\x1b[{style}m").as_bytes());
-            out.extend_from_slice(body);
+            out.extend_from_slice(&body);
             out.extend_from_slice(b"\x1b[0m\n");
         } else {
-            out.extend_from_slice(body);
+            out.extend_from_slice(&body);
             out.push(b'\n');
         }
         if missing {
@@ -224,6 +226,23 @@ pub fn unified(
                 style
             };
             put(style, &shown);
+        }
+    }
+    out
+}
+
+/// A line as it is safe to show: control characters other than a tab in caret notation
+/// (`^[` for escape, `^M` for a carriage return, `^?` for delete), as `cat -v` and git show
+/// them. A file's content must not be able to move the cursor or erase what is on screen
+/// while its diff is what a person is asked to judge. Everything else is as it is in the file.
+fn visible(line: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(line.len());
+    for &byte in line {
+        match byte {
+            b'\t' => out.push(byte),
+            0..=0x1f => out.extend_from_slice(&[b'^', byte + 0x40]),
+            0x7f => out.extend_from_slice(b"^?"),
+            _ => out.push(byte),
         }
     }
     out
@@ -568,6 +587,18 @@ mod tests {
             shown(Some(b"a\nb"), Some(b"a\nb\n")),
             "--- live\n+++ repo\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n"
         );
+        // A carriage return or an escape cannot rewrite the screen: it is shown.
+        let hidden = unified(
+            Some(b"safe\n"),
+            Some(b"evil\r\x1b[2Ksafe\x7f\ttab\n"),
+            "l",
+            "r",
+            Paint::Plain,
+        );
+        assert_eq!(
+            hidden,
+            b"--- l\n+++ r\n@@ -1 +1 @@\n-safe\n+evil^M^[[2Ksafe^?\ttab\n"
+        );
         let crlf = unified(
             Some(b"one\r\ntwo\r\n"),
             Some(b"one\r\n2\r\n"),
@@ -577,7 +608,7 @@ mod tests {
         );
         assert_eq!(
             crlf,
-            b"--- l\n+++ r\n@@ -1,2 +1,2 @@\n one\r\n-two\r\n+2\r\n"
+            b"--- l\n+++ r\n@@ -1,2 +1,2 @@\n one^M\n-two^M\n+2^M\n"
         );
         // Bytes that are not UTF-8 are written as they are.
         let raw = unified(Some(b"\xff\n"), Some(b"\xfe\n"), "l", "r", Paint::Plain);
@@ -591,7 +622,8 @@ mod tests {
     #[test]
     fn what_a_diff_shows_applies_back_to_the_same_bytes() {
         // The picture is true: applying it to the old content gives the new, for edits of
-        // every kind, with and without final newlines.
+        // every kind, with and without final newlines. (Not for content with control
+        // characters: those are shown in caret notation, which is not what is in the file.)
         let cases: [(&[u8], &[u8]); 8] = [
             (b"", b"a\n"),
             (b"a\n", b""),
@@ -606,7 +638,7 @@ mod tests {
                 b"1\n2\n3\n4\n5\n6\n7\n8\n9\n",
                 b"0\n1\n2\n3\n5\n6\n7\n8\n9\n10\n",
             ),
-            (b"same\r\nold\r\n", b"same\r\nnew\r\nmore\r\n"),
+            (b"caf\xc3\xa9 \xff\n", b"caf\xc3\xa9 \xfe\ttab\n"),
         ];
         for (old, new) in cases {
             let patch = unified(Some(old), Some(new), "a", "b", Paint::Plain);

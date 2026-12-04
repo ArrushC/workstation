@@ -68,8 +68,10 @@ impl Host {
             std::fs::read_to_string(self.dir.join("bootstrap.code")).unwrap_or_else(|_| "0".into());
         std::fs::write(
             self.dir.join("mise.rules"),
+            // extra.rules, when a test wrote it, is asked first: a diff for one target, say.
             format!(
-                "dot status --json\tstatus.json\t{exit}\ndot diff\tdiff.txt\t0\nbootstrap\t\t{}\n",
+                "{}dot status --json\tstatus.json\t{exit}\ndot diff\tdiff.txt\t0\nbootstrap\t\t{}\n",
+                std::fs::read_to_string(self.dir.join("extra.rules")).unwrap_or_default(),
                 bootstrap.trim()
             ),
         )

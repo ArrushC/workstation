@@ -17,8 +17,10 @@
 //! replace one changed (for a template mise renders it again, so a change to its `.tera` file
 //! or to any variable it uses shows), nothing is applied. The files are then backed up here,
 //! the bytes that second check read, and only when every one of them is saved is mise told
-//! (`WS_BACKED_UP=1`) that its pre-dotfiles hook need not take a second copy. A few
-//! milliseconds still pass between that check and mise's write.
+//! (`WS_BACKED_UP=1`) that its pre-dotfiles hook need not take a second copy. The files are
+//! read once more after the copies are written. From then until mise writes (the time mise
+//! takes to start and run its hooks, well under a second on the hosts measured, but not
+//! nothing) a file saved again would be overwritten with only its earlier bytes kept.
 //!
 //! Fail closed (design 5.4). If the check cannot run (mise's status fails or is not the
 //! document ws reads, a file cannot be read, the store cannot be opened, this binary is older
@@ -102,6 +104,14 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
         }
         None => {}
     }
+    if let Some(arg) = other_config(args) {
+        err(&format!(
+            "wsa: refusing: {arg} changes which config mise applies, so the check and the backup would be \
+             of one config and the apply of another. Nothing applied. Without it, wsa applies this \
+             home's own checkout."
+        ));
+        return ExitCode::FAILURE;
+    }
     // Whatever goes wrong while deciding, a panic included, nothing is applied.
     match std::panic::catch_unwind(|| decide(refusal)) {
         Ok(Decision::Apply { backed_up }) => bootstrap(args, backed_up),
@@ -132,6 +142,23 @@ fn help(args: &[OsString]) -> Option<Result<(), String>> {
             || (arg.starts_with("-h") && !arg.starts_with("--"))
         {
             return Some(Ok(()));
+        }
+    }
+    None
+}
+
+/// An argument that would make mise apply another config than the one the check looked at:
+/// mise takes its own `-C`/`--cd` and `-E`/`--env` after a subcommand too, and the check, the
+/// backup and the pre-dotfiles hook are all pinned to this home without them.
+fn other_config(args: &[OsString]) -> Option<String> {
+    for arg in args {
+        let Some(arg) = arg.to_str() else { continue };
+        if arg == "--" {
+            return None;
+        }
+        let long = |name: &str| arg == name || arg.starts_with(&format!("{name}="));
+        if long("--cd") || long("--env") || arg.starts_with("-C") || arg.starts_with("-E") {
+            return Some(arg.to_string());
         }
     }
     None
@@ -229,6 +256,28 @@ fn decide(refusal: Option<String>) -> Decision {
     };
     match back_up(&fresh.risky, &fresh.store_root, &home) {
         Ok((count, dir)) => {
+            // Writing the copies took time. A file saved again meanwhile is not the file that
+            // was copied: look once more before mise is told a backup exists.
+            #[cfg(debug_assertions)]
+            if let Some(path) = std::env::var_os("WS_DEBUG_EDIT_AFTER_BACKUP") {
+                let _ = std::fs::write(path, b"saved while the backup was written\n");
+            }
+            let moved: Vec<String> = fresh
+                .risky
+                .iter()
+                .filter(|(item, _)| {
+                    crate::core::fs::read_bytes(&item.live).ok() != Some(item.live_data.clone())
+                })
+                .map(|(item, _)| model::tilde(&item.live, &home))
+                .collect();
+            if !moved.is_empty() {
+                err(&format!(
+                    "wsa: nothing applied: {} changed while it was being backed up (the copy in {dir} is of \
+                     what it was before). Run wsa again to review it.",
+                    moved.join(", ")
+                ));
+                return Decision::Stop;
+            }
             out(&format!(
                 "wsa: backed up {count} file(s) first: {dir}  (ws reconcile --backups)"
             ));

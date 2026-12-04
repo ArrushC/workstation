@@ -438,11 +438,11 @@ the Python until stage 9, so nothing a person types changes with this release.
 | `WS_BACKED_UP=1` only after every backup | Set in one place (`bootstrap`), only on `Decision::Apply { backed_up: true }`, which only a fully successful `back_up` returns. Not set when nothing was at risk (the hook then looks for itself), nor past a failed backup under the override | `it_asks_and_does_what_it_is_told`, `without_a_prompt_the_hook_backs_up`, `a_status_that_fails_stops_unless_overridden`, the second half of `one_backup_failing_among_several…` |
 | Fail closed | No model, no apply: mise's status failing or not the document ws reads (6 shapes), an unreadable file, mise missing, a binary older than the pin, a panic inside the check | `a_status_that_fails_stops_unless_overridden`, `a_status_ws_cannot_read_stops_it`, `an_unreadable_file_is_a_check_that_couldnt_run`, `mise_missing_is_a_check_that_couldnt_run`, `an_older_binary_stops_unless_overridden`, `an_unexpected_failure_inside_the_check_stops_it` |
 | `WS_NO_BACKUP=1` | Past a check that cannot run and past a backup that fails, with a warning each time, and without `WS_BACKED_UP`. It is not consent: a local edit still asks, a wrong config root still refuses, a re-check that cannot run still stops | `a_status_that_fails_stops_unless_overridden`, `the_override_never_answers_the_question`, `a_wrong_config_root_always_refuses`, `a_recheck_that_cant_run_stops_it` |
-| Against the Python, where nobody can be asked | 15 scenarios built twice and run through each: exit status, standard output, standard error, the state directory, and what mise was asked, all equal | `apply_matches_the_python_where_nobody_can_be_asked` |
+| Against the Python, where nobody can be asked | 16 scenarios built twice and run through each: exit status, standard output, standard error, the state directory, and what mise was asked, all equal | `apply_matches_the_python_where_nobody_can_be_asked` |
 
 The Python's twenty `test_apply.py` tests have twenty counterparts of the same names in
-`crates/ws/tests/apply.rs` (45 tests in all); two changed with design 5.4 and are marked
-there. The Python suite passes both ways (141 tests; 4 skipped without PowerShell, a fifth
+`crates/ws/tests/apply.rs` (51 tests in all); two changed with design 5.4 and are marked
+there. The Python suite passes both ways (142 tests; 4 skipped without PowerShell, a fifth
 through the binary as before). Through the binary that includes `test_mise.py::RealMise`:
 real mise 2026.12.0, a real template, `ws apply` answered at a pty.
 
@@ -453,6 +453,10 @@ a two-line preamble before each patch and `\ No newline at end of file` where it
 every patch applied exactly, and the four files were shown and refused with exit 1.
 
 **Deliberate differences from the Python:**
+
+- `-C`, `--cd`, `-E` and `--env` among the arguments are refused (review finding 3).
+- A live path of the wrong kind stops the apply and the hook (review finding 2).
+- Control characters in the diff shown are in caret notation.
 
 - A first check that cannot run stops the apply (exit 1) instead of warning and applying
   (design 5.4). `WS_NO_BACKUP=1` restores the old outcome for one run.
@@ -471,15 +475,54 @@ every patch applied exactly, and the four files were shown and refused with exit
 
 - Windows: the tests run in CI there (see the PR's checks); nothing was run on a Windows
   host by hand. The pty test and the comparison with the Python are Unix-only.
-- A few milliseconds pass between the second check and mise's write, as in the Python. A
-  file saved in that window, after `ws` backed up the earlier bytes and told the hook not to,
-  is overwritten without a copy of that last save.
-- A template is dropped from the at-risk list when mise's diff for it has no content hunk.
-  That is mise's word, taken as the Python took it. When `ws apply` then applies without
-  having backed anything up, the pre-dotfiles hook, which does not render, still backs up
-  any differing template the baseline does not hold.
+- Time passes between the last look at a file and mise's write. The files at risk are read
+  once more after their copies are written (`a_save_while_the_backup_is_written_stops_it`);
+  from then until mise writes is the time mise takes to start and run its hooks. That was
+  not measured here. A file saved again in that window is overwritten with only its earlier
+  bytes kept.
+- The config root compared with the home is the first entry's, as in the Python. A status
+  whose later entries come from another root is not refused; those entries are still
+  modelled and judged like any other.
+- Two entries that name one live path are one line in the comparison of what was shown with
+  what is found after the answer; each is still backed up.
 - A caller's own `WS_BACKED_UP=1` in the environment of `ws apply` is passed on to mise as
   it came, as in the Python. `ws apply` does not act on it itself.
+
+**Independent review, and what it changed.** A reviewer with no part in writing this was
+given the branch and asked to break the properties above, with real mise in scratch homes.
+It found three defects by running them, all three carried over from the Python:
+
+1. *A template mise shows no text diff for was read as "the mode alone".* For a live file
+   that is not valid UTF-8, mise 2026.12.0 prints `content differs` / `binary content
+   differs`, no hunk, and exits 0. "No hunk" was taken to mean the content is the live
+   file's, so the file was never shown, asked about or backed up by `ws`; beside another
+   file that was asked about, `WS_BACKED_UP=1` then silenced the hook too and the edit was
+   lost without a copy. Fixed: a diff with no hunk means "the mode alone" only when mise
+   says `permissions differ` and nothing else; any other wording, or none, leaves the file
+   at risk, shown as "no diff to show". The same fix is made in the Python
+   (`dotfiles.render`), which is what `wsa` runs today. Tests:
+   `a_template_mise_shows_no_text_diff_for_still_asks` (five wordings, in both suites),
+   `every_file_at_risk_is_backed_up_before_mise_is_told_so`,
+   `a_diff_with_no_hunk_is_the_mode_alone_only_when_mise_says_so`,
+   `a_real_diff_with_a_mode_line_after_the_hunk_is_rendered`; the mode-only fixtures now use
+   mise's real words.
+2. *A directory where the repo has a file, or a file where it has a directory (or one of
+   its parents), was "missing", so never at risk.* mise refuses such a thing unless forced;
+   with `--force-dotfiles` it replaces it whole. Fixed in the model, so for `ws apply` and
+   for the hook alike: it is a model that cannot be built, and the apply stops
+   (`something_of_the_wrong_kind_in_the_way_stops_it`, three shapes, both commands). Not
+   fixed in the Python: its hook fails open by design until stage 8.
+3. *`ws apply -C <dir>` (or `--cd`, `-E`, `--env`) made mise apply another config than the
+   one checked.* mise takes those after a subcommand. Now refused, exit 1
+   (`an_argument_that_changes_the_config_mise_applies_is_refused`). This is a change to
+   "every argument passes through": those four, before a `--`, no longer do.
+
+Also from the review: control characters in a shown diff are written in caret notation
+(`^[`, `^M`), so a file's content cannot move the cursor or erase the lines a person is
+asked to judge; and the files are read once more after the backup (above). Left as they
+are, with the reason in the list above: the first-entry config root, and two entries naming
+one live path. The fixes for 1 to 3 were written before their tests; the review's own runs
+are the evidence that the tests' scenarios failed before.
 
 Deviations from the plan, stage 5:
 

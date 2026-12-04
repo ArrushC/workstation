@@ -107,7 +107,7 @@ class Apply(Scratch):
         self.write(self.repo / "dotfiles/zshrc.tera", "# {{ vars.name }}\n")
         st = self.entries({"target": "~/.zshrc", "source": "dotfiles/zshrc.tera", "mode": "template"})
         self.write(self.home / ".zshrc", "# me\n")
-        self.fake_mise(st, "dotfile differs: ~/.zshrc\n  mode differs: 0644 -> 0755\n")  # no content hunk
+        self.fake_mise(st, "dotfile differs: ~/.zshrc\n  permissions differ: 0755 (current) -> 0644 (desired)\n")  # no content hunk
         self.assertEqual(self.wsa()[0], 0)
         diff = ("dotfile differs: ~/.zshrc\n--- ~/.zshrc (current)\n+++ src (desired)\n"
                 "@@ -1,2 +1 @@\n # me\n-alias local=1\n")
@@ -116,6 +116,17 @@ class Apply(Scratch):
         rc, out, _ = self.wsa()
         self.assertEqual(rc, 1)
         self.assertIn("-alias local=1", out)
+
+    def test_a_template_mise_shows_no_text_diff_for_still_asks(self) -> None:
+        # A live file that isn't valid UTF-8: mise prints no hunk, and the content does differ.
+        self.write(self.repo / "dotfiles/zshrc.tera", "# {{ vars.name }}\n")
+        st = self.entries({"target": "~/.zshrc", "source": "dotfiles/zshrc.tera", "mode": "template"})
+        (self.home / ".zshrc").write_bytes(b"# me\ncaf\xe9\n")
+        for said in ("dotfile differs: ~/.zshrc\n  content differs: src -> ~/.zshrc\n  binary content differs\n", ""):
+            self.fake_mise(st, said)
+            rc, out, err = self.wsa()
+            self.refused(rc, err)
+            self.assertIn("~/.zshrc: no diff to show (mise showed no", out)
 
     def test_a_template_that_cant_be_rendered_still_asks(self) -> None:
         self.write(self.repo / "dotfiles/zshrc.tera", "# {{ vars.name }}\n")
