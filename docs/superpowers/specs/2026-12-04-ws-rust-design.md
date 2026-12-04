@@ -445,6 +445,11 @@ The rule in every phase: the dispatch chain has one direction and ends at `mise 
   `mise bootstrap` exactly once, terminates, and that no command was dispatched twice. Each
   phase adds its own merge commit to the matrix. Before merging phases 1 and 4 the owner runs
   a real `ws update` across the change on WSL, Windows and the EL8 host.
+- Two regression tests the owner asked for by name. Phase 1: with the marker in place,
+  `ws update` still delegates to `mise run update` and the run completes (the marker must not
+  refuse the legitimate phase 1 to 3 direction). Phase 4: a binary older than the checkout's
+  pin, started through the active pointer, refuses ordinary repo-processing commands but
+  still runs `ws update` and `ws rollback` to completion.
 
 ## 9. Retention and cleanup
 
@@ -549,8 +554,11 @@ across phase 1 and phase 4 with a plain `ws update`; no one-time code is involve
 
 ### Phase 0: distribution spike
 
-Scope: a crate whose only command is `ws --version` (and a `check-repo` that accepts
+Scope: a crate whose only command is `--version` (and a `check-repo` that accepts
 everything), the release workflow, the pin entry and locks, and the checks below. No port.
+The placeholder's binary is named `ws-spike`, never `ws`, and its pin PR stays a draft that is
+not merged: nothing on a real workstation changes in this phase. Detailed tasks:
+`docs/superpowers/plans/2026-12-04-ws-phase0-distribution-spike.md`.
 
 Owner actions needed first are in Appendix A.
 
