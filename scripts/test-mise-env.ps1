@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $ast = Read-ScriptAst (Join-Path $repoRoot 'bootstrap.ps1')
 $refused = New-Object System.Collections.Generic.List[string]
-foreach ($f in (Get-AstFunction $ast 'Initialize-MiseEnv', 'Install-Mise', 'Invoke-MiseBootstrap', 'Assert-ToolsDiskSpace', 'Get-ToolsNeedMB', 'Get-MiseToolList', 'Get-CurrentToolsMB', 'Remove-SupersededTools', 'Invoke-InstallClaudeCode', 'Invoke-Native', 'Write-Utf8NoBom')) {
+foreach ($f in (Get-AstFunction $ast 'Initialize-MiseEnv', 'Install-Mise', 'Invoke-MiseBootstrap', 'Assert-ToolsDiskSpace', 'Get-ToolsNeedMB', 'Get-MissingToolsMB', 'Get-MiseToolList', 'Get-CurrentToolsMB', 'Remove-SupersededTools', 'Invoke-InstallClaudeCode', 'Invoke-Native', 'Write-Utf8NoBom')) {
     if ($f.Extent.Text -match 'Environment\]::SetEnvironmentVariable') { $refused.Add($f.Name); continue }
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -288,6 +288,27 @@ try {
         $script:miseReply['ls --installed'] = @{ Out = '{"zig":[{"version":"1","install_path":"C:\\x\\zig\\1","installed":true,"active":false},{"version":"2","install_path":"C:\\x\\zig\\2","installed":true,"active":true}]}'; Exit = 0 }
         try { $msg = Invoke-Bootstrap } finally { $script:miseReply.Remove('ls --installed') }
         Assert ($msg -eq '') "current: $msg"
+    }
+
+    Test-Case 'disk: missing tools with an earlier install need twice its size plus 1 GB; one never installed keeps the budget figure' {
+        $old = Join-Path $tmp 'installs\pypi-harlequin\2.14.0~uv~old'
+        New-Item -ItemType Directory -Force -Path $old | Out-Null
+        $want = (Join-Path $tmp 'installs\pypi-harlequin\2.14.0') -replace '\\', '\\'
+        $never = (Join-Path $tmp 'installs\zig\1') -replace '\\', '\\'
+        $script:usedMB = 512                                   # every measured folder
+        $script:miseReply['ls --missing'] = @{ Out = "{`"pypi:harlequin`":[{`"version`":`"2.14.0`",`"install_path`":`"$want`",`"installed`":false}]}"; Exit = 0 }
+        try {
+            $script:freeMB = 2560
+            $msg = Invoke-Bootstrap
+            Assert ($msg -eq '') "2.5 GB free for a 0.5 GB tool: $msg"
+            $script:freeMB = 1536
+            $msg = Invoke-Bootstrap
+            Assert ($msg -like 'WRITE-FAIL:*Not enough disk space*1.5 GB free*about 2.0 GB needed*') "1.5 GB free: $msg"
+            $script:miseReply['ls --missing'] = @{ Out = "{`"pypi:harlequin`":[{`"install_path`":`"$want`"}],`"zig`":[{`"install_path`":`"$never`"}]}"; Exit = 0 }
+            $script:freeMB = 2560
+            $msg = Invoke-Bootstrap
+            Assert ($msg -like 'WRITE-FAIL:*Not enough disk space*about 3.4 GB needed*') "never installed: $msg"
+        } finally { $script:miseReply.Remove('ls --missing'); $script:usedMB = 0 }
     }
 
     Test-Case 'disk: short of room, superseded versions go first, never node, python or uv' {
