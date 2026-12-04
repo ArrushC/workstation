@@ -14,8 +14,16 @@
 #   scripts/ws-pin.sh            # needs GH_TOKEN (gh), mise, jq
 #   scripts/ws-pin.sh --dry-run  # report only
 #
-# Prints changed=true|false and version=<v> (also to $GITHUB_OUTPUT when set).
+# Prints production=true|false, changed=true|false and version=<v> (also to $GITHUB_OUTPUT
+# when set). `--production` prints only true or false.
 set -euo pipefail
+
+# Releases below this are phase 0's placeholders (ws-spike): never proposed, never pinned.
+FLOOR="0.1.0"
+# 0 until the owner approves the first production pin (phase 1, stage 7). While it is 0 the
+# workflow keeps the pin PR a draft titled "[not for merge]" and ws-compat.yml's
+# production-pin check fails on it. Setting it to 1 is a reviewed change of its own.
+PRODUCTION=0
 
 TOOL="github:ArrushC/workstation"
 REPO="ArrushC/workstation"
@@ -26,10 +34,10 @@ FILES="config.toml mise.lock dotfiles/claude/CLAUDE.md"
 
 dry=0
 case "${1:-}" in
-"") ;;
+"" | --production) ;;
 --dry-run) dry=1 ;;
 *)
-  echo "usage: ws-pin.sh [--dry-run]" >&2
+  echo "usage: ws-pin.sh [--dry-run | --production]" >&2
   exit 2
   ;;
 esac
@@ -97,8 +105,19 @@ lock_section() {
   ' "$ROOT/mise.lock"
 }
 
+if [ "${1:-}" = --production ]; then
+  [ "$PRODUCTION" = 1 ] && echo true || echo false
+  exit 0
+fi
+
 latest="$(latest_release)" || die "could not list releases (is GH_TOKEN set?)"
 current="$(current_pin)"
+emit "production=$([ "$PRODUCTION" = 1 ] && echo true || echo false)"
+# A placeholder is not a release as far as the pin is concerned.
+if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$FLOOR" "$latest" | sort -V | head -1)" != "$FLOOR" ]; then
+  echo "ws-pin: the highest release $latest is below the floor $FLOOR (a placeholder): not proposed" >&2
+  latest=""
+fi
 if [ -z "$latest" ]; then
   echo "ws-pin: no published ws-v* release" >&2
   emit "changed=false"

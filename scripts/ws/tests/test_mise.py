@@ -12,7 +12,7 @@ import subprocess
 import sys
 import unittest
 
-from helpers import REPO, Scratch
+from helpers import REPO, WS_CMD, Scratch
 
 WS_PY = REPO / "scripts/ws/ws.py"
 
@@ -21,7 +21,7 @@ WS_PY = REPO / "scripts/ws/ws.py"
 class RealMise(Scratch):
     def setUp(self) -> None:
         super().setUp()
-        py = f"{sys.executable} {WS_PY}".replace("\\", "/")
+        py = " ".join(WS_CMD).replace("\\", "/")
         self.write(self.repo / "config.toml", f"""
 [vars]
 name = "Scratch Host"
@@ -49,7 +49,7 @@ post-dotfiles = "{py} baseline record"
         return subprocess.run(["mise", "-C", str(self.home), *args], capture_output=True, text=True, cwd=self.home)
 
     def ws(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(WS_PY), *args], capture_output=True, text=True, cwd=self.home)
+        return subprocess.run([*WS_CMD, *args], capture_output=True, text=True, cwd=self.home)
 
     def listing(self) -> dict[str, str]:
         p = self.ws("reconcile", "--json")
@@ -154,7 +154,7 @@ post-dotfiles = "{py} baseline record"
         pid, fd = pty.fork()
         if pid == 0:
             os.chdir(self.home)
-            os.execve(sys.executable, [sys.executable, str(WS_PY), "apply"], env)
+            os.execve(WS_CMD[0], [*WS_CMD, "apply"], env)
         out = b""
         while True:
             r, _, _ = select.select([fd], [], [], 30)

@@ -14,7 +14,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import REPO, Scratch
+from helpers import REPO, WS_CMD, Scratch
 from wslib import backup, bench, cli, commands, core, history, resume, workflows, workspace
 
 
@@ -47,6 +47,70 @@ class Commands(Scratch):
                 self.assertEqual(code, 0)
 
 
+class NativeDispatch(Scratch):
+    """Commands the ws binary owns (cli.NATIVE) reach it through cli.main and nowhere else."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.calls = self.state / "binary.calls"
+        self.binary = str(self.fake("ws-binary", f'printf "%s|%s\\n" "$*" "$WS_DISPATCH_DEPTH" >> "{self.calls}"; exit 5'))
+
+    def started_by_the_binary(self, depth: int = 1):
+        return mock.patch.multiple(core, BINARY=self.binary, DEPTH=depth)
+
+    def test_a_native_command_goes_to_the_binary_when_the_binary_started_python(self):
+        with mock.patch.object(cli, "NATIVE", ("status",)), self.started_by_the_binary():
+            rc = cli.main(["status", "--json"])
+        self.assertEqual(rc, 5)
+        self.assertEqual(self.calls.read_text(), "status --json|2\n")
+
+    def test_started_directly_python_keeps_its_own_implementation(self):
+        with mock.patch.object(cli, "NATIVE", ("status",)), mock.patch.object(core, "BINARY", None), \
+                mock.patch.object(commands, "delegated", return_value=0) as own:
+            rc = cli.main(["status"])
+        self.assertEqual(rc, 0)
+        own.assert_called_once_with("status", [])
+        self.assertFalse(self.calls.exists())
+
+    def test_a_command_python_still_owns_is_not_handed_over(self):
+        with mock.patch.object(cli, "NATIVE", ("status",)), self.started_by_the_binary(), redirect_stdout(io.StringIO()) as out:
+            rc = cli.main(["help"])
+        self.assertEqual(rc, 0)
+        self.assertIn("workstation commands", out.getvalue())
+        self.assertFalse(self.calls.exists())
+
+    def test_a_palette_ws_action_for_a_native_command_reaches_the_binary(self):
+        from wslib import palette
+        from wslib.catalog import Action
+
+        action = Action(id="t", title="t", kind="read", ws=["status", "--json"])
+        with mock.patch.object(cli, "NATIVE", ("status",)), self.started_by_the_binary():
+            rc = palette.dispatch(action)
+        self.assertEqual(rc, 5)
+        self.assertEqual(self.calls.read_text(), "status --json|2\n")
+
+    def test_a_native_command_with_no_binary_says_what_to_run(self):
+        from contextlib import redirect_stderr
+
+        with mock.patch.object(core, "BINARY", None), redirect_stderr(io.StringIO()) as err:
+            rc = core.native(["status"])
+        self.assertEqual(rc, 127)
+        self.assertIn("mise -C ~ run update", err.getvalue())
+
+    def test_preview_callbacks_reenter_the_binary(self):
+        with mock.patch.object(core, "BINARY", "/x/ws"):
+            self.assertEqual(core.self_argv("_preview", "d"), ["/x/ws", "_preview", "d"])
+        with mock.patch.object(core, "BINARY", None):
+            self.assertEqual(core.self_argv("_preview")[1:], [str(core.WS_PY), "_preview"])
+
+    def test_the_hand_off_variables_do_not_reach_other_programs(self):
+        # An editor or a shell this program starts must not look "started by the binary".
+        code = "import os, sys; sys.path.insert(0, sys.argv[1]); from wslib import core; print(core.BINARY, core.DEPTH, 'WS_SELF' in os.environ, 'WS_DISPATCH_DEPTH' in os.environ)"
+        env = dict(os.environ, WS_SELF="/x/ws", WS_DISPATCH_DEPTH="2")
+        out = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/ws")], env=env, capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "/x/ws 2 False False", out.stderr)
+
+
 class Journal(Scratch):
     def test_latest_uses_creation_order_even_with_reverse_uuid_order(self):
         with mock.patch("wslib.history.uuid.uuid4", side_effect=[mock.Mock(hex="f" * 32), mock.Mock(hex="0" * 32)]):
@@ -57,7 +121,7 @@ class Journal(Scratch):
         self.assertEqual(history.find("runs", "latest")[0], second)
 
     def invoke(self, *args, cwd=None):
-        return subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), *args],
+        return subprocess.run([*WS_CMD, *args],
                               cwd=cwd or self.home, capture_output=True, text=True)
 
     def test_capture_exit_output_and_rerun_argv_in_original_directory(self):

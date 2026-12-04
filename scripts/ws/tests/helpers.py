@@ -15,6 +15,17 @@ WS = Path(__file__).resolve().parent.parent
 REPO = WS.parent.parent
 sys.path.insert(0, str(WS))
 
+# How a test runs ws as a program. Normally this interpreter and ws.py. With WS_BIN set (the
+# ws binary from crates/ws), the same black-box tests run through it instead: what it has
+# ported it answers itself, the rest it hands back to this Python and this ws.py.
+WS_BIN = os.environ.get("WS_BIN")
+if WS_BIN:
+    WS_CMD = [WS_BIN]
+    os.environ.setdefault("WS_PYTHON", sys.executable)
+    os.environ.setdefault("WS_FORWARD_SCRIPT", str(WS / "ws.py"))
+else:
+    WS_CMD = [sys.executable, str(WS / "ws.py")]
+
 
 class Scratch(unittest.TestCase):
     """HOME, the checkout (WS_REPO), the state and config dirs, all under one temp dir. The

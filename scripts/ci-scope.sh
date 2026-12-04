@@ -76,7 +76,7 @@ classify() {
   mise.lock | mise.*.lock | locks/* | configs/*) ;;
   .github/workflows/*) ;;
   # The Rust workspace: .github/workflows/ws-ci.yml builds and tests it on its own paths.
-  Cargo.toml | Cargo.lock | rust-toolchain.toml | .cargo/* | crates/*) ;;
+  Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml | .cargo/* | crates/*) ;;
 
   *) all=1 ;;
   esac

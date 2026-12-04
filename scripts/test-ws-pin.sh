@@ -97,52 +97,55 @@ is() { [ "$1" = "$2" ]; }
 
 # 1. No entry yet: the line goes straight after [tools].
 fresh
-releases ws-v0.0.1
+releases ws-v0.1.1
 run
-check "1 first pin" is "$RC|$OUT|$(pinned)|$(pin_lines)" "0|changed=true
-version=0.0.1|0.0.1|1"
+check "1 first pin" is "$RC|$OUT|$(pinned)|$(pin_lines)" "0|production=false
+changed=true
+version=0.1.1|0.1.1|1"
 check "1 placed after [tools]" is "$(grep -n -A1 '^\[tools\]$' "$T/root/config.toml" | sed -n '2s/^[0-9]*-\("[^"]*"\).*/\1/p')" "$TOOL"
 check "1 asset patterns keep mise's template" grep -qF 'ws-{{version}}-x86_64-pc-windows-msvc.zip' "$T/root/config.toml"
 
 # 2. An older pin is replaced, not added to.
-fresh 0.0.1
-releases ws-v0.0.1 ws-v0.0.2
+fresh 0.1.1
+releases ws-v0.1.1 ws-v0.1.2
 run
-check "2 replaced" is "$RC|$(pinned)|$(pin_lines)" "0|0.0.2|1"
+check "2 replaced" is "$RC|$(pinned)|$(pin_lines)" "0|0.1.2|1"
 
 # 3. Already at the highest release.
-fresh 0.0.2
-releases ws-v0.0.1 ws-v0.0.2
+fresh 0.1.2
+releases ws-v0.1.1 ws-v0.1.2
 run
-check "3 nothing to do" is "$RC|$OUT" "0|changed=false
-version=0.0.2"
+check "3 nothing to do" is "$RC|$OUT" "0|production=false
+changed=false
+version=0.1.2"
 check "3 untouched" unchanged
 
 # 4. The pin is ahead of what this run sees (a run finishing out of order).
-fresh 0.0.3
-releases ws-v0.0.2
+fresh 0.1.3
+releases ws-v0.1.2
 run
-check "4 never backwards" is "$RC|$OUT" "0|changed=false
-version=0.0.3"
+check "4 never backwards" is "$RC|$OUT" "0|production=false
+changed=false
+version=0.1.3"
 check "4 untouched" unchanged
 
 # 5. A draft or pre-release is not published; versions order numerically.
-fresh 0.0.2
-releases ws-v0.0.11:draft ws-v0.0.10 ws-v0.0.9 ws-v0.1.0:pre v9.9.9
+fresh 0.1.2
+releases ws-v0.1.11:draft ws-v0.1.10 ws-v0.1.9 ws-v0.2.0:pre v9.9.9
 run
-check "5 highest published" is "$RC|$(pinned)" "0|0.0.10"
+check "5 highest published" is "$RC|$(pinned)" "0|0.1.10"
 
 # 6. The lock fails: nothing is kept.
-fresh 0.0.1
-releases ws-v0.0.2
+fresh 0.1.1
+releases ws-v0.1.2
 echo fail >"$T/mode"
 run
 check "6 lock failure exits 1" is "$RC" 1
 check "6 untouched" unchanged
 
 # 7. A lock without provenance is refused: nothing is kept.
-fresh 0.0.1
-releases ws-v0.0.2
+fresh 0.1.1
+releases ws-v0.1.2
 echo noprov >"$T/mode"
 run
 check "7 no provenance exits 1" is "$RC" 1
@@ -150,8 +153,8 @@ check "7 names the tool" grep -q 'github:ArrushC/workstation.*attestation' "$T/e
 check "7 untouched" unchanged
 
 # A lock that touches another tool's entry is refused: nothing is kept.
-fresh 0.0.1
-releases ws-v0.0.2
+fresh 0.1.1
+releases ws-v0.1.2
 echo meddle >"$T/mode"
 run
 check "other entries changed exits 1" is "$RC" 1
@@ -159,28 +162,69 @@ check "other entries changed: says so" grep -q 'changed entries of other tools' 
 check "other entries changed: untouched" unchanged
 
 # A lock entry that points at another release is refused.
-fresh 0.0.1
-releases ws-v0.0.2
+fresh 0.1.1
+releases ws-v0.1.2
 echo stale >"$T/mode"
 run
 check "stale lock entry exits 1" is "$RC" 1
 check "stale lock entry: untouched" unchanged
 
 # 8. --dry-run reports and writes nothing.
-fresh 0.0.1
-releases ws-v0.0.2
+fresh 0.1.1
+releases ws-v0.1.2
 run --dry-run
-check "8 dry run reports" is "$RC|$OUT" "0|changed=true
-version=0.0.2"
+check "8 dry run reports" is "$RC|$OUT" "0|production=false
+changed=true
+version=0.1.2"
 check "8 untouched" unchanged
 
 # No release at all (before the first one).
 fresh
 releases
 run
-check "no releases" is "$RC|$OUT" "0|changed=false
+check "no releases" is "$RC|$OUT" "0|production=false
+changed=false
 version="
 check "no releases: untouched" unchanged
+
+# The floor: phase 0's placeholders are never proposed, alone or beside a real release.
+fresh
+releases ws-v0.0.1 ws-v0.0.2 ws-v0.0.3
+run
+check "placeholders only: nothing proposed" is "$RC|$OUT" "0|production=false
+changed=false
+version="
+check "placeholders only: untouched" unchanged
+check "placeholders only: says why" grep -q 'below the floor' "$T/err"
+fresh
+releases ws-v0.0.3 ws-v0.1.0
+run
+check "a real release beside placeholders is proposed" is "$RC|$(pinned)" "0|0.1.0"
+
+# The production flag is the script's own constant, reported whatever the releases are.
+run --production
+check "production flag is reported" is "$RC|$OUT" "0|false"
+sed 's/^PRODUCTION=0$/PRODUCTION=1/' "$ROOT/scripts/ws-pin.sh" >"$T/ws-pin-on.sh"
+fresh
+releases ws-v0.0.3
+OUT="$(PATH="$T/bin:$PATH" WS_PIN_TEST="$T" WS_PIN_ROOT="$T/root" WS_PIN_GEN_TOOL_MEMORY=true GITHUB_OUTPUT="" bash "$T/ws-pin-on.sh" 2>"$T/err")"
+RC=$?
+check "floor and production are independent" is "$RC|$OUT" "0|production=true
+changed=false
+version="
+
+# What the pin job does with the PR: its state counts as well as its version.
+state() { bash "$ROOT/scripts/ws-pin-state.sh" "$@"; }
+RC=0
+OUT=""
+check "state: nothing to propose" is "$(state "" "" none false)" none
+check "state: no PR yet" is "$(state 0.1.0 "" none false)" rewrite
+check "state: a new release" is "$(state 0.1.1 0.1.0 true false)" rewrite
+check "state: same release, draft, not approved" is "$(state 0.1.0 0.1.0 true false)" skip
+check "state: same release, approved since" is "$(state 0.1.0 0.1.0 true true)" promote
+check "state: same release, ready, approved" is "$(state 0.1.0 0.1.0 false true)" skip
+check "state: same release, ready, approval withdrawn" is "$(state 0.1.0 0.1.0 false false)" rewrite
+check "state: a new release once approved" is "$(state 0.1.1 0.1.0 false true)" rewrite
 
 if [ "$fail" -eq 0 ]; then
   echo "all $pass ws-pin checks passed"

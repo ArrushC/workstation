@@ -109,7 +109,9 @@ mise per call, and nothing depends on the current directory or a project's mise 
   install directory. Windows (no unprivileged symlinks): a one-line file holding that path,
   plus a `ws.cmd` beside the existing launchers for callers that are not a shell. `ws` writes
   the pointer atomically (the launcher writer's rename-retry code) at the end of a successful
-  bootstrap, update or rollback, to its own path. This is the pattern `ccline` and `hc`
+  bootstrap, update or rollback, to its own path. In phases 1 to 3 no `ws` process owns a whole
+  update yet, so a `post-tools` hook (`ws activate`) writes it; it names the pinned binary,
+  which always matches the checkout that pinned it. Phase 4 moves the write to `ws update`. This is the pattern `ccline` and `hc`
   already use; it points into mise's install and installs nothing itself.
 - **Shells.** The `ws` function in all four shells calls the pointer by absolute path, never a
   `PATH` lookup, a shim or `mise which`. On Windows the two profiles read the one-line file on
@@ -154,6 +156,9 @@ reason is gone, so an apply that cannot be backed up does not happen.
 - Exit 3 stays the one "stop the apply" code, so the Windows task's test becomes "3 or above".
 - `post-dotfiles` (recording the baseline) still never fails a bootstrap.
 - Effective from phase 1, when the launchers and the update task install `ws` first.
+- Which code a stop uses does not change, only when a stop happens: `ws baseline snapshot`
+  (the hook) exits 0 or 3; `ws apply` exits 1 for every stop or refusal, as it always has, and
+  otherwise with mise's code.
 
 ## 6. Distribution
 

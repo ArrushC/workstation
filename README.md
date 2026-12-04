@@ -701,6 +701,16 @@ Before committing, `mise run lint` runs `scripts/check-invariants.sh` (version-p
 
 CI runs only the jobs a change can affect. `scripts/ci-scope.sh` maps the changed paths to jobs: the invariant checks always run, while the `ws` test suite, the template renders, PSScriptAnalyzer, the Windows tests and the dependency-environment tests run when a path they read changed (a change to only `.md` or `.html` files outside `dotfiles/` and `tasks/` runs the invariant checks alone, secret scan included; a `.ps1` edit adds the two PowerShell jobs). Each run's summary page lists what ran and why. Everything runs every Thursday, on a manual run (`gh workflow run lint.yml`), and for a change to the workflow or the map. A path no rule names also runs everything, so a new top-level file is never under-tested. When a merged pull request leaves `main` with exactly the files its last passing run checked, the push to `main` doesn't run them again. A new test script must be wired into CI and a new `.ps1` into `scripts/check-ps.ps1`; lint fails otherwise.
 
+### Working on the ws program (Rust)
+
+`ws` is being moved from Python (`scripts/ws/`) to a Rust program in `crates/ws`. Hosts never build it: GitHub Actions builds each version, publishes it as a release (`ws-v<version>`), and mise installs it like any other tool. Until the move is finished the binary hands every command it has not taken over to the Python, so both must agree on which is whose: `NATIVE` in `scripts/ws/wslib/cli.py` and in `crates/ws/src/cli.rs` are the same list, and a test keeps them equal.
+
+- **Toolchain** (only to work on `crates/`): `mise run rust-toolchain` installs the version `rust-toolchain.toml` pins. It is the one command that runs mise with lock mode off, for that install alone; no bootstrap or update runs it, and no setting changes.
+- **Build and test**: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`. Build output goes to `crates/target/`.
+- **Run your build**: `WS_REPO=$PWD crates/target/debug/ws <command>`. It reports a `-dev` version and is never installed anywhere.
+- **The Python suite through the binary**: `WS_BIN=$PWD/crates/target/debug/ws bash scripts/test-ws.sh`.
+- **Releasing**: a change to the program (`crates/ws/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml`, `.github/workflows/ws-release.yml`) must raise the version in `crates/ws/Cargo.toml`; CI's `version-rule` check says so if it doesn't. Merging it publishes the release and opens a pull request that pins it (`automation/ws-pin`). `crates/wsdev` holds these rules and is never released.
+
 ## Troubleshooting
 
 ### Bootstrap reports "Missing required prerequisites: …"

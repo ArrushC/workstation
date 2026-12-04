@@ -21,8 +21,13 @@ enum Cmd {
     ReleaseInputs,
     /// Fail when the release inputs changed since the highest tag without a version bump
     VersionCheck,
-    /// Print what the release workflow should do: publish, duplicate or conflict
-    ReleaseState,
+    /// Print what the release workflow should do: publish, duplicate, conflict or stale
+    ReleaseState {
+        /// The published versions, comma-separated (the workflow passes the releases GitHub
+        /// lists). Without it, tags stand in for releases, which a hand-pushed tag can fool.
+        #[arg(long)]
+        published: Option<String>,
+    },
     /// Print the version crates/ws declares
     DeclaredVersion,
 }
@@ -73,14 +78,17 @@ fn run(command: Cmd) -> Result<ExitCode> {
                 }
             }
         }
-        Cmd::ReleaseState => {
+        Cmd::ReleaseState { published } => {
             let root = repo_root()?;
             let declared = declared_version(&root)?;
-            let published = tags(&root)?
-                .iter()
-                .filter_map(|tag| tag.strip_prefix(TAG_PREFIX))
-                .map(str::parse)
-                .collect::<Result<Vec<Version>>>()?;
+            let published = match published {
+                Some(list) => parse_versions(&list)?,
+                None => tags(&root)?
+                    .iter()
+                    .filter_map(|tag| tag.strip_prefix(TAG_PREFIX))
+                    .map(str::parse)
+                    .collect::<Result<Vec<Version>>>()?,
+            };
             let state =
                 release::release_state(&declared, &published, |tag| inputs_differ(&root, tag))?;
             Ok(match state {
@@ -91,6 +99,14 @@ fn run(command: Cmd) -> Result<ExitCode> {
                 State::Duplicate => {
                     println!("duplicate");
                     ExitCode::SUCCESS
+                }
+                State::Stale => {
+                    println!("stale");
+                    eprintln!(
+                        "{declared} was never published and a higher version has been since: \
+                         this is an old run; nothing is published"
+                    );
+                    ExitCode::FAILURE
                 }
                 State::Conflict => {
                     println!("conflict");
@@ -104,6 +120,15 @@ fn run(command: Cmd) -> Result<ExitCode> {
             })
         }
     }
+}
+
+/// `0.1.0,0.1.1` (or with the tag prefix); empty means none.
+fn parse_versions(list: &str) -> Result<Vec<Version>> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|v| v.strip_prefix(TAG_PREFIX).unwrap_or(v).parse())
+        .collect()
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<std::process::Output> {

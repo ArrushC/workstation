@@ -1,0 +1,44 @@
+//! Command dispatch. During the migration a command is either this program's own or the
+//! Python's, never both: see `NATIVE`.
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+
+use crate::{forward, version};
+
+/// The Python CLI's subcommands that this program now runs itself. `wslib/cli.py` holds the
+/// same list under the same name, and a test keeps the two equal: Python hands exactly these
+/// to this program, and this program hands everything else to Python, so no command can be
+/// passed back and forth.
+pub const NATIVE: &[&str] = &[];
+
+/// Commands that exist only here; the Python never had them.
+pub const OWN: &[&str] = &["--version", "check-repo"];
+
+pub fn main(args: Vec<OsString>) -> ExitCode {
+    let first = args.first().and_then(|a| a.to_str()).unwrap_or("");
+    match first {
+        "--version" if args.len() == 1 => {
+            println!("{}", version::line());
+            ExitCode::SUCCESS
+        }
+        "check-repo" => check_repo(&args[1..]),
+        // Everything else is the Python's until it is ported, including search words for the
+        // palette and `--help`.
+        _ => forward::to_python(&args),
+    }
+}
+
+/// Phase 1 replaces this with real checks (plan, task 7.1). Until then it accepts every tree
+/// and says so on each run, so nothing can mistake it for a guarantee.
+fn check_repo(args: &[OsString]) -> ExitCode {
+    if args.len() != 1 {
+        eprintln!("usage: ws check-repo <dir>");
+        return ExitCode::from(2);
+    }
+    eprintln!(
+        "ws check-repo: placeholder, no compatibility guarantee yet (asked about {})",
+        args[0].to_string_lossy()
+    );
+    ExitCode::SUCCESS
+}

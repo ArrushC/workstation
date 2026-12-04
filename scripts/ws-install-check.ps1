@@ -1,6 +1,6 @@
 # ws-install-check.ps1 - can a fresh Windows machine get the pinned ws program through mise?
 #
-# Run by .github/workflows/ws-ci.yml on a throwaway Windows runner, from Windows PowerShell
+# Run by .github/workflows/ws-compat.yml on a throwaway Windows runner, from Windows PowerShell
 # 5.1, on a tree whose config.toml pins the tool and whose mise.lock locks it. It copies the
 # checkout to %USERPROFILE%\.config\mise, so it refuses to run unless
 # WS_INSTALL_CHECK_DISPOSABLE=1 says the profile is disposable. Never run it on a workstation.
@@ -24,6 +24,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
 $Tool = 'github:ArrushC/workstation'
+$Floor = '0.1.0' # releases below it are phase 0's placeholders (scripts/ws-pin.sh)
 $Src = Split-Path -Parent $PSScriptRoot
 $Config = Join-Path $env:USERPROFILE '.config\mise'
 $script:Fails = 0
@@ -65,6 +66,7 @@ function Test-Cold {
     }
     $version = Get-Pinned $Config
     if (-not $version) { Write-Bad 'cold' "config.toml does not pin $Tool"; return }
+    if ([version]$version -lt [version]$Floor) { Write-Bad 'cold' "this tree pins $version, a placeholder below ${Floor}: it must never be installed on a host"; return }
 
     $install = Invoke-Mise "-C `"$env:USERPROFILE`" install $Tool"
     if ($install.Code -ne 0) { Write-Bad 'cold' "mise install failed (locked = true, no miserc.toml): $($install.Out)"; return }
@@ -72,17 +74,21 @@ function Test-Cold {
     $where = Invoke-Mise "-C `"$env:USERPROFILE`" where $Tool" -StdoutOnly
     if ($where.Code -ne 0) { Write-Bad 'cold' "mise where failed: $($where.Out)"; return }
     $dir = $where.Out.Trim()
-    $exe = Join-Path $dir 'ws-spike.exe'
-    if (-not (Test-Path $exe)) { Write-Bad 'cold' "no ws-spike.exe in $dir"; return }
+    $exe = Join-Path $dir 'ws.exe'
+    if (-not (Test-Path $exe)) { Write-Bad 'cold' "no ws.exe in $dir"; return }
 
     $line = & $exe --version
-    if ($line -notlike "ws-spike $version (*)") { Write-Bad 'cold' "unexpected version line: $line"; return }
+    if ($LASTEXITCODE -ne 0 -or $line -notlike "ws $version (*)") { Write-Bad 'cold' "unexpected version line: $line"; return }
+    # Through cmd: under Windows PowerShell 5.1 a native command's stderr line is an error
+    # record, and check-repo writes to stderr.
+    $check = & cmd.exe /d /c "`"$exe`" check-repo `"$Config`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { Write-Bad 'cold' "the pinned ws does not accept the tree that pins it (ws check-repo): $check"; return }
 
     $installs = Split-Path -Parent (Split-Path -Parent $dir)
     $tools = @(Get-ChildItem -Directory $installs)
     if ($tools.Count -ne 1) { Write-Bad 'cold' "expected one tool under $installs, found: $($tools.Name -join ', ')"; return }
-    $named = @(Get-ChildItem -Recurse -File $installs | Where-Object { $_.Name -eq 'ws.exe' -or $_.Name -eq 'ws' })
-    if ($named.Count -ne 0) { Write-Bad 'cold' 'a file named ws was installed (phase 0 must only ever install ws-spike)'; return }
+    $named = @(Get-ChildItem -Recurse -File $installs | Where-Object { $_.Name -like 'ws-spike*' })
+    if ($named.Count -ne 0) { Write-Bad 'cold' 'the phase 0 placeholder (ws-spike) was installed'; return }
 
     Write-Ok 'cold' "PowerShell $($PSVersionTable.PSVersion): installed only $Tool $version; $line"
 }
@@ -126,7 +132,7 @@ function Test-Tamper {
     }
     $left = @()
     $data = Join-Path $scratch 'data\installs'
-    if (Test-Path $data) { $left = @(Get-ChildItem -Recurse -File $data | Where-Object { $_.Name -like 'ws-spike*' }) }
+    if (Test-Path $data) { $left = @(Get-ChildItem -Recurse -File $data | Where-Object { $_.Name -eq 'ws.exe' }) }
 
     if ($install.Code -eq 0) {
         Write-Bad 'tamper' 'the install succeeded against a wrong checksum'

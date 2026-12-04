@@ -1,0 +1,6 @@
+//! The workstation CLI. `main.rs` is a thin entry point over these modules.
+
+pub mod cli;
+pub mod core;
+pub mod forward;
+pub mod version;

@@ -202,9 +202,35 @@ def shell_join(argv: list[str]) -> str:
     return shlex.join(argv)
 
 
+# The ws binary that started this program, and how many hand-offs led here. Taken out of the
+# environment at start-up, so an editor, a multiplexer or a shell this program starts does
+# not inherit them: a ws.py run from there later was not started by that binary.
+BINARY = os.environ.pop("WS_SELF", None) or None
+try:
+    DEPTH = int(os.environ.pop("WS_DISPATCH_DEPTH", "0") or 0)
+except ValueError:
+    DEPTH = 0
+
+
 def self_argv(*args: str) -> list[str]:
-    """This program, run by the interpreter running it now (fzf previews call back in)."""
+    """This program, as the caller started it (fzf previews call back in): the ws binary when
+    it handed this command to Python (it sets WS_SELF), else this interpreter and ws.py."""
+    if BINARY:
+        return [BINARY, *args]
     return [sys.executable, str(WS_PY), *args]
+
+
+def native(argv: list[str]) -> int:
+    """Run a command the ws binary owns (cli.NATIVE) there, and return its exit status. The
+    one way Python reaches a ported command; cli.main is the only caller."""
+    if not BINARY:
+        return die("this command is the ws binary's now, and it isn't installed: run mise -C ~ run update", 127)
+    env = dict(os.environ)
+    env["WS_DISPATCH_DEPTH"] = str(DEPTH + 1)
+    try:
+        return subprocess.run([BINARY, *argv], env=env, check=False).returncode
+    except OSError as e:
+        return die(f"could not start {BINARY}: {e}", 127)
 
 
 def emit(kind: str, value: str) -> bool:

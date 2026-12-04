@@ -75,7 +75,7 @@ expect "templates windows" "scripts/lib/claude-settings-merge.jq"
 expect "windows" "disk-budget.toml"
 # The Rust workspace needs none of these jobs: ws-ci.yml covers it.
 expect "" "crates/ws/src/main.rs Cargo.lock"
-expect "" "rust-toolchain.toml .cargo/config.toml Cargo.toml"
+expect "" "rust-toolchain.toml .cargo/config.toml Cargo.toml clippy.toml"
 
 # Scopes add up across a change.
 expect "ws templates powershell windows tool_env" "scripts/tool-env.py dotfiles/bashrc.tera bootstrap.ps1"
