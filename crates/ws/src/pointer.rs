@@ -157,8 +157,25 @@ pub fn link(dir: &Path, exe: &Path, record_at: &Path) -> Result<Outcome> {
         .write(true)
         .open(&lock_path)
         .with_context(|| format!("can't open {}", lock_path.display()))?;
-    lock.lock()
-        .with_context(|| format!("can't lock {}", lock_path.display()))?;
+    // Wait for another activation, but not for ever, and say what is waited for.
+    let waited = std::time::Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock)
+                if waited.elapsed() < std::time::Duration::from_secs(30) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => bail!(
+                "another ws activate has held {} for 30 seconds; nothing was changed",
+                lock_path.display()
+            ),
+            Err(std::fs::TryLockError::Error(error)) => {
+                bail!("can't lock {} ({error})", lock_path.display())
+            }
+        }
+    }
     let ours = match std::fs::read(record_at) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => bail!(
@@ -209,10 +226,12 @@ pub fn link(dir: &Path, exe: &Path, record_at: &Path) -> Result<Outcome> {
     // Under the lock nobody else is making one: a temporary link left by a run that was
     // killed is cleared away.
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // Exactly the name this program gives one: `.ws.ws-tmp-<process id>`.
         if entry
             .file_name()
             .to_string_lossy()
-            .starts_with(".ws.ws-tmp-")
+            .strip_prefix(".ws.ws-tmp-")
+            .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
             && entry
                 .path()
                 .symlink_metadata()

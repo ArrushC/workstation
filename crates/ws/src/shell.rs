@@ -34,8 +34,18 @@ enum Token {
     Sep(&'static str),
 }
 
-/// One line cut into words and separators, and the delimiter of a here-document it opens.
-fn lex(line: &str) -> (Vec<Token>, Option<String>) {
+/// What a line was read as.
+struct Lexed {
+    tokens: Vec<Token>,
+    /// The delimiter of a here-document the line opens, and whether it was `<<-` (the
+    /// closing line may then be indented with tabs).
+    heredoc: Option<(String, bool)>,
+    /// The line ends inside a quote: the next line is more of the same text.
+    open_quote: bool,
+}
+
+/// One line cut into words and separators.
+fn lex(line: &str) -> Lexed {
     #[derive(PartialEq)]
     enum Context {
         /// Plain text; the number is how many `(` are open in it.
@@ -48,6 +58,7 @@ fn lex(line: &str) -> (Vec<Token>, Option<String>) {
     let mut started = false;
     let mut stack = vec![Context::Plain(0)];
     let mut heredoc = None;
+    let mut open_quote = false;
     let mut at = 0;
     macro_rules! flush {
         () => {
@@ -99,6 +110,7 @@ fn lex(line: &str) -> (Vec<Token>, Option<String>) {
                     word.push(chars[at]);
                     at += 1;
                 }
+                open_quote |= at >= chars.len();
             }
             '"' => {
                 started = true;
@@ -112,6 +124,19 @@ fn lex(line: &str) -> (Vec<Token>, Option<String>) {
                 word.push(next.unwrap_or('\\'));
                 started = true;
                 at += 1;
+            }
+            // `$(( 1 << 4 ))`: arithmetic, text to the closing `))`.
+            '$' if next == Some('(') && chars.get(at + 2) == Some(&'(') => {
+                started = true;
+                while at < chars.len() {
+                    word.push(chars[at]);
+                    if chars[at] == ')' && chars.get(at + 1) == Some(&')') {
+                        word.push(')');
+                        at += 1;
+                        break;
+                    }
+                    at += 1;
+                }
             }
             '$' if next == Some('(') => {
                 flush!();
@@ -150,28 +175,42 @@ fn lex(line: &str) -> (Vec<Token>, Option<String>) {
                     out.push(Token::Sep("&"));
                 }
             }
-            '<' if next == Some('<') && chars.get(at + 2) != Some(&'<') && heredoc.is_none() => {
+            // `<<<` is a here-string: a word follows, on the same line.
+            '<' if next == Some('<') && chars.get(at + 2) == Some(&'<') => {
                 flush!();
-                let mut rest: String = chars[at + 2..].iter().collect();
-                rest = rest.trim_start_matches('-').trim_start().to_string();
-                let name: String = rest
-                    .chars()
-                    .take_while(|c| !c.is_whitespace() && !matches!(c, ';' | '|' | '&' | ')'))
-                    .collect();
-                let name = name.trim_matches(['\'', '"']).to_string();
-                if !name.is_empty() {
-                    heredoc = Some(name);
-                }
-                // The delimiter is not a word of the command.
                 at += 2;
+            }
+            '<' if next == Some('<') && heredoc.is_none() => {
+                flush!();
+                at += 2;
+                let dash = chars.get(at) == Some(&'-');
                 while at < chars.len() && (chars[at] == '-' || chars[at].is_whitespace()) {
                     at += 1;
                 }
-                while at < chars.len()
-                    && !chars[at].is_whitespace()
-                    && !matches!(chars[at], ';' | '|' | '&' | ')')
-                {
-                    at += 1;
+                // The delimiter: a quoted one is everything inside its quotes; a bare one
+                // runs to the next space or separator. It is not a word of the command.
+                let mut name = String::new();
+                match chars.get(at) {
+                    Some(&quote @ ('\'' | '"')) => {
+                        at += 1;
+                        while at < chars.len() && chars[at] != quote {
+                            name.push(chars[at]);
+                            at += 1;
+                        }
+                        at += 1;
+                    }
+                    _ => {
+                        while at < chars.len()
+                            && !chars[at].is_whitespace()
+                            && !matches!(chars[at], ';' | '|' | '&' | ')')
+                        {
+                            name.push(chars[at]);
+                            at += 1;
+                        }
+                    }
+                }
+                if !name.is_empty() {
+                    heredoc = Some((name, dash));
                 }
                 continue;
             }
@@ -203,7 +242,10 @@ fn lex(line: &str) -> (Vec<Token>, Option<String>) {
             '{' | '}'
                 if !started
                     && next.is_none_or(|n| n.is_whitespace() || n == ';')
-                    && (at == 0 || chars[at - 1].is_whitespace() || chars[at - 1] == ';') =>
+                    && (at == 0
+                        || chars[at - 1].is_whitespace()
+                        || chars[at - 1] == ';'
+                        || (c == '{' && chars[at - 1] == ')')) =>
             {
                 out.push(Token::Sep(if c == '{' { "{" } else { "}" }));
             }
@@ -219,7 +261,12 @@ fn lex(line: &str) -> (Vec<Token>, Option<String>) {
     if started {
         out.push(Token::Word(word));
     }
-    (out, heredoc)
+    open_quote |= stack.contains(&Context::Double);
+    Lexed {
+        tokens: out,
+        heredoc,
+        open_quote,
+    }
 }
 
 /// The text as lines that are each a whole command line: comments gone, a trailing
@@ -227,11 +274,17 @@ fn lex(line: &str) -> (Vec<Token>, Option<String>) {
 fn logical_lines(text: &str) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
     let mut pending: Option<(usize, String)> = None;
-    let mut skip_until: Option<String> = None;
+    let mut skip_until: Option<(String, bool)> = None;
     for (n, raw) in text.lines().enumerate() {
         let raw = raw.trim_end_matches('\r');
-        if let Some(delimiter) = &skip_until {
-            if raw.trim() == delimiter {
+        if let Some((delimiter, dash)) = &skip_until {
+            // The closing line is the delimiter and nothing else (after tabs, for `<<-`).
+            let line = if *dash {
+                raw.trim_start_matches('\t')
+            } else {
+                raw
+            };
+            if line == delimiter {
                 skip_until = None;
             }
             continue;
@@ -254,8 +307,16 @@ fn logical_lines(text: &str) -> Vec<(usize, String)> {
             }
             _ => line.push_str(raw),
         }
-        if let (_, Some(delimiter)) = lex(&line) {
-            skip_until = Some(delimiter);
+        let read = lex(&line);
+        // A quote left open carries on to the next line: what follows is still its text.
+        // (Not for ever: a stray quote in a file of another language must not swallow it.)
+        if read.open_quote && n + 1 - start < 40 {
+            line.push('\n');
+            pending = Some((start, line));
+            continue;
+        }
+        if let Some(heredoc) = read.heredoc {
+            skip_until = Some(heredoc);
         }
         out.push((start, line));
     }
@@ -272,7 +333,7 @@ pub fn simples(text: &str) -> Vec<Simple> {
     let mut substituted: usize = 0;
     let mut backtick = false;
     for (line, content) in logical_lines(text) {
-        let (tokens, _) = lex(&content);
+        let tokens = lex(&content).tokens;
         let mut words: Vec<String> = Vec::new();
         let mut before: Option<&'static str> = None;
         // What ends the command being gathered, and with which separator.
@@ -334,7 +395,11 @@ pub fn simples(text: &str) -> Vec<Simple> {
             match token {
                 Token::Word(word) => words.push(word),
                 Token::Sep("pattern)") => {
-                    // What was gathered is a `case` pattern, not a command.
+                    // What was gathered is a `case` pattern, not a command. With the `case`
+                    // itself on the same line, what follows is inside it.
+                    if words.first().is_some_and(|word| word == "case") {
+                        depth += 1;
+                    }
                     words.clear();
                     before = None;
                 }
@@ -430,7 +495,8 @@ pub fn simples(text: &str) -> Vec<Simple> {
 pub fn command_at(words: &[String]) -> (usize, bool) {
     let assignment = |word: &str| {
         word.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
     };
     let mut at = 0;
@@ -551,6 +617,44 @@ mod tests {
     }
 
     #[test]
+    fn what_looks_like_a_here_document_or_ends_one_early_is_read_right() {
+        // Arithmetic and a here-string are not here-documents: the next line is a command.
+        assert_eq!(
+            all("x=$((1<<4))\nws after"),
+            [list(&["x=$((1<<4))"]), list(&["ws", "after"])]
+        );
+        assert_eq!(
+            all("cat <<<\"x\"\nws after"),
+            [list(&["cat", "x"]), list(&["ws", "after"])]
+        );
+        // The closing line is the delimiter exactly: an indented one, or part of one, is body.
+        assert_eq!(
+            all("cat <<EOF\n EOF\nws inside\nEOF\nws after"),
+            [list(&["cat"]), list(&["ws", "after"])]
+        );
+        assert_eq!(
+            all("cat <<\"E F\"\nE\nws inside\nE F\nws after"),
+            [list(&["cat"]), list(&["ws", "after"])]
+        );
+        assert_eq!(
+            all("cat <<-EOF\n  EOF\n\tws inside\n\tEOF\nws after"),
+            [list(&["cat"]), list(&["ws", "after"])]
+        );
+    }
+
+    #[test]
+    fn a_quote_left_open_carries_on_to_the_next_line() {
+        assert_eq!(
+            all("x='\nws inside || exit 3\n'\nws after"),
+            [list(&["x=\nws inside || exit 3\n"]), list(&["ws", "after"])]
+        );
+        assert_eq!(
+            all("echo \"\nmise run a\n\"\nws after"),
+            [list(&["echo", "\nmise run a\n"]), list(&["ws", "after"])]
+        );
+    }
+
+    #[test]
     fn substitutions_are_commands_and_say_so() {
         let seen = simples("x=\"$(ws status --json)\"; y=`ws help`; (ws open)");
         let inner: Vec<_> = seen
@@ -604,6 +708,18 @@ mod tests {
                 ("true".to_string(), 0, true),
                 ("ws again".to_string(), 1, false),
                 ("last".to_string(), 0, false),
+            ]
+        );
+        // A brace straight after `()` opens a body too, and a one-line `case` is still a case.
+        let seen = simples("never(){\n  ws inside\n}\ncase never in x) ws arm ;; esac\nws end");
+        let brief: Vec<(String, usize)> =
+            seen.iter().map(|s| (s.words.join(" "), s.depth)).collect();
+        assert_eq!(
+            brief,
+            [
+                ("ws inside".to_string(), 1),
+                ("ws arm".to_string(), 1),
+                ("ws end".to_string(), 0)
             ]
         );
         // A function body and a `case` arm are inside something; the arm's pattern is not a command.
@@ -683,5 +799,7 @@ mod tests {
         assert_eq!(at("mise exec -- ws x"), ("ws".to_string(), false));
         assert_eq!(at("mise which ws"), ("mise".to_string(), false));
         assert_eq!(at("x=1"), (String::new(), false));
+        // cmd's `if 1==0 command`: `1==0` is not an assignment.
+        assert_eq!(at("1==0 python ws.py"), ("1==0".to_string(), false));
     }
 }

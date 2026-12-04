@@ -134,6 +134,26 @@ fn is_interpreter(word: &str) -> bool {
     base.starts_with("python") || base == "py" || is_placeholder(word)
 }
 
+/// The words of a command that are not redirections: `>&2`, `2>/dev/null`, `</dev/null`,
+/// and an operator standing alone with the file after it (`> log`).
+fn without_redirections(words: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut skip = false;
+    for word in words {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        let operator = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+        if operator.starts_with(['<', '>']) {
+            // Alone (`>`, `2>>`, `<`): the next word is its file.
+            skip = operator.chars().all(|c| matches!(c, '<' | '>' | '&'));
+            continue;
+        }
+        out.push(word.clone());
+    }
+    out
+}
+
 /// The `ws` call a simple command makes, if it makes one.
 fn ws_call(simple: &Simple) -> Option<Call> {
     let (at, exec) = shell::command_at(&simple.words);
@@ -151,6 +171,7 @@ fn ws_call(simple: &Simple) -> Option<Call> {
         }
         None => return None,
     };
+    let args = without_redirections(args);
     Some(Call {
         args: args
             .iter()
@@ -233,6 +254,29 @@ impl Tree<'_> {
             .iter()
             .find(|(file, _)| *file == name)
             .map(|(_, table)| table)
+    }
+
+    /// In how many places `name` is defined for `os`: a script under `tasks/`, and each
+    /// config that declares it with a command for that OS.
+    fn definitions(&self, name: &str, os: Os) -> usize {
+        let script = usize::from(self.dir.join("tasks").join(name).is_file());
+        let declared = self
+            .configs
+            .iter()
+            .filter(|(_, table)| {
+                table
+                    .get("tasks")
+                    .and_then(toml::Value::as_table)
+                    .and_then(|tasks| tasks.get(name))
+                    .is_some_and(|task| match os {
+                        Os::Linux => task.get("run").is_some(),
+                        Os::Windows => {
+                            task.get("run_windows").is_some() || task.get("run").is_some()
+                        }
+                    })
+            })
+            .count();
+        script + declared
     }
 
     /// The task `name` as `os` would run it: on Linux a script under `tasks/`, else the
@@ -445,56 +489,69 @@ fn hooks_of(table: &toml::Table) -> Option<&toml::Table> {
     table.get("bootstrap")?.as_table()?.get("hooks")?.as_table()
 }
 
-/// The `ws <subcommand>` calls a shell file makes through its `ws` function, where the
-/// arguments are written in the file: an alias (`alias wse='ws edit'`), or a wrapper defined
-/// on one line (`wsa() { ws apply "$@"; }`, `function wsa { ws apply @args }`, `def … { ws
-/// edit ...$args }`). A bare `ws` elsewhere in such a file is the palette with search words,
-/// which is the Python's to read.
+/// The `ws <subcommand>` calls a shell file makes through its own `ws` function, where the
+/// subcommand is written in the file: an alias (`alias wse='ws edit'`), and every command in
+/// the file whose command word is the bare `ws` and whose first argument is a plain word
+/// (`ws apply "$@"`, `ws help`, `ws status --json`). `ws "$@"` and the like give nothing to
+/// check. A plain word that is not a command would be a palette search written into the
+/// file, which no wrapper has a reason to do, so it is held to the command list too.
 fn in_wrappers(text: &str, path: &str, out: &mut Vec<Invocation>) {
-    for (n, line) in text.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        let body: String = if let Some(rest) = trimmed.strip_prefix("alias ") {
-            // `alias name='value'` (sh) and `alias name = value` (Nushell).
-            match rest.split_once('=') {
-                Some((_, value)) => value.trim().trim_matches(['\'', '"']).to_string(),
-                None => continue,
-            }
-        } else if trimmed.starts_with("function ")
-            || trimmed.starts_with("def ")
-            || trimmed.contains("() {")
-            || trimmed.contains("(){")
-        {
-            line.to_string()
-        } else {
-            continue;
-        };
-        for simple in shell::simples(&body) {
-            let (at, _) = shell::command_at(&simple.words);
-            if simple.words.get(at).map(String::as_str) != Some("ws") {
-                continue;
-            }
-            let rest = &simple.words[at + 1..];
-            let args: Vec<String> = rest
-                .iter()
-                .filter(|word| !is_placeholder(word))
-                .cloned()
-                .collect();
-            if args.is_empty() {
-                continue; // `ws "$@"`: nothing written here to check
-            }
+    let push = |line: usize, rest: &[String], out: &mut Vec<Invocation>| {
+        let rest = without_redirections(rest);
+        let plain = rest.first().is_some_and(|first| {
+            first.starts_with(|c: char| c.is_ascii_lowercase())
+                && first
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        });
+        if plain {
             out.push(Invocation {
-                path: format!("{path}:{}", n + 1),
+                path: format!("{path}:{line}"),
                 call: Call {
-                    args,
+                    args: rest
+                        .iter()
+                        .filter(|word| !is_placeholder(word))
+                        .cloned()
+                        .collect(),
                     python: true, // through the shell's `ws` function, whatever that runs
                     exec: false,
                     open_ended: rest.iter().any(|word| is_placeholder(word)),
                     by_path: false,
                 },
             });
+        }
+    };
+    let bare_ws = |simple: &Simple| -> Option<Vec<String>> {
+        let (at, _) = shell::command_at(&simple.words);
+        // `noglob ws …` (zsh) runs `ws` too.
+        let at = at + usize::from(simple.words.get(at).is_some_and(|word| word == "noglob"));
+        (simple.words.get(at).map(String::as_str) == Some("ws"))
+            .then(|| simple.words[at + 1..].to_vec())
+    };
+    // Aliases: the value is a command line of its own.
+    for (n, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let Some(rest) = trimmed
+            .strip_prefix("export ")
+            .unwrap_or(trimmed)
+            .strip_prefix("alias")
+            .filter(|rest| rest.starts_with([' ', '\t']))
+        else {
+            continue;
+        };
+        let Some((_, value)) = rest.split_once('=') else {
+            continue;
+        };
+        for simple in shell::simples(value.trim().trim_matches(['\'', '"'])) {
+            if let Some(rest) = bare_ws(&simple) {
+                push(n + 1, &rest, out);
+            }
+        }
+    }
+    // Everything else: wrapper bodies, on one line or many.
+    for simple in shell::simples(text) {
+        if let Some(rest) = bare_ws(&simple) {
+            push(simple.line, &rest, out);
         }
     }
 }
@@ -851,116 +908,98 @@ fn is_baseline(call: &Call, action: &str) -> bool {
     call.args.len() == 2 && call.args[0] == "baseline" && call.args[1] == action
 }
 
-/// A plain `exit` (or `return`) that always happens when it is reached.
-fn leaves(simple: &Simple) -> bool {
-    matches!(
-        simple.words.first().map(String::as_str),
-        Some("exit" | "return")
-    ) && !matches!(simple.before, Some("&&" | "||"))
-        && !simple.condition
-}
-
-/// The index of the command in `simples` that runs `ws baseline <action>` and is certain to
-/// be reached: at the top level of the text (not in a block, a function or a substitution),
-/// with no unconditional `exit` before it.
+/// The index of the command in `simples` that runs `ws baseline <action>` where the text
+/// reaches it: at the top level (not in a block, a function or a substitution), not behind
+/// `||` or `&&`, and with nothing before it that always leaves (a top-level `exit`, `return`
+/// or `exec` that is not itself behind `||`/`&&`) or that changes what leaving means (a
+/// `trap`). An early `exit` inside a guard's block, or behind a test, is ordinary and
+/// allowed. This is reading, not proof: it is used for the post-apply hook, where a miss
+/// costs a baseline recorded late, never a file.
 fn live_call(simples: &[Simple], action: &str) -> Option<usize> {
     for (at, simple) in simples.iter().enumerate() {
-        if simple.depth > 0 || simple.substituted {
-            continue;
-        }
-        if leaves(simple) {
-            return None;
-        }
-        if ws_call(simple).is_some_and(|call| is_baseline(&call, action)) {
+        let (command, exec) = shell::command_at(&simple.words);
+        let word = simple.words.get(command).map(String::as_str);
+        let certain = simple.depth == 0
+            && !simple.substituted
+            && !simple.condition
+            && !matches!(simple.before, Some("||" | "&&" | "|"));
+        if certain && ws_call(simple).is_some_and(|call| is_baseline(&call, action)) {
             return Some(at);
+        }
+        if word == Some("trap")
+            || (certain && (exec || matches!(word, Some("exit" | "return" | "goto"))))
+        {
+            return None;
         }
     }
     None
 }
 
-fn has_run(words: &[String], run: &[&str]) -> bool {
-    words
-        .windows(run.len())
-        .any(|window| window.iter().zip(run).all(|(a, b)| a == b))
+/// How a pre-apply hook may be written: the hook line, and (when it runs a task) the task's
+/// name and its body.
+struct PreForm {
+    os: Os,
+    line: &'static str,
+    /// The task the line runs and its whole body, comments and blank lines aside.
+    task: Option<(&'static str, &'static str)>,
 }
 
-/// Why this command text cannot be seen to pass a failed `ws baseline snapshot` on as a
-/// failure of its own, or `None` when it can. The shapes that count are few and plain on
-/// purpose; anything else is refused, since a hook that swallows the status lets an apply
-/// overwrite what could not be backed up.
+/// Every form of the pre-apply hook this binary knows to stop an apply when the backup
+/// fails. The hook is the one place where a mistake costs a person their file, and shell
+/// text cannot be judged in general: two attempts at recognising "shapes that pass a
+/// failure on" were each shown to accept scripts that swallow it. So nothing is judged.
+/// The hook line and its task are compared with these, exactly, and anything else fails.
 ///
-/// sh: `exec CALL`; CALL as the last command; `CALL || exit 3`; `if ! CALL; then … exit 3`;
-/// or CALL, then `rc=$?` at once, then `exit 3` (or `exit "$rc"`) before any other exit.
-/// cmd: CALL as the last command; or `CALL || ( … exit /b 3 … )`.
-fn cannot_stop(text: &str, os: Os) -> Option<String> {
-    let simples = shell::simples(text);
-    let Some(at) = live_call(&simples, "snapshot") else {
-        return Some(
-            "does not run `ws baseline snapshot` where it is certain to be reached (at the top \
-             level, before any exit)"
-                .to_string(),
-        );
-    };
-    let call = &simples[at];
-    let later = &simples[at + 1..];
-    let passes = match os {
-        Os::Windows => match call.after {
-            None => later.is_empty(),
-            Some("||") => later
-                .iter()
-                .any(|simple| has_run(&simple.words, &["exit", "/b", "3"])),
-            _ => false,
-        },
-        Os::Linux => {
-            let exit_3 = |simple: &Simple| simple.words == ["exit", "3"];
-            let exec = ws_call(call).is_some_and(|call| call.exec);
-            if exec {
-                true
-            } else if call.condition {
-                // `if ! CALL; then`: an `exit 3` inside the block that follows.
-                later
-                    .iter()
-                    .take_while(|simple| simple.depth > 0)
-                    .any(exit_3)
-            } else {
-                match call.after {
-                    Some("||") => later.first().is_some_and(exit_3),
-                    Some(_) => false,
-                    None => match later.first() {
-                        None => true, // the last command: its status is the script's
-                        Some(next) => {
-                            // `rc=$?` straight away, then `exit 3` or `exit "$rc"` before
-                            // any exit that always happens.
-                            let saved = next
-                                .words
-                                .first()
-                                .filter(|_| next.words.len() == 1)
-                                .and_then(|word| word.strip_suffix("=$?"));
-                            saved.is_some_and(|name| {
-                                let by_name = format!("${name}");
-                                for simple in &later[1..] {
-                                    if exit_3(simple) || simple.words == ["exit", by_name.as_str()]
-                                    {
-                                        return true;
-                                    }
-                                    if simple.depth == 0 && leaves(simple) {
-                                        return false; // some other exit comes first
-                                    }
-                                }
-                                false
-                            })
-                        }
-                    },
-                }
-            }
-        }
-    };
-    (!passes).then(|| {
-        "runs `ws baseline snapshot` but not in a form that passes its failure on (see \
-         check-repo's hook shapes: `CALL || exit 3`, `exec CALL`, `rc=$?` then `exit 3`, or on \
-         Windows `CALL || ( … exit /b 3 )`)"
-            .to_string()
-    })
+/// A change to the pre-apply hook therefore takes two steps, as any change that needs new
+/// program behaviour does (design 7): a release of this program that knows the new form,
+/// then the tree.
+const PRE_FORMS: &[PreForm] = &[
+    // Today: through the Python. Exit 3 from `ws.py` is passed on; anything else is 0.
+    PreForm {
+        os: Os::Linux,
+        line: "mise run --skip-tools dotfiles-snapshot",
+        task: Some((
+            "dotfiles-snapshot",
+            "root=\"$(cd \"$(dirname \"$(readlink -f \"$0\")\")/..\" && pwd)\"\n\
+             py=$(command -v python3) || {\n\
+             echo \"ws: no pre-apply backup (no python3 yet): the apply goes ahead without one\" >&2\n\
+             exit 0\n\
+             }\n\
+             \"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\n\
+             rc=$?\n\
+             [ \"$rc\" -eq 3 ] && exit 3\n\
+             exit 0",
+        )),
+    },
+    PreForm {
+        os: Os::Windows,
+        line: "mise run --skip-tools dotfiles-snapshot-win",
+        task: Some((
+            "dotfiles-snapshot-win",
+            "python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0",
+        )),
+    },
+    // The binary, run as the hook itself: its exit status (0, or 3 to stop) is the hook's.
+    PreForm {
+        os: Os::Linux,
+        line: "\"$HOME/.local/bin/ws\" baseline snapshot",
+        task: None,
+    },
+    PreForm {
+        os: Os::Windows,
+        line: "\"%LOCALAPPDATA%\\workstation\\bin\\ws.cmd\" baseline snapshot",
+        task: None,
+    },
+];
+
+/// A script's text with what cannot matter left out: comment lines, blank lines, and the
+/// space at either end of a line.
+fn body_of(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Whether command text reaches `ws baseline record`: a call certain to be reached, or a
@@ -973,10 +1012,12 @@ fn reaches_record(tree: &Tree, text: &str, os: Os, depth: usize) -> bool {
     if depth == 0 {
         return false;
     }
-    for simple in simples
-        .iter()
-        .filter(|simple| simple.depth == 0 && !simple.substituted)
-    {
+    for simple in simples.iter().filter(|simple| {
+        simple.depth == 0
+            && !simple.substituted
+            && !simple.condition
+            && !matches!(simple.before, Some("||" | "&&" | "|"))
+    }) {
         for (name, _) in mise_run(simple).unwrap_or_default() {
             if let Some(task) = tree.task(&name, os)
                 && task_runs(tree, &task)
@@ -1052,71 +1093,51 @@ fn hook_wiring(tree: &mut Tree) {
     tree.findings.extend(found);
 }
 
-/// Why the pre-apply hook line cannot be seen to stop an apply when the backup fails.
+/// Why this pre-apply hook is not one this binary knows to stop an apply when the backup
+/// fails, or `None` when it is one of `PRE_FORMS`.
 fn pre_hook_problem(tree: &Tree, line: &str, os: Os) -> Option<String> {
-    let simples = shell::simples(line);
-    // Its status is the last command's: that is the one that must run the snapshot, with
-    // nothing after it and nothing that makes it run only when another failed.
-    let Some(last) = simples.last() else {
-        return Some("is empty".to_string());
-    };
-    if last.after.is_some()
-        || matches!(last.before, Some("||" | "|"))
-        || last.depth > 0
-        || last.substituted
-    {
-        return Some(NOT_LAST.to_string());
+    const TWO_STEPS: &str = "A new form needs a ws release that knows it before the tree uses it.";
+    let forms: Vec<&PreForm> = PRE_FORMS
+        .iter()
+        .filter(|form| form.os == os && form.line == line.trim())
+        .collect();
+    if forms.is_empty() {
+        return Some(format!(
+            "is not a form this ws knows to stop an apply when the backup fails (it is compared \
+             exactly; nothing may be added to it). {TWO_STEPS}"
+        ));
     }
-    if ws_call(last).is_some_and(|call| is_baseline(&call, "snapshot")) {
-        return None; // run directly, as the hook's last command: its status is the hook's
+    let mut problem = None;
+    for form in forms {
+        // A form with no task is the hook line alone, which matched: `?` leaves with
+        // "no problem".
+        let (name, body) = form.task?;
+        let defined = tree.definitions(name, os);
+        match (tree.task(name, os), defined) {
+            (Some(task), 1) if !task_runs(tree, &task) => {
+                problem = Some(format!(
+                    "runs {}, which is not executable: mise skips it without a word",
+                    task.path
+                ));
+            }
+            (Some(task), 1) if body_of(&task.text) == body => return None,
+            (Some(task), 1) => {
+                problem = Some(format!(
+                    "runs {}, whose body is not a form this ws knows to pass a failed backup on (it \
+                     is compared exactly, comments and blank lines aside). {TWO_STEPS}",
+                    task.path
+                ));
+            }
+            (None, _) => problem = Some(format!("runs the task `{name}`, which is not defined")),
+            (Some(_), _) => {
+                problem = Some(format!(
+                    "runs the task `{name}`, which is defined more than once (a script and a \
+                     declared task): which one mise runs is not something to leave to chance"
+                ));
+            }
+        }
     }
-    const NOT_LAST: &str = "does not end with the command that runs the snapshot, so its failure would not be the \
-                            hook's (nothing may follow it: no `|| true`, no `; …`)";
-    let Some(tasks) = mise_run(last) else {
-        // Something else is last. If an earlier command was the one, say that.
-        let earlier = simples[..simples.len() - 1]
-            .iter()
-            .any(|simple| mise_run(simple).is_some() || ws_call(simple).is_some());
-        return Some(if earlier {
-            NOT_LAST.to_string()
-        } else {
-            "does not lead to `ws baseline snapshot`".to_string()
-        });
-    };
-    let mut problems = Vec::new();
-    for (name, extra) in &tasks {
-        let Some(task) = tree.task(name, os) else {
-            continue;
-        };
-        if live_call(&shell::simples(&task.text), "snapshot").is_none()
-            && !calls_in(&task.text)
-                .iter()
-                .any(|(_, call)| is_baseline(call, "snapshot"))
-        {
-            continue; // another task in the same `mise run`
-        }
-        if !extra.is_empty() {
-            return Some(format!(
-                "gives the task `{name}` arguments ({}), which it does not take",
-                extra.join(" ")
-            ));
-        }
-        if !task_runs(tree, &task) {
-            return Some(format!(
-                "runs {}, which is not executable: mise skips it without a word",
-                task.path
-            ));
-        }
-        // A task that passes the failure on settles it: the `?` leaves with "no problem".
-        let problem = cannot_stop(&task.text, os)?;
-        problems.push(format!("{}: {problem}", task.path));
-    }
-    Some(
-        problems
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "does not lead to `ws baseline snapshot`".to_string()),
-    )
+    problem
 }
 
 // --- the update entry --------------------------------------------------------------------
@@ -1386,12 +1407,15 @@ mod tests {
     }
 
     #[test]
-    fn a_wrapper_is_an_alias_or_a_one_line_definition() {
+    fn a_shell_files_own_ws_calls_are_found_wherever_they_are_written() {
         assert_eq!(
             wrappers("alias wse='ws edit'\nalias wsu=\"ws update\""),
             [list(&["edit"]), list(&["update"])]
         );
-        assert_eq!(wrappers("alias wse = ws edit"), [list(&["edit"])]);
+        assert_eq!(
+            wrappers("alias wse = ws edit\nexport alias wsb = ws bench list"),
+            [list(&["edit"]), list(&["bench", "list"])]
+        );
         assert_eq!(wrappers("wsa() { ws apply \"$@\"; }"), [list(&["apply"])]);
         assert_eq!(
             wrappers("def --wrapped wse [...args: string@ws-targets] { ws edit ...$args }"),
@@ -1401,77 +1425,84 @@ mod tests {
             wrappers("function wsa { ws apply @args }"),
             [list(&["apply"])]
         );
-        assert_eq!(wrappers("def wsh [] { ws help }"), [list(&["help"])]);
-        // The palette with search words, prose, comments and run-time arguments are not.
+        // A body on several lines, in each shell's way of writing one.
+        assert_eq!(wrappers("wsh() {\n  ws help\n}"), [list(&["help"])]);
         assert_eq!(
             wrappers(
-                "# ws then something\necho \"run ws reconcile in a terminal\"\nwsx() { ws \"$@\"; }\n    ws tmux\necho hi; ws palette search words\nprint ws templates"
+                "function ws-targets {\n        (ws status --json | ConvertFrom-Json).files\n}"
+            ),
+            [list(&["status", "--json"])]
+        );
+        assert_eq!(
+            wrappers(
+                "def ws-targets [] {\n    try { ws status --json | from json } catch { [] }\n}"
+            ),
+            [list(&["status", "--json"])]
+        );
+        assert_eq!(
+            wrappers("wsq() { noglob ws reconcile --list >/dev/null 2>&1; }"),
+            [list(&["reconcile", "--list"])]
+        );
+        // Arguments given at run time, prose and comments give nothing to check.
+        assert_eq!(
+            wrappers(
+                "# ws then something\necho \"run ws reconcile in a terminal\"\nwsx() { ws \"$@\"; }\nws $args\nprint ws templates"
             ),
             Vec::<Vec<String>>::new()
         );
     }
 
     #[test]
-    fn only_a_plain_shape_is_taken_to_pass_the_snapshots_failure_on() {
-        let call = "\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot";
-        let native = "\"$HOME/.local/bin/ws\" baseline snapshot";
-        for ok in [
-            format!(
-                "py=$(command -v python3) || {{\n  echo none >&2\n  exit 0\n}}\n{call}\nrc=$?\n[ \"$rc\" -eq 3 ] && exit 3\nexit 0\n"
-            ),
-            format!("{native} || exit 3\n"),
-            format!("exec {native}\n"),
-            format!("{native}\n"),
-            format!("if ! {native}; then\n  echo stopping >&2\n  exit 3\nfi\nexit 0\n"),
-            format!(
-                "WS_REPO=\"$root\" {native}\nstatus=$?\nif [ \"$status\" -ne 0 ]; then exit 3; fi\n"
-            ),
-            format!("{native}\nrc=$?\nexit \"$rc\"\n"),
-        ] {
-            assert_eq!(cannot_stop(&ok, Os::Linux), None, "{ok}");
-        }
-        for swallowed in [
-            format!("{call} || true\n[ \"$rc\" -eq 3 ] && exit 3\n"),
-            format!("{call}\nexit 0\n"),
-            format!("exit 0\n{call}\n"),
-            format!("if false; then\n  {call}\nfi\n"),
-            format!("echo {call}\n"),
-            format!("cat <<EOF\n{call}\nEOF\n"),
-            format!("exit 0 # {call}\n"),
-            format!("{call} || :\n"),
-            format!("{call}; true\n"),
-            format!("{call} &\n"),
-            format!("{call}\necho done\nrc=$?\n[ \"$rc\" -eq 3 ] && exit 3\n"),
-            format!("{call}\nrc=$?\nexit 0\n[ \"$rc\" -eq 3 ] && exit 3\n"),
-            format!("snap() {{ {call}; }}\n"),
-            format!("x=$({call})\n"),
-            "\"$ws\" baseline snapshot || exit 3\n".to_string(),
-            format!("{} baseline status || exit 3\n", "\"$HOME/.local/bin/ws\""),
-        ] {
-            assert!(cannot_stop(&swallowed, Os::Linux).is_some(), "{swallowed}");
-        }
-        let win = "python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot";
+    fn redirections_are_not_arguments() {
         assert_eq!(
-            cannot_stop(
-                &format!("{win} || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0"),
-                Os::Windows
+            calls(
+                "\"$HOME/.local/bin/ws\" baseline snapshot >&2 2>/dev/null </dev/null > log 2>> errors"
             ),
-            None
+            [(list(&["baseline", "snapshot"]), false)]
         );
-        assert_eq!(cannot_stop(win, Os::Windows), None);
+    }
+
+    #[test]
+    fn a_script_is_compared_without_its_comments_and_blank_lines() {
         assert_eq!(
-            cannot_stop("ws.cmd baseline snapshot || exit /b 3", Os::Windows),
-            None
+            body_of("#!/usr/bin/env bash\n#MISE hide=true\n\n  a b\r\n# note\n\tc\n"),
+            "a b\nc"
         );
-        for swallowed in [
-            format!("{win} & exit /b 0"),
-            format!("{win} || exit /b 0"),
-            "exit /b 0".to_string(),
-            format!("echo {win}"),
+        // A trailing comment is part of a line, and so of the comparison.
+        assert_ne!(body_of("a b # note"), body_of("a b"));
+    }
+
+    #[test]
+    fn a_record_call_counts_only_where_the_text_reaches_it() {
+        let call = "\"$py\" \"$root/scripts/ws/ws.py\" baseline record";
+        // (`true && exit 0` before it is not told from an honest `[ -x … ] || exit 0`.)
+        for reached in [
+            format!("py=$(command -v python3) || {{\n  exit 0\n}}\n{call} || true\n"),
+            format!("chmod 700 ~/.ssh 2>/dev/null || true; {call}\n"),
+            "\"$HOME/.local/bin/ws\" baseline record\n".to_string(),
         ] {
             assert!(
-                cannot_stop(&swallowed, Os::Windows).is_some(),
-                "{swallowed}"
+                live_call(&shell::simples(&reached), "record").is_some(),
+                "{reached}"
+            );
+        }
+        for missed in [
+            format!("true || {call}\n"),
+            format!("false && {call}\n"),
+            format!("exit 0\n{call}\n"),
+            format!("trap 'exit 0' EXIT\n{call}\n"),
+            format!("exec true\n{call}\n"),
+            format!("if false; then\n  {call}\nfi\n"),
+            format!("never() {{ {call}; }}\n"),
+            format!("echo {call}\n"),
+            format!("x=$({call})\n"),
+            format!("cat <<EOF\n{call}\nEOF\n"),
+            format!("x='\n{call}\n'\n"),
+        ] {
+            assert_eq!(
+                live_call(&shell::simples(&missed), "record"),
+                None,
+                "{missed}"
             );
         }
     }

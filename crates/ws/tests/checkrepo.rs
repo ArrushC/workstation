@@ -64,11 +64,11 @@ impl Tree {
         );
         tree.write(
             "tasks/dotfiles-snapshot",
-            "#!/usr/bin/env bash\n# ws.py exits 3, passed through.\npy=$(command -v python3) || exit 0\n\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\nrc=$?\n[ \"$rc\" -eq 3 ] && exit 3\nexit 0\n",
+            "#!/usr/bin/env bash\n#MISE hide=true\n# ws.py exits 3, passed through.\nroot=\"$(cd \"$(dirname \"$(readlink -f \"$0\")\")/..\" && pwd)\"\npy=$(command -v python3) || {\n  echo \"ws: no pre-apply backup (no python3 yet): the apply goes ahead without one\" >&2\n  exit 0\n}\n\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\nrc=$?\n[ \"$rc\" -eq 3 ] && exit 3\nexit 0\n",
         );
         tree.write(
             "tasks/dotfiles-baseline",
-            "#!/usr/bin/env bash\npy=$(command -v python3) || exit 0\n\"$py\" \"$root/scripts/ws/ws.py\" baseline record || true\n",
+            "#!/usr/bin/env bash\npy=$(command -v python3) || {\n  echo \"ws baseline: no python3 yet: skipped\" >&2\n  exit 0\n}\n\"$py\" \"$root/scripts/ws/ws.py\" baseline record || true\n",
         );
         tree.write(
             "tasks/update",
@@ -114,9 +114,15 @@ impl Tree {
             "jq = \"1.8.2\"\n",
             &format!("jq = \"1.8.2\"\n{}\n", pin_line("0.1.6")),
         );
-        tree.write(
-            "tasks/dotfiles-snapshot",
-            "#!/usr/bin/env bash\nws=\"$HOME/.local/bin/ws\"\n\"$HOME/.local/bin/ws\" baseline snapshot || exit 3\n",
+        tree.replace(
+            "config.linux.toml",
+            "\"pre-dotfiles\" = \"mise run --skip-tools dotfiles-snapshot\"",
+            "\"pre-dotfiles\" = '\"$HOME/.local/bin/ws\" baseline snapshot'",
+        );
+        tree.replace(
+            "config.windows.toml",
+            "pre-dotfiles = \"mise run --skip-tools dotfiles-snapshot-win\"",
+            "pre-dotfiles = '\"%LOCALAPPDATA%\\workstation\\bin\\ws.cmd\" baseline snapshot'",
         );
         tree.write(
             "tasks/dotfiles-baseline",
@@ -501,6 +507,26 @@ fn each_broken_contract_is_named() {
             "dotfiles/zshrc.tera:8",
             "`ws frobnicate`",
         ),
+        (
+            "subcommands in use",
+            false,
+            |t| t.replace("dotfiles/zshrc.tera", "  ws help\n", "  ws helpp\n"),
+            "dotfiles/zshrc.tera:9",
+            "`ws helpp`",
+        ),
+        (
+            "subcommands in use",
+            false,
+            |t| {
+                t.replace(
+                    "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera",
+                    "(ws status --json",
+                    "(ws stat --json",
+                )
+            },
+            "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera:3",
+            "`ws stat`",
+        ),
         // --- forwarding target
         (
             "forwarding target",
@@ -581,7 +607,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "does not lead to `ws baseline snapshot`",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -615,7 +641,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "failure would not be the",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -628,7 +654,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "failure would not be the",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -641,7 +667,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "failure would not be the",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -654,7 +680,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "does not lead to",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -667,7 +693,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "arguments (--help)",
+            "not a form this ws knows",
         ),
         // The task swallows it, each way; or never reaches the call.
         (
@@ -681,7 +707,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "not in a form that passes its failure on",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -694,7 +720,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "not in a form that passes its failure on",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -702,12 +728,12 @@ fn each_broken_contract_is_named() {
             |t| {
                 t.replace(
                     "tasks/dotfiles-snapshot",
-                    "py=$(command -v python3) || exit 0\n",
-                    "exit 0\n",
+                    "py=$(command -v python3) || {",
+                    "exit 0\npy=$(command -v python3) || {",
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "certain to be reached",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -720,7 +746,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "certain to be reached",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -733,7 +759,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "does not lead to",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -746,7 +772,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "does not lead to",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -759,7 +785,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.windows.toml [bootstrap.hooks] pre-dotfiles",
-            "not in a form that passes its failure on",
+            "not a form this ws knows",
         ),
         // Each OS's hook is read as that OS runs it.
         (
@@ -769,7 +795,7 @@ fn each_broken_contract_is_named() {
                 t.replace("config.windows.toml", "run_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0'\nrun = \"true\"", "run_windows = 'exit /b 0'\nrun = 'python ws.py baseline snapshot'")
             },
             "config.windows.toml [bootstrap.hooks] pre-dotfiles",
-            "does not lead to",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -782,7 +808,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "does not lead to",
+            "not a form this ws knows",
         ),
         (
             "hook wiring",
@@ -809,6 +835,123 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        // One character of the task away from the known form, and things added to it.
+        (
+            "hook wiring",
+            false,
+            |t| t.replace("tasks/dotfiles-snapshot", "-eq 3", "-eq 0"),
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "py=$(command",
+                    "trap 'exit 0' EXIT\npy=$(command",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| t.replace("tasks/dotfiles-snapshot", "rc=$?\n", "rc=$?\nrc=0\n"),
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"! mise run --skip-tools dotfiles-snapshot\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"mise run --dry-run dotfiles-snapshot\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"exit 0; mise run --skip-tools dotfiles-snapshot\"",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace("config.windows.toml", "run_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot", "run_windows = 'if 1==0 python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot")
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        // The same task defined twice: mise picks one, and which is not left to chance.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "[bootstrap.hooks]",
+                    "[tasks.dotfiles-snapshot]\nrun = \"true\"\n\n[bootstrap.hooks]",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "defined more than once",
+        ),
+        // The post hook: a record that the text does not reach.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "mise run --skip-tools dotfiles-baseline || true",
+                    "true || mise run --skip-tools dotfiles-baseline",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-baseline",
+                    "py=$(command",
+                    "exit 0\npy=$(command",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] post-dotfiles",
             "does not lead to",
         ),
         // --- update entry
