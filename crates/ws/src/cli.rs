@@ -24,7 +24,16 @@ pub const NATIVE: &[&str] = &[
 ];
 
 /// Commands that exist only here; the Python never had them.
-pub const OWN: &[&str] = &["--version", "check-repo"];
+pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
+
+/// The Python's commands this program still hands to it. `check-repo` holds a tree to this
+/// list: each must be in the tree's Python, and anything else a tree runs must be native.
+/// (An unknown first word is the palette's search, which is the Python's too, but nothing a
+/// hook or a task should ever run.)
+pub const FORWARDED: &[&str] = &[
+    "actions", "backup", "bench", "complete", "debug", "health", "help", "open", "resume", "runs",
+    "services", "_preview",
+];
 
 pub fn main(args: Vec<OsString>) -> ExitCode {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or("");
@@ -34,6 +43,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
             ExitCode::SUCCESS
         }
         "check-repo" => check_repo(&args[1..]),
+        "activate" => crate::pointer::main(&args[1..]),
         "edit" | "diff" | "status" | "record" | "update" => commands::delegated(first, &args[1..]),
         "baseline" => baseline(&args[1..]),
         "apply" => crate::dotfiles::apply::main(&args[1..], pin_refusal()),
@@ -75,19 +85,45 @@ fn pin_refusal() -> Option<String> {
     version::refusal(&version::current(), version::is_dev(), pinned.as_deref())
 }
 
-/// Phase 1 replaces this with real checks (plan, task 7.1). Until then it accepts every tree
-/// and says so on each run, so nothing can mistake it for a guarantee.
+/// Can this binary operate that tree? Exit 0 with no findings, 1 with any, 2 for misuse.
+/// An older binary than the tree pins refuses outright: it cannot judge a newer tree.
 fn check_repo(args: &[OsString]) -> ExitCode {
-    if args.len() != 1 {
-        eprintln!("usage: ws check-repo <dir>");
+    let as_json = args.iter().any(|arg| arg == "--json");
+    let dirs: Vec<&OsString> = args.iter().filter(|arg| *arg != "--json").collect();
+    let [dir] = dirs.as_slice() else {
+        eprintln!("usage: ws check-repo [--json] <dir>");
         return ExitCode::from(2);
-    }
+    };
+    let dir = Path::new(dir);
     // The pin that matters is the one in the tree being asked about.
-    guarded(Some(Path::new(&args[0])), || {
-        eprintln!(
-            "ws check-repo: placeholder, no compatibility guarantee yet (asked about {})",
-            args[0].to_string_lossy()
-        );
-        ExitCode::SUCCESS
+    guarded(Some(dir), || {
+        let findings = crate::checkrepo::run(dir);
+        if as_json {
+            println!("{}", crate::checkrepo::as_json(&findings));
+        } else if findings.is_empty() {
+            println!(
+                "ws check-repo: ws {} can operate {}",
+                version::current(),
+                dir.display()
+            );
+        } else {
+            for finding in &findings {
+                println!(
+                    "{}: {}: {}",
+                    finding.contract, finding.path, finding.message
+                );
+            }
+            eprintln!(
+                "ws check-repo: ws {} cannot operate {}: {} finding(s)",
+                version::current(),
+                dir.display(),
+                findings.len()
+            );
+        }
+        if findings.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        }
     })
 }

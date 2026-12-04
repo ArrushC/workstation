@@ -1522,6 +1522,102 @@ fn a_line_edit_that_is_no_longer_what_was_shown_is_not_applied() {
     assert!(host.backup_sets().is_empty());
 }
 
+// --- what a path is, not only what it holds ------------------------------------------------
+
+/// A program to run once the backups are written: the test's stand-in for something else
+/// changing the filesystem at that moment.
+#[cfg(unix)]
+fn meanwhile(host: &Host, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = host.dir.join("meanwhile.sh");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_becomes_another_kind_of_thing_while_the_backup_is_written_stops_it() {
+    // The content a check would read is the same, or there is none to read: what changed
+    // is what the path is.
+    let cases = [
+        (
+            "live becomes a link to the same content",
+            "cp \"$LIVE\" \"$LIVE.real\"; rm \"$LIVE\"; ln -s \"$LIVE.real\" \"$LIVE\"",
+        ),
+        ("live becomes a directory", "rm \"$LIVE\"; mkdir \"$LIVE\""),
+        (
+            "the source becomes a directory",
+            "rm \"$SRC\"; mkdir \"$SRC\"",
+        ),
+        (
+            "the source becomes a link to the same content",
+            "cp \"$SRC\" \"$SRC.real\"; rm \"$SRC\"; ln -s \"$SRC.real\" \"$SRC\"",
+        ),
+    ];
+    for (n, (what, change)) in cases.into_iter().enumerate() {
+        let (host, conf, app) = a_directory(&format!("kind-{n}"));
+        let (live, src) = (app.join("a.toml"), conf.join("a.toml"));
+        host.write(&live, b"a local\n");
+        let mut command = rec(&host, &["--apply", "~/.config/app/a.toml", "--yes"]);
+        command
+            .env("WS_DEBUG_RUN_AFTER_BACKUP", meanwhile(&host, change))
+            .env("LIVE", &live)
+            .env("SRC", &src);
+        let seen = Seen::of(command.output().unwrap());
+        assert_eq!(seen.code, 1, "{what}: {seen:?}");
+        assert!(
+            seen.err
+                .contains("changed while the backup was being written"),
+            "{what}: {seen:?}"
+        );
+        // Nothing was written over whatever is there now.
+        if live.is_file() {
+            assert_eq!(text(&live), "a local\n", "{what}");
+        }
+        assert_eq!(
+            std::fs::read(&host.backup_sets()[0].1[0].backup).unwrap(),
+            b"a local\n",
+            "{what}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_line_edit_is_checked_again_after_its_backup() {
+    let (host, bashrc) = a_pending_line_edit("edit-after-backup");
+    let change = meanwhile(&host, "printf 'saved meanwhile\\n' >> \"$HOME/.bashrc\"");
+    let mut command = rec(&host, &[]);
+    {
+        use std::io::Write;
+        use std::process::Stdio;
+        command
+            .env_remove("WS_NONINTERACTIVE")
+            .env("WS_DEBUG_TTY", "1")
+            .env("WS_DEBUG_RUN_AFTER_BACKUP", change)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"a\n").unwrap();
+        let seen = Seen::of(child.wait_with_output().unwrap());
+        assert!(
+            seen.err
+                .contains("changed while the backup was being written"),
+            "{seen:?}"
+        );
+        assert!(seen.err.contains("mise was not run"), "{seen:?}");
+        assert!(seen.out.contains("    restore: cp -- "), "{seen:?}");
+    }
+    assert_eq!(calls(&host, "dot apply"), 0);
+    assert_eq!(text(&bashrc), "# mine, as it is\nsaved meanwhile\n");
+    assert_eq!(
+        std::fs::read(&host.backup_sets()[0].1[0].backup).unwrap(),
+        b"# mine, as it is\n"
+    );
+}
+
 // --- the same through the Python, compared ------------------------------------------------
 
 #[cfg(unix)]

@@ -735,28 +735,137 @@ asked to look (`dot status`, `dot diff`) differs by design.
 Deviations from the plan, stage 6: none in what was built. `reconcile::execute` takes the
 plan, the store and the home; `Plan` carries the item, whose fingerprints are the plan's.
 
-## Qualifications to settle before production activation (stage 7)
+## Stage 7.1: `check-repo`, the gate, and the pointer (release 0.1.6)
 
-Raised by the owner at stage 3; neither blocks the stages before activation.
+Entry: stage 6's release verified. `ws-v0.1.5` is published, immutable, built from `e3fbee7`,
+and `gh attestation verify` passes for both assets. The pin job rewrote draft PR #175 to
+0.1.5. On it: `pinned-binary-linux` (AlmaLinux 8 and 9) and `pinned-binary-windows` pass,
+the full-toolbelt `linux` and `windows` jobs pass, and `production-pin` fails by design.
 
-- **What is and is not atomic.** Each file is written atomically and survives the process
-  dying. That is a statement about one file. The index, the blobs and the directory entries
-  are not made consistent as a group against power loss: after a power cut the index may be
-  the previous one while a newer blob exists (harmless: unreferenced blobs are cleaned up),
-  or, since a blob is written and flushed before the index that names it, never the reverse
-  through this program's own writes. No claim beyond that is made, and none is tested.
-- **Windows path equivalence.** "Two different files never share one backup copy" is shown
-  for paths compared byte for byte. On a case-insensitive filesystem `~/File` and `~/file`
-  are one file but two spellings; they would be given two places in a set that are the same
-  place on disk. To settle before activation: whether mise can report one file under two
-  spellings, and, if it can, compare destinations case-insensitively on Windows.
+No feature of the dotfile core changes in this stage. What it adds: the compatibility gate
+(`ws check-repo`), the pointer (`ws activate`), and the safety items carried from earlier
+stages. Nothing in the tree runs `ws activate` yet, and no hook or wrapper uses the binary:
+production activation is off.
 
-- **A clean full-toolbelt install.** On the pin PR for 0.1.2 the `disk-budget` Linux job
-  failed on an HTTP 502 from mise's version service for an unrelated tool (`television`); in
-  the same run `ws` 0.1.2 and 116 other tools installed. Not caused by this work, and not a
-  blocker for the stages before activation; but the pin PR that is to be merged must show
-  that job passing on both platforms first. (On the pin PRs for 0.1.3 and 0.1.4 both
-  passed; the requirement stands for the PR that is merged.)
+### `ws check-repo <dir>`: seven contracts
+
+The question is "can this binary operate that tree", not "does it parse". Each contract
+reads what the binary relies on, follows it where it leads, and names the file.
+
+| Contract | What is read | Fails when |
+|---|---|---|
+| tool entry | `[tools]` in `config.toml` | the entry has no MAJOR.MINOR.PATCH version, is below the floor (0.1.0), has another `version_prefix`, or lacks either platform's exact asset pattern; or there is no entry and something in the tree runs the binary |
+| subcommands in use | every `ws` command in `tasks/*`, in each config's task `run`/`run_windows` and bootstrap hooks, in the action catalogue's `ws = [...]`, and in the four shell files' aliases and wrappers | the subcommand is neither native nor forwarded by this binary; `reconcile` is given an option it lacks; `baseline` an action it lacks; `apply` an argument it would refuse (its own `refused_argument`); `activate` an argument; or a task runs the binary with no subcommand |
+| forwarding target | `scripts/ws/ws.py`, `wslib/cli.py`, `wslib/core.py` | one is missing; the tree's Python lacks a command this binary forwards (its `SUBCOMMANDS`, parsed), or `_preview`; or it does not hand native commands back |
+| hook wiring | `[bootstrap.hooks]` of `config.linux.toml` and `config.windows.toml` | `pre-dotfiles` or `post-dotfiles` is not declared; it does not lead, through any `mise run` task it names, to `ws baseline snapshot` / `record`; or the pre-apply hook ends in `|| true` |
+| update entry | `tasks/update`, `[tasks.update-windows]` | either is missing |
+| dotfile entries | `[dotfiles]` of all three configs | a whole-file entry is not `copy` or `template`, has no source, or has an `exclude` that is not a list of strings (line and block edits are mise's own and are passed over) |
+| state format | `VERSION` in the tree's `wslib/baseline.py` and `crates/ws/src/dotfiles/store.rs` | it is not the version this binary writes, or is not stated |
+
+A config that cannot be read at all is its own finding. Exit 0 with none, 1 with any, 2 for
+misuse; `--json` lists `{contract, path, message}`.
+
+**Both forms of the repository.** A `ws` command is recognised as the Python named as an
+argument (`"$py" ".../ws.py" baseline snapshot`) or as the binary at the start of a command
+by any path (`"$HOME/.local/bin/ws" baseline record`, `ws.cmd …`). A tree in today's form
+(nothing pinned, everything through the Python) passes; so does one in the form it is
+heading for. A path held in a shell variable is not seen, so a hook written that way fails
+the hook-wiring contract rather than passing unread: stage 8 must write its hooks in a
+recognised form, and this is what will tell it so.
+
+**Older binaries, newer checkouts.** A released binary older than the tree's pin refuses
+before reading anything and names the recovery command (`mise -C ~ run update`), as since
+stage 2. A binary newer than the pin, or a development build, runs the check.
+
+**The gate in CI.** The install check that already runs on every PR (`scripts/ws-install-
+check.sh` and `.ps1`, jobs `pinned-binary-*`) installs the binary a tree pins and runs its
+`check-repo` on that tree. Until now that was a placeholder that accepted everything. From
+the release of 0.1.6 it is these contracts. **Not yet exercised:** a released binary with
+the real `check-repo` has not run in that job; the pin PR for 0.1.6 will be the first.
+
+Tests (`crates/ws/tests/checkrepo.rs`, 11, and 4 unit tests of the scanner):
+`a_tree_in_todays_form_passes`, `a_tree_in_the_native_form_passes`,
+`each_broken_contract_is_named` (36 trees, each broken in one way; each must report exactly
+that contract, at that path, in those words), `what_is_not_a_call_is_not_checked` (comments,
+prose, `ws "$@"`), `the_real_checkout_passes`, `the_real_checkout_with_a_pin_passes` (the
+tree the pin PR proposes, and the same tree with a wrong pin failing).
+
+Found while writing it: this host's live checkout, which is several stages behind `main`,
+fails the forwarding-target contract against a current binary ("does not hand native
+commands back"). That is the contract working: a binary must not be put in front of a
+checkout that old.
+
+### `ws activate`: the pointer
+
+| Property | How it is held | Test |
+|---|---|---|
+| Only the pinned release | A development build, a checkout that pins nothing, and a version that is not the pin (older or newer) are refused; the refusal names `mise -C ~ run update` | `activate_refuses_when_not_the_pin`, `only_the_pinned_release_is_activated` |
+| Atomic | The new link is made under a temporary name and renamed over the old one; eight activations at once all succeed and leave one whole link and nothing beside it | `activate_is_atomic_and_idempotent` |
+| Idempotent | When the pointer already names this binary nothing is written (the link's time does not move) | same |
+| Never over somebody else's file | A regular file, a directory, or a link to anything `ws` did not record putting there is left alone, with the way forward said; nothing is claimed in the record either | `activate_refuses_a_foreign_file` |
+| Moves only its own | A link is replaced only when its target is one `ws activate` recorded (`<state>/ws-pointer`); with the record lost, a link that already names this binary is accepted and one that names another is refused | `activate_moves_its_own_pointer_and_only_its_own` |
+| Windows form | `ws.path` (one line) and `ws.cmd`, written by rename; a `ws.cmd` with other content, or a directory in a file's place, is refused | `the_file_pointer_is_written_once_and_moves_with_the_version`, `a_launcher_that_is_not_ours_is_left_alone` (every platform); `activate_writes_the_path_file_and_the_launcher` (Windows CI: the launcher runs the binary) |
+
+Process death and power loss, stated once for the pointer and unchanged for the store: a
+rename is all or nothing, so whenever the process dies the pointer is the old one or the new
+one, whole. After a power cut the directory entry may still be the old one, as if the
+activation had not happened; it is never a mixture. Nothing promises the newest write
+survives a power cut.
+
+### Carried items, settled here
+
+- **Windows backup destinations** (qualification from stage 3). On a filesystem that
+  compares names without case, two destinations that differ only in case are one place. A
+  second file arriving there is refused unless it is the same file under another spelling
+  (asked of the filesystem, never assumed: a directory can be case-sensitive), in which
+  case it shares the copy it already has. `two_spellings_of_one_place_never_lose_a_copy`
+  (the decision, on every platform), `on_windows_one_file_under_two_spellings_is_one_copy`
+  (Windows CI).
+- **What a path is, not only what it holds.** A fingerprint now includes whether the path
+  is a symbolic link, so a file swapped for a link to the same content, or for a directory,
+  between the checks is a change: `a_path_that_becomes_another_kind_of_thing_while_the_
+  backup_is_written_stops_it` (four swaps, live and source).
+- **The picker's line and block edits** are looked at again after their backup, the file by
+  fingerprint and the edit by mise's status, before mise is run:
+  `a_line_edit_is_checked_again_after_its_backup`.
+- **Crash safety and power loss** (qualification from stage 3): the statement in
+  `core/fs.rs` stands as written and is repeated for the pointer above. Each file is
+  written whole or not at all when a process dies. The index, the blobs and directory
+  entries are not made consistent as a group against power loss; the one ordering kept is
+  that a blob is flushed before the index that names it. No test claims more.
+
+All suites: Rust 289 tests across the workspace; Python 149 both ways.
+
+**Not verified:**
+
+- The released 0.1.6 binary's `check-repo` in the `pinned-binary-*` jobs (above).
+- `ws activate` from a real mise install directory on any host; from a Windows host by
+  hand; with `~/.local/bin` on a different filesystem from the binary (a symbolic link does
+  not care, but it was not tried).
+- Whether mise can report one file under two spellings on Windows. The backup set no
+  longer depends on the answer.
+
+Deviations from the plan, stage 7.1:
+
+- The failing trees are built in the test from one passing tree, each broken in one way,
+  rather than kept as directories under `crates/ws/tests/checkrepo/`.
+- `ws-compat.yml` is unchanged: the step that runs the pinned binary's `check-repo` on the
+  PR's tree was already there from phase 0, inside the install-check scripts.
+- `WS_POINTER_DIR` overrides where the pointer is written (tests; a host whose bin
+  directory is elsewhere).
+
+## Qualifications raised before production activation: where each stands
+
+- **What is and is not atomic** (stage 3): settled as a statement, under "Carried items" in
+  stage 7.1. No code changed.
+- **Windows path equivalence for backup destinations** (stage 3): settled in code, stage 7.1.
+- **`--self-update` through `ws apply`** (stage 5): refused since stage 6.
+- **A clean full-toolbelt install on the pin PR that is merged**: open. The `linux` and
+  `windows` jobs passed on the pin PRs for 0.1.3, 0.1.4 and 0.1.5 (an earlier run for 0.1.2
+  failed on an HTTP 502 for an unrelated tool). The requirement is on the pin PR that is
+  actually merged.
+- **Real-host checks by the owner** (EL8 with a directory account, Windows, with what
+  endpoint security says): open, part of stage 7.2.
 
 ## Known, to resolve before stage 9
 

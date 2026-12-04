@@ -93,22 +93,28 @@ impl BackupSet {
                 dir
             }
         };
-        let dest = dir.join(&rel);
-        let copy = manifest_text(&dest, "the backup copy")?;
+        let mut dest = dir.join(&rel);
         // Two different files must never share one copy: the second would overwrite the
         // first's backup. (The same file saved again replaces its own copy, as before.)
-        if let Some((other, _)) = self
-            .saved
-            .iter()
-            .find(|(saved, at)| *at == dest && saved != path)
-        {
-            return Err(invalid(format!(
-                "{} and {} would share one backup copy ({}); refusing to overwrite a backup",
-                other.display(),
-                path.display(),
-                dest.display()
-            )));
+        // Windows compares names without case, so `File` and `file` are one copy there:
+        // allowed only when they are one file under two spellings, and refused otherwise.
+        let same_file = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        };
+        match clash(&self.saved, path, &dest, cfg!(windows), same_file) {
+            Clash::None => {}
+            Clash::SameFile(existing) => dest = existing,
+            Clash::Refuse(other) => {
+                return Err(invalid(format!(
+                    "{} and {} would share one backup copy ({}); refusing to overwrite a backup",
+                    other.display(),
+                    path.display(),
+                    dest.display()
+                )));
+            }
         }
+        let copy = manifest_text(&dest, "the backup copy")?;
         // One level at a time: creating all the parents at once would leave them 0755.
         let mut level = dir.clone();
         if let Some(parent) = rel.parent() {
@@ -181,6 +187,43 @@ impl BackupSet {
             }
         }
     }
+}
+
+/// What saving `path` at `dest` would do to the copies already in the set.
+#[derive(Debug, PartialEq, Eq)]
+enum Clash {
+    /// Nothing is in the way, or it is this same path saved again.
+    None,
+    /// The place is taken by this same file under another spelling: use that copy's path.
+    SameFile(PathBuf),
+    /// The place is taken by another file, named here.
+    Refuse(PathBuf),
+}
+
+/// `fold`: the filesystem compares names without case (Windows), so two destinations that
+/// differ only in case are one place. Two originals that differ only in case are then
+/// usually one file, but not always (a directory can be made case-sensitive), so it is asked
+/// (`same_file`) and never assumed.
+fn clash(
+    saved: &[(PathBuf, PathBuf)],
+    path: &Path,
+    dest: &Path,
+    fold: bool,
+    same_file: impl Fn(&Path, &Path) -> bool,
+) -> Clash {
+    let folded = |path: &Path| path.to_string_lossy().to_lowercase();
+    for (original, at) in saved {
+        let same_place = at == dest || (fold && folded(at) == folded(dest));
+        if !same_place || original == path {
+            continue;
+        }
+        return if fold && folded(original) == folded(path) && same_file(original, path) {
+            Clash::SameFile(at.clone())
+        } else {
+            Clash::Refuse(original.clone())
+        };
+    }
+    Clash::None
 }
 
 /// The file's permission bits in octal (`0644`); empty on Windows or when it is gone.
@@ -355,6 +398,88 @@ pub fn backup_sets(store_root: &Path) -> Vec<(PathBuf, Vec<Entry>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Windows itself: one file saved under two spellings is one copy, listed twice.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_one_file_under_two_spellings_is_one_copy() {
+        let dir = std::env::temp_dir().join(format!("ws-backup-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("File.txt"), b"first").unwrap();
+        let mut set = BackupSet::new(&dir.join("store"), "test", &dir.join("repo"), &home);
+        let first = set.save(&home.join("File.txt"), None, "").unwrap().unwrap();
+        std::fs::write(home.join("File.txt"), b"second").unwrap();
+        let second = set.save(&home.join("file.TXT"), None, "").unwrap().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(std::fs::read(&second).unwrap(), b"second");
+        assert_eq!(set.saved.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_spellings_of_one_place_never_lose_a_copy() {
+        let saved = vec![(PathBuf::from("/h/File"), PathBuf::from("/set/home/File"))];
+        let (yes, no) = (|_: &Path, _: &Path| true, |_: &Path, _: &Path| false);
+        // The same path again: its own copy is replaced.
+        assert_eq!(
+            clash(
+                &saved,
+                Path::new("/h/File"),
+                Path::new("/set/home/File"),
+                true,
+                no
+            ),
+            Clash::None
+        );
+        // Where names keep their case, `file` is another file with another copy.
+        assert_eq!(
+            clash(
+                &saved,
+                Path::new("/h/file"),
+                Path::new("/set/home/file"),
+                false,
+                no
+            ),
+            Clash::None
+        );
+        // Where they do not: one file under two spellings shares the copy it already has,
+        assert_eq!(
+            clash(
+                &saved,
+                Path::new("/h/file"),
+                Path::new("/set/home/file"),
+                true,
+                yes
+            ),
+            Clash::SameFile(PathBuf::from("/set/home/File"))
+        );
+        // and two different files (a case-sensitive directory) are refused, not overwritten.
+        assert_eq!(
+            clash(
+                &saved,
+                Path::new("/h/file"),
+                Path::new("/set/home/file"),
+                true,
+                no
+            ),
+            Clash::Refuse(PathBuf::from("/h/File"))
+        );
+        // Another file altogether arriving at the same place is refused on every platform.
+        for fold in [true, false] {
+            assert_eq!(
+                clash(
+                    &saved,
+                    Path::new("/elsewhere"),
+                    Path::new("/set/home/File"),
+                    fold,
+                    yes
+                ),
+                Clash::Refuse(PathBuf::from("/h/File"))
+            );
+        }
+    }
 
     struct Scratch {
         dir: PathBuf,

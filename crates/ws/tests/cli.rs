@@ -94,17 +94,15 @@ fn version_line_shape() {
 }
 
 #[test]
-fn check_repo_is_a_labelled_placeholder() {
-    let s = Scratch::new("checkrepo");
-    let out = run(s.ws().arg("check-repo").arg(&s.dir));
-    assert!(out.status.success());
-    assert!(
-        text(&out.stderr).contains("placeholder, no compatibility guarantee"),
-        "{}",
-        text(&out.stderr)
-    );
+fn check_repo_needs_one_directory() {
     assert_eq!(
         run(Command::new(WS).arg("check-repo")).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        run(Command::new(WS).args(["check-repo", "a", "b"]))
+            .status
+            .code(),
         Some(2)
     );
 }
@@ -307,6 +305,14 @@ fn the_forward_list_is_exactly_this() {
         forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
         want
     );
+    // And it is the list the binary itself holds a tree to (`check-repo`).
+    let mut held: Vec<&str> = ws::cli::FORWARDED
+        .iter()
+        .copied()
+        .filter(|name| *name != "_preview")
+        .collect();
+    held.sort();
+    assert_eq!(held, want);
     assert_eq!(
         ws::cli::NATIVE,
         [
@@ -519,7 +525,17 @@ fn a_binary_at_or_above_the_pin_does_not_refuse() {
         .env("WS_REPO", &repo)
         .env("WS_ASSUME_RELEASE", "1")
         .args(["check-repo", "."]));
-    assert!(out.status.success(), "{}", text(&out.stderr));
+    // What it finds in so bare a tree is another matter (tests/checkrepo.rs): it looked.
+    assert!(
+        !text(&out.stderr).contains("is older than"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stderr).contains("finding(s)"),
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 #[test]
@@ -531,5 +547,14 @@ fn a_dev_build_never_refuses() {
         .env("WS_REPO", &repo)
         .env_remove("WS_ASSUME_RELEASE")
         .args(["check-repo", "."]));
-    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stderr).contains("is older than"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stderr).contains("finding(s)"),
+        "{}",
+        text(&out.stderr)
+    );
 }

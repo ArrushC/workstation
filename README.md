@@ -703,12 +703,14 @@ CI runs only the jobs a change can affect. `scripts/ci-scope.sh` maps the change
 
 ### Working on the ws program (Rust)
 
-`ws` is being moved from Python (`scripts/ws/`) to a Rust program in `crates/ws`. Hosts never build it: GitHub Actions builds each version, publishes it as a release (`ws-v<version>`), and mise installs it like any other tool. Until the move is finished the binary hands every command it has not taken over to the Python, so both must agree on which is whose: `NATIVE` in `scripts/ws/wslib/cli.py` and in `crates/ws/src/cli.rs` are the same list, and a test keeps them equal.
+`ws` is being moved from Python (`scripts/ws/`) to a Rust program in `crates/ws`. Hosts never build it: GitHub Actions builds each version, publishes it as a release (`ws-v<version>`), and mise installs it like any other tool. Until the move is finished the binary hands every command it has not taken over to the Python, so both must agree on which is whose: the binary tells the Python at run time which commands are its own (`NATIVE` in `crates/ws/src/cli.rs`), and the Python hands exactly those back.
 
 - **Toolchain** (only to work on `crates/`): `mise run rust-toolchain` installs the version `rust-toolchain.toml` pins. It is the one command that runs mise with lock mode off, for that install alone; no bootstrap or update runs it, and no setting changes.
 - **Build and test**: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`. Build output goes to `crates/target/`.
 - **Run your build**: `WS_REPO=$PWD crates/target/debug/ws <command>`. It reports a `-dev` version and is never installed anywhere.
 - **The Python suite through the binary**: `WS_BIN=$PWD/crates/target/debug/ws bash scripts/test-ws.sh`.
+- **Can a binary operate a tree?** `ws check-repo <dir>` (add `--json`) checks what the binary relies on in that tree: the pin, every `ws` command the tasks, hooks, action catalogue and shell wrappers run, the Python it still forwards to, that both dotfile hooks lead to `ws baseline`, the update tasks, the kinds of dotfile entry, and the baseline format. CI runs the pinned binary's `check-repo` on every pull request's tree. A hook must run `ws` in a form it can read: the binary as the command itself by any path, or `ws.py` as an argument.
+- **The pointer**: `ws activate` points `~/.local/bin/ws` (Windows: `ws.path` and `ws.cmd` under `%LOCALAPPDATA%\workstation\bin`) at the binary it is run from. It activates only the version the checkout pins, replaces only a pointer it wrote, and never a file or link of yours. Nothing runs it yet.
 - **Releasing**: a change to the program (`crates/ws/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml`, `.github/workflows/ws-release.yml`) must raise the version in `crates/ws/Cargo.toml`; CI's `version-rule` check says so if it doesn't. Merging it publishes the release and opens a pull request that pins it (`automation/ws-pin`). `crates/wsdev` holds these rules and is never released.
 
 ## Troubleshooting
