@@ -76,7 +76,8 @@ pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
     };
     #[cfg(not(unix))]
     let error = match command.status() {
-        Ok(status) => return exit_code(status),
+        // Windows exit codes are 32 bits wide; leave with the child's own, not one byte of it.
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
         Err(error) => error,
     };
     eprintln!("ws: could not start {}: {error}", program.display());

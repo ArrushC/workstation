@@ -10,10 +10,6 @@ import traceback
 COMPLETED = ("reconcile", "open", "apply", "help", "health", "actions", "edit", "diff", "status",
              "record", "update", "runs", "services", "debug", "bench", "resume", "backup")
 SUBCOMMANDS = (*COMPLETED, "baseline", "complete")
-# The subcommands the ws binary (crates/ws) runs itself. Its cli::NATIVE is the same list; a
-# test there keeps the two equal. _main hands exactly these to the binary, and the binary
-# hands everything else to this program, so no command is passed back and forth.
-NATIVE = ("edit", "diff", "status", "record", "update")
 
 
 def _reconcile_parser() -> argparse.ArgumentParser:
@@ -98,11 +94,13 @@ def _main(argv: list[str]) -> int:
     cmd = argv[0] if argv and argv[0] in SUBCOMMANDS else ""
     rest = argv[1:] if cmd else argv
     # Every dispatch in this program ends here, the palette's `ws` actions included, so this
-    # is the one place a ported command is handed to the binary. Only when the binary started
-    # this program (WS_SELF): a shell wrapper that still runs ws.py itself keeps the code below.
+    # is the one place a ported command is handed to the ws binary (crates/ws). Only when the
+    # binary started this program, and only the commands that binary said are its own: an
+    # older binary than this checkout expects gets nothing it would only send back, and a
+    # shell wrapper that still runs ws.py itself keeps the code below.
     from . import core
 
-    if cmd in NATIVE and core.BINARY:
+    if cmd and cmd in core.BINARY_NATIVE and core.BINARY:
         return core.native(argv)
     if cmd == "baseline":
         return baseline(rest)

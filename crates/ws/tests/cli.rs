@@ -89,7 +89,8 @@ fn version_line_shape() {
 
 #[test]
 fn check_repo_is_a_labelled_placeholder() {
-    let out = run(Command::new(WS).args(["check-repo", "."]));
+    let s = Scratch::new("checkrepo");
+    let out = run(s.ws().arg("check-repo").arg(&s.dir));
     assert!(out.status.success());
     assert!(
         text(&out.stderr).contains("placeholder, no compatibility guarantee"),
@@ -255,32 +256,68 @@ fn python_tuple(source: &str, name: &str) -> Vec<String> {
     names
 }
 
-/// The rule that keeps a command from being passed back and forth: the Python's `NATIVE`
-/// list is this program's, both name real Python subcommands, and this program's own
-/// commands are none of them.
+/// Every native command is one the Python CLI has, and this program's own commands are none
+/// of them. (Which commands go back to this binary is not a second list to keep in step: the
+/// binary tells the Python at run time, see `forwarding_names_the_native_commands`.)
 #[test]
-fn native_lists_agree_and_partition_the_commands() {
+fn native_commands_are_python_subcommands() {
     let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
     let source = std::fs::read_to_string(cli_py).unwrap();
     let subcommands: BTreeSet<String> = python_tuple(&source, "SUBCOMMANDS").into_iter().collect();
-    let python_native: BTreeSet<String> = python_tuple(&source, "NATIVE").into_iter().collect();
-    let rust_native: BTreeSet<String> = ws::cli::NATIVE.iter().map(|s| s.to_string()).collect();
-
     assert!(
         subcommands.len() >= 19,
         "could not read SUBCOMMANDS: {subcommands:?}"
     );
-    assert_eq!(
-        python_native, rust_native,
-        "cli.py's NATIVE and cli::NATIVE differ"
-    );
-    assert!(rust_native.is_subset(&subcommands));
+    for native in ws::cli::NATIVE {
+        assert!(
+            subcommands.contains(*native),
+            "{native} is not a Python subcommand"
+        );
+    }
     for own in ws::cli::OWN {
         assert!(
             !subcommands.contains(*own),
             "{own} is also a Python subcommand"
         );
     }
+}
+
+/// The Python hands back only what this binary says it runs itself.
+#[test]
+fn forwarding_names_the_native_commands() {
+    let s = Scratch::new("native-env");
+    let python = s.fake("python");
+    let out = run(s
+        .ws()
+        .env("WS_PYTHON", &python)
+        .env("WSFAKE_RECORD_ENV", "WS_NATIVE")
+        .arg("help"));
+    assert!(out.status.success());
+    let call = s.calls("python").pop().unwrap();
+    assert!(
+        call.ends_with(&format!("\tWS_NATIVE={}", ws::cli::NATIVE.join(","))),
+        "{call}"
+    );
+}
+
+/// mise, and whatever it starts, is no part of the hand-off between ws and its Python.
+#[test]
+fn hand_off_variables_do_not_reach_mise() {
+    let s = with_mise("no-leak");
+    let out = run(s
+        .ws()
+        .env("PATH", path_with(&s.dir))
+        .env("WS_SELF", "/x/ws")
+        .env("WS_NATIVE", "status")
+        .env("WS_DISPATCH_DEPTH", "2")
+        .env("WSFAKE_RECORD_ENV", "WS_SELF,WS_NATIVE,WS_DISPATCH_DEPTH")
+        .arg("status"));
+    assert!(out.status.success());
+    let call = s.calls("mise").pop().unwrap();
+    assert!(
+        call.ends_with("\tWS_SELF=\tWS_NATIVE=\tWS_DISPATCH_DEPTH="),
+        "{call}"
+    );
 }
 
 // --- commands mise implements: ws names them, mise does them -----------------------------
@@ -414,7 +451,11 @@ fn an_older_binary_refuses_repo_commands_but_runs_update() {
         c
     };
 
-    let out = run(released(&s).args(["check-repo", "."]));
+    // The pin that counts is the one in the tree it is asked about, wherever that tree is.
+    let out = run(released(&s)
+        .env_remove("WS_REPO")
+        .arg("check-repo")
+        .arg(&repo));
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
     assert!(

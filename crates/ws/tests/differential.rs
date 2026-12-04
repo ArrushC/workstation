@@ -81,6 +81,11 @@ fn observe(
 #[test]
 fn commands_mise_implements_behave_as_the_python_did() {
     let Some(python) = python() else {
+        // In CI a skip would look exactly like a pass, so there it is a failure.
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no Python 3.11+ to run the old implementation: the comparison cannot be skipped in CI"
+        );
         eprintln!("skipped: no Python 3.11+ to run the old implementation (set WS_TEST_PYTHON)");
         return;
     };

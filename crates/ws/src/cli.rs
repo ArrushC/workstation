@@ -2,15 +2,16 @@
 //! Python's, never both: see `NATIVE`.
 
 use std::ffi::OsString;
+use std::path::Path;
 use std::process::ExitCode;
 
 use crate::core::paths;
 use crate::{commands, forward, version};
 
-/// The Python CLI's subcommands that this program now runs itself. `wslib/cli.py` holds the
-/// same list under the same name, and a test keeps the two equal: Python hands exactly these
-/// to this program, and this program hands everything else to Python, so no command can be
-/// passed back and forth.
+/// The Python CLI's subcommands that this program now runs itself. When it hands another
+/// command to the Python it passes this list along (`forward::NATIVE_ENV`), and the Python
+/// hands back exactly these: so no command can be passed back and forth, whichever versions
+/// of the two meet.
 pub const NATIVE: &[&str] = &["edit", "diff", "status", "record", "update"];
 
 /// Commands that exist only here; the Python never had them.
@@ -23,7 +24,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
             println!("{}", version::line());
             ExitCode::SUCCESS
         }
-        "check-repo" => guarded(|| check_repo(&args[1..])),
+        "check-repo" => check_repo(&args[1..]),
         "edit" | "diff" | "status" | "record" | "update" => commands::delegated(first, &args[1..]),
         // Everything else is the Python's until it is ported, including search words for the
         // palette and `--help`.
@@ -34,8 +35,11 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
 /// Run a command that reads this checkout's own data, unless this binary is older than the
 /// one the checkout pins: an old binary must not interpret a newer checkout. The pass-through
 /// commands and `update` are never guarded: `update` is how a host gets the newer binary.
-fn guarded(run: impl FnOnce() -> ExitCode) -> ExitCode {
-    let pinned = paths::repo().ok().and_then(|repo| version::pinned(&repo));
+fn guarded(repo: Option<&Path>, run: impl FnOnce() -> ExitCode) -> ExitCode {
+    let pinned = match repo {
+        Some(repo) => version::pinned(repo),
+        None => paths::repo().ok().and_then(|repo| version::pinned(&repo)),
+    };
     if let Some(refusal) =
         version::refusal(&version::current(), version::is_dev(), pinned.as_deref())
     {
@@ -52,9 +56,12 @@ fn check_repo(args: &[OsString]) -> ExitCode {
         eprintln!("usage: ws check-repo <dir>");
         return ExitCode::from(2);
     }
-    eprintln!(
-        "ws check-repo: placeholder, no compatibility guarantee yet (asked about {})",
-        args[0].to_string_lossy()
-    );
-    ExitCode::SUCCESS
+    // The pin that matters is the one in the tree being asked about.
+    guarded(Some(Path::new(&args[0])), || {
+        eprintln!(
+            "ws check-repo: placeholder, no compatibility guarantee yet (asked about {})",
+            args[0].to_string_lossy()
+        );
+        ExitCode::SUCCESS
+    })
 }

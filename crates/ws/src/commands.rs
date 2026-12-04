@@ -28,5 +28,9 @@ pub fn delegated(command: &str, args: &[OsString]) -> ExitCode {
     };
     let mut run = Command::new(&argv[0]);
     run.args(&argv[1..]).args(args);
+    // mise and what it starts are not part of the hand-off between ws and its Python.
+    for name in crate::forward::HAND_OFF_ENV {
+        run.env_remove(name);
+    }
     process::hand_over(run, Path::new("mise"))
 }
