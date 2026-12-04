@@ -100,9 +100,9 @@ def _main(argv: list[str]) -> int:
     # Every dispatch in this program ends here, the palette's `ws` actions included, so this
     # is the one place a ported command is handed to the binary. Only when the binary started
     # this program (WS_SELF): a shell wrapper that still runs ws.py itself keeps the code below.
-    if cmd in NATIVE and os.environ.get("WS_SELF"):
-        from . import core
+    from . import core
 
+    if cmd in NATIVE and core.BINARY:
         return core.native(argv)
     if cmd == "baseline":
         return baseline(rest)

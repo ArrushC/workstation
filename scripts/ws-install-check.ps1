@@ -1,6 +1,6 @@
 # ws-install-check.ps1 - can a fresh Windows machine get the pinned ws program through mise?
 #
-# Run by .github/workflows/ws-ci.yml on a throwaway Windows runner, from Windows PowerShell
+# Run by .github/workflows/ws-compat.yml on a throwaway Windows runner, from Windows PowerShell
 # 5.1, on a tree whose config.toml pins the tool and whose mise.lock locks it. It copies the
 # checkout to %USERPROFILE%\.config\mise, so it refuses to run unless
 # WS_INSTALL_CHECK_DISPOSABLE=1 says the profile is disposable. Never run it on a workstation.
@@ -79,8 +79,10 @@ function Test-Cold {
 
     $line = & $exe --version
     if ($LASTEXITCODE -ne 0 -or $line -notlike "ws $version (*)") { Write-Bad 'cold' "unexpected version line: $line"; return }
-    & $exe check-repo $Config
-    if ($LASTEXITCODE -ne 0) { Write-Bad 'cold' 'the pinned ws does not accept the tree that pins it (ws check-repo)'; return }
+    # Through cmd: under Windows PowerShell 5.1 a native command's stderr line is an error
+    # record, and check-repo writes to stderr.
+    $check = & cmd.exe /d /c "`"$exe`" check-repo `"$Config`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { Write-Bad 'cold' "the pinned ws does not accept the tree that pins it (ws check-repo): $check"; return }
 
     $installs = Split-Path -Parent (Split-Path -Parent $dir)
     $tools = @(Get-ChildItem -Directory $installs)

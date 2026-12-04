@@ -211,7 +211,14 @@ jobs:
           draft=$(gh release list --limit 200 --json tagName,isDraft |
             jq -r --arg tag "$TAG" '.[] | select(.tagName == $tag) | .isDraft')
           case "$draft" in
-            "") ;;
+            "")
+              # No release, so there must be no tag either: one pushed by hand would be
+              # reused as it is, and the release would not be of the commit built here.
+              if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+                echo "::error::The tag $TAG exists without a release. Delete the tag, then run this again."
+                exit 1
+              fi
+              ;;
             true) gh release delete "$TAG" --yes ;;
             *)
               echo "$TAG is already published; nothing to do"
@@ -265,7 +272,9 @@ jobs:
           if git fetch -q origin automation/ws-pin 2>/dev/null; then
             have=$(git show FETCH_HEAD:config.toml | sed -n 's|^"github:ArrushC/workstation" = {.*[{ ]version = "\([^"]*\)".*|\1|p' | head -1)
           fi
-          pr=$(gh pr list --head automation/ws-pin --state open --json number,isDraft --jq '.[0] // empty')
+          # This repository's own branch only: a fork may name a branch the same.
+          pr=$(gh pr list --head automation/ws-pin --state open --json number,isDraft,headRepositoryOwner |
+            jq -c --arg owner "$GITHUB_REPOSITORY_OWNER" '[.[] | select(.headRepositoryOwner.login == $owner)][0] // empty')
           [ -n "$pr" ] || pr='{}'
           number=$(jq -r '.number // empty' <<<"$pr")
           draft=$(jq -r 'if has("isDraft") then (.isDraft | tostring) else "none" end' <<<"$pr")
@@ -313,6 +322,12 @@ jobs:
             Merging this makes every host install that release on its next `ws update`.
 
             ${{ steps.state.outputs.production == 'true' && 'Production pins are approved: this is ready to review and merge.' || '**Not for merge.** The first production pin is not approved yet (phase 1, stage 7): this PR is a draft and its `production-pin` check fails until `PRODUCTION=1` in `scripts/ws-pin.sh`.' }}
+      # The PR action creates a PR ready or as a draft, but does not un-draft one that exists.
+      - name: Mark the pin PR ready (production approved)
+        if: steps.state.outputs.action == 'rewrite' && steps.pin.outputs.changed == 'true' && steps.state.outputs.production == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh pr ready automation/ws-pin
       # Production was approved and the release is unchanged: no rewrite, just make it mergeable.
       - name: Promote the pin PR
         if: steps.state.outputs.action == 'promote'

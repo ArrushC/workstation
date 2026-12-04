@@ -52,8 +52,7 @@ fn is_file(path: &Path) -> bool {
 /// A child's exit status as this process's own: its code, or 128+N when signal N ended it.
 pub fn exit_code(status: ExitStatus) -> ExitCode {
     if let Some(code) = status.code() {
-        // Exit codes are 0..=255 on Unix; Windows codes are wider and are cut to a byte.
-        return ExitCode::from((code & 0xff) as u8);
+        return ExitCode::from(byte_code(code));
     }
     #[cfg(unix)]
     {
@@ -65,6 +64,15 @@ pub fn exit_code(status: ExitStatus) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// A child's exit code as one byte. Windows codes are wider: a failure whose low byte happens
+/// to be zero (256, or an NTSTATUS such as 0xC0000100) must not come out as success.
+fn byte_code(code: i32) -> u8 {
+    match (code & 0xff) as u8 {
+        0 if code != 0 => 1,
+        low => low,
+    }
+}
+
 /// Standard output of `argv`, trimmed, when it ran and succeeded.
 pub fn output_line(argv: &[OsString]) -> Option<String> {
     let (program, args) = argv.split_first()?;
@@ -74,4 +82,20 @@ pub fn output_line(argv: &[OsString]) -> Option<String> {
     }
     let line = String::from_utf8(out.stdout).ok()?.trim().to_string();
     (!line.is_empty()).then_some(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::byte_code;
+
+    #[test]
+    fn a_wide_failure_code_never_becomes_success() {
+        assert_eq!(byte_code(0), 0);
+        assert_eq!(byte_code(3), 3);
+        assert_eq!(byte_code(255), 255);
+        assert_eq!(byte_code(256), 1);
+        assert_eq!(byte_code(0x0100_0000), 1);
+        assert_eq!(byte_code(-1), 255);
+        assert_eq!(byte_code(0xC000_0100_u32 as i32), 1);
+    }
 }

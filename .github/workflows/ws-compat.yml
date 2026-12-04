@@ -5,6 +5,9 @@ name: ws-compat
 # skipped.
 on:
   pull_request:
+    # ready_for_review too: approving production marks the pin PR ready without a new commit,
+    # and its production-pin check must run again then.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 

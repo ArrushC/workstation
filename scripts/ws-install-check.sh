@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ws-install-check.sh — can a fresh machine get the pinned ws program through mise alone?
 #
-# Run by .github/workflows/ws-ci.yml inside throwaway EL8 and EL9 containers, on a tree whose
+# Run by .github/workflows/ws-compat.yml inside throwaway EL8 and EL9 containers, on a tree whose
 # config.toml pins the tool and whose mise.lock locks it. It writes under $HOME (the checkout
 # becomes ~/.config/mise, mise goes to ~/.local/bin), so it refuses to run unless
 # WS_INSTALL_CHECK_DISPOSABLE=1 says the home is disposable. Never run it on a workstation.
@@ -224,8 +224,12 @@ case_prune() {
     cat
     echo "$v"
   } | sort -Vu | awk -v pin="$v" '$0 == pin { print prev; exit } { prev = $0 }')"
+  # A placeholder below the floor is not a release to install, here or anywhere.
+  if [ -n "$older" ] && [ "$(printf '%s\n%s\n' "$FLOOR" "$older" | sort -V | head -1)" != "$FLOOR" ]; then
+    older=""
+  fi
   [ -n "$older" ] || {
-    skip prune "no release older than the pinned $v exists yet"
+    skip prune "no release older than the pinned $v (and not a placeholder) exists yet"
     return
   }
   MISE_LOCKED=0 mise -C "$HOME" install "$TOOL@$older" || {
