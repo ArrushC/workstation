@@ -16,6 +16,8 @@ pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
             io::ErrorKind::NotFound
             | io::ErrorKind::NotADirectory
             | io::ErrorKind::IsADirectory => Ok(None),
+            // Windows reports opening a directory as a file as "access denied".
+            io::ErrorKind::PermissionDenied if path.is_dir() => Ok(None),
             _ => Err(error),
         },
     }
