@@ -21,16 +21,22 @@ impl Scratch {
         Scratch { dir }
     }
 
-    /// The stand-in, copied under `name`; returns its path.
+    /// The stand-in, under `name`; returns its path. A link on Unix, never a copy: an
+    /// executable one test thread has just written can be "text file busy" when it is started
+    /// while another thread is starting a process.
     fn fake(&self, name: &str) -> PathBuf {
-        let exe = if cfg!(windows) {
-            format!("{name}.exe")
-        } else {
-            name.to_string()
-        };
-        let path = self.dir.join(exe);
-        std::fs::copy(FAKE, &path).unwrap();
-        path
+        #[cfg(unix)]
+        {
+            let path = self.dir.join(name);
+            std::os::unix::fs::symlink(FAKE, &path).unwrap();
+            path
+        }
+        #[cfg(not(unix))]
+        {
+            let path = self.dir.join(format!("{name}.exe"));
+            std::fs::copy(FAKE, &path).unwrap();
+            path
+        }
     }
 
     fn ws(&self) -> Command {

@@ -8,6 +8,24 @@ use std::process::{Command, Output, Stdio};
 const WS: &str = env!("CARGO_BIN_EXE_ws");
 const FAKE: &str = env!("CARGO_BIN_EXE_wsfake");
 
+/// Put the stand-in program in `dir` under `name`. A link on Unix, never a copy: a test
+/// binary runs its tests on several threads, and an executable one thread has just written
+/// can be "text file busy" when it is started while another thread is starting a process.
+fn stand_in(dir: &Path, name: &str) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let path = dir.join(name);
+        std::os::unix::fs::symlink(FAKE, &path).unwrap();
+        path
+    }
+    #[cfg(not(unix))]
+    {
+        let path = dir.join(format!("{name}.exe"));
+        std::fs::copy(FAKE, &path).unwrap();
+        path
+    }
+}
+
 struct Host {
     dir: PathBuf,
 }
@@ -18,8 +36,7 @@ impl Host {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("home/.config/mise/dotfiles")).unwrap();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
-        let exe = if cfg!(windows) { "mise.exe" } else { "mise" };
-        std::fs::copy(FAKE, dir.join("bin").join(exe)).unwrap();
+        stand_in(&dir.join("bin"), "mise");
         let host = Host { dir };
         host.mise_says("{\"files\": [], \"edits\": []}", 0);
         host
@@ -503,7 +520,7 @@ fn record_says_how_many_changed_and_is_quiet_when_none_did() {
 #[test]
 fn status_says_what_the_store_holds() {
     let host = Host::with_a_local_edit("status");
-    let index = host.state().join("dotfiles/baseline.json");
+    let index = host.state().join("dotfiles").join("baseline.json");
     let seen = host.baseline("status");
     assert_eq!(
         (seen.code, seen.out.trim()),
