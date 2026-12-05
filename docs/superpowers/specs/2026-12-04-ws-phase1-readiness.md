@@ -13,7 +13,7 @@ bootstrap hooks and the store's status), `apply`, `reconcile` with its picker, `
 `activate`. Forwarded to the Python: `actions`, `backup`, `bench`, `complete`, `debug`,
 `health`, `help`, `open`, `resume`, `runs`, `services`, the palette, `_preview`.
 
-Released so far: 0.1.0 to 0.1.5, each built by CI, published as an immutable release with
+Released so far: 0.1.0 to 0.1.6, each built by CI, published as an immutable release with
 attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows from the pin.
 
 ## Verified
@@ -35,7 +35,7 @@ attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows fro
 | Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time on both OSes, with a bounded wait; never over a file or link it did not write (the link, `ws.path` and `ws.cmd` each); an interrupted activation is finished by the next | 7.1 |
 | Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed three times and the third confirmed twice: the second pass replaced "recognised shapes" with exact forms for the pre-apply hook; the third, of those forms and the amended activation, found the comparison ignored the interpreter line and directives; its confirmation pass found four more ways round, which is what replaced every list of refused things with whole-file comparison and lists of allowed things; the second confirmed those closed and found two deliberate routes (a dotfile entry writing into mise's own config; a tool shipping a `bash`), both closed. The activation and the wrapper were found sound by running them | 5, 6, 7.1 |
 
-Test counts at this stage: 318 Rust tests in the workspace; 149 Python tests, run both
+Test counts at this stage: 319 Rust tests in the workspace; 149 Python tests, run both
 directly and through the binary; 87 checks of the pin scripts.
 
 ## Remaining limitations (accepted, documented, not planned to change in phase 1)
@@ -105,9 +105,10 @@ directly and through the binary; 87 checks of the pin scripts.
 
 ## Not verified
 
-- The released 0.1.6 binary's real `check-repo` in the `pinned-binary-*` CI jobs. Until
-  0.1.6 is released, every release's gate run used the placeholder. The pin PR for 0.1.6
-  will be the first real run of the gate.
+- The live promotion of the pin PR. That the pin job answers `promote` for an unchanged
+  release once production is approved is tested logic (`scripts/test-ws-pin.sh`: "same
+  release, approved since"); marking the PR ready, retitling it and `production-pin`
+  passing on it happen for the first time in stage 7.2, after the owner's approval.
 - Any native command on a real EL8 or Windows host. Since phase 0, real-host evidence is
   only of the placeholder binary; everything since is CI (AlmaLinux 8/9 containers, a
   Windows runner) and this WSL host.
@@ -135,16 +136,41 @@ the alternative is to go back to refusing known-bad names for `[env]` and `[sett
 and accept that such a list is one short until someone finds the next. Nothing in the tree
 needs a new one today.
 
-**For stage 7.2 (merging the first pin): none in the code that I know of.** What stands
-between here and that merge is, in order:
+**For stage 7.2 (merging the first pin): none.** Stage 7's acceptance, as the plan lists
+it, on the pin PR for 0.1.6 (#175, head `e120b43`, a draft):
 
-1. This PR merged and 0.1.6 released; then the pin PR for 0.1.6 must show the gate (the
-   real `check-repo`) and the install checks passing on all three platforms, and the
-   full-toolbelt `linux` and `windows` jobs passing on that same PR.
-2. The owner's explicit approval of the first production pin. Only then does a PR set
-   `PRODUCTION=1` and add the tool to the bumper's `EXCLUDE`.
-3. After the pin merges, the owner's checks on the real EL8 and Windows hosts (stage 7.2's
-   list), with what endpoint security says.
+| Acceptance item | Result |
+|---|---|
+| Release | `ws-v0.1.6` published 2026-12-05, immutable, both assets attested to `ws-release.yml` on `refs/heads/main` at `c4e46ba` (the tag's commit); the binary says `ws 0.1.6 (c4e46ba264fc)` |
+| The gate on the pin PR | The released binary's own `check-repo` on the tree that pins it: `ws 0.1.6 can operate` on AlmaLinux 8 and AlmaLinux 9; on Windows the cold-install check, which fails if `check-repo` does, passed. The first run of the real gate from a release |
+| Install checks | `pinned-binary-linux (almalinux:8)`, `(almalinux:9)`, `pinned-binary-windows` (Windows PowerShell 5.1): pass |
+| Full toolbelt | `linux` and `windows`: pass, each installing `github:ArrushC/workstation@0.1.6` with the rest |
+| `check-repo` fails each contract's fixture, passes the real checkout | 140 broken trees; the real checkout with and without a pin |
+| Differential harness and oracle | Green for every ported command (Rust 319, Python 149 both ways, on the release's own test job) |
+| Forward list | As stated after stage 6 |
+| `production-pin` on #175 | Fails, as designed while `PRODUCTION=0` |
+
+(The first attempt at this release stopped at the release workflow's own test job, which
+lacked mise; nothing was published. Fixed in #188, which is the commit the release is
+built from.)
+
+**Owner actions for stage 7.2, in order:**
+
+1. Approve the first production pin, explicitly.
+2. Merge the PR that then sets `PRODUCTION=1` in `scripts/ws-pin.sh` and adds
+   `github:ArrushC/workstation` to the bumper's `EXCLUDE`. From this merge until step 4,
+   every other pull request's compatibility job fails by design: keep the interval short
+   and merge nothing else in it.
+3. The pin job is started by hand (nothing was released, so nothing starts it): it should
+   answer `promote`, mark #175 ready and retitle it, and `production-pin` should pass. This
+   is the first live run of that transition; it is recorded when it happens.
+4. Merge #175.
+5. `ws update` on each host as usual, then the read-only checks (the plan's list): the
+   tool installed, `<mise where>/ws --version` equal to the pin, `ws check-repo
+   ~/.config/mise` passing, and with `WS_STATE_DIR` set to a scratch directory `ws status
+   --json`, `ws reconcile --list` and `ws baseline status` against the real home. WSL in
+   scratch form by the agent; the EL8 host and Windows by the owner, noting glibc, account
+   type, PowerShell version and anything endpoint security says.
 
 Merging the first pin changes no behaviour: nothing in the tree runs the binary until
 stage 8. The step that changes behaviour is stage 8, and its own acceptance (hooks through
