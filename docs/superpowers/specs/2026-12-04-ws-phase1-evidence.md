@@ -915,8 +915,10 @@ newer than the pin, or a development build, runs the check.
 **The gate in CI.** The install check that already runs on every PR (`scripts/ws-install-
 check.sh` and `.ps1`, jobs `pinned-binary-*`) installs the binary a tree pins and runs its
 `check-repo` on that tree. Until now that was a placeholder that accepted everything. From
-the release of 0.1.6 it is these contracts. **Not yet exercised:** a released binary with
-the real `check-repo` has not run in that job; the pin PR for 0.1.6 will be the first.
+the release of 0.1.6 it is these contracts. **Exercised** on the pin PR for 0.1.6 (#175 at
+`e120b43`, 2026-12-05): `ws check-repo: ws 0.1.6 can operate /root/.config/mise` on
+AlmaLinux 8 and 9, and the Windows cold-install check (which fails when `check-repo` does)
+passed, with the full-toolbelt `linux` and `windows` jobs installing 0.1.6 on the same PR.
 
 Tests: `crates/ws/tests/checkrepo.rs` (13) and the unit tests of the reader and the gate
 (17). `a_tree_in_todays_form_passes`, `a_tree_in_the_native_form_passes`,
@@ -989,7 +991,7 @@ survives a power cut.
   entries are not made consistent as a group against power loss; the one ordering kept is
   that a blob is flushed before the index that names it. No test claims more.
 
-All suites: Rust 318 tests across the workspace; Python 149 both ways; 72 checks of the pin
+All suites: Rust 319 tests across the workspace; Python 149 both ways; 87 checks of the pin
 scripts.
 
 **The compatibility workflow no longer skips quietly** (`scripts/ws-pinned.sh`, called by
@@ -1157,7 +1159,6 @@ findings. Every case above is in the tests named in this section.
 
 **Not verified:**
 
-- The released 0.1.6 binary's `check-repo` in the `pinned-binary-*` jobs (above).
 - **Outside the checkout, by nature.** `~/mise.toml` or `~/.config/mise.toml` on a host
   (measured: a `[tasks.dotfiles-snapshot]` there replaces the script), a system config, and
   the environment of the shell that starts the bootstrap (`BASH_ENV`, `MISE_TASK_SKIP`)
