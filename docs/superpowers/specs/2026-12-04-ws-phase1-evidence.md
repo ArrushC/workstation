@@ -788,9 +788,15 @@ only where it is named by a path.
 a person their file, and shell text cannot be judged in general: two attempts at recognising
 "shapes that pass a failure on" were each shown by the reviewer to accept scripts that
 swallow it (14 in the first, 36 in the second). So the binary carries the forms it knows
-(`PRE_FORMS` in `checkrepo.rs`), and the hook line and its task body are compared with them
-exactly, comment lines and blank lines aside. Anything else fails, as does a task defined
-both as a script and in a config, or a task script that is not executable. The forms:
+(`PRE_FORMS` in `checkrepo.rs`), and the hook line and its task are compared with them.
+For a task that is a script, everything that decides what happens is compared, not only its
+commands: the first line (the interpreter), every line mise reads as a directive (only the
+form's own `description` and `hide` are allowed), and the commands exactly, with only plain
+space and tabs trimmed and no carriage return, control character or other kind of space
+anywhere. Plain comments and blank lines are free. For a task declared in a config (the
+Windows form), its `run_windows` exactly, `run = "true"`, and no key beside `description`
+and `hide`. Anything else fails, as does a task defined both ways, or a script that is not
+executable. The forms:
 
 - today's, through the Python: `mise run --skip-tools dotfiles-snapshot` with the body of
   `tasks/dotfiles-snapshot` as it is, and on Windows `mise run --skip-tools
@@ -807,6 +813,14 @@ fails the gate.
 The cost is deliberate: a change to the pre-apply hook or its task takes two steps, a
 release of this program that knows the new form and then the tree. That is the design's own
 rule for a change that needs new program behaviour (section 7).
+
+**What surrounds the hooks** is part of the contract too, because mise reads more than the
+three configs this program reads and has settings that decide whether a task runs. Refused:
+a `conf.d/*.toml`, `mise.toml`, `.mise.toml` or `config.<other>.toml` in the tree (a hook, a
+task or a setting there would go unchecked); `task.skip` / `task_skip` under `[settings]`;
+`[task_config]`, `[alias]`, `[shell_alias]`; and `PATH`, `HOME`, `_` or any `MISE_*` under
+`[env]`. The per-host `config.local.toml` is read for the same things. This is the set of
+such things known today, not a proof that mise has no others.
 
 The post-apply hook is read, not compared: it must lead, through the tasks it runs, to a
 `ws baseline record` at the top level of the text, not behind `||` or `&&`, with no
@@ -838,8 +852,17 @@ scratch home that pins `ws` with a lock entry and declares the hooks.
 | this build standing as the pinned release, a local edit with no baseline | backed up, applied, baseline recorded |
 | the same with the backup directory unwritable | `PRE-APPLY BACKUP FAILED`, the bootstrap fails, the edit is intact |
 
+| a second bootstrap after a successful one | the snapshot runs again, and a failure then stops it |
+
 The test can fail: with `|| exit 3` changed to `|| true` in the wrapper, the bootstrap goes
 ahead and the test says so.
+
+And the other way round, `what_the_gate_refuses_really_does_defeat_the_hook`: five changes
+that leave the wrapper's commands untouched, each of which lets the real mise overwrite the
+file though the pinned ws says stop (an interpreter line `#!/bin/true`; `#MISE sources=`,
+which makes mise skip the task as up to date; `task.skip` in `[settings]`; the same in a
+`conf.d` file; `[env] _.path` putting another `mise` first). Each is a tree the gate
+refuses. If a later mise stops being defeated by one, that test says so.
 
 By hand, once, from a cold start with the real release: a scratch home pinning `ws` 0.1.5
 with its real lock entry and nothing installed. `mise bootstrap --only dotfiles` ran the
@@ -875,9 +898,10 @@ the real `check-repo` has not run in that job; the pin PR for 0.1.6 will be the 
 
 Tests: `crates/ws/tests/checkrepo.rs` (13) and the unit tests of the reader and the gate
 (17). `a_tree_in_todays_form_passes`, `a_tree_in_the_native_form_passes`,
-`each_broken_contract_is_named` (91 trees, each broken in one way; each must report exactly
+`each_broken_contract_is_named` (107 trees, each broken in one way; each must report exactly
 that contract, at that path, in those words; among them the stage 8 wrapper one step away
-from its form six ways, and the pointer used as the hook on each OS), `what_is_not_a_call_is_not_checked`,
+from its form, the pointer used as the hook on each OS, an interpreter line or a directive
+changed, a key added to the Windows task, and each thing around the hooks that is refused), `what_is_not_a_call_is_not_checked`,
 `the_real_checkout_passes`, `the_real_checkout_with_a_pin_passes` (the tree the pin PR
 proposes, and the same tree with a wrong pin failing),
 `a_call_is_found_in_either_form_wherever_it_is_the_command` (16 positions),
@@ -941,7 +965,7 @@ survives a power cut.
   entries are not made consistent as a group against power loss; the one ordering kept is
   that a blob is flushed before the index that names it. No test claims more.
 
-All suites: Rust 314 tests across the workspace; Python 149 both ways; 58 checks of the pin
+All suites: Rust 319 tests across the workspace; Python 149 both ways; 68 checks of the pin
 scripts.
 
 **The compatibility workflow no longer skips quietly** (`scripts/ws-pinned.sh`, called by
@@ -952,8 +976,28 @@ any config any other way (indented, single-quoted, no spaces, a bare version str
 skip. No pin at all is an error once production is approved, in the tree or on the branch
 being merged into, so removing the pin and the approval in one change is caught too; and a
 base commit that cannot be had fails the step instead of counting as "not approved". Before
-approval, no pin is `unpinned` and the jobs skip, as today. 23 new checks in
+approval, no pin is `unpinned` and the jobs skip, as today. The tool named under another
+backend, in another case, or in `conf.d` is an error whether production is approved or not.
+The base lookup is in the script (`--base-commit`), so it is tested too. 33 new checks in
 `scripts/test-ws-pin.sh`.
+
+What it cannot cover: on a pull request the workflow runs the pull request's own copy of
+this script, of the install checks and of the workflow file. A change to `scripts/ws-*` or
+`.github/workflows/ws-*` is for review, CODEOWNERS or branch protection to catch.
+
+**The final independent review** (a third reviewer pass, of the exact forms and the amended
+activation, with real mise). It found one thing that should block the merge, and it was
+right: the comparison discarded every line starting with `#`, so `#!/bin/true` as the first
+line, or `#MISE sources=[…]`, or `#MISE env={PATH=…}`, passed the gate while the real mise
+skipped or replaced the snapshot and overwrote the file. Fixed as described above (the
+interpreter line and directives are compared). Also from it, fixed: a task declared in a
+config was compared by its command only (`shell = "true -c"` beside the exact text
+passed); `task.skip`, a `conf.d` file and `[env] _.path` were not read; Unicode whitespace
+was trimmed where the shell would not treat it as space; `ws-pinned.sh` looped for ever on
+a missing value and took any non-`true` value as "not approved". Found sound, by running:
+the wrapper script (13 ways of failing or not starting, all stop), the activation rewrite
+(every crash point of the file form recoverable, no foreign file replaceable), and the
+gate after production.
 
 **Independent review, and what it changed.** A reviewer with no part in writing this was
 given the first version of the gate and of `ws activate` and asked to break both, running

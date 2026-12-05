@@ -195,6 +195,17 @@ fn a_tree_in_todays_form_passes() {
 }
 
 #[test]
+fn the_per_host_config_is_ordinary() {
+    // Every real host has config.local.toml (its [vars]); it is read for what matters.
+    let tree = Tree::transitional("per-host");
+    tree.write(
+        "config.local.toml",
+        "[vars]\nname = \"Someone\"\nemail = \"a@b\"\nsudo = \"no\"\n",
+    );
+    assert_eq!(findings(&tree), []);
+}
+
+#[test]
 fn a_tree_in_the_native_form_passes() {
     let tree = Tree::native("native");
     assert_eq!(findings(&tree), []);
@@ -982,6 +993,213 @@ fn each_broken_contract_is_named() {
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
             "not a form this ws knows",
+        ),
+        // More than the commands decides what happens (each of these lets real mise overwrite
+        // the file: tests/native_hook.rs).
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "#!/usr/bin/env bash",
+                    "#!/bin/true",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "interpreter line",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "#!/usr/bin/env bash",
+                    "#!/bin/bash -n",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "interpreter line",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "#MISE hide=true",
+                    "#MISE hide=true\n#MISE sources=[\"tasks/dotfiles-snapshot\"]",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "directive line",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "#MISE hide=true",
+                    "#MISE env={PATH=\"/tmp/x:/usr/bin:/bin\"}",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "directive line",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "[ \"$rc\" -eq 3 ] && exit 3",
+                    "\u{a0}[ \"$rc\" -eq 3 ] && exit 3",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a plain space or tab",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                let body = t.read("tasks/dotfiles-snapshot");
+                t.remove("tasks/dotfiles-snapshot");
+                let body: String = body
+                    .lines()
+                    .filter(|l| !l.starts_with('#'))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let linux = t.read("config.linux.toml");
+                t.write("config.linux.toml", &format!("{linux}\n[tasks.dotfiles-snapshot]\nshell = \"true -c\"\nrun = \'\'\'\n{body}\n\'\'\'\n"));
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "declared in a config, where the form is a script",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "[tasks.dotfiles-snapshot-win]\n",
+                    "[tasks.dotfiles-snapshot-win]\nshell = \"cmd /c rem\"\n",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "the key `shell`",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "[tasks.dotfiles-snapshot-win]\n",
+                    "[tasks.dotfiles-snapshot-win]\nsources = [\"config.toml\"]\n",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "the key `sources`",
+        ),
+        // What surrounds the hooks: a task mise is told to skip, a config ws does not read,
+        // another `mise` put in front of the real one.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n\n[tools]",
+                )
+            },
+            "config.toml [settings]",
+            "skip tasks",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "[dotfiles]",
+                    "[settings]\ntask_skip = [\"dotfiles-snapshot\"]\n\n[dotfiles]",
+                )
+            },
+            "config.linux.toml [settings]",
+            "skip tasks",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.write(
+                    "conf.d/extra.toml",
+                    "[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n",
+                )
+            },
+            "conf.d/extra.toml",
+            "ws does not read",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| t.write("mise.toml", "[tools]\njq = \"1\"\n"),
+            "mise.toml",
+            "ws does not read",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.write(
+                    "config.work.toml",
+                    "[tasks.dotfiles-snapshot]\nrun = \"true\"\n",
+                )
+            },
+            "config.work.toml",
+            "ws does not read",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[env]\n_.path = [\"/tmp/fake\"]\n\n[tools]",
+                )
+            },
+            "config.toml [env] _",
+            "which `mise`",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[env]\nMISE_TASK_SKIP = \"dotfiles-snapshot\"\n\n[tools]",
+                )
+            },
+            "config.toml [env] MISE_TASK_SKIP",
+            "which `mise`",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.write(
+                    "config.local.toml",
+                    "[vars]\nname = \"x\"\n\n[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n",
+                )
+            },
+            "config.local.toml [settings]",
+            "skip tasks",
         ),
         // The pointer is never the hook: an activation that has not happened, or an older
         // release still active, must not decide what a bootstrap overwrites.

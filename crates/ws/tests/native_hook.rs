@@ -75,6 +75,15 @@ impl Host {
         std::fs::write(path, text).unwrap();
     }
 
+    fn replace(&self, rel: &str, from: &str, to: &str) {
+        let path = self.dir.join(rel);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{rel} has no {from:?}");
+        let mode = std::fs::metadata(&path).unwrap().permissions();
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        std::fs::set_permissions(&path, mode).unwrap();
+    }
+
     fn home(&self) -> PathBuf {
         self.dir.join("home")
     }
@@ -224,6 +233,126 @@ fn a_snapshot_that_fails_or_cannot_start_stops_provisioning() {
         assert!(
             !host.log().contains("baseline record"),
             "{what}: the apply ran\n{}",
+            said(&out)
+        );
+    }
+}
+
+/// The wrapper runs every time, not once: a second bootstrap is checked like the first.
+#[test]
+fn the_snapshot_runs_on_every_bootstrap() {
+    let Some(mise) = mise() else { return };
+    let host = Host::new("again", &mise);
+    host.pinned_ws("exit 0");
+    assert!(host.bootstrap().status.success());
+    assert!(host.bootstrap().status.success());
+    assert_eq!(
+        host.log().matches("pinned: baseline snapshot").count(),
+        2,
+        "{}",
+        host.log()
+    );
+    // And a later failure stops it, though an earlier run succeeded.
+    host.write("home/.rc", "edited since\n");
+    host.pinned_ws("exit 3");
+    let out = host.bootstrap();
+    assert!(!out.status.success(), "{}", said(&out));
+    assert_eq!(
+        host.deployed().as_deref(),
+        Some("edited since\n"),
+        "{}",
+        said(&out)
+    );
+}
+
+/// Why `check-repo` compares more than the wrapper's commands, and reads what surrounds
+/// the hooks: each of these leaves the commands untouched, and under the real mise each one
+/// lets the apply overwrite a file though the pinned ws says stop. Every one of them is a
+/// tree `check-repo` refuses (`each_broken_contract_is_named` in tests/checkrepo.rs).
+#[test]
+fn what_the_gate_refuses_really_does_defeat_the_hook() {
+    let Some(mise) = mise() else { return };
+    let task = "home/.config/mise/tasks/dotfiles-snapshot";
+    let config = "home/.config/mise/config.toml";
+    type Defeat = fn(&Host, &str, &str);
+    let defeats: [(&str, Defeat); 5] = [
+        ("an interpreter line that runs nothing", |host, task, _| {
+            host.replace(task, "#!/usr/bin/env bash", "#!/bin/true")
+        }),
+        (
+            "a directive that makes mise skip the task once it has run",
+            |host, task, _| {
+                let script = host.dir.join(task);
+                host.replace(
+                    task,
+                    "#MISE hide=true",
+                    &format!("#MISE hide=true\n#MISE sources=[\"{}\"]", script.display()),
+                )
+            },
+        ),
+        (
+            "a setting that tells mise to skip the task",
+            |host, _, config| {
+                host.replace(
+                    config,
+                    "[settings]\n",
+                    "[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n",
+                )
+            },
+        ),
+        (
+            "the same setting in a config ws does not read",
+            |host, _, _| {
+                host.write(
+                    "home/.config/mise/conf.d/extra.toml",
+                    "[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n",
+                )
+            },
+        ),
+        (
+            "another mise put in front of the real one",
+            |host, _, config| {
+                // It answers `where` with a directory whose ws always says "go ahead".
+                let fake = host.dir.join("fake");
+                host.write("fake/ws", "#!/bin/sh\nexit 0\n");
+                host.write(
+                    "fake/mise",
+                    &format!(
+                        "#!/bin/sh\ncase \"$*\" in *where*) echo {} ;; esac\nexit 0\n",
+                        fake.display()
+                    ),
+                );
+                for name in ["ws", "mise"] {
+                    std::fs::set_permissions(
+                        fake.join(name),
+                        std::fs::Permissions::from_mode(0o755),
+                    )
+                    .unwrap();
+                }
+                host.replace(
+                    config,
+                    "[tools]",
+                    &format!("[env]\n_.path = [\"{}\"]\n\n[tools]", fake.display()),
+                );
+            },
+        ),
+    ];
+    for (n, (what, defeat)) in defeats.into_iter().enumerate() {
+        let host = Host::new(&format!("defeat-{n}"), &mise);
+        defeat(&host, task, config);
+        // A first bootstrap in which the snapshot has nothing against the apply; then the
+        // file is edited and the pinned ws says stop.
+        host.pinned_ws("exit 0");
+        let first = host.bootstrap();
+        host.write("home/.rc", "a local edit\n");
+        host.pinned_ws("exit 3");
+        let out = host.bootstrap();
+        let overwritten = host.deployed().as_deref() == Some("from the repo\n");
+        assert!(
+            out.status.success() && overwritten,
+            "{what}: expected this to get past the hook under real mise (if mise has changed, \
+             the gate's rule can be revisited)\nfirst: {}\nsecond: {}",
+            said(&first),
             said(&out)
         );
     }

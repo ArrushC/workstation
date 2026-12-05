@@ -28,18 +28,26 @@ attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows fro
 | Pre-apply hook | Fails closed: a file that cannot be backed up, or a check that cannot run, stops the apply (exit 3); `WS_NO_BACKUP=1` is the stated way past; exit status decided before anything is printed | 4 |
 | `apply` | Asks before a local edit is lost; three checks (before the question, after the answer, after the backup); backs up the bytes checked; tells mise a backup exists only when every one was saved; refuses arguments that change what mise applies; equal to the Python on 16 scenarios where nobody can be asked | 5 |
 | `reconcile` | Every flag equal to the Python on ten scenarios (output, store, files, what mise was asked to do); plans rechecked before and after their backups; both sides backed up; never a render over a `.tera`, never conflict markers unattended; the real fzf and the real mise through the binary | 6 |
-| Compatibility gate | Seven contracts; 91 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook compared exactly with the forms the binary knows, never judged; today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
+| Compatibility gate | Seven contracts; 107 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook compared with the forms the binary knows (interpreter line, mise directives, commands, declared keys), never judged; what surrounds the hooks (`task.skip`, a config ws does not read, `[env]` PATH) refused; today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
 | The stage 8 hook wrapper (Linux) | Finds the pinned binary through mise, never through the pointer; installs it if missing; anything but success stops the bootstrap. Shown under the real pinned mise: eight ways of failing or not starting each leave the file untouched; a stale pointer is ignored; a cold start with the real release installs it and runs | 7.1 |
 | The gate cannot be skipped quietly | Once production is approved, a tree with no pin, or the pin in another spelling, fails the compatibility jobs instead of skipping them | 7.1 |
 | One pin parser | Every guard reads the pin as TOML, as mise does; the gate also holds it to the line the scripts read | 7.1 |
 | Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time on both OSes, with a bounded wait; never over a file or link it did not write (the link, `ws.path` and `ws.cmd` each); an interrupted activation is finished by the next | 7.1 |
 | Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed three times; the second pass is what replaced "recognised shapes" with exact forms for the pre-apply hook, and the third was of those forms and the amended activation | 5, 6, 7.1 |
 
-Test counts at this stage: 314 Rust tests in the workspace; 149 Python tests, run both
+Test counts at this stage: 319 Rust tests in the workspace; 149 Python tests, run both
 directly and through the binary.
 
 ## Remaining limitations (accepted, documented, not planned to change in phase 1)
 
+- **mise's surface is open-ended.** The gate refuses the ways known today of making mise
+  skip a hook's task or run something else in its place. A setting or directive a later
+  mise adds is not refused until this program learns of it; the test that shows today's
+  five are real (`what_the_gate_refuses_really_does_defeat_the_hook`) is where a new one
+  would be added.
+- **A pull request runs its own gate scripts.** A change to `scripts/ws-*` or
+  `.github/workflows/ws-*` can weaken the gate for that pull request; review and branch
+  protection are what cover that, not the gate.
 - **What the gate reads and what it does not.** The pre-apply hook is compared exactly.
   Everything else that involves command text (which `ws` commands the tree runs, whether
   the post-apply hook reaches `ws baseline record`) is read by a reader that can miss a

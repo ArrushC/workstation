@@ -37,21 +37,16 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          # What the branch this merges into (or, on a push, the commit before) says about
-          # production. If that commit cannot be had, this fails: it does not guess "no".
-          base=false
+          # The branch this merges into (or, on a push, the commit before): ws-pinned.sh asks
+          # it whether production was approved. A commit that cannot be had fails the step.
           if [ -n "$BASE_REF" ]; then
             git fetch -q --depth=1 origin "$BASE_REF"
-            ref=FETCH_HEAD
+            base="$(git rev-parse FETCH_HEAD)"
           else
-            ref=HEAD^
+            base="$(git rev-parse HEAD^)"
           fi
-          git cat-file -e "$ref^{commit}"
-          if git show "$ref:scripts/ws-pin.sh" >"$RUNNER_TEMP/base-ws-pin.sh" 2>/dev/null; then
-            base="$(bash "$RUNNER_TEMP/base-ws-pin.sh" --production)"
-          fi
-          state="$(scripts/ws-pinned.sh --base-production "$base")"
-          echo "$state (production on the base: $base)"
+          state="$(scripts/ws-pinned.sh --base-commit "$base")"
+          echo "$state (base: $base)"
           [ "$state" != pinned ] || echo "yes=true" >>"$GITHUB_OUTPUT"
       # A clean EL userland with only what the launcher documents as prerequisites. The
       # checkout is copied in, so the container never writes to the runner's workspace.
@@ -79,21 +74,16 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           # As in the Linux job: after the first production pin, no pin is a failure.
-          # What the branch this merges into (or, on a push, the commit before) says about
-          # production. If that commit cannot be had, this fails: it does not guess "no".
-          base=false
+          # The branch this merges into (or, on a push, the commit before): ws-pinned.sh asks
+          # it whether production was approved. A commit that cannot be had fails the step.
           if [ -n "$BASE_REF" ]; then
             git fetch -q --depth=1 origin "$BASE_REF"
-            ref=FETCH_HEAD
+            base="$(git rev-parse FETCH_HEAD)"
           else
-            ref=HEAD^
+            base="$(git rev-parse HEAD^)"
           fi
-          git cat-file -e "$ref^{commit}"
-          if git show "$ref:scripts/ws-pin.sh" >"$RUNNER_TEMP/base-ws-pin.sh" 2>/dev/null; then
-            base="$(bash "$RUNNER_TEMP/base-ws-pin.sh" --production)"
-          fi
-          state="$(scripts/ws-pinned.sh --base-production "$base")"
-          echo "$state (production on the base: $base)"
+          state="$(scripts/ws-pinned.sh --base-commit "$base")"
+          echo "$state (base: $base)"
           [ "$state" = pinned ] || exit 0
           if [ "${{ github.event_name }}" = pull_request ]; then
             changed=$(git diff --name-only HEAD^1 HEAD) || changed="config.toml"

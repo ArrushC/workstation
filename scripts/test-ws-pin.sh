@@ -289,6 +289,39 @@ $PIN_LINE"
 check "a pin in another config file is an error, not a skip" is "$(pinned_state elsewhere)" "1|"
 rm -rf "${T:?}/none" && mkdir -p "$T/none"
 check "no config.toml at all is an error" is "$(pinned_state none)" "1|"
+# The same tool under another name or in another file mise loads: an error, approved or not.
+tree other-backend 0 "[tools]
+\"ubi:ArrushC/workstation\" = \"0.1.6\""
+check "another backend is an error, not a skip" is "$(pinned_state other-backend)" "1|"
+tree lower 0 "[tools]
+\"github:arrushc/workstation\" = { version = \"0.1.6\" }"
+check "another case is an error, not a skip" is "$(pinned_state lower)" "1|"
+tree confd 0 "[tools]
+jq = \"1\""
+mkdir -p "$T/confd/conf.d"
+printf '[tools]\n%s\n' "$PIN_LINE" >"$T/confd/conf.d/ws.toml"
+check "a pin in conf.d is an error, not a skip" is "$(pinned_state confd)" "1|"
+# Arguments: a value that is missing or is not true/false is an error, not "false".
+check "--base-production with no value" is "$(
+  timeout 10 bash "$ROOT/scripts/ws-pinned.sh" --base-production 2>/dev/null
+  echo "$?"
+)" 1
+check "--base-production True" is "$(pinned_state unpinned --base-production True)" "1|"
+check "--base-production empty" is "$(pinned_state unpinned --base-production "")" "1|"
+# --base-commit: what the commit before says, read from the tree's own history.
+tree hist 1 "[tools]
+$PIN_LINE"
+(
+  cd "$T/hist" && git init -q . && git add -A &&
+    git -c user.name=t -c user.email=t@example.invalid commit -q -m "approved and pinned"
+) >/dev/null 2>&1
+printf '[tools]\njq = "1"\n' >"$T/hist/config.toml"
+sed -i 's/^PRODUCTION=.*/PRODUCTION=0/' "$T/hist/scripts/ws-pin.sh"
+check "pin and approval removed since HEAD: caught from history" is "$(pinned_state hist --base-commit HEAD)" "1|"
+check "a base commit that cannot be read is an error" is "$(pinned_state hist --base-commit 0000000000000000000000000000000000000000)" "1|"
+check "a base commit that cannot be read says so" grep -q "cannot be read" "$T/err"
+printf '#!/usr/bin/env bash\necho maybe\n' >"$T/hist/scripts/ws-pin.sh"
+check "a pin script that does not answer true or false is an error" is "$(pinned_state hist --base-production false)" "1|"
 # This checkout, as it is: not pinned and not approved, so the gate is skipped for now.
 check "this checkout: $(bash "$ROOT/scripts/ws-pin.sh" --production) production" is \
   "$(

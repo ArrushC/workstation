@@ -279,6 +279,13 @@ impl Tree<'_> {
         script + declared
     }
 
+    /// The table that declares `name` in a config, if one does.
+    fn declared(&self, name: &str) -> Option<&toml::Table> {
+        self.configs
+            .iter()
+            .find_map(|(_, table)| table.get("tasks")?.as_table()?.get(name)?.as_table())
+    }
+
     /// The task `name` as `os` would run it: on Linux a script under `tasks/`, else the
     /// declared `run`; on Windows the declared `run_windows`, else `run`, else the script.
     fn task(&self, name: &str, os: Os) -> Option<Task> {
@@ -940,9 +947,25 @@ fn live_call(simples: &[Simple], action: &str) -> Option<usize> {
 struct PreForm {
     os: Os,
     line: &'static str,
-    /// The task the line runs and its whole body, comments and blank lines aside.
+    /// The task the line runs and its whole body, plain comments and blank lines aside.
     task: Option<(&'static str, &'static str)>,
+    /// A script's first line, which decides what runs it. `None`: the task is declared in a
+    /// config (the Windows form), not a script.
+    shebang: Option<&'static str>,
+    /// The mise directive lines the script may carry, each exactly. Any other line that mise
+    /// reads as a directive (`sources`, `env`, `dir`, `depends`…) changes when or how the
+    /// task runs, so it is refused.
+    directives: &'static [&'static str],
 }
+
+const BASH: Option<&str> = Some("#!/usr/bin/env bash");
+const SNAPSHOT_DIRECTIVES: &[&str] = &[
+    "#MISE description=\"pre-dotfiles hook: back up each local dotfile edit an apply would overwrite (ws reconcile --backups)\"",
+    "#MISE hide=true",
+];
+/// The keys a pre-apply task declared in a config may have. Anything else (`shell`,
+/// `sources`, `env`, `dir`, `depends`…) changes when or how it runs.
+const DECLARED_KEYS: [&str; 4] = ["description", "hide", "run", "run_windows"];
 
 /// Every form of the pre-apply hook this binary knows to stop an apply when the backup
 /// fails. The hook is the one place where a mistake costs a person their file, and shell
@@ -970,6 +993,8 @@ const PRE_FORMS: &[PreForm] = &[
              [ \"$rc\" -eq 3 ] && exit 3\n\
              exit 0",
         )),
+        shebang: BASH,
+        directives: SNAPSHOT_DIRECTIVES,
     },
     PreForm {
         os: Os::Windows,
@@ -978,6 +1003,8 @@ const PRE_FORMS: &[PreForm] = &[
             "dotfiles-snapshot-win",
             "python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0",
         )),
+        shebang: None,
+        directives: &[],
     },
     // Stage 8, Linux: the same hook line, and a task that runs the binary this checkout
     // pins. The binary is found through mise each time, never through the pointer (which
@@ -989,6 +1016,8 @@ const PRE_FORMS: &[PreForm] = &[
         os: Os::Linux,
         line: "mise run --skip-tools dotfiles-snapshot",
         task: Some(("dotfiles-snapshot", NATIVE_SNAPSHOT)),
+        shebang: BASH,
+        directives: SNAPSHOT_DIRECTIVES,
     },
 ];
 
@@ -1013,14 +1042,76 @@ const NATIVE_RECORD: &str = "tool=\"github:ArrushC/workstation\"\n\
      }\n\
      \"$dir/ws\" baseline record || true";
 
-/// A script's text with what cannot matter left out: comment lines, blank lines, and the
-/// space at either end of a line.
+/// A script's commands: its lines with plain space and tabs at either end removed, and
+/// blank lines and comment lines left out. Only a space and a tab are removed: the shell
+/// does not treat any other character as space, so a line that begins with one is another
+/// command.
 fn body_of(text: &str) -> String {
     text.lines()
-        .map(str::trim)
+        .map(|line| line.trim_matches([' ', '\t']))
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Why a task script is not the form: more than its commands is compared, because more than
+/// its commands decides what happens.
+///
+/// - The first line is the interpreter: `#!/bin/true` runs nothing and succeeds.
+/// - A line mise reads as a directive (`#MISE sources=…` makes it skip the task when it
+///   judges it up to date; `env=`, `dir=`, `depends=` change what it runs in or after) must
+///   be one the form lists. A plain comment (`# words`) is free.
+/// - No carriage return, control character or space other than a plain space or tab
+///   anywhere: none of them is space to the shell.
+/// - Then the commands, exactly.
+fn script_problem(text: &str, form: &PreForm, body: &str) -> Option<&'static str> {
+    // A Windows checkout gives a script CRLF line ends; it is not run there.
+    let text = if cfg!(windows) {
+        text.replace("\r\n", "\n")
+    } else {
+        text.to_string()
+    };
+    if text
+        .chars()
+        .any(|c| (c.is_control() && c != '\n' && c != '\t') || (!c.is_ascii() && c.is_whitespace()))
+    {
+        return Some(
+            "has a carriage return, a control character or a space that is not a plain space or tab",
+        );
+    }
+    let mut lines = text.lines();
+    if lines.next() != form.shebang {
+        return Some("does not start with the interpreter line the form has");
+    }
+    for line in lines {
+        let line = line.trim_matches([' ', '\t']);
+        let plain_comment = line == "#" || (line.starts_with("# ") && !line.starts_with("# ["));
+        if line.starts_with('#') && !plain_comment && !form.directives.contains(&line) {
+            return Some("has a directive line the form does not have");
+        }
+    }
+    (body_of(&text) != body).then_some("has commands that are not the form's")
+}
+
+/// Why a task declared in a config is not the form: its command for this OS, exactly, and
+/// no key beside it that changes when or how mise runs it.
+fn declared_problem(table: &toml::Table, body: &str) -> Option<String> {
+    if let Some(key) = table
+        .keys()
+        .find(|key| !DECLARED_KEYS.contains(&key.as_str()))
+    {
+        return Some(format!(
+            "has the key `{key}`, which changes when or how mise runs it"
+        ));
+    }
+    if table.get("run_windows").and_then(toml::Value::as_str) != Some(body) {
+        return Some("has a `run_windows` that is not the form's, exactly".to_string());
+    }
+    // What other platforms run in its place: nothing.
+    if table.get("run").and_then(toml::Value::as_str) != Some("true") {
+        return Some("has a `run` that is not `true`".to_string());
+    }
+    None
 }
 
 /// Whether command text reaches `ws baseline record`: a call certain to be reached, or a
@@ -1113,6 +1204,7 @@ fn hook_wiring(tree: &mut Tree) {
             }
         }
     }
+    found.extend(hook_surroundings(tree));
     tree.findings.extend(found);
 }
 
@@ -1135,32 +1227,137 @@ fn pre_hook_problem(tree: &Tree, line: &str, os: Os) -> Option<String> {
         // A form with no task is the hook line alone, which matched: `?` leaves with
         // "no problem".
         let (name, body) = form.task?;
-        let defined = tree.definitions(name, os);
-        match (tree.task(name, os), defined) {
-            (Some(task), 1) if !task_runs(tree, &task) => {
-                problem = Some(format!(
-                    "runs {}, which is not executable: mise skips it without a word",
-                    task.path
-                ));
+        if tree.definitions(name, os) > 1 {
+            problem = Some(format!(
+                "runs the task `{name}`, which is defined more than once (a script and a \
+                 declared task): which one mise runs is not something to leave to chance"
+            ));
+            continue;
+        }
+        let Some(task) = tree.task(name, os) else {
+            problem = Some(format!("runs the task `{name}`, which is not defined"));
+            continue;
+        };
+        let wrong: Option<String> = match (form.shebang, task.file) {
+            // A script form: a script, executable, and the form in every line that counts.
+            (Some(_), true) if !task_runs(tree, &task) => {
+                Some("is not executable: mise skips it without a word".to_string())
             }
-            (Some(task), 1) if body_of(&task.text) == body => return None,
-            (Some(task), 1) => {
-                problem = Some(format!(
-                    "runs {}, whose body is not a form this ws knows to pass a failed backup on (it \
-                     is compared exactly, comments and blank lines aside). {TWO_STEPS}",
-                    task.path
-                ));
+            (Some(_), true) => script_problem(&task.text, form, body).map(str::to_string),
+            (Some(_), false) => {
+                Some("is declared in a config, where the form is a script".to_string())
             }
-            (None, _) => problem = Some(format!("runs the task `{name}`, which is not defined")),
-            (Some(_), _) => {
-                problem = Some(format!(
-                    "runs the task `{name}`, which is defined more than once (a script and a \
-                     declared task): which one mise runs is not something to leave to chance"
-                ));
+            // A declared form: the table itself, key by key.
+            (None, false) => match tree.declared(name) {
+                Some(table) => declared_problem(table, body),
+                None => Some("is not declared".to_string()),
+            },
+            (None, true) => Some("is a script, where the form is declared in a config".to_string()),
+        };
+        // No problem with this form settles it: `?` leaves with "no problem".
+        let wrong = wrong?;
+        problem = Some(format!(
+            "runs {}, which {wrong}: not a form this ws knows to pass a failed backup on. {TWO_STEPS}",
+            task.path
+        ));
+    }
+    problem
+}
+
+/// What else in the tree decides whether the hooks run at all, or what they run: the
+/// findings for it. mise reads more than the three configs this program reads, and has
+/// settings that skip a task or put another `mise` in front of the real one. This is not
+/// every such thing mise has or will have; it is the ones known, refused.
+fn hook_surroundings(tree: &Tree) -> Vec<Finding> {
+    const CONTRACT: &str = "hook wiring";
+    let mut found = Vec::new();
+    // Config files mise would load and this program does not read.
+    let mut strays: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(tree.dir.join("conf.d")) {
+        strays.extend(
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".toml"))
+                .map(|name| format!("conf.d/{name}")),
+        );
+    }
+    if let Ok(entries) = std::fs::read_dir(tree.dir) {
+        for name in entries
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        {
+            let config = (name.starts_with("config.")
+                || name.starts_with("mise.")
+                || name.starts_with(".mise."))
+                && name.ends_with(".toml")
+                || name == "mise.toml"
+                || name == ".mise.toml";
+            // The three this program reads, and the per-host file every host has.
+            if config && !CONFIGS.contains(&name.as_str()) && name != "config.local.toml" {
+                strays.push(name);
             }
         }
     }
-    problem
+    strays.sort();
+    for name in strays {
+        found.push(finding(
+            CONTRACT,
+            name,
+            "is a config mise would load and ws does not read: a hook, a task or a setting in it would go unchecked",
+        ));
+    }
+    // Settings and environment that change what a hook's task is or whether it runs.
+    let mut read: Vec<(String, toml::Table)> = tree
+        .configs
+        .iter()
+        .map(|(name, table)| (name.to_string(), table.clone()))
+        .collect();
+    if let Some(local) = tree
+        .text("config.local.toml")
+        .and_then(|text| text.parse::<toml::Table>().ok())
+    {
+        read.push(("config.local.toml".to_string(), local));
+    }
+    for (file, table) in &read {
+        let settings = table.get("settings").and_then(toml::Value::as_table);
+        let skips = settings.is_some_and(|settings| {
+            settings.contains_key("task_skip")
+                || settings.contains_key("task_skip_depends")
+                || settings
+                    .get("task")
+                    .and_then(toml::Value::as_table)
+                    .is_some_and(|task| task.keys().any(|key| key.starts_with("skip")))
+        });
+        if skips {
+            found.push(finding(
+                CONTRACT,
+                format!("{file} [settings]"),
+                "tells mise to skip tasks: a hook's task could be one of them",
+            ));
+        }
+        for key in ["task_config", "alias", "shell_alias"] {
+            if table.contains_key(key) {
+                found.push(finding(
+                    CONTRACT,
+                    format!("{file} [{key}]"),
+                    "changes where mise finds tasks or what a command name means, which the hooks rely on",
+                ));
+            }
+        }
+        if let Some(env) = table.get("env").and_then(toml::Value::as_table) {
+            for key in env.keys() {
+                if key == "PATH" || key == "HOME" || key == "_" || key.starts_with("MISE_") {
+                    found.push(finding(
+                        CONTRACT,
+                        format!("{file} [env] {key}"),
+                        "changes which `mise`, which home or which tools a hook's task finds",
+                    ));
+                }
+            }
+        }
+    }
+    found
 }
 
 // --- the update entry --------------------------------------------------------------------
@@ -1512,6 +1709,128 @@ mod tests {
                 body.contains("exit 3") || body.contains("exit /b 3"),
                 "{body}"
             );
+        }
+    }
+
+    /// What is compared is everything that decides what happens, not only the commands.
+    #[test]
+    fn a_script_is_the_form_only_with_its_interpreter_and_no_other_directive() {
+        let form = PRE_FORMS
+            .iter()
+            .find(|form| form.task.map(|(_, body)| body) == Some(NATIVE_SNAPSHOT))
+            .unwrap();
+        let good = include_str!("../tests/fixtures/hooks/dotfiles-snapshot").replace("\r\n", "\n");
+        assert_eq!(script_problem(&good, form, NATIVE_SNAPSHOT), None);
+        // Plain comments and blank lines are free.
+        let commented = good.replace("tool=", "# a note\n#\n\n   # another\ntool=");
+        assert_eq!(script_problem(&commented, form, NATIVE_SNAPSHOT), None);
+        for (what, bad) in [
+            (
+                "an interpreter that runs nothing",
+                good.replacen("#!/usr/bin/env bash", "#!/bin/true", 1),
+            ),
+            (
+                "an interpreter that only parses",
+                good.replacen("#!/usr/bin/env bash", "#!/bin/bash -n", 1),
+            ),
+            (
+                "another interpreter",
+                good.replacen("#!/usr/bin/env bash", "#!/usr/bin/env python3", 1),
+            ),
+            (
+                "no interpreter line",
+                good.replacen("#!/usr/bin/env bash\n", "", 1),
+            ),
+            (
+                "sources: skipped when up to date",
+                good.replace(
+                    "#MISE hide=true",
+                    "#MISE hide=true\n#MISE sources=[\"tasks/dotfiles-snapshot\"]",
+                ),
+            ),
+            (
+                "env: another PATH",
+                good.replace("#MISE hide=true", "#MISE env={PATH=\"/tmp/x:/usr/bin\"}"),
+            ),
+            (
+                "dir",
+                good.replace("#MISE hide=true", "#MISE hide=true\n#MISE dir=\"/tmp\""),
+            ),
+            (
+                "depends",
+                good.replace("#MISE hide=true", "#MISE depends=[\"x\"]"),
+            ),
+            (
+                "the bracket spelling",
+                good.replace("#MISE hide=true", "# [MISE] sources=[\"x\"]"),
+            ),
+            (
+                "a directive with no space",
+                good.replace("#MISE hide=true", "#USAGE flag \"--x\""),
+            ),
+            (
+                "another description",
+                good.replace("pre-dotfiles hook:", "pre hook:"),
+            ),
+            (
+                "a no-break space before a command",
+                good.replace("\"$dir/ws\" baseline", "\u{a0}\"$dir/ws\" baseline"),
+            ),
+            (
+                "a form feed before a command",
+                good.replace("\"$dir/ws\" baseline", "\u{c}\"$dir/ws\" baseline"),
+            ),
+            ("a carriage return", good.replace("exit 3\n", "exit 3\r\n")),
+            ("a command changed", good.replace("|| exit 3", "|| true")),
+            ("a command added", format!("{good}exit 0\n")),
+        ] {
+            // (On Windows a CRLF script is read as LF: it is not run there.)
+            if cfg!(windows) && what == "a carriage return" {
+                continue;
+            }
+            assert!(
+                script_problem(&bad, form, NATIVE_SNAPSHOT).is_some(),
+                "{what}"
+            );
+        }
+        // Today's script is its form too.
+        let today = PRE_FORMS
+            .iter()
+            .find(|form| {
+                form.os == Os::Linux && form.task.map(|(_, body)| body) != Some(NATIVE_SNAPSHOT)
+            })
+            .unwrap();
+        let (_, body) = today.task.unwrap();
+        let script = format!(
+            "#!/usr/bin/env bash\n{}\n#MISE hide=true\n# words\n{body}\n",
+            SNAPSHOT_DIRECTIVES[0]
+        );
+        assert_eq!(script_problem(&script, today, body), None);
+        assert!(script_problem(&script.replace("  ", ""), today, body).is_none());
+        assert!(
+            script_problem(&script.replace("[ \"$rc\"", "\u{a0}[ \"$rc\""), today, body).is_some()
+        );
+    }
+
+    #[test]
+    fn a_declared_task_is_the_form_only_with_no_key_that_changes_how_it_runs() {
+        let body = "python x baseline snapshot || exit /b 3";
+        let table = |text: &str| text.parse::<toml::Table>().unwrap();
+        let good =
+            format!("description = \"d\"\nhide = true\nrun_windows = '{body}'\nrun = \"true\"\n");
+        assert_eq!(declared_problem(&table(&good), body), None);
+        for bad in [
+            format!("{good}shell = \"true -c\"\n"),
+            format!("{good}sources = [\"config.toml\"]\n"),
+            format!("{good}env = {{ PATH = \"x\" }}\n"),
+            format!("{good}dir = \"/tmp\"\n"),
+            format!("{good}depends = [\"x\"]\n"),
+            good.replace("exit /b 3", "exit /b 0"),
+            good.replace("run = \"true\"", "run = \"false\""),
+            good.replace("run = \"true\"\n", ""),
+            format!("run_windows = ['{body}']\nrun = \"true\"\n"),
+        ] {
+            assert!(declared_problem(&table(&bad), body).is_some(), "{bad}");
         }
     }
 
