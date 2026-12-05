@@ -1209,3 +1209,65 @@ Deviations from the plan, stage 7.1:
 
 - On Windows the forwarder waits for the Python instead of replacing itself; Ctrl-C at a
   Python prompt can return the shell prompt slightly before the Python has finished.
+
+## Stage 7.2: the first production pin (0.1.6), 2026-12-05
+
+The dark launch: the binary is pinned and installed everywhere; nothing runs it. Hooks,
+wrappers and the Python are as they were, and no pointer exists.
+
+**The sequence, as it happened.**
+
+| Step | What | Result |
+|---|---|---|
+| Approval | #190: `PRODUCTION=1`, the tool in the bumper's `EXCLUDE` | merged as `8c4fe3b`. Its own compatibility jobs answered `unpinned` with "this change approves production pins… The first pin follows": the approval transition, live, on all three |
+| Promotion | the pin job, started by hand (`workflow_dispatch`) | `release to propose: 0.1.6; pin branch: 0.1.6; PR: 175 (draft: true); production: true -> promote`. Draft removed, title `chore(ws): pin ws-v0.1.6`, the branch not rewritten |
+| Checks | on #175 after the promotion | **`production-pin` failed** on the run the promotion started: see below. After the branch was brought up to date with main (`gh pr update-branch`, head `dcd9c8e`), every check passed on base `8c4fe3b`: `production-pin`; `ws check-repo: ws 0.1.6 can operate` on AlmaLinux 8 and 9; the Windows cold install (which fails when `check-repo` does); the three install checks; full-toolbelt `linux` and `windows`; invariants, templates, windows-http, dependency-environments |
+| The pin | #175 | merged as `762ce8b`: one line in `config.toml`, the lock entries (checksums equal to the release's asset digests, `provenance = "github-attestations"`), the generated tools block. The release is still immutable |
+| Main after it | `ws-compat` on `762ce8b` | pass: `pinned (base: 8c4fe3b…)`, the released binary's `check-repo` on AlmaLinux 8 and 9, the Windows cold install |
+
+**What the live promotion found.** `production-pin` read the flag from the tree the job was
+checked out at, which on a pull request is GitHub's merge of the PR with its base as last
+computed. The promotion marked the PR ready about a minute after the approval merged, and
+that merge was older than the approval: `PRODUCTION=0`, failed. Tested logic had said
+`promote` correctly; what was wrong was where the check looked. Fixed without a release:
+the check now asks the base branch's tip, fetched when the job runs
+(`scripts/ws-production-approved.sh`, 7 checks in `scripts/test-ws-pin.sh`, and
+`production_pin_asks_the_base_not_the_merge`). That also means a pin PR cannot approve
+itself. **Not done, and why:** having the pin job bring the branch up to date before it
+marks the PR ready, so that every other check also runs on the current base. That step
+lives in `ws-release.yml`, which is a release input: changing it means a new executable
+release for a workflow change. It is to go in with the next release there is a reason for
+(the compatibility release before stage 8). Until then a promotion after an approval needs
+`gh pr update-branch <pin PR>` by hand, as here; a pin PR opened for a new release is
+rebuilt on main by the job and does not.
+
+**WSL host, in scratch form** (AlmaLinux 9.8 under WSL2, glibc 2.34, a local account,
+mise 2026.12.0). A copy of `main` at the pin, with this host's `miserc.toml` and
+`config.local.toml`, in a scratch home with its own mise data, cache and state:
+
+| Check | Result |
+|---|---|
+| `mise install github:ArrushC/workstation` (that tool only, `locked = true`) | `ws-0.1.6-x86_64-unknown-linux-musl.tar.gz`, 0.5 s |
+| `mise where` | `<data>/installs/github-arrush-c-workstation/0.1.6` |
+| `ws --version` | `ws 0.1.6 (c4e46ba264fc)`; a static-pie ELF |
+| `ws check-repo <the checkout>` | `ws 0.1.6 can operate …`, exit 0 |
+| `ws status --json`, scratch home | exit 0; 47 files, all `missing` (nothing deployed there) |
+| `ws reconcile --list`, scratch home | exit 0; 117 lines, each `new … (in the repo, never deployed here)` |
+| `ws baseline status`, scratch home | `0 file(s) recorded` |
+
+And the same released binary against this host's real home, with only `WS_STATE_DIR`
+pointed at a scratch directory (the live checkout here is still several stages behind
+`main` and was not updated: that is the owner's `ws update`):
+
+| Check | Result |
+|---|---|
+| `ws status --json` | exit 0; 47 files, all `applied` |
+| `ws reconcile --list` | exit 0; `Nothing …` |
+| `ws baseline status` | 109 files recorded, in the scratch state: listing records what already agrees, which is why the state directory is a scratch one for this |
+| The real state directory and the live checkout | byte-for-byte and status-for-status unchanged before and after |
+| `~/.local/bin/ws` | does not exist: nothing activated |
+
+**Not verified here:** an ordinary `ws update` on this host (it is the owner's to run, and
+agents do not bootstrap the real home); the native EL8 host and the Windows host, whose
+checks are the owner's (the commands are in the stage 7.2 hand-over); endpoint security on
+either.

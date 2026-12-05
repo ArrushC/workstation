@@ -1,6 +1,7 @@
 # ws Phase 1: production-readiness assessment
 
-Written at stage 7.1, before any production activation. "Production" here means two steps
+Written at stage 7.1, before any production activation, and updated at stage 7.2 (the
+first pin, 0.1.6, merged 2026-12-05: see "Where it stands" at the end). "Production" here means two steps
 that have not happened: the first pin merged to `main` (stage 7.2, which puts the binary on
 every host and changes nothing a person types), and the hooks, launchers and wrappers
 switching to it (stages 8 and 9). This says where each thing stands. The evidence for every
@@ -187,3 +188,19 @@ the binary on real hosts) is not part of this assessment.
    text), in the same release as the Windows wrapper, not a restriction on profiles.
 3. On Windows, anything that runs the launcher must reach it by its full path (or `call`
    it from a batch file), and `ws activate` must be started by the binary's versioned path.
+
+## Where it stands after stage 7.2
+
+- **Done:** production pins approved (#190); the pin PR promoted live and merged (#175,
+  `762ce8b`); `main` pins the immutable, attested `ws-v0.1.6`, and the compatibility
+  workflow passes on it. The released binary installs through mise and runs its gate and
+  its read-only commands on the WSL host in scratch form.
+- **Found by doing it:** the `production-pin` check could read a merge older than the
+  approval. Fixed on the check's side with no release. The pin job bringing the branch up
+  to date before it marks a PR ready is queued for the next release, because that
+  workflow is a release input.
+- **Still the owner's:** `ws update` and the read-only checks on the native EL8 host and
+  the Windows host, with what endpoint security says.
+- **Nothing runs the binary.** Hooks and wrappers are the Python's; no pointer exists.
+- **Before stage 8, mandatory:** the Windows hook wrapper and the Unicode-safe pointer, in
+  a compatibility release, which is also where the pin job's branch update goes.

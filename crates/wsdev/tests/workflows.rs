@@ -69,6 +69,28 @@ fn every_job_that_runs_the_tests_installs_mise() {
     }
 }
 
+/// The production-pin check asks the base branch, fetched when the job runs. Reading the
+/// flag from the checked-out merge is how the first live promotion failed (the merge was
+/// older than the approval).
+#[test]
+fn production_pin_asks_the_base_not_the_merge() {
+    let doc = workflow("ws-compat.yml");
+    let steps = doc["jobs"]["production-pin"]["steps"]
+        .as_sequence()
+        .expect("production-pin has steps");
+    let runs: Vec<&str> = steps
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .collect();
+    let all = runs.join("\n");
+    assert!(
+        all.contains("git fetch") && all.contains("$BASE_REF"),
+        "{all}"
+    );
+    assert!(all.contains("scripts/ws-production-approved.sh"), "{all}");
+    assert!(!all.contains("ws-pin.sh --production"), "{all}");
+}
+
 /// The CI workflow has to run for every release input too, or a change could merge untested.
 #[test]
 fn ci_workflow_covers_every_release_input() {
