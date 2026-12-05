@@ -335,6 +335,47 @@ check "a base commit that cannot be read is an error" is "$(pinned_state hist --
 check "a base commit that cannot be read says so" grep -q "cannot be read" "$T/err"
 printf '#!/usr/bin/env bash\necho maybe\n' >"$T/hist/scripts/ws-pin.sh"
 check "a pin script that does not answer true or false is an error" is "$(pinned_state hist --base-production false)" "1|"
+# The approval transition (stage 7.2): PRODUCTION=1 merges before the first pin.
+UNPINNED='[tools]
+jq = "1"'
+PINNED="[tools]
+$PIN_LINE"
+history() { # history <name> <base production> <base config> <production now> <config now>
+  tree "$1" "$2" "$3"
+  (
+    cd "$T/$1" && git init -q . && git add -A &&
+      git -c user.name=t -c user.email=t@example.invalid commit -q -m base
+  ) >/dev/null 2>&1
+  sed "s/^PRODUCTION=.*/PRODUCTION=$4/" "$ROOT/scripts/ws-pin.sh" >"$T/$1/scripts/ws-pin.sh"
+  printf '%s\n' "$5" >"$T/$1/config.toml"
+}
+history approve 0 "$UNPINNED" 1 "$UNPINNED"
+check "the approval itself: approved here, not on the base, nothing pinned" is "$(pinned_state approve --base-commit HEAD)" "0|unpinned"
+check "the approval itself says what it is" grep -q "approves production pins" "$T/err"
+check "the approval with the base given as a flag" is "$(pinned_state approve --base-production false)" "0|unpinned"
+check "approved and unpinned with no base to ask is an error" is "$(pinned_state approve)" "1|"
+history interval 1 "$UNPINNED" 1 "$UNPINNED"
+check "after the approval, before the pin: another change fails" is "$(pinned_state interval --base-commit HEAD)" "1|"
+check "after the approval, before the pin: it says the pin has not merged" grep -q "first pin has not merged yet" "$T/err"
+history firstpin 1 "$UNPINNED" 1 "$PINNED"
+check "the first pin, onto an approved base" is "$(pinned_state firstpin --base-commit HEAD)" "0|pinned"
+history earlypin 0 "$UNPINNED" 0 "$PINNED"
+check "the draft pin PR before approval is pinned (its production-pin check is what fails)" is "$(pinned_state earlypin --base-commit HEAD)" "0|pinned"
+# What the transition must not open: removing an established pin, however it is dressed.
+history unpin 1 "$PINNED" 1 "$UNPINNED"
+check "pin removed, approval kept" is "$(pinned_state unpin --base-commit HEAD)" "1|"
+check "pin removed says the base pins it" grep -q "the base pins github:ArrushC/workstation" "$T/err"
+history unpin-both 1 "$PINNED" 0 "$UNPINNED"
+check "pin and approval removed together" is "$(pinned_state unpin-both --base-commit HEAD)" "1|"
+history unpin-reapprove 0 "$PINNED" 1 "$UNPINNED"
+check "a pin on an unapproved base removed by a change that approves" is "$(pinned_state unpin-reapprove --base-commit HEAD)" "1|"
+history unpin-plain 0 "$PINNED" 0 "$UNPINNED"
+check "a pin removed with production never approved is still an error" is "$(pinned_state unpin-plain --base-commit HEAD)" "1|"
+history unpin-respelt 1 "[tools]
+'github:ArrushC/workstation' = \"0.1.6\"" 1 "$UNPINNED"
+check "a base pin in another spelling, removed" is "$(pinned_state unpin-respelt --base-commit HEAD)" "1|"
+history disapprove 1 "$UNPINNED" 0 "$UNPINNED"
+check "approval withdrawn before any pin: the base still says approved" is "$(pinned_state disapprove --base-commit HEAD)" "1|"
 # This checkout, as it is: not pinned and not approved, so the gate is skipped for now.
 check "this checkout: $(bash "$ROOT/scripts/ws-pin.sh" --production) production" is \
   "$(

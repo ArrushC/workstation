@@ -11,8 +11,19 @@
 #
 #   the pin line as scripts/ws-pin.sh writes it      -> pinned
 #   the tool named in a config, but not on that line -> error (another spelling)
-#   no pin, production approved (here or on the base) -> error (the pin was removed)
+#   no pin, and the base pins it                      -> error (the pin was removed)
+#   no pin, production approved on the base           -> error (the pin was removed, or
+#                                                        the first pin has not merged yet)
+#   no pin, approved here and not on the base         -> unpinned: this is the change that
+#                                                        approves production, which merges
+#                                                        before the first pin (stage 7.2)
+#   no pin, approved here, no base given              -> error (nothing says which it is)
 #   no pin, production not approved                   -> unpinned (before stage 7.2)
+#
+# Between the approval merging and the first pin merging, the base says approved and has
+# no pin: every pull request but the pin's own fails here until the pin is merged. That
+# interval is meant to be short, and it is the price of not telling "never pinned" from
+# "pin removed" by anything a later change could forge.
 #
 # `--base-production` is what the branch being merged into says (`ws-pin.sh --production`
 # there): a change that removes the pin and the approval together is still caught.
@@ -27,6 +38,8 @@ set -u
 
 TOOL="github:ArrushC/workstation"
 base=false
+base_known=false
+base_pinned=false
 base_commit=""
 tree=.
 while [ $# -gt 0 ]; do
@@ -37,6 +50,7 @@ while [ $# -gt 0 ]; do
       exit 1
     }
     if [ "$1" = --base-commit ]; then base_commit="$2"; else base="$2"; fi
+    base_known=true
     shift 2
     ;;
   -h | --help)
@@ -74,6 +88,11 @@ if [ -n "$base_commit" ]; then
   else
     rm -f "$tmp" # no pin script there yet: before any of this existed
   fi
+  # Did the base name the tool in its config at all? Then a tree that does not has lost it.
+  if git -C "$tree" show "$base_commit:config.toml" 2>/dev/null |
+    grep -v '^[[:space:]]*#' | grep -qiF "ArrushC/workstation"; then
+    base_pinned=true
+  fi
 fi
 
 [ -f "$tree/config.toml" ] || fail "$tree/config.toml is missing: nothing can say whether ws is pinned."
@@ -106,8 +125,17 @@ if [ -f "$tree/scripts/ws-pin.sh" ]; then
   *) fail "scripts/ws-pin.sh did not say whether production is approved. Not skipping." ;;
   esac
 fi
-if [ "$here" = true ] || [ "$base" = true ]; then
-  fail "production pins are approved (PRODUCTION=1 in scripts/ws-pin.sh, here or on the base branch) and this tree pins no $TOOL. Removing the pin would switch the compatibility gate off. Not skipping."
+if [ "$base_pinned" = true ]; then
+  fail "the base pins $TOOL and this tree pins no $TOOL. Removing the pin would switch the compatibility gate off. Not skipping."
+fi
+if [ "$base" = true ]; then
+  fail "production pins are approved on the base branch (PRODUCTION=1 in scripts/ws-pin.sh) and this tree pins no $TOOL. Either the pin was removed, which would switch the compatibility gate off, or the first pin has not merged yet: until it has, only the pin's own pull request passes. Not skipping."
+fi
+if [ "$here" = true ]; then
+  [ "$base_known" = true ] ||
+    fail "production pins are approved (PRODUCTION=1 in scripts/ws-pin.sh) and this tree pins no $TOOL, with no base given to say whether a pin was removed. Not skipping."
+  # Approved here, not on the base, and the base had no pin: the approval itself.
+  echo "ws-pinned.sh: this change approves production pins; nothing is pinned yet, so there is nothing for the gate to check. The first pin follows." >&2
 fi
 
 echo unpinned
