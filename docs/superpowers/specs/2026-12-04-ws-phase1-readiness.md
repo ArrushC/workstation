@@ -28,23 +28,29 @@ attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows fro
 | Pre-apply hook | Fails closed: a file that cannot be backed up, or a check that cannot run, stops the apply (exit 3); `WS_NO_BACKUP=1` is the stated way past; exit status decided before anything is printed | 4 |
 | `apply` | Asks before a local edit is lost; three checks (before the question, after the answer, after the backup); backs up the bytes checked; tells mise a backup exists only when every one was saved; refuses arguments that change what mise applies; equal to the Python on 16 scenarios where nobody can be asked | 5 |
 | `reconcile` | Every flag equal to the Python on ten scenarios (output, store, files, what mise was asked to do); plans rechecked before and after their backups; both sides backed up; never a render over a `.tera`, never conflict markers unattended; the real fzf and the real mise through the binary | 6 |
-| Compatibility gate | Seven contracts; 107 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook compared with the forms the binary knows (interpreter line, mise directives, commands, declared keys), never judged; what surrounds the hooks (`task.skip`, a config ws does not read, `[env]` PATH) refused; today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
-| The stage 8 hook wrapper (Linux) | Finds the pinned binary through mise, never through the pointer; installs it if missing; anything but success stops the bootstrap. Shown under the real pinned mise: eight ways of failing or not starting each leave the file untouched; a stale pointer is ignored; a cold start with the real release installs it and runs | 7.1 |
-| The gate cannot be skipped quietly | Once production is approved, a tree with no pin, or the pin in another spelling, fails the compatibility jobs instead of skipping them | 7.1 |
+| Compatibility gate | Seven contracts; 123 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook never judged: its line and its task compared with the forms the binary carries, a script byte for byte as a whole file, with no config table laid over it; what surrounds the hooks held to lists of what is allowed (config files, top-level tables, `[settings]`, `[env]`); today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
+| The stage 8 hook wrapper (Linux) | Finds the pinned binary through mise, never through the pointer; installs it if missing; anything but success stops the bootstrap. Shown under the real pinned mise: eight ways of failing or not starting each leave the file untouched; a stale pointer is ignored; a cold start with the real release installs it and runs; and nine changes the gate refuses are each shown to defeat the hook for real | 7.1 |
+| The gate cannot be skipped quietly | Once production is approved, a tree with no pin fails the compatibility jobs instead of skipping them; the pin in another spelling, backend, case or file, or behind a TOML escape, fails them at any time | 7.1 |
 | One pin parser | Every guard reads the pin as TOML, as mise does; the gate also holds it to the line the scripts read | 7.1 |
 | Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time on both OSes, with a bounded wait; never over a file or link it did not write (the link, `ws.path` and `ws.cmd` each); an interrupted activation is finished by the next | 7.1 |
-| Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed three times; the second pass is what replaced "recognised shapes" with exact forms for the pre-apply hook, and the third was of those forms and the amended activation | 5, 6, 7.1 |
+| Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed three times and the third confirmed once: the second pass replaced "recognised shapes" with exact forms for the pre-apply hook; the third, of those forms and the amended activation, found the comparison ignored the interpreter line and directives; its confirmation pass found four more ways round, which is what replaced every list of refused things with whole-file comparison and lists of allowed things. The activation and the wrapper were found sound by running them | 5, 6, 7.1 |
 
-Test counts at this stage: 319 Rust tests in the workspace; 149 Python tests, run both
-directly and through the binary.
+Test counts at this stage: 318 Rust tests in the workspace; 149 Python tests, run both
+directly and through the binary; 72 checks of the pin scripts.
 
 ## Remaining limitations (accepted, documented, not planned to change in phase 1)
 
-- **mise's surface is open-ended.** The gate refuses the ways known today of making mise
-  skip a hook's task or run something else in its place. A setting or directive a later
-  mise adds is not refused until this program learns of it; the test that shows today's
-  five are real (`what_the_gate_refuses_really_does_defeat_the_hook`) is where a new one
-  would be added.
+- **mise's surface is open-ended, so the gate allows by name.** Three reviews each found a
+  way round a list of refused things. The gate no longer keeps such lists for the pre-apply
+  hook: the task script is the known file or it is not, and a config may have only the
+  tables, settings and environment variables this binary names. What remains open is
+  inside what is allowed (a `[tools]` entry's own options, a `[vars]` value a template
+  uses, `min_version`) and a later mise reading something new from those; none is known to
+  reach a hook. `what_the_gate_refuses_really_does_defeat_the_hook` holds nine real defeats.
+- **A host's own state is outside the gate.** A config outside the checkout
+  (`~/mise.toml`, `~/.config/mise.toml`, a system config) or the environment of the shell
+  that starts a bootstrap can replace or skip a hook's task (measured for the first two).
+  The gate checks the tree; it cannot check a host.
 - **A pull request runs its own gate scripts.** A change to `scripts/ws-*` or
   `.github/workflows/ws-*` can weaken the gate for that pull request; review and branch
   protection are what cover that, not the gate.
@@ -105,6 +111,16 @@ directly and through the binary.
 - How long the windows named under "the last race" are.
 
 ## Blockers
+
+**A decision for the owner, from this stage's last review.** The gate now allows config
+content by name. With 0.1.6 pinned, a PR that adds an environment variable under `[env]`,
+a mise setting other than `locked`, a new top-level table, or changes one byte of
+`tasks/dotfiles-snapshot` (a comment included) fails the compatibility job until a ws
+release allows it. That is the design's two-step rule applied more widely than the design
+foresaw. It is the only rule three review passes have not got round, and I recommend it;
+the alternative is to go back to refusing known-bad names for `[env]` and `[settings]`
+and accept that such a list is one short until someone finds the next. Nothing in the tree
+needs a new one today.
 
 **For stage 7.2 (merging the first pin): none in the code that I know of.** What stands
 between here and that merge is, in order:

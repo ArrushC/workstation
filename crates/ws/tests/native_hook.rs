@@ -275,7 +275,7 @@ fn what_the_gate_refuses_really_does_defeat_the_hook() {
     let task = "home/.config/mise/tasks/dotfiles-snapshot";
     let config = "home/.config/mise/config.toml";
     type Defeat = fn(&Host, &str, &str);
-    let defeats: [(&str, Defeat); 5] = [
+    let defeats: [(&str, Defeat); 9] = [
         ("an interpreter line that runs nothing", |host, task, _| {
             host.replace(task, "#!/usr/bin/env bash", "#!/bin/true")
         }),
@@ -334,6 +334,59 @@ fn what_the_gate_refuses_really_does_defeat_the_hook() {
                     "[tools]",
                     &format!("[env]\n_.path = [\"{}\"]\n\n[tools]", fake.display()),
                 );
+            },
+        ),
+        (
+            "the same directive written `# MISE`, which mise reads too",
+            |host, task, _| {
+                let script = host.dir.join(task);
+                host.replace(
+                    task,
+                    "#MISE hide=true",
+                    &format!("#MISE hide=true\n# MISE sources=[\"{}\"]", script.display()),
+                )
+            },
+        ),
+        (
+            "a table with no `run`, which mise lays over the script",
+            |host, task, config| {
+                let script = host.dir.join(task);
+                host.replace(
+                    config,
+                    "[tools]",
+                    &format!(
+                        "[tasks.dotfiles-snapshot]\nsources = [\"{}\"]\n\n[tools]",
+                        script.display()
+                    ),
+                )
+            },
+        ),
+        (
+            "a file bash runs before the script (BASH_ENV)",
+            |host, _, config| {
+                host.write("fake/env.sh", "exit 0\n");
+                host.replace(
+                    config,
+                    "[tools]",
+                    &format!(
+                        "[env]\nBASH_ENV = \"{}\"\n\n[tools]",
+                        host.dir.join("fake/env.sh").display()
+                    ),
+                )
+            },
+        ),
+        (
+            "the same variable in `[[env]]`, an array of tables",
+            |host, _, config| {
+                host.write("fake/env.sh", "exit 0\n");
+                host.replace(
+                    config,
+                    "[tools]",
+                    &format!(
+                        "[[env]]\nBASH_ENV = \"{}\"\n\n[tools]",
+                        host.dir.join("fake/env.sh").display()
+                    ),
+                )
             },
         ),
     ];

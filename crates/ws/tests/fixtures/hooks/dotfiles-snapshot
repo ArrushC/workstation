@@ -2,8 +2,8 @@
 #MISE description="pre-dotfiles hook: back up each local dotfile edit an apply would overwrite (ws reconcile --backups)"
 #MISE hide=true
 # The form tasks/dotfiles-snapshot takes when the hooks run the ws binary (phase 1, stage 8).
-# ws check-repo compares it with the form the pinned binary knows, exactly, comments and
-# blank lines aside: change a line here and the binary must be released knowing it first.
+# ws check-repo compares it with the form the pinned binary knows, byte for byte: change
+# anything here, a comment included, and the binary must be released knowing it first.
 #
 # It runs before every dotfiles apply. The binary it runs is the one this checkout pins,
 # found through mise every time: never through ~/.local/bin/ws, which may not exist yet or

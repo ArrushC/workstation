@@ -62,9 +62,10 @@ impl Tree {
             "config.windows.toml",
             "[dotfiles]\n\"~/x.json\" = { source = \"dotfiles/windows/x.json\", mode = \"copy\" }\n\n[tasks.update-windows]\nrun_windows = \"pwsh -File scripts/update.ps1\"\nrun = \"echo 'update-windows requires Windows' >&2; exit 1\"\n\n[tasks.dotfiles-baseline-win]\nrun_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline record || exit /b 0'\nrun = \"true\"\n\n[tasks.dotfiles-snapshot-win]\nrun_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0'\nrun = \"true\"\n\n[bootstrap.hooks]\npost-tools = \"mise run tool-env-win ::: nu-init\"\npre-dotfiles = \"mise run --skip-tools dotfiles-snapshot-win\"\npost-dotfiles = \"mise run --skip-tools dotfiles-baseline-win\"\n",
         );
+        // Today's pre-apply script is the tree's own, whole: the gate compares every byte.
         tree.write(
             "tasks/dotfiles-snapshot",
-            "#!/usr/bin/env bash\n#MISE hide=true\n# ws.py exits 3, passed through.\nroot=\"$(cd \"$(dirname \"$(readlink -f \"$0\")\")/..\" && pwd)\"\npy=$(command -v python3) || {\n  echo \"ws: no pre-apply backup (no python3 yet): the apply goes ahead without one\" >&2\n  exit 0\n}\n\"$py\" \"$root/scripts/ws/ws.py\" baseline snapshot\nrc=$?\n[ \"$rc\" -eq 3 ] && exit 3\nexit 0\n",
+            &include_str!("fixtures/hooks/dotfiles-snapshot.today").replace("\r\n", "\n"),
         );
         tree.write(
             "tasks/dotfiles-baseline",
@@ -200,7 +201,7 @@ fn the_per_host_config_is_ordinary() {
     let tree = Tree::transitional("per-host");
     tree.write(
         "config.local.toml",
-        "[vars]\nname = \"Someone\"\nemail = \"a@b\"\nsudo = \"no\"\n",
+        "[vars]\nname = \"Someone\"\nemail = \"a@b\"\nsudo = \"no\"\n\n[tools]\njq = \"1.7\"\n\n[settings]\nlocked = true\n\n[env]\nDO_NOT_TRACK = \"1\"\n",
     );
     assert_eq!(findings(&tree), []);
 }
@@ -1007,7 +1008,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "interpreter line",
+            "byte for byte",
         ),
         (
             "hook wiring",
@@ -1020,7 +1021,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "interpreter line",
+            "byte for byte",
         ),
         (
             "hook wiring",
@@ -1033,7 +1034,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "directive line",
+            "byte for byte",
         ),
         (
             "hook wiring",
@@ -1046,7 +1047,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "directive line",
+            "byte for byte",
         ),
         (
             "hook wiring",
@@ -1059,7 +1060,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "not a plain space or tab",
+            "byte for byte",
         ),
         (
             "hook wiring",
@@ -1116,8 +1117,8 @@ fn each_broken_contract_is_named() {
                     "[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n\n[tools]",
                 )
             },
-            "config.toml [settings]",
-            "skip tasks",
+            "config.toml [settings] task",
+            "not a setting this ws knows",
         ),
         (
             "hook wiring",
@@ -1129,8 +1130,8 @@ fn each_broken_contract_is_named() {
                     "[settings]\ntask_skip = [\"dotfiles-snapshot\"]\n\n[dotfiles]",
                 )
             },
-            "config.linux.toml [settings]",
-            "skip tasks",
+            "config.linux.toml [settings] task_skip",
+            "not a setting this ws knows",
         ),
         (
             "hook wiring",
@@ -1174,7 +1175,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.toml [env] _",
-            "which `mise`",
+            "harmless to the hooks",
         ),
         (
             "hook wiring",
@@ -1187,7 +1188,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.toml [env] MISE_TASK_SKIP",
-            "which `mise`",
+            "harmless to the hooks",
         ),
         (
             "hook wiring",
@@ -1198,8 +1199,216 @@ fn each_broken_contract_is_named() {
                     "[vars]\nname = \"x\"\n\n[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n",
                 )
             },
-            "config.local.toml [settings]",
-            "skip tasks",
+            "config.local.toml [settings] task",
+            "not a setting this ws knows",
+        ),
+        // The four the last review got through, and their kin. mise reads `# MISE` as it
+        // reads `#MISE`; a table with no `run` is laid over the script; `BASH_ENV` runs a
+        // file before the script; `[[env]]` is the same table written as an array.
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "#MISE hide=true",
+                    "#MISE hide=true\n# MISE sources=[\"tasks/dotfiles-snapshot\"]",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "byte for byte",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "tool=\"github",
+                    "# MISE env={WS_BACKED_UP=\"1\"}\ntool=\"github",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "byte for byte",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "# It runs before every dotfiles apply.",
+                    "# It runs before each dotfiles apply.",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "byte for byte",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "[bootstrap.hooks]",
+                    "[tasks.dotfiles-snapshot]\nenv = { WS_BACKED_UP = \"1\" }\n\n[bootstrap.hooks]",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "also has a `[tasks.dotfiles-snapshot]` table",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[tasks.dotfiles-snapshot]\nsources = [\"config.toml\"]\n\n[tools]",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "also has a `[tasks.dotfiles-snapshot]` table",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.write(
+                    "config.local.toml",
+                    "[vars]\nname = \"x\"\n\n[tasks.dotfiles-snapshot]\nshell = \"true -c\"\n",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "also has a `[tasks.dotfiles-snapshot]` table",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "[bootstrap.hooks]",
+                    "[tasks.dotfiles-snapshot-win]\nenv = { WS_BACKED_UP = \"1\" }\n\n[bootstrap.hooks]",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "declared in more than one config",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[env]\nBASH_ENV = \"/tmp/x.sh\"\n\n[tools]",
+                )
+            },
+            "config.toml [env] BASH_ENV",
+            "harmless to the hooks",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "[dotfiles]",
+                    "[env]\nWS_BACKED_UP = \"1\"\n\n[dotfiles]",
+                )
+            },
+            "config.linux.toml [env] WS_BACKED_UP",
+            "harmless to the hooks",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[[env]]\nBASH_ENV = \"/tmp/x.sh\"\n\n[tools]",
+                )
+            },
+            "config.toml [env]",
+            "not one plain table",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[env]\nDO_NOT_TRACK = { value = \"1\", tools = true }\n\n[tools]",
+                )
+            },
+            "config.toml [env] DO_NOT_TRACK",
+            "not a plain value",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[task_config]\nincludes = [\"elsewhere\"]\n\n[tools]",
+                )
+            },
+            "config.toml [task_config]",
+            "not a table this ws knows",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "[dotfiles]",
+                    "[hooks]\nenter = \"true\"\n\n[dotfiles]",
+                )
+            },
+            "config.linux.toml [hooks]",
+            "not a table this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[tools]",
+                    "[settings]\nlocked = true\nexperimental = true\n\n[tools]",
+                )
+            },
+            "config.toml [settings] experimental",
+            "not a setting this ws knows",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.write(
+                    "config.local.toml",
+                    "[vars]\nname = \"x\"\n\n[env]\nBASH_ENV = \"/tmp/x.sh\"\n",
+                )
+            },
+            "config.local.toml [env] BASH_ENV",
+            "harmless to the hooks",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.write(
+                    "config.local.toml",
+                    "[vars]\nname = \"x\"\n\n[bootstrap.hooks]\npre-dotfiles = \"true\"\n",
+                )
+            },
+            "config.local.toml [bootstrap]",
+            "the checkout's to declare",
         ),
         // The pointer is never the hook: an activation that has not happened, or an older
         // release still active, must not decide what a bootstrap overwrites.
@@ -1251,7 +1460,7 @@ fn each_broken_contract_is_named() {
                 )
             },
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
-            "defined more than once",
+            "also has a `[tasks.dotfiles-snapshot]` table",
         ),
         // The post hook: a record that the text does not reach.
         (

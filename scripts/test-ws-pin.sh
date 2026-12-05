@@ -301,6 +301,19 @@ jq = \"1\""
 mkdir -p "$T/confd/conf.d"
 printf '[tools]\n%s\n' "$PIN_LINE" >"$T/confd/conf.d/ws.toml"
 check "a pin in conf.d is an error, not a skip" is "$(pinned_state confd)" "1|"
+# A key spelt with a TOML escape names the tool without the letters being there.
+tree escaped 0 "[tools]
+\"github:\\u0041rrushC/workstation\" = { version = \"0.1.6\" }"
+check "an escaped key is an error, not a skip" is "$(pinned_state escaped)" "1|"
+check "an escaped key says so" grep -q "TOML .u escape" "$T/err"
+tree escaped-table 0 "[tools.\"github:ArrushC\\U0000002Fworkstation\"]
+version = \"0.1.6\""
+check "an escaped table name is an error, not a skip" is "$(pinned_state escaped-table)" "1|"
+tree escaped-value 0 "[tools]
+jq = \"1\"
+[vars]
+note = \"caf\\u00e9\""
+check "an escape in a value is nobody's business" is "$(pinned_state escaped-value)" "0|unpinned"
 # Arguments: a value that is missing or is not true/false is an error, not "false".
 check "--base-production with no value" is "$(
   timeout 10 bash "$ROOT/scripts/ws-pinned.sh" --base-production 2>/dev/null

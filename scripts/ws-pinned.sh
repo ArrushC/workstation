@@ -91,6 +91,11 @@ for f in "$tree"/config*.toml "$tree"/conf.d/*.toml "$tree"/mise*.toml "$tree"/.
   if grep -v '^[[:space:]]*#' "$f" | grep -qiF "ArrushC/workstation"; then
     fail "${f#"$tree"/} names ArrushC/workstation, but not on the line scripts/ws-pin.sh writes in config.toml ('\"$TOOL\" = { version = \"...'). Written any other way, or anywhere else, the compatibility gate would not see the pin. Not skipping."
   fi
+  # A quoted TOML key can spell any letter as an escape ("github:\u0041rrushC/..."), which
+  # the search above does not read. No config here needs one in a key or a table name.
+  if grep -v '^[[:space:]]*#' "$f" | grep -qE '^[[:space:]]*(\[+[[:space:]]*)?[^=#]*\\[uU][0-9A-Fa-f]{4}[^=]*(=|\])'; then
+    fail "${f#"$tree"/} has a key or table name written with a TOML \\u escape, which could name ArrushC/workstation unseen. Not skipping."
+  fi
 done
 
 here=false
