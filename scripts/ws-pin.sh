@@ -20,10 +20,10 @@ set -euo pipefail
 
 # Releases below this are phase 0's placeholders (ws-spike): never proposed, never pinned.
 FLOOR="0.1.0"
-# 0 until the owner approves the first production pin (phase 1, stage 7). While it is 0 the
-# workflow keeps the pin PR a draft titled "[not for merge]" and ws-compat.yml's
-# production-pin check fails on it. Setting it to 1 is a reviewed change of its own.
-PRODUCTION=0
+# 1 since the owner approved the first production pin (phase 1, stage 7.2, 2026-12-05). At 0
+# the workflow keeps the pin PR a draft titled "[not for merge]" and ws-compat.yml's
+# production-pin check fails on it. Changing it is a reviewed change of its own.
+PRODUCTION=1
 
 TOOL="github:ArrushC/workstation"
 REPO="ArrushC/workstation"
