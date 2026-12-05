@@ -101,6 +101,7 @@ directly and through the binary; 72 checks of the pin scripts.
 | A shell-reload notice when wrappers change | phase 2 |
 | `_preview` and the palette native (each preview is a forwarded call today) | phase 2 |
 | `ws update` owning the update, and writing the pointer itself | phase 4 |
+| **Design follow-up (owner, at the merge of stage 7.1):** reconsider the cost of the gate's allow-lists and exact hook-file comparison, under which an unrelated config change (an `[env]` variable, a mise setting, a top-level table, a comment in the pre-apply script) needs a ws release first. Approved as they are for phase 1. The gate is a compatibility check between a binary and a checkout; it is not meant to become a general-purpose security sandbox or shell verifier | phase 4 |
 
 ## Not verified
 
@@ -119,6 +120,10 @@ directly and through the binary; 72 checks of the pin scripts.
 - How long the windows named under "the last race" are.
 
 ## Blockers
+
+**Decided by the owner at the merge of stage 7.1:** the strict allow-lists and exact
+hook-file comparison stand for phase 1, with their maintenance cost to be reconsidered in
+phase 4 (see "Deferred work"). The question as it was put:
 
 **A decision for the owner, from this stage's last review.** The gate now allows config
 content by name. With 0.1.6 pinned, a PR that adds an environment variable under `[env]`,
