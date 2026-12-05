@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 #MISE description="pre-dotfiles hook: back up each local dotfile edit an apply would overwrite (ws reconcile --backups)"
 #MISE hide=true
 # The form tasks/dotfiles-snapshot takes when the hooks run the ws binary (phase 1, stage 8).
@@ -11,6 +11,8 @@
 # (that one tool only). Whatever stops the snapshot from running and succeeding stops the
 # apply: the binary missing, not installable, not startable, killed, or exiting with
 # anything but 0. Exit 3 is the status mise's bootstrap stops on.
+# bash is named by its path: mise puts every installed tool's directory on a task's PATH,
+# and `env bash` would run whichever came first.
 tool="github:ArrushC/workstation"
 dir=$(mise -C "$HOME" where "$tool" 2>/dev/null) || {
   mise -C "$HOME" install "$tool" >&2 || {

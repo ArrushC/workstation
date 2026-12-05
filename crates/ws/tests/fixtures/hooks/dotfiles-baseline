@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 #MISE description="post-dotfiles hook: record what each managed dotfile now agrees on, ws reconcile's baseline"
 #MISE hide=true
 # The form tasks/dotfiles-baseline takes when the hooks run the ws binary (phase 1, stage 8).

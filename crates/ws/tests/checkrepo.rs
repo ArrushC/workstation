@@ -203,6 +203,13 @@ fn the_per_host_config_is_ordinary() {
         "config.local.toml",
         "[vars]\nname = \"Someone\"\nemail = \"a@b\"\nsudo = \"no\"\n\n[tools]\njq = \"1.7\"\n\n[settings]\nlocked = true\n\n[env]\nDO_NOT_TRACK = \"1\"\n",
     );
+    // A directory entry above one of mise's own paths, carrying nothing that lands on it.
+    tree.replace(
+        "config.linux.toml",
+        "[dotfiles]\n",
+        "[dotfiles]\n\"~/.local/bin\" = { source = \"dotfiles/local/bin\", mode = \"copy\" }\n",
+    );
+    tree.write("dotfiles/local/bin/hcs", "#!/bin/sh\n");
     tree.write(
         "miserc.toml",
         "# Written by scripts/lib/mise-env.sh.\nenv = [\"linux\"]\nauto_env = false\n",
@@ -1004,13 +1011,7 @@ fn each_broken_contract_is_named() {
         (
             "hook wiring",
             true,
-            |t| {
-                t.replace(
-                    "tasks/dotfiles-snapshot",
-                    "#!/usr/bin/env bash",
-                    "#!/bin/true",
-                )
-            },
+            |t| t.replace("tasks/dotfiles-snapshot", "#!/bin/bash", "#!/bin/true"),
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
             "byte for byte",
         ),
@@ -1516,6 +1517,166 @@ fn each_broken_contract_is_named() {
             },
             "config.linux.toml [bootstrap.hooks] post-dotfiles",
             "does not lead to",
+        ),
+        // Where an entry writes: never what mise reads on a host (each of the first three
+        // lets real mise skip the snapshot from the second apply on: tests/native_hook.rs).
+        (
+            "dotfile entries",
+            true,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"~/.config/mise/conf.d/x.toml\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"~/.config/mise/conf.d/x.toml\"",
+            "writes to ~/.config/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            true,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"~/.config/mise/tasks/dotfiles-snapshot\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"~/.config/mise/tasks/dotfiles-snapshot\"",
+            "writes to ~/.config/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[dotfiles]\n",
+                    "[dotfiles]\n\"~/mise.toml\" = { source = \"dotfiles/x\", mode = \"copy\" }\n",
+                )
+            },
+            "config.toml [dotfiles] \"~/mise.toml\"",
+            "writes to ~/mise.toml, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"~/.Config/Mise/config.toml\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"~/.Config/Mise/config.toml\"",
+            "writes to ~/.config/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"~/.config/./mise//conf.d/x.toml\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"~/.config/./mise//conf.d/x.toml\"",
+            "writes to ~/.config/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"~/AppData\\\\Local\\\\mise\\\\config.toml\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"~/AppData\\Local\\mise\\config.toml\"",
+            "writes to ~/appdata/local/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"~/.tool-versions\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"~/.tool-versions\"",
+            "writes to ~/.tool-versions, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"~/.local/share/mise/installs/x\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"~/.local/share/mise/installs/x\"",
+            "writes to ~/.local/share/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"~/.config/x/../mise/config.toml\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"~/.config/x/../mise/config.toml\"",
+            "has a `..` in its target",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace("config.toml", "[dotfiles]\n", "[dotfiles]\n\"$HOME/.config/mise/config.toml\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.toml [dotfiles] \"$HOME/.config/mise/config.toml\"",
+            "is not written `~/...`",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.write("dotfiles/x/mise/conf.d/y.toml", "[settings]\n");
+                t.replace(
+                    "config.toml",
+                    "[dotfiles]\n",
+                    "[dotfiles]\n\"~/.config\" = { source = \"dotfiles/x\", mode = \"copy\" }\n",
+                )
+            },
+            "config.toml [dotfiles] \"~/.config\"",
+            "would write ~/.config/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.write("dotfiles/x/mise", "#!/bin/sh\n");
+                t.replace(
+                    "config.toml",
+                    "[dotfiles]\n",
+                    "[dotfiles]\n\"~/.local/bin\" = { source = \"dotfiles/x\", mode = \"copy\" }\n",
+                )
+            },
+            "config.toml [dotfiles] \"~/.local/bin\"",
+            "would write ~/.local/bin/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.replace(
+                    "config.toml",
+                    "[dotfiles]\n",
+                    "[dotfiles]\n\"~/.config/mise/config.toml\" = { line = \"[settings]\" }\n",
+                )
+            },
+            "config.toml [dotfiles] \"~/.config/mise/config.toml\"",
+            "writes to ~/.config/mise, which mise reads",
+        ),
+        (
+            "dotfile entries",
+            false,
+            |t| {
+                t.write("config.local.toml", "[vars]\nname = \"x\"\n\n[dotfiles]\n\"~/.mise.toml\" = { source = \"dotfiles/x\", mode = \"copy\" }\n")
+            },
+            "config.local.toml [dotfiles] \"~/.mise.toml\"",
+            "writes to ~/.mise.toml, which mise reads",
+        ),
+        // bash found through PATH, where a tool that ships one would be found first.
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "#!/bin/bash",
+                    "#!/usr/bin/env bash",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "byte for byte",
         ),
         // --- update entry
         (

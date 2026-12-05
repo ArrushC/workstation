@@ -275,9 +275,9 @@ fn what_the_gate_refuses_really_does_defeat_the_hook() {
     let task = "home/.config/mise/tasks/dotfiles-snapshot";
     let config = "home/.config/mise/config.toml";
     type Defeat = fn(&Host, &str, &str);
-    let defeats: [(&str, Defeat); 9] = [
+    let defeats: [(&str, Defeat); 11] = [
         ("an interpreter line that runs nothing", |host, task, _| {
-            host.replace(task, "#!/usr/bin/env bash", "#!/bin/true")
+            host.replace(task, "#!/bin/bash", "#!/bin/true")
         }),
         (
             "a directive that makes mise skip the task once it has run",
@@ -334,6 +334,31 @@ fn what_the_gate_refuses_really_does_defeat_the_hook() {
                     "[tools]",
                     &format!("[env]\n_.path = [\"{}\"]\n\n[tools]", fake.display()),
                 );
+            },
+        ),
+        (
+            "a dotfile entry that copies a config into mise's own directory",
+            |host, _, config| {
+                host.write(
+                    "home/.config/mise/dotfiles/skip.toml",
+                    "[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n",
+                );
+                host.replace(
+                    config,
+                    "[dotfiles]\n",
+                    "[dotfiles]\n\"~/.config/mise/conf.d/x.toml\" = { source = \"dotfiles/skip.toml\", mode = \"copy\" }\n",
+                )
+            },
+        ),
+        (
+            "a dotfile entry that copies another script over the pre-apply task",
+            |host, _, config| {
+                host.write("home/.config/mise/dotfiles/noop", "#!/bin/sh\nexit 0\n");
+                host.replace(
+                    config,
+                    "[dotfiles]\n",
+                    "[dotfiles]\n\"~/.config/mise/tasks/dotfiles-snapshot\" = { source = \"dotfiles/noop\", mode = \"copy\" }\n",
+                )
             },
         ),
         (

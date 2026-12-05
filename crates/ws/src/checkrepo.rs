@@ -1445,9 +1445,106 @@ fn update_entry(tree: &mut Tree) {
 
 /// Whole-file entries are `copy` or `template` with a source, the two kinds the model
 /// answers for; an `exclude` is a list of patterns. Line and block edits are mise's own.
+/// What mise reads on a host, relative to the home directory: its config (this checkout
+/// among it), the configs it finds beside and above that, its data, state and cache, and
+/// itself. An apply that writes any of these changes what the next apply's hooks are or
+/// whether they run: a copied `conf.d` file with `task.skip`, a task script copied over
+/// the pre-apply one, a `~/mise.toml` that declares the task again (each shown against the
+/// real mise by the reviewer: the first apply runs the hook, every later one does not).
+const MISE_READS: [&str; 15] = [
+    ".config/mise",
+    ".config/mise.toml",
+    ".config/mise.local.toml",
+    "mise.toml",
+    "mise.local.toml",
+    ".mise.toml",
+    ".mise.local.toml",
+    ".mise",
+    ".tool-versions",
+    ".local/share/mise",
+    ".local/state/mise",
+    ".cache/mise",
+    ".local/bin/mise",
+    "appdata/local/mise",
+    "appdata/local/mise.toml",
+];
+
+/// Why a dotfile entry must not write to `target`, if it must not. Entries are written
+/// `~/...`; anything else is not a place this program can reason about. A directory entry
+/// above one of mise's own paths is refused only when its source would put something
+/// there (`~/.local/bin` is such an entry, and must not carry a `mise`).
+fn target_problem(dir: &Path, target: &str, source: Option<&str>) -> Option<String> {
+    let Some(rest) = target.strip_prefix("~/") else {
+        return Some("is not written `~/...`: where it lands on a host cannot be read".to_string());
+    };
+    let parts: Vec<String> = rest
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .map(str::to_lowercase)
+        .collect();
+    if parts.iter().any(|part| part == "..") {
+        return Some("has a `..` in its target".to_string());
+    }
+    for known in MISE_READS {
+        let known_parts: Vec<&str> = known.split('/').collect();
+        let shared = parts
+            .iter()
+            .zip(&known_parts)
+            .take_while(|(a, b)| a.as_str() == **b)
+            .count();
+        if shared == known_parts.len() {
+            return Some(format!(
+                "writes to ~/{known}, which mise reads: an apply would change what the next apply's hooks are"
+            ));
+        }
+        if shared == parts.len() {
+            // The entry is a directory above it: what would its source put there?
+            let below = known_parts[shared..].join("/");
+            let lands = source.is_some_and(|source| {
+                let from = dir.join(source);
+                // Names are compared without case, as the filesystems this lands on may.
+                let mut at = vec![from];
+                for want in below.split('/') {
+                    at = at
+                        .iter()
+                        .filter_map(|dir| std::fs::read_dir(dir).ok())
+                        .flat_map(|entries| entries.flatten())
+                        .filter(|entry| entry.file_name().to_string_lossy().to_lowercase() == want)
+                        .map(|entry| entry.path())
+                        .collect();
+                }
+                !at.is_empty()
+            });
+            if lands || source.is_none() {
+                return Some(format!(
+                    "would write ~/{known}, which mise reads: an apply would change what the next apply's hooks are"
+                ));
+            }
+        }
+    }
+    None
+}
+
 fn dotfile_entries(tree: &mut Tree) {
     const CONTRACT: &str = "dotfile entries";
     let mut found = Vec::new();
+    // The per-host config's entries are applied like any other, so where they write counts.
+    if let Some(local) = tree
+        .text("config.local.toml")
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        && let Some(entries) = local.get("dotfiles").and_then(toml::Value::as_table)
+    {
+        for (target, entry) in entries {
+            let source = entry.get("source").and_then(toml::Value::as_str);
+            if let Some(problem) = target_problem(tree.dir, target, source) {
+                found.push(finding(
+                    CONTRACT,
+                    format!("config.local.toml [dotfiles] \"{target}\""),
+                    problem,
+                ));
+            }
+        }
+    }
     for (file, table) in &tree.configs {
         let Some(entries) = table.get("dotfiles").and_then(toml::Value::as_table) else {
             continue;
@@ -1458,6 +1555,11 @@ fn dotfile_entries(tree: &mut Tree) {
                 found.push(finding(CONTRACT, path, "is not a table"));
                 continue;
             };
+            // Whatever kind of entry it is (a whole file, a line, a block), where it writes.
+            let source = entry.get("source").and_then(toml::Value::as_str);
+            if let Some(problem) = target_problem(tree.dir, target, source) {
+                found.push(finding(CONTRACT, path.as_str(), problem));
+            }
             let edits = entry.contains_key("line") || entry.contains_key("block");
             if edits && entry.contains_key("mode") {
                 found.push(finding(
@@ -1730,13 +1832,18 @@ mod tests {
             assert!(!form.line.contains(".local/bin") && !form.line.contains("ws.cmd"));
             let text = match form.form {
                 Form::Script(text) => {
+                    // Stage 8's is bash by its path: a tool that ships a `bash` is on
+                    // the PATH mise gives a task.
+                    let text = text.replace("\r\n", "\n");
                     assert!(
-                        text.replace("\r\n", "\n")
-                            .starts_with("#!/usr/bin/env bash\n")
+                        text.starts_with("#!/bin/bash\n")
+                            || (form.line.contains("dotfiles-snapshot")
+                                && text.contains("ws.py")
+                                && text.starts_with("#!/usr/bin/env bash\n"))
                     );
                     text
                 }
-                Form::Declared(run) => run,
+                Form::Declared(run) => run.to_string(),
             };
             // The pointer is named only where a comment says it is not used.
             let commands: String = text
@@ -1756,16 +1863,13 @@ mod tests {
         for (what, bad) in [
             (
                 "an interpreter that runs nothing",
-                good.replacen("#!/usr/bin/env bash", "#!/bin/true", 1),
+                good.replacen("#!/bin/bash", "#!/bin/true", 1),
             ),
             (
                 "an interpreter that only parses",
-                good.replacen("#!/usr/bin/env bash", "#!/bin/bash -n", 1),
+                good.replacen("#!/bin/bash", "#!/bin/bash -n", 1),
             ),
-            (
-                "no interpreter line",
-                good.replacen("#!/usr/bin/env bash\n", "", 1),
-            ),
+            ("no interpreter line", good.replacen("#!/bin/bash\n", "", 1)),
             (
                 "sources: skipped when up to date",
                 good.replace("#MISE hide=true", "#MISE hide=true\n#MISE sources=[\"x\"]"),
@@ -1810,6 +1914,10 @@ mod tests {
                 ),
             ),
             ("a command added", format!("{good}exit 0\n")),
+            (
+                "bash found through PATH",
+                good.replacen("#!/bin/bash", "#!/usr/bin/env bash", 1),
+            ),
             ("the last newline gone", good.trim_end().to_string()),
         ] {
             assert_ne!(bad, good, "{what}: the change did not apply");

@@ -759,7 +759,7 @@ reads what the binary relies on, follows it where it leads, and names the file.
 | forwarding target | `scripts/ws/ws.py`, `wslib/cli.py`, `wslib/core.py` (comment lines set aside) | one is missing or empty; the tree's Python lacks a command this binary forwards (its `SUBCOMMANDS`, parsed), or `_preview`; or it does not hand native commands back |
 | hook wiring | `[bootstrap.hooks]` of `config.linux.toml` and `config.windows.toml` (and of `config.toml`, which loads on both), each read as its OS runs it | `pre-dotfiles` or `post-dotfiles` is not declared; the post hook does not lead, through the tasks it runs, to a `ws baseline record` that is certain to be reached; the pre hook line is not one of the forms this binary knows, or its task is not that form's task exactly (below); a config has a table, a setting or an environment variable this binary does not know to leave the hooks alone |
 | update entry | `tasks/update`, `[tasks.update-windows]` | either is missing, runs nothing, or (the script) is not executable |
-| dotfile entries | `[dotfiles]` of all three configs | a whole-file entry is not `copy` or `template`, has no source, has an `exclude` that is not a list of strings, or is both a whole-file entry and an edit (line and block edits are mise's own and are passed over) |
+| dotfile entries | `[dotfiles]` of all three configs | a whole-file entry is not `copy` or `template`, has no source, has an `exclude` that is not a list of strings, or is both a whole-file entry and an edit (line and block edits are mise's own and are otherwise passed over); or any entry, of any kind and in the per-host config too, writes what mise reads on a host (below) |
 | state format | the line `VERSION = N` in the tree's `wslib/baseline.py` and `pub const VERSION: i64 = N;` in `crates/ws/src/dotfiles/store.rs` | it is not the version this binary writes, is stated more than once, is not stated, or neither file is in the tree |
 
 A config that cannot be read at all is its own finding. Exit 0 with none, 1 with any, 2 for
@@ -848,7 +848,8 @@ late, never a file.
 binary this checkout pins through mise every time (`mise where`), installs it if it is not
 there (`mise install` of that one tool), and runs `ws baseline snapshot` from that
 directory. Anything but success is exit 3: the binary missing, not installable, not
-startable, killed, or exiting with any other status. The post-apply wrapper finds it the
+startable, killed, or exiting with any other status. It names bash by its path
+(`#!/bin/bash`), not through PATH, where a tool's own `bash` would be found first. The post-apply wrapper finds it the
 same way and never fails. Both are files in the tree now (`tests/fixtures/hooks/`), held
 the forms the binary knows because the binary embeds those very files
 (`the_hook_forms_are_files_compared_whole`), so stage 8 copies them into `tasks/` byte for
@@ -874,14 +875,16 @@ scratch home that pins `ws` with a lock entry and declares the hooks.
 The test can fail: with `|| exit 3` changed to `|| true` in the wrapper, the bootstrap goes
 ahead and the test says so.
 
-And the other way round, `what_the_gate_refuses_really_does_defeat_the_hook`: nine changes
+And the other way round, `what_the_gate_refuses_really_does_defeat_the_hook`: eleven changes
 that leave the wrapper's commands untouched, each of which lets the real mise overwrite the
 file though the pinned ws says stop (an interpreter line `#!/bin/true`; `#MISE sources=`,
 which makes mise skip the task as up to date; the same written `# MISE`; a
 `[tasks.dotfiles-snapshot]` table with no `run`, whose keys mise lays over the script;
 `task.skip` in `[settings]`; the same in a `conf.d` file; `[env] _.path` putting another
 `mise` first; `[env] BASH_ENV`, a file bash runs before the script; the same under
-`[[env]]`). Each is a tree the gate refuses. If a later mise stops being defeated by one, that test says so.
+`[[env]]`; a `[dotfiles]` entry that copies a config with `task.skip` into
+`~/.config/mise/conf.d`; one that copies another script over the pre-apply task). Each is
+a tree the gate refuses. If a later mise stops being defeated by one, that test says so.
 
 By hand, once, from a cold start with the real release: a scratch home pinning `ws` 0.1.5
 with its real lock entry and nothing installed. `mise bootstrap --only dotfiles` ran the
@@ -917,7 +920,7 @@ the real `check-repo` has not run in that job; the pin PR for 0.1.6 will be the 
 
 Tests: `crates/ws/tests/checkrepo.rs` (13) and the unit tests of the reader and the gate
 (17). `a_tree_in_todays_form_passes`, `a_tree_in_the_native_form_passes`,
-`each_broken_contract_is_named` (125 trees, each broken in one way; each must report exactly
+`each_broken_contract_is_named` (140 trees, each broken in one way; each must report exactly
 that contract, at that path, in those words; among them the stage 8 wrapper one step away
 from its form, the pointer used as the hook on each OS, an interpreter line, a directive
 (in either spelling) or one word of a comment changed, a table laid over the script from
@@ -1037,6 +1040,37 @@ real mise while fixing it, and found harmless: an alias of the task's name (in a
 a config), a sibling `dotfiles-snapshot.sh`, and a task of that name under `mise-tasks/` or
 `.mise/tasks/` do not take the task's place. A config outside the checkout does (see "Not
 verified").
+
+**The second confirmation pass** (the same reviewer, on that). All five confirmed refused.
+Two new routes, both deliberate rather than a slip, both run against the real mise, both
+closed:
+
+1. *A `[dotfiles]` entry may write what mise reads.* An entry targeting
+   `~/.config/mise/conf.d/x.toml`, `~/.config/mise/tasks/dotfiles-snapshot` or `~/mise.toml`
+   passed; the first apply ran the right hook and then wrote the file, and every later
+   apply skipped the snapshot. Now an entry of any kind (a copy, a template, a line or a
+   block), in any config, is refused when its target is, or is under, what mise reads on a
+   host: `~/.config/mise`, the `mise.toml` family beside and above it, `~/.mise`,
+   `~/.tool-versions`, mise's data, state and cache directories (and `AppData/Local/mise`),
+   and `~/.local/bin/mise`. Names are compared without case and either separator; a `..`
+   in a target, or a target not written `~/…`, is refused; and a directory entry above one
+   of those paths (`~/.local/bin` is one today) is refused only when its source would put
+   something there. That is a list of mise's paths, kept in `MISE_READS`; it is the one
+   list of refused things left, because where mise looks on a host is mise's to define.
+2. *A tool that ships a `bash`.* `mise run` puts every installed tool's directory on a
+   task's PATH, `--skip-tools` or not, and the wrapper began `#!/usr/bin/env bash`. The
+   stage 8 wrappers now begin `#!/bin/bash` (there on EL8, EL9 and WSL), and the old first
+   line is a tree the gate refuses. **Left as it is:** the bare `mise` inside the wrapper
+   is found the same way, and mise gives a task no path to itself (measured: no such
+   variable). A `[tools]` entry whose package ships an executable named `mise` could
+   answer for it. Every tool here is a pin with a locked checksum, reviewed when added; a
+   tool that impersonates mise is outside what a check of the tree's own text can settle.
+
+Not attacked in that pass, by the reviewer's own account: `.tool-versions`, `.env` and
+nested config directories inside the tree (same-named task scripts there were shown not to
+take the task's place in the pass before); other `[bootstrap.*]` tables and hooks, which
+run the tree's own code in a full bootstrap and are trusted as any task in the tree is;
+`[vars]` and `min_version`, by reading only.
 
 **Independent review, and what it changed.** A reviewer with no part in writing this was
 given the first version of the gate and of `ws activate` and asked to break both, running
