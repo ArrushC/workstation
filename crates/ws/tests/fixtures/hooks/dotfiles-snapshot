@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="pre-dotfiles hook: back up each local dotfile edit an apply would overwrite (ws reconcile --backups)"
+#MISE hide=true
+# The form tasks/dotfiles-snapshot takes when the hooks run the ws binary (phase 1, stage 8).
+# ws check-repo compares it with the form the pinned binary knows, exactly, comments and
+# blank lines aside: change a line here and the binary must be released knowing it first.
+#
+# It runs before every dotfiles apply. The binary it runs is the one this checkout pins,
+# found through mise every time: never through ~/.local/bin/ws, which may not exist yet or
+# may still name an older release. If the pinned binary is not installed it is installed
+# (that one tool only). Whatever stops the snapshot from running and succeeding stops the
+# apply: the binary missing, not installable, not startable, killed, or exiting with
+# anything but 0. Exit 3 is the status mise's bootstrap stops on.
+tool="github:ArrushC/workstation"
+dir=$(mise -C "$HOME" where "$tool" 2>/dev/null) || {
+  mise -C "$HOME" install "$tool" >&2 || {
+    echo "ws: PRE-APPLY CHECK FAILED: the ws this checkout pins is not installed and could not be installed, so nothing can check what the apply would overwrite. The apply is stopped." >&2
+    exit 3
+  }
+  dir=$(mise -C "$HOME" where "$tool") || exit 3
+}
+"$dir/ws" baseline snapshot || exit 3

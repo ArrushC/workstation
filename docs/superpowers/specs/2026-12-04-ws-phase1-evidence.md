@@ -795,9 +795,14 @@ both as a script and in a config, or a task script that is not executable. The f
 - today's, through the Python: `mise run --skip-tools dotfiles-snapshot` with the body of
   `tasks/dotfiles-snapshot` as it is, and on Windows `mise run --skip-tools
   dotfiles-snapshot-win` with its `run_windows` as it is;
-- the binary run as the hook itself, whose exit status (0, or 3 to stop) is then the hook's:
-  `"$HOME/.local/bin/ws" baseline snapshot`, and on Windows
-  `"%LOCALAPPDATA%\workstation\bin\ws.cmd" baseline snapshot`.
+- stage 8's, on Linux: the same hook line, with the task wrapper in
+  `crates/ws/tests/fixtures/hooks/dotfiles-snapshot` (below).
+
+The pointer is never the hook. An earlier draft of this stage offered the binary run through
+`~/.local/bin/ws` as the native form; the owner rejected it, rightly: a bootstrap must
+resolve the pinned binary whether or not an activation has happened, and must not be decided
+by an older release the pointer still names. Those forms are gone, and a tree that uses one
+fails the gate.
 
 The cost is deliberate: a change to the pre-apply hook or its task takes two steps, a
 release of this program that knows the new form and then the tree. That is the design's own
@@ -809,11 +814,49 @@ unconditional `exit`, `exec` or `return` before it and no `trap`. That is readin
 proof, and it is enough there: a record that does not happen costs a baseline recorded
 late, never a file.
 
+**The stage 8 task wrapper** (the plan's architecture, kept). The pre-apply task finds the
+binary this checkout pins through mise every time (`mise where`), installs it if it is not
+there (`mise install` of that one tool), and runs `ws baseline snapshot` from that
+directory. Anything but success is exit 3: the binary missing, not installable, not
+startable, killed, or exiting with any other status. The post-apply wrapper finds it the
+same way and never fails. Both are files in the tree now (`tests/fixtures/hooks/`), held
+equal to the forms the binary knows by `the_native_hook_forms_are_the_wrapper_files`, so
+stage 8 copies them into `tasks/` with no release of its own for Linux.
+
+Under the real, pinned mise 2026.12.0 (`crates/ws/tests/native_hook.rs`; CI installs mise
+for it and fails rather than skips without it): a real `mise bootstrap --only dotfiles` in a
+scratch home that pins `ws` with a lock entry and declares the hooks.
+
+| Case | Outcome |
+|---|---|
+| the pinned binary exits 0 | the apply happens; both hooks ran the pinned binary, in order |
+| it exits 3, 1 or 2; it is killed; it is terminated | the bootstrap fails, the file is not overwritten, the post hook does not run |
+| the binary is missing from its install directory; it is there and not executable | the same |
+| the pinned release is not installed and cannot be installed | the same |
+| `~/.local/bin/ws` names an older ws that would say "go ahead", the pinned one says stop | stops: the pointer was never run |
+| no pointer at all | the pinned binary runs all the same |
+| this build standing as the pinned release, a local edit with no baseline | backed up, applied, baseline recorded |
+| the same with the backup directory unwritable | `PRE-APPLY BACKUP FAILED`, the bootstrap fails, the edit is intact |
+
+The test can fail: with `|| exit 3` changed to `|| true` in the wrapper, the bootstrap goes
+ahead and the test says so.
+
+By hand, once, from a cold start with the real release: a scratch home pinning `ws` 0.1.5
+with its real lock entry and nothing installed. `mise bootstrap --only dotfiles` ran the
+wrapper, which installed 0.1.5 through mise under `locked = true` (0.8 s), ran its real
+snapshot (the local edit was backed up), the apply went ahead, and the post hook recorded
+the baseline.
+
+**Windows has no stage 8 form yet.** Its hook is a cmd one-liner today, and the wrapper has
+to find the pinned binary through mise, fail closed, and cope with a profile path outside
+ASCII. That wants a short PowerShell task rather than cmd, and it has not been written or
+tried on a Windows host. The owner has approved a compatibility release before stage 8 for
+it; until then the Windows hooks stay as they are (through the Python), which the gate
+accepts.
+
 **Both forms of the repository.** A tree in today's form (nothing pinned, everything through
-the Python) passes; so does one in the form it is heading for (pinned; the pre-apply hook
-the binary itself, the post-apply task and a wrapper calling it by path). If stage 8 needs
-a pre-apply hook that is neither form above (one that installs the binary when the pointer
-is missing, say), that form goes into a release first.
+the Python) passes; so does one in the form it is heading for (pinned; the Linux hook tasks
+the stage 8 wrappers; a shell wrapper calling the binary by path).
 
 **One pin parser.** `version::pinned` now reads `config.toml` as TOML, as mise does, so the
 guards (`baseline`, `apply`, `reconcile`, `check-repo`, `activate`) see a pin however it is
@@ -832,8 +875,9 @@ the real `check-repo` has not run in that job; the pin PR for 0.1.6 will be the 
 
 Tests: `crates/ws/tests/checkrepo.rs` (13) and the unit tests of the reader and the gate
 (17). `a_tree_in_todays_form_passes`, `a_tree_in_the_native_form_passes`,
-`each_broken_contract_is_named` (82 trees, each broken in one way; each must report exactly
-that contract, at that path, in those words), `what_is_not_a_call_is_not_checked`,
+`each_broken_contract_is_named` (91 trees, each broken in one way; each must report exactly
+that contract, at that path, in those words; among them the stage 8 wrapper one step away
+from its form six ways, and the pointer used as the hook on each OS), `what_is_not_a_call_is_not_checked`,
 `the_real_checkout_passes`, `the_real_checkout_with_a_pin_passes` (the tree the pin PR
 proposes, and the same tree with a wrong pin failing),
 `a_call_is_found_in_either_form_wherever_it_is_the_command` (16 positions),
@@ -859,7 +903,10 @@ checkout that old.
 |---|---|---|
 | Only the pinned release | A development build, a checkout that pins nothing, and a version that is not exactly the pin's text (older, newer, `+0.2.0`, `00.2.0`, `0.2.0-rc1`) are refused; the refusal names `mise -C ~ run update` | `activate_refuses_when_not_the_pin`, `only_the_pinned_release_is_activated` |
 | Atomic | The new link is made under a temporary name and renamed over the old one; eight activations at once all succeed and leave one whole link and nothing beside it | `activate_is_atomic_and_idempotent` |
-| One at a time | The whole of an activation holds a lock in the state directory, so two different binaries activated together cannot leave a link the record does not name; 40 rounds of two at once, and either can be activated afterwards | `two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns` |
+| One at a time, on both OSes | The whole of an activation, the link and the files alike, holds one lock beside the record. Two different binaries activated together cannot leave a pointer the record does not name: 40 rounds of two processes at once (Linux and Windows CI), 60 rounds of two threads on the file form (every platform), and either can be activated afterwards | `two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns`, `two_file_activations_at_once_leave_a_pointer_the_record_names` |
+| A bounded wait | Another activation holding the lock is waited for (30 s) and then given up on, with nothing changed and a message; shown with a shorter wait through the library on both forms and through the program on both OSes | `an_activation_gives_up_when_another_holds_the_lock_too_long`, `an_activation_gives_up_when_the_lock_is_held_too_long` |
+| Neither Windows file over somebody else's | `ws.path` is ours only when the path it holds is one the record names, or is already this binary; `ws.cmd` only when it is byte for byte the launcher. A foreign `ws.cmd`, a foreign `ws.path` (another path, a note, an empty file, two lines), our launcher beside a foreign path file, and a directory in either's place are each refused, with both files exactly as they were and nothing claimed in the record | `neither_file_of_the_pointer_is_written_over_somebody_elses` (8 cases), and on Windows CI through the program |
+| An interrupted activation | A first activation that died between its two files (the path file there, the launcher not) is finished by the next; so is a move stopped before or after its rename; a leftover temporary file is cleared | `an_interrupted_activation_is_finished_by_the_next` |
 | Leftovers | A temporary link from a killed run is cleared under the lock; a record that cannot be read is said, not taken as empty | `what_a_killed_activation_left_behind_is_cleared_or_said` |
 | Idempotent | When the pointer already names this binary nothing is written (the link's time does not move) | same |
 | Never over somebody else's file | A regular file, a directory, or a link to anything `ws` did not record putting there is left alone, with the way forward said; nothing is claimed in the record either | `activate_refuses_a_foreign_file` |
@@ -894,7 +941,19 @@ survives a power cut.
   entries are not made consistent as a group against power loss; the one ordering kept is
   that a blob is flushed before the index that names it. No test claims more.
 
-All suites: Rust 305 tests across the workspace; Python 149 both ways.
+All suites: Rust 314 tests across the workspace; Python 149 both ways; 58 checks of the pin
+scripts.
+
+**The compatibility workflow no longer skips quietly** (`scripts/ws-pinned.sh`, called by
+both `pinned-binary-*` jobs). "Not pinned: nothing to check" is an answer only until the
+first production pin. The pin line as `ws-pin.sh` writes it is `pinned`. The tool named in
+any config any other way (indented, single-quoted, no spaces, a bare version string, a
+`[tools."…"]` table, an extra key first, or in another config file) is an error, not a
+skip. No pin at all is an error once production is approved, in the tree or on the branch
+being merged into, so removing the pin and the approval in one change is caught too; and a
+base commit that cannot be had fails the step instead of counting as "not approved". Before
+approval, no pin is `unpinned` and the jobs skip, as today. 23 new checks in
+`scripts/test-ws-pin.sh`.
 
 **Independent review, and what it changed.** A reviewer with no part in writing this was
 given the first version of the gate and of `ws activate` and asked to break both, running
@@ -960,10 +1019,15 @@ findings. Every case above is in the tests named in this section.
 - `ws activate` from a real mise install directory on any host; from a Windows host by
   hand; with `~/.local/bin` on a different filesystem from the binary (a symbolic link does
   not care, but it was not tried).
-- A Windows account whose profile path has characters outside ASCII: mise's install
-  directory is under `%LOCALAPPDATA%`, so `ws activate` refuses there. That host cannot use
-  the `ws.cmd` launcher as designed; it needs another answer before stage 8 reaches it. Not
-  investigated further.
+- **Required before stage 8 activates on Windows** (the owner's requirement): a Windows
+  account whose profile path has characters outside ASCII. mise's install directory is
+  under `%LOCALAPPDATA%`, so today `ws activate` refuses there rather than write a path
+  `ws.cmd` would misread. The intended answer is a Unicode-safe one, not a restriction on
+  profiles: the Windows hook wrapper and launcher in PowerShell, which reads the path as
+  text. To be written and tried on Windows with the Windows wrapper form.
+- The Windows form of the stage 8 hook wrapper (above).
+- `mise install` of the pinned tool from inside the hook was run once by hand on this WSL
+  host, not on EL8 or behind a proxy.
 - `ws.cmd` found through `PATH` by a quoted name (`"ws" args`) in cmd resolves `%~dp0`
   wrongly (a known cmd defect); and a batch file must `call` it. Both are for stage 8 to
   write its Windows hooks around. By reading, not run.

@@ -979,18 +979,39 @@ const PRE_FORMS: &[PreForm] = &[
             "python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0",
         )),
     },
-    // The binary, run as the hook itself: its exit status (0, or 3 to stop) is the hook's.
+    // Stage 8, Linux: the same hook line, and a task that runs the binary this checkout
+    // pins. The binary is found through mise each time, never through the pointer (which
+    // may not exist yet, or may still name an older release), and installed if it is not
+    // there. Anything but success, the binary missing, not installable, not startable or
+    // killed included, is exit 3. The text is crates/ws/tests/fixtures/hooks/dotfiles-snapshot,
+    // and a test holds the two equal.
     PreForm {
         os: Os::Linux,
-        line: "\"$HOME/.local/bin/ws\" baseline snapshot",
-        task: None,
-    },
-    PreForm {
-        os: Os::Windows,
-        line: "\"%LOCALAPPDATA%\\workstation\\bin\\ws.cmd\" baseline snapshot",
-        task: None,
+        line: "mise run --skip-tools dotfiles-snapshot",
+        task: Some(("dotfiles-snapshot", NATIVE_SNAPSHOT)),
     },
 ];
+
+/// The body of the stage 8 pre-apply task on Linux (see `PRE_FORMS`).
+const NATIVE_SNAPSHOT: &str = "tool=\"github:ArrushC/workstation\"\n\
+     dir=$(mise -C \"$HOME\" where \"$tool\" 2>/dev/null) || {\n\
+     mise -C \"$HOME\" install \"$tool\" >&2 || {\n\
+     echo \"ws: PRE-APPLY CHECK FAILED: the ws this checkout pins is not installed and could not be installed, so nothing can check what the apply would overwrite. The apply is stopped.\" >&2\n\
+     exit 3\n\
+     }\n\
+     dir=$(mise -C \"$HOME\" where \"$tool\") || exit 3\n\
+     }\n\
+     \"$dir/ws\" baseline snapshot || exit 3";
+
+/// The body of the stage 8 post-apply task on Linux. It reaches `ws baseline record`
+/// through a path mise gives it, which the reader cannot follow, so it is known by its text
+/// (crates/ws/tests/fixtures/hooks/dotfiles-baseline).
+const NATIVE_RECORD: &str = "tool=\"github:ArrushC/workstation\"\n\
+     dir=$(mise -C \"$HOME\" where \"$tool\" 2>/dev/null) || {\n\
+     echo \"ws baseline: the ws this checkout pins is not installed yet: skipped\" >&2\n\
+     exit 0\n\
+     }\n\
+     \"$dir/ws\" baseline record || true";
 
 /// A script's text with what cannot matter left out: comment lines, blank lines, and the
 /// space at either end of a line.
@@ -1006,7 +1027,9 @@ fn body_of(text: &str) -> String {
 /// task it runs with `mise run` (or depends on) that does, followed as far as it leads.
 fn reaches_record(tree: &Tree, text: &str, os: Os, depth: usize) -> bool {
     let simples = shell::simples(text);
-    if live_call(&simples, "record").is_some() {
+    if live_call(&simples, "record").is_some()
+        || (os == Os::Linux && body_of(text) == NATIVE_RECORD)
+    {
         return true;
     }
     if depth == 0 {
@@ -1460,6 +1483,36 @@ mod tests {
             ),
             [(list(&["baseline", "snapshot"]), false)]
         );
+    }
+
+    /// The wrappers stage 8 will install are kept as files, tried against real mise
+    /// (tests/native_hook.rs), and are the forms this binary knows, to the byte.
+    #[test]
+    fn the_native_hook_forms_are_the_wrapper_files() {
+        assert_eq!(
+            body_of(include_str!("../tests/fixtures/hooks/dotfiles-snapshot")),
+            NATIVE_SNAPSHOT
+        );
+        assert_eq!(
+            body_of(include_str!("../tests/fixtures/hooks/dotfiles-baseline")),
+            NATIVE_RECORD
+        );
+        // Neither depends on the pointer.
+        for body in [NATIVE_SNAPSHOT, NATIVE_RECORD] {
+            assert!(
+                !body.contains(".local/bin") && !body.contains("ws.cmd"),
+                "{body}"
+            );
+        }
+        // No form runs the snapshot without a way to fail, and none is the pointer.
+        for form in PRE_FORMS {
+            assert!(!form.line.contains(".local/bin") && !form.line.contains("ws.cmd"));
+            let (_, body) = form.task.expect("every pre-apply form goes through a task");
+            assert!(
+                body.contains("exit 3") || body.contains("exit /b 3"),
+                "{body}"
+            );
+        }
     }
 
     #[test]

@@ -114,20 +114,16 @@ impl Tree {
             "jq = \"1.8.2\"\n",
             &format!("jq = \"1.8.2\"\n{}\n", pin_line("0.1.6")),
         );
-        tree.replace(
-            "config.linux.toml",
-            "\"pre-dotfiles\" = \"mise run --skip-tools dotfiles-snapshot\"",
-            "\"pre-dotfiles\" = '\"$HOME/.local/bin/ws\" baseline snapshot'",
-        );
-        tree.replace(
-            "config.windows.toml",
-            "pre-dotfiles = \"mise run --skip-tools dotfiles-snapshot-win\"",
-            "pre-dotfiles = '\"%LOCALAPPDATA%\\workstation\\bin\\ws.cmd\" baseline snapshot'",
-        );
-        tree.write(
-            "tasks/dotfiles-baseline",
-            "#!/usr/bin/env bash\n\"$HOME/.local/bin/ws\" baseline record || true\n",
-        );
+        // The hook lines stay as they are; the tasks become the wrappers that find the pinned
+        // binary through mise (tests/fixtures/hooks, tried under real mise in native_hook.rs).
+        // Windows keeps today's form: its wrapper is not written yet.
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
+        for task in ["dotfiles-snapshot", "dotfiles-baseline"] {
+            tree.write(
+                &format!("tasks/{task}"),
+                &std::fs::read_to_string(hooks.join(task)).unwrap(),
+            );
+        }
         let linux = tree.read("config.linux.toml");
         tree.write(
             "config.linux.toml",
@@ -421,26 +417,24 @@ fn each_broken_contract_is_named() {
             "subcommands in use",
             true,
             |t| {
-                t.replace(
-                    "tasks/dotfiles-baseline",
-                    "baseline record",
-                    "baseline record; \"$HOME/.local/bin/ws\" baseline save",
+                t.write(
+                    "tasks/extra",
+                    "#!/bin/sh\n\"$HOME/.local/bin/ws\" baseline save\n",
                 )
             },
-            "tasks/dotfiles-baseline:2",
+            "tasks/extra:2",
             "no action `save`",
         ),
         (
             "subcommands in use",
             true,
             |t| {
-                t.replace(
-                    "tasks/dotfiles-baseline",
-                    "baseline record",
-                    "baseline record; \"$HOME/.local/bin/ws\" baseline status --frob",
+                t.write(
+                    "tasks/extra",
+                    "#!/bin/sh\n\"$HOME/.local/bin/ws\" baseline status --frob\n",
                 )
             },
-            "tasks/dotfiles-baseline:2",
+            "tasks/extra:2",
             "takes no argument `--frob`",
         ),
         (
@@ -912,6 +906,117 @@ fn each_broken_contract_is_named() {
             },
             "config.windows.toml [bootstrap.hooks] pre-dotfiles",
             "not a form this ws knows",
+        ),
+        // The stage 8 wrapper, one step away from the form the binary knows.
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "baseline snapshot || exit 3",
+                    "baseline snapshot || true",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "baseline snapshot || exit 3",
+                    "baseline snapshot",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "\"$dir/ws\" baseline snapshot",
+                    "\"$HOME/.local/bin/ws\" baseline snapshot",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| t.replace("tasks/dotfiles-snapshot", "    exit 3\n", "    exit 0\n"),
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "dir=$(mise -C \"$HOME\" where \"$tool\") || exit 3",
+                    "dir=$(mise -C \"$HOME\" where \"$tool\")",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-snapshot",
+                    "tool=\"github:ArrushC/workstation\"",
+                    "tool=\"github:ArrushC/workstation\"\ntrap 'exit 0' EXIT",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        // The pointer is never the hook: an activation that has not happened, or an older
+        // release still active, must not decide what a bootstrap overwrites.
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.linux.toml",
+                    "\"pre-dotfiles\" = \"mise run --skip-tools dotfiles-snapshot\"",
+                    "\"pre-dotfiles\" = '\"$HOME/.local/bin/ws\" baseline snapshot'",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace("config.windows.toml", "pre-dotfiles = \"mise run --skip-tools dotfiles-snapshot-win\"", "pre-dotfiles = '\"%LOCALAPPDATA%\\workstation\\bin\\ws.cmd\" baseline snapshot'")
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "not a form this ws knows",
+        ),
+        // The stage 8 post-apply wrapper is known by its text too.
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "tasks/dotfiles-baseline",
+                    "baseline record || true",
+                    "baseline status || true",
+                )
+            },
+            "config.linux.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
         ),
         // The same task defined twice: mise picks one, and which is not left to chance.
         (
@@ -1399,19 +1504,45 @@ fn activate_moves_its_own_pointer_and_only_its_own() {
     assert_eq!(std::fs::read_link(host.bin().join("ws")).unwrap(), exe);
 }
 
-#[cfg(unix)]
+/// What the pointer names now: the link's target, or the line in `ws.path`.
+fn pointed(host: &Host) -> PathBuf {
+    #[cfg(unix)]
+    {
+        std::fs::read_link(host.bin().join("ws")).unwrap()
+    }
+    #[cfg(not(unix))]
+    {
+        let text = std::fs::read_to_string(host.bin().join("ws.path")).unwrap();
+        PathBuf::from(text.strip_suffix("\r\n").expect("one whole line"))
+    }
+}
+
+/// A copy of this build under `installs/<name>/`, standing for another install path of the
+/// pinned version.
+fn another_install(host: &Host, name: &str) -> PathBuf {
+    let exe = host
+        .tree
+        .dir
+        .join("installs")
+        .join(name)
+        .join(if cfg!(windows) { "ws.exe" } else { "ws" });
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::copy(WS, &exe).unwrap();
+    exe
+}
+
 #[test]
 fn two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns() {
     // Two install paths of the pinned version, activated together, again and again. Whoever
-    // wins, the link must be one the record names: either can be activated afterwards.
+    // wins, the pointer must be one the record names: either can be activated afterwards.
+    // On both OSes: the link on Linux, the path file on Windows.
     let host = Host::pinning("activate-two", env!("CARGO_PKG_VERSION"));
-    let mut exes = Vec::new();
-    for name in ["a", "b"] {
-        let exe = host.tree.dir.join(format!("installs/{name}/ws"));
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::copy(WS, &exe).unwrap();
-        exes.push(exe.canonicalize().unwrap());
-    }
+    let exes = [another_install(&host, "a"), another_install(&host, "b")];
+    let whole: &[&str] = if cfg!(windows) {
+        &["ws.cmd", "ws.path"]
+    } else {
+        &["ws"]
+    };
     for round in 0..40 {
         std::thread::scope(|scope| {
             for exe in &exes {
@@ -1422,20 +1553,79 @@ fn two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns() {
                 });
             }
         });
-        let target = std::fs::read_link(host.bin().join("ws")).unwrap();
+        let target = pointed(&host);
+        let which = target
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         assert!(
-            exes.contains(&target),
+            which == "a" || which == "b",
             "round {round}: {}",
             target.display()
         );
         let record = std::fs::read_to_string(host.tree.dir.join("state/ws-pointer")).unwrap();
         assert_eq!(record.trim_end(), target.to_str().unwrap(), "round {round}");
-        assert_eq!(listing(&host.bin()), ["ws"], "round {round}");
+        assert_eq!(listing(&host.bin()), whole, "round {round}");
     }
     for exe in &exes {
         let out = host.activate(exe);
         assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     }
+}
+
+/// The wait for another activation is bounded, on both OSes, and giving up changes nothing.
+#[test]
+fn an_activation_gives_up_when_the_lock_is_held_too_long() {
+    let host = Host::pinning("activate-lock", env!("CARGO_PKG_VERSION"));
+    let first = another_install(&host, "a");
+    assert_eq!(host.activate(&first).status.code(), Some(0));
+    let before = pointed(&host);
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(host.tree.dir.join("state/ws-pointer.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let second = another_install(&host, "b");
+    let started = std::time::Instant::now();
+    let mut command = Command::new(&second);
+    command
+        .arg("activate")
+        .env("WS_REPO", host.tree.dir.join("repo"))
+        .env("WS_POINTER_DIR", host.bin())
+        .env("WS_STATE_DIR", host.tree.dir.join("state"))
+        .env("HOME", &host.tree.dir)
+        .env("USERPROFILE", &host.tree.dir)
+        .env("WS_ASSUME_RELEASE", "1")
+        .env("WS_DEBUG_LOCK_WAIT_MS", "400");
+    let out = loop {
+        match command.output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            other => break other.unwrap(),
+        }
+    };
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("another ws activate has held"),
+        "{}",
+        said(&out)
+    );
+    assert!(said(&out).contains("nothing was changed"), "{}", said(&out));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(pointed(&host), before);
+    // Released: it goes through.
+    drop(lock);
+    let out = host.activate(&second);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_ne!(pointed(&host), before);
 }
 
 #[cfg(unix)]
@@ -1461,7 +1651,7 @@ fn what_a_killed_activation_left_behind_is_cleared_or_said() {
         let out = host.activate(&other.canonicalize().unwrap());
         assert_eq!(out.status.code(), Some(1), "{}", said(&out));
         assert!(
-            said(&out).contains("cannot tell whether the link"),
+            said(&out).contains("so ws cannot tell whether"),
             "{}",
             said(&out)
         );
@@ -1604,6 +1794,29 @@ fn activate_writes_the_path_file_and_the_launcher() {
         String::from_utf8_lossy(&lost.stderr).contains("names no binary"),
         "{lost:?}"
     );
+    // A path file that is not ours is left alone, with our own launcher beside it or not.
+    let host = Host::pinning("activate-win-foreign-path", env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(host.bin()).unwrap();
+    std::fs::write(host.bin().join("ws.path"), "C:\\somebody\\else\\ws.exe\r\n").unwrap();
+    let out = host.activate(&exe);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("is not a path file ws wrote"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(
+        std::fs::read(host.bin().join("ws.path")).unwrap(),
+        b"C:\\somebody\\else\\ws.exe\r\n"
+    );
+    assert_eq!(listing(&host.bin()), ["ws.path"]);
+    // A first activation that stopped between its two files is finished by the next.
+    let host = Host::pinning("activate-win-interrupted", env!("CARGO_PKG_VERSION"));
+    assert_eq!(host.activate(&exe).status.code(), Some(0));
+    std::fs::remove_file(host.bin().join("ws.cmd")).unwrap();
+    let out = host.activate(&exe);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(listing(&host.bin()), ["ws.cmd", "ws.path"]);
     // A launcher that is not ours is left alone.
     let host = Host::pinning("activate-win-foreign", env!("CARGO_PKG_VERSION"));
     std::fs::create_dir_all(host.bin()).unwrap();

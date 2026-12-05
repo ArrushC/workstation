@@ -28,12 +28,14 @@ attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows fro
 | Pre-apply hook | Fails closed: a file that cannot be backed up, or a check that cannot run, stops the apply (exit 3); `WS_NO_BACKUP=1` is the stated way past; exit status decided before anything is printed | 4 |
 | `apply` | Asks before a local edit is lost; three checks (before the question, after the answer, after the backup); backs up the bytes checked; tells mise a backup exists only when every one was saved; refuses arguments that change what mise applies; equal to the Python on 16 scenarios where nobody can be asked | 5 |
 | `reconcile` | Every flag equal to the Python on ten scenarios (output, store, files, what mise was asked to do); plans rechecked before and after their backups; both sides backed up; never a render over a `.tera`, never conflict markers unattended; the real fzf and the real mise through the binary | 6 |
-| Compatibility gate | Seven contracts; 82 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook compared exactly with the forms the binary knows, never judged; today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
+| Compatibility gate | Seven contracts; 91 trees each broken in one way and reported as exactly that; command text read by a real reader, not by words; the pre-apply hook compared exactly with the forms the binary knows, never judged; today's tree and the native form both pass; the real checkout passes with and without a pin | 7.1 |
+| The stage 8 hook wrapper (Linux) | Finds the pinned binary through mise, never through the pointer; installs it if missing; anything but success stops the bootstrap. Shown under the real pinned mise: eight ways of failing or not starting each leave the file untouched; a stale pointer is ignored; a cold start with the real release installs it and runs | 7.1 |
+| The gate cannot be skipped quietly | Once production is approved, a tree with no pin, or the pin in another spelling, fails the compatibility jobs instead of skipping them | 7.1 |
 | One pin parser | Every guard reads the pin as TOML, as mise does; the gate also holds it to the line the scripts read | 7.1 |
-| Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time; never over a file or link it did not write | 7.1 |
-| Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed twice; the second pass is what replaced "recognised shapes" with exact forms for the pre-apply hook | 5, 6, 7.1 |
+| Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time on both OSes, with a bounded wait; never over a file or link it did not write (the link, `ws.path` and `ws.cmd` each); an interrupted activation is finished by the next | 7.1 |
+| Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed three times; the second pass is what replaced "recognised shapes" with exact forms for the pre-apply hook, and the third was of those forms and the amended activation | 5, 6, 7.1 |
 
-Test counts at this stage: 305 Rust tests in the workspace; 149 Python tests, run both
+Test counts at this stage: 314 Rust tests in the workspace; 149 Python tests, run both
 directly and through the binary.
 
 ## Remaining limitations (accepted, documented, not planned to change in phase 1)
@@ -111,16 +113,14 @@ Merging the first pin changes no behaviour: nothing in the tree runs the binary 
 stage 8. The step that changes behaviour is stage 8, and its own acceptance (hooks through
 the binary on real hosts) is not part of this assessment.
 
-**For stage 8: three things already known.**
+**For stage 8, required first:**
 
-1. The pre-apply hook must be one of the forms the binary knows. Two are today's; the
-   native one is the binary run as the hook itself (`"$HOME/.local/bin/ws" baseline
-   snapshot`, and the `ws.cmd` equivalent). The plan had stage 8 as "no release", with a
-   task wrapper that maps any non-zero status to 3 and installs the binary when the pointer
-   is missing. A wrapper like that is a new form: it needs a release that knows it before
-   the tree uses it. So stage 8 either uses the direct form, or becomes two steps. **This
-   changes the plan and is the owner's to accept.**
-2. On Windows, hooks must reach the launcher by its full path (or `call` it from a batch
-   file), and must start the binary for `ws activate` by its versioned path.
-3. A Windows profile path outside ASCII needs an answer other than `ws.cmd` reading
-   `ws.path`. If no host has one, it can stay a documented refusal; the owner knows.
+1. **The Windows hook wrapper.** Linux has its stage 8 form in 0.1.6. Windows does not: it
+   needs a wrapper that finds the pinned binary through mise and fails closed, written and
+   tried on Windows, and then a compatibility release that knows it (approved by the owner).
+   Until then the Windows hooks stay through the Python.
+2. **Windows profile paths outside ASCII** (the owner's requirement). `ws activate` refuses
+   such a path today. The answer is to be Unicode-safe (PowerShell reading the path as
+   text), in the same release as the Windows wrapper, not a restriction on profiles.
+3. On Windows, anything that runs the launcher must reach it by its full path (or `call`
+   it from a batch file), and `ws activate` must be started by the binary's versioned path.
