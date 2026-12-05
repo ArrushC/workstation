@@ -34,6 +34,41 @@ fn release_workflow_paths_match_inputs() {
     assert_eq!(filter, inputs);
 }
 
+/// Every job that runs the test suite installs mise first: `tests/native_hook.rs` fails
+/// without it in CI. (The release of 0.1.6 stopped at its own test job for want of this.)
+#[test]
+fn every_job_that_runs_the_tests_installs_mise() {
+    for name in ["ws-ci.yml", "ws-release.yml"] {
+        let doc = workflow(name);
+        let jobs = doc["jobs"].as_mapping().expect("jobs");
+        let mut tested = 0;
+        for (job, body) in jobs {
+            let Some(steps) = body["steps"].as_sequence() else {
+                continue;
+            };
+            let at = |wanted: &dyn Fn(&serde_yaml_ng::Value) -> bool| steps.iter().position(wanted);
+            let Some(test) = at(&|step| {
+                step["run"]
+                    .as_str()
+                    .is_some_and(|run| run.contains("cargo test"))
+            }) else {
+                continue;
+            };
+            tested += 1;
+            let mise = at(&|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("jdx/mise-action@"))
+            });
+            assert!(
+                mise.is_some_and(|mise| mise < test),
+                "{name}: job {job:?} runs cargo test without installing mise first"
+            );
+        }
+        assert!(tested > 0, "{name}: no job runs cargo test");
+    }
+}
+
 /// The CI workflow has to run for every release input too, or a change could merge untested.
 #[test]
 fn ci_workflow_covers_every_release_input() {

@@ -1006,6 +1006,31 @@ The base lookup is in the script (`--base-commit`), so it is tested too. A key o
 written with a TOML `\u` escape, which could spell the tool's name without its letters, is
 an error as well. 37 new checks in `scripts/test-ws-pin.sh`.
 
+**The approval transition** (found by the owner before stage 7.2). As first written, the
+script refused any unpinned tree once `PRODUCTION=1`, and the approved sequence merges the
+approval before the first pin: the approval's own pull request could not have passed. Now
+the base is asked two things, whether it approved production and whether its config named
+the tool:
+
+| This tree | The base | Answer |
+|---|---|---|
+| pinned | any | `pinned` |
+| no pin | names the tool | error: the pin was removed (approved or not, whatever spelling it had) |
+| no pin | approved, no pin | error: the pin was removed earlier, or the first pin has not merged yet |
+| no pin, approved | not approved, no pin | `unpinned`, with a line saying this is the approval |
+| no pin, approved | not given | error |
+| no pin, not approved | not approved, no pin | `unpinned` |
+
+So the approval merges; the first pin, on that base, is `pinned`; and removing an
+established pin is an error with the approval kept, removed with it, or re-added by the
+same change. The cost: between the approval merging and the pin merging, every other pull
+request's compatibility job fails. 15 new checks, each from a real two-commit history.
+
+**The release of 0.1.6 stopped at its own test job**, after the merge of stage 7.1: the
+real-mise tests need mise, and only `ws-ci.yml` had been given it, not the test job in
+`ws-release.yml`. Nothing was built or published. Fixed there, and
+`every_job_that_runs_the_tests_installs_mise` now holds both workflows to it.
+
 What it cannot cover: on a pull request the workflow runs the pull request's own copy of
 this script, of the install checks and of the workflow file. A change to `scripts/ws-*` or
 `.github/workflows/ws-*` is for review, CODEOWNERS or branch protection to catch.
