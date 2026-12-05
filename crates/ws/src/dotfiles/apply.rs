@@ -183,7 +183,7 @@ const TAKES_A_VALUE: &[&str] = &["--only", "--skip", "--jobs"];
 /// abbreviated long options, takes `--name=value` and `-Cvalue`, lets short options share
 /// a dash (`-nC dir`), and reads a bare word as a subcommand (`status`, `unapply`, …),
 /// which is another command altogether. After `--` mise itself accepts nothing.
-fn refused_argument(args: &[OsString]) -> Option<String> {
+pub(crate) fn refused_argument(args: &[OsString]) -> Option<String> {
     const WHY: &str = "changes what mise applies, so wsa's check and backup would not be of what the apply writes.";
     let mut value_next = false;
     for arg in args {

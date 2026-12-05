@@ -42,7 +42,8 @@ pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 /// What was seen of a path: the sha256 of its content as read (empty when it is not a file)
 /// and its mode, or `None` when nothing was there. Two of these differ when the file was
-/// rewritten, created, deleted or had its mode changed in between.
+/// rewritten, created, deleted, had its mode changed, or became another kind of thing (a
+/// directory, a symbolic link) in between.
 pub type Fingerprint = Option<(String, i64)>;
 
 pub fn fingerprint(path: &Path, data: Option<&[u8]>) -> Fingerprint {
@@ -53,7 +54,11 @@ pub fn fingerprint(path: &Path, data: Option<&[u8]>) -> Fingerprint {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
     };
+    // Whether the path itself is a symbolic link is part of what was seen: a file swapped
+    // for a link to the same content (or the reverse) is not the same thing on disk.
+    let link = i64::from(path.symlink_metadata().is_ok_and(|meta| meta.is_symlink())) << 40;
     match std::fs::metadata(path) {
+        Err(_) if link != 0 => Some((data.map(sha).unwrap_or_default(), -2)),
         Err(_) => data.map(|data| (sha(data), -1)),
         Ok(meta) => {
             #[cfg(unix)]
@@ -63,7 +68,7 @@ pub fn fingerprint(path: &Path, data: Option<&[u8]>) -> Fingerprint {
             };
             #[cfg(not(unix))]
             let mode = i64::from(meta.is_dir()) * 2 + i64::from(meta.permissions().readonly());
-            Some((data.map(sha).unwrap_or_default(), mode))
+            Some((data.map(sha).unwrap_or_default(), mode | link))
         }
     }
 }

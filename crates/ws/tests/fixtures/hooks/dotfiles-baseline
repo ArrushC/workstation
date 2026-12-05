@@ -1,0 +1,12 @@
+#!/bin/bash
+#MISE description="post-dotfiles hook: record what each managed dotfile now agrees on, ws reconcile's baseline"
+#MISE hide=true
+# The form tasks/dotfiles-baseline takes when the hooks run the ws binary (phase 1, stage 8).
+# It runs after every dotfiles apply and never fails a bootstrap: the apply has happened,
+# and a baseline that was not recorded only means more is backed up next time.
+tool="github:ArrushC/workstation"
+dir=$(mise -C "$HOME" where "$tool" 2>/dev/null) || {
+  echo "ws baseline: the ws this checkout pins is not installed yet: skipped" >&2
+  exit 0
+}
+"$dir/ws" baseline record || true

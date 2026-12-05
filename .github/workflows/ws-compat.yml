@@ -27,10 +27,27 @@ jobs:
         image: ['almalinux:8', 'almalinux:9']
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      # "Not pinned: nothing to check" is an answer only until the first production pin.
+      # After that, a tree with no pin, or with the pin written another way, fails here
+      # instead of skipping the gate (scripts/ws-pinned.sh; scripts/test-ws-pin.sh).
       - name: Is the tool pinned in this tree?
         id: pinned
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          if grep -q '^"github:ArrushC/workstation" = ' config.toml; then echo "yes=true" >>"$GITHUB_OUTPUT"; else echo "not pinned in this tree: nothing to check"; fi
+          # The branch this merges into (or, on a push, the commit before): ws-pinned.sh asks
+          # it whether production was approved. A commit that cannot be had fails the step.
+          if [ -n "$BASE_REF" ]; then
+            git fetch -q --depth=1 origin "$BASE_REF"
+            base="$(git rev-parse FETCH_HEAD)"
+          else
+            base="$(git rev-parse HEAD^)"
+          fi
+          state="$(scripts/ws-pinned.sh --base-commit "$base")"
+          echo "$state (base: $base)"
+          [ "$state" != pinned ] || echo "yes=true" >>"$GITHUB_OUTPUT"
       # A clean EL userland with only what the launcher documents as prerequisites. The
       # checkout is copied in, so the container never writes to the runner's workspace.
       - name: Cold install in ${{ matrix.image }}
@@ -53,8 +70,21 @@ jobs:
       - name: Is the tool pinned, and did anything this checks change?
         id: pinned
         shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          grep -q '^"github:ArrushC/workstation" = ' config.toml || { echo "not pinned in this tree: nothing to check"; exit 0; }
+          # As in the Linux job: after the first production pin, no pin is a failure.
+          # The branch this merges into (or, on a push, the commit before): ws-pinned.sh asks
+          # it whether production was approved. A commit that cannot be had fails the step.
+          if [ -n "$BASE_REF" ]; then
+            git fetch -q --depth=1 origin "$BASE_REF"
+            base="$(git rev-parse FETCH_HEAD)"
+          else
+            base="$(git rev-parse HEAD^)"
+          fi
+          state="$(scripts/ws-pinned.sh --base-commit "$base")"
+          echo "$state (base: $base)"
+          [ "$state" = pinned ] || exit 0
           if [ "${{ github.event_name }}" = pull_request ]; then
             changed=$(git diff --name-only HEAD^1 HEAD) || changed="config.toml"
             grep -qE '^(config\.toml|config\.windows\.toml|mise\.lock|scripts/ws-|\.github/workflows/ws-)' <<<"$changed" ||

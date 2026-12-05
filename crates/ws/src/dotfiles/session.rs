@@ -333,19 +333,21 @@ impl Session<'_> {
                 )
             );
         };
-        let still_there = model::status().ok().is_some_and(|doc| {
-            doc.get("edits")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .any(|now| {
-                    ["path", "edit", "origin"]
-                        .iter()
-                        .all(|field| now.get(field) == edit.get(field))
-                        && now.get("state").and_then(Value::as_str) != Some("applied")
-                })
-        });
-        if !still_there {
+        let still_there = || {
+            model::status().ok().is_some_and(|doc| {
+                doc.get("edits")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .any(|now| {
+                        ["path", "edit", "origin"]
+                            .iter()
+                            .all(|field| now.get(field) == edit.get(field))
+                            && now.get("state").and_then(Value::as_str) != Some("applied")
+                    })
+            })
+        };
+        if !still_there() {
             refuse(&format!(
                 "mise no longer lists that edit for {path} as it was shown. Look at it again."
             ));
@@ -358,10 +360,15 @@ impl Session<'_> {
         };
         let mut set =
             super::backup::BackupSet::new(self.store.root(), "reconcile-edit", &repo, self.home);
-        match crate::core::fs::read_bytes(&file) {
+        let before = crate::core::fs::read_bytes(&file);
+        let seen = crate::core::fs::fingerprint(
+            &file,
+            before.as_ref().ok().and_then(|data| data.as_deref()),
+        );
+        match &before {
             Ok(None) => {} // nothing there yet: nothing to lose
             Ok(Some(data)) => {
-                if let Err(error) = set.save(&file, Some(&data), "") {
+                if let Err(error) = set.save(&file, Some(data), "") {
                     return refuse(&format!(
                         "couldn't back up {path} first ({}), so mise was not run.",
                         model::describe(&error)
@@ -371,9 +378,27 @@ impl Session<'_> {
             Err(error) => {
                 return refuse(&format!(
                     "couldn't read {path} to back it up ({}), so mise was not run.",
-                    model::describe(&error)
+                    model::describe(error)
                 ));
             }
+        }
+        // Writing the copy took time: the file and the edit are looked at once more before
+        // mise is run, as a plan is.
+        #[cfg(debug_assertions)]
+        if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
+            let _ = std::process::Command::new(program).status();
+        }
+        let now = crate::core::fs::read_bytes(&file);
+        let unchanged = now
+            .as_ref()
+            .is_ok_and(|now| crate::core::fs::fingerprint(&file, now.as_deref()) == seen);
+        if !unchanged || !still_there() {
+            refuse(&format!(
+                "{path}, or the edit mise lists for it, changed while the backup was being written, so \
+                 mise was not run. Look at it again."
+            ));
+            reconcile::report_backup(&set);
+            return;
         }
         let Ok(argv) = process::mise_argv(["dot", "apply", "--yes", "--", path]) else {
             return;

@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-/// The line in `config.toml` that pins this program, as `scripts/ws-pin.sh` writes it.
-const TOOL_LINE: &str = "\"github:ArrushC/workstation\" = ";
+/// The tool's name in `config.toml`'s `[tools]`.
+pub const TOOL: &str = "github:ArrushC/workstation";
 
 /// `0.1.0`, or `0.1.0-dev` for any build the release workflow did not make.
 pub fn current() -> String {
@@ -27,12 +27,24 @@ pub fn line() -> String {
     format!("ws {} ({})", current(), commit())
 }
 
-/// The version of this program that `repo`'s config.toml pins, if it pins one.
+/// The version of this program that `repo`'s config.toml pins, if it pins one: what mise
+/// itself would read there, however the entry is spelt (`check-repo` holds the tree to the
+/// one spelling the scripts read; the guards must not depend on it).
 pub fn pinned(repo: &Path) -> Option<String> {
     let config = std::fs::read_to_string(repo.join("config.toml")).ok()?;
-    let line = config.lines().find(|line| line.starts_with(TOOL_LINE))?;
-    let rest = &line[line.find("version = \"")? + "version = \"".len()..];
-    Some(rest[..rest.find('"')?].to_string())
+    let Ok(table) = config.trim_start_matches('\u{feff}').parse::<toml::Table>() else {
+        // A config mise could not read either. The guards must not go quiet because of
+        // that: the line the pin script writes is still looked for, as text.
+        let start = format!("\"{TOOL}\" = {{ version = \"");
+        return config.lines().find_map(|line| {
+            let rest = line.strip_prefix(&start)?;
+            Some(rest[..rest.find('"')?].to_string())
+        });
+    };
+    match table.get("tools")?.as_table()?.get(TOOL)? {
+        toml::Value::String(version) => Some(version.clone()),
+        entry => Some(entry.get("version")?.as_str()?.to_string()),
+    }
 }
 
 /// Why this binary must not work on a checkout that pins `pinned`, or `None` when it may.
@@ -92,6 +104,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pinned(&dir).as_deref(), Some("0.4.2"));
+        // However it is spelt, as long as mise would read it: the guards must see it.
+        for spelling in [
+            "[tools]\n  \"github:ArrushC/workstation\"={version='9.9.9'}\n",
+            "[tools]\n'github:ArrushC/workstation' = { min_version = \"0.1.0\", version = \"9.9.9\" }\n",
+            "[tools.\"github:ArrushC/workstation\"]\nversion = \"9.9.9\"\n",
+            "[tools]\n\"github:ArrushC/workstation\" = \"9.9.9\"\n",
+            "\u{feff}[tools]\r\n\"github:ArrushC/workstation\" = { version = \"9.9.9\" }\r\n",
+            "note = \'\'\'\n\"github:ArrushC/workstation\" = { version = \"0.0.1\" }\n\'\'\'\n[tools]\n'github:ArrushC/workstation' = { version = \"9.9.9\" }\n",
+        ] {
+            std::fs::write(dir.join("config.toml"), spelling).unwrap();
+            assert_eq!(pinned(&dir).as_deref(), Some("9.9.9"), "{spelling}");
+        }
+        // A pin in a comment is no pin; a config mise could not read pins nothing.
+        std::fs::write(
+            dir.join("config.toml"),
+            "[tools]\n# \"github:ArrushC/workstation\" = { version = \"9.9.9\" }\n",
+        )
+        .unwrap();
+        assert_eq!(pinned(&dir), None);
+        std::fs::write(dir.join("config.toml"), "[tools\n").unwrap();
+        assert_eq!(pinned(&dir), None);
+        // But a broken config with the pin line in it still shows the pin to the guards.
+        std::fs::write(
+            dir.join("config.toml"),
+            "[tools\n\"github:ArrushC/workstation\" = { version = \"9.9.9\", version_prefix = \"ws-v\" }\n",
+        )
+        .unwrap();
+        assert_eq!(pinned(&dir).as_deref(), Some("9.9.9"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

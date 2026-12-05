@@ -226,6 +226,125 @@ check "state: same release, ready, approved" is "$(state 0.1.0 0.1.0 false true)
 check "state: same release, ready, approval withdrawn" is "$(state 0.1.0 0.1.0 false false)" rewrite
 check "state: a new release once approved" is "$(state 0.1.1 0.1.0 false true)" rewrite
 
+# The compatibility gate's question (scripts/ws-pinned.sh): is the tree pinned, and if it is
+# not, may the gate be skipped?
+PIN_LINE='"github:ArrushC/workstation" = { version = "0.1.6", version_prefix = "ws-v", platforms = {} }'
+tree() { # tree <name> <production 0|1> <config.toml text> [config.linux.toml text]
+  rm -rf "${T:?}/${1:?}"
+  mkdir -p "$T/$1/scripts"
+  sed "s/^PRODUCTION=.*/PRODUCTION=$2/" "$ROOT/scripts/ws-pin.sh" >"$T/$1/scripts/ws-pin.sh"
+  printf '%s\n' "$3" >"$T/$1/config.toml"
+  [ $# -lt 4 ] || printf '%s\n' "$4" >"$T/$1/config.linux.toml"
+}
+pinned_state() { # pinned_state <name> [--base-production true]: "<rc>|<stdout>"
+  local name="$1"
+  shift
+  OUT="$(bash "$ROOT/scripts/ws-pinned.sh" "$@" "$T/$name" 2>"$T/err")"
+  RC=$?
+  printf '%s|%s' "$RC" "$OUT"
+}
+tree pinned 0 "[tools]
+$PIN_LINE"
+check "pinned: the line ws-pin.sh writes" is "$(pinned_state pinned)" "0|pinned"
+tree pinned1 1 "[tools]
+$PIN_LINE"
+check "pinned: the same once production is approved" is "$(pinned_state pinned1)" "0|pinned"
+tree unpinned 0 "[tools]
+jq = \"1.8.2\"
+# \"github:ArrushC/workstation\" = { version = \"0.1.6\" } (not yet)"
+check "unpinned: before the first production pin the gate may be skipped" is "$(pinned_state unpinned)" "0|unpinned"
+# Once production is approved, a tree without the pin is not "nothing to check".
+tree removed 1 "[tools]
+jq = \"1.8.2\""
+check "removed: the pin gone after approval is an error" is "$(pinned_state removed)" "1|"
+check "removed: and it says why" grep -q "pins no github:ArrushC/workstation" "$T/err"
+# Removing the pin and the approval in one change: the base branch still says approved.
+tree both 0 "[tools]
+jq = \"1.8.2\""
+check "removed with the approval: caught by the base" is "$(pinned_state both --base-production true)" "1|"
+check "removed with the approval: not caught without a base" is "$(pinned_state both --base-production false)" "0|unpinned"
+# The pin in other spellings mise reads: never "unpinned", approved or not.
+n=0
+for spelling in \
+  "  $PIN_LINE" \
+  "'github:ArrushC/workstation' = { version = \"0.1.6\" }" \
+  '"github:ArrushC/workstation"={version="0.1.6"}' \
+  '"github:ArrushC/workstation" = "0.1.6"' \
+  '"github:ArrushC/workstation" = { min_version = "0.1.0", version = "0.1.6" }'; do
+  n=$((n + 1))
+  tree "spelt$n" 0 "[tools]
+$spelling"
+  check "another spelling $n is an error, not a skip" is "$(pinned_state "spelt$n")" "1|"
+  check "another spelling $n says so" grep -q "not on the line scripts/ws-pin.sh writes" "$T/err"
+done
+tree table 0 "[tools]
+jq = \"1\"
+
+[tools.\"github:ArrushC/workstation\"]
+version = \"0.1.6\""
+check "a [tools.<name>] table is an error, not a skip" is "$(pinned_state table)" "1|"
+tree elsewhere 0 "[tools]
+jq = \"1\"" "[tools]
+$PIN_LINE"
+check "a pin in another config file is an error, not a skip" is "$(pinned_state elsewhere)" "1|"
+rm -rf "${T:?}/none" && mkdir -p "$T/none"
+check "no config.toml at all is an error" is "$(pinned_state none)" "1|"
+# The same tool under another name or in another file mise loads: an error, approved or not.
+tree other-backend 0 "[tools]
+\"ubi:ArrushC/workstation\" = \"0.1.6\""
+check "another backend is an error, not a skip" is "$(pinned_state other-backend)" "1|"
+tree lower 0 "[tools]
+\"github:arrushc/workstation\" = { version = \"0.1.6\" }"
+check "another case is an error, not a skip" is "$(pinned_state lower)" "1|"
+tree confd 0 "[tools]
+jq = \"1\""
+mkdir -p "$T/confd/conf.d"
+printf '[tools]\n%s\n' "$PIN_LINE" >"$T/confd/conf.d/ws.toml"
+check "a pin in conf.d is an error, not a skip" is "$(pinned_state confd)" "1|"
+# A key spelt with a TOML escape names the tool without the letters being there.
+tree escaped 0 "[tools]
+\"github:\\u0041rrushC/workstation\" = { version = \"0.1.6\" }"
+check "an escaped key is an error, not a skip" is "$(pinned_state escaped)" "1|"
+check "an escaped key says so" grep -q "TOML .u escape" "$T/err"
+tree escaped-table 0 "[tools.\"github:ArrushC\\U0000002Fworkstation\"]
+version = \"0.1.6\""
+check "an escaped table name is an error, not a skip" is "$(pinned_state escaped-table)" "1|"
+tree escaped-value 0 "[tools]
+jq = \"1\"
+[vars]
+note = \"caf\\u00e9\""
+check "an escape in a value is nobody's business" is "$(pinned_state escaped-value)" "0|unpinned"
+# Arguments: a value that is missing or is not true/false is an error, not "false".
+check "--base-production with no value" is "$(
+  timeout 10 bash "$ROOT/scripts/ws-pinned.sh" --base-production 2>/dev/null
+  echo "$?"
+)" 1
+check "--base-production True" is "$(pinned_state unpinned --base-production True)" "1|"
+check "--base-production empty" is "$(pinned_state unpinned --base-production "")" "1|"
+# --base-commit: what the commit before says, read from the tree's own history.
+tree hist 1 "[tools]
+$PIN_LINE"
+(
+  cd "$T/hist" && git init -q . && git add -A &&
+    git -c user.name=t -c user.email=t@example.invalid commit -q -m "approved and pinned"
+) >/dev/null 2>&1
+printf '[tools]\njq = "1"\n' >"$T/hist/config.toml"
+sed -i 's/^PRODUCTION=.*/PRODUCTION=0/' "$T/hist/scripts/ws-pin.sh"
+check "pin and approval removed since HEAD: caught from history" is "$(pinned_state hist --base-commit HEAD)" "1|"
+check "a base commit that cannot be read is an error" is "$(pinned_state hist --base-commit 0000000000000000000000000000000000000000)" "1|"
+check "a base commit that cannot be read says so" grep -q "cannot be read" "$T/err"
+printf '#!/usr/bin/env bash\necho maybe\n' >"$T/hist/scripts/ws-pin.sh"
+check "a pin script that does not answer true or false is an error" is "$(pinned_state hist --base-production false)" "1|"
+# This checkout, as it is: not pinned and not approved, so the gate is skipped for now.
+check "this checkout: $(bash "$ROOT/scripts/ws-pin.sh" --production) production" is \
+  "$(
+    OUT="$(bash "$ROOT/scripts/ws-pinned.sh" "$ROOT" 2>"$T/err")"
+    echo "$?|$OUT"
+  )" \
+  "0|$(grep -q '^"github:ArrushC/workstation" = ' "$ROOT/config.toml" && echo pinned || echo unpinned)"
+RC=0
+OUT=""
+
 if [ "$fail" -eq 0 ]; then
   echo "all $pass ws-pin checks passed"
 else
