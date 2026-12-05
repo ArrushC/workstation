@@ -73,9 +73,13 @@ fresh() {
   echo ok >"$T/mode"
 }
 
+# The script with its production flag off and on, whichever the checkout's own says: what it
+# does with releases is tested with the flag off, and the flag itself both ways.
+sed 's/^PRODUCTION=.*/PRODUCTION=0/' "$ROOT/scripts/ws-pin.sh" >"$T/ws-pin-off.sh"
+sed 's/^PRODUCTION=.*/PRODUCTION=1/' "$ROOT/scripts/ws-pin.sh" >"$T/ws-pin-on.sh"
 run() {
   OUT="$(PATH="$T/bin:$PATH" WS_PIN_TEST="$T" WS_PIN_ROOT="$T/root" WS_PIN_GEN_TOOL_MEMORY=true \
-    GITHUB_OUTPUT="" bash "$ROOT/scripts/ws-pin.sh" "$@" 2>"$T/err")"
+    GITHUB_OUTPUT="" bash "$T/ws-pin-off.sh" "$@" 2>"$T/err")"
   RC=$?
 }
 
@@ -204,7 +208,8 @@ check "a real release beside placeholders is proposed" is "$RC|$(pinned)" "0|0.1
 # The production flag is the script's own constant, reported whatever the releases are.
 run --production
 check "production flag is reported" is "$RC|$OUT" "0|false"
-sed 's/^PRODUCTION=0$/PRODUCTION=1/' "$ROOT/scripts/ws-pin.sh" >"$T/ws-pin-on.sh"
+check "the flag on is reported" is "$(bash "$T/ws-pin-on.sh" --production)" "true"
+check "the checkout's own flag is 0 or 1, once" is "$(grep -cE '^PRODUCTION=[01]$' "$ROOT/scripts/ws-pin.sh")" "1"
 fresh
 releases ws-v0.0.3
 OUT="$(PATH="$T/bin:$PATH" WS_PIN_TEST="$T" WS_PIN_ROOT="$T/root" WS_PIN_GEN_TOOL_MEMORY=true GITHUB_OUTPUT="" bash "$T/ws-pin-on.sh" 2>"$T/err")"
@@ -376,13 +381,26 @@ history unpin-respelt 1 "[tools]
 check "a base pin in another spelling, removed" is "$(pinned_state unpin-respelt --base-commit HEAD)" "1|"
 history disapprove 1 "$UNPINNED" 0 "$UNPINNED"
 check "approval withdrawn before any pin: the base still says approved" is "$(pinned_state disapprove --base-commit HEAD)" "1|"
-# This checkout, as it is: not pinned and not approved, so the gate is skipped for now.
-check "this checkout: $(bash "$ROOT/scripts/ws-pin.sh" --production) production" is \
+# This checkout, as it is. Pinned: pinned. Not pinned and not approved: the gate is skipped.
+# Approved and not yet pinned (the interval before the first pin): unpinned only for the
+# change that approved it, so the base is given as not approved; with no base it is an error.
+here_production="$(bash "$ROOT/scripts/ws-pin.sh" --production)"
+here_pinned="$(grep -q '^"github:ArrushC/workstation" = ' "$ROOT/config.toml" && echo pinned || echo unpinned)"
+here_base=()
+if [ "$here_production" = true ] && [ "$here_pinned" = unpinned ]; then
+  here_base=(--base-production false)
+  check "this checkout: approved, unpinned and no base is an error" is \
+    "$(
+      OUT="$(bash "$ROOT/scripts/ws-pinned.sh" "$ROOT" 2>"$T/err")"
+      echo "$?|$OUT"
+    )" "1|"
+fi
+check "this checkout: $here_production production, $here_pinned" is \
   "$(
-    OUT="$(bash "$ROOT/scripts/ws-pinned.sh" "$ROOT" 2>"$T/err")"
+    OUT="$(bash "$ROOT/scripts/ws-pinned.sh" "${here_base[@]}" "$ROOT" 2>"$T/err")"
     echo "$?|$OUT"
   )" \
-  "0|$(grep -q '^"github:ArrushC/workstation" = ' "$ROOT/config.toml" && echo pinned || echo unpinned)"
+  "0|$here_pinned"
 RC=0
 OUT=""
 

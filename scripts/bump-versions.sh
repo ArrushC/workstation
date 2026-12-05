@@ -86,9 +86,15 @@ exit_code=0
 #    3.15 (tried 2026-11-28): python-env builds with duckdb 2.x, but harlequin
 #    needs tree-sitter<0.27, which has no 3.15 wheel, and mise installs pypi:
 #    tools with --no-build, so its install fails (tconbeer/harlequin#1119).
-EXCLUDE="github:dj95/zjstatus http:ncdu python"
+#  - github:ArrushC/workstation is this repository's own ws program. Its pin moves
+#    only through the pin PR that ws-release.yml opens (scripts/ws-pin.sh): to a
+#    release that is immutable and attested, locked for both platforms, and only
+#    after the pinned binary's `check-repo` has accepted the tree. The weekly
+#    bumper would move it without that gate.
+EXCLUDE="github:dj95/zjstatus http:ncdu python github:ArrushC/workstation"
 # Why a held pin is held, for the PR body; anything else gets the generic line.
 declare -A HOLD_REASON=(
+  ["github:ArrushC/workstation"]="held: this repository's own ws program moves only through its own pin PR (ws-release.yml), behind the compatibility gate"
   ["python"]="held: check that every pypi: tool and python-env library has a wheel for it first (3.15: harlequin has none for its tree-sitter<0.27; tconbeer/harlequin#1119)"
 )
 # Coupled pins bumped by dedicated code instead of EXCLUDE. check_pins
