@@ -199,6 +199,9 @@ the binary on real hosts) is not part of this assessment.
   approval. Fixed on the check's side with no release. The pin job bringing the branch up
   to date before it marks a PR ready is queued for the next release, because that
   workflow is a release input.
+- **Known red:** one Rust test (`the_real_checkout_with_a_pin_passes`) assumed an unpinned
+  checkout and fails now that `main` is pinned. Test-only, but under `crates/ws`, so its
+  fix waits for the next release too; `ws-ci` shows it on any PR that touches Rust paths.
 - **Still the owner's:** `ws update` and the read-only checks on the native EL8 host and
   the Windows host, with what endpoint security says.
 - **Nothing runs the binary.** Hooks and wrappers are the Python's; no pointer exists.

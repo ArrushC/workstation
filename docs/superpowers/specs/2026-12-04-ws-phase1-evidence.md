@@ -1231,8 +1231,7 @@ computed. The promotion marked the PR ready about a minute after the approval me
 that merge was older than the approval: `PRODUCTION=0`, failed. Tested logic had said
 `promote` correctly; what was wrong was where the check looked. Fixed without a release:
 the check now asks the base branch's tip, fetched when the job runs
-(`scripts/ws-production-approved.sh`, 7 checks in `scripts/test-ws-pin.sh`, and
-`production_pin_asks_the_base_not_the_merge`). That also means a pin PR cannot approve
+(`scripts/ws-production-approved.sh`, 7 checks in `scripts/test-ws-pin.sh`). That also means a pin PR cannot approve
 itself. **Not done, and why:** having the pin job bring the branch up to date before it
 marks the PR ready, so that every other check also runs on the current base. That step
 lives in `ws-release.yml`, which is a release input: changing it means a new executable
@@ -1240,6 +1239,17 @@ release for a workflow change. It is to go in with the next release there is a r
 (the compatibility release before stage 8). Until then a promotion after an approval needs
 `gh pr update-branch <pin PR>` by hand, as here; a pin PR opened for a new release is
 rebuilt on main by the job and does not.
+
+**A test the pin itself broke.** `the_real_checkout_with_a_pin_passes` copies the real
+checkout and adds a pin to it. With the pin merged the copy already has one, the added
+line is a duplicate key, and the test fails on both platforms. It is the test's assumption
+that is wrong, not the gate: the released binary accepts the pinned tree in CI and here.
+Nothing ran the Rust suite on the pin's merge (its paths are not the pin's), so `main` has
+carried this since `762ce8b`, and any pull request that touches the Rust workflow's paths
+shows it. The fix is two lines in `crates/ws/tests/`, which is a release input: it goes in
+with the next release (the compatibility release before stage 8), together with the pin
+job's branch update and a workflow test for the production-pin check. Until then `ws-ci`
+is red on that one test wherever it runs.
 
 **WSL host, in scratch form** (AlmaLinux 9.8 under WSL2, glibc 2.34, a local account,
 mise 2026.12.0). A copy of `main` at the pin, with this host's `miserc.toml` and
