@@ -121,7 +121,10 @@ impl Tree {
         for task in ["dotfiles-snapshot", "dotfiles-baseline"] {
             tree.write(
                 &format!("tasks/{task}"),
-                &std::fs::read_to_string(hooks.join(task)).unwrap(),
+                // (A Windows checkout may give them CRLF line ends; the tree is written with LF.)
+                &std::fs::read_to_string(hooks.join(task))
+                    .unwrap()
+                    .replace("\r\n", "\n"),
             );
         }
         let linux = tree.read("config.linux.toml");
