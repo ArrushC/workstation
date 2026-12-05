@@ -203,6 +203,10 @@ fn the_per_host_config_is_ordinary() {
         "config.local.toml",
         "[vars]\nname = \"Someone\"\nemail = \"a@b\"\nsudo = \"no\"\n\n[tools]\njq = \"1.7\"\n\n[settings]\nlocked = true\n\n[env]\nDO_NOT_TRACK = \"1\"\n",
     );
+    tree.write(
+        "miserc.toml",
+        "# Written by scripts/lib/mise-env.sh.\nenv = [\"linux\"]\nauto_env = false\n",
+    );
     assert_eq!(findings(&tree), []);
 }
 
@@ -1409,6 +1413,30 @@ fn each_broken_contract_is_named() {
             },
             "config.local.toml [bootstrap]",
             "the checkout's to declare",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.write(
+                    "miserc.toml",
+                    "env = [\"linux\"]\n\n[settings]\ntask.skip = [\"dotfiles-snapshot\"]\n",
+                )
+            },
+            "miserc.toml settings",
+            "not a key this ws knows miserc.toml to have",
+        ),
+        (
+            "hook wiring",
+            false,
+            |t| {
+                t.write(
+                    "mise.local.toml",
+                    "[tasks.dotfiles-snapshot]\nrun = \"true\"\n",
+                )
+            },
+            "mise.local.toml",
+            "ws does not read",
         ),
         // The pointer is never the hook: an activation that has not happened, or an older
         // release still active, must not decide what a bootstrap overwrites.

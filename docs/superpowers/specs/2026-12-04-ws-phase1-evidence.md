@@ -822,8 +822,10 @@ rule for a change that needs new program behaviour (section 7).
 three configs this program reads, and what a config can say about tasks and their
 environment is open-ended. So these are lists of what is allowed, not of what is refused:
 
-- config files: the three, and the per-host `config.local.toml`. A `conf.d/*.toml`,
-  `mise*.toml`, `.mise*.toml` or `config.<other>.toml` in the tree is refused;
+- config files: the three, and the two per-host ones, `config.local.toml` and
+  `miserc.toml` (which may hold only `env` and `auto_env`). A `conf.d/*.toml`,
+  `mise.toml`, `mise.<x>.toml`, `.mise*.toml` or `config.<other>.toml` in the tree is
+  refused;
 - top-level tables: `min_version`, `settings`, `vars`, `tools`, `env`, `dotfiles`, `tasks`,
   `bootstrap` (so `[hooks]`, `[task_config]`, `[alias]` and whatever a later mise adds are
   refused); the per-host config may not have `tasks` or `bootstrap`;
@@ -915,7 +917,7 @@ the real `check-repo` has not run in that job; the pin PR for 0.1.6 will be the 
 
 Tests: `crates/ws/tests/checkrepo.rs` (13) and the unit tests of the reader and the gate
 (17). `a_tree_in_todays_form_passes`, `a_tree_in_the_native_form_passes`,
-`each_broken_contract_is_named` (123 trees, each broken in one way; each must report exactly
+`each_broken_contract_is_named` (125 trees, each broken in one way; each must report exactly
 that contract, at that path, in those words; among them the stage 8 wrapper one step away
 from its form, the pointer used as the hook on each OS, an interpreter line, a directive
 (in either spelling) or one word of a comment changed, a table laid over the script from
@@ -1027,7 +1029,10 @@ BASH_ENV`, not on the list of refused variables; and `[[env]]`, an array the gat
 read. Each was a list of bad things that was one short, the same fault a third time. So the
 lists were turned round: the script is compared whole, and tables, settings and environment
 variables are allowed by name (above). All four are in `each_broken_contract_is_named` and,
-as real defeats, in `what_the_gate_refuses_really_does_defeat_the_hook`. Also asked of the
+as real defeats, in `what_the_gate_refuses_really_does_defeat_the_hook`. (The first
+version of the file list refused `miserc.toml`, which every host has; running the gate on
+this host's live checkout showed it, and `the_per_host_config_is_ordinary` now holds both
+per-host files.) Also asked of the
 real mise while fixing it, and found harmless: an alias of the task's name (in a script or
 a config), a sibling `dotfiles-snapshot.sh`, and a task of that name under `mise-tasks/` or
 `.mise/tasks/` do not take the task's place. A config outside the checkout does (see "Not

@@ -1221,6 +1221,8 @@ const CONFIG_TABLES: [&str; 8] = [
 ];
 /// Of those, the two the per-host config (`config.local.toml`, git-ignored) may not have.
 const LOCAL_ONLY_THE_CHECKOUTS: [&str; 2] = ["tasks", "bootstrap"];
+/// What `miserc.toml` (git-ignored, written per host) may hold.
+const MISERC: [&str; 2] = ["env", "auto_env"];
 /// The settings a config may set. mise has many, some of which skip tasks or change how
 /// they run, and gains more; a list of the bad ones would always be one short.
 const SETTINGS: [&str; 1] = ["locked"];
@@ -1262,11 +1264,16 @@ fn hook_surroundings(tree: &Tree) -> Vec<Finding> {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
         {
             let config = name.ends_with(".toml")
-                && (name.starts_with("config.")
-                    || name.starts_with("mise")
-                    || name.starts_with(".mise"));
-            // The three this program reads, and the per-host file every host has.
-            if config && !CONFIGS.contains(&name.as_str()) && name != "config.local.toml" {
+                && ["config.", "mise.", ".mise.", "miserc", ".miserc"]
+                    .iter()
+                    .any(|start| name.starts_with(start));
+            // The three this program reads, and the two per-host files every host has
+            // (both read below).
+            if config
+                && !CONFIGS.contains(&name.as_str())
+                && name != "config.local.toml"
+                && name != "miserc.toml"
+            {
                 strays.push(name);
             }
         }
@@ -1295,6 +1302,28 @@ fn hook_surroundings(tree: &Tree) -> Vec<Finding> {
         Some(Err(_)) => found.push(finding(
             CONTRACT,
             "config.local.toml",
+            "is not TOML this binary can read",
+        )),
+        None => {}
+    }
+    // `miserc.toml` says which of the configs load on this host (`scripts/lib/mise-env.sh`
+    // and `bootstrap.ps1` write it), and nothing else.
+    match tree
+        .text("miserc.toml")
+        .map(|text| text.parse::<toml::Table>())
+    {
+        Some(Ok(rc)) => {
+            for key in rc.keys().filter(|key| !MISERC.contains(&key.as_str())) {
+                found.push(finding(
+                    CONTRACT,
+                    format!("miserc.toml {key}"),
+                    format!("is not a key this ws knows miserc.toml to have. {TWO_STEPS}"),
+                ));
+            }
+        }
+        Some(Err(_)) => found.push(finding(
+            CONTRACT,
+            "miserc.toml",
             "is not TOML this binary can read",
         )),
         None => {}
