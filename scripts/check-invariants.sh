@@ -1336,9 +1336,9 @@ check_bootstrap() {
 # The hook and pin-table self-tests run on every lint. git exports GIT_INDEX_FILE /
 # GIT_DIR / GIT_WORK_TREE to its hooks; the tests make temp repos, so unset them.
 check_self_tests() {
-  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-ws.sh)"
+  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws.sh)"
   local out t
-  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-ws.sh; do
+  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws.sh; do
     if [ "${t%% *}" = .claude/hooks/test-hooks.sh ] && ! command -v jq >/dev/null 2>&1; then
       note "jq missing — test-hooks.sh skipped (it builds its inputs with jq)"
       continue
@@ -2393,6 +2393,57 @@ check_linger_clipboard() {
   fi
 }
 
+# The dotfile hooks run the ws program this checkout pins (phase 1, stage 8). The pre-apply
+# task is compared by `ws check-repo` with the forms the pinned binary knows, byte for byte
+# (CI's pinned-binary jobs run that); this check gives the same answer before a push. The four
+# files are copies of crates/ws/tests/fixtures/hooks/, which the binary embeds and which are
+# run under the real mise on both OSes (crates/ws/tests/native_hook*.rs). To change one,
+# change the fixture, release a ws that knows it, pin that release, then copy it here.
+check_ws_hooks() {
+  hdr "ws hooks (the pinned binary through mise: approved forms, activation from mise's install)"
+  local f=crates/ws/tests/fixtures/hooks missing=() pair src dst
+  for pair in "dotfiles-snapshot:tasks/dotfiles-snapshot" "dotfiles-baseline:tasks/dotfiles-baseline" \
+    "ws-dotfiles-snapshot.ps1:scripts/ws-dotfiles-snapshot.ps1" "ws-dotfiles-baseline.ps1:scripts/ws-dotfiles-baseline.ps1"; do
+    src="$f/${pair%%:*}" dst="${pair#*:}"
+    cmp -s "$src" "$dst" || missing+=("$dst is not $src byte for byte: the pinned ws would refuse this tree (ws check-repo)")
+  done
+  grep -qF "run_windows = 'pwsh -NoProfile -ExecutionPolicy Bypass -File \"{{ xdg_config_home }}/mise/scripts/ws-dotfiles-snapshot.ps1\" || exit /b 3'" config.windows.toml ||
+    missing+=("dotfiles-snapshot-win is not the form the pinned ws knows: it must run the script and end '|| exit /b 3'")
+  grep -qF "run_windows = 'pwsh -NoProfile -ExecutionPolicy Bypass -File \"{{ xdg_config_home }}/mise/scripts/ws-dotfiles-baseline.ps1\" || exit /b 0'" config.windows.toml ||
+    missing+=("dotfiles-baseline-win is not the form the pinned ws knows: it must run the script and end '|| exit /b 0'")
+  # No hook or activation goes through the pointer, and none through the Python any more.
+  # (The activation scripts name the pointer in what they print; what they run is checked below.)
+  if grep -vE '^\s*#' tasks/dotfiles-snapshot tasks/dotfiles-baseline scripts/ws-dotfiles-snapshot.ps1 \
+    scripts/ws-dotfiles-baseline.ps1 | grep -qE '\.local/bin|workstation.bin'; then
+    missing+=("a ws hook names the pointer: the hooks find the pinned binary through mise only")
+  fi
+  if grep -vE '^\s*#' tasks/dotfiles-snapshot tasks/dotfiles-baseline tasks/ws-activate scripts/ws-dotfiles-snapshot.ps1 \
+    scripts/ws-dotfiles-baseline.ps1 scripts/ws-activate.ps1 | grep -qE 'ws\.py|python'; then
+    missing+=("a ws hook or activation script still goes through the Python")
+  fi
+  # shellcheck disable=SC2016  # the literal text of the scripts' lines
+  grep -qF '"$dir/ws" activate' tasks/ws-activate || missing+=("tasks/ws-activate doesn't start activate from the directory mise names")
+  # shellcheck disable=SC2016
+  grep -qF "& (Join-Path \$where 'ws.exe') activate" scripts/ws-activate.ps1 || missing+=("scripts/ws-activate.ps1 doesn't start activate from the directory mise names")
+  # shellcheck disable=SC2016  # the literal text of the scripts' lines
+  for dst in tasks/dotfiles-snapshot tasks/dotfiles-baseline tasks/ws-activate; do
+    grep -qF 'mise -C "$HOME" where "$tool"' "$dst" || missing+=("$dst doesn't find the pinned ws through 'mise where'")
+  done
+  grep -qE '^"post-tools" = ".*::: ws-activate"$' config.linux.toml || missing+=("config.linux.toml's post-tools hook doesn't end with ws-activate")
+  grep -qE '^post-tools = ".*::: ws-activate-win"$' config.windows.toml || missing+=("config.windows.toml's post-tools hook doesn't end with ws-activate-win")
+  grep -qF 'scripts/ws-activate.ps1 || exit /b 0' config.windows.toml || missing+=("ws-activate-win doesn't end '|| exit /b 0': a pointer that can't be written would stop mise bootstrap")
+  [ "$(tail -n 1 tasks/ws-activate)" = "exit 0" ] || missing+=("tasks/ws-activate doesn't end 'exit 0': a pointer that can't be written would stop mise bootstrap")
+  # Activation never forces its way: no retry loop, no attribute or ACL change, no exclusion.
+  if grep -vE '^\s*#' tasks/ws-activate scripts/ws-activate.ps1 | grep -qiE 'Add-MpPreference|Set-MpPreference|icacls|attrib |Unblock-File|while |for \(|until '; then
+    missing+=("an activation script retries or changes a file's protection: if endpoint security blocks the copy, that is the answer")
+  fi
+  if [ "${#missing[@]}" -eq 0 ]; then
+    ok "pre-apply and post-apply tasks are the forms the pinned ws knows, on both OSes; activation is last on post-tools, from mise's install, never fatal"
+  else
+    for m in "${missing[@]}"; do bad "$m"; done
+  fi
+}
+
 # Kiri: the Windows host installs it (post-tools), the WSL distro links docker to its CLI
 # (final). The wrapper only ever runs Kiri's Windows CLI on the named pipe's context: a TCP
 # DOCKER_HOST would open the Docker API to every local user. Neither script moves another
@@ -2841,6 +2892,7 @@ check_ws
 check_wezterm_config
 check_wezterm_term
 check_kiri
+check_ws_hooks
 check_docker_engine
 check_linger_clipboard
 check_claude_config

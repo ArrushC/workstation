@@ -9,6 +9,12 @@
 #
 # Cases:
 #   cold    `mise install` of the one tool, under locked = true and before miserc.toml exists
+#   hooks   the tree's own dotfile hook tasks and activation task, run as mise runs them, with
+#           the released binary `cold` installed: the pre-apply task backs up a local edit, stops
+#           when the backup cannot be made or the binary is gone, and obeys WS_NO_BACKUP=1 and
+#           WS_BACKED_UP=1; the post-apply task never fails; ws-activate-win puts a copy of the
+#           release at %LOCALAPPDATA%\workstation\bin\ws.exe, leaves a file that is not ours
+#           alone, and puts a missing copy back
 #   tamper  a changed checksum in the lock makes the install fail and leave nothing
 #
 # Each case prints `ok <case>: ...` or `FAIL <case>: ...`; exit 1 on a FAIL. mise itself comes
@@ -16,7 +22,7 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'A check that reports to the console.')]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('cold', 'tamper')]
+    [ValidateSet('cold', 'hooks', 'tamper')]
     [string[]]$Case
 )
 
@@ -93,6 +99,105 @@ function Test-Cold {
     Write-Ok 'cold' "PowerShell $($PSVersionTable.PSVersion): installed only $Tool $version; $line"
 }
 
+function Get-Sha256([string]$Path) {
+    $sha = New-Object Security.Cryptography.SHA256Managed
+    try { return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path))) } finally { $sha.Dispose() }
+}
+
+# A task as a bootstrap hook runs it, with the variables in $With set for it alone.
+function Invoke-Hook([string]$Task, [hashtable]$With = @{}) {
+    $saved = @{}
+    foreach ($name in $With.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $With[$name])
+    }
+    Push-Location $env:USERPROFILE
+    try { return Invoke-Mise "-C `"$env:USERPROFILE`" run --skip-tools $Task" }
+    finally {
+        Pop-Location
+        foreach ($name in $With.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+}
+
+function Test-Hooks {
+    $version = Get-Pinned $Config
+    $where = Invoke-Mise "-C `"$env:USERPROFILE`" where $Tool" -StdoutOnly
+    $exe = Join-Path $where.Out.Trim() 'ws.exe'
+    if ($where.Code -ne 0 -or -not (Test-Path $exe)) { Write-Bad 'hooks' 'the pinned ws is not installed: run the cold case first'; return }
+    if (-not (Select-String -Path (Join-Path $Config 'config.windows.toml') -SimpleMatch '"~/.wslconfig" = { source = "dotfiles/wslconfig", mode = "copy" }' -Quiet)) {
+        Write-Bad 'hooks' '~/.wslconfig is no longer a plain copy entry: pick another file for this case'; return
+    }
+    # As bootstrap.ps1 writes it: without it config.windows.toml, which declares the tasks, does not load.
+    [IO.File]::WriteAllText((Join-Path $Config 'miserc.toml'), "env = [`"windows`"]`nauto_env = false`n", (New-Object Text.UTF8Encoding($false)))
+    $edit = Join-Path $env:USERPROFILE '.wslconfig'
+    $stateDir = Join-Path $env:LOCALAPPDATA 'workstation'
+    $backups = Join-Path $stateDir 'dotfiles\backups'
+
+    # The pre-apply task. A local edit with no baseline is copied aside, and the apply may go ahead.
+    [IO.File]::WriteAllText($edit, "a local edit`n")
+    $run = Invoke-Hook 'dotfiles-snapshot-win'
+    if ($run.Code -ne 0) { Write-Bad 'hooks' "the pre-apply task failed with a local edit to back up: $($run.Out)"; return }
+    $kept = @()
+    if (Test-Path $backups) { $kept = @(Get-ChildItem -Recurse -File $backups | Where-Object { $_.Name -ne 'MANIFEST.tsv' -and ([IO.File]::ReadAllText($_.FullName) -eq "a local edit`n") }) }
+    if ($kept.Count -eq 0) { Write-Bad 'hooks' "the local edit was not backed up under ${backups}: $($run.Out)"; return }
+
+    # A backup that cannot be made stops it, and the edit is as it was.
+    $scratch = Join-Path ([IO.Path]::GetTempPath()) ("ws-hooks-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force (Join-Path $scratch 'dotfiles') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $scratch 'dotfiles\backups'), '')
+    $run = Invoke-Hook 'dotfiles-snapshot-win' @{ WS_STATE_DIR = $scratch }
+    if ($run.Code -eq 0) { Write-Bad 'hooks' "the pre-apply task passed though the backup could not be written: $($run.Out)"; return }
+    if ($run.Out -notmatch 'PRE-APPLY BACKUP FAILED') { Write-Bad 'hooks' "a backup that could not be written did not say PRE-APPLY BACKUP FAILED: $($run.Out)"; return }
+    if ([IO.File]::ReadAllText($edit) -ne "a local edit`n") { Write-Bad 'hooks' 'the local edit changed'; return }
+    # The two stated ways past: no backup wanted, and a caller that already backed up.
+    $run = Invoke-Hook 'dotfiles-snapshot-win' @{ WS_STATE_DIR = $scratch; WS_NO_BACKUP = '1' }
+    if ($run.Code -ne 0) { Write-Bad 'hooks' "WS_NO_BACKUP=1 did not let the apply go ahead: $($run.Out)"; return }
+    $run = Invoke-Hook 'dotfiles-snapshot-win' @{ WS_STATE_DIR = $scratch; WS_BACKED_UP = '1' }
+    if ($run.Code -ne 0) { Write-Bad 'hooks' "WS_BACKED_UP=1 did not skip the snapshot: $($run.Out)"; return }
+
+    # The pinned binary gone from its install directory: the check cannot run, so it stops.
+    # The post-apply task never fails, with the binary missing or there.
+    Rename-Item $exe 'ws.exe.off'
+    try {
+        $run = Invoke-Hook 'dotfiles-snapshot-win'
+        $post = Invoke-Hook 'dotfiles-baseline-win'
+    } finally { Rename-Item "$exe.off" 'ws.exe' }
+    if ($run.Code -eq 0) { Write-Bad 'hooks' "the pre-apply task passed with the pinned binary missing: $($run.Out)"; return }
+    if ($post.Code -ne 0) { Write-Bad 'hooks' "the post-apply task failed with the pinned binary missing: $($post.Out)"; return }
+    # With the file as the repo has it (what an apply leaves), that agreement is recorded.
+    Copy-Item -Force (Join-Path $Config 'dotfiles\wslconfig') $edit
+    $post = Invoke-Hook 'dotfiles-baseline-win'
+    if ($post.Code -ne 0) { Write-Bad 'hooks' "the post-apply task failed: $($post.Out)"; return }
+    if (-not (Test-Path (Join-Path $stateDir 'dotfiles\baseline.json'))) { Write-Bad 'hooks' "the post-apply task recorded no baseline: $($post.Out)"; return }
+
+    # Activation, from the release mise installed: a copy, the same bytes, and it runs.
+    $dir = Join-Path $stateDir 'bin'
+    $copy = Join-Path $dir 'ws.exe'
+    if (Test-Path $copy) { Write-Bad 'hooks' "$copy exists before any activation"; return }
+    $run = Invoke-Hook 'ws-activate-win'
+    if ($run.Code -ne 0) { Write-Bad 'hooks' "the activation task failed: $($run.Out)"; return }
+    if (-not (Test-Path $copy)) { Write-Bad 'hooks' "no copy at ${copy}: $($run.Out)"; return }
+    if ((Get-Sha256 $copy) -ne (Get-Sha256 $exe)) { Write-Bad 'hooks' "$copy is not the release mise installed"; return }
+    $line = & $copy --version
+    if ($LASTEXITCODE -ne 0 -or $line -notlike "ws $version (*)") { Write-Bad 'hooks' "the copy does not run ws ${version}: $line"; return }
+    $beside = @(Get-ChildItem -Force $dir | ForEach-Object { $_.Name })
+    if (($beside -join ',') -ne 'ws.exe') { Write-Bad 'hooks' "something is left beside the copy: $($beside -join ', ')"; return }
+    $run = Invoke-Hook 'ws-activate-win'
+    if ($run.Code -ne 0 -or $run.Out -notmatch 'already active') { Write-Bad 'hooks' "a second activation did not say it was already active: $($run.Out)"; return }
+    # A ws.exe there that is not ours is left alone; the task says so and does not fail.
+    [IO.File]::WriteAllText($copy, 'my own ws.exe')
+    $run = Invoke-Hook 'ws-activate-win'
+    if ($run.Code -ne 0) { Write-Bad 'hooks' "the activation task failed a bootstrap over a file that is not ours: $($run.Out)"; return }
+    if ($run.Out -notmatch 'was NOT updated' -or [IO.File]::ReadAllText($copy) -ne 'my own ws.exe') { Write-Bad 'hooks' "a ws.exe that is not ours was not left alone, or it was not said: $($run.Out)"; return }
+    # Moved aside, the pointer is put back.
+    Remove-Item -Force $copy
+    $run = Invoke-Hook 'ws-activate-win'
+    if ($run.Code -ne 0 -or -not (Test-Path $copy) -or (Get-Sha256 $copy) -ne (Get-Sha256 $exe)) { Write-Bad 'hooks' "a missing pointer was not put back: $($run.Out)"; return }
+
+    Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
+    Write-Ok 'hooks' "ws $version through the tree's tasks: backs up, stops on a failed backup and a missing binary, obeys WS_NO_BACKUP and WS_BACKED_UP; baseline recorded; the pointer is a copy of mise's install, a foreign file left alone, a missing copy put back"
+}
+
 function Test-Tamper {
     $scratch = Join-Path ([IO.Path]::GetTempPath()) ("ws-install-check-" + [guid]::NewGuid().ToString('N'))
     $copy = Join-Path $scratch 'mise'
@@ -150,6 +255,7 @@ function Test-Tamper {
 foreach ($name in $Case) {
     switch ($name) {
         'cold' { Test-Cold }
+        'hooks' { Test-Hooks }
         'tamper' { Test-Tamper }
     }
 }

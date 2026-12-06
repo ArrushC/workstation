@@ -192,29 +192,44 @@ description = "Update this Windows host: pull, then mise bootstrap dotfiles and 
 run_windows = 'pwsh -NoProfile -ExecutionPolicy Bypass -File "{{ xdg_config_home }}/mise/scripts/update.ps1"'
 run = "echo 'update-windows requires Windows' >&2; exit 1"
 
-# ws reconcile's baseline and pre-apply backups (scripts/ws; tasks/dotfiles-baseline and
-# tasks/dotfiles-snapshot on Linux). Before the tools phase has installed mise's Python (a
-# fresh host) `python` fails, and `exit /b 0` keeps the bootstrap going. The snapshot passes
-# one status through: 3, a file the apply would overwrite that couldn't be backed up, which
-# stops the bootstrap (`if errorlevel 3 if not errorlevel 4` is exactly 3; a missing python's
-# 9009 isn't). These hooks also
-# run when Linux renders this file's templates (check-templates.sh, CI's templates job),
-# where there is no Windows home to keep a baseline for: `run` is a no-op there, and no `dir`,
+# The ws program's pointer on this PC: a copy of the pinned release at
+# %LOCALAPPDATA%\workstation\bin\ws.exe (scripts/ws-activate.ps1; tasks/ws-activate on
+# Linux). Started from the release mise installed, never from the copy. It never fails a
+# bootstrap: nothing provisions through the pointer.
+[tasks.ws-activate-win]
+description = "Make the ws this checkout pins this PC's ws: a copy at %LOCALAPPDATA%\\workstation\\bin\\ws.exe (the post-tools hook)"
+dir = "{{ xdg_config_home }}/mise"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/ws-activate.ps1 || exit /b 0"
+
+# ws reconcile's baseline and pre-apply backups, through the ws program this checkout pins
+# (scripts/ws-dotfiles-snapshot.ps1 and scripts/ws-dotfiles-baseline.ps1; tasks/dotfiles-
+# snapshot and tasks/dotfiles-baseline on Linux). Each script finds the pinned binary through
+# mise, never through the pointer, and installs it first when it is absent.
+#
+# The snapshot stops the bootstrap on anything but success: exit 3 from the script for a
+# backup that could not be made, a binary that is missing, not installable, not startable or
+# killed; and `|| exit /b 3` for PowerShell itself not starting. WS_NO_BACKUP=1 is the stated
+# way past (README). The baseline never stops one (`|| exit /b 0`).
+#
+# `ws check-repo` compares the snapshot task's run_windows and its script with the form the
+# pinned binary knows, exactly: to change either, release a ws that knows the new form first.
+# These hooks also run when Linux renders this file's templates (check-templates.sh, CI's
+# templates job), where there is no Windows home: `run` is a no-op there, and no `dir`,
 # because {{ xdg_config_home }}/mise needn't exist on that host.
 [tasks.dotfiles-baseline-win]
 description = "post-dotfiles hook: record what each managed dotfile now agrees on, ws reconcile's baseline"
 hide = true
-run_windows = 'python "{{ xdg_config_home }}/mise/scripts/ws/ws.py" baseline record || exit /b 0'
+run_windows = 'pwsh -NoProfile -ExecutionPolicy Bypass -File "{{ xdg_config_home }}/mise/scripts/ws-dotfiles-baseline.ps1" || exit /b 0'
 run = "true"
 
 [tasks.dotfiles-snapshot-win]
 description = "pre-dotfiles hook: back up each local dotfile edit an apply would overwrite (ws reconcile --backups)"
 hide = true
-run_windows = 'python "{{ xdg_config_home }}/mise/scripts/ws/ws.py" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0'
+run_windows = 'pwsh -NoProfile -ExecutionPolicy Bypass -File "{{ xdg_config_home }}/mise/scripts/ws-dotfiles-snapshot.ps1" || exit /b 3'
 run = "true"
 
 [bootstrap.hooks]
-post-tools = "mise run tool-env-win ::: nu-init ::: nvim-plugins-win ::: claude-skills-win ::: claude-settings-win ::: wezterm-nightly-win ::: herdr-app-win ::: kiri-win"
+post-tools = "mise run tool-env-win ::: nu-init ::: nvim-plugins-win ::: claude-skills-win ::: claude-settings-win ::: wezterm-nightly-win ::: herdr-app-win ::: kiri-win ::: ws-activate-win"
 pre-dotfiles = "mise run --skip-tools dotfiles-snapshot-win"
 post-dotfiles = "mise run --skip-tools dotfiles-baseline-win"
 
