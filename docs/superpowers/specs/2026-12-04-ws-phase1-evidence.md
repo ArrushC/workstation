@@ -1829,3 +1829,24 @@ The wrapper change, rebased on that:
   **released 0.1.9 binary** standing as the program and as the pointer, which is the old
   and new wrappers, the bridge, completion, the palette suite and the outdated-pointer
   case against the binary hosts will actually have.
+
+### The pointer's version transition on the native hosts (the owner, 2026-12-06)
+
+The item left open at stage 8. Each host went straight from 0.1.7 to 0.1.9; the owner
+accepted that, with no need to pass through 0.1.8.
+
+| | Linux host (RHEL 8.10) | Windows host (Windows 11, PowerShell 7) |
+|---|---|---|
+| Active before | `ws 0.1.7 (2dac2d5d0d28)` | `ws 0.1.7 (2dac2d5d0d28)` |
+| An ordinary update | exit 0 | exit 0 |
+| Pre-apply hook | 109 managed files checked, nothing to back up | 120 managed files checked, nothing to back up |
+| Activation, by the update | moved the pointer | replaced the copy |
+| Installed, and active, after | `ws 0.1.9 (96e53bfd8796)`, both | `ws 0.1.9 (96e53bfd8796)`, both |
+| The pointer | a link that resolves to the exact mise-installed executable | a copy whose SHA-256 is the mise-installed executable's |
+| `check-repo` | exit 0 | exit 0 |
+
+This is the first replacement of an active pointer on real hosts: the link on Linux, and on
+Windows a copy written over an older copy. Whether the old copy was running at the time was
+not recorded, so the moved-aside path is still shown on a CI runner only. **Endpoint
+security:** both executables installed and ran; no observation of what endpoint software did
+was supplied, and none is claimed.
