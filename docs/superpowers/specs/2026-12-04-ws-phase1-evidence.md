@@ -1778,6 +1778,28 @@ and which is ignored under a binary.
 The palette's `ws` actions end in the same `cli.main`, so they take the same road; the
 palette suite runs both ways as before.
 
+**Independent review** (both changes; the suites run both ways, the wrappers and the
+bridge tried by hand in scratch homes, the Windows code type-checked and read against the
+Win32 documentation). Nothing blocking: no input found for which a ported command runs the
+Python's own copy, no loop the counter does not stop, the real chain never deeper than
+three, arguments and statuses intact through zsh and bash, the FFI layout and signatures
+right. Acted on:
+
+- *Nothing held the order "0.1.9 pinned, then the wrappers".* `check_ws` now fails while
+  `config.toml` pins less than 0.1.9 and the wrappers start the binary, so the wrapper PR
+  cannot be green before the pin is on its base. (It is red on that one check until then,
+  on purpose; the commit that added the check was made past the pre-commit lint for that
+  reason.)
+- A Windows copy that is there and cannot be started (blocked, damaged) left PowerShell's
+  `$LASTEXITCODE` at the previous command's value; it is 127 now, as in zsh and bash.
+- zsh's completion offered one empty candidate when there was nothing to offer; none now,
+  and `_ws` is run in a test, not only read.
+
+Left as notes: under `set -e` a failing `ws` leaves its `ws-out.*` temporary file, as the
+old wrapper did; the job has no breakaway permission, so a descendant that asks to leave it
+is refused while the command runs; closing the terminal mid-command ends what the command
+had started so far.
+
 Suites: Python 168 without the binary and 171 through it (PowerShell included, under pwsh
 7.7 on Linux); Rust 324 on Linux; `check_ws` rewritten for the new rule.
 
