@@ -252,8 +252,9 @@ DO_NOT_TRACK = "1"
 # every missing tool before running its task otherwise (task.run_auto_install).
 "pre-tools" = "mise run --skip-tools install-tools"
 # Capability gate over every mise-installed Linux binary (scripts/lib/verify-binary.sh).
-# Last, tasks/ws-activate makes the ws this checkout pins this host's ws (~/.local/bin/ws),
-# started from the release mise installed; it never fails a bootstrap.
+# tasks/ws-activate makes the ws this checkout pins this host's ws (~/.local/bin/ws), started
+# from the release mise installed; it never fails a bootstrap. (The three run together: mise
+# gives `a ::: b` no order, and none of them needs another.)
 "post-tools" = "mise run verify-tools ::: tool-env ::: ws-activate"
 # Restores the ~/.ssh and ~/.claude directory modes that copy/template can't express
 # (they propagate the source file's own bits, and git tracks only the executable

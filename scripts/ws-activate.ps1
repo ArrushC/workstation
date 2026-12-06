@@ -24,7 +24,7 @@ try {
     $where = $process.StandardOutput.ReadToEnd().Trim()
     $process.WaitForExit()
     if ($process.ExitCode -ne 0 -or -not $where) {
-        [Console]::Error.WriteLine('ws activate: the ws this checkout pins is not installed, so the pointer was not touched (mise -C ~ run update-windows installs it)')
+        [Console]::Error.WriteLine('ws activate: mise names no installed ws for this checkout''s pin, so the pointer was not touched (mise -C ~ run update-windows installs it)')
         exit 0
     }
     & (Join-Path $where 'ws.exe') activate

@@ -82,7 +82,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   refuses a tree where any differs, a comment included. To change one: change the fixture,
   release a `ws` that knows it, merge its pin, then copy it. The same goes for a new `[env]`
   variable, `[settings]` key or top-level table in a config (allow-lists in `checkrepo.rs`).
-- `ws activate` is last on `post-tools` on both OSes (`tasks/ws-activate`,
+- `ws activate` is on `post-tools` on both OSes (`tasks/ws-activate`,
   `scripts/ws-activate.ps1`): started from mise's install of the pin, never from the pointer;
   it never fails a bootstrap and never retries around a refusal (endpoint protection included).
   Linux: the link `~/.local/bin/ws`. Windows: a copy at `%LOCALAPPDATA%\workstation\bin\ws.exe`.

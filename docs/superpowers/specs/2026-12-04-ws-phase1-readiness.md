@@ -251,3 +251,24 @@ stage 8 is approved and merged, on each host after an ordinary `ws update`:
 
 Endpoint-security behaviour has not been observed for any release so far (it was not
 recorded for 0.1.6), so it is unverified on both platforms, not merely on Windows.
+
+## Where it stands at stage 8 (the hooks run the binary)
+
+Prepared for the owner's merge; nothing is deployed until hosts update after it.
+
+| | State |
+|---|---|
+| Hooks | Both OSes' pre-apply and post-apply tasks are the approved forms, byte for byte; the released 0.1.7 accepts the tree |
+| Fail closed | With the real release on EL8, EL9 and a Windows runner: a failed backup and a missing binary stop the apply; `WS_NO_BACKUP=1` and `WS_BACKED_UP=1` are honoured; the post-apply task never fails |
+| Activation | From mise's install of the pin, never the pointer; never fatal; no retry. Shown with the real release on the same three platforms: created, idempotent, a foreign file left alone, a missing pointer put back |
+| Upgrade path | From nine historical revisions an update reaches `mise bootstrap` exactly once, in the pulled copy (Linux) |
+| Shell wrappers, forwarding, the Python | Unchanged |
+| Release | 0.1.8 is published by this merge: a test fix only (see the evidence). The pinned release stays 0.1.7 until its pin PR is merged |
+
+**For the owner to decide at the merge:** whether the 0.1.8 release rides with this stage
+(as prepared) or goes first as its own change. Either way the binary on hosts is 0.1.7
+when the hooks switch, and 0.1.7 knows these forms.
+
+**Blockers:** none known in the repository. What stands between the merge and "stage 8
+done" is the native-host acceptance in "Native-host verification still owed" above, with
+endpoint security observed and recorded at each step, and not worked around if it objects.
