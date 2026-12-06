@@ -2778,7 +2778,7 @@ PY
       bad "$f: ws() doesn't return 127 when ~/.local/bin/ws is missing"
       errs=$((errs + 1))
     }
-    if grep -qE 'ws\.py|python-cli|mise which|\$\(mise|command -v' <<<"$body"; then
+    if grep -qE 'ws\.py|python-cli|mise which|\$\(mise|command -v|\bwhich\b|\bwhence\b' <<<"$body"; then
       bad "$f: ws() names ws.py or python-cli, or looks the program up instead of using its path"
       errs=$((errs + 1))
     fi
@@ -2811,6 +2811,16 @@ PY
   }
   if grep -qE 'ws\.py|which python' <<<"$body" || grep -qF "scripts\\ws\\ws.py') complete" "$f"; then
     bad "PowerShell profile: ws or its completer names ws.py or asks mise for an interpreter"
+    errs=$((errs + 1))
+  fi
+  # The wrappers send every forwarded command through the binary's hand-over to the Python. On
+  # Windows that hand-over leaves Ctrl-C to its child, and takes the child down when killed,
+  # only from 0.1.9: with an older release pinned, Ctrl-C at the palette would return the prompt
+  # while the Python was still running. So the pin must be there before the wrappers are.
+  local pin
+  pin=$(sed -n 's/^"github:ArrushC\/workstation" = {.*[{ ]version = "\([^"]*\)".*/\1/p' config.toml | head -1)
+  if [ -z "$pin" ] || [ "$(printf '%s\n' 0.1.9 "$pin" | sort -V | head -1)" != 0.1.9 ]; then
+    bad "config.toml pins ws ${pin:-nothing}, and the shells' ws starts the binary: it must pin 0.1.9 or later first (the Windows forwarder)"
     errs=$((errs + 1))
   fi
   # The bridge for shells opened before the switch: ws.py takes every ported command to the

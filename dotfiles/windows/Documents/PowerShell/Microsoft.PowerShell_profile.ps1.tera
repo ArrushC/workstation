@@ -250,6 +250,9 @@ function ws {
     $out = [System.IO.Path]::GetTempFileName()
     $env:WS_OUT = $out
     $env:WS_SHELL = 'pwsh'
+    # If the copy is there and cannot be started (blocked, damaged), PowerShell reports that
+    # and sets no exit status: 127 stands unless the program ran and set its own.
+    $global:LASTEXITCODE = 127
     try { & $wsBin @args }
     finally {
         $wsExit = $LASTEXITCODE

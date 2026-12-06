@@ -332,6 +332,11 @@ esac''')
         result = self.ps("(TabExpansion2 'ws up' 5).CompletionMatches.CompletionText")
         self.assertNotIn("update", result.stdout)
 
+    def test_a_copy_that_cannot_be_started_is_127_not_the_last_status(self):
+        self.pointer.chmod(0o644)
+        result = self.ps("$global:LASTEXITCODE = 0; ws reconcile --list 2>$null; Write-Output ('exit=' + $LASTEXITCODE)")
+        self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("exit=")], ["exit=127"], result.stderr)
+
     def test_the_old_function_still_reaches_the_binary(self):
         # The function a PowerShell opened before the switch still has: it runs ws.py on
         # mise's Python, and ws.py takes a ported command to the copy.

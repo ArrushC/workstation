@@ -193,6 +193,18 @@ class Wrappers(Scratch):
                             f"source '{completion}'; COMP_WORDS=(ws re); COMP_CWORD=1; _workstation_complete_ws; printf '%s\\n' \"${{COMPREPLY[@]}}\""],
                            capture_output=True, text=True)
         self.assertEqual(p.stdout.split(), ["reconcile", "resume"], p.stderr)
+        if shutil.which("zsh"):
+            # zsh's _ws, run with a compadd that prints what it is given: the candidates with a
+            # pointer, and none at all (not one empty candidate) without.
+            run = ("compadd() { shift; print -r -- \"n=${#${(P)1}} ${(P)1}\" }; "
+                   f"words=(ws re); CURRENT=2; source '{REPO}/dotfiles/config/zsh/completions/_ws'")
+            env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin"}
+            p = subprocess.run(["zsh", "-f", "-c", run], capture_output=True, text=True, env=env)
+            self.assertEqual(p.stdout.strip(), "n=2 reconcile resume", p.stderr)
+            self.pointer.unlink()
+            p = subprocess.run(["zsh", "-f", "-c", run], capture_output=True, text=True, env=env)
+            self.assertEqual((p.stdout.strip(), p.stderr), ("n=0", ""))
+            self.point_at(self.root / "complete.py")
         self.assertNotIn("python-cli", (REPO / "dotfiles/config/zsh/completions/_ws").read_text())
         self.assertIn('"$HOME/.local/bin/ws" complete', (REPO / "dotfiles/config/zsh/completions/_ws").read_text())
 
