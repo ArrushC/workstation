@@ -232,40 +232,47 @@ def --wrapped wsr [...args: string] { ws record ...$args }
 def --wrapped wsa [...args] { ws apply ...$args }
 def --wrapped wsu [...args] { ws update ...$args }
 # ws -- the workstation palette (`ws [words]`), dotfile reconciliation (`ws reconcile`) and
-# project workspaces (`ws open [project]`): scripts\ws\ws.py on mise's Python, the same
-# program as the bash/zsh ws. Windows has no zellij, so `ws open` changes this shell to the
-# project (--tab opens a WezTerm or Windows Terminal tab there). A child process can't change
-# this shell, so it hands back a `cd`, or a command to put on the prompt (a def such as wsa),
-# in the WS_OUT file. PARITY: the PowerShell profile's ws.
-def ws-python [] {
-    try { ^mise -C $env.USERPROFILE which python | str trim } catch { "" }
+# project workspaces (`ws open [project]`): the ws program, the same one as the bash/zsh ws,
+# started by the absolute path of this PC's active copy
+# (%LOCALAPPDATA%\workstation\bin\ws.exe, which `ws activate` keeps at the release the
+# checkout pins). Never a PATH lookup or `mise which`: a native command starts neither mise
+# nor Python. With no copy there it says how to get one and returns 127; there is no falling
+# back to the Python. Windows has no zellij, so `ws open` changes this shell to the project
+# (--tab opens a WezTerm or Windows Terminal tab there). A child process can't change this
+# shell, so it hands back a `cd`, or a command to put on the prompt (a def such as wsa), in
+# the WS_OUT file. PARITY: the PowerShell profile's ws.
+def ws-bin [] {
+    $env.LOCALAPPDATA | path join workstation bin ws.exe
 }
 def ws-complete [context: string] {
-    let py = (ws-python)
-    if ($py | is-empty) { return [] }
+    let bin = (ws-bin)
+    if not ($bin | path exists) { return [] }
     let words = ($context | split row " " | skip 1)
-    try { ^$py ($env.WORKSTATION_REPO | path join scripts ws ws.py) complete ...$words | lines } catch { [] }
+    try { ^$bin complete ...$words | lines } catch { [] }
 }
 def --env --wrapped ws [...args: string@ws-complete] {
-    let py = (ws-python)
-    if ($py | is-empty) {
-        print -e "ws: mise's Python isn't installed yet (run mise install python)"
+    let bin = (ws-bin)
+    if not ($bin | path exists) {
+        print -e $"ws: ($bin) is missing: mise -C ~ run update-windows puts it back"
+        # 127, as a shell reports a command it cannot find. A def has no exit status of its
+        # own, and `exit` would close this shell: a child that exits 127 ends the def with it.
+        ^$nu.current-exe --no-config-file -c "exit 127"
         return
     }
     if $args == [status] {
-        return (^$py ($env.WORKSTATION_REPO | path join scripts ws ws.py) status --json | from json | get files | select target mode state)
+        return (^$bin status --json | from json | get files | select target mode state)
     }
     # Return machine-readable output as pipeline data instead of printing it as an
     # intermediate statement while the interactive wrapper cleans up WS_OUT.
     if "--json" in $args {
-        return (with-env { WS_SHELL: "nu" } { ^$py ($env.WORKSTATION_REPO | path join scripts ws ws.py) ...$args })
+        return (with-env { WS_SHELL: "nu" } { ^$bin ...$args })
     }
     let out = (mktemp -t ws-out.XXXXXX)
     # A non-zero exit (wsa refusing, say) would end this def on the spot, leaving the WS_OUT
-    # file behind: catch it, finish, then raise it again, so ws exits with ws.py's status.
+    # file behind: catch it, finish, then raise it again, so ws exits with the program's status.
     let failed = (try {
         with-env { WS_OUT: $out, WS_SHELL: "nu" } {
-            ^$py ($env.WORKSTATION_REPO | path join scripts ws ws.py) ...$args
+            ^$bin ...$args
         }
         null
     } catch {|e| $e })

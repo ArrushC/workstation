@@ -1,0 +1,32 @@
+# The ws functions of zshrc.tera as they were before stage 9.1 (commit c33afb2): what a shell
+# opened before that update still has in memory. Run against the new tree by test_wrappers.py.
+# Never edit: it is a record.
+python-cli() {
+  local py=''
+  command -v mise >/dev/null 2>&1 && py=$(mise -C "$HOME" which python3 2>/dev/null)
+  [ -n "$py" ] || py=$(command -v python3)
+  [ -n "$py" ] || {
+    echo 'python-cli: no Python interpreter found' >&2
+    return 1
+  }
+  "$py" "$@"
+}
+
+ws() {
+  local out rc kind value dir='' cmd=''
+  out=$(mktemp "${TMPDIR:-/tmp}/ws-out.XXXXXX") || return 1
+  WS_OUT="$out" WS_SHELL=zsh python-cli "$HOME/.config/mise/scripts/ws/ws.py" "$@"
+  rc=$?
+  while IFS=$'\t' read -r kind value; do
+    case $kind in
+    cd) dir=$value ;;
+    insert) cmd=$value ;;
+    esac
+  done <"$out"
+  command rm -f -- "$out"
+  if [ -n "$dir" ]; then builtin cd -- "$dir" || rc=1; fi
+  [ -n "$cmd" ] && print -z -- "$cmd" # onto the prompt: Enter runs it
+  return "$rc"
+}
+
+wsa() { ws apply "$@"; }

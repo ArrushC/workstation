@@ -44,8 +44,9 @@
 
 Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and `bootstrap.ps1`).
 
-`scripts/ws/`: `ws` (palette, `ws reconcile`, `ws open`), Python 3.11+ stdlib on mise's Python, one
-program behind each shell's `ws`; `actions.toml` is the one catalogue (palette and `wsh`).
+`ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
+`%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
+`scripts/ws/` (Python 3.11+ stdlib on mise's Python: palette, `ws open`, help, completion); `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -318,7 +319,12 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   templates, so their variables count), backs up itself and stops on any change or failed
   backup. Backup sets are claimed by an exclusive `mkdir` (`-N` on a collision), never a
   check-then-create. In nu 0.113 a failing external ends the def, so config.nu's
-  `ws` catches ws.py's failure, cleans up, then re-raises it (`$failed.raw`).
+  `ws` catches the program's failure, cleans up, then re-raises it (`$failed.raw`).
+- A wrapper never looks `ws` up (no PATH, shim or `mise which`) and never falls back to the Python:
+  with no pointer it prints one line naming the update and returns 127 (`check_ws`). `ws.py` run by
+  itself (a shell opened before stage 9.1; `tests/old_wrappers/` are those functions, never edited)
+  sends every `core.PORTED` command to the pointer; `PORTED` equals `cli.rs` `NATIVE` (`check_ws`).
+  `WS_PYTHON_COPY=1` is for tests of the Python's own copies only, and is ignored under a binary.
 - The picker returns an action id; the argv comes from the catalogue or mise's task list. A `change`
   action prints its command and asks. Shell functions are inserted on the prompt, never run by ws.
 - Reconcile never copies a rendered template over its `.tera` source, never `mise dot add`s a

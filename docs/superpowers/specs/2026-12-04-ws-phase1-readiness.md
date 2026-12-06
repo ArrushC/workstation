@@ -364,3 +364,42 @@ shells already open. Nothing of it is started.
    each run is still unobserved, and stage 9's acceptance should record it.
 
 **Blockers for starting stage 9.1:** none known. It needs the owner's explicit approval.
+
+## Stage 9.1: where it stands, and its native-host acceptance
+
+Two changes, in this order: **0.1.9** (the Windows forwarder), released and pinned
+(`50fb9b1`); then the wrapper switch, repository-only. `check_ws` holds the order: it fails
+while `config.toml` pins less than 0.1.9 and the wrappers start the binary.
+
+**Stage 8's last open item is closed** (the owner, 2026-12-06): the pointer's version
+transition on both native hosts, straight from 0.1.7 to 0.1.9, with no 0.1.8 in between,
+which the owner accepted as sufficient. On each, an ordinary update exited 0, the pre-apply
+hook ran (109 managed files checked on the Linux host, 120 on the Windows host, nothing to
+back up), activation moved the pointer by itself, the installed and the active executable
+are both `ws 0.1.9 (96e53bfd8796)`, the pointer is the exact mise-installed one (the link
+resolves to it; the copy has its SHA-256), and `check-repo` exits 0. Endpoint security: both
+ran; no observation was supplied, so none is claimed.
+
+**Acceptance on each host, after the update.** Two shells per host: one left open from
+before the update, one opened after. Every exit status below is `ws`'s own, taken straight
+after the command with nothing piped after it.
+
+| Check | In the shell opened before | In the new shell |
+|---|---|---|
+| What `ws` is: the function's own body (`declare -f ws` in bash, `functions ws` in zsh, `(Get-Command ws).Definition` in PowerShell, `view source ws` in Nushell), not what `type` says | names `ws.py` | names the pointer's path and no `ws.py` |
+| `ws status --json` (native) | answers, exit 0: through the Python bridge to the binary | answers, exit 0: the binary directly |
+| `ws reconcile --list` | lists, exit 0 | the same |
+| `wsa` | **only if** `ws reconcile --list` showed nothing to do **and** `ws status --json` shows every managed file `applied`: then it applies nothing and exits 0. If anything is listed, `wsa` is not part of this check: those are the host's own changes to look at first | the same |
+| `ws reconcile` (open the picker, cancel) | opens, cancels cleanly | the same |
+| `ws help`, `ws open` (forwarded) | work | work |
+| Tab completion of `ws ` | completes | completes |
+| `cd` handed back (`ws open --cd <project>`) | the shell changes directory | the same |
+| **Ctrl-C at a forwarded command's prompt (mandatory on Windows)**: open the palette with `ws`, press Ctrl-C | the palette closes, the prompt returns once and stays; nothing prints after it; no `python` process that was not there before the command is left (the ones already running are listed first and are not touched) | the same |
+| Endpoint security | whether any `ws` run was delayed, blocked or flagged | the same; on Windows every `ws` is now the copy in `%LOCALAPPDATA%\workstation\bin` |
+
+The Ctrl-C step is done by a person at a real Windows console. The automated tests send
+Ctrl-Break to a process group on a CI runner, which exercises the same handler; they are
+evidence for it and are not native-console verification, which only this step is.
+
+If endpoint protection blocks the copy, that is the result to record. Nothing works around
+it; a shell then says the pointer is missing or returns 127, and provisioning is unaffected.
