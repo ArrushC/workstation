@@ -174,14 +174,19 @@ function Test-Hooks {
     $dir = Join-Path $stateDir 'bin'
     $copy = Join-Path $dir 'ws.exe'
     if (Test-Path $copy) { Write-Bad 'hooks' "$copy exists before any activation"; return }
+    # The directory is shared: other launchers live there on a real host (typer.cmd, wpy.cmd,
+    # textual.cmd, from the dependency environments). They must still be there, untouched.
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $neighbour = Join-Path $dir 'typer.cmd'
+    [IO.File]::WriteAllText($neighbour, "@echo a launcher that is not ws's`r`n")
     $run = Invoke-Hook 'ws-activate-win'
     if ($run.Code -ne 0) { Write-Bad 'hooks' "the activation task failed: $($run.Out)"; return }
     if (-not (Test-Path $copy)) { Write-Bad 'hooks' "no copy at ${copy}: $($run.Out)"; return }
     if ((Get-Sha256 $copy) -ne (Get-Sha256 $exe)) { Write-Bad 'hooks' "$copy is not the release mise installed"; return }
     $line = & $copy --version
     if ($LASTEXITCODE -ne 0 -or $line -notlike "ws $version (*)") { Write-Bad 'hooks' "the copy does not run ws ${version}: $line"; return }
-    $beside = @(Get-ChildItem -Force $dir | ForEach-Object { $_.Name })
-    if (($beside -join ',') -ne 'ws.exe') { Write-Bad 'hooks' "something is left beside the copy: $($beside -join ', ')"; return }
+    $left = @(Get-ChildItem -Force $dir | Where-Object { $_.Name -like '.ws.exe.ws-*' } | ForEach-Object { $_.Name })
+    if ($left.Count -ne 0) { Write-Bad 'hooks' "a temporary file of the activation is left beside the copy: $($left -join ', ')"; return }
     $run = Invoke-Hook 'ws-activate-win'
     if ($run.Code -ne 0 -or $run.Out -notmatch 'already active') { Write-Bad 'hooks' "a second activation did not say it was already active: $($run.Out)"; return }
     # A ws.exe there that is not ours is left alone; the task says so and does not fail.
@@ -194,8 +199,12 @@ function Test-Hooks {
     $run = Invoke-Hook 'ws-activate-win'
     if ($run.Code -ne 0 -or -not (Test-Path $copy) -or (Get-Sha256 $copy) -ne (Get-Sha256 $exe)) { Write-Bad 'hooks' "a missing pointer was not put back: $($run.Out)"; return }
 
+    if ([IO.File]::ReadAllText($neighbour) -ne "@echo a launcher that is not ws's`r`n") { Write-Bad 'hooks' "another launcher in the pointer directory was changed or removed"; return }
+    $left = @(Get-ChildItem -Force $dir | Where-Object { $_.Name -like '.ws.exe.ws-*' } | ForEach-Object { $_.Name })
+    if ($left.Count -ne 0) { Write-Bad 'hooks' "a temporary file of the activation is left in the pointer directory: $($left -join ', ')"; return }
+
     Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
-    Write-Ok 'hooks' "ws $version through the tree's tasks: backs up, stops on a failed backup and a missing binary, obeys WS_NO_BACKUP and WS_BACKED_UP; baseline recorded; the pointer is a copy of mise's install, a foreign file left alone, a missing copy put back"
+    Write-Ok 'hooks' "ws $version through the tree's tasks: backs up, stops on a failed backup and a missing binary, obeys WS_NO_BACKUP and WS_BACKED_UP; baseline recorded; the pointer is a copy of mise's install, a foreign file left alone, a missing copy put back, another launcher beside it untouched"
 }
 
 function Test-Tamper {

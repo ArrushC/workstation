@@ -1506,7 +1506,7 @@ as a bootstrap hook runs them:
 | The same with `WS_NO_BACKUP=1`; with `WS_BACKED_UP=1` | passes | the same |
 | The pinned binary removed from its install directory | the pre-apply task fails; the post-apply task still passes | the same |
 | The post-apply task | passes; the baseline is recorded | the same |
-| Activation | `~/.local/bin/ws` is a link to mise's install and runs the pinned version | `%LOCALAPPDATA%\workstation\bin\ws.exe` has the SHA-256 of mise's `ws.exe`, runs the pinned version, and nothing is left beside it |
+| Activation | `~/.local/bin/ws` is a link to mise's install and runs the pinned version | `%LOCALAPPDATA%\workstation\bin\ws.exe` has the SHA-256 of mise's `ws.exe`, runs the pinned version, and no temporary file of the activation is left beside it |
 | Again | "already active" | the same |
 | Somebody's own file there | left exactly as it was; the task says `ws activate: FAILED` and does not fail | the same |
 | The pointer removed | put back | the same |
@@ -1591,3 +1591,70 @@ the activation scripts on every failure path, the Windows additions as PowerShel
   version back over it, which would have discarded a local modification already there. It
   is replaced by one that reads and does not write (in the readiness assessment): what
   needs a mutation or an injected failure is shown in scratch and CI, where it already is.
+
+### Stage 8 on the native hosts (the owner, 2026-12-06, with 0.1.7 pinned)
+
+After an ordinary update on each, with the read-only acceptance of the readiness assessment:
+
+| | Linux host (RHEL 8.10) | Windows host (Windows 11, PowerShell 7) |
+|---|---|---|
+| The update | exit 0 | exit 0 |
+| Installed, and active | `ws 0.1.7 (2dac2d5d0d28)`, both | `ws 0.1.7 (2dac2d5d0d28)`, both |
+| `check-repo` | exit 0 | exit 0 |
+| Pre-apply hook, in the update | 109 managed files checked, nothing to back up | 120 managed files checked, nothing to back up |
+| Post-apply hook | baseline updated | baseline updated |
+| The pre-apply task again, scratch state | exit 0 | exit 0 |
+| The pointer | created by the update; a link that resolves to the exact mise-installed executable | created by the update; a copy whose SHA-256 is the mise-installed executable's |
+| `ws activate` again | already active, exit 0 | already active, exit 0 |
+| The shell's `ws` | the Python wrapper, still | not reported |
+| The pointer directory | not reported | `ws.exe`, and three launchers that are not ws's: `textual.cmd`, `typer.cmd`, `wpy.cmd` |
+
+The owner accepted these as stage 8's native-host verification. Two things they change here:
+
+- **The pointer directory on Windows is shared.** The acceptance, and CI's `hooks` case, had
+  expected `ws.exe` to be the only file there. That was wrong: the dependency environments'
+  launchers live in the same directory. The criterion is now "no temporary file of the
+  activation is left" (`.ws.exe.ws-*`), and the `hooks` case puts a launcher of that kind
+  beside the copy and checks it is untouched after every activation. `ws activate` only ever
+  touches `ws.exe` and its own two temporary names, which the hosts' result bears out.
+- **Endpoint security**: both binaries were installed and ran on both hosts, the copy
+  included. No observation of what endpoint software did was supplied, so nothing is
+  claimed beyond that: it is not verified that it inspected, delayed or would block any
+  step.
+
+### 0.1.8 released and pinned (2026-12-06)
+
+| | |
+|---|---|
+| Release | `ws-v0.1.8`, published 2026-12-06, immutable; both assets attested to `ws-release.yml` on `refs/heads/main` at `a4a2bb4` (the tag's commit, the merge of stage 8); `ws 0.1.8 (a4a2bb410e42)`. Its one change from 0.1.7 is a test |
+| Pin PR #194 | three files: the pin line, the lock entries (checksums equal to the release's digests), the tools block |
+| On #194 | `ws 0.1.8 can operate` on AlmaLinux 8 and 9; the install checks on EL8, EL9 and Windows; the stage 8 `hooks` case on all three with 0.1.8; full-toolbelt `linux` and `windows`; the Rust suite on Ubuntu and Windows; `production-pin` |
+| Merged | `688301a`; on `main` after it: lint, `ws-compat`, `ws-ci`, the disk budget pass |
+
+**The version transition, on the WSL host in a scratch home** that had 0.1.7 installed and
+its pointer active: with the checkout moved to the 0.1.8 pin and nothing else done, the
+pinned release was not installed; the pre-apply task installed 0.1.8 itself (0.5 s, under
+`locked = true`) and ran it (109 files checked, exit 0); the pointer was still 0.1.7 until
+the activation task ran, which moved it; `ws activate` again said already active, exit 0;
+the link resolves to mise's 0.1.8; the record names that path alone; 0.1.7 stays installed
+beside it. So a host between the pull and the tools phase runs the hooks on the new release
+and the pointer on the old one, and neither depends on the other.
+
+### The Windows upgrade path across history
+
+`scripts/test-upgrade-matrix.ps1`, in CI's `windows-http` job (a throwaway runner; every
+path under a temporary directory). From eight revisions (where `update.ps1` first re-ran
+its pulled copy, where the maintenance pass was added, the last one before the ws program,
+stages 1 and 7.1, the two pins, stage 8) the revision's own `scripts/update.ps1` is run
+against a scratch origin whose tip is this tree, under PowerShell 7 and under Windows
+PowerShell 5.1, with the real git and two stand-ins that record how they are called: `mise`,
+and the tip's `bootstrap.ps1` (whose maintenance pass would change the machine). For each:
+the update succeeds; `mise bootstrap --only dotfiles,tools --yes` is reached exactly once,
+with the checkout at the tip; the maintenance pass is called exactly once, after it; nothing
+is asked twice; the tip's hook script is in place. It also runs on Linux under pwsh, which
+is how it is tried before a push (72 checks there; twice that on Windows, for the two
+shells).
+
+What it is not: the real `mise bootstrap` on Windows from an old revision, or the real
+maintenance pass. Those ran on the owner's Windows host in the stage 8 update (exit 0), from
+the revision that host was at.
