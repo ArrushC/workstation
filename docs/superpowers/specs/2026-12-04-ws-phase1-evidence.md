@@ -1658,3 +1658,43 @@ shells).
 What it is not: the real `mise bootstrap` on Windows from an old revision, or the real
 maintenance pass. Those ran on the owner's Windows host in the stage 8 update (exit 0), from
 the revision that host was at.
+
+## Stage 9.1a: the Windows forwarder (release 0.1.9)
+
+Stage 9.1 makes the shells' `ws` start the binary, so every forwarded command (the palette,
+`ws open`, `ws help`, completion) goes through the binary's hand-over to the Python. On
+Unix that is `exec`: the binary becomes the Python and nothing is left to get wrong. Windows
+has no exec, so it is start-and-wait, and as released up to 0.1.8 the wait had two faults,
+deferred from stage 7 until the wrappers were about to depend on it:
+
+- The console sends Ctrl-C to every process attached to it. `ws.exe` died of it at once, so
+  the shell was back at its prompt while the Python was still answering.
+- A `ws.exe` that was killed left the Python it had started running.
+
+**The fix** (`core/process.rs`, Windows only): while it waits, the forwarder answers Ctrl-C
+and Ctrl-Break with "handled" and does nothing, by a handler of its own that a child does
+not inherit, so the child decides and the forwarder leaves with the child's exit status.
+The child is put in a job the system ends when the forwarder's handle closes, so a killed
+`ws.exe` takes the child with it; when the child ends by itself that rule is taken off
+first, so what a command started on purpose (a terminal tab, a service) stays. The same
+hand-over carries `ws update` and the other mise pass-throughs.
+
+**Shown on a Windows runner** (`crates/ws/tests/forward_windows.rs`), tests first:
+
+| Test | Before the fix (the tests alone, CI) | After |
+|---|---|---|
+| `a_console_interrupt_is_the_childs_to_answer`: a child that takes half a second to tidy up after Ctrl-Break and exits 7 | failed: `ws.exe` gone with `0xC000013A` before the child had answered | passes: `ws.exe` is still there when the child finishes, and exits 7 |
+| `a_child_does_not_outlive_a_killed_ws` | failed: "the Python was left running after ws.exe was killed" | passes: the child is gone within the limit |
+| `what_a_finished_command_left_running_stays`: a child that starts a detached process and exits 0 | passed | passes: the detached process is still running after `ws.exe` has exited |
+
+**Not verified:** Ctrl-C itself. A test can send Ctrl-Break to one process group; Ctrl-C
+goes to everything on the console, the test and cargo included, and is switched off in a
+new group. The handler answers the two events in the same line of code, so the difference
+is the console's, and pressing Ctrl-C at a forwarded command's prompt is a step of stage
+9.1's native-host acceptance. Also not verified: a terminal that runs `ws.exe` inside a job
+of its own that forbids nesting (the tie is then not made, and the wait still works).
+
+**Per-call cost, measured for the wrappers' sake.** Today each shell's `ws` asks `mise which
+python3` on every call (67 ms here) and then starts the Python. Through the pointer a native
+command starts neither mise nor the Python; a forwarded one asks mise once inside the
+binary, as the wrapper does today. Nothing in 0.1.9 changes that lookup.

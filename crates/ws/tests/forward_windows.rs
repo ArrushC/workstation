@@ -11,6 +11,11 @@
 //! - **What the child left running on purpose stays.** A command that opens a terminal tab or
 //!   starts a service ends, and what it started must not be taken down when `ws.exe` exits.
 //!
+//! What is sent here is Ctrl-Break, to a process group of the test's making: Ctrl-C cannot be
+//! sent to one group (the console delivers it to every process attached, the test and cargo
+//! included, and a new group has it switched off). This program answers both the same way,
+//! in one line; Ctrl-C itself is for a person at a real console to press.
+//!
 //! Windows only. They need a Python (`WS_TEST_PYTHON`, or `python` on `PATH`); without one
 //! they are skipped, except in CI, where that is a failure.
 
@@ -145,7 +150,9 @@ def stop(*_):
     sys.exit(7)
 signal.signal(signal.SIGBREAK, stop)
 (box / "ready").write_text(str(os.getpid()))
-time.sleep(60)
+# Short sleeps: Python runs a signal handler between them, not in the middle of one.
+for _ in range(600):
+    time.sleep(0.1)
 sys.exit(9)
 "#,
     );
