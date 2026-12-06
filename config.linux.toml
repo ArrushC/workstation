@@ -252,7 +252,10 @@ DO_NOT_TRACK = "1"
 # every missing tool before running its task otherwise (task.run_auto_install).
 "pre-tools" = "mise run --skip-tools install-tools"
 # Capability gate over every mise-installed Linux binary (scripts/lib/verify-binary.sh).
-"post-tools" = "mise run verify-tools ::: tool-env"
+# tasks/ws-activate makes the ws this checkout pins this host's ws (~/.local/bin/ws), started
+# from the release mise installed; it never fails a bootstrap. (The three run together: mise
+# gives `a ::: b` no order, and none of them needs another.)
+"post-tools" = "mise run verify-tools ::: tool-env ::: ws-activate"
 # Restores the ~/.ssh and ~/.claude directory modes that copy/template can't express
 # (they propagate the source file's own bits, and git tracks only the executable
 # bit). This is the only guarantee of the SSH security posture, so it must never fail
@@ -262,11 +265,16 @@ DO_NOT_TRACK = "1"
 # mise compares target mode to source mode, so a 0644 source leaves ~/.ssh/config
 # permanently "differs (permissions differ)". mise has no per-entry mode key, and
 # `private = true` is ignored. The last command records ws reconcile's baseline (what each
-# managed file now agrees on; tasks/dotfiles-baseline), after the modes are restored.
+# managed file now agrees on; tasks/dotfiles-baseline runs the pinned ws, found through
+# mise), after the modes are restored.
 "post-dotfiles" = "chmod 700 ~/.ssh ~/.claude 2>/dev/null || true; chmod 600 ~/.ssh/config 2>/dev/null || true; chmod 600 ~/.config/mise/dotfiles/ssh/config.tera 2>/dev/null || true; mise run --skip-tools dotfiles-baseline || true"
 # Before every dotfiles apply: an apply overwrites a target that differs without asking (wsu's
 # full bootstrap too), so tasks/dotfiles-snapshot backs up each local edit the baseline doesn't
-# hold (ws reconcile --backups lists them). It never fails, so it can't stop a bootstrap.
+# hold (ws reconcile --backups lists them). It runs the ws this checkout pins, found through
+# mise (installed first when absent), and stops the bootstrap on anything but success: a
+# backup that could not be made, or a check that could not run. WS_NO_BACKUP=1 is the stated
+# way past (README). `ws check-repo` compares this line and the task with the forms the
+# pinned binary knows, exactly: to change either, release a ws that knows the new form first.
 "pre-dotfiles" = "mise run --skip-tools dotfiles-snapshot"
 
 # EPEL + CRB must exist before the dnf batch resolves (htop/heaptrack/ccache are

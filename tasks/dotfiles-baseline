@@ -1,13 +1,12 @@
-#!/usr/bin/env bash
+#!/bin/bash
 #MISE description="post-dotfiles hook: record what each managed dotfile now agrees on, ws reconcile's baseline"
 #MISE hide=true
-# Runs after every dotfiles apply (wsa, wsu, bootstrap.sh, mise dot apply), from the
-# post-dotfiles line in config.linux.toml. scripts/ws/wslib/baseline.py has the store.
-# A hook must never stop a bootstrap: with no python3 yet, or one older than 3.11 (a fresh
-# host, before the tools phase installs mise's), it says so and exits 0.
-root="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-py=$(command -v python3) || {
-  echo "ws baseline: no python3 yet: skipped" >&2
+# The form tasks/dotfiles-baseline takes when the hooks run the ws binary (phase 1, stage 8).
+# It runs after every dotfiles apply and never fails a bootstrap: the apply has happened,
+# and a baseline that was not recorded only means more is backed up next time.
+tool="github:ArrushC/workstation"
+dir=$(mise -C "$HOME" where "$tool" 2>/dev/null) || {
+  echo "ws baseline: the ws this checkout pins is not installed yet: skipped" >&2
   exit 0
 }
-"$py" "$root/scripts/ws/ws.py" baseline record || true
+"$dir/ws" baseline record || true

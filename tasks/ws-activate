@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#MISE description="post-tools hook: make the ws this checkout pins this host's ws (the link ~/.local/bin/ws)"
+#MISE hide=true
+# Runs after the tools phase of every bootstrap and update. It starts `ws activate` from the
+# exact release mise installed for this checkout's pin, found through mise: never from
+# ~/.local/bin/ws, which is the thing being written and may still be an older release.
+# `ws activate` itself refuses a binary that is not the pinned version, and replaces only a
+# link it made.
+#
+# It never fails a bootstrap. Nothing depends on the pointer to provision a host (the dotfile
+# hooks find the pinned binary through mise), so a failed activation is said, loudly, and the
+# bootstrap carries on. What state the pointer is in after a failure is for `ws activate`'s
+# own message to say (usually untouched; it says so when it is not): this adds no promise.
+tool="github:ArrushC/workstation"
+dir=$(mise -C "$HOME" where "$tool" 2>/dev/null) || {
+  echo "ws activate: the ws this checkout pins is not installed, so ~/.local/bin/ws was not touched (mise -C ~ run update installs it)" >&2
+  exit 0
+}
+# (mise answers with nothing, and no error, for a tool no config names.)
+[ -n "$dir" ] || {
+  echo "ws activate: this checkout pins no ws, so ~/.local/bin/ws was not touched" >&2
+  exit 0
+}
+"$dir/ws" activate || echo "ws activate: FAILED (the reason is above, with what state ~/.local/bin/ws is in). The bootstrap carries on: nothing provisions through it. To put it right: README, 'When ws is missing, stale or not ours'" >&2
+exit 0

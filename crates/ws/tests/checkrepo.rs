@@ -2098,6 +2098,16 @@ fn the_real_checkout_with_a_pin_passes() {
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         copy(&real.join(part), &to);
     }
+    // The scripts the Windows hook tasks run, once the tree has them (stage 8): the gate
+    // reads them where the tasks name them.
+    for script in [
+        ws::checkrepo::WINDOWS_SNAPSHOT_SCRIPT,
+        ws::checkrepo::WINDOWS_RECORD_SCRIPT,
+    ] {
+        if real.join(script).is_file() {
+            copy(&real.join(script), &tree.dir.join(script));
+        }
+    }
     assert_eq!(findings(&tree), [], "the copy alone");
     // The checkout as it is may pin the tool already (it does since stage 7.2) or not yet
     // (as it did before, and as a tree would again with the pin taken out). Both are made

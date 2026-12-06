@@ -68,12 +68,26 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `mise run --skip-tools dotfiles-baseline`), each command with its own `|| true` (`sh -o errexit`).
 - Both OSes keep `pre-dotfiles` (`dotfiles-snapshot[-win]`) and `post-dotfiles`
   (`dotfiles-baseline[-win]`): ws reconcile's backups and baseline (`check_bootstrap_config`
-  pins them). `post-dotfiles` never fails a bootstrap. `pre-dotfiles` fails it for one reason
-  only: a file the apply would overwrite couldn't be backed up (`ws baseline snapshot` exits 3,
-  `cli.STOP_APPLY`; the tasks pass 3 through and turn anything else into 0, the Windows one with
-  `if errorlevel 3 if not errorlevel 4`). Before mise's Python exists, or when its check can't
-  run, it says `no pre-apply backup` and the apply goes ahead. `WS_BACKED_UP=1` skips it: wsa and
-  reconcile set it after backing up themselves (and stopping if they can't).
+  pins them). They run the `ws` program the checkout pins, found through `mise where` each time
+  (installed first when absent), never through the pointer. `post-dotfiles` never fails a
+  bootstrap. `pre-dotfiles` fails it on anything but success (design 5.4): a file that couldn't
+  be backed up, the pinned binary missing, not installable, not startable or killed, and on
+  Windows `pwsh` not starting (`|| exit /b 3`). `WS_NO_BACKUP=1` is the way past for one run;
+  `WS_BACKED_UP=1` skips it: wsa and reconcile set it after backing up themselves (and stopping
+  if they can't).
+- The four hook files are the forms the pinned `ws` knows, byte for byte: `tasks/dotfiles-
+  snapshot`, `tasks/dotfiles-baseline`, `scripts/ws-dotfiles-snapshot.ps1`, `scripts/ws-dotfiles-
+  baseline.ps1` are copies of `crates/ws/tests/fixtures/hooks/` (`check_ws_hooks`), and the two
+  `-win` tasks' `run_windows` are fixed text. `ws check-repo` (CI's `pinned-binary-*` jobs)
+  refuses a tree where any differs, a comment included. To change one: change the fixture,
+  release a `ws` that knows it, merge its pin, then copy it. The same goes for a new `[env]`
+  variable, `[settings]` key or top-level table in a config (allow-lists in `checkrepo.rs`).
+- `ws activate` is on `post-tools` on both OSes (`tasks/ws-activate`,
+  `scripts/ws-activate.ps1`): started from mise's install of the pin, never from the pointer;
+  it never fails a bootstrap and never retries around a refusal (endpoint protection included).
+  Linux: the link `~/.local/bin/ws`. Windows: a copy at `%LOCALAPPDATA%\workstation\bin\ws.exe`.
+  Nothing uses the pointer until the shell wrappers switch (stage 9). Tests:
+  `ws-install-check.{sh,ps1} hooks` (the real release, CI), `scripts/test-upgrade-matrix.sh` (lint).
 - Linux-only steps hang off `config.linux.toml`'s `final` hook (vcpkg, fonts, wezterm-terminfo…):
   a full `mise bootstrap` only, never `--only dotfiles`.
 - dnf installs in one batch, so one unresolvable name fails the run. Only add names verified on EL8

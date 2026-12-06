@@ -14,6 +14,12 @@
 #   cold            the launcher's mise install, then `mise install` of the one tool, under
 #                   locked = true, before miserc.toml exists, with an empty environment whose
 #                   PATH holds mise and nothing else: no other program can have helped
+#   hooks           the tree's own dotfile hooks and activation task, run as mise runs them,
+#                   with the released binary `cold` installed: the pre-apply task backs up a
+#                   local edit, stops when the backup cannot be made or the binary is gone,
+#                   and obeys WS_NO_BACKUP=1 and WS_BACKED_UP=1; the post-apply task never
+#                   fails; ws-activate makes ~/.local/bin/ws a link to mise's install, leaves
+#                   a file that is not ours alone, and puts a missing link back
 #   tamper          a changed checksum in the lock makes the install fail and leave nothing
 #   scratch-config  installing from a copy of the config in another directory still lands in
 #                   the normal install directory (how an update installs before it activates)
@@ -36,7 +42,7 @@ fails=0
   exit 2
 }
 [ $# -gt 0 ] || {
-  echo "usage: ws-install-check.sh <no-runtimes|cold|tamper|scratch-config|prune>..." >&2
+  echo "usage: ws-install-check.sh <no-runtimes|cold|hooks|tamper|scratch-config|prune>..." >&2
   exit 2
 }
 
@@ -155,6 +161,161 @@ case_cold() {
   ok cold "mise $(mise --version | awk '{print $1}') alone installed only $TOOL $v, which runs"
 }
 
+# hook [NAME=value]... <task>: the task as a bootstrap hook runs it, with those variables.
+# Its output is in ~/.hook.out.
+hook() {
+  local vars=()
+  while [ $# -gt 1 ]; do
+    vars+=("$1")
+    shift
+  done
+  (cd "$HOME" && env "${vars[@]}" mise -C "$HOME" run --skip-tools "$1") >"$HOME/.hook.out" 2>&1
+}
+
+case_hooks() {
+  local v bin state link edit="$HOME/.dircolors" backups="$HOME/.local/state/workstation/dotfiles/backups"
+  v="$(pinned "$CONFIG")"
+  bin="$(find "$(tool_dir)/$v/" -type f -name ws 2>/dev/null | head -1)"
+  [ -n "$bin" ] && [ -x "$bin" ] || {
+    bad hooks "the pinned ws is not installed: run the cold case first"
+    return
+  }
+  grep -qE '^"~/\.dircolors" = \{ source = "dotfiles/dircolors", mode = "copy" \}' "$CONFIG/config.linux.toml" || {
+    bad hooks "the dircolors entry is no longer a plain copy: pick another file for this case"
+    return
+  }
+  "$CONFIG/scripts/lib/mise-env.sh" --write >/dev/null || {
+    bad hooks "mise-env.sh could not write miserc.toml"
+    return
+  }
+  say() { sed 's/^/    /' "$HOME/.hook.out" >&2; }
+
+  # The pre-apply task. Nothing deployed yet, so nothing is at risk.
+  hook dotfiles-snapshot || {
+    say
+    bad hooks "the pre-apply task failed with nothing at risk"
+    return
+  }
+  # A local edit with no baseline is copied aside, and the apply may go ahead.
+  printf 'a local edit\n' >"$edit"
+  hook dotfiles-snapshot || {
+    say
+    bad hooks "the pre-apply task failed with a local edit to back up"
+    return
+  }
+  grep -rqsF 'a local edit' "$backups" || {
+    say
+    bad hooks "the local edit was not backed up under $backups"
+    return
+  }
+  # A backup that cannot be made stops it, and the edit is as it was.
+  state="$(mktemp -d)"
+  mkdir -p "$state/dotfiles"
+  : >"$state/dotfiles/backups"
+  if hook "WS_STATE_DIR=$state" dotfiles-snapshot; then
+    say
+    bad hooks "the pre-apply task passed though the backup could not be written"
+    return
+  fi
+  grep -q 'PRE-APPLY BACKUP FAILED' "$HOME/.hook.out" || {
+    say
+    bad hooks "a backup that could not be written did not say PRE-APPLY BACKUP FAILED"
+    return
+  }
+  [ "$(cat "$edit")" = "a local edit" ] || {
+    bad hooks "the local edit changed"
+    return
+  }
+  # The two stated ways past: no backup wanted, and a caller that already backed up.
+  hook "WS_STATE_DIR=$state" WS_NO_BACKUP=1 dotfiles-snapshot || {
+    say
+    bad hooks "WS_NO_BACKUP=1 did not let the apply go ahead"
+    return
+  }
+  hook "WS_STATE_DIR=$state" WS_BACKED_UP=1 dotfiles-snapshot || {
+    say
+    bad hooks "WS_BACKED_UP=1 did not skip the snapshot"
+    return
+  }
+  # The pinned binary gone from its install directory: the check cannot run, so it stops.
+  mv "$bin" "$bin.off"
+  if hook dotfiles-snapshot; then
+    mv "$bin.off" "$bin"
+    say
+    bad hooks "the pre-apply task passed with the pinned binary missing"
+    return
+  fi
+  # The post-apply task never fails, with the binary missing or there.
+  hook dotfiles-baseline || {
+    mv "$bin.off" "$bin"
+    say
+    bad hooks "the post-apply task failed with the pinned binary missing"
+    return
+  }
+  mv "$bin.off" "$bin"
+  # With the file as the repo has it (what an apply leaves), that agreement is recorded.
+  cp "$CONFIG/dotfiles/dircolors" "$edit"
+  hook dotfiles-baseline || {
+    say
+    bad hooks "the post-apply task failed"
+    return
+  }
+  [ -f "$HOME/.local/state/workstation/dotfiles/baseline.json" ] || {
+    say
+    bad hooks "the post-apply task recorded no baseline"
+    return
+  }
+
+  # Activation, from the release mise installed.
+  link="$HOME/.local/bin/ws"
+  [ ! -e "$link" ] && [ ! -L "$link" ] || {
+    bad hooks "$link exists before any activation"
+    return
+  }
+  hook ws-activate || {
+    say
+    bad hooks "the activation task failed"
+    return
+  }
+  [ -L "$link" ] && [ "$(readlink -f "$link")" = "$(readlink -f "$bin")" ] || {
+    say
+    bad hooks "$link is not a link to $bin"
+    return
+  }
+  case "$("$link" --version)" in "ws $v ("*")") ;; *)
+    bad hooks "$link does not run ws $v"
+    return
+    ;;
+  esac
+  hook ws-activate && grep -q 'already active' "$HOME/.hook.out" || {
+    say
+    bad hooks "a second activation did not say it was already active"
+    return
+  }
+  # A file there that is not ours is left alone; the task says so and does not fail.
+  rm -f "$link"
+  printf 'my own ws\n' >"$link"
+  hook ws-activate || {
+    say
+    bad hooks "the activation task failed a bootstrap over a file that is not ours"
+    return
+  }
+  grep -q 'ws activate: FAILED' "$HOME/.hook.out" && [ "$(cat "$link")" = "my own ws" ] || {
+    say
+    bad hooks "a file that is not ours at $link was not left alone, or it was not said"
+    return
+  }
+  # Moved aside, the pointer is put back.
+  rm -f "$link"
+  hook ws-activate && [ "$(readlink -f "$link")" = "$(readlink -f "$bin")" ] || {
+    say
+    bad hooks "a missing pointer was not put back"
+    return
+  }
+  rm -rf "$state"
+  ok hooks "ws $v through the tree's tasks: backs up, stops on a failed backup and a missing binary, obeys WS_NO_BACKUP and WS_BACKED_UP; baseline recorded; ~/.local/bin/ws -> mise's install, a foreign file left alone, a missing link put back"
+}
+
 case_tamper() {
   local t v rc
   t="$(mktemp -d)"
@@ -268,6 +429,7 @@ for c in "$@"; do
   case "$c" in
   no-runtimes) case_no_runtimes ;;
   cold) case_cold ;;
+  hooks) case_hooks ;;
   tamper) case_tamper ;;
   scratch-config) case_scratch_config ;;
   prune) case_prune ;;

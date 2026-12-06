@@ -57,7 +57,7 @@ jobs:
             set -euo pipefail
             dnf -y -q install git tar gzip findutils >/dev/null
             cp -a /src /tmp/checkout
-            /tmp/checkout/scripts/ws-install-check.sh no-runtimes cold tamper scratch-config prune
+            /tmp/checkout/scripts/ws-install-check.sh no-runtimes cold hooks tamper scratch-config prune
           '
 
   # The Windows leg costs a runner start, so it runs only when what it tests changed.
@@ -87,7 +87,7 @@ jobs:
           [ "$state" = pinned ] || exit 0
           if [ "${{ github.event_name }}" = pull_request ]; then
             changed=$(git diff --name-only HEAD^1 HEAD) || changed="config.toml"
-            grep -qE '^(config\.toml|config\.windows\.toml|mise\.lock|scripts/ws-|\.github/workflows/ws-)' <<<"$changed" ||
+            grep -qE '^(config\.toml|config\.windows\.toml|mise\.lock|scripts/ws-|dotfiles/wslconfig|\.github/workflows/ws-)' <<<"$changed" ||
               { echo "nothing the Windows install check reads changed"; exit 0; }
           fi
           echo "yes=true" >>"$GITHUB_OUTPUT"
@@ -102,7 +102,7 @@ jobs:
         shell: powershell
         env:
           WS_INSTALL_CHECK_DISPOSABLE: '1'
-        run: .\scripts\ws-install-check.ps1 -Case cold, tamper
+        run: .\scripts\ws-install-check.ps1 -Case cold, hooks, tamper
 
   # A pin PR must not be mergeable by accident: this fails on every pin PR while the branch
   # it merges into has PRODUCTION=0 in scripts/ws-pin.sh. The base branch's tip is asked,

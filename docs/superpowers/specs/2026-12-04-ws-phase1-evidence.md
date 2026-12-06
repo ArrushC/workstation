@@ -1462,3 +1462,132 @@ checks of the pin scripts; PSScriptAnalyzer over 25 scripts.
   a variable would be expanded by cmd. Such a host would fail closed (the script is not
   found), not pass.
 - The pin job's rewrite on approval, live (above).
+
+### 0.1.7 released and pinned (2026-12-06)
+
+| | |
+|---|---|
+| Release | `ws-v0.1.7`, published 2026-12-06, immutable; both assets attested to `ws-release.yml` on `refs/heads/main` at `2dac2d5` (the tag's commit, the merge of #191); the binary says `ws 0.1.7 (2dac2d5d0d28)` |
+| Pin PR #192 | opened ready (production is approved); three files: the pin line, the lock entries (checksums equal to the release's asset digests), the generated tools block |
+| On #192 | the released binary's `check-repo`: `ws 0.1.7 can operate` on AlmaLinux 8 and 9, and the Windows cold install (which fails when `check-repo` does); the three install checks; full-toolbelt `linux` and `windows`; `production-pin`, read from the base branch; and, for the first time on a pin PR, the Rust suite on Ubuntu and Windows (the widened trigger), with `the_real_checkout_with_a_pin_passes` and the six Windows real-mise hook tests passing |
+| Merged | `fa95987`; on `main` after it: lint, `ws-compat`, `ws-ci` and the disk budget all pass |
+
+## Stage 8: the dotfile hooks run the pinned binary; activation
+
+What changes on a host: the two dotfile hooks run the `ws` the checkout pins instead of the
+Python, and the tools phase ends by refreshing the pointer. The shells' `ws` still runs the
+Python; nothing uses the pointer yet.
+
+**The tree.** `tasks/dotfiles-snapshot`, `tasks/dotfiles-baseline`,
+`scripts/ws-dotfiles-snapshot.ps1` and `scripts/ws-dotfiles-baseline.ps1` are byte-for-byte
+copies of the forms 0.1.6 and 0.1.7 embed (`check_ws_hooks` holds them so in lint); the two
+`-win` tasks' `run_windows` are the fixed text. New: `tasks/ws-activate` and
+`scripts/ws-activate.ps1` on each OS's `post-tools` hook. The released 0.1.7's own
+`check-repo` accepts the tree, locally and in the three `pinned-binary-*` jobs.
+
+**Order, measured** (`mise bootstrap plan`, by the reviewer in a scratch home): packages,
+files, pre-dotfiles, dotfiles, post-dotfiles, pre-tools, tools, post-tools, final. The
+dotfiles phase is before the tools phase. So on the first update after a new pin the
+pre-apply task is what installs the pinned `ws` (that one tool), which is what it was shown
+to do; no launcher or update entry installs it first. **A ruling against the plan's
+letter:** the plan had the launchers and update entries install the tool before `mise
+bootstrap`. They are unchanged: the task installs it itself, under the real mise, and a
+second install site in four launchers would add nothing but a place to drift.
+
+**With the real release, on three platforms** (`ws-install-check.{sh,ps1} hooks`, in CI's
+throwaway AlmaLinux 8 and 9 containers and on a Windows runner, with 0.1.7 installed through
+the pin by `mise` alone; and on this WSL host in a scratch home). The tree's own tasks, run
+as a bootstrap hook runs them:
+
+| Step | Linux (EL8, EL9, WSL scratch) | Windows runner |
+|---|---|---|
+| A local edit with no baseline | backed up; the task passes | the same |
+| The backup made impossible | `PRE-APPLY BACKUP FAILED`, the task fails, the edit intact | the same |
+| The same with `WS_NO_BACKUP=1`; with `WS_BACKED_UP=1` | passes | the same |
+| The pinned binary removed from its install directory | the pre-apply task fails; the post-apply task still passes | the same |
+| The post-apply task | passes; the baseline is recorded | the same |
+| Activation | `~/.local/bin/ws` is a link to mise's install and runs the pinned version | `%LOCALAPPDATA%\workstation\bin\ws.exe` has the SHA-256 of mise's `ws.exe`, runs the pinned version, and nothing is left beside it |
+| Again | "already active" | the same |
+| Somebody's own file there | left exactly as it was; the task says `ws activate: FAILED` and does not fail | the same |
+| The pointer removed | put back | the same |
+
+That is the first time the released binary's activation, and the copy pointer, have run
+outside this program's own tests, and the first time on a Windows machine that is not the
+build's.
+
+**Through a real `mise bootstrap --only dotfiles`** (the reviewer, scratch home, the real
+0.1.7): a clean apply records the baseline; two local edits are backed up, then overwritten,
+and `ws reconcile --backups` lists the restore commands; an unwritable backup store stops it
+with the edit intact; `WS_NO_BACKUP=1` on that proceeds and says so; a missing binary stops
+it before any dotfile is written; with only an older version installed the task installs
+0.1.7 under `locked = true` and carries on.
+
+**The upgrade matrix** (`scripts/test-upgrade-matrix.sh`, in lint). From nine revisions
+(where the "re-run the pulled copy" contract began, the last one before the ws program,
+stages 1, 2, 4, 6 and 7.1, and the two pins) the revision's own `tasks/update` is run in a
+scratch home against a scratch origin whose tip is this tree, with the real git and a mise
+that records what it is asked. For each: `mise run update` is dispatched once, `mise
+bootstrap` is reached exactly once, by the pulled copy, with the checkout at the tip;
+nothing is asked of mise twice; the tip's hook tasks are in place. 81 checks. It fails when
+it should: a second `mise bootstrap` added to `tasks/update` fails two checks per revision.
+**Linux only**: `update.ps1` is not run across history (it is unchanged by this stage).
+The owner requires representative Windows upgrade-path verification before stage 9, without
+destructive testing on a real workstation: old revisions' `update.ps1` on a Windows runner
+against stand-ins, as this matrix does for `tasks/update`. Not done yet.
+
+**The Python suite** (151, both ways): the test that held the old rule ("only 3 stops the
+bootstrap") is replaced by three: the pre-apply task stops on anything but success (exit 1,
+2, 4, a killed program, a missing binary, a failed install) and never names the pointer;
+the post-apply task never fails and installs nothing; the activation task starts the
+pinned binary's `activate`, never fails, and installs nothing.
+
+**Independent review.** Its two blocking findings were the two CI had already shown on the
+first push (below). Its others were all in the README's recovery text, and are fixed:
+`WS_NO_BACKUP=1` was offered as the way past every stop, but it is read by `ws`, so it
+cannot help when the pinned `ws` cannot be installed; a damaged install (the directory
+there, the program gone) fails with the shell's own error, and `mise install` says "already
+installed", so the README now gives `mise install --force`; a PowerShell `Move-Item` put
+the person's file in the current directory; the PowerShell one-liner to refresh the pointer
+read mise's output in the console's code page, so the README now gives the task instead.
+Found sound: no state in which a dotfile is overwritten without a backup, no bootstrap that
+newly fails for a reason other than a check that could not run, `sudo = "no"` and WSL hosts,
+the activation scripts on every failure path, the Windows additions as PowerShell 5.1.
+
+**Two defects of this stage's first push, and a release it did not mean to need.**
+
+1. The upgrade matrix named its revisions by short id, which a shallow clone cannot fetch.
+   Full ids now.
+2. `the_real_checkout_with_a_pin_passes` (in `crates/ws/tests`) copies a list of the
+   checkout's files, and the list lacked the two scripts the Windows hook tasks run from
+   this stage on; the gate rightly called the copy incomplete. The fix is three lines of a
+   test, but the test is under `crates/ws`, which is a release input, so the version is
+   0.1.8: **merging this stage publishes a release whose only change from 0.1.7 is that
+   test**, and opens its pin PR. The hooks do not wait for it: the tree's forms are the ones
+   0.1.7, the pinned release, knows. This is not the repository-only change the stage was
+   meant to be; the alternative is the same fix as its own release first, and then this.
+
+**Not verified:**
+
+- Anything on a real host: the hooks through the binary and the pointer have run in CI
+  containers, on CI's Windows runner and in a scratch home here. The owner's acceptance on
+  the EL8 host, the WSL host and the Windows host is the stage's own next step.
+- Endpoint security, on any host, at any step: the install, the copy being written into
+  the pointer directory, its first run. If it blocks the copy, `ws activate` reports it,
+  and its own message says what state the pointer is in; nothing here retries or works
+  around it.
+- An update with no network after a new pin has been pulled: the pre-apply task cannot
+  install the pinned `ws` and stops the apply, and no override gets past that (stated in
+  the README). The exposure is an update whose `git pull` worked and whose download did not.
+- `update.ps1` across history (above).
+
+**After the owner's review of the stage 8 PR** (before the merge):
+
+- The activation wrappers said the pointer "is as it was" after any failure. That is not
+  always so: on Windows a running copy is replaced in two moves, and if the second fails and
+  the old copy cannot be put back, `ws.exe` is missing (`ws activate` says so and where the
+  old one is). The wrappers now say only `ws activate: FAILED`, that the bootstrap carries
+  on, and where to look; the state is left to `ws activate`'s own message. README likewise.
+- The native-host acceptance first proposed edited a real dotfile and copied the repo's
+  version back over it, which would have discarded a local modification already there. It
+  is replaced by one that reads and does not write (in the readiness assessment): what
+  needs a mutation or an injected failure is shown in scratch and CI, where it already is.
