@@ -1721,3 +1721,72 @@ of its own that forbids nesting (the tie is then not made, and the wait still wo
 python3` on every call (67 ms here) and then starts the Python. Through the pointer a native
 command starts neither mise nor the Python; a forwarded one asks mise once inside the
 binary, as the wrapper does today. Nothing in 0.1.9 changes that lookup.
+
+## Stage 9.1: the shells' `ws` starts the binary; the bridge for shells already open
+
+Repository-only, on top of 0.1.9 (stage 9.1a): nothing under `crates/ws` changes here. No
+Python implementation is deleted; that is stage 9.2.
+
+**Compatibility, established first.** Before any wrapper was changed, the released 0.1.8's
+`check-repo` was run on a tree with the zsh and bash wrappers switched: it accepts a wrapper
+that runs the pointer by its absolute path. The real-checkout test's copy list already holds
+every file this stage changes that the gate reads (the two rc files, the two Windows
+profiles, `scripts/ws`). So the wrapper switch needs no release; the only release stage 9.1
+needs is 0.1.9, for the Windows forwarder. The finished tree passes 0.1.8's gate and the
+0.1.9 build's.
+
+**The wrappers.** In zsh, bash, Nushell and PowerShell, `ws` starts
+`~/.local/bin/ws` (`%LOCALAPPDATA%\workstation\bin\ws.exe`) by that path: no PATH lookup,
+no shim, no `mise which`, no interpreter in between. They keep what only a shell can do: the
+handed-back `cd`, the command put on the prompt, the exit status. With no pointer they print
+one line naming the update and return 127; nothing falls back to the Python. The two
+completion files and both Windows completers ask the same path. `python-cli` stays for the
+`py` alias only.
+
+Per call, measured here: the old wrapper asked `mise which python3` (67 ms) and started the
+Python for every command. Now a native command starts neither; a forwarded one asks mise
+once, inside the binary, as before.
+
+**The bridge.** `ws.py` run by something other than the binary (a shell opened before this
+update still has the old function in memory) sends every ported command (`core.PORTED`,
+held equal to the binary's `NATIVE` by `check_ws` and by a test) to the pointer, and fails
+with the update command and 127 when there is none. It never runs its own copy of one.
+Started by the binary, it hands back exactly what that binary listed, as before. Hand-offs
+are counted on both sides and stop at eight. The Python's own copies are reachable only with
+`WS_PYTHON_COPY=1`, which the tests of those copies and the differential comparison set,
+and which is ignored under a binary.
+
+| What | Test |
+|---|---|
+| New wrapper: `cd` with spaces, prompt insert (zsh buffer; bash editable line under a pty), exit status, `wsa` is `ws apply` with its arguments | `test_zsh`, `test_bash_cd_and_status`, `test_bash_insert_is_an_editable_line`, `test_wsa_is_ws_apply` (as before, now through the pointer) |
+| It starts the pointer by its path and asks mise nothing | `test_the_wrapper_starts_the_pointer_and_asks_mise_nothing`; PowerShell `test_the_wrapper_starts_the_copy_by_its_path_and_asks_mise_nothing`; Nushell in `test-config-nu.sh` |
+| No pointer: one line, 127, the Python not run; a dangling link the same | `test_a_missing_pointer_says_the_command_and_returns_127`; PowerShell `test_a_missing_copy_says_the_command_and_returns_127`; Nushell (127, and the def stops there) |
+| A project directory with its own mise config and its own `ws` on PATH changes nothing | `test_ws_from_a_project_directory_uses_the_pointer` |
+| A shell already open follows the pointer when it moves | `test_a_shell_opened_before_an_upgrade_uses_the_new_binary` |
+| `ssh host ws …` with no rc file finds `ws` on PATH (it is the pointer) | `test_ssh_without_a_login_shell_finds_ws` |
+| Completion asks the pointer | `test_completion_asks_the_pointer`; PowerShell `test_completion`; Nushell `ws-complete` |
+| Old wrapper (`tests/old_wrappers`, the functions as they were at `c33afb2`): a ported command runs in the binary, once; its exit status and its `cd` come back through the Python unchanged | `test_an_old_wrapper_runs_a_ported_command_in_the_binary`; PowerShell `test_the_old_function_still_reaches_the_binary` |
+| Every ported command, by name, goes to the binary and none to its Python copy; the list is the binary's | `test_every_ported_command_goes_to_the_binary_and_none_to_its_python_copy` |
+| Old wrapper: a forwarded command stays in the Python, with or without a binary | `test_an_old_wrapper_runs_a_forwarded_command_in_python` |
+| Old wrapper with no binary: the update command, 127 | `test_an_old_wrapper_with_no_binary_says_the_command` |
+| Old completion function still completes | `test_an_old_completion_function_still_completes` |
+| A pointer that comes back to the Python is stopped at eight hand-offs (exit 70) | `test_a_pointer_that_comes_back_to_the_python_is_stopped` |
+| Started by a binary, the Python sends back only what that binary listed | `test_the_binary_that_started_the_python_gets_only_what_it_listed` |
+| With the real binary as the pointer: a native command runs once, in the binary, through new and old wrappers; a forwarded one reaches the Python | `RealBinary` (two tests, zsh and bash) |
+| A pointer older than the checkout's pin does not read the checkout, names the update, and `ws update` still runs | `test_a_pointer_older_than_the_checkout_refuses_and_update_still_runs` |
+
+The palette's `ws` actions end in the same `cli.main`, so they take the same road; the
+palette suite runs both ways as before.
+
+Suites: Python 168 without the binary and 171 through it (PowerShell included, under pwsh
+7.7 on Linux); Rust 324 on Linux; `check_ws` rewritten for the new rule.
+
+**Not verified:**
+
+- Nushell here: this host has no `nu`; `scripts/test-config-nu.sh` runs in CI's templates job.
+- Anything in a real interactive shell on a real host, old or new: stage 9.1's acceptance.
+- Windows: the wrappers against the real copy, Ctrl-C at a forwarded command's prompt, and
+  what endpoint security does when every `ws` is the copy.
+- **Handed to phase 2:** the bridge is `ws.py`. When the last forwarded command is ported
+  and the Python goes, a shell still open from before stage 9.1 loses `ws`; phase 2's plan
+  must carry a reload notice.

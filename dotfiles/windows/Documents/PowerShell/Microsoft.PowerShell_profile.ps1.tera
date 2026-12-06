@@ -227,22 +227,30 @@ function wsr { ws record @args }
 function wsa { ws apply @args }
 function wsu { ws update @args }
 # ws -- the workstation palette (`ws [words]`), dotfile reconciliation (`ws reconcile`) and
-# project workspaces (`ws open [project]`): scripts\ws\ws.py on mise's Python, the same
-# program as config.nu's ws. Windows has no zellij, so `ws open` changes this shell to the
-# project (ws open --tab opens a WezTerm or Windows Terminal tab there). A `cd` it hands back in
-# the WS_OUT file is applied here; a command to run (a function such as wsa) is printed,
-# because PSReadLine can't pre-fill the next prompt from a function. PARITY: config.nu's ws.
+# project workspaces (`ws open [project]`): the ws program, the same one as config.nu's ws,
+# started by the absolute path of this PC's active copy
+# (%LOCALAPPDATA%\workstation\bin\ws.exe, which `ws activate` keeps at the release the
+# checkout pins). Never a PATH lookup or `mise which`: a native command starts neither mise
+# nor Python. With no copy there it says how to get one and returns 127; there is no falling
+# back to the Python. Windows has no zellij, so `ws open` changes this shell to the project
+# (ws open --tab opens a WezTerm or Windows Terminal tab there). A `cd` it hands back in the
+# WS_OUT file is applied here; a command to run (a function such as wsa) is printed, because
+# PSReadLine can't pre-fill the next prompt from a function. PARITY: config.nu's ws.
 function ws {
     if ($args.Count -eq 1 -and $args[0] -eq 'status') {
         (ws status --json | ConvertFrom-Json).files | Select-Object target, mode, state
         return
     }
-    $py = mise -C $env:USERPROFILE which python 2>$null
-    if (-not $py) { Write-Warning "ws: mise's Python isn't installed yet (run mise install python)"; $global:LASTEXITCODE = 127; return }
+    $wsBin = Join-Path $env:LOCALAPPDATA 'workstation\bin\ws.exe'
+    if (-not (Test-Path -LiteralPath $wsBin -PathType Leaf)) {
+        Write-Warning "ws: $wsBin is missing: mise -C `$HOME run update-windows puts it back"
+        $global:LASTEXITCODE = 127
+        return
+    }
     $out = [System.IO.Path]::GetTempFileName()
     $env:WS_OUT = $out
     $env:WS_SHELL = 'pwsh'
-    try { & $py (Join-Path $env:WORKSTATION_REPO 'scripts\ws\ws.py') @args }
+    try { & $wsBin @args }
     finally {
         $wsExit = $LASTEXITCODE
         Remove-Item Env:WS_OUT, Env:WS_SHELL -ErrorAction SilentlyContinue
@@ -384,11 +392,11 @@ Set-Alias -Name adminpw -Value Get-AdminPassword
 # Completion comes from the same registry as bash, zsh and Nushell.
 Register-ArgumentCompleter -CommandName ws -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
-    $py = mise -C $env:USERPROFILE which python 2>$null
-    if (-not $py) { return }
+    $wsBin = Join-Path $env:LOCALAPPDATA 'workstation\bin\ws.exe'
+    if (-not (Test-Path -LiteralPath $wsBin -PathType Leaf)) { return }
     $words = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.Value })
     if ($wordToComplete -eq '') { $words += '' }
-    & $py (Join-Path $env:WORKSTATION_REPO 'scripts\ws\ws.py') complete @words | ForEach-Object {
+    & $wsBin complete @words | ForEach-Object {
         [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
     }
 }

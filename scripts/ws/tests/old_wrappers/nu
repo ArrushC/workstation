@@ -1,0 +1,42 @@
+# config.nu.tera's ws defs as they were before stage 9.1 (commit c33afb2). Never edit.
+def ws-python [] {
+    try { ^mise -C $env.USERPROFILE which python | str trim } catch { "" }
+}
+def ws-complete [context: string] {
+    let py = (ws-python)
+    if ($py | is-empty) { return [] }
+    let words = ($context | split row " " | skip 1)
+    try { ^$py ($env.WORKSTATION_REPO | path join scripts ws ws.py) complete ...$words | lines } catch { [] }
+}
+def --env --wrapped ws [...args: string@ws-complete] {
+    let py = (ws-python)
+    if ($py | is-empty) {
+        print -e "ws: mise's Python isn't installed yet (run mise install python)"
+        return
+    }
+    if $args == [status] {
+        return (^$py ($env.WORKSTATION_REPO | path join scripts ws ws.py) status --json | from json | get files | select target mode state)
+    }
+    # Return machine-readable output as pipeline data instead of printing it as an
+    # intermediate statement while the interactive wrapper cleans up WS_OUT.
+    if "--json" in $args {
+        return (with-env { WS_SHELL: "nu" } { ^$py ($env.WORKSTATION_REPO | path join scripts ws ws.py) ...$args })
+    }
+    let out = (mktemp -t ws-out.XXXXXX)
+    # A non-zero exit (wsa refusing, say) would end this def on the spot, leaving the WS_OUT
+    # file behind: catch it, finish, then raise it again, so ws exits with ws.py's status.
+    let failed = (try {
+        with-env { WS_OUT: $out, WS_SHELL: "nu" } {
+            ^$py ($env.WORKSTATION_REPO | path join scripts ws ws.py) ...$args
+        }
+        null
+    } catch {|e| $e })
+    let todo = (open --raw $out | lines | each {|l| $l | split row -n 2 (char tab) })
+    rm -f $out
+    for t in $todo {
+        if ($t.0 == "cd") { cd $t.1 }
+        # The next prompt starts with it: Enter runs it (checked on 0.113.1 under a pty).
+        if ($t.0 == "insert") { commandline edit --replace $t.1 }
+    }
+    if $failed != null { $failed.raw }
+}

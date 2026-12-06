@@ -438,7 +438,7 @@ Plugins install only from the `nvim-plugins` task (the `final` hook, so `ws upda
 
 ## ws: the palette, dotfile reconciliation and project workspaces
 
-`ws` is one program, `scripts/ws/ws.py` on mise's Python, behind a small `ws` function in zsh, bash, Nushell and PowerShell. Its actions come from one catalogue, `scripts/ws/actions.toml`, which `ws help` prints as the cheatsheet. Add an action there and both pick it up.
+`ws` is one program behind a small `ws` function in zsh, bash, Nushell and PowerShell. The function starts this host's active `ws` binary by its absolute path (`~/.local/bin/ws`; Windows `%LOCALAPPDATA%\workstation\bin\ws.exe`), which runs what it has taken over itself (the dotfile commands, with neither mise nor Python started first) and hands the rest (the palette, `ws open`, `ws help`, completion) to `scripts/ws/ws.py` on mise's Python. A shell opened before that switch still runs `ws.py` itself, and `ws.py` takes those commands to the same binary, so both kinds of shell behave alike; if the binary is missing, `ws` says so with the command that puts it back and returns 127. Its actions come from one catalogue, `scripts/ws/actions.toml`, which `ws help` prints as the cheatsheet. Add an action there and both pick it up.
 
 | Command | What it does |
 |---|---|
@@ -491,7 +491,7 @@ Recovery: `ws reconcile --backups` lists every backup set, newest first, each fi
 
 Limits:
 - A baseline exists from the first apply after this feature reaches a host. Until then, and for any file that already differed, reconcile says `?` rather than guessing.
-- The hooks need mise's Python, so on a fresh host's first bootstrap (dotfiles before tools) they skip with a message, and the next apply or `ws reconcile` records.
+- The hooks run the `ws` binary the checkout pins, which the pre-apply hook installs itself on a fresh host's first bootstrap (dotfiles come before tools); they need no Python.
 - A store written for a different `$HOME` is read-only, so scratch homes can't change your baselines.
 - A damaged `baseline.json` (cut off, not JSON, the wrong shape) is never overwritten unseen. ws names it and reads every file as `?` until it is replaced; the next baseline update keeps it as `baseline.json.damaged-<time>` and starts a new index. Blobs are kept while that file exists, so delete it once you don't need it. A `baseline.json` in another format version (a newer checkout wrote it) is read-only until this checkout is updated. A blob that is missing or no longer matches its hash counts as no baseline.
 - Several ws processes (a `ws update` hook, a reconcile in another tab) can update the store at once. Each saves only its own changes, under `baseline.lock`, held just while the index is read, merged and written, never while ws waits for you.
@@ -741,6 +741,7 @@ Nothing in this depends on `~/.local/bin/ws`: the hook finds the binary through 
 
 `ws activate` keeps one pointer to the pinned release: the link `~/.local/bin/ws` on Linux, a copy at `%LOCALAPPDATA%\workstation\bin\ws.exe` on Windows. Every bootstrap and update refreshes it; the line `ws: active: ...` or `ws: already active: ...` says so. Provisioning never depends on it, so each case below is safe to fix at leisure.
 
+- **`ws: … is missing …` and exit status 127** from `ws` in any shell: the pointer isn't there (or, on Linux, can't run). The shell doesn't fall back to anything. The next bullet's commands put it back; `mise` itself needs no `ws`.
 - **Missing, or an older version** (`~/.local/bin/ws --version` isn't the pin): run `mise -C ~ run update` (Windows: `mise -C $HOME run update-windows`). To refresh only the pointer, run the task the update runs: Linux `mise -C ~ run --skip-tools ws-activate`; Windows `mise -C $HOME run --skip-tools ws-activate-win`. It starts `ws activate` from mise's install of the pinned release, which is the only place to start it from: never the pointer.
 - **`ws activate: FAILED`** at the end of an update's tools phase: the activation didn't succeed, and the lines above it (from `ws activate` itself) say why and what state the pointer is in. Usually it is untouched; the cases below say when it is not.
 - **"… is not a link ws made" / "is not a copy ws put there"**: something else is at that path (your own script, another program, or a copy changed since). `ws` never replaces it. Move it aside (`mv ~/.local/bin/ws ~/.local/bin/ws.mine`; `Rename-Item $env:LOCALAPPDATA\workstation\bin\ws.exe ws.mine.exe`) and run the activation again.

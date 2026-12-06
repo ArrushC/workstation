@@ -280,15 +280,22 @@ class PowerShell(Scratch):
             definitions.append(found.group())
         definitions.append(source[source.index("Register-ArgumentCompleter -CommandName ws"):].split("\n}\n", 1)[0] + "\n}\n")
         self.profile = self.write(self.root / "profile.ps1", "\n".join(definitions))
+        # This PC's active ws, where the profile looks for it: here a stand-in that hands every
+        # command to this tree's ws.py as a binary that owns none of them would, so what the
+        # profile gets back is what it got when it ran the Python itself. mise is asked for no
+        # interpreter: a `which` would be answered with nothing.
+        self.local = self.root / "local app data"
+        self.pointer = self.write(self.local / "workstation/bin/ws.exe",
+                                  f'#!/bin/sh\nWS_SELF="$0" WS_NATIVE="" exec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"\n', 0o755)
         self.fake("mise", f'''case " $* " in
-  *" which python "*) echo '{sys.executable}' ;;
+  *" which "*) echo "mise which was asked" >>"{self.root}/mise.which"; exit 1 ;;
   *" dot status --json "*) echo '{{"files":[{{"target":"~/.zshrc","mode":"copy","state":"differs"}}]}}' ;;
   *" dot edit "*) printf '%s\\n' "$@"; exit 7 ;;
   *) printf '%s\\n' "$@" ;;
 esac''')
 
     def ps(self, text):
-        env = dict(os.environ, USERPROFILE=str(self.home), WORKSTATION_REPO=str(REPO))
+        env = dict(os.environ, USERPROFILE=str(self.home), WORKSTATION_REPO=str(REPO), LOCALAPPDATA=str(self.local))
         return subprocess.run(["pwsh", "-NoProfile", "-Command", f". '{self.profile}'; {text}"],
                               env=env, capture_output=True, text=True, timeout=60)
 
@@ -301,6 +308,45 @@ esac''')
     def test_completion(self):
         result = self.ps("(TabExpansion2 'ws up' 5).CompletionMatches.CompletionText")
         self.assertIn("update", result.stdout, result.stderr)
+        self.assertFalse((self.root / "mise.which").exists(), "the profile asked mise for an interpreter")
+
+    def test_the_wrapper_starts_the_copy_by_its_path_and_asks_mise_nothing(self):
+        source = (REPO / "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera").read_text()
+        body = re.search(r"^function ws \{\n.*?^\}", source, re.M | re.S).group()
+        self.assertIn("Join-Path $env:LOCALAPPDATA 'workstation\\bin\\ws.exe'", body)
+        self.assertIn("& $wsBin @args", body)
+        for gone in ("ws.py", "mise -C $env:USERPROFILE which", "$py"):
+            self.assertNotIn(gone, body)
+        result = self.ps("wse 'two words'; Write-Output ('exit=' + $LASTEXITCODE)")
+        self.assertIn("two words\nexit=7", result.stdout, result.stderr)
+        self.assertFalse((self.root / "mise.which").exists(), "the profile asked mise for an interpreter")
+
+    def test_a_missing_copy_says_the_command_and_returns_127(self):
+        self.pointer.unlink()
+        result = self.ps("ws status --json; Write-Output ('exit=' + $LASTEXITCODE); ws reconcile --list; Write-Output ('exit=' + $LASTEXITCODE)")
+        self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("exit=")], ["exit=127", "exit=127"], result.stderr)
+        said = " ".join((result.stdout + result.stderr).split())
+        self.assertEqual(said.count("run update-windows puts it back"), 2, said)
+        self.assertIn("ws.exe is missing", said)
+        # Completion has nothing to offer and says nothing.
+        result = self.ps("(TabExpansion2 'ws up' 5).CompletionMatches.CompletionText")
+        self.assertNotIn("update", result.stdout)
+
+    def test_the_old_function_still_reaches_the_binary(self):
+        # The function a PowerShell opened before the switch still has: it runs ws.py on
+        # mise's Python, and ws.py takes a ported command to the copy.
+        calls = self.root / "binary.calls"
+        # (Where this test runs, the Python's idea of the pointer is the Linux one.)
+        for where in (self.local / "workstation/bin/ws.exe", self.home / ".local/bin/ws"):
+            self.write(where, f'#!/bin/sh\necho "$*" >>"{calls}"\necho "the binary ran: $*"\nexit 4\n', 0o755)
+        self.fake("mise", f'[ "$3" = which ] && echo "{sys.executable}"')
+        old = self.write(self.root / "old.ps1", (Path(__file__).parent / "old_wrappers/ps1").read_text())
+        env = {k: v for k, v in os.environ.items() if k not in ("WS_PYTHON_COPY", "WS_SELF", "WS_NATIVE")}
+        env.update(USERPROFILE=str(self.home), WORKSTATION_REPO=str(REPO), LOCALAPPDATA=str(self.local))
+        result = subprocess.run(["pwsh", "-NoProfile", "-Command", f". '{old}'; ws reconcile --list; Write-Output ('exit=' + $LASTEXITCODE)"],
+                                env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.stdout.splitlines(), ["the binary ran: reconcile --list", "exit=4"], result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["reconcile --list"])
 
     def test_windows_update_passes_flags_to_mise(self):
         # -Pulled skips network and exercises the actual Windows task's argument binding.

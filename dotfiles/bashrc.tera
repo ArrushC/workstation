@@ -506,7 +506,7 @@ hide() {
   printf '\033[H\033[J' # home + clear the visible screen
 }
 
-# wsa: apply the repo's dotfiles. `ws apply` (scripts/ws/wslib/apply.py) is the one
+# wsa: apply the repo's dotfiles. `ws apply` (the ws program) is the one
 # program behind every shell's wsa: it shows each local edit the apply would overwrite and
 # asks first (refusing when it can't ask), and refuses outright if mise resolved a config
 # root other than $HOME. PARITY: the same line in zshrc.tera.
@@ -514,16 +514,24 @@ wsa() { ws apply "$@"; }
 
 # ws — the workstation palette (`ws [words]`: search every action by what you want to
 # do), dotfile reconciliation (`ws reconcile`) and project workspaces (`ws open
-# [project]`): scripts/ws/ws.py on mise's Python (python-cli), one program for every
-# shell on both OSes. Its actions come from scripts/ws/actions.toml, so `wsh` is the
-# same catalogue printed as a cheatsheet. A child process can't change this shell, so it
-# hands back a `cd` (the checkout action, ws open --cd) or a command to put on the prompt
-# (a shell function such as wsa, which only this shell can run) in the WS_OUT file.
+# [project]`): the ws program, one for every shell on both OSes, started by the absolute
+# path of this host's active copy (~/.local/bin/ws, which `ws activate` keeps at the
+# release the checkout pins). Never a PATH lookup, a mise shim or `mise which`: a native
+# command starts neither mise nor Python. With no pointer it says how to get one and
+# returns 127; there is no falling back to the Python. Its actions come from
+# scripts/ws/actions.toml, so `wsh` is the same catalogue printed as a cheatsheet. A child
+# process can't change this shell, so it hands back a `cd` (the checkout action, ws open
+# --cd) or a command to put on the prompt (a shell function such as wsa, which only this
+# shell can run) in the WS_OUT file.
 # PARITY: the same body in zshrc.tera, but for the prompt insert.
 ws() {
   local out rc kind value dir='' cmd=''
+  [ -x "$HOME/.local/bin/ws" ] || {
+    printf '%s\n' "ws: $HOME/.local/bin/ws is missing or cannot run: mise -C ~ run update puts it back" >&2
+    return 127
+  }
   out=$(mktemp "${TMPDIR:-/tmp}/ws-out.XXXXXX") || return 1
-  WS_OUT="$out" WS_SHELL=bash python-cli "$HOME/.config/mise/scripts/ws/ws.py" "$@"
+  WS_OUT="$out" WS_SHELL=bash "$HOME/.local/bin/ws" "$@"
   rc=$?
   while IFS=$'\t' read -r kind value; do
     case $kind in

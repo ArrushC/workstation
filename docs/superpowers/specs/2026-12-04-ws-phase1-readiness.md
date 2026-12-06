@@ -364,3 +364,33 @@ shells already open. Nothing of it is started.
    each run is still unobserved, and stage 9's acceptance should record it.
 
 **Blockers for starting stage 9.1:** none known. It needs the owner's explicit approval.
+
+## Stage 9.1: where it stands, and its native-host acceptance
+
+Two changes, in this order: **0.1.9** (the Windows forwarder: Ctrl-C is the child's to
+answer, a killed `ws.exe` takes its child with it), released and pinned first; then the
+wrapper switch, which is repository-only. The order matters on Windows only: with the
+wrappers switched and 0.1.8 still pinned, Ctrl-C at a forwarded command's prompt would
+return the shell before the Python had finished.
+
+**Still outstanding from stage 8, to be recorded before stage 9.1 is deployed:** the
+0.1.7 to 0.1.8 pointer transition on the native hosts.
+
+**Acceptance on each host, after the update** (the commands are in the stage 9.1
+hand-over). Two shells per host: one left open from before the update, one opened after.
+
+| Check | In the shell opened before | In the new shell |
+|---|---|---|
+| `ws status` (native) | answers; came through the Python bridge to the binary | answers; the binary directly |
+| `wsa` with nothing to apply | applies nothing, exit 0 | the same |
+| `ws reconcile` (open the picker, cancel) | opens, cancels cleanly | the same |
+| `ws help`, `ws open` (forwarded) | work | work |
+| Tab completion of `ws ` | completes | completes |
+| `cd` handed back (`ws open --cd <project>`) | the shell changes directory | the same |
+| The function in memory | still names `ws.py` (`type ws`) | names the pointer's path |
+| Ctrl-C at a forwarded command's prompt (the palette), Windows above all | the prompt returns once, after the command has gone | the same |
+| With the pointer moved aside for a moment (optional, restored at once) | `ws status` says what is missing, 127 | the same |
+| Endpoint security | whether any `ws` run was delayed, blocked or flagged | the same; on Windows every `ws` is now the copy in `%LOCALAPPDATA%\workstation\bin` |
+
+If endpoint protection blocks the copy, that is the result to record. Nothing works around
+it; a shell then says the pointer is missing and returns 127, and provisioning is unaffected.
