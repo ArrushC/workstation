@@ -1812,3 +1812,20 @@ Suites: Python 168 without the binary and 171 through it (PowerShell included, u
 - **Handed to phase 2:** the bridge is `ws.py`. When the last forwarded command is ported
   and the Python goes, a shell still open from before stage 9.1 loses `ws`; phase 2's plan
   must carry a reload notice.
+
+### 0.1.9 released and pinned; the wrapper tree on top of it (2026-12-06)
+
+| | |
+|---|---|
+| Release | `ws-v0.1.9`, published 2026-12-06, immutable; both assets attested to `ws-release.yml` on `refs/heads/main` at `96e53bf` (the tag's commit, the merge of #196); `ws 0.1.9 (96e53bfd8796)` |
+| Pin PR #198 | the pin line, the lock entries (checksums equal to the release's digests), the tools block; `ws 0.1.9 can operate` on AlmaLinux 8 and 9; install checks and the stage 8 `hooks` case on EL8, EL9 and Windows; full-toolbelt `linux` and `windows`; the Rust suite on both; `production-pin` |
+| Merged | `50fb9b1`; on `main` after it: lint, `ws-compat`, `ws-ci`, the disk budget pass |
+
+The wrapper change, rebased on that:
+
+- The **released** 0.1.9's `check-repo` accepts the tree, and the deployment-order check
+  passes (the pin is 0.1.9).
+- Rust: 324. Python: 172 by itself; 172 through the development build; and 172 with the
+  **released 0.1.9 binary** standing as the program and as the pointer, which is the old
+  and new wrappers, the bridge, completion, the palette suite and the outdated-pointer
+  case against the binary hosts will actually have.
