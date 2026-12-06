@@ -1,19 +1,21 @@
 ---
 name: project-ws-rust-migration
-description: State of the ws-in-Rust migration: phase 0 (distribution spike) done 2026-12-04, phase 1 needs the owner's explicit approval
+description: State of the ws-in-Rust migration: phase 1 (the dotfile core) finished with stage 9.2 on 2026-12-06; phase 2 needs the owner's explicit approval
 metadata:
   type: project
 ---
 
-The first-party workstation logic is moving to one Rust program, `ws`, that mise installs from this repository's GitHub releases. Design: `docs/superpowers/specs/2026-12-04-ws-rust-design.md`. Phase 0 evidence and verdict: `docs/superpowers/specs/2026-12-04-ws-phase0-evidence.md`.
+The first-party workstation logic is moving to one Rust program, `ws` (`crates/ws`), that mise installs from this repository's GitHub releases. Design: `docs/superpowers/specs/2026-12-04-ws-rust-design.md`. Phase 1 plan, evidence and final assessment: `docs/superpowers/plans/2026-12-04-ws-phase1-dotfile-core.md`, `docs/superpowers/specs/2026-12-04-ws-phase1-evidence.md`, `docs/superpowers/specs/2026-12-06-ws-phase1-assessment.md`.
 
-State on 2026-12-04: phase 0 is complete (releases `ws-v0.0.1` to `ws-v0.0.3` hold a placeholder binary named `ws-spike`). Nothing on any workstation changed: `config.toml` does not pin the tool, and the Python `ws` is untouched.
+State on 2026-12-06: phase 1 is done through stage 9.2 (PR #200). The eight dotfile commands (`edit`, `diff`, `status`, `record`, `update`, `baseline`, `apply`, `reconcile`) and both bootstrap hooks exist only in the binary; their Python is deleted. `scripts/ws` is what the binary forwards to (palette, open, help, completion and the workflow commands). `ws.py` still bridges shells opened before stage 9.1 to the pointer; it goes in phase 2.
 
-**Why:** the owner approved the design and phase 0 only, and asked to approve each later phase explicitly.
+**Why:** the owner approves each stage and phase explicitly, merges each PR by saying so, and wants evidence separated from inference.
 
 **How to apply:**
-- Do not start phase 1 (or any port) without the owner's explicit approval in the conversation.
-- PR #175 (`automation/ws-pin`, opened by the GitHub App) is a draft that must stay unmerged until phase 1 decides its fate; the daily `ws-release` run leaves it alone.
-- A change to a release input (`crates/ws/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml`, `.github/workflows/ws-release.yml`) needs a version bump in `crates/ws/Cargo.toml` and publishes a release when merged.
-- No Rust toolchain is installed on the hosts. For development: `MISE_LOCKED=0 MISE_LOCKFILE=false MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=rust mise install rust` in the checkout (mise refuses it under `locked = true`); the owner accepted this as a development-only exception that must never touch ordinary provisioning.
-- The spike's worktree is `~/worktrees/ws-phase0`.
+- Do not start phase 2 (or any further port) without the owner's explicit approval in the conversation. Do not merge a PR, a pin PR included, without it.
+- A change to a release input (`crates/ws/**` tests included, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml`, `.github/workflows/ws-release.yml`) needs a version bump in `crates/ws/Cargo.toml`, publishes a release when merged, and is followed by the pin PR (`automation/ws-pin`). Never relax the gate (`ws check-repo`) or this rule to avoid a release.
+- A change the pinned binary must accept (hook files, config tables, `[env]`, `[settings]`) needs the release that knows it first, then its pin, then the change.
+- No Rust toolchain is installed on the hosts. For development: `mise run rust-toolchain` in the checkout (the one command that runs mise with lock mode off); it must never touch ordinary provisioning.
+- Python tests that run a dotfile command need `WS_BIN`; a fixture puts a script that starts the binary at a pointer path, never a link to it (a test wrote through such a link and overwrote the binary, 2026-12-06).
+- A stand-in "binary" in a shell-level test (`scripts/test-config-nu.sh`, the PowerShell fixture) that hands everything to `ws.py` cannot serve a dotfile command: grep the shell tests, not only the Python, when changing what the Python serves.
+- The worktree is `~/worktrees/ws-phase0`.
