@@ -226,7 +226,18 @@ check "state: nothing to propose" is "$(state "" "" none false)" none
 check "state: no PR yet" is "$(state 0.1.0 "" none false)" rewrite
 check "state: a new release" is "$(state 0.1.1 0.1.0 true false)" rewrite
 check "state: same release, draft, not approved" is "$(state 0.1.0 0.1.0 true false)" skip
-check "state: same release, approved since" is "$(state 0.1.0 0.1.0 true true)" promote
+# Approved since the PR was opened: written again on main as it is, not marked ready as it stands.
+check "state: same release, approved since" is "$(state 0.1.0 0.1.0 true true)" rewrite
+for want in "" 0.1.0 0.1.1; do
+  for have in "" 0.1.0; do
+    for draft in true false none; do
+      for production in true false; do
+        check "state: never promote ($want/$have/$draft/$production)" is \
+          "$(state "$want" "$have" "$draft" "$production" | grep -c promote)" 0
+      done
+    done
+  done
+done
 check "state: same release, ready, approved" is "$(state 0.1.0 0.1.0 false true)" skip
 check "state: same release, ready, approval withdrawn" is "$(state 0.1.0 0.1.0 false false)" rewrite
 check "state: a new release once approved" is "$(state 0.1.1 0.1.0 false true)" rewrite

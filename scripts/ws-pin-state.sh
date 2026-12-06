@@ -7,12 +7,14 @@
 #   none     no release to propose
 #   skip     the PR already proposes that release in the right state: leave it alone, so the
 #            daily run does not rewrite the branch and restart its checks
-#   rewrite  write the branch again (a new release, no PR yet, or a PR that must go back to draft)
-#   promote  the same release, and production has been approved since: mark the PR ready and
-#            retitle it, without rewriting the branch
+#   rewrite  write the branch again, on main as it is now: a new release, no PR yet, a PR
+#            that must go back to draft, or the same release with production approved since
+#            (the PR is then marked ready and retitled by the same steps)
 #
 # The PR's state is compared as well as its version: approving production changes no version,
-# and must still move the PR.
+# and must still move the PR. It moves by being written again, never by being marked ready as
+# it stands: the first live promotion (2026-12-05) marked ready a branch made before the
+# approval had merged, and its checks had run against a main that was no longer main.
 set -euo pipefail
 
 [ $# -eq 4 ] || {
@@ -26,7 +28,7 @@ if [ -z "$want" ]; then
 elif [ "$want" != "$have" ] || [ "$draft" = none ]; then
   echo rewrite
 elif [ "$production" = true ] && [ "$draft" = true ]; then
-  echo promote
+  echo rewrite
 elif [ "$production" = false ] && [ "$draft" = false ]; then
   echo rewrite
 else

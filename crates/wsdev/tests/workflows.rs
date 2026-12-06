@@ -91,6 +91,71 @@ fn production_pin_asks_the_base_not_the_merge() {
     assert!(!all.contains("ws-pin.sh --production"), "{all}");
 }
 
+/// The pin job marks a PR ready only in the steps that have just written its branch again
+/// on main: never as it stands (the first live promotion did, and its checks had run on a
+/// base that was no longer main).
+#[test]
+fn the_pin_job_readies_only_a_branch_it_has_rewritten() {
+    let doc = workflow("ws-release.yml");
+    let steps = doc["jobs"]["pin"]["steps"].as_sequence().expect("steps");
+    let mut readied = 0;
+    for step in steps {
+        let run = step["run"].as_str().unwrap_or_default();
+        if run.contains("gh pr ready") {
+            readied += 1;
+            let when = step["if"].as_str().unwrap_or_default();
+            assert!(
+                when.contains("steps.state.outputs.action == 'rewrite'")
+                    && when.contains("steps.pin.outputs.changed == 'true'"),
+                "a step marks the PR ready without the branch having been rewritten: {when}"
+            );
+        }
+        assert!(
+            !step["if"].as_str().unwrap_or_default().contains("promote"),
+            "the pin job still has a promote step"
+        );
+    }
+    assert_eq!(readied, 1);
+}
+
+/// The Rust suite reads the checkout it is in (`the_real_checkout_passes` and its pinned
+/// twin), so the CI workflow must run when those parts of the checkout change, on a pull
+/// request and on main alike, without any of them being a release input.
+#[test]
+fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
+    let doc = workflow("ws-ci.yml");
+    let paths = |event: &str| -> BTreeSet<String> {
+        doc["on"][event]["paths"]
+            .as_sequence()
+            .unwrap_or_else(|| panic!("on.{event}.paths is a list"))
+            .iter()
+            .map(|p| p.as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(paths("pull_request"), paths("push"));
+    for read in [
+        "config*.toml",
+        "tasks/**",
+        "scripts/ws/**",
+        "dotfiles/zshrc.tera",
+        "dotfiles/bashrc.tera",
+        "dotfiles/local/bin/**",
+        "dotfiles/windows/Documents/**",
+        "dotfiles/windows/AppData/Roaming/nushell/**",
+        "scripts/ws-dotfiles-*.ps1",
+    ] {
+        assert!(
+            paths("pull_request").contains(read),
+            "ws-ci.yml does not run for {read}"
+        );
+        // Not a release input: a pin, a task or a dotfile must never start a release.
+        assert!(
+            !RELEASE_INPUTS.iter().any(|input| read.starts_with(input)),
+            "{read} is a release input"
+        );
+    }
+}
+
 /// The CI workflow has to run for every release input too, or a change could merge untested.
 #[test]
 fn ci_workflow_covers_every_release_input() {

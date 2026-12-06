@@ -1,46 +1,51 @@
 //! `ws activate`: point this host's `ws` at this binary.
 //!
 //! mise installs every version of `ws`; one pointer says which is the active one, for the
-//! shells and for anything a person types (design 5.3). The pointer names a binary inside
-//! mise's install directory and installs nothing itself. Provisioning does not depend on
-//! it: the bootstrap hooks resolve the pinned binary through mise each time.
+//! shells and for anything a person types (design 5.3). Provisioning does not depend on it:
+//! the bootstrap hooks resolve the pinned binary through mise each time.
 //!
-//! - Linux: the symbolic link `~/.local/bin/ws`.
-//! - Windows (no unprivileged links): `%LOCALAPPDATA%\workstation\bin\ws.path`, one line
-//!   holding the path, and `ws.cmd` beside it for callers that are not a shell.
+//! - Linux: the symbolic link `~/.local/bin/ws`, to the binary inside mise's install.
+//! - Windows (no unprivileged links): `%LOCALAPPDATA%\workstation\bin\ws.exe`, a copy of
+//!   that binary. A copy holds no path, so there is nothing for a console code page to
+//!   misread: a profile directory with spaces or with characters outside ASCII is like any
+//!   other, arguments and the exit status are the program's own, and every caller (a shell,
+//!   cmd, another program) starts it the same way. This is how `ccline` and `herdr-core`
+//!   are already put in place on Windows. (Up to 0.1.6 the Windows form was a file holding
+//!   the path, `ws.path`, and a batch launcher, `ws.cmd`, which read it in the console's
+//!   code page; that form was never activated on any host.)
 //!
 //! Who may be activated: only a released binary whose version is exactly the one the
 //! checkout pins. A development build never is; nor is a binary older or newer than the pin.
 //!
 //! What may be replaced: only a pointer this program wrote, and it keeps a record of what it
-//! wrote (`<state>/ws-pointer`: the paths it has pointed at and not yet moved away from).
-//! On Linux a symbolic link is ours when its target is in the record, or is already this
-//! binary. On Windows `ws.path` is ours when the path it holds is in the record, or is
-//! already this binary, and `ws.cmd` when it is byte for byte the launcher below. Anything
-//! else there (a regular file where the link goes, a link to another program, a `ws.path`
-//! or `ws.cmd` with other content, a directory) is somebody's own: it is refused and left
-//! exactly as it was.
+//! wrote (`<state>/ws-pointer`). On Linux the record holds the paths it has pointed at and
+//! not yet moved away from, and a symbolic link is ours when its target is in the record or
+//! is already this binary. On Windows it holds the SHA-256 of each copy it has put there
+//! and not yet replaced, and `ws.exe` is ours when its content is in the record or is
+//! already this binary's. Anything else there (a regular file where the link goes, a link
+//! to another program, another program called `ws.exe`, a directory) is somebody's own: it
+//! is refused and left exactly as it was.
 //!
 //! One at a time: the whole of an activation, on either OS, holds a lock beside the record.
 //! Another activation waits for it, for a bounded time, and then gives up having changed
 //! nothing.
 //!
-//! How it is replaced: the record first names the old paths and the new one, then the new
-//! link (or file) is made under a temporary name and renamed over the old, then the record
+//! How it is replaced: the record first names the old pointer and the new one, then the new
+//! link (or copy) is made under a temporary name and renamed over the old, then the record
 //! names the new one alone. A rename is all or nothing, so whenever this process dies the
 //! pointer is the old one or the new one, whole, and it is one the record names: the next
 //! activation finishes the job. That is a statement about a process dying. After a power
 //! cut the directory entry may still be the old one; it is never a mixture. Running it
-//! again is always safe, and when the pointer already names this binary nothing is written.
+//! again is always safe, and when the pointer already is this binary nothing is written.
+//!
+//! One case on Windows is two renames, not one: a copy that is running cannot be replaced,
+//! but it can be renamed. Then the old copy is moved aside and the new one moved in. A
+//! process that dies between the two leaves no `ws.exe` (and the old copy under its
+//! temporary name), which the next activation puts right; a `ws` typed in that moment is
+//! "not found", never the wrong program.
 //!
 //! What is not checked: that the binary lies inside mise's install directory. Whoever runs
-//! `ws activate` chooses the binary by running it. On Windows the path recorded is the one
-//! the binary was started by, so it must be started by its versioned path.
-//!
-//! Open, to settle before the pointer is put to use on Windows (stage 8): `ws.cmd` reads
-//! `ws.path` in the console's code page, so a path with characters outside ASCII (a profile
-//! named `José`) would be misread. Until that has a Unicode-safe answer such a path is
-//! refused here, loudly, rather than written for the launcher to get wrong.
+//! `ws activate` chooses the binary by running it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -55,21 +60,8 @@ use crate::version;
 /// How long an activation waits for another to finish before it gives up.
 pub const LOCK_WAIT: Duration = Duration::from_secs(30);
 
-/// What `ws.cmd` holds: run the binary whose path is in `ws.path` beside it.
-///
-/// - `DisableDelayedExpansion`: a `!` in a path or an argument stays a `!`.
-/// - `WS_EXE` is cleared first: with `ws.path` missing or empty, `set /p` would leave a
-///   value inherited from the caller in place, and that would be run.
-/// - Nothing after the last line, so its exit code is the launcher's. From another batch
-///   file it must be run with `call`, as any batch file must.
-pub const CMD: &str = concat!(
-    "@echo off\r\n",
-    "setlocal DisableDelayedExpansion\r\n",
-    "set \"WS_EXE=\"\r\n",
-    "set /p WS_EXE=<\"%~dp0ws.path\"\r\n",
-    "if not defined WS_EXE (echo ws: ws.path names no binary: run mise run update-windows 1>&2 & exit /b 127)\r\n",
-    "\"%WS_EXE%\" %*\r\n",
-);
+/// The name of the copy in the pointer directory (the Windows form).
+pub const COPY: &str = "ws.exe";
 
 /// What an activation did.
 #[derive(Debug, PartialEq, Eq)]
@@ -221,6 +213,7 @@ fn clear_leftovers(dir: &Path, prefix: &str, is_ours: impl Fn(&std::fs::Metadata
     }
 }
 
+#[cfg(unix)]
 fn recordable(exe: &Path) -> Result<&str> {
     match exe.to_str() {
         Some(text) if !text.contains(['\r', '\n']) => Ok(text),
@@ -282,84 +275,157 @@ pub fn link(dir: &Path, exe: &Path, record_at: &Path, wait: Duration) -> Result<
     Ok(Outcome::Written)
 }
 
-/// Write `dir/ws.path` (the path of `exe`, one line) and `dir/ws.cmd`: the Windows form of
-/// the pointer. It is plain files, so it is written and tested on every platform.
-/// `record_at` and `wait` are as for `link`.
-pub fn files(dir: &Path, exe: &Path, record_at: &Path, wait: Duration) -> Result<Outcome> {
-    let text = recordable(exe)?;
-    if !text.is_ascii() {
-        bail!(
-            "the path of this binary has characters outside ASCII ({text}), which ws.cmd would read \
-             in the console's code page and get wrong: not activated"
-        );
+/// What a copy is known by in the record: the SHA-256 of its bytes.
+fn mark(bytes: &[u8]) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut text = String::from("sha256:");
+    for byte in digest {
+        text.push_str(&format!("{byte:02x}"));
     }
-    let (path_file, cmd_file) = (dir.join("ws.path"), dir.join("ws.cmd"));
+    PathBuf::from(text)
+}
+
+/// `std::fs::rename`, waiting a moment on Windows when something else has the file open:
+/// an on-access scanner opens each new file as it is closed, and for that long a rename
+/// fails with "access denied" or "in use" (errors 5 and 32).
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let started = Instant::now();
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error)
+                if cfg!(windows)
+                    && matches!(error.raw_os_error(), Some(5 | 32))
+                    && started.elapsed() < Duration::from_secs(1) =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Move `temporary` to `target`. When that is refused and there is a file at `target` (on
+/// Windows, a copy that is running), move the old one to `aside` first and then the new one
+/// in; if the second move fails the old one is put back. `aside` is removed afterwards
+/// when it can be (a running program cannot be; a later activation clears it).
+fn put(
+    temporary: &Path,
+    target: &Path,
+    aside: &Path,
+    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let Err(first) = rename(temporary, target) else {
+        return Ok(());
+    };
+    let give_up = |why: String| -> Result<()> {
+        let _ = std::fs::remove_file(temporary);
+        bail!(why)
+    };
+    if target.symlink_metadata().is_err() {
+        return give_up(format!(
+            "can't put the copy at {} ({first})",
+            target.display()
+        ));
+    }
+    if let Err(error) = rename(target, aside) {
+        return give_up(format!(
+            "can't replace {} ({first}), nor move it aside ({error}); it is as it was",
+            target.display()
+        ));
+    }
+    if let Err(error) = rename(temporary, target) {
+        let back = match rename(aside, target) {
+            Ok(()) => "it is as it was".to_string(),
+            Err(back) => format!(
+                "and the old one could not be put back ({back}): it is at {}",
+                aside.display()
+            ),
+        };
+        return give_up(format!(
+            "can't put the copy at {} ({error}); {back}",
+            target.display()
+        ));
+    }
+    let _ = std::fs::remove_file(aside);
+    Ok(())
+}
+
+/// Put a copy of `exe` at `dir/ws.exe`: the Windows form of the pointer. It is plain files,
+/// so it is written and tested on every platform. `record_at` and `wait` are as for `link`.
+pub fn copy(dir: &Path, exe: &Path, record_at: &Path, wait: Duration) -> Result<Outcome> {
+    let target = dir.join(COPY);
     let _held = hold(record_at, wait)?;
-    let ours = recorded(record_at, &path_file)?;
-    // Both files are looked at before either is touched: a refusal leaves both as they were.
-    for file in [&path_file, &cmd_file] {
-        if file.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
-            bail!(
-                "{} exists and is not a file ws wrote. It is left alone: move it aside, then run \
-                 this again",
-                file.display()
-            );
-        }
+    let ours = recorded(record_at, &target)?;
+    let bytes = std::fs::read(exe).with_context(|| format!("can't read {}", exe.display()))?;
+    if bytes.is_empty() {
+        bail!("{} is empty, so it is not activated", exe.display());
     }
-    let cmd_now =
-        fs::read_bytes(&cmd_file).with_context(|| format!("can't read {}", cmd_file.display()))?;
-    if cmd_now.as_deref().is_some_and(|now| now != CMD.as_bytes()) {
-        bail!(
-            "{} is not the launcher ws writes. It is left alone: move it aside if ws should take \
-             its place, then run this again",
-            cmd_file.display()
-        );
-    }
-    let path_now = fs::read_bytes(&path_file)
-        .with_context(|| format!("can't read {}", path_file.display()))?;
-    let wanted = format!("{text}\r\n");
-    let names_this = path_now.as_deref() == Some(wanted.as_bytes());
-    if let Some(now) = &path_now
-        && !names_this
-    {
-        // Ours only if it holds, exactly, one line this program recorded writing.
-        let held = std::str::from_utf8(now)
-            .ok()
-            .and_then(|text| text.strip_suffix("\r\n"))
-            .filter(|line| !line.contains(['\r', '\n']))
-            .map(PathBuf::from);
-        if !held.is_some_and(|path| ours.contains(&path)) {
-            bail!(
-                "{} is not a path file ws wrote. It is left alone: move it aside if ws should \
-                 take its place, then run this again",
-                path_file.display()
-            );
+    let this = mark(&bytes);
+    match target.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => bail!("can't look at {} ({error})", target.display()),
+        Ok(meta) if meta.is_file() => {
+            let now = std::fs::read(&target)
+                .with_context(|| format!("can't read {}", target.display()))?;
+            let there = mark(&now);
+            if there == this {
+                // Make sure the record says so (a first run by hand, a lost state directory).
+                if ours != [this.clone()] {
+                    record(record_at, &[this.as_path()])?;
+                }
+                return Ok(Outcome::Already);
+            }
+            if !ours.contains(&there) {
+                bail!(
+                    "{} is not a copy ws put there. It is left alone: move it aside if ws should \
+                     take its place, then run this again",
+                    target.display()
+                );
+            }
         }
-    }
-    if names_this && cmd_now.is_some() {
-        if ours != [exe.to_path_buf()] {
-            record(record_at, &[exe])?;
-        }
-        return Ok(Outcome::Already);
+        Ok(_) => bail!(
+            "{} exists and is not a file ws wrote. It is left alone: move it aside if ws should \
+             take its place, then run this again",
+            target.display()
+        ),
     }
     std::fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
-    record(record_at, &with(&ours, exe))?;
-    clear_leftovers(dir, ".ws.path.ws-tmp-", |meta| meta.is_file());
-    clear_leftovers(dir, ".ws.cmd.ws-tmp-", |meta| meta.is_file());
-    // The path file first, then the launcher when there is none yet: a launcher never
-    // exists without a path to read. (An existing launcher reads the path file each time,
-    // so it starts the old binary until the rename and the new one after.) A run that dies
-    // between the two leaves a path file the record names, and the next run adds the
-    // launcher.
-    if !names_this {
-        fs::atomic_write(&path_file, wanted.as_bytes(), None)
-            .with_context(|| format!("can't write {}", path_file.display()))?;
+    record(record_at, &with(&ours, &this))?;
+    clear_leftovers(dir, ".ws.exe.ws-tmp-", |meta| meta.is_file());
+    clear_leftovers(dir, ".ws.exe.ws-old-", |meta| meta.is_file());
+    let temporary = dir.join(format!(".ws.exe.ws-tmp-{}", std::process::id()));
+    let written = (|| -> std::io::Result<bool> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&temporary)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        }
+        drop(file);
+        // What is on the disk is what was read: nothing is moved into place unseen.
+        Ok(mark(&std::fs::read(&temporary)?) == this)
+    })();
+    match written {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = std::fs::remove_file(&temporary);
+            bail!(
+                "the copy written in {} is not the binary that was read; nothing was changed",
+                dir.display()
+            );
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            bail!("can't write a copy in {} ({error})", dir.display());
+        }
     }
-    if cmd_now.is_none() {
-        fs::atomic_write(&cmd_file, CMD.as_bytes(), None)
-            .with_context(|| format!("can't write {}", cmd_file.display()))?;
-    }
-    record(record_at, &[exe])?;
+    let aside = dir.join(format!(".ws.exe.ws-old-{}", std::process::id()));
+    put(&temporary, &target, &aside, &rename_patiently)?;
+    record(record_at, &[this.as_path()])?;
     Ok(Outcome::Written)
 }
 
@@ -367,8 +433,8 @@ pub fn main(args: &[OsString]) -> ExitCode {
     if let Some(arg) = args.first() {
         if arg == "-h" || arg == "--help" {
             println!(
-                "usage: ws activate\n\nPoint this host's ws at this binary: ~/.local/bin/ws on Linux, \
-                 ws.path and ws.cmd under\n%LOCALAPPDATA%\\workstation\\bin on Windows. Only the version the \
+                "usage: ws activate\n\nPoint this host's ws at this binary: the link ~/.local/bin/ws on Linux, \
+                 a copy at\n%LOCALAPPDATA%\\workstation\\bin\\ws.exe on Windows. Only the version the \
                  checkout pins is activated,\nand only a pointer ws wrote is replaced."
             );
             return ExitCode::SUCCESS;
@@ -406,7 +472,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
         #[cfg(unix)]
         let outcome = link(&dir, &exe, &record_at, wait)?;
         #[cfg(not(unix))]
-        let outcome = files(&dir, &exe, &record_at, wait)?;
+        let outcome = copy(&dir, &exe, &record_at, wait)?;
         Ok((outcome, dir))
     };
     match attempt() {
@@ -470,30 +536,53 @@ mod tests {
         }
     }
 
-    /// A scratch pointer directory and record.
+    /// A scratch pointer directory, record and a place for stand-in binaries. The names
+    /// have a space and characters outside ASCII in them, as a profile directory may.
     struct Scratch {
         dir: PathBuf,
     }
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let dir =
-                std::env::temp_dir().join(format!("ws-pointer-{}-{name}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!(
+                "ws pointer \u{fc}\u{7528}\u{6237} {}-{name}",
+                std::process::id()
+            ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Scratch { dir }
         }
 
         fn bin(&self) -> PathBuf {
-            self.dir.join("bin")
+            self.dir.join("bin d\u{e9}j\u{e0}")
         }
 
         fn record(&self) -> PathBuf {
             self.dir.join("state").join("ws-pointer")
         }
 
-        fn files(&self, exe: &str) -> Result<Outcome> {
-            files(&self.bin(), Path::new(exe), &self.record(), WAIT)
+        /// A stand-in binary: a file with this content, under `installs/<content>/`.
+        fn exe(&self, content: &str) -> PathBuf {
+            let path = self
+                .dir
+                .join("installs Jos\u{e9}")
+                .join(content)
+                .join("ws.exe");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, content).unwrap();
+            path
+        }
+
+        fn copy(&self, content: &str) -> Result<Outcome> {
+            copy(&self.bin(), &self.exe(content), &self.record(), WAIT)
+        }
+
+        fn pointer(&self) -> String {
+            std::fs::read_to_string(self.bin().join(COPY)).unwrap()
+        }
+
+        fn recorded(&self) -> String {
+            std::fs::read_to_string(self.record()).unwrap()
         }
 
         fn listing(&self) -> Vec<String> {
@@ -516,188 +605,248 @@ mod tests {
         }
     }
 
-    const OLD: &str = "C:\\mise\\ws\\0.2.0\\ws.exe";
-    const NEW: &str = "C:\\mise\\ws\\0.3.0\\ws.exe";
+    const OLD: &str = "the 0.2.0 binary";
+    const NEW: &str = "the 0.3.0 binary";
 
-    #[test]
-    fn the_file_pointer_is_written_once_and_moves_with_the_version() {
-        let s = Scratch::new("files");
-        assert_eq!(s.files(OLD).unwrap(), Outcome::Written);
-        assert_eq!(
-            std::fs::read(s.bin().join("ws.path")).unwrap(),
-            format!("{OLD}\r\n").as_bytes()
-        );
-        assert_eq!(
-            std::fs::read(s.bin().join("ws.cmd")).unwrap(),
-            CMD.as_bytes()
-        );
-        assert_eq!(s.files(OLD).unwrap(), Outcome::Already);
-        assert_eq!(s.files(NEW).unwrap(), Outcome::Written);
-        assert_eq!(
-            std::fs::read(s.bin().join("ws.path")).unwrap(),
-            format!("{NEW}\r\n").as_bytes()
-        );
-        assert_eq!(
-            std::fs::read_to_string(s.record()).unwrap(),
-            format!("{NEW}\n")
-        );
-        // Nothing is left beside them.
-        assert_eq!(s.listing(), ["ws.cmd", "ws.path"]);
+    fn marked(content: &str) -> String {
+        format!("{}\n", mark(content.as_bytes()).display())
     }
 
     #[test]
-    fn a_path_the_launcher_would_misread_is_refused() {
-        let s = Scratch::new("non-ascii");
-        let error = s
-            .files("C:\\Users\\Jos\u{e9}\\ws.exe")
+    fn the_copy_is_written_once_and_moves_with_the_version() {
+        let s = Scratch::new("copy");
+        assert_eq!(s.copy(OLD).unwrap(), Outcome::Written);
+        assert_eq!(s.pointer(), OLD);
+        assert_eq!(s.recorded(), marked(OLD));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = s.bin().join(COPY).metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+        let before = s.bin().join(COPY).metadata().unwrap().modified().unwrap();
+        assert_eq!(s.copy(OLD).unwrap(), Outcome::Already);
+        assert_eq!(
+            s.bin().join(COPY).metadata().unwrap().modified().unwrap(),
+            before
+        );
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Written);
+        assert_eq!(s.pointer(), NEW);
+        assert_eq!(s.recorded(), marked(NEW));
+        // Nothing is left beside it, and the record holds no path at all.
+        assert_eq!(s.listing(), [COPY]);
+        assert!(s.recorded().starts_with("sha256:"), "{}", s.recorded());
+    }
+
+    #[test]
+    fn a_binary_that_is_missing_or_empty_is_not_activated() {
+        let s = Scratch::new("no-binary");
+        let missing = s.dir.join("nowhere").join("ws.exe");
+        assert!(copy(&s.bin(), &missing, &s.record(), WAIT).is_err());
+        let empty = s.exe("");
+        let error = copy(&s.bin(), &empty, &s.record(), WAIT)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("outside ASCII"), "{error}");
-        assert!(s.files("C:\\x\ny\\ws.exe").is_err());
+        assert!(error.contains("is empty"), "{error}");
+        assert_eq!(s.listing(), Vec::<String>::new());
+        assert!(!s.record().exists());
+    }
+
+    /// Each foreign thing, alone: refused, exactly as it was, and nothing claimed.
+    #[test]
+    fn the_copy_is_never_written_over_somebody_elses() {
+        // Another program of that name.
+        let s = Scratch::new("foreign-exe");
+        std::fs::create_dir_all(s.bin()).unwrap();
+        std::fs::write(s.bin().join(COPY), "somebody's own ws.exe").unwrap();
+        let error = s.copy(NEW).unwrap_err().to_string();
+        assert!(error.contains("is not a copy ws put there"), "{error}");
+        assert!(error.contains("It is left alone"), "{error}");
+        assert_eq!(s.pointer(), "somebody's own ws.exe");
+        assert_eq!(s.listing(), [COPY]);
+        assert!(!s.record().exists());
+        // An empty file of that name.
+        let s = Scratch::new("foreign-empty");
+        std::fs::create_dir_all(s.bin()).unwrap();
+        std::fs::write(s.bin().join(COPY), "").unwrap();
+        assert!(s.copy(NEW).is_err());
+        assert_eq!(s.pointer(), "");
+        // A directory there.
+        let s = Scratch::new("foreign-dir");
+        std::fs::create_dir_all(s.bin().join(COPY)).unwrap();
+        let error = s.copy(NEW).unwrap_err().to_string();
+        assert!(error.contains("is not a file ws wrote"), "{error}");
+        assert!(s.bin().join(COPY).is_dir());
+        assert_eq!(s.listing(), [COPY]);
+        assert!(!s.record().exists());
+        // A link there, even one to a copy of ours.
+        #[cfg(unix)]
+        {
+            let s = Scratch::new("foreign-link");
+            std::fs::create_dir_all(s.bin()).unwrap();
+            let elsewhere = s.exe(NEW);
+            std::os::unix::fs::symlink(&elsewhere, s.bin().join(COPY)).unwrap();
+            assert!(s.copy(NEW).is_err());
+            assert!(s.bin().join(COPY).symlink_metadata().unwrap().is_symlink());
+        }
+        // A copy of ours once, changed since by somebody: no longer provably ours.
+        let s = Scratch::new("changed-since");
+        assert_eq!(s.copy(OLD).unwrap(), Outcome::Written);
+        std::fs::write(s.bin().join(COPY), "patched by hand").unwrap();
+        assert!(s.copy(NEW).is_err());
+        assert_eq!(s.pointer(), "patched by hand");
+        assert_eq!(s.recorded(), marked(OLD));
+        // Somebody's file that only looks like a temporary one of ours stays.
+        let s = Scratch::new("foreign-leftover");
+        std::fs::create_dir_all(s.bin()).unwrap();
+        std::fs::write(s.bin().join(".ws.exe.ws-tmp-notes"), "mine").unwrap();
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Written);
+        assert_eq!(s.listing(), [".ws.exe.ws-tmp-notes", COPY]);
+    }
+
+    /// Wherever an activation died, the next one finishes the job.
+    #[test]
+    fn an_interrupted_activation_is_finished_by_the_next() {
+        let both = format!("{}{}", marked(OLD), marked(NEW));
+        // Moving from OLD to NEW, stopped before the rename: the record names both, the copy
+        // is still the old one, and half a temporary file lies beside it.
+        let s = Scratch::new("interrupted-before");
+        assert_eq!(s.copy(OLD).unwrap(), Outcome::Written);
+        std::fs::write(s.record(), &both).unwrap();
+        std::fs::write(s.bin().join(".ws.exe.ws-tmp-4242"), "half").unwrap();
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Written);
+        assert_eq!(s.pointer(), NEW);
+        assert_eq!(s.listing(), [COPY]); // the leftover is gone
+        assert_eq!(s.recorded(), marked(NEW));
+        // Stopped after the rename, before the record was brought up to date: the copy is
+        // already the new one. Either version can be activated from there.
+        std::fs::write(s.record(), &both).unwrap();
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Already);
+        assert_eq!(s.recorded(), marked(NEW));
+        std::fs::write(s.record(), &both).unwrap();
+        assert_eq!(s.copy(OLD).unwrap(), Outcome::Written);
+        assert_eq!(s.recorded(), marked(OLD));
+        // The two-rename case (a running copy), stopped between them: no `ws.exe`, the old
+        // copy under its temporary name.
+        let s = Scratch::new("interrupted-between");
+        assert_eq!(s.copy(OLD).unwrap(), Outcome::Written);
+        std::fs::write(s.record(), &both).unwrap();
+        std::fs::rename(s.bin().join(COPY), s.bin().join(".ws.exe.ws-old-777")).unwrap();
+        std::fs::write(s.bin().join(".ws.exe.ws-tmp-777"), NEW).unwrap();
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Written);
+        assert_eq!(s.pointer(), NEW);
+        assert_eq!(s.listing(), [COPY]);
+        // A first activation that died before anything was in place: only a record.
+        let s = Scratch::new("interrupted-first");
+        std::fs::create_dir_all(s.record().parent().unwrap()).unwrap();
+        std::fs::write(s.record(), marked(NEW)).unwrap();
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Written);
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Already);
+        // The record lost: a copy that already is this binary is accepted and recorded
+        // again; one that is another is not provably ours.
+        std::fs::remove_file(s.record()).unwrap();
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Already);
+        assert_eq!(s.recorded(), marked(NEW));
+        std::fs::remove_file(s.record()).unwrap();
+        assert!(
+            s.copy(OLD)
+                .unwrap_err()
+                .to_string()
+                .contains("is not a copy ws put there")
+        );
+        assert_eq!(s.pointer(), NEW);
+    }
+
+    /// A copy that cannot be replaced where it stands (on Windows: it is running) is moved
+    /// aside and the new one moved in; and if that fails too, the old one is put back.
+    #[test]
+    fn a_copy_that_cannot_be_replaced_in_place_is_moved_aside() {
+        let s = Scratch::new("aside");
+        std::fs::create_dir_all(s.bin()).unwrap();
+        let (target, temporary, aside) = (
+            s.bin().join(COPY),
+            s.bin().join(".ws.exe.ws-tmp-1"),
+            s.bin().join(".ws.exe.ws-old-1"),
+        );
+        let arrange = || {
+            std::fs::write(&target, OLD).unwrap();
+            std::fs::write(&temporary, NEW).unwrap();
+        };
+        let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        // Replacing in place is refused; moving aside and moving in are allowed.
+        arrange();
+        let onto_a_copy = |from: &Path, to: &Path| {
+            if to == target && to.exists() {
+                Err(denied())
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        put(&temporary, &target, &aside, &onto_a_copy).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), NEW);
+        assert_eq!(s.listing(), [COPY]);
+        // The new one cannot be moved in at all: the old one is put back, the temporary
+        // file is gone, and the message says the pointer is as it was.
+        arrange();
+        let never_in = |from: &Path, to: &Path| {
+            if from == temporary {
+                Err(denied())
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        let error = put(&temporary, &target, &aside, &never_in)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("it is as it was"), "{error}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), OLD);
+        assert_eq!(s.listing(), [COPY]);
+        // Nothing can be moved: nothing is changed.
+        arrange();
+        let nothing = |_: &Path, _: &Path| Err(denied());
+        let error = put(&temporary, &target, &aside, &nothing)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("it is as it was"), "{error}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), OLD);
+        assert_eq!(s.listing(), [COPY]);
+        // No file there and the move refused: said, and nothing left behind.
+        std::fs::remove_file(&target).unwrap();
+        std::fs::write(&temporary, NEW).unwrap();
+        assert!(put(&temporary, &target, &aside, &nothing).is_err());
         assert_eq!(s.listing(), Vec::<String>::new());
     }
 
-    /// Each foreign thing, alone: refused, and both files exactly as they were.
     #[test]
-    fn neither_file_of_the_pointer_is_written_over_somebody_elses() {
-        let untouched = |s: &Scratch, name: &str, content: &[u8], other: &str| {
-            let error = s.files(NEW).unwrap_err().to_string();
-            assert!(error.contains("It is left alone"), "{name}: {error}");
-            assert_eq!(
-                std::fs::read(s.bin().join(name)).unwrap(),
-                content,
-                "{name}"
-            );
-            assert!(
-                !s.bin().join(other).exists(),
-                "{other} was created beside a foreign {name}"
-            );
-            assert!(
-                !s.record().exists(),
-                "{name}: something was claimed in the record"
-            );
-        };
-        // A launcher that is not ours.
-        let s = Scratch::new("foreign-cmd");
-        std::fs::create_dir_all(s.bin()).unwrap();
-        std::fs::write(s.bin().join("ws.cmd"), "@echo my own launcher\r\n").unwrap();
-        untouched(&s, "ws.cmd", b"@echo my own launcher\r\n", "ws.path");
-        // A path file that is not ours: another path, a note, an empty file, two lines.
-        for (n, content) in [
-            &b"C:\\somebody\\else\\ws.exe\r\n"[..],
-            b"my notes\n",
-            b"",
-            b"C:\\mise\\ws\\0.2.0\\ws.exe\r\nand more\r\n",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let s = Scratch::new(&format!("foreign-path-{n}"));
-            std::fs::create_dir_all(s.bin()).unwrap();
-            std::fs::write(s.bin().join("ws.path"), content).unwrap();
-            untouched(&s, "ws.path", content, "ws.cmd");
-        }
-        // Our launcher beside somebody else's path file: still refused, launcher untouched.
-        let s = Scratch::new("foreign-path-our-cmd");
-        std::fs::create_dir_all(s.bin()).unwrap();
-        std::fs::write(s.bin().join("ws.cmd"), CMD).unwrap();
-        std::fs::write(s.bin().join("ws.path"), "C:\\other\\ws.exe\r\n").unwrap();
-        assert!(
-            s.files(NEW)
-                .unwrap_err()
-                .to_string()
-                .contains("is not a path file ws wrote")
-        );
-        assert_eq!(
-            std::fs::read(s.bin().join("ws.path")).unwrap(),
-            b"C:\\other\\ws.exe\r\n"
-        );
-        // A directory where either file goes.
-        for name in ["ws.path", "ws.cmd"] {
-            let s = Scratch::new(&format!("dir-for-{name}"));
-            std::fs::create_dir_all(s.bin().join(name)).unwrap();
-            assert!(s.files(NEW).is_err());
-            assert!(s.bin().join(name).is_dir());
-            assert_eq!(s.listing(), [name]);
-        }
-    }
-
-    /// A first activation that died between its two files, and one that died before the
-    /// record was brought up to date: the next run finishes the job.
-    #[test]
-    fn an_interrupted_activation_is_finished_by_the_next() {
-        // The path file written, the launcher not yet: the record names the path.
-        let s = Scratch::new("interrupted-first");
-        std::fs::create_dir_all(s.bin()).unwrap();
-        std::fs::create_dir_all(s.record().parent().unwrap()).unwrap();
-        std::fs::write(s.record(), format!("{NEW}\n")).unwrap();
-        std::fs::write(s.bin().join("ws.path"), format!("{NEW}\r\n")).unwrap();
-        assert_eq!(s.files(NEW).unwrap(), Outcome::Written);
-        assert_eq!(s.listing(), ["ws.cmd", "ws.path"]);
-        assert_eq!(s.files(NEW).unwrap(), Outcome::Already);
-        // Moving from OLD to NEW, stopped before the rename: the record names both, the path
-        // file still the old one.
-        let s = Scratch::new("interrupted-move");
-        assert_eq!(s.files(OLD).unwrap(), Outcome::Written);
-        std::fs::write(s.record(), format!("{OLD}\n{NEW}\n")).unwrap();
-        std::fs::write(s.bin().join(".ws.path.ws-tmp-4242"), "half").unwrap();
-        assert_eq!(s.files(NEW).unwrap(), Outcome::Written);
-        assert_eq!(
-            std::fs::read(s.bin().join("ws.path")).unwrap(),
-            format!("{NEW}\r\n").as_bytes()
-        );
-        assert_eq!(s.listing(), ["ws.cmd", "ws.path"]); // the leftover is gone
-        // ...and stopped after it: the path file already the new one.
-        std::fs::write(s.record(), format!("{NEW}\n{OLD}\n")).unwrap();
-        assert_eq!(s.files(OLD).unwrap(), Outcome::Written);
-        assert_eq!(
-            std::fs::read_to_string(s.record()).unwrap(),
-            format!("{OLD}\n")
-        );
-        // The record lost: a path file that already names this binary is accepted, one
-        // that names another is not provably ours.
-        std::fs::remove_file(s.record()).unwrap();
-        assert_eq!(s.files(OLD).unwrap(), Outcome::Already);
-        std::fs::remove_file(s.record()).unwrap();
-        assert!(
-            s.files(NEW)
-                .unwrap_err()
-                .to_string()
-                .contains("is not a path file ws wrote")
-        );
-    }
-
-    #[test]
-    fn two_file_activations_at_once_leave_a_pointer_the_record_names() {
-        let s = Scratch::new("files-race");
+    fn two_copy_activations_at_once_leave_a_pointer_the_record_names() {
+        let s = Scratch::new("copy-race");
+        let exes = [s.exe(OLD), s.exe(NEW)];
         for round in 0..60 {
             std::thread::scope(|scope| {
-                for exe in [OLD, NEW] {
+                for exe in &exes {
                     let s = &s;
                     scope.spawn(move || {
-                        s.files(exe)
+                        copy(&s.bin(), exe, &s.record(), WAIT)
                             .unwrap_or_else(|error| panic!("round {round}: {error:#}"));
                     });
                 }
             });
-            let path = std::fs::read_to_string(s.bin().join("ws.path")).unwrap();
-            let named = path.strip_suffix("\r\n").expect("one whole line");
-            assert!(named == OLD || named == NEW, "round {round}: {path:?}");
-            assert_eq!(
-                std::fs::read_to_string(s.record()).unwrap(),
-                format!("{named}\n"),
-                "round {round}"
+            let content = s.pointer();
+            assert!(
+                content == OLD || content == NEW,
+                "round {round}: {content:?}"
             );
-            assert_eq!(s.listing(), ["ws.cmd", "ws.path"], "round {round}");
+            assert_eq!(s.recorded(), marked(&content), "round {round}");
+            assert_eq!(s.listing(), [COPY], "round {round}");
         }
-        assert!(s.files(OLD).is_ok() && s.files(NEW).is_ok());
+        assert!(s.copy(OLD).is_ok() && s.copy(NEW).is_ok());
     }
 
     /// The wait for another activation is bounded, and giving up changes nothing.
     #[test]
     fn an_activation_gives_up_when_another_holds_the_lock_too_long() {
         let s = Scratch::new("lock-timeout");
-        assert_eq!(s.files(OLD).unwrap(), Outcome::Written);
+        assert_eq!(s.copy(OLD).unwrap(), Outcome::Written);
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -706,9 +855,9 @@ mod tests {
             .unwrap();
         lock.lock().unwrap();
         let started = Instant::now();
-        let error = files(
+        let error = copy(
             &s.bin(),
-            Path::new(NEW),
+            &s.exe(NEW),
             &s.record(),
             Duration::from_millis(300),
         )
@@ -721,10 +870,7 @@ mod tests {
             took >= Duration::from_millis(300) && took < Duration::from_secs(5),
             "{took:?}"
         );
-        assert_eq!(
-            std::fs::read(s.bin().join("ws.path")).unwrap(),
-            format!("{OLD}\r\n").as_bytes()
-        );
+        assert_eq!(s.pointer(), OLD);
         #[cfg(unix)]
         {
             let error = link(
@@ -740,6 +886,6 @@ mod tests {
         }
         // Released: the next one goes through.
         drop(lock);
-        assert_eq!(s.files(NEW).unwrap(), Outcome::Written);
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Written);
     }
 }

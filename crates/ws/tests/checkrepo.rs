@@ -117,7 +117,7 @@ impl Tree {
         );
         // The hook lines stay as they are; the tasks become the wrappers that find the pinned
         // binary through mise (tests/fixtures/hooks, tried under real mise in native_hook.rs).
-        // Windows keeps today's form: its wrapper is not written yet.
+        // On Windows the two tasks run the PowerShell scripts that do the same.
         let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
         for task in ["dotfiles-snapshot", "dotfiles-baseline"] {
             tree.write(
@@ -133,7 +133,35 @@ impl Tree {
             "config.linux.toml",
             &format!("{linux}\n[tasks.ws-activate]\nrun = \"~/.local/share/mise/installs/ws/latest/ws activate\"\n"),
         );
+        tree.windows_native();
         tree
+    }
+
+    /// The Windows hook tasks in their stage 8 form, on a tree in today's.
+    fn windows_native(&self) {
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
+        self.replace(
+            "config.windows.toml",
+            "run_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0'",
+            &format!("run_windows = '{}'", ws::checkrepo::WINDOWS_SNAPSHOT_RUN),
+        );
+        self.replace(
+            "config.windows.toml",
+            "run_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline record || exit /b 0'",
+            &format!("run_windows = '{}'", ws::checkrepo::WINDOWS_RECORD_RUN),
+        );
+        for (path, name) in [
+            (
+                ws::checkrepo::WINDOWS_SNAPSHOT_SCRIPT,
+                "ws-dotfiles-snapshot.ps1",
+            ),
+            (
+                ws::checkrepo::WINDOWS_RECORD_SCRIPT,
+                "ws-dotfiles-baseline.ps1",
+            ),
+        ] {
+            self.write(path, &std::fs::read_to_string(hooks.join(name)).unwrap());
+        }
     }
 }
 
@@ -214,6 +242,23 @@ fn the_per_host_config_is_ordinary() {
         "miserc.toml",
         "# Written by scripts/lib/mise-env.sh.\nenv = [\"linux\"]\nauto_env = false\n",
     );
+    assert_eq!(findings(&tree), []);
+}
+
+/// Stage 8 need not switch both OSes in one change: each OS's hooks are judged alone.
+#[test]
+fn a_tree_with_one_os_in_the_native_form_passes() {
+    let tree = Tree::transitional("windows-first");
+    tree.windows_native();
+    assert_eq!(findings(&tree), []);
+    // CRLF line ends in the scripts, as a Windows checkout has them, change nothing.
+    for path in [
+        ws::checkrepo::WINDOWS_SNAPSHOT_SCRIPT,
+        ws::checkrepo::WINDOWS_RECORD_SCRIPT,
+    ] {
+        let text = tree.read(path).replace("\r\n", "\n");
+        tree.write(path, &text.replace('\n', "\r\n"));
+    }
     assert_eq!(findings(&tree), []);
 }
 
@@ -1678,6 +1723,112 @@ fn each_broken_contract_is_named() {
             "config.linux.toml [bootstrap.hooks] pre-dotfiles",
             "byte for byte",
         ),
+        // The Windows stage 8 form: the task's command and its script, each exactly.
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "scripts/ws-dotfiles-snapshot.ps1",
+                    "if ($LASTEXITCODE -ne 0) { exit 3 }",
+                    "if ($LASTEXITCODE -eq 3) { exit 3 }",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "runs scripts/ws-dotfiles-snapshot.ps1, which is not, byte for byte",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "scripts/ws-dotfiles-snapshot.ps1",
+                    "# The binary it runs is the one",
+                    "# The program it runs is the one",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "byte for byte",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| t.remove("scripts/ws-dotfiles-snapshot.ps1"),
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "runs scripts/ws-dotfiles-snapshot.ps1, which is not in the tree",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "ws-dotfiles-snapshot.ps1\" || exit /b 3",
+                    "ws-dotfiles-snapshot.ps1\" || exit /b 0",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "`run_windows` that is not the form's",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "ws-dotfiles-snapshot.ps1\" || exit /b 3",
+                    "ws-dotfiles-snapshot.ps1\"",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "`run_windows` that is not the form's",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "pwsh -NoProfile -ExecutionPolicy Bypass -File \"{{ xdg_config_home }}/mise/scripts/ws-dotfiles-snapshot.ps1\"",
+                    "pwsh -NoProfile -ExecutionPolicy Bypass -File \"{{ xdg_config_home }}/mise/scripts/other.ps1\"",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "`run_windows` that is not the form's",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "config.windows.toml",
+                    "[tasks.dotfiles-snapshot-win]\n",
+                    "[tasks.dotfiles-snapshot-win]\nenv = { PATH = \"C:\\\\x\" }\n",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] pre-dotfiles",
+            "the key `env`",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| {
+                t.replace(
+                    "scripts/ws-dotfiles-baseline.ps1",
+                    "baseline record",
+                    "baseline status",
+                )
+            },
+            "config.windows.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
+        ),
+        (
+            "hook wiring",
+            true,
+            |t| t.remove("scripts/ws-dotfiles-baseline.ps1"),
+            "config.windows.toml [bootstrap.hooks] post-dotfiles",
+            "does not lead to",
+        ),
         // --- update entry
         (
             "update entry",
@@ -1948,16 +2099,45 @@ fn the_real_checkout_with_a_pin_passes() {
         copy(&real.join(part), &to);
     }
     assert_eq!(findings(&tree), [], "the copy alone");
-    let config = tree.read("config.toml");
-    // After the `[tools]` line, whatever ends it (a Windows checkout has CRLF).
-    let table = config.find("[tools]").expect("a [tools] table");
-    let at = table + config[table..].find('\n').expect("a line end") + 1;
+    // The checkout as it is may pin the tool already (it does since stage 7.2) or not yet
+    // (as it did before, and as a tree would again with the pin taken out). Both are made
+    // here, whichever the checkout is: with this build's version pinned, and with no pin.
+    let config = tree.read("config.toml").replace("\r\n", "\n");
+    let pinned_already = config
+        .lines()
+        .any(|line| line.starts_with("\"github:ArrushC/workstation\" = "));
+    let without: String = config
+        .lines()
+        .filter(|line| !line.starts_with("\"github:ArrushC/workstation\" = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert!(!without.contains("ArrushC/workstation = "), "{without}");
+    // After the `[tools]` line.
+    let table = without.find("[tools]\n").expect("a [tools] table");
+    let at = table + "[tools]\n".len();
     let version = env!("CARGO_PKG_VERSION");
-    tree.write(
-        "config.toml",
-        &format!("{}{}\n{}", &config[..at], pin_line(version), &config[at..]),
+    let with = format!(
+        "{}{}\n{}",
+        &without[..at],
+        pin_line(version),
+        &without[at..]
     );
+    tree.write("config.toml", &without);
+    let unpinned = findings(&tree);
+    // With no pin the tree passes for as long as nothing in it runs the binary (until
+    // stage 8); after that the only complaint there can be is the missing tool entry.
+    assert!(
+        unpinned
+            .iter()
+            .all(|(contract, _, _)| contract == "tool entry"),
+        "without a pin: {unpinned:?}"
+    );
+    tree.write("config.toml", &with);
     assert_eq!(findings(&tree), [], "with the pin");
+    assert!(
+        pinned_already || unpinned.is_empty(),
+        "an unpinned checkout that runs the binary: {unpinned:?}"
+    );
     // And a pin that is wrong is caught in the real tree too.
     tree.replace(
         "config.toml",
@@ -2123,21 +2303,9 @@ fn activate_moves_its_own_pointer_and_only_its_own() {
     assert_eq!(std::fs::read_link(host.bin().join("ws")).unwrap(), exe);
 }
 
-/// What the pointer names now: the link's target, or the line in `ws.path`.
-fn pointed(host: &Host) -> PathBuf {
-    #[cfg(unix)]
-    {
-        std::fs::read_link(host.bin().join("ws")).unwrap()
-    }
-    #[cfg(not(unix))]
-    {
-        let text = std::fs::read_to_string(host.bin().join("ws.path")).unwrap();
-        PathBuf::from(text.strip_suffix("\r\n").expect("one whole line"))
-    }
-}
-
-/// A copy of this build under `installs/<name>/`, standing for another install path of the
-/// pinned version.
+/// A copy of this build under `installs/<name>/`, standing for another install of the
+/// pinned version. A few bytes are added at its end, which a program ignores and which
+/// make it another file: on Windows the pointer is known by its content.
 fn another_install(host: &Host, name: &str) -> PathBuf {
     let exe = host
         .tree
@@ -2146,22 +2314,50 @@ fn another_install(host: &Host, name: &str) -> PathBuf {
         .join(name)
         .join(if cfg!(windows) { "ws.exe" } else { "ws" });
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-    std::fs::copy(WS, &exe).unwrap();
+    let mut bytes = std::fs::read(WS).unwrap();
+    bytes.extend_from_slice(format!("\ninstall {name}\n").as_bytes());
+    std::fs::write(&exe, bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     exe
+}
+
+/// Which of `exes` the pointer is now: the link's target on Linux, the copy's content on
+/// Windows. And that the record names exactly that one.
+fn pointed(host: &Host, exes: &[PathBuf]) -> usize {
+    let record = std::fs::read_to_string(host.tree.dir.join("state/ws-pointer")).unwrap();
+    #[cfg(unix)]
+    {
+        let target = std::fs::read_link(host.bin().join("ws")).unwrap();
+        assert_eq!(record.trim_end(), target.to_str().unwrap());
+        exes.iter()
+            .position(|exe| *exe == target)
+            .unwrap_or_else(|| panic!("the pointer names {}", target.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let copy = std::fs::read(host.bin().join("ws.exe")).unwrap();
+        assert!(
+            record.starts_with("sha256:") && record.lines().count() == 1,
+            "{record}"
+        );
+        exes.iter()
+            .position(|exe| std::fs::read(exe).unwrap() == copy)
+            .expect("the pointer is a copy of neither")
+    }
 }
 
 #[test]
 fn two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns() {
-    // Two install paths of the pinned version, activated together, again and again. Whoever
+    // Two installs of the pinned version, activated together, again and again. Whoever
     // wins, the pointer must be one the record names: either can be activated afterwards.
-    // On both OSes: the link on Linux, the path file on Windows.
+    // On both OSes: the link on Linux, the copy on Windows.
     let host = Host::pinning("activate-two", env!("CARGO_PKG_VERSION"));
     let exes = [another_install(&host, "a"), another_install(&host, "b")];
-    let whole: &[&str] = if cfg!(windows) {
-        &["ws.cmd", "ws.path"]
-    } else {
-        &["ws"]
-    };
+    let whole: &[&str] = if cfg!(windows) { &["ws.exe"] } else { &["ws"] };
     for round in 0..40 {
         std::thread::scope(|scope| {
             for exe in &exes {
@@ -2172,21 +2368,7 @@ fn two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns() {
                 });
             }
         });
-        let target = pointed(&host);
-        let which = target
-            .parent()
-            .unwrap()
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        assert!(
-            which == "a" || which == "b",
-            "round {round}: {}",
-            target.display()
-        );
-        let record = std::fs::read_to_string(host.tree.dir.join("state/ws-pointer")).unwrap();
-        assert_eq!(record.trim_end(), target.to_str().unwrap(), "round {round}");
+        pointed(&host, &exes);
         assert_eq!(listing(&host.bin()), whole, "round {round}");
     }
     for exe in &exes {
@@ -2200,14 +2382,15 @@ fn two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns() {
 fn an_activation_gives_up_when_the_lock_is_held_too_long() {
     let host = Host::pinning("activate-lock", env!("CARGO_PKG_VERSION"));
     let first = another_install(&host, "a");
+    let second = another_install(&host, "b");
+    let exes = [first.clone(), second.clone()];
     assert_eq!(host.activate(&first).status.code(), Some(0));
-    let before = pointed(&host);
+    let before = pointed(&host, &exes);
     let lock = std::fs::OpenOptions::new()
         .write(true)
         .open(host.tree.dir.join("state/ws-pointer.lock"))
         .unwrap();
     lock.lock().unwrap();
-    let second = another_install(&host, "b");
     let started = std::time::Instant::now();
     let mut command = Command::new(&second);
     command
@@ -2239,12 +2422,12 @@ fn an_activation_gives_up_when_the_lock_is_held_too_long() {
         "{:?}",
         started.elapsed()
     );
-    assert_eq!(pointed(&host), before);
+    assert_eq!(pointed(&host, &exes), before);
     // Released: it goes through.
     drop(lock);
     let out = host.activate(&second);
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
-    assert_ne!(pointed(&host), before);
+    assert_ne!(pointed(&host, &exes), before);
 }
 
 #[cfg(unix)]
@@ -2371,78 +2554,159 @@ fn activate_refuses_when_not_the_pin() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+/// The Windows pointer through the program, on Windows: a copy that is the program, in a
+/// directory whose name has spaces and characters outside ASCII, started by cmd and by
+/// PowerShell, with its arguments and its exit status its own.
 #[cfg(windows)]
 #[test]
-fn activate_writes_the_path_file_and_the_launcher() {
-    let host = Host::pinning("activate-win", env!("CARGO_PKG_VERSION"));
-    let exe = Path::new(WS).to_path_buf();
+fn activate_puts_a_copy_that_runs_from_any_directory_name() {
+    let host = Host::pinning(
+        "activate win d\u{e9}j\u{e0} \u{7528}\u{6237}",
+        env!("CARGO_PKG_VERSION"),
+    );
+    let exe = another_install(&host, "Jos\u{e9} \u{7528}\u{6237}");
     let out = host.activate(&exe);
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
-    assert_eq!(listing(&host.bin()), ["ws.cmd", "ws.path"]);
+    assert_eq!(listing(&host.bin()), ["ws.exe"]);
+    let copy = host.bin().join("ws.exe");
+    assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&exe).unwrap());
     assert!(said(&host.activate(&exe)).contains("already active"));
-    // The launcher starts the binary the path file names.
-    let version = Command::new("cmd.exe")
-        .args(["/d", "/c"])
-        .arg(host.bin().join("ws.cmd"))
-        .arg("--version")
+    // Started directly, by cmd and by PowerShell: the version, then a usage error (exit 2)
+    // and a failing check (exit 1) with an argument that has a space, a `!`, a `%` and
+    // characters outside ASCII in it. The argument comes back in the message, whole.
+    let odd = host.tree.dir.join("no such d\u{ef}r \u{7528} 100% !");
+    let direct = Command::new(&copy).arg("--version").output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&direct.stdout).starts_with("ws "),
+        "{direct:?}"
+    );
+    let failing = Command::new(&copy)
+        .arg("check-repo")
+        .arg(&odd)
         .output()
         .unwrap();
+    assert_eq!(failing.status.code(), Some(1), "{failing:?}");
     assert!(
-        String::from_utf8_lossy(&version.stdout).starts_with("ws "),
-        "{version:?}"
+        String::from_utf8_lossy(&failing.stderr).contains("no such d\u{ef}r \u{7528} 100% !")
+            || String::from_utf8_lossy(&failing.stdout)
+                .contains("no such d\u{ef}r \u{7528} 100% !"),
+        "{failing:?}"
     );
-    // Arguments reach it whole, and its exit status is the launcher's.
-    let usage = Command::new("cmd.exe")
-        .args(["/d", "/c"])
-        .arg(host.bin().join("ws.cmd"))
-        .args(["check-repo", "one dir", "two!"])
+    let usage = Command::new(&copy)
+        .args(["check-repo", "one", "two"])
         .output()
         .unwrap();
     assert_eq!(usage.status.code(), Some(2), "{usage:?}");
-    // With the path file gone the launcher says so and fails, whatever WS_EXE the caller has.
-    std::fs::remove_file(host.bin().join("ws.path")).unwrap();
-    let lost = Command::new("cmd.exe")
+    let by_cmd = Command::new("cmd.exe")
         .args(["/d", "/c"])
-        .arg(host.bin().join("ws.cmd"))
-        .arg("--version")
-        .env("WS_EXE", "C:\\Windows\\System32\\whoami.exe")
+        .arg(&copy)
+        .args(["check-repo", "one dir", "two!"])
         .output()
         .unwrap();
-    assert_eq!(lost.status.code(), Some(127), "{lost:?}");
+    assert_eq!(by_cmd.status.code(), Some(2), "{by_cmd:?}");
+    let script = "& $env:WS_COPY --version; if ($LASTEXITCODE -ne 0) { exit 90 }; & $env:WS_COPY check-repo $env:WS_ODD; exit $LASTEXITCODE";
+    let by_pwsh = Command::new("pwsh")
+        .args(["-NoProfile", "-Command", script])
+        .env("WS_COPY", &copy)
+        .env("WS_ODD", &odd)
+        .output()
+        .unwrap();
+    assert_eq!(by_pwsh.status.code(), Some(1), "{by_pwsh:?}");
     assert!(
-        String::from_utf8_lossy(&lost.stderr).contains("names no binary"),
-        "{lost:?}"
+        String::from_utf8_lossy(&by_pwsh.stdout).contains("ws "),
+        "{by_pwsh:?}"
     );
-    // A path file that is not ours is left alone, with our own launcher beside it or not.
-    let host = Host::pinning("activate-win-foreign-path", env!("CARGO_PKG_VERSION"));
+}
+
+/// A copy that is running cannot be replaced where it stands on Windows. It is moved aside,
+/// the new one moved in, and the old one cleared once it has stopped.
+#[cfg(windows)]
+#[test]
+fn a_running_copy_is_moved_aside_for_the_new_one() {
+    let host = Host::pinning("activate-win-running", env!("CARGO_PKG_VERSION"));
+    let exes = [another_install(&host, "a"), another_install(&host, "b")];
+    assert_eq!(host.activate(&exes[0]).status.code(), Some(0));
+    let copy = host.bin().join("ws.exe");
+    // The copy itself, running, and staying so: it waits for a lock this test holds, in a
+    // state directory of its own.
+    let waiting = host.tree.dir.join("state-waiting");
+    std::fs::create_dir_all(&waiting).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(waiting.join("ws-pointer.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let mut running = Command::new(&copy)
+        .arg("activate")
+        .env("WS_REPO", host.tree.dir.join("repo"))
+        .env("WS_POINTER_DIR", host.tree.dir.join("bin-elsewhere"))
+        .env("WS_STATE_DIR", &waiting)
+        .env("USERPROFILE", &host.tree.dir)
+        .env("WS_ASSUME_RELEASE", "1")
+        .env("WS_DEBUG_LOCK_WAIT_MS", "120000")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        running.try_wait().unwrap().is_none(),
+        "the copy is not running"
+    );
+    // The other install is activated while it runs.
+    let out = host.activate(&exes[1]);
+    let left = listing(&host.bin());
+    running.kill().unwrap();
+    running.wait().unwrap();
+    drop(lock);
+    assert_eq!(out.status.code(), Some(0), "{}\n{left:?}", said(&out));
+    assert_eq!(pointed(&host, &exes), 1);
+    // Whatever was left beside it while the old one ran is this program's own temporary
+    // name, and the next activation clears it.
+    assert!(
+        left.iter()
+            .all(|name| name == "ws.exe" || name.starts_with(".ws.exe.ws-old-")),
+        "{left:?}"
+    );
+    assert_eq!(host.activate(&exes[0]).status.code(), Some(0));
+    assert_eq!(listing(&host.bin()), ["ws.exe"]);
+    assert_eq!(pointed(&host, &exes), 0);
+}
+
+/// Somebody else's `ws.exe`, and what a killed activation left, through the program.
+#[cfg(windows)]
+#[test]
+fn activate_leaves_a_foreign_copy_alone_and_finishes_an_interrupted_one() {
+    let host = Host::pinning("activate-win-foreign", env!("CARGO_PKG_VERSION"));
+    let exes = [another_install(&host, "a"), another_install(&host, "b")];
     std::fs::create_dir_all(host.bin()).unwrap();
-    std::fs::write(host.bin().join("ws.path"), "C:\\somebody\\else\\ws.exe\r\n").unwrap();
-    let out = host.activate(&exe);
+    std::fs::write(host.bin().join("ws.exe"), "somebody's own ws.exe").unwrap();
+    let out = host.activate(&exes[0]);
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
     assert!(
-        said(&out).contains("is not a path file ws wrote"),
+        said(&out).contains("is not a copy ws put there"),
         "{}",
         said(&out)
     );
     assert_eq!(
-        std::fs::read(host.bin().join("ws.path")).unwrap(),
-        b"C:\\somebody\\else\\ws.exe\r\n"
+        std::fs::read(host.bin().join("ws.exe")).unwrap(),
+        b"somebody's own ws.exe"
     );
-    assert_eq!(listing(&host.bin()), ["ws.path"]);
-    // A first activation that stopped between its two files is finished by the next.
+    assert!(!host.tree.dir.join("state/ws-pointer").exists());
+    // An activation that died between moving the old copy aside and the new one in: no
+    // `ws.exe`, the old copy and half a new one under temporary names.
     let host = Host::pinning("activate-win-interrupted", env!("CARGO_PKG_VERSION"));
-    assert_eq!(host.activate(&exe).status.code(), Some(0));
-    std::fs::remove_file(host.bin().join("ws.cmd")).unwrap();
-    let out = host.activate(&exe);
+    assert_eq!(host.activate(&exes[0]).status.code(), Some(0));
+    std::fs::rename(
+        host.bin().join("ws.exe"),
+        host.bin().join(".ws.exe.ws-old-4242"),
+    )
+    .unwrap();
+    std::fs::write(host.bin().join(".ws.exe.ws-tmp-4242"), "half").unwrap();
+    let out = host.activate(&exes[1]);
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
-    assert_eq!(listing(&host.bin()), ["ws.cmd", "ws.path"]);
-    // A launcher that is not ours is left alone.
-    let host = Host::pinning("activate-win-foreign", env!("CARGO_PKG_VERSION"));
-    std::fs::create_dir_all(host.bin()).unwrap();
-    std::fs::write(host.bin().join("ws.cmd"), "@echo mine\r\n").unwrap();
-    assert_eq!(host.activate(&exe).status.code(), Some(1));
-    assert_eq!(
-        std::fs::read(host.bin().join("ws.cmd")).unwrap(),
-        b"@echo mine\r\n"
-    );
+    assert_eq!(listing(&host.bin()), ["ws.exe"]);
+    assert_eq!(pointed(&host, &exes), 1);
 }
