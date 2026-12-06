@@ -84,6 +84,8 @@ write_ssh_config
 
 # run_nu <nu code>: sources the rendered config.nu, then runs the code.
 # NU_PRELUDE, when set, runs first (a def there shadows a builtin the config calls).
+# LOCALAPPDATA is where config.nu looks for this PC's active ws (workstation\bin\ws.exe).
+export LOCALAPPDATA="$T/local app data"
 run_nu() {
   OUT="$(cd "$T" && PATH="$BIN:/usr/bin:/bin" HOME="$HOMEDIR" USERPROFILE="$HOMEDIR" \
     "$NU" --no-config-file --commands "${NU_PRELUDE:-}source '$CFG'; $1" 2>&1)"
@@ -102,6 +104,8 @@ check() {
   fi
 }
 has() { [ "$RC" -eq 0 ] && [[ "$OUT" == *"$1"* ]]; }
+said() { [[ "$OUT" == *"$1"* ]]; } # whatever the exit status
+is_rc() { [ "$RC" -eq "$1" ]; }
 is() { [ "$RC" -eq 0 ] && [ "$OUT" = "$1" ]; }
 
 echo "test-config-nu: $CFG"
@@ -120,12 +124,17 @@ check "Tab's menu may grow to the terminal's width less a description's (140 -> 
 NU_PRELUDE='def "term size" [] { {columns: 30, rows: 40} }; ' run_nu "$MENU_HOOK"
 check "...but never below 20 columns" is "20"
 
+: >"$LOG"
 run_nu 'wsh'
-check "without mise's Python, wsh says how to get it" has "mise's Python isn't installed"
-run_nu 'wsa'
-check "...and so does wsa" has "mise's Python isn't installed"
+check "with no active ws, wsh says what is missing and how to get it" said "ws.exe is missing: mise -C ~ run update-windows puts it back"
+check "...and returns 127" is_rc 127
+run_nu 'wsa; print "not reached"'
+check "...and so does wsa, stopping there" bash -c '[ "$1" -eq 127 ] && [[ "$2" == *"is missing"* ]] && [[ "$2" != *"not reached"* ]]' _ "$RC" "$OUT"
+run_nu "ws-complete 'ws re' | length"
+check "...and completion offers nothing, quietly" is "0"
+check "...and mise was asked for no interpreter" bash -c '! grep -q "which python" "$1"' _ "$LOG"
 
-echo "-- ws (scripts/ws/ws.py, as the stubbed mise's python)"
+echo "-- ws (this PC's active ws: a stand-in that hands every command to scripts/ws/ws.py)"
 WSPY=""
 for p in wpy python3; do
   if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import tomllib' 2>/dev/null; then
@@ -136,7 +145,13 @@ done
 if [ -n "$WSPY" ]; then
   mkdir -p "$HOMEDIR/.config" "$T/proj dir/.git"
   ln -sfn "$ROOT" "$HOMEDIR/.config/mise" # WORKSTATION_REPO, as on Windows
-  export MISE_WHICH_OUT="$WSPY"
+  # The active copy, where config.nu looks for it. The stand-in runs this tree's ws.py as a
+  # binary that owns none of its commands would, so each answer is the one config.nu got
+  # when it ran the Python itself.
+  mkdir -p "$LOCALAPPDATA/workstation/bin"
+  printf '#!/bin/sh\nWS_SELF="$0" WS_NATIVE="" exec "%s" "%s/scripts/ws/ws.py" "$@"\n' "$WSPY" "$ROOT" >"$LOCALAPPDATA/workstation/bin/ws.exe"
+  chmod +x "$LOCALAPPDATA/workstation/bin/ws.exe"
+  : >"$LOG"
 
   echo "-- ws* commands"
   run_nu 'ws-targets | str join ","'
@@ -175,7 +190,9 @@ if [ -n "$WSPY" ]; then
   ls "${TMPDIR:-/tmp}"/ws-out.* >"$T/ws-out.after" 2>/dev/null
   check "...and ws removes its WS_OUT file even then" cmp -s "$T/ws-out.before" "$T/ws-out.after"
   mv "$T/status.h.json" "$T/status.json"
-  unset MISE_WHICH_OUT
+  check "none of it asked mise for an interpreter (the copy is started by its path)" bash -c '! grep -q "which python" "$1"' _ "$LOG"
+  check "the wrapper names the copy by its path" grep -qF '$env.LOCALAPPDATA | path join workstation bin ws.exe' "$ROOT/dotfiles/windows/AppData/Roaming/nushell/config.nu.tera"
+  rm -rf "$LOCALAPPDATA/workstation"
 else
   echo "  (no python with tomllib: skipped)"
 fi
