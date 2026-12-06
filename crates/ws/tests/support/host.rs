@@ -114,6 +114,10 @@ impl Host {
             .env("WSFAKE_DIR", &self.dir)
             .env("NO_COLOR", "1")
             .env("WS_NONINTERACTIVE", "1")
+            // Where this is the Python run by itself (the comparisons), it is to run its own
+            // copy of a command, not look for a ws binary to hand it to: from stage 9.1 a
+            // `ws.py` nobody's binary started sends a ported command to the pointer.
+            .env("WS_PYTHON_COPY", "1")
             .env_remove("XDG_STATE_HOME")
             .env_remove("WS_BACKED_UP")
             .env_remove("WS_NO_BACKUP")

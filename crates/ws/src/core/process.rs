@@ -74,14 +74,334 @@ pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
         use std::os::unix::process::CommandExt;
         command.exec() // returns only if it could not start
     };
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let error = {
+        // From here until this process ends, Ctrl-C and Ctrl-Break are the child's to answer.
+        if !waiting::leave_interrupts_to_the_child() {
+            eprintln!(
+                "ws: could not take over this console's Ctrl-C handling: an interrupt may return \
+                 the shell before {} has finished",
+                program.display()
+            );
+        }
+        match command.spawn() {
+            Ok(mut child) => {
+                let tie = waiting::Tie::to(&child);
+                match waiting::finish(child.wait(), tie) {
+                    // Windows exit codes are 32 bits wide; leave with the child's own, not
+                    // one byte of it.
+                    Ok(code) => std::process::exit(code),
+                    Err(problem) => {
+                        eprintln!("ws: {}: {problem}", program.display());
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            Err(error) => error,
+        }
+    };
+    #[cfg(not(any(unix, windows)))]
     let error = match command.status() {
-        // Windows exit codes are 32 bits wide; leave with the child's own, not one byte of it.
         Ok(status) => std::process::exit(status.code().unwrap_or(1)),
         Err(error) => error,
     };
     eprintln!("ws: could not start {}: {error}", program.display());
     ExitCode::from(NOT_FOUND)
+}
+
+/// Waiting for a child on Windows, where this process cannot become it.
+///
+/// - The console sends Ctrl-C and Ctrl-Break to every process attached to it. Left alone,
+///   this process would die of one at once, and the shell would be back at its prompt while
+///   the child was still answering it (still printing, still reading the keyboard). So this
+///   process lets both pass: the child decides, and this process leaves with its status.
+///   The handler is this process's own and is not inherited (asking the console to *ignore*
+///   Ctrl-C would be, and the child would never see one). Closing the window, logging off
+///   and shutting down are not touched: they end this process as they always did.
+/// - The child is put in a job that the system ends when this process's handle to it
+///   closes, so if this process is killed the child and what it started go too, instead of
+///   running on with nobody waiting. That rule is taken off only once the wait has said the
+///   child has exited: a command that opened a terminal tab or started a service has left
+///   those on purpose. If the wait itself fails, the rule stays, and the child ends with
+///   this process rather than being left running unwatched.
+///
+/// The tie is protection on a best effort, and two limits are known and left as they are:
+///
+/// - **Between the start and the assignment.** The child is started and then put in the
+///   job; a process cannot be born into one without starting it suspended, which is a
+///   launcher of its own and not worth what it would guard. In the moment between, a kill
+///   of this process leaves the child running, and anything the child has already started
+///   is outside the job.
+/// - **Where a job cannot be made.** A terminal may run this process inside a job of its
+///   own that does not allow another inside it (Windows before 8, and a few launchers).
+///   Then there is no tie: the wait and the interrupts work as described, and a killed
+///   `ws.exe` leaves its child, as every release before 0.1.9 did.
+///
+/// What is checked: that the handler was registered, and that the rule really was taken
+/// off. Either failing is said on stderr; neither is passed over as if the guarantee held.
+#[cfg(windows)]
+mod waiting {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+
+    const CTRL_C_EVENT: u32 = 0;
+    const CTRL_BREAK_EVENT: u32 = 1;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+    /// `JobObjectExtendedLimitInformation`.
+    const EXTENDED_LIMIT_INFORMATION: i32 = 9;
+
+    /// `JOBOBJECT_BASIC_LIMIT_INFORMATION`, as the system lays it out.
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimits {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimits {
+        basic: BasicLimits,
+        io_counters: [u64; 6],
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+        fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(
+            job: *mut c_void,
+            class: i32,
+            information: *const c_void,
+            length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    /// "Handled" for the two interrupts, so the system does not end this process for them;
+    /// anything else goes on to the default (the window closing still ends it).
+    unsafe extern "system" fn interrupts(event: u32) -> i32 {
+        i32::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+    }
+
+    /// Whether the handler was registered. When it was not, an interrupt ends this process
+    /// as it always did, and the caller says so.
+    #[must_use]
+    pub fn leave_interrupts_to_the_child() -> bool {
+        // SAFETY: registers a handler that touches nothing; it stays for the life of the
+        // process, which ends when the child does.
+        unsafe { SetConsoleCtrlHandler(Some(interrupts), 1) != 0 }
+    }
+
+    /// The job that ties a child's life to this process's, or nothing where one could not
+    /// be made. Dropping it closes the handle: with the rule still on, that ends the child.
+    pub struct Tie(*mut c_void);
+
+    impl Tie {
+        pub fn to(child: &std::process::Child) -> Tie {
+            // SAFETY: plain calls with a null name and attributes, a zeroed struct of the
+            // size passed, and the child's own live handle. A failure of any is a job that
+            // was not made: the handle is closed with the rule off, and none is kept.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return Tie(job);
+                }
+                if !set_limit(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+                    || AssignProcessToJobObject(job, child.as_raw_handle().cast()) == 0
+                {
+                    // Not tied after all. The child is not in the job, so closing it ends
+                    // nothing, whatever the rule says.
+                    CloseHandle(job);
+                    return Tie(std::ptr::null_mut());
+                }
+                Tie(job)
+            }
+        }
+
+        pub fn made(&self) -> bool {
+            !self.0.is_null()
+        }
+
+        /// Take the rule off, so what the child left running stays when the handle closes.
+        /// Whether it was taken off: `false` means closing the handle will still end
+        /// whatever is in the job.
+        #[must_use]
+        pub fn release(&self) -> bool {
+            // SAFETY: the job handle made above, still open.
+            self.0.is_null() || unsafe { set_limit(self.0, 0) }
+        }
+    }
+
+    impl Drop for Tie {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the handle is this value's own and is closed once.
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    /// What to do once the wait is over. The child has exited, and that was confirmed:
+    /// take the rule off and give its status (saying so if the rule could not be taken
+    /// off, because what the command started will then end with this process). The wait
+    /// failed: nothing says the child has exited, so the rule stays and the tie is dropped
+    /// with it on, which ends the child rather than leaving it running unwatched; where
+    /// there is no tie, the message says the child may still be running.
+    pub fn finish(
+        waited: std::io::Result<std::process::ExitStatus>,
+        tie: Tie,
+    ) -> Result<i32, String> {
+        match waited {
+            Ok(status) => {
+                if !tie.release() {
+                    eprintln!(
+                        "ws: could not release what this command started from ws's own lifetime: \
+                         anything it left running ends as ws exits"
+                    );
+                }
+                Ok(status.code().unwrap_or(1))
+            }
+            Err(error) if tie.made() => Err(format!(
+                "could not wait for it ({error}); it is ended with ws, not left running"
+            )),
+            Err(error) => Err(format!(
+                "could not wait for it ({error}), and it could not be tied to ws: it may still be running"
+            )),
+        }
+    }
+
+    unsafe fn set_limit(job: *mut c_void, flags: u32) -> bool {
+        let limits = ExtendedLimits {
+            basic: BasicLimits {
+                limit_flags: flags,
+                ..BasicLimits::default()
+            },
+            ..ExtendedLimits::default()
+        };
+        // SAFETY: `limits` is the struct this information class takes, and its size is passed.
+        unsafe {
+            SetInformationJobObject(
+                job,
+                EXTENDED_LIMIT_INFORMATION,
+                (&raw const limits).cast(),
+                std::mem::size_of::<ExtendedLimits>() as u32,
+            ) != 0
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::process::{Child, Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        /// The system rejects the call when the size is not the struct's: 144 bytes on a
+        /// 64-bit Windows, which is what the layout above must come to.
+        #[test]
+        fn the_limits_struct_is_the_size_the_system_expects() {
+            #[cfg(target_pointer_width = "64")]
+            {
+                assert_eq!(std::mem::size_of::<BasicLimits>(), 64);
+                assert_eq!(std::mem::size_of::<ExtendedLimits>(), 144);
+            }
+        }
+
+        /// A child that stays for a minute unless something ends it.
+        fn sleeper() -> Child {
+            Command::new("ping")
+                .args(["-n", "60", "127.0.0.1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        }
+
+        fn ended_within(child: &mut Child, limit: Duration) -> bool {
+            let started = Instant::now();
+            while started.elapsed() < limit {
+                if child.try_wait().unwrap().is_some() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            false
+        }
+
+        #[test]
+        fn the_handler_registers() {
+            assert!(leave_interrupts_to_the_child());
+        }
+
+        /// The wait failed, so nothing says the child has exited: the rule is not taken
+        /// off, the tie is dropped with it on, and the child is ended, not left running.
+        #[test]
+        fn a_wait_that_fails_does_not_release_the_child() {
+            let mut child = sleeper();
+            let tie = Tie::to(&child);
+            assert!(tie.made(), "no job could be made for the test's child");
+            let failed = Err(std::io::Error::other("the wait failed"));
+            let said = finish(failed, tie).unwrap_err();
+            assert!(said.contains("the wait failed"), "{said}");
+            assert!(said.contains("ended with ws, not left running"), "{said}");
+            let ended = ended_within(&mut child, Duration::from_secs(10));
+            if !ended {
+                child.kill().unwrap();
+            }
+            assert!(ended, "the child was left running after a failed wait");
+        }
+
+        /// The wait succeeded: the rule is taken off, and what is still in the job stays
+        /// when the tie is dropped. (A second, long-lived child stands for what a finished
+        /// command left running.)
+        #[test]
+        fn a_confirmed_exit_releases_what_was_left_running() {
+            let mut kept = sleeper();
+            let tie = Tie::to(&kept);
+            assert!(tie.made());
+            let mut done = Command::new("cmd").args(["/c", "exit 7"]).spawn().unwrap();
+            assert_eq!(finish(done.wait(), tie), Ok(7));
+            let ended = ended_within(&mut kept, Duration::from_secs(2));
+            kept.kill().ok();
+            assert!(!ended, "what was left running was ended with the tie");
+        }
+
+        /// Taking the rule off is checked, not assumed: on a handle that is not a job it
+        /// says it failed. With no tie at all there is nothing to take off.
+        #[test]
+        fn releasing_reports_whether_the_rule_came_off() {
+            let child = sleeper();
+            // A process handle is a real handle and not a job: the call is refused.
+            let not_a_job = Tie(child.as_raw_handle().cast());
+            assert!(!not_a_job.release());
+            std::mem::forget(not_a_job); // the handle is the child's, not this value's to close
+            assert!(Tie(std::ptr::null_mut()).release());
+            assert!(!Tie(std::ptr::null_mut()).made());
+            let mut child = child;
+            child.kill().ok();
+            // And with no tie, a failed wait says the child may still be running.
+            let said =
+                finish(Err(std::io::Error::other("x")), Tie(std::ptr::null_mut())).unwrap_err();
+            assert!(said.contains("may still be running"), "{said}");
+        }
+    }
 }
 
 /// A child's exit code as one byte. Windows codes are wider: a failure whose low byte happens

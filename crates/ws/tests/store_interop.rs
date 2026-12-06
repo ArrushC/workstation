@@ -102,6 +102,10 @@ impl Shared {
             .env("PYTHONDONTWRITEBYTECODE", "1")
             // Keys are printed with whatever characters they hold, whatever the console's code page.
             .env("PYTHONIOENCODING", "utf-8")
+            // Where this is the Python run by itself (the comparisons), it is to run its own
+            // copy of a command, not look for a ws binary to hand it to: from stage 9.1 a
+            // `ws.py` nobody's binary started sends a ported command to the pointer.
+            .env("WS_PYTHON_COPY", "1")
             .env_remove("XDG_STATE_HOME")
             .env_remove("WS_SELF")
             // cargo sets this for the test binary; it is nothing to do with the Python.

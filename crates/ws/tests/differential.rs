@@ -66,6 +66,8 @@ fn observe(
         .env("WS_STATE_DIR", dir.join("state"))
         .env("WS_NONINTERACTIVE", "1")
         .env("NO_COLOR", "1")
+        // For the Python side: its own copy of the command is what is compared.
+        .env("WS_PYTHON_COPY", "1")
         .output()
         .unwrap();
     let observed = Observed {
