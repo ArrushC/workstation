@@ -8,9 +8,12 @@
 # release. `ws activate` itself refuses a binary that is not the pinned version, and replaces
 # only a copy it put there.
 #
-# It never fails a bootstrap. Nothing depends on the pointer to provision a host, so a pointer
-# that could not be written is said, loudly, and the bootstrap carries on. If endpoint
-# protection blocks the copy, that is the answer: nothing here retries around it.
+# It never fails a bootstrap. Nothing depends on the pointer to provision a host, so a failed
+# activation is said, loudly, and the bootstrap carries on. What state the pointer is in after
+# a failure is for `ws activate`'s own message to say: usually untouched, but a replacement of
+# a running copy that fails part-way can leave ws.exe missing, and it says where the old one
+# is. This adds no promise. If endpoint protection blocks the copy, that is the answer:
+# nothing here retries around it.
 $ErrorActionPreference = 'Stop'
 $tool = 'github:ArrushC/workstation'
 
@@ -29,10 +32,10 @@ try {
     }
     & (Join-Path $where 'ws.exe') activate
     if ($LASTEXITCODE -ne 0) {
-        [Console]::Error.WriteLine("ws activate: the pointer was NOT updated (the reason is above); it is as it was. README: 'When ws is missing, stale or not ours'")
+        [Console]::Error.WriteLine("ws activate: FAILED (the reason is above, with what state the pointer is in). The bootstrap carries on: nothing provisions through it. To put it right: README, 'When ws is missing, stale or not ours'")
     }
 }
 catch {
-    [Console]::Error.WriteLine("ws activate: the pointer was NOT updated ($($_.Exception.Message)); it is as it was. README: 'When ws is missing, stale or not ours'")
+    [Console]::Error.WriteLine("ws activate: FAILED: it could not be started ($($_.Exception.Message)), so the pointer was not touched by this run. The bootstrap carries on. To put it right: README, 'When ws is missing, stale or not ours'")
 }
 exit 0

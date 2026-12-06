@@ -272,3 +272,31 @@ when the hooks switch, and 0.1.7 knows these forms.
 **Blockers:** none known in the repository. What stands between the merge and "stage 8
 done" is the native-host acceptance in "Native-host verification still owed" above, with
 endpoint security observed and recorded at each step, and not worked around if it objects.
+
+## Stage 8 native-host acceptance (read-only; the owner's, after the merge)
+
+Tied to whichever release the checkout pins when it is run: every version below is read from
+`config.toml`, not written here. Nothing in it edits a dotfile, a baseline, a backup or a
+setting: the hook is run with a scratch state directory, and nothing is moved or deleted.
+What needs a changed file or an injected failure (a backup that cannot be made, a missing
+binary, a foreign or missing pointer) is shown where it can be done safely: the `hooks` case
+of `scripts/ws-install-check.{sh,ps1}` on throwaway EL8 and EL9 containers and a Windows
+runner with the real release, and a scratch home on the WSL host.
+
+Four things are recorded separately on each host:
+
+1. **Installation**: the update's own exit status, and that the pinned version is installed.
+2. **Hook execution**: the pre-apply line in the update's output, and the hook's exit status
+   when run again with a scratch state directory.
+3. **Pointer activation**: `ws activate`'s own exit status (not the task's, which is always
+   0), and that the pointer is the pinned release.
+4. **Endpoint security**: what it did at the install, at the copy being written (Windows),
+   and at the pointer's first run; whether anything was delayed, blocked or quarantined. If
+   it blocks activation, that is recorded as the result. It is not worked around.
+
+The commands are in the stage 8 hand-over to the owner.
+
+**Before stage 9, required by the owner:** representative Windows upgrade-path verification
+(old revisions' `update.ps1` reaching `mise bootstrap` exactly once), on a runner or in
+scratch, never destructively on a real workstation. The historical upgrade matrix covers
+Linux only.

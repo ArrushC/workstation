@@ -300,7 +300,7 @@ case_hooks() {
     bad hooks "the activation task failed a bootstrap over a file that is not ours"
     return
   }
-  grep -q 'was NOT updated' "$HOME/.hook.out" && [ "$(cat "$link")" = "my own ws" ] || {
+  grep -q 'ws activate: FAILED' "$HOME/.hook.out" && [ "$(cat "$link")" = "my own ws" ] || {
     say
     bad hooks "a file that is not ours at $link was not left alone, or it was not said"
     return

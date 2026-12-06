@@ -188,7 +188,7 @@ function Test-Hooks {
     [IO.File]::WriteAllText($copy, 'my own ws.exe')
     $run = Invoke-Hook 'ws-activate-win'
     if ($run.Code -ne 0) { Write-Bad 'hooks' "the activation task failed a bootstrap over a file that is not ours: $($run.Out)"; return }
-    if ($run.Out -notmatch 'was NOT updated' -or [IO.File]::ReadAllText($copy) -ne 'my own ws.exe') { Write-Bad 'hooks' "a ws.exe that is not ours was not left alone, or it was not said: $($run.Out)"; return }
+    if ($run.Out -notmatch 'ws activate: FAILED' -or [IO.File]::ReadAllText($copy) -ne 'my own ws.exe') { Write-Bad 'hooks' "a ws.exe that is not ours was not left alone, or it was not said: $($run.Out)"; return }
     # Moved aside, the pointer is put back.
     Remove-Item -Force $copy
     $run = Invoke-Hook 'ws-activate-win'

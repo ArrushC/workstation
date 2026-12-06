@@ -148,7 +148,9 @@ class SnapshotHook(Scratch):
         self.assertIn("ws activate\n", p.calls)
         p = self.task("ws-activate", "echo 'ws activate: refused' >&2; exit 1")
         self.assertEqual(p.returncode, 0)
-        self.assertIn("was NOT updated", p.stderr)
+        self.assertIn("ws activate: FAILED", p.stderr)
+        # It promises nothing about the pointer's state: that is ws activate's own to say.
+        self.assertNotIn("as it was", p.stderr)
         p = self.task("ws-activate", "exit 0", where=1)
         self.assertEqual(p.returncode, 0)
         self.assertIn("is not installed", p.stderr)

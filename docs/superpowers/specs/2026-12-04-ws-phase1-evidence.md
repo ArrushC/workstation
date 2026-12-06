@@ -1508,7 +1508,7 @@ as a bootstrap hook runs them:
 | The post-apply task | passes; the baseline is recorded | the same |
 | Activation | `~/.local/bin/ws` is a link to mise's install and runs the pinned version | `%LOCALAPPDATA%\workstation\bin\ws.exe` has the SHA-256 of mise's `ws.exe`, runs the pinned version, and nothing is left beside it |
 | Again | "already active" | the same |
-| Somebody's own file there | left exactly as it was; the task says `was NOT updated` and does not fail | the same |
+| Somebody's own file there | left exactly as it was; the task says `ws activate: FAILED` and does not fail | the same |
 | The pointer removed | put back | the same |
 
 That is the first time the released binary's activation, and the copy pointer, have run
@@ -1530,8 +1530,10 @@ that records what it is asked. For each: `mise run update` is dispatched once, `
 bootstrap` is reached exactly once, by the pulled copy, with the checkout at the tip;
 nothing is asked of mise twice; the tip's hook tasks are in place. 81 checks. It fails when
 it should: a second `mise bootstrap` added to `tasks/update` fails two checks per revision.
-**Linux only**: `update.ps1` is not run across history (it is unchanged by this stage, and
-there is no Windows host to run old revisions on).
+**Linux only**: `update.ps1` is not run across history (it is unchanged by this stage).
+The owner requires representative Windows upgrade-path verification before stage 9, without
+destructive testing on a real workstation: old revisions' `update.ps1` on a Windows runner
+against stand-ins, as this matrix does for `tasks/update`. Not done yet.
 
 **The Python suite** (151, both ways): the test that held the old rule ("only 3 stops the
 bootstrap") is replaced by three: the pre-apply task stops on anything but success (exit 1,
@@ -1570,9 +1572,22 @@ the activation scripts on every failure path, the Windows additions as PowerShel
   containers, on CI's Windows runner and in a scratch home here. The owner's acceptance on
   the EL8 host, the WSL host and the Windows host is the stage's own next step.
 - Endpoint security, on any host, at any step: the install, the copy being written into
-  the pointer directory, its first run. If it blocks the copy, `ws activate` reports it
-  and changes nothing; nothing here retries or works around it.
+  the pointer directory, its first run. If it blocks the copy, `ws activate` reports it,
+  and its own message says what state the pointer is in; nothing here retries or works
+  around it.
 - An update with no network after a new pin has been pulled: the pre-apply task cannot
   install the pinned `ws` and stops the apply, and no override gets past that (stated in
   the README). The exposure is an update whose `git pull` worked and whose download did not.
 - `update.ps1` across history (above).
+
+**After the owner's review of the stage 8 PR** (before the merge):
+
+- The activation wrappers said the pointer "is as it was" after any failure. That is not
+  always so: on Windows a running copy is replaced in two moves, and if the second fails and
+  the old copy cannot be put back, `ws.exe` is missing (`ws activate` says so and where the
+  old one is). The wrappers now say only `ws activate: FAILED`, that the bootstrap carries
+  on, and where to look; the state is left to `ws activate`'s own message. README likewise.
+- The native-host acceptance first proposed edited a real dotfile and copied the repo's
+  version back over it, which would have discarded a local modification already there. It
+  is replaced by one that reads and does not write (in the readiness assessment): what
+  needs a mutation or an injected failure is shown in scratch and CI, where it already is.
