@@ -892,7 +892,7 @@ wrapper, which installed 0.1.5 through mise under `locked = true` (0.8 s), ran i
 snapshot (the local edit was backed up), the apply went ahead, and the post hook recorded
 the baseline.
 
-**Windows has no stage 8 form yet.** Its hook is a cmd one-liner today, and the wrapper has
+**Windows had no stage 8 form at 0.1.6** (it has one in 0.1.7: see the last section). Its hook is a cmd one-liner today, and the wrapper has
 to find the pinned binary through mise, fail closed, and cope with a profile path outside
 ASCII. That wants a short PowerShell task rather than cmd, and it has not been written or
 tried on a Windows host. The owner has approved a compatibility release before stage 8 for
@@ -1239,7 +1239,8 @@ lives in `ws-release.yml`, which is a release input: changing it means a new exe
 release for a workflow change. It is to go in with the next release there is a reason for
 (the compatibility release before stage 8). Until then a promotion after an approval needs
 `gh pr update-branch <pin PR>` by hand, as here; a pin PR opened for a new release is
-rebuilt on main by the job and does not.
+rebuilt on main by the job and does not. (Done in 0.1.7, another way: an approval makes
+the job rewrite the branch. Last section.)
 
 **A test the pin itself broke.** `the_real_checkout_with_a_pin_passes` copies the real
 checkout and adds a pin to it. With the pin merged the copy already has one, the added
@@ -1249,8 +1250,7 @@ Nothing ran the Rust suite on the pin's merge (its paths are not the pin's), so 
 carried this since `762ce8b`, and any pull request that touches the Rust workflow's paths
 shows it. The fix is two lines in `crates/ws/tests/`, which is a release input: it goes in
 with the next release (the compatibility release before stage 8), together with the pin
-job's branch update. Until then `ws-ci` is red on that one test wherever it runs, the
-pull request that recorded this included.
+job's branch update. Until then `ws-ci` was red on that one test wherever it ran. (Repaired in 0.1.7, last section.)
 
 **WSL host, in scratch form** (AlmaLinux 9.8 under WSL2, glibc 2.34, a local account,
 mise 2026.12.0). A copy of `main` at the pin, with this host's `miserc.toml` and
@@ -1278,7 +1278,161 @@ pointed at a scratch directory (the live checkout here is still several stages b
 | The real state directory and the live checkout | byte-for-byte and status-for-status unchanged before and after |
 | `~/.local/bin/ws` | does not exist: nothing activated |
 
-**Not verified here:** an ordinary `ws update` on this host (it is the owner's to run, and
-agents do not bootstrap the real home); the native EL8 host and the Windows host, whose
-checks are the owner's (the commands are in the stage 7.2 hand-over); endpoint security on
-either.
+**The native hosts, by the owner** (2026-12-06, after an ordinary `ws update` on each; the
+read-only commands of the stage 7.2 hand-over, with `WS_STATE_DIR` a scratch directory):
+
+| | Linux host | Windows host |
+|---|---|---|
+| Platform | Red Hat Enterprise Linux 8.10, glibc 2.28, a directory-backed account | Windows 11 Business, PowerShell 7.7.0 |
+| Installed, through the pin | `ws 0.1.6 (c4e46ba264fc)` | `ws 0.1.6 (c4e46ba264fc)` |
+| `ws check-repo ~/.config/mise` | passed, exit 0 | passed, exit 0 |
+| `ws status --json` | 47 files, all `applied`, exit 0 | 47 files, all `applied`, exit 0 |
+| `ws reconcile --list` | nothing to do | nothing to do |
+| `ws baseline status` (scratch state) | 109 files recorded | 120 files recorded |
+| The pointer | `~/.local/bin/ws` absent | `ws.cmd` absent |
+| The hooks | the Python snapshot hook still in place | not reported |
+
+The owner accepted these as stage 7.2's native-host verification. **Endpoint security was
+not recorded on either host, so nothing is claimed about it**: the binary installed and
+ran, and what the endpoint software made of it is not known.
+
+**Not verified:** an ordinary `ws update` on the WSL host by the agent (agents do not
+bootstrap the real home); endpoint-security behaviour on any host.
+
+## The compatibility release before stage 8 (0.1.7)
+
+Nothing in it switches a hook, activates a pointer or changes a wrapper. It gives the
+binary the Windows forms stage 8 needs, and repairs what the first pin showed.
+
+### The Windows pre-apply hook wrapper
+
+The same architecture as Linux: the task finds the binary this checkout pins through mise
+every time, never through the pointer, installs it when it is absent, and anything but
+success stops the apply.
+
+- The task, declared in `config.windows.toml` as today's is:
+  `run_windows = 'pwsh -NoProfile -ExecutionPolicy Bypass -File "{{ xdg_config_home }}/mise/scripts/ws-dotfiles-snapshot.ps1" || exit /b 3'`.
+  mise runs that through cmd, so PowerShell not starting at all is exit 3 too.
+- The script (`tests/fixtures/hooks/ws-dotfiles-snapshot.ps1`, embedded in the binary as the
+  form; stage 8 copies it to `scripts/`) asks `mise where` through a pipe it opens itself and
+  reads as UTF-8, so the install directory is read right whatever the console's code page
+  is; runs `<dir>\ws.exe baseline snapshot`; exits 3 on any status but 0, on any exception
+  (mise missing, the binary missing or not a program), and when the tool cannot be installed.
+- The post-apply twin (`ws-dotfiles-baseline.ps1`, `|| exit /b 0`) never fails a bootstrap.
+- The gate knows the form as it knows the Linux one: the hook line, the task's
+  `run_windows` exactly with no other key, and the script whole (line ends aside, which
+  PowerShell does not mind and a Windows checkout changes). Each OS is judged alone, so
+  stage 8 may switch one before the other (`a_tree_with_one_os_in_the_native_form_passes`).
+  Nine more broken trees (149 in all): a byte of the script or of a comment changed, the
+  script missing, `|| exit /b 3` weakened or removed, another script named, a key added to
+  the task, the post script changed or missing.
+
+Under the real, pinned mise 2026.12.0 on Windows (`crates/ws/tests/native_hook_windows.rs`,
+on GitHub's `windows-latest`; CI installs mise there now and the tests fail rather than
+skip without it). Every path in these tests has a space and characters outside ASCII in it
+(`ws hook déjà 用户 …`), mise's install directory included.
+
+| Case | Outcome |
+|---|---|
+| the pinned binary exits 0 | the apply happens; both hooks ran the pinned binary, in order, with exactly `baseline snapshot` and `baseline record` |
+| it exits 3, 1 or 2; it ends with the status of a killed program (`0xC000013A`); it exits with a status above 255 | the bootstrap fails, the file is not overwritten, the post hook does not run |
+| the binary is missing from its install directory; a file is there that is not a program | the same |
+| the pinned release is not installed and cannot be installed | the same |
+| PowerShell is not on `PATH` | the same (cmd's `|| exit /b 3`); with it back, the same host goes through |
+| the pointer directory, first on `PATH`, holds a `ws.exe` that would let the apply through; the pinned one says stop | stops, and it was the pinned one that was asked |
+| no pointer at all | the pinned binary runs all the same |
+| a second bootstrap after a successful one | the snapshot runs again, and a failure then stops it |
+| this build standing as the pinned release, a local edit with no baseline | backed up, applied, baseline recorded |
+| the same with the backup directory unwritable | `PRE-APPLY BACKUP FAILED`, the bootstrap fails, the edit is intact |
+
+Found while making those tests run, and worth knowing: mise on Windows takes the home
+directory from the system, not from `USERPROFILE`. The first run rendered
+`{{ xdg_config_home }}` as the runner's real profile, where the script was not, and the
+task **failed closed** (exit 3) rather than passing. The tests give mise the scratch
+directory explicitly (`XDG_CONFIG_HOME`, a dotfile target written out in full).
+
+The two scripts were also run on Linux under PowerShell 7.7.0 against the real mise, in a
+directory named `ps hook déjà 用户`: success passes; exit 3, exit 1, a killed program, a
+file that is not executable, a missing binary, a tool that cannot be installed and no mise
+on `PATH` are each exit 3; the post script is exit 0 in all of them. PSScriptAnalyzer is
+clean on both (they are in `scripts/check-ps.ps1`'s list).
+
+### The Windows pointer: a copy, not a path
+
+The owner's requirement was a pointer that works whatever the profile directory is called.
+Up to 0.1.6 the Windows pointer was a file holding the binary's path (`ws.path`) and a
+batch launcher (`ws.cmd`) that read it in the console's code page; `ws activate` refused a
+path outside ASCII rather than write one the launcher would misread. Now it is a copy of
+the binary at `%LOCALAPPDATA%\workstation\bin\ws.exe`.
+
+- **No path is stored, so none can be misread.** Spaces and characters outside ASCII in
+  the profile or install directory are like any others; arguments and the exit status are
+  the program's own; cmd, PowerShell and any other caller start it the same way. It is how
+  `ccline` and `herdr-core` are already put in place on Windows.
+- **Whose it is, is its content.** The record (`<state>/ws-pointer`) holds the SHA-256 of
+  each copy this program put there. A `ws.exe` is replaced only when its content is in the
+  record or is already this binary's; anything else is refused and left exactly as it was.
+- **Written whole.** The copy is written under a temporary name, flushed, read back and
+  compared with what was read from the binary, then renamed into place.
+- **A copy that is running** cannot be replaced on Windows, but can be renamed: it is moved
+  aside, the new one moved in, and the old one cleared once it has stopped. If the new one
+  cannot be moved in, the old one is put back.
+- **This decision departs from the design as first written**, which had the two files, and
+  it is recorded in the design (5.3). The alternative that keeps a path file is to have
+  each shell read it as UTF-8 and drop the batch launcher; it leaves no single thing every
+  caller can start, and it is more code in four places. The cost of the copy: the file is
+  the size of the binary, and an activation writes a new program file, which an endpoint
+  scanner may inspect (it waits out a scanner holding the new file for up to a second, as
+  the launcher writer does).
+
+| Property | Test |
+|---|---|
+| Written once, moves with the version, nothing left beside it; the record holds a hash and no path | `the_copy_is_written_once_and_moves_with_the_version` |
+| Every directory name in these tests has spaces and characters outside ASCII | all of them; on Windows `activate_puts_a_copy_that_runs_from_any_directory_name` |
+| Runs from such a directory, started directly, by cmd and by PowerShell; an argument with a space, `!`, `%` and non-ASCII characters arrives whole; exit statuses 0, 1 and 2 are passed on | the same (Windows CI) |
+| Never over somebody else's: another program of that name, an empty file, a directory, a link, a copy of ours changed by hand since; a file that only looks like one of our temporaries stays | `the_copy_is_never_written_over_somebody_elses`; through the program on Windows, `activate_leaves_a_foreign_copy_alone_and_finishes_an_interrupted_one` |
+| An interrupted activation: stopped before the rename, after it, between the two renames of the running-copy case, before anything was in place; the record lost | `an_interrupted_activation_is_finished_by_the_next`; on Windows through the program, the same test as above |
+| A copy that cannot be replaced in place is moved aside; if the new one cannot be moved in the old one is put back; if nothing can be moved nothing changes | `a_copy_that_cannot_be_replaced_in_place_is_moved_aside` |
+| The same with a copy that really is running, on Windows | `a_running_copy_is_moved_aside_for_the_new_one` (Windows CI) |
+| Two at once, 60 rounds of two threads and 40 of two processes; a bounded wait for the lock | `two_copy_activations_at_once_leave_a_pointer_the_record_names`, `two_binaries_activated_at_once_never_leave_a_pointer_nobody_owns`, `an_activation_gives_up_when_another_holds_the_lock_too_long`, `an_activation_gives_up_when_the_lock_is_held_too_long` |
+| A binary that is missing or empty is not activated | `a_binary_that_is_missing_or_empty_is_not_activated` |
+
+The Linux pointer (the link) is unchanged.
+
+### What the first pin showed, repaired
+
+- **`the_real_checkout_with_a_pin_passes`** assumed an unpinned checkout. It now makes both
+  trees from whichever the checkout is: with the pin taken out (which must pass for as long
+  as nothing in the tree runs the binary, and after that may only complain of the missing
+  tool entry) and with this build's version pinned (which must pass), and then the wrong
+  pin, which must be one finding.
+- **Why the pin's merge did not run the Rust suite.** `ws-ci.yml` ran for the crates, the
+  workflows and `scripts/ws/`. The suite also reads the checkout it is in: the three
+  configs, `tasks/`, the shell files, the Windows profiles. A pin changes `config.toml`
+  and nothing on that list, so nothing ran. The workflow now runs for those parts of the
+  checkout as well, on pull requests and on `main`. None of them is a release input, so a
+  pin, a task or a dotfile still cannot start a release
+  (`ci_runs_when_what_the_real_checkout_tests_read_changes` holds both halves). CI also
+  runs every test binary now, not only up to the first that fails.
+- **An approval no longer marks a pin PR ready as it stands.** `scripts/ws-pin-state.sh`
+  answers `rewrite` where it answered `promote`: the branch is written again on `main` as
+  it is (the step every new release already takes), then marked ready and retitled, so
+  every check runs on that base. There is no `promote` any more (checked over every
+  combination of its inputs), and `the_pin_job_readies_only_a_branch_it_has_rewritten`
+  holds the workflow to it. **Tested logic, not a live run**: production is approved
+  already, so this path runs again only if the approval is withdrawn and given back.
+- `production-pin` asks the base branch (above), which stands.
+
+Suites at this point: Rust 324 on Linux and 280 on Windows in CI; Python 149 both ways; 132
+checks of the pin scripts; PSScriptAnalyzer over 25 scripts.
+
+**Not verified:**
+
+- Anything of this on a real Windows host: the wrapper and the copy have run on GitHub's
+  Windows runner and nowhere else. In particular not under endpoint security, which may
+  hold or inspect a program file written into `%LOCALAPPDATA%\workstation\bin`.
+- A profile directory whose name has cmd's own special characters (`%`, `&`, `^`) in it.
+  The task's command puts the script's path in double quotes; a `%NAME%` that happens to be
+  a variable would be expanded by cmd. Such a host would fail closed (the script is not
+  found), not pass.
+- The pin job's rewrite on approval, live (above).

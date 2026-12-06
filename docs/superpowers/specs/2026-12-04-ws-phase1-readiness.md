@@ -177,17 +177,15 @@ Merging the first pin changes no behaviour: nothing in the tree runs the binary 
 stage 8. The step that changes behaviour is stage 8, and its own acceptance (hooks through
 the binary on real hosts) is not part of this assessment.
 
-**For stage 8, required first:**
+**For stage 8, required first** (both are in 0.1.7; see the end of this file):
 
-1. **The Windows hook wrapper.** Linux has its stage 8 form in 0.1.6. Windows does not: it
-   needs a wrapper that finds the pinned binary through mise and fails closed, written and
-   tried on Windows, and then a compatibility release that knows it (approved by the owner).
-   Until then the Windows hooks stay through the Python.
-2. **Windows profile paths outside ASCII** (the owner's requirement). `ws activate` refuses
-   such a path today. The answer is to be Unicode-safe (PowerShell reading the path as
-   text), in the same release as the Windows wrapper, not a restriction on profiles.
-3. On Windows, anything that runs the launcher must reach it by its full path (or `call`
-   it from a batch file), and `ws activate` must be started by the binary's versioned path.
+1. **The Windows hook wrapper.** Done in 0.1.7: a task that runs a PowerShell script which
+   finds the pinned binary through mise and fails closed, tried under real mise on a
+   Windows runner.
+2. **Windows profile paths outside ASCII** (the owner's requirement). Done in 0.1.7: the
+   pointer is a copy of the binary and stores no path.
+3. Stage 8 itself must still be shown on the real hosts, the Windows one above all: nothing
+   of 0.1.7 has run on a real Windows host.
 
 ## Where it stands after stage 7.2
 
@@ -196,14 +194,42 @@ the binary on real hosts) is not part of this assessment.
   workflow passes on it. The released binary installs through mise and runs its gate and
   its read-only commands on the WSL host in scratch form.
 - **Found by doing it:** the `production-pin` check could read a merge older than the
-  approval. Fixed on the check's side with no release. The pin job bringing the branch up
-  to date before it marks a PR ready is queued for the next release, because that
-  workflow is a release input.
-- **Known red:** one Rust test (`the_real_checkout_with_a_pin_passes`) assumed an unpinned
-  checkout and fails now that `main` is pinned. Test-only, but under `crates/ws`, so its
-  fix waits for the next release too; `ws-ci` shows it on any PR that touches Rust paths.
-- **Still the owner's:** `ws update` and the read-only checks on the native EL8 host and
-  the Windows host, with what endpoint security says.
+  approval (fixed on the check's side), and the pin itself broke a Rust test that nothing
+  ran (both repaired in 0.1.7, with the CI trigger that would have run it).
+- **The native hosts** (by the owner, 2026-12-06): `ws 0.1.6` installed through the pin on
+  Red Hat Enterprise Linux 8.10 (glibc 2.28, a directory-backed account) and on Windows 11
+  (PowerShell 7.7.0); `check-repo` passed and the read-only commands ran on both. Endpoint
+  security was not recorded on either, and nothing is claimed about it.
 - **Nothing runs the binary.** Hooks and wrappers are the Python's; no pointer exists.
-- **Before stage 8, mandatory:** the Windows hook wrapper and the Unicode-safe pointer, in
-  a compatibility release, which is also where the pin job's branch update goes.
+- **Before stage 8, mandatory:** the Windows hook wrapper and the Unicode-safe pointer.
+  Both are in the compatibility release, 0.1.7 (below).
+
+## Where it stands at 0.1.7 (the compatibility release before stage 8)
+
+Prepared; not activated. Merging it releases 0.1.7 and opens a pin PR, which is the
+owner's to merge like any other.
+
+| | State |
+|---|---|
+| Windows pre-apply wrapper | Written; the gate knows it; shown under real mise on a Windows runner to stop the apply in ten ways and to run from paths outside ASCII. Not run on a real Windows host |
+| Windows pointer | A verified copy of the binary, known by its SHA-256: no stored path. Shown on a Windows runner from a directory with spaces and non-ASCII characters, by cmd and PowerShell, with a running copy replaced and an interrupted activation finished. Not run on a real Windows host |
+| Linux wrapper and pointer | Unchanged from 0.1.6 |
+| Pin job | An approval rewrites the pin branch on current `main` before the PR is marked ready. Tested logic; not run live |
+| CI | The Rust suite runs when the parts of the checkout it reads change; mise is installed on Windows too |
+
+**A decision in this release for the owner:** the Windows pointer is a copy of the binary
+where the design had a path file and a batch launcher. The reasons and the alternative are
+in the evidence file; the design's 5.3 is amended to say so.
+
+**Remaining before stage 8 can be called ready:**
+
+1. 0.1.7 released and pinned (the pin PR's own checks, the owner's merge).
+2. The real Windows host: the wrapper and the copy have only ever run on a CI runner. Stage
+   8's own acceptance is where they first meet a real profile and endpoint security.
+3. Stage 8's plan items that are not the binary's: `tasks/ws-activate`, the launchers
+   installing the tool before `mise bootstrap`, the README's recovery section
+   (`WS_NO_BACKUP=1`), the upgrade matrix.
+
+**Limitations that stand:** as listed above, and for Windows: a profile directory with
+cmd's special characters in its name would fail closed in the hook task, not pass; an
+activation writes a program file, which endpoint software may hold or inspect.
