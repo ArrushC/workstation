@@ -65,7 +65,7 @@ expect "ws templates windows" "dotfiles/windows/Documents/PowerShell/Microsoft.P
 
 # ws, tool-env, the templates job's own scripts, the shared shell library.
 expect "ws templates windows" "scripts/ws/wslib/agent.py"
-expect "ws templates windows" "scripts/ws/tests/test_store.py scripts/test-ws.sh"
+expect "ws templates windows" "scripts/ws/tests/test_palette.py scripts/test-ws.sh"
 expect "tool_env" "scripts/tool-env.py"
 expect "tool_env" "environments/python/uv.lock scripts/test-tool-env-real.py"
 expect "templates" "scripts/check-templates.sh"

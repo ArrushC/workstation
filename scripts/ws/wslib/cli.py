@@ -3,27 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
-import traceback
 
 COMPLETED = ("reconcile", "open", "apply", "help", "health", "actions", "edit", "diff", "status",
              "record", "update", "runs", "services", "debug", "bench", "resume", "backup")
 SUBCOMMANDS = (*COMPLETED, "baseline", "complete")
-
-
-def _reconcile_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ws reconcile", description=(
-        "Review each managed dotfile that differs from the repo, and record, apply, merge, edit "
-        "or skip it. Without options: an fzf picker with a diff preview."))
-    p.add_argument("--list", action="store_true", help="print what differs and why, then exit")
-    p.add_argument("--json", action="store_true", help="the same as JSON")
-    p.add_argument("--record", nargs="+", metavar="PATH", help="copy these live files into the repo (copy entries only)")
-    p.add_argument("--apply", nargs="+", metavar="PATH", help="replace these live files with the repo's version")
-    p.add_argument("--merge", nargs="+", metavar="PATH", help="three-way merge these (needs a baseline)")
-    p.add_argument("--yes", action="store_true", help="don't ask before each change (diffs still print)")
-    p.add_argument("--backups", action="store_true", help="list the backups and how to restore each file")
-    return p
 
 
 def _open_parser() -> argparse.ArgumentParser:
@@ -42,13 +26,6 @@ def _open_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefs", action="store_true", help="edit projects.toml (roots, editor, layout, startup)")
     p.add_argument("--preview", action="store_true", help=argparse.SUPPRESS)
     return p
-
-
-def _apply_parser() -> argparse.ArgumentParser:
-    return argparse.ArgumentParser(prog="ws apply", description=(
-        "Apply the repo's dotfiles to this home (wsa). A file the apply would overwrite that was "
-        "edited here, or that differs with no baseline to tell, is shown with its diff first, and "
-        "ws asks (it refuses when it can't ask). Other options go to mise bootstrap."))
 
 
 USAGE = """\
@@ -94,27 +71,23 @@ def _main(argv: list[str]) -> int:
     cmd = argv[0] if argv and argv[0] in SUBCOMMANDS else ""
     rest = argv[1:] if cmd else argv
     # Every dispatch in this program ends here, the palette's `ws` actions included, so this
-    # is the one place a ported command is handed to the ws binary (crates/ws).
+    # is the one place a command the ws binary owns (crates/ws) is handed to it. This
+    # program has no copy of any of them.
     #
     # - The binary started this program: it listed its own commands (BINARY_NATIVE), and
-    #   exactly those go back to it. A command it did not list is one that binary does not
-    #   have (it is older than this checkout), so it cannot be sent there; the copy below
-    #   serves it, as it always has.
+    #   those go back to it. A ported command it did not list is one that binary is too old
+    #   to have; sending it there would only bring it back here, so it stops with the way
+    #   to a newer one.
     # - No binary started this program: a shell opened before the wrappers switched is still
     #   running ws.py itself. Every ported command goes to this host's active binary, and
-    #   with none there it fails with the way to get one. It never runs the copy below.
+    #   with none there it fails with the way to get one.
     from . import core
 
-    if cmd and core.BINARY and cmd in core.BINARY_NATIVE:
+    if cmd and (cmd in core.PORTED or cmd in core.BINARY_NATIVE):
+        if core.BINARY and cmd not in core.BINARY_NATIVE:
+            return core.die(f"ws {cmd} is the ws program's now, and the one that started this ({core.BINARY}) is "
+                            f"too old to have it: {core.UPDATE} brings it up to date", 127)
         return core.native(argv)
-    if cmd in core.PORTED and not core.BINARY and not core.PYTHON_COPY:
-        return core.native(argv)
-    if cmd == "baseline":
-        return baseline(rest)
-    if cmd in ("edit", "diff", "status", "record", "update"):
-        from .commands import delegated
-
-        return delegated(cmd, rest)
     if cmd in ("services", "debug"):
         from .workflows import main as workflows
 
@@ -123,18 +96,10 @@ def _main(argv: list[str]) -> int:
         from importlib import import_module
 
         return import_module(f".{cmd}", __package__).main(rest)
-    if cmd == "reconcile":
-        from .reconcile import main as reconcile
-
-        return reconcile(_reconcile_parser().parse_args(rest))
     if cmd == "open":
         from .workspace import main as open_main
 
         return open_main(_open_parser().parse_args(rest))
-    if cmd == "apply":
-        from .apply import main as apply_main
-
-        return apply_main(_apply_parser().parse_known_args(rest)[1])
     if cmd == "help":
         from .catalog import help_text, load
 
@@ -144,8 +109,6 @@ def _main(argv: list[str]) -> int:
         from .palette import health
 
         if rest:
-            from . import core
-
             if rest == ["--help"] or rest == ["-h"]:
                 print("usage: ws health [--report]\nInteractive health findings and repairs; --report runs the mise health task only.")
                 return 0
@@ -162,103 +125,6 @@ def _main(argv: list[str]) -> int:
     from .palette import main as palette
 
     return palette(rest)
-
-
-# `ws baseline snapshot`'s exit status when a file the apply would overwrite couldn't be
-# backed up. The pre-dotfiles tasks pass this one status through, and mise then stops the
-# bootstrap before the dotfiles phase (and everything after it); every other outcome is 0.
-STOP_APPLY = 3
-
-
-def baseline(args: list[str]) -> int:
-    """The bootstrap hooks: `record` after every dotfiles apply (post-dotfiles), `snapshot`
-    before it (pre-dotfiles). `record` never fails a bootstrap. `snapshot` fails it (STOP_APPLY)
-    only when a file the apply would overwrite couldn't be backed up; a check that couldn't run
-    says so and lets the apply go ahead, since no file is then known to need a backup."""
-    from . import core
-    from .baseline import Store
-    from .dotfiles import load, record_agreed, snapshot, wrong_kind
-
-    what = args[0] if args else "status"
-    try:
-        store = Store()
-        if what == "status":
-            print(f"{store.index_path}: {len(store.files)} file(s) recorded"
-                  + (f" ({store.problem}: read-only here)" if store.read_only else "")
-                  + (f" (damaged: {store.problem})" if store.problem and not store.read_only else ""))
-            return 0
-        if what == "snapshot" and os.environ.get("WS_BACKED_UP") == "1":
-            return 0  # wsa or ws reconcile backed up what this apply overwrites, and stops if it can't
-        model = load(store, render_templates=False)
-        if model.errors:
-            if what == "snapshot":
-                _no_snapshot(f"the check couldn't run: {model.errors[0]}")
-            else:
-                print(f"ws baseline: not recorded ({model.errors[0]})", file=sys.stderr)
-            return 0
-        if what == "record":
-            n = record_agreed(model, store, "apply")
-            if n:
-                print(f"ws: dotfile baselines updated ({n})")
-        elif what == "snapshot":
-            wrong = wrong_kind(model)
-            if wrong:
-                # Not "the check couldn't run, go ahead": mise, forced, replaces these whole.
-                print(core.paint(
-                    "ws: PRE-APPLY CHECK FAILED: " + "; ".join(wrong) + ". The apply is stopped, so nothing "
-                    "there is replaced without a backup. Move it aside, then run it again; to let mise "
-                    "replace it without one, set WS_BACKED_UP=1 for that run.", "red", on=core.color_on(sys.stderr)),
-                    file=sys.stderr)
-                return STOP_APPLY
-            b, failed = snapshot(model, store)
-            if b.saved:
-                print(f"ws: backed up {snapshot_words(b.counts())} the apply may overwrite: {b.dir}")
-                print("    (ws reconcile --backups lists them with restore commands)")
-            if failed:
-                print(core.paint(
-                    "ws: PRE-APPLY BACKUP FAILED: couldn't copy "
-                    + "; ".join(f"{core.tilde(f)} ({why})" for f, why in failed)
-                    + ". The apply is stopped, so they aren't overwritten without a backup. Keep them with "
-                    "ws reconcile (record or merge), or fix what stopped the backup, then run it again; to "
-                    "overwrite them without one, set WS_BACKED_UP=1 for that run.", "red", on=core.color_on(sys.stderr)),
-                    file=sys.stderr)
-                return STOP_APPLY
-            if not b.saved:
-                print(f"ws: pre-apply backup: nothing to back up ({len(model.items)} managed file(s) checked, "
-                      "no local edit the apply could overwrite)")
-        else:
-            print(f"ws baseline: unknown action {what!r} (record, snapshot, status)", file=sys.stderr)
-            return 2
-    except Exception as e:  # noqa: BLE001 (before any file is known to need a backup)
-        if what == "snapshot":
-            _no_snapshot(f"{type(e).__name__}: {e}")
-        else:
-            print("ws baseline: failed (the bootstrap carries on):", file=sys.stderr)
-        traceback.print_exc(limit=3)
-    return 0
-
-
-def _no_snapshot(why: str) -> None:
-    """The pre-apply check didn't get as far as knowing what the apply overwrites, so nothing
-    was backed up and the apply goes ahead: say so, distinct from "nothing to back up"."""
-    from . import core
-
-    print(core.paint(f"ws: no pre-apply backup: {why}. The apply goes ahead without one, so a local edit it "
-                     "overwrites may not be recoverable.", "yellow", on=core.color_on(sys.stderr)), file=sys.stderr)
-
-
-def snapshot_words(counts: dict[str, int]) -> str:
-    """What a pre-apply snapshot kept, without calling a file a local edit when there was no
-    baseline to say so: "2 local edit(s)", "4 file(s) with no baseline", or both."""
-    from .baseline import LOCAL_EDIT, NO_BASELINE
-
-    local, unknown = counts.get(LOCAL_EDIT, 0), counts.get(NO_BASELINE, 0) + counts.get("", 0)
-    parts = []
-    if local:
-        parts.append(f"{local} local edit(s)")
-    if unknown:
-        parts.append(f"{unknown} file(s) that differed from the repo with no baseline to tell whether they were edits")
-    return " and ".join(parts) or "0 files"
 
 
 def complete(words: list[str]) -> int:

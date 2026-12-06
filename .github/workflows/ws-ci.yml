@@ -2,7 +2,8 @@ name: ws-ci
 # The Rust workspace (crates/): format, lints and tests on both OSes, and the version rule.
 # lint.yml covers everything else and does not build Rust; its scope map (scripts/ci-scope.sh)
 # gives these paths no job of its own. scripts/ws/** is here because the tests hold the
-# binary's and the Python's command lists equal. Installing the released binary is
+# binary's and the Python's command lists equal, and because the Python suite runs here
+# through the binary. Installing the released binary is
 # ws-compat.yml's job, on every pull request.
 on:
   pull_request:
@@ -71,8 +72,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The comparisons with the Python implementation (tests/differential.rs,
-      # tests/store_interop.rs) need a Python 3.11+; in CI they fail rather than skip.
+      # A Python 3.11+ for the tests that hand a command to one (tests/forward_windows.rs),
+      # the one that drives a terminal (tests/apply.rs) and the Python suite below; in CI
+      # those tests fail rather than skip.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -87,6 +89,17 @@ jobs:
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
       - run: cargo test --workspace --locked --no-fail-fast
+      # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
+      # binary just built: the Python has no copy of a native command, so the tests that run
+      # one need a binary, and lint's run of this suite (scripts/test-ws.sh) skips them. Here
+      # nothing may be skipped. Linux only: the suite's stand-ins are bash scripts.
+      - name: The Python suite through this binary
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q zsh fzf >/dev/null
+          cd scripts/ws/tests
+          WS_BIN="$GITHUB_WORKSPACE/crates/target/debug/ws" PYTHONDONTWRITEBYTECODE=1 python run_parallel.py | tee "$RUNNER_TEMP/ws-suite.txt"
+          ! grep -E '^skipped ' "$RUNNER_TEMP/ws-suite.txt"
 
   # A change to the ws program's sources must raise its version above the highest release
   # (crates/wsdev/src/release.rs). The first log line names the tag it compared against.

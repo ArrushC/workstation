@@ -2827,7 +2827,7 @@ PY
   # binary, and its list of them is the binary's own.
   if [ "$(sed -n 's/^PORTED = frozenset({\(.*\)})$/\1/p' scripts/ws/wslib/core.py | tr -d '" ' | tr ',' '\n' | sort | tr '\n' ' ')" != \
     "$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' crates/ws/src/cli.rs | grep -oE '"[a-z-]+"' | tr -d '"' | sort | tr '\n' ' ')" ]; then
-    bad "scripts/ws/wslib/core.py PORTED is not crates/ws/src/cli.rs NATIVE: a shell still running ws.py would run a ported command's old copy"
+    bad "scripts/ws/wslib/core.py PORTED is not crates/ws/src/cli.rs NATIVE: a shell still running ws.py could not reach a command only the binary has"
     errs=$((errs + 1))
   fi
   for f in zsh bash bash-completion zsh-completion nu ps1; do
@@ -2841,7 +2841,7 @@ PY
       bad "$f: wsh must be \`ws help\` (the catalogue), not its own text"
       errs=$((errs + 1))
     fi
-    # wsa's logic is ws apply's (scripts/ws/wslib/apply.py): a profile only hands over.
+    # wsa's logic is ws apply's (crates/ws/src/dotfiles/apply.rs): a profile only hands over.
     if ! grep -qxE 'wsa\(\) \{ ws apply "\$@"; \}|def --wrapped wsa \[\.\.\.args\] \{ ws apply \.\.\.\$args \}|function wsa \{ ws apply @args \}' "$f"; then
       bad "$f: wsa must be one line calling \`ws apply\`, not its own apply logic"
       errs=$((errs + 1))

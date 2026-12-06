@@ -619,6 +619,80 @@ mod tests {
         );
     }
 
+    /// A few hundred made-up edits, lines that look like diff syntax among them: the patch
+    /// `unified` writes always applies back to exactly the new content. (The sequence is
+    /// fixed, so a failure is the same failure every run.)
+    #[test]
+    fn apply_unified_round_trips() {
+        const TRICKY: [&str; 8] = [
+            "-- x\n",
+            "++ y\n",
+            "--- z\n",
+            "+++ w\n",
+            "@@ -1 +1 @@\n",
+            "dotfile differs: q\n",
+            "\n",
+            " \n",
+        ];
+        let mut state: u64 = 7;
+        let mut next = |below: usize| -> usize {
+            // A 64-bit linear congruential generator; the high bits are the good ones.
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) as usize) % below
+        };
+        let mut checked = 0;
+        for _ in 0..400 {
+            let line =
+                |next: &mut dyn FnMut(usize) -> usize, word: &str, range: usize| match next(11) {
+                    pick @ 0..=7 => TRICKY[pick].to_string(),
+                    _ => format!("{word} {}\n", next(range)),
+                };
+            let mut old: Vec<String> = Vec::new();
+            for _ in 0..next(13) {
+                old.push(line(&mut next, "line", 10));
+            }
+            let mut new = old.clone();
+            for _ in 0..1 + next(4) {
+                let at = next(new.len() + 1);
+                match next(3) {
+                    0 => new.insert(at, line(&mut next, "added", 100)),
+                    _ if new.is_empty() => new.insert(0, line(&mut next, "added", 100)),
+                    1 => {
+                        new.remove(at.min(new.len() - 1));
+                    }
+                    _ => {
+                        let at = at.min(new.len() - 1);
+                        new[at] = line(&mut next, "changed", 100);
+                    }
+                }
+            }
+            let mut a = old.concat().into_bytes();
+            let mut b = new.concat().into_bytes();
+            // Sometimes without the final newline, on either side.
+            if next(10) < 3 && b.last() == Some(&b'\n') {
+                b.pop();
+            }
+            if next(10) < 3 && a.last() == Some(&b'\n') {
+                a.pop();
+            }
+            if a == b {
+                continue;
+            }
+            let patch = unified(Some(&a), Some(&b), "current", "desired", Paint::Plain);
+            assert_eq!(
+                apply_unified(&a, &patch).as_deref(),
+                Some(b.as_slice()),
+                "old {:?}\npatch:\n{}",
+                String::from_utf8_lossy(&a),
+                String::from_utf8_lossy(&patch)
+            );
+            checked += 1;
+        }
+        assert!(checked > 300, "only {checked} edits were checked");
+    }
+
     #[test]
     fn what_a_diff_shows_applies_back_to_the_same_bytes() {
         // The picture is true: applying it to the old content gives the new, for edits of

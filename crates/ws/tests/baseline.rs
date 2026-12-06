@@ -1,6 +1,5 @@
 //! `ws baseline`: the pre-apply and post-apply hooks as mise runs them, against a scratch
-//! home and a stand-in mise. And the same hooks through the Python implementation, on the
-//! same inputs, compared (temporary: it goes with the Python, plan task 9.2).
+//! home and a stand-in mise.
 
 #[path = "support/host.rs"]
 mod host;
@@ -175,6 +174,38 @@ fn the_override_goes_ahead_and_says_so_every_time() {
     );
     assert_eq!((seen.code, seen.err.as_str()), (0, ""), "{seen:?}");
     assert_eq!(host.backup_sets().len(), 1); // and the backup is still taken
+}
+
+#[test]
+fn something_of_the_wrong_kind_in_the_way_stops_the_apply() {
+    // A directory where the repo has a file: mise, forced, replaces it whole, and nothing
+    // here can say what would be lost.
+    let host = Host::with_a_local_edit("wrong-kind");
+    let live = host.home().join(".rc");
+    std::fs::remove_file(&live).unwrap();
+    host.write(&live.join("notes.txt"), b"precious\n");
+    let seen = host.baseline("snapshot");
+    assert_eq!(seen.code, 3, "{seen:?}");
+    assert!(seen.err.contains("PRE-APPLY CHECK FAILED"), "{seen:?}");
+    assert!(
+        seen.err.contains(
+            "~/.rc is not what the repo has there (a directory where the repo has a file)"
+        ),
+        "{seen:?}"
+    );
+    assert!(!seen.out.contains("nothing to back up"), "{seen:?}");
+    assert_eq!(
+        std::fs::read(live.join("notes.txt")).unwrap(),
+        b"precious\n"
+    );
+    // The caller's own promise is still the way past.
+    let seen = Seen::of(
+        host.ws(&["baseline", "snapshot"])
+            .env("WS_BACKED_UP", "1")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(seen.code, 0, "{seen:?}");
 }
 
 #[test]
@@ -756,322 +787,4 @@ fn the_hook_never_exits_with_any_other_code() {
     );
     codes.push(no_home.code);
     assert_eq!(codes, [0, 3, 3, 3]);
-}
-
-// --- the same hooks through the Python, compared -----------------------------------------
-
-#[cfg(unix)]
-mod against_python {
-    use super::host::{python, settled, state_of};
-    use super::*;
-    use std::path::Path;
-    use std::process::Command;
-
-    type Setup = fn(&Host);
-
-    /// Each scenario is built twice, identically, and one hook run through each implementation.
-    fn compare(name: &str, setup: Setup, action: &str, env: &[(&str, &str)]) {
-        let Some(python) = python() else { return };
-        let py_host = Host::new(&format!("{action}-{name}-py"));
-        let rs_host = Host::new(&format!("{action}-{name}-rs"));
-        setup(&py_host);
-        setup(&rs_host);
-        let mut old = Command::new(&python);
-        old.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/ws.py"))
-            .args(["baseline", action]);
-        py_host.env(&mut old);
-        let mut new = rs_host.ws(&["baseline", action]);
-        for (key, value) in env {
-            old.env(key, value);
-            new.env(key, value);
-        }
-        let (old, new) = (
-            Seen::of(old.output().unwrap()),
-            Seen::of(new.output().unwrap()),
-        );
-        assert_eq!(
-            new.code, old.code,
-            "{name}: exit status\npython: {old:?}\nrust: {new:?}"
-        );
-        assert_eq!(
-            settled(&rs_host, &new.out),
-            settled(&py_host, &old.out),
-            "{name}: stdout"
-        );
-        assert_eq!(
-            settled(&rs_host, &new.err),
-            settled(&py_host, &old.err),
-            "{name}: stderr"
-        );
-        assert_eq!(
-            state_of(&rs_host),
-            state_of(&py_host),
-            "{name}: what is on disk afterwards"
-        );
-    }
-
-    fn recorded(host: &Host, entries: &[(&str, &str, &str, &str)]) {
-        // Recorded by this implementation on both sides: the stores start byte-identical in
-        // every way that matters (stage 3's tests hold that the two write alike).
-        host.entries(entries, "");
-        assert_eq!(host.baseline("record").code, 0);
-    }
-
-    fn in_sync(host: &Host) {
-        host.write(&host.repo().join("dotfiles/rc"), b"one\n");
-        host.write(&host.home().join(".rc"), b"one\n");
-        host.entries(&[("~/.rc", "dotfiles/rc", "copy", "applied")], "");
-    }
-
-    fn local_edit(host: &Host) {
-        in_sync(host);
-        recorded(host, &[("~/.rc", "dotfiles/rc", "copy", "applied")]);
-        host.write(&host.home().join(".rc"), b"one\r\nlocal \xff\n");
-        host.entries(&[("~/.rc", "dotfiles/rc", "copy", "differs")], "");
-    }
-
-    fn never_recorded(host: &Host) {
-        host.write(&host.repo().join("dotfiles/rc"), b"repo\n");
-        host.write(&host.home().join(".rc"), b"live\n");
-        host.write(&host.repo().join("dotfiles/new"), b"not deployed yet\n");
-        host.entries(
-            &[
-                ("~/.rc", "dotfiles/rc", "copy", "differs"),
-                ("~/.new", "dotfiles/new", "copy", "missing"),
-            ],
-            "",
-        );
-    }
-
-    fn a_directory(host: &Host) {
-        let (app, live) = (
-            host.repo().join("dotfiles/app"),
-            host.home().join(".config/app"),
-        );
-        for name in [
-            "same",
-            "edited",
-            "repo-moved",
-            "dropped",
-            "deleted",
-            "sub/deep",
-            "skip.bak",
-            ".vendor/big",
-        ] {
-            host.write(&app.join(name), name.as_bytes());
-            host.write(&live.join(name), name.as_bytes());
-        }
-        let exclude = ", exclude = [\".vendor\", \"*.bak\"]";
-        host.entries(
-            &[("~/.config/app", "dotfiles/app", "copy", "applied")],
-            exclude,
-        );
-        assert_eq!(host.baseline("record").code, 0);
-        host.write(&live.join("edited"), b"edited here");
-        host.write(&live.join("sub/deep"), b"edited deep");
-        host.write(&live.join("skip.bak"), b"excluded: not ws's business");
-        host.write(&app.join("repo-moved"), b"the repo changed");
-        std::fs::remove_file(app.join("dropped")).unwrap();
-        std::fs::remove_file(live.join("deleted")).unwrap();
-        host.write(&live.join("unmanaged"), b"mine");
-        host.entries(
-            &[("~/.config/app", "dotfiles/app", "copy", "differs")],
-            exclude,
-        );
-    }
-
-    fn templates(host: &Host) {
-        host.write(&host.repo().join("dotfiles/a.tera"), b"{{ a }}");
-        host.write(&host.repo().join("dotfiles/b.tera"), b"{{ b }}");
-        host.write(&host.home().join(".a"), b"render a");
-        host.write(&host.home().join(".b"), b"render b");
-        recorded(
-            host,
-            &[
-                ("~/.a", "dotfiles/a.tera", "template", "applied"),
-                ("~/.b", "dotfiles/b.tera", "template", "applied"),
-            ],
-        );
-        host.write(&host.home().join(".a"), b"edited here");
-        // ~/.b: the template changed in the repo, the live file did not.
-        host.entries(
-            &[
-                ("~/.a", "dotfiles/a.tera", "template", "differs"),
-                ("~/.b", "dotfiles/b.tera", "template", "differs"),
-            ],
-            "",
-        );
-    }
-
-    fn odd_entries(host: &Host) {
-        host.write(&host.home().join(".gone"), b"its source is missing");
-        host.write(&host.repo().join("dotfiles/link"), b"x");
-        host.write(&host.repo().join("dotfiles/exec"), b"same\n");
-        host.write(&host.home().join(".exec"), b"same\n");
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                host.home().join(".exec"),
-                std::fs::Permissions::from_mode(0o755),
-            )
-            .unwrap();
-        }
-        host.entries(
-            &[
-                ("~/.gone", "dotfiles/absent", "copy", "source_missing"),
-                ("~/.link", "dotfiles/link", "symlink", "applied"),
-                ("~/.exec", "dotfiles/exec", "copy", "differs"),
-            ],
-            "",
-        );
-    }
-
-    fn backups_broken(host: &Host) {
-        local_edit(host);
-        host.break_backups();
-    }
-
-    #[test]
-    fn snapshot_matches_the_python() {
-        for (name, setup) in [
-            ("in-sync", in_sync as Setup),
-            ("local-edit", local_edit),
-            ("never-recorded", never_recorded),
-            ("a-directory", a_directory),
-            ("templates", templates),
-            ("odd-entries", odd_entries),
-            ("backups-broken", backups_broken),
-        ] {
-            compare(name, setup, "snapshot", &[]);
-        }
-        compare(
-            "caller-backed-up",
-            local_edit,
-            "snapshot",
-            &[("WS_BACKED_UP", "1")],
-        );
-    }
-
-    #[test]
-    fn record_matches_the_python() {
-        for (name, setup) in [
-            ("in-sync", in_sync as Setup),
-            ("local-edit", local_edit),
-            ("never-recorded", never_recorded),
-            ("a-directory", a_directory),
-            ("templates", templates),
-            ("odd-entries", odd_entries),
-        ] {
-            compare(name, setup, "record", &[]);
-        }
-    }
-
-    #[test]
-    fn status_matches_the_python() {
-        compare("status", local_edit, "status", &[]);
-        compare("status-empty", |_| {}, "status", &[]);
-    }
-
-    /// The one deliberate difference (design 5.4): a check that cannot run. The Python let
-    /// the apply go ahead; this stops it.
-    #[test]
-    fn a_check_that_cant_run_is_where_the_two_differ() {
-        let Some(python) = python() else { return };
-        let host = Host::with_a_local_edit("differ");
-        host.mise_says("not json", 0);
-        let mut old = Command::new(&python);
-        old.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/ws.py"))
-            .args(["baseline", "snapshot"]);
-        host.env(&mut old);
-        let old = Seen::of(old.output().unwrap());
-        assert_eq!(old.code, 0);
-        assert!(
-            old.err.contains("The apply goes ahead without one"),
-            "{old:?}"
-        );
-        assert_eq!(host.baseline("snapshot").code, 3);
-    }
-
-    /// Patch application, on patches Python's own difflib makes and on every way of cutting
-    /// them short: the same bytes, or the same refusal.
-    #[test]
-    fn apply_unified_agrees_with_python_on_a_corpus() {
-        let Some(python) = python() else { return };
-        let script = r#"
-import random, sys
-sys.path.insert(0, sys.argv[1])
-from wslib import diffs
-TRICKY = ["-- x\n", "++ y\n", "--- z\n", "+++ w\n", "@@ -1 +1 @@\n", "dotfile differs: q\n", "\n", " \n", "cr\r\n", "café\n"]
-rnd = random.Random(11)
-def show(b):
-    return "-" if b is None else b.hex() or "."
-for n in range(300):
-    old = [rnd.choice([f"line {rnd.randint(0, 9)}\n"] * 3 + TRICKY) for _ in range(rnd.randint(0, 12))]
-    new = list(old)
-    for _ in range(rnd.randint(1, 4)):
-        op, pos = rnd.choice("aid"), rnd.randint(0, len(new))
-        if op == "a" or not new:
-            new.insert(pos, rnd.choice([f"added {rnd.randint(0, 99)}\n", *TRICKY]))
-        elif op == "d":
-            del new[min(pos, len(new) - 1)]
-        else:
-            new[min(pos, len(new) - 1)] = rnd.choice(["changed\n", *TRICKY])
-    a, b = "".join(old).encode(), "".join(new).encode()
-    if rnd.random() < 0.3 and b: b = b.rstrip(b"\n")
-    if rnd.random() < 0.3 and a: a = a.rstrip(b"\n")
-    if a == b: continue
-    patch = diffs.unified(a, b, "current", "desired")
-    assert diffs.apply_unified(a, patch) == b
-    cuts = [patch]
-    if n % 6 == 0:
-        whole = patch.splitlines(keepends=True)
-        cuts += ["".join(whole[:c]) for c in range(len(whole))]
-        cuts += [patch.replace("@@ -", "@@ -9", 1), patch + "junk\n", "noise\n" + patch]
-    for p in cuts:
-        print(show(a), show(p.encode()), show(diffs.apply_unified(a, p)))
-"#;
-        let out = Command::new(&python)
-            .args(["-c", script])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws"))
-            .env_remove("LD_LIBRARY_PATH")
-            .env("PYTHONIOENCODING", "utf-8")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let unhex = |text: &str| -> Option<Vec<u8>> {
-            match text {
-                "-" => None,
-                "." => Some(Vec::new()),
-                hex => Some(
-                    (0..hex.len())
-                        .step_by(2)
-                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-                        .collect(),
-                ),
-            }
-        };
-        let mut cases = 0;
-        for line in String::from_utf8(out.stdout).unwrap().lines() {
-            let fields: Vec<&str> = line.split(' ').collect();
-            let (old, patch, want) = (
-                unhex(fields[0]).unwrap(),
-                unhex(fields[1]).unwrap(),
-                unhex(fields[2]),
-            );
-            let got = ws::dotfiles::diffs::apply_unified(&old, &patch);
-            assert_eq!(
-                got,
-                want,
-                "old {:?}\npatch:\n{}",
-                String::from_utf8_lossy(&old),
-                String::from_utf8_lossy(&patch)
-            );
-            cases += 1;
-        }
-        assert!(cases > 500, "only {cases} cases");
-    }
 }

@@ -241,8 +241,7 @@ class OldWrappers(Scratch):
         recorder = self.write(self.root / "recorder.py", RECORDER)
         self.pointer.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{recorder}" "$@"\n')
         self.pointer.chmod(0o755)
-        # The bridge itself is under test: nothing here asks for the Python's own copies.
-        self.env = {k: v for k, v in os.environ.items() if k not in ("WS_PYTHON_COPY", "WS_SELF", "WS_NATIVE")}
+        self.env = {k: v for k, v in os.environ.items() if k not in ("WS_SELF", "WS_NATIVE")}
         self.env.update(BINARY_CALLS=str(self.calls), BINARY_CD=str(self.target))
 
     def run_old(self, shell: str, body: str) -> subprocess.CompletedProcess[str]:
@@ -329,14 +328,17 @@ class OldWrappers(Scratch):
 
     def test_the_binary_that_started_the_python_gets_only_what_it_listed(self) -> None:
         # Started by a binary: what it listed goes back to it; what it did not list (an older
-        # binary than this checkout) cannot go back, and is not sent to the pointer either.
-        started = dict(self.env, WS_SELF=str(self.pointer), WS_NATIVE="status", WS_PYTHON_COPY="1")
+        # binary than this checkout) cannot go back, is not sent to the pointer either, and
+        # is nothing the Python has: it stops, naming the update.
+        started = dict(self.env, WS_SELF=str(self.pointer), WS_NATIVE="status")
         p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "status", "--json"], capture_output=True, text=True, env=started)
         self.assertEqual(p.stdout.strip(), "the binary ran: status --json", p.stderr)
         self.calls.unlink()
         p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "baseline", "nonsense"], capture_output=True, text=True, env=started)
         self.assertEqual(self.binary_calls(), [], "a command the binary did not list was sent back to it")
         self.assertNotIn("the binary ran", p.stdout)
+        self.assertEqual(p.returncode, 127, p.stderr)
+        self.assertIn("is too old to have it: mise -C ~ run update brings it up to date", p.stderr)
 
 
 PIN = '"github:ArrushC/workstation" = {{ version = "{version}", version_prefix = "ws-v", platforms = {{ linux-x64 = {{ asset_pattern = "ws-{{{{version}}}}-x86_64-unknown-linux-musl.tar.gz" }}, windows-x64 = {{ asset_pattern = "ws-{{{{version}}}}-x86_64-pc-windows-msvc.zip" }} }} }}'
@@ -360,7 +362,7 @@ case " $* " in
   *" which python"*) echo "{sys.executable}" ;;
   *" dot status --json "*) echo '{{"files":[]}}' ;;
 esac''')
-        self.env = {k: v for k, v in os.environ.items() if k not in ("WS_PYTHON_COPY", "WS_SELF", "WS_NATIVE", "WS_FORWARD_SCRIPT")}
+        self.env = {k: v for k, v in os.environ.items() if k not in ("WS_SELF", "WS_NATIVE", "WS_FORWARD_SCRIPT")}
 
     def shell(self, shell: str, source: Path, body: str, **env: str) -> subprocess.CompletedProcess[str]:
         argv = [shell, "-f", "-c"] if shell == "zsh" else [shell, "--norc", "--noprofile", "-c"]

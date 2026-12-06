@@ -1,4 +1,5 @@
-"""Canonical commands delegate with intact arguments and preserve backend failures."""
+"""The commands this Python still serves, and the one place it hands the ws binary's own
+commands to it: nothing here has a copy of them."""
 
 from __future__ import annotations
 
@@ -14,24 +15,11 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import REPO, WS_CMD, Scratch
-from wslib import backup, bench, cli, commands, core, history, resume, workflows, workspace
+from helpers import REPO, WS_BIN, WS_CMD, Scratch, needs_binary
+from wslib import backup, bench, cli, core, history, resume, workflows, workspace
 
 
 class Commands(Scratch):
-    def test_mise_delegation_from_another_directory(self):
-        for command, expected in (("edit", ["dot", "edit"]), ("diff", ["dot", "diff"]),
-                                  ("status", ["dot", "status"]), ("record", ["dot", "add", "--changed"]),
-                                  ("update", ["run", "update"])):
-            with mock.patch.object(core, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
-                self.assertEqual(cli.main([command, "two words", "--flag"]), 7)
-            self.assertEqual(run.call_args.args[0], ["mise", "-C", str(self.home), *expected, "two words", "--flag"])
-
-    def test_windows_update_is_a_mise_task(self):
-        with mock.patch.object(core, "IS_WINDOWS", True), mock.patch.object(core, "mise") as mise:
-            commands.delegated("update", ["--skip", "tools"])
-        mise.assert_called_once_with("run", "update-windows", "--skip", "tools", capture=False)
-
     def test_all_public_commands_complete_and_have_help(self):
         for cmd in cli.COMPLETED:
             with redirect_stdout(io.StringIO()) as out:
@@ -47,29 +35,93 @@ class Commands(Scratch):
                 self.assertEqual(code, 0)
 
 
+DELETED = ("apply", "reconcile", "baseline", "dotfiles", "diffs", "commands")
+
+
 class NativeDispatch(Scratch):
-    """Commands the ws binary owns (cli.NATIVE) reach it through cli.main and nowhere else."""
+    """Commands the ws binary owns (cli.rs NATIVE) reach it through cli.main and nowhere
+    else, and nothing that remains here could run one itself."""
 
     def setUp(self) -> None:
         super().setUp()
         self.calls = self.state / "binary.calls"
         self.binary = str(self.fake("ws-binary", f'printf "%s|%s\\n" "$*" "$WS_DISPATCH_DEPTH" >> "{self.calls}"; exit 5'))
 
-    def started_by_the_binary(self, native=("status", "update"), depth: int = 1):
+    def started_by_the_binary(self, native=tuple(sorted(core.PORTED)), depth: int = 1):
         return mock.patch.multiple(core, BINARY=self.binary, BINARY_NATIVE=frozenset(native), DEPTH=depth)
 
+    def test_nothing_that_remains_needs_what_is_deleted(self):
+        # Every Python file that stays, parsed: no import of a deleted module anywhere in it
+        # (inside a function included), no module looked up by a name made at run time other
+        # than the four workflow commands, and the files themselves are gone.
+        import ast
+
+        ws = REPO / "scripts/ws"
+        for name in DELETED:
+            self.assertFalse((ws / "wslib" / f"{name}.py").exists(), name)
+        files = [ws / "ws.py", *sorted((ws / "wslib").glob("*.py")), *sorted((ws / "tests").glob("*.py"))]
+        self.assertGreater(len(files), 20)
+        for file in files:
+            for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+                where = f"{file.relative_to(REPO)}:{getattr(node, 'lineno', 0)}"
+                if isinstance(node, ast.ImportFrom):
+                    module = node.module or ""
+                    ours = node.level > 0 or module == "wslib" or module.startswith("wslib.")
+                    if ours:
+                        self.assertNotIn(module.split(".")[-1], DELETED, where)
+                        if module in ("", "wslib"):
+                            self.assertFalse({a.name for a in node.names} & set(DELETED), where)
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name.startswith("wslib."):
+                            self.assertNotIn(alias.name.split(".")[-1], DELETED, where)
+                elif isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in ("import_module", "__import__"):
+                    # One dynamic import, and the names it is given are these four.
+                    self.assertEqual(file.name, "cli.py", where)
+        source = (ws / "wslib/cli.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count("import_module("), 1)
+        self.assertIn('if cmd in ("runs", "bench", "resume", "backup"):\n        from importlib import import_module', source)
+
+    def test_every_native_command_is_dispatched_only_by_the_choke_point(self):
+        # Each of them, whatever follows it, goes to the binary from cli.main; this program
+        # imports nothing to serve it.
+        import sys as _sys
+
+        for cmd in sorted(core.PORTED):
+            before = set(_sys.modules)
+            with self.started_by_the_binary():
+                rc = cli.main([cmd, "--anything", "two words"])
+            self.assertEqual(rc, 5, cmd)
+            self.assertEqual(self.calls.read_text().splitlines()[-1], f"{cmd} --anything two words|2")
+            self.assertEqual({m for m in set(_sys.modules) - before if m.startswith("wslib")}, set(), cmd)
+        self.assertEqual(len(self.calls.read_text().splitlines()), len(core.PORTED))
+        # And it is the list the binary has (cli.rs NATIVE), which lint holds equal too.
+        rust = (REPO / "crates/ws/src/cli.rs").read_text(encoding="utf-8")
+        native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
+        self.assertEqual(set(re.findall(r'"([^"]+)"', native.group(1))), set(core.PORTED))
+
     def test_a_native_command_goes_to_the_binary_when_the_binary_started_python(self):
-        with self.started_by_the_binary():
+        with self.started_by_the_binary(native=("status", "update")):
             rc = cli.main(["status", "--json"])
         self.assertEqual(rc, 5)
         self.assertEqual(self.calls.read_text(), "status --json|2\n")
 
-    def test_started_directly_python_keeps_its_own_implementation(self):
-        with mock.patch.multiple(core, BINARY=None, BINARY_NATIVE=frozenset()), mock.patch.object(commands, "delegated", return_value=0) as own:
+    def test_started_directly_a_native_command_goes_to_the_pointer(self):
+        # No binary started this program (a shell opened before the wrappers switched): the
+        # command goes to this host's active ws, and with none there it says how to get one.
+        from contextlib import redirect_stderr
+
+        with mock.patch.multiple(core, BINARY=None, BINARY_NATIVE=frozenset()), redirect_stderr(io.StringIO()) as err:
             rc = cli.main(["status"])
-        self.assertEqual(rc, 0)
-        own.assert_called_once_with("status", [])
-        self.assertFalse(self.calls.exists())
+        self.assertEqual(rc, 127)
+        self.assertIn("is the ws program's now", err.getvalue())
+        self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", err.getvalue().replace("\\", "/"))
+        pointer = self.home / ".local/bin/ws"
+        self.write(pointer, f'#!/bin/sh\nprintf "%s|%s\\n" "$*" "$WS_DISPATCH_DEPTH" >>"{self.calls}"\nexit 6\n', 0o755)
+        with mock.patch.multiple(core, BINARY=None, BINARY_NATIVE=frozenset(), IS_WINDOWS=False):
+            rc = cli.main(["reconcile", "--list"])
+        self.assertEqual(rc, 6)
+        self.assertEqual(self.calls.read_text(), "reconcile --list|1\n")
 
     def test_a_command_python_still_owns_is_not_handed_over(self):
         with self.started_by_the_binary(), redirect_stdout(io.StringIO()) as out:
@@ -91,10 +143,9 @@ class NativeDispatch(Scratch):
     def test_every_catalogue_ws_action_for_a_native_command_reaches_the_binary(self):
         from wslib import catalog, palette
 
-        ported = ("edit", "diff", "status", "record", "update")
-        native = [a for a in catalog.load().actions if a.runner == "ws" and a.ws and a.ws[0] in ported and not a.pick]
+        native = [a for a in catalog.load().actions if a.runner == "ws" and a.ws and a.ws[0] in core.PORTED and not a.pick]
         self.assertTrue(native, "the catalogue has ws actions for native commands")
-        with self.started_by_the_binary(native=ported), mock.patch.object(palette.ui, "confirm", return_value=True):
+        with self.started_by_the_binary(), mock.patch.object(palette.ui, "confirm", return_value=True):
             for action in native:
                 self.assertEqual(palette.dispatch(action, yes=True), 5, action.id)
         self.assertEqual(len(self.calls.read_text().splitlines()), len(native))
@@ -102,11 +153,14 @@ class NativeDispatch(Scratch):
     def test_an_older_binary_is_not_sent_what_it_does_not_run(self):
         # The checkout is newer than the binary that started this program: the binary named
         # only `update` as its own. `status` must not go back to it (it would only forward it
-        # here again); this program runs it, as it did before the binary existed.
-        with self.started_by_the_binary(native=("update",)), mock.patch.object(commands, "delegated", return_value=0) as own:
+        # here again), and there is no copy of it here: it stops, with the way to a newer ws.
+        from contextlib import redirect_stderr
+
+        with self.started_by_the_binary(native=("update",)), redirect_stderr(io.StringIO()) as err:
             rc = cli.main(["status"])
-        self.assertEqual(rc, 0)
-        own.assert_called_once_with("status", [])
+        self.assertEqual(rc, 127)
+        self.assertIn(f"ws status is the ws program's now, and the one that started this ({self.binary}) is too old to have it", err.getvalue())
+        self.assertIn("mise -C ~ run update", err.getvalue())
         self.assertFalse(self.calls.exists())
 
     def test_a_native_command_with_no_binary_says_what_to_run(self):
@@ -280,13 +334,19 @@ class PowerShell(Scratch):
             definitions.append(found.group())
         definitions.append(source[source.index("Register-ArgumentCompleter -CommandName ws"):].split("\n}\n", 1)[0] + "\n}\n")
         self.profile = self.write(self.root / "profile.ps1", "\n".join(definitions))
-        # This PC's active ws, where the profile looks for it: here a stand-in that hands every
-        # command to this tree's ws.py as a binary that owns none of them would, so what the
-        # profile gets back is what it got when it ran the Python itself. mise is asked for no
-        # interpreter: a `which` would be answered with nothing.
+        # This PC's active ws, where the profile looks for it: the ws binary when the suite has
+        # one (WS_BIN; helpers.py tells it which Python and ws.py to forward to), else a
+        # stand-in that hands every command to this tree's ws.py, which is enough for what the
+        # Python serves (completion, help). mise is asked for no interpreter: a `which` would
+        # be answered with nothing.
         self.local = self.root / "local app data"
-        self.pointer = self.write(self.local / "workstation/bin/ws.exe",
-                                  f'#!/bin/sh\nWS_SELF="$0" WS_NATIVE="" exec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"\n', 0o755)
+        self.pointer = self.local / "workstation/bin/ws.exe"
+        if WS_BIN:
+            # A script that starts it, never a link to it: a test here writes its own stand-in
+            # at this path, and through a link that would overwrite the binary itself.
+            self.write(self.pointer, f'#!/bin/sh\nexec "{WS_BIN}" "$@"\n', 0o755)
+        else:
+            self.write(self.pointer, f'#!/bin/sh\nWS_SELF="$0" WS_NATIVE="" exec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"\n', 0o755)
         self.fake("mise", f'''case " $* " in
   *" which "*) echo "mise which was asked" >>"{self.root}/mise.which"; exit 1 ;;
   *" dot status --json "*) echo '{{"files":[{{"target":"~/.zshrc","mode":"copy","state":"differs"}}]}}' ;;
@@ -299,6 +359,7 @@ esac''')
         return subprocess.run(["pwsh", "-NoProfile", "-Command", f". '{self.profile}'; {text}"],
                               env=env, capture_output=True, text=True, timeout=60)
 
+    @needs_binary
     def test_status_objects_and_exit_code(self):
         result = self.ps("ws status | ConvertTo-Json -Compress; wse 'two words'; Write-Output ('exit=' + $LASTEXITCODE)")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -310,6 +371,7 @@ esac''')
         self.assertIn("update", result.stdout, result.stderr)
         self.assertFalse((self.root / "mise.which").exists(), "the profile asked mise for an interpreter")
 
+    @needs_binary
     def test_the_wrapper_starts_the_copy_by_its_path_and_asks_mise_nothing(self):
         source = (REPO / "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera").read_text()
         body = re.search(r"^function ws \{\n.*?^\}", source, re.M | re.S).group()
@@ -346,7 +408,7 @@ esac''')
             self.write(where, f'#!/bin/sh\necho "$*" >>"{calls}"\necho "the binary ran: $*"\nexit 4\n', 0o755)
         self.fake("mise", f'[ "$3" = which ] && echo "{sys.executable}"')
         old = self.write(self.root / "old.ps1", (Path(__file__).parent / "old_wrappers/ps1").read_text())
-        env = {k: v for k, v in os.environ.items() if k not in ("WS_PYTHON_COPY", "WS_SELF", "WS_NATIVE")}
+        env = {k: v for k, v in os.environ.items() if k not in ("WS_SELF", "WS_NATIVE")}
         env.update(USERPROFILE=str(self.home), WORKSTATION_REPO=str(REPO), LOCALAPPDATA=str(self.local))
         result = subprocess.run(["pwsh", "-NoProfile", "-Command", f". '{old}'; ws reconcile --list; Write-Output ('exit=' + $LASTEXITCODE)"],
                                 env=env, capture_output=True, text=True, timeout=60)
