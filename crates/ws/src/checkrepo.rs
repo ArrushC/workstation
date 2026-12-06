@@ -948,8 +948,12 @@ enum Form {
     /// are not worth guessing at. Line ends aside on a Windows checkout, where it is not run.
     Script(&'static str),
     /// A task declared in a config (Windows): this `run_windows`, exactly, `run = "true"`,
-    /// and no key beside `description` and `hide`.
-    Declared(&'static str),
+    /// and no key beside `description` and `hide`. When the command runs a script of the
+    /// tree's, that script too, whole: its path in the tree and its text.
+    Declared {
+        run: &'static str,
+        script: Option<(&'static str, &'static str)>,
+    },
 }
 
 /// How a pre-apply hook may be written: the hook line, the task it runs, and what that
@@ -990,9 +994,10 @@ const PRE_FORMS: &[PreForm] = &[
         os: Os::Windows,
         line: "mise run --skip-tools dotfiles-snapshot-win",
         task: "dotfiles-snapshot-win",
-        form: Form::Declared(
-            "python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0",
-        ),
+        form: Form::Declared {
+            run: "python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0",
+            script: None,
+        },
     },
     // Stage 8, Linux: the same hook line, and a task that runs the binary this checkout
     // pins. The binary is found through mise each time, never through the pointer (which
@@ -1005,7 +1010,39 @@ const PRE_FORMS: &[PreForm] = &[
         task: "dotfiles-snapshot",
         form: Form::Script(NATIVE_SNAPSHOT),
     },
+    // Stage 8, Windows: the same hook line, and a task that runs a PowerShell script of the
+    // tree's, which does what the Linux wrapper does. Anything but success is exit 3, and
+    // the task's own `|| exit /b 3` covers PowerShell not starting at all. Tried under the
+    // real mise on Windows in tests/native_hook_windows.rs.
+    PreForm {
+        os: Os::Windows,
+        line: "mise run --skip-tools dotfiles-snapshot-win",
+        task: "dotfiles-snapshot-win",
+        form: Form::Declared {
+            run: WINDOWS_SNAPSHOT_RUN,
+            script: Some((WINDOWS_SNAPSHOT_SCRIPT, WINDOWS_SNAPSHOT)),
+        },
+    },
 ];
+
+/// The stage 8 pre-apply task on Windows: its `run_windows`, where its script is in the
+/// tree, and the script, whole.
+pub const WINDOWS_SNAPSHOT_RUN: &str = "pwsh -NoProfile -ExecutionPolicy Bypass -File \"{{ xdg_config_home }}/mise/scripts/ws-dotfiles-snapshot.ps1\" || exit /b 3";
+pub const WINDOWS_SNAPSHOT_SCRIPT: &str = "scripts/ws-dotfiles-snapshot.ps1";
+const WINDOWS_SNAPSHOT: &str = include_str!("../tests/fixtures/hooks/ws-dotfiles-snapshot.ps1");
+
+/// The stage 8 post-apply task on Windows, the same three things. Like the Linux one it
+/// reaches `ws baseline record` by a path mise gives it, so it is known by its text.
+pub const WINDOWS_RECORD_RUN: &str = "pwsh -NoProfile -ExecutionPolicy Bypass -File \"{{ xdg_config_home }}/mise/scripts/ws-dotfiles-baseline.ps1\" || exit /b 0";
+pub const WINDOWS_RECORD_SCRIPT: &str = "scripts/ws-dotfiles-baseline.ps1";
+const WINDOWS_RECORD: &str = include_str!("../tests/fixtures/hooks/ws-dotfiles-baseline.ps1");
+
+/// Whether a PowerShell script in the tree is `known`. Line ends are set aside on both
+/// sides and on every platform: a Windows checkout has CRLF, PowerShell reads either, and
+/// nothing else about the file may differ.
+fn same_powershell(text: &str, known: &str) -> bool {
+    text.replace("\r\n", "\n") == known.replace("\r\n", "\n")
+}
 
 /// The stage 8 pre-apply task on Linux, whole (see `PRE_FORMS`).
 const NATIVE_SNAPSHOT: &str = include_str!("../tests/fixtures/hooks/dotfiles-snapshot");
@@ -1053,6 +1090,11 @@ fn reaches_record(tree: &Tree, text: &str, os: Os, depth: usize) -> bool {
     let simples = shell::simples(text);
     if live_call(&simples, "record").is_some()
         || (os == Os::Linux && same_script(text, NATIVE_RECORD))
+        || (os == Os::Windows
+            && text == WINDOWS_RECORD_RUN
+            && tree
+                .text(WINDOWS_RECORD_SCRIPT)
+                .is_some_and(|script| same_powershell(&script, WINDOWS_RECORD)))
     {
         return true;
     }
@@ -1164,7 +1206,7 @@ fn pre_hook_problem(tree: &Tree, line: &str, os: Os) -> Option<String> {
         let (scripts, tables) = tree.definitions(name);
         let expected = match form.form {
             Form::Script(_) => (1, 0),
-            Form::Declared(_) => (0, 1),
+            Form::Declared { .. } => (0, 1),
         };
         let Some(task) = tree.task(name, os) else {
             problem = Some(format!("runs the task `{name}`, which is not defined"));
@@ -1178,11 +1220,11 @@ fn pre_hook_problem(tree: &Tree, line: &str, os: Os) -> Option<String> {
                 Form::Script(_) => format!(
                     "also has a `[tasks.{name}]` table in a config, whose keys mise would lay over the script"
                 ),
-                Form::Declared(_) if scripts > 0 => {
+                Form::Declared { .. } if scripts > 0 => {
                     "is also a script under tasks/, where the form is declared in a config"
                         .to_string()
                 }
-                Form::Declared(_) => "is declared in more than one config".to_string(),
+                Form::Declared { .. } => "is declared in more than one config".to_string(),
             })
         } else {
             match form.form {
@@ -1191,9 +1233,19 @@ fn pre_hook_problem(tree: &Tree, line: &str, os: Os) -> Option<String> {
                 }
                 Form::Script(known) => (!same_script(&task.text, known))
                     .then(|| "is not, byte for byte, the script the form is".to_string()),
-                Form::Declared(run) => tree
+                Form::Declared { run, script } => tree
                     .declared(name)
-                    .and_then(|table| declared_problem(table, run)),
+                    .and_then(|table| declared_problem(table, run))
+                    .or_else(|| {
+                        let (path, known) = script?;
+                        match tree.text(path) {
+                            None => Some(format!("runs {path}, which is not in the tree")),
+                            Some(text) if !same_powershell(&text, known) => Some(format!(
+                                "runs {path}, which is not, byte for byte, the script the form is"
+                            )),
+                            Some(_) => None,
+                        }
+                    }),
             }
         };
         // No problem with this form settles it: `?` leaves with "no problem".
@@ -1843,7 +1895,10 @@ mod tests {
                     );
                     text
                 }
-                Form::Declared(run) => run.to_string(),
+                Form::Declared { run, script } => {
+                    assert!(run.ends_with(" || exit /b 3") || script.is_none(), "{run}");
+                    format!("{run}\n{}", script.map_or("", |(_, text)| text))
+                }
             };
             // The pointer is named only where a comment says it is not used.
             let commands: String = text
@@ -1938,7 +1993,7 @@ mod tests {
         let script = std::fs::read_to_string(tree.join("tasks/dotfiles-snapshot")).unwrap();
         let known = PRE_FORMS.iter().any(|form| match form.form {
             Form::Script(text) => same_script(&script, text),
-            Form::Declared(_) => false,
+            Form::Declared { .. } => false,
         });
         assert!(
             known,

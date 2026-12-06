@@ -22,6 +22,8 @@ $targets = @(
     'scripts/wezterm-nightly.ps1',
     'scripts/test-wezterm-nightly.ps1',
     'scripts/herdr-app.ps1',
+    'crates/ws/tests/fixtures/hooks/ws-dotfiles-snapshot.ps1',
+    'crates/ws/tests/fixtures/hooks/ws-dotfiles-baseline.ps1',
     'scripts/test-herdr-app.ps1',
     'scripts/kiri.ps1',
     'scripts/test-kiri.ps1',

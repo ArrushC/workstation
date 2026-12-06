@@ -1,6 +1,7 @@
 # ws Phase 1: production-readiness assessment
 
-Written at stage 7.1, before any production activation. "Production" here means two steps
+Written at stage 7.1, before any production activation, and updated at stage 7.2 (the
+first pin, 0.1.6, merged 2026-12-05: see "Where it stands" at the end). "Production" here means two steps
 that have not happened: the first pin merged to `main` (stage 7.2, which puts the binary on
 every host and changes nothing a person types), and the hooks, launchers and wrappers
 switching to it (stages 8 and 9). This says where each thing stands. The evidence for every
@@ -32,7 +33,7 @@ attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows fro
 | The stage 8 hook wrapper (Linux) | Finds the pinned binary through mise, never through the pointer; installs it if missing; anything but success stops the bootstrap. Shown under the real pinned mise: eight ways of failing or not starting each leave the file untouched; a stale pointer is ignored; a cold start with the real release installs it and runs; and eleven changes the gate refuses are each shown to defeat the hook for real | 7.1 |
 | The gate cannot be skipped quietly | A tree that drops a pin its base had fails the compatibility jobs instead of skipping them, as does an unpinned tree on a base that approved production; the one unpinned, approved tree that passes is the approval itself, on a base with neither (so the approval can merge before the first pin); the pin in another spelling, backend, case or file, or behind a TOML escape, fails them at any time | 7.1 |
 | One pin parser | Every guard reads the pin as TOML, as mise does; the gate also holds it to the line the scripts read | 7.1 |
-| Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time on both OSes, with a bounded wait; never over a file or link it did not write (the link, `ws.path` and `ws.cmd` each); an interrupted activation is finished by the next | 7.1 |
+| Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time on both OSes, with a bounded wait; never over a file or link it did not write (the link on Linux; on Windows, since 0.1.7, a copy of the binary known by its hash); an interrupted activation is finished by the next | 7.1 |
 | Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed three times and the third confirmed twice: the second pass replaced "recognised shapes" with exact forms for the pre-apply hook; the third, of those forms and the amended activation, found the comparison ignored the interpreter line and directives; its confirmation pass found four more ways round, which is what replaced every list of refused things with whole-file comparison and lists of allowed things; the second confirmed those closed and found two deliberate routes (a dotfile entry writing into mise's own config; a tool shipping a `bash`), both closed. The activation and the wrapper were found sound by running them | 5, 6, 7.1 |
 
 Test counts at this stage: 319 Rust tests in the workspace; 149 Python tests, run both
@@ -114,10 +115,7 @@ directly and through the binary; 87 checks of the pin scripts.
   Windows runner) and this WSL host.
 - `ws activate` from a real mise install directory, on any host.
 - Anything on Windows by hand: endpoint-security behaviour with the larger binary, the
-  launcher `ws.cmd` outside CI, the picker.
-- A Windows account whose profile path has characters outside ASCII. `ws activate` refuses
-  there, because `ws.cmd` would misread the path. Such a host cannot take stage 8 as
-  designed.
+  pointer outside CI, the picker.
 - How long the windows named under "the last race" are.
 
 ## Blockers
@@ -176,14 +174,80 @@ Merging the first pin changes no behaviour: nothing in the tree runs the binary 
 stage 8. The step that changes behaviour is stage 8, and its own acceptance (hooks through
 the binary on real hosts) is not part of this assessment.
 
-**For stage 8, required first:**
+**For stage 8, required first** (both are in 0.1.7; see the end of this file):
 
-1. **The Windows hook wrapper.** Linux has its stage 8 form in 0.1.6. Windows does not: it
-   needs a wrapper that finds the pinned binary through mise and fails closed, written and
-   tried on Windows, and then a compatibility release that knows it (approved by the owner).
-   Until then the Windows hooks stay through the Python.
-2. **Windows profile paths outside ASCII** (the owner's requirement). `ws activate` refuses
-   such a path today. The answer is to be Unicode-safe (PowerShell reading the path as
-   text), in the same release as the Windows wrapper, not a restriction on profiles.
-3. On Windows, anything that runs the launcher must reach it by its full path (or `call`
-   it from a batch file), and `ws activate` must be started by the binary's versioned path.
+1. **The Windows hook wrapper.** Done in 0.1.7: a task that runs a PowerShell script which
+   finds the pinned binary through mise and fails closed, tried under real mise on a
+   Windows runner.
+2. **Windows profile paths outside ASCII** (the owner's requirement). Done in 0.1.7: the
+   pointer is a copy of the binary and stores no path.
+3. Stage 8 itself must still be shown on the real hosts, the Windows one above all: nothing
+   of 0.1.7 has run on a real Windows host.
+
+## Where it stands after stage 7.2
+
+- **Done:** production pins approved (#190); the pin PR promoted live and merged (#175,
+  `762ce8b`); `main` pins the immutable, attested `ws-v0.1.6`, and the compatibility
+  workflow passes on it. The released binary installs through mise and runs its gate and
+  its read-only commands on the WSL host in scratch form.
+- **Found by doing it:** the `production-pin` check could read a merge older than the
+  approval (fixed on the check's side), and the pin itself broke a Rust test that nothing
+  ran (both repaired in 0.1.7, with the CI trigger that would have run it).
+- **The native hosts** (by the owner, 2026-12-06): `ws 0.1.6` installed through the pin on
+  Red Hat Enterprise Linux 8.10 (glibc 2.28, a directory-backed account) and on Windows 11
+  (PowerShell 7.7.0); `check-repo` passed and the read-only commands ran on both. Endpoint
+  security was not recorded on either, and nothing is claimed about it.
+- **Nothing runs the binary.** Hooks and wrappers are the Python's; no pointer exists.
+- **Before stage 8, mandatory:** the Windows hook wrapper and the Unicode-safe pointer.
+  Both are in the compatibility release, 0.1.7 (below).
+
+## Where it stands at 0.1.7 (the compatibility release before stage 8)
+
+Prepared; not activated. Merging it releases 0.1.7 and opens a pin PR, which is the
+owner's to merge like any other.
+
+| | State |
+|---|---|
+| Windows pre-apply wrapper | Written; the gate knows it; shown under real mise on a Windows runner to stop the apply in ten ways and to run from paths outside ASCII. Not run on a real Windows host |
+| Windows pointer | A verified copy of the binary, known by its SHA-256: no stored path. Shown on a Windows runner from a directory with spaces and non-ASCII characters, by cmd and PowerShell, with a running copy replaced and an interrupted activation finished. Not run on a real Windows host |
+| Linux wrapper and pointer | Unchanged from 0.1.6 |
+| Pin job | An approval rewrites the pin branch on current `main` before the PR is marked ready. Tested logic; not run live |
+| CI | The Rust suite runs when the parts of the checkout it reads change; mise is installed on Windows too |
+
+**Decided by the owner at the merge of 0.1.7:** the Windows pointer is a verified copy of
+the binary at `%LOCALAPPDATA%\workstation\bin\ws.exe`, replacing the path file and batch
+launcher: no code-page dependency, no launcher in between, no shell-specific argument
+forwarding. The extra disk use and the interrupted-replacement limitation (a `ws` that is
+"not found" until the next activation) are accepted. The design (5.3) and the plan's
+stages 8 and 9 say so; activation always starts from the exact mise-installed version.
+
+**Remaining before stage 8 can be called ready:**
+
+1. 0.1.7 released and pinned (the pin PR's own checks, the owner's merge).
+2. The real Windows host: the wrapper and the copy have only ever run on a CI runner. Stage
+   8's own acceptance is where they first meet a real profile and endpoint security.
+3. Stage 8's plan items that are not the binary's: `tasks/ws-activate`, the launchers
+   installing the tool before `mise bootstrap`, the README's recovery section
+   (`WS_NO_BACKUP=1`), the upgrade matrix.
+
+**Limitations that stand:** as listed above, and for Windows: a profile directory with
+cmd's special characters in its name would fail closed in the hook task, not pass; an
+activation writes a program file, which endpoint software may hold or inspect.
+
+## Native-host verification still owed (stage 8's acceptance; nothing here is done)
+
+Nothing of the pointer or of the hooks-through-the-binary has run on a real host. When
+stage 8 is approved and merged, on each host after an ordinary `ws update`:
+
+| What | Linux hosts (EL8 native, WSL) | Windows host |
+|---|---|---|
+| Pre-apply hook | the pre-apply line is printed by the pinned binary; with a local edit, a backup set appears and the apply proceeds; with the backup made impossible, the bootstrap stops and the edit is intact | the same, through the PowerShell task |
+| Hook does not use the pointer | holds with the pointer removed beforehand | the same |
+| Activation | `~/.local/bin/ws` is a link whose target is `mise where`'s binary | `%LOCALAPPDATA%\workstation\bin\ws.exe` exists; `--version` is the pin; its SHA-256 equals that of `<mise where>\ws.exe`; nothing else is left in that directory |
+| Activation starts from the mise-installed version | the `post-tools` task runs `<mise where>/ws activate` | the same with `ws.exe` |
+| Idempotence and a version move | a second `ws update` reports "already active"; after the next pin, the pointer is the new version | the same; and once with a `ws.exe` from the pointer directory left running in another window during the update |
+| A fresh host | on a new container, the backup check runs before any other tool is installed | a profile whose path has a space or a non-ASCII character, if one is available: otherwise this stays CI-only and is said so |
+| Endpoint security | what, if anything, it said when the tool was installed and first run | what it said when the tool was installed, when the copy was written into the pointer directory, and at the copy's first run; whether any step was delayed, blocked or quarantined |
+
+Endpoint-security behaviour has not been observed for any release so far (it was not
+recorded for 0.1.6), so it is unverified on both platforms, not merely on Windows.

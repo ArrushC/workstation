@@ -106,22 +106,29 @@ mise installs every version; one pointer says which is active. Nothing resolves 
 mise per call, and nothing depends on the current directory or a project's mise config.
 
 - **The active pointer.** Linux: the symlink `~/.local/bin/ws` to the binary inside mise's
-  install directory. Windows (no unprivileged symlinks): a one-line file holding that path,
-  plus a `ws.cmd` beside the existing launchers for callers that are not a shell. `ws` writes
+  install directory. Windows (no unprivileged symlinks): a copy of that binary at
+  `%LOCALAPPDATA%\workstation\bin\ws.exe`, known by its SHA-256. (Amended at 0.1.7. The
+  first form, a one-line file holding the path plus a `ws.cmd` launcher, was never activated
+  on a host: the launcher read the path in the console's code page, so a profile directory
+  outside ASCII was misread. A copy stores no path.) `ws` writes
   the pointer atomically (the launcher writer's rename-retry code) at the end of a successful
-  bootstrap, update or rollback, to its own path. In phases 1 to 3 no `ws` process owns a whole
-  update yet, so a `post-tools` hook (`ws activate`) writes it; it names the pinned binary,
-  which always matches the checkout that pinned it. Phase 4 moves the write to `ws update`. This is the pattern `ccline` and `hc`
-  already use; it points into mise's install and installs nothing itself.
+  bootstrap, update or rollback. In phases 1 to 3 no `ws` process owns a whole
+  update yet, so a `post-tools` hook (`ws activate`) writes it; it is the pinned binary,
+  which always matches the checkout that pinned it. Activation always starts from the exact
+  mise-installed version (the hook runs `<mise where>/ws activate`), never from the active
+  link or copy, and `ws activate` refuses a binary whose version is not the pin. Phase 4 moves the write to `ws update`. This is the pattern `ccline` and `hc`
+  already use (on Windows both are copies).
 - **Shells.** The `ws` function in all four shells calls the pointer by absolute path, never a
-  `PATH` lookup, a shim or `mise which`. On Windows the two profiles read the one-line file on
-  each call (a file read, no process). So an open shell uses the new binary on its next `ws`
+  `PATH` lookup, a shim or `mise which`. So an open shell uses the new binary on its next `ws`
   call, in any directory, and a cached path cannot go stale.
 - **Non-interactive SSH and scripts.** `~/.local/bin` is already on `PATH` there; `ws`
   resolves to the pointer.
-- **Hooks and tasks.** They use the pointer when it exists and reports the pinned version;
-  otherwise they install the pinned `ws` (`mise install` of that one tool) and take its path
-  from mise, once per task run. This is the path on a first bootstrap, before a pointer exists.
+- **Hooks and tasks.** Never the pointer (amended at stage 7.1, the owner's decision): a
+  bootstrap or update must run the binary the checkout pins whether or not an activation has
+  happened, and must not be decided by an older release the pointer still is. They take the
+  pinned binary's path from mise each time (`mise where`), installing that one tool first
+  when it is absent.
+  This is the path on a first bootstrap too, before a pointer exists.
 - **An old binary cannot be used silently.** Between a pull and the end of provisioning the
   pointer still names the old version; every repo-processing command compares its own version
   with the checkout's pin and refuses if it is older (section 7), and `ws update` hands over.

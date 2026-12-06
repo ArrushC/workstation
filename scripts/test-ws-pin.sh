@@ -226,7 +226,18 @@ check "state: nothing to propose" is "$(state "" "" none false)" none
 check "state: no PR yet" is "$(state 0.1.0 "" none false)" rewrite
 check "state: a new release" is "$(state 0.1.1 0.1.0 true false)" rewrite
 check "state: same release, draft, not approved" is "$(state 0.1.0 0.1.0 true false)" skip
-check "state: same release, approved since" is "$(state 0.1.0 0.1.0 true true)" promote
+# Approved since the PR was opened: written again on main as it is, not marked ready as it stands.
+check "state: same release, approved since" is "$(state 0.1.0 0.1.0 true true)" rewrite
+for want in "" 0.1.0 0.1.1; do
+  for have in "" 0.1.0; do
+    for draft in true false none; do
+      for production in true false; do
+        check "state: never promote ($want/$have/$draft/$production)" is \
+          "$(state "$want" "$have" "$draft" "$production" | grep -c promote)" 0
+      done
+    done
+  done
+done
 check "state: same release, ready, approved" is "$(state 0.1.0 0.1.0 false true)" skip
 check "state: same release, ready, approval withdrawn" is "$(state 0.1.0 0.1.0 false false)" rewrite
 check "state: a new release once approved" is "$(state 0.1.1 0.1.0 false true)" rewrite
@@ -381,6 +392,36 @@ history unpin-respelt 1 "[tools]
 check "a base pin in another spelling, removed" is "$(pinned_state unpin-respelt --base-commit HEAD)" "1|"
 history disapprove 1 "$UNPINNED" 0 "$UNPINNED"
 check "approval withdrawn before any pin: the base still says approved" is "$(pinned_state disapprove --base-commit HEAD)" "1|"
+# The production-pin check asks the base, not the tree it runs in (scripts/ws-production-
+# approved.sh): the tree can be a merge made before the approval, and a pin PR must not
+# approve itself.
+approved() { # approved <name> <rev>: "<rc>|<stdout>"
+  OUT="$(bash "$ROOT/scripts/ws-production-approved.sh" "$2" "$T/$1" 2>"$T/err")"
+  RC=$?
+  printf '%s|%s' "$RC" "${OUT%% (*}"
+}
+history stale 1 "$UNPINNED" 0 "$PINNED"
+check "approved on the base, a stale tree that says not: approved" is "$(approved stale HEAD)" "0|production pins are approved"
+history selfapprove 0 "$UNPINNED" 1 "$PINNED"
+check "not approved on the base, a tree that approves itself: not approved" is "$(approved selfapprove HEAD)" "1|"
+check "and it says the base is what counts" grep -q "on the base branch" "$T/err"
+check "a base that cannot be read is not approved" is "$(approved stale 0000000000000000000000000000000000000000)" "1|"
+check "no base given is not approved" is "$(
+  bash "$ROOT/scripts/ws-production-approved.sh" >/dev/null 2>&1
+  echo $?
+)" "1"
+tree nopin 0 "$UNPINNED"
+(
+  cd "$T/nopin" && rm scripts/ws-pin.sh && git init -q . && git add -A &&
+    git -c user.name=t -c user.email=t@example.invalid commit -q -m base
+) >/dev/null 2>&1
+check "a base with no pin script is not approved" is "$(approved nopin HEAD)" "1|"
+history unsure 0 "$UNPINNED" 0 "$UNPINNED"
+(
+  cd "$T/unsure" && printf '#!/usr/bin/env bash\necho maybe\n' >scripts/ws-pin.sh && git add -A &&
+    git -c user.name=t -c user.email=t@example.invalid commit -q -m unsure
+) >/dev/null 2>&1
+check "a base whose script answers neither way is not approved" is "$(approved unsure HEAD)" "1|"
 # This checkout, as it is. Pinned: pinned. Not pinned and not approved: the gate is skipped.
 # Approved and not yet pinned (the interval before the first pin): unpinned only for the
 # change that approved it, so the base is given as not approved; with no base it is an error.

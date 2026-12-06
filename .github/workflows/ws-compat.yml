@@ -104,18 +104,18 @@ jobs:
           WS_INSTALL_CHECK_DISPOSABLE: '1'
         run: .\scripts\ws-install-check.ps1 -Case cold, tamper
 
-  # A pin PR must not be mergeable by accident. Until the owner approves the first production
-  # pin (PRODUCTION=1 in scripts/ws-pin.sh, phase 1 stage 7) this fails on every pin PR.
+  # A pin PR must not be mergeable by accident: this fails on every pin PR while the branch
+  # it merges into has PRODUCTION=0 in scripts/ws-pin.sh. The base branch's tip is asked,
+  # fetched now, not the merge this job is checked out at, which can be older than the base
+  # (scripts/ws-production-approved.sh says how that was found).
   production-pin:
     if: github.event_name == 'pull_request' && github.head_ref == 'automation/ws-pin'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - name: Has production been approved?
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          if [ "$(scripts/ws-pin.sh --production)" = true ]; then
-            echo "production pins are approved"
-          else
-            echo "::error::The first production pin is not approved yet (phase 1, stage 7): PRODUCTION=0 in scripts/ws-pin.sh. This pin PR is not for merge."
-            exit 1
-          fi
+          git fetch -q --depth=1 origin "$BASE_REF"
+          scripts/ws-production-approved.sh "$(git rev-parse FETCH_HEAD)"

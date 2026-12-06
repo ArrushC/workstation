@@ -4,7 +4,7 @@
 //! - appends one line per call to `<name>.calls`: its arguments, tab-separated, then for each
 //!   variable named in `WSFAKE_RECORD_ENV` (comma-separated) `\tNAME=value`;
 //! - prints `<name>.stdout` if that file exists;
-//! - exits with the number in `<name>.exit`, or 0;
+//! - exits with the number in `<name>.exit` (any 32-bit status), or 0;
 //! - or, when `<name>.rules` exists, answers by what it was asked: each line is
 //!   `text<TAB>file<TAB>exit`, and the first whose text is in the space-joined arguments
 //!   decides the file printed (relative to `WSFAKE_DIR`; empty for none) and the exit status.
@@ -66,9 +66,14 @@ fn main() -> ExitCode {
     if let Ok(out) = std::fs::read(dir.join(format!("{name}.stdout"))) {
         let _ = std::io::stdout().write_all(&out);
     }
+    // A whole 32-bit status, for the ones Windows gives a program that was killed
+    // (`-1073741510`); a small one goes out the ordinary way.
     let code = std::fs::read_to_string(dir.join(format!("{name}.exit")))
         .ok()
-        .and_then(|c| c.trim().parse::<u8>().ok())
+        .and_then(|c| c.trim().parse::<i32>().ok())
         .unwrap_or(0);
-    ExitCode::from(code)
+    match u8::try_from(code) {
+        Ok(code) => ExitCode::from(code),
+        Err(_) => std::process::exit(code),
+    }
 }
