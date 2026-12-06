@@ -25,18 +25,19 @@ trap 'rm -rf "$T"' EXIT
 pass=0
 fail=0
 
+# Full commit ids: a shallow clone can fetch a commit by its whole id and by nothing shorter.
 # Where the contract began; the last revision before the ws program; then each revision at
 # which the ws program or its pin changed what an update installs or runs.
 REVISIONS="
-e00d830:the re-run contract's first revision
-732c56b:the last revision before the ws program
-8ea1913:stage 1, the forwarder
-3fef75d:stage 2, update native
-acf9f92:stage 4, the baseline command
-e3fbee7:stage 6, reconcile native
-4617013:stage 7.1, the gate and the pointer
-762ce8b:the first production pin (0.1.6)
-fa95987:the 0.1.7 pin, hooks still through the Python
+e00d8308c9f8da88b35a99daf0084b3c131290af:the re-run contract's first revision
+732c56bca3ef57f59589e6945fc4616392eff474:the last revision before the ws program
+8ea1913d8895ef3bf0ef7aa020e66e15eee6c3fe:stage 1, the forwarder
+3fef75dc93c626404e20584296253ddd20b19a17:stage 2, update native
+acf9f921721cf3583bce9c5b2108b2ae98a8b2da:stage 4, the baseline command
+e3fbee7d396543abbe34153138f9e5ec437902c2:stage 6, reconcile native
+461701389654b2d334b71a665f8e866ef428ea87:stage 7.1, the gate and the pointer
+762ce8b7226b3c4eb8ad2c3a3fdfd3f7ccb41c02:the first production pin (0.1.6)
+fa95987bdd86626c814634b716977b555c769d7a:the 0.1.7 pin, hooks still through the Python
 "
 
 check() { # check <name> <command...>
@@ -75,9 +76,10 @@ have() { git -C "$ROOT" cat-file -e "$1^{tree}" 2>/dev/null; }
 skipped=""
 while IFS=: read -r rev what; do
   [ -n "$rev" ] || continue
-  have "$rev" || git -C "$ROOT" fetch -q --depth=1 origin "$rev" 2>/dev/null || true
-  # A shallow fetch names the commit by its full id only.
-  full="$(git -C "$ROOT" rev-parse -q --verify "$rev^{commit}" 2>/dev/null)" || full=""
+  id="$rev"
+  rev="${id:0:7}"
+  have "$id" || git -C "$ROOT" fetch -q --depth=1 origin "$id" 2>/dev/null || true
+  full="$(git -C "$ROOT" rev-parse -q --verify "$id^{commit}" 2>/dev/null)" || full=""
   if [ -z "$full" ] || ! have "$full"; then
     skipped="$skipped $rev"
     continue
