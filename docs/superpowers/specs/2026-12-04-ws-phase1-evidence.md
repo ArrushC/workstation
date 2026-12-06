@@ -1947,3 +1947,388 @@ summary, and it was wrong.) What was done:
 The acceptance run in each shell is kept as `docs/superpowers/acceptance/stage9.1-accept.sh`
 (sourced into zsh or bash) and `stage9.1-accept.ps1`: `wsa` is inside a condition there,
 not under a comment, and each leaves the caller's directory and settings as it found them.
+
+### Stage 9.1 accepted (the owner, 2026-12-06)
+
+The owner accepted the WSL deployment, the preservation of the local changes there, the
+corrected acceptance scripts and the host results reported above, and confirmed that the
+manual checks left to them passed:
+
+- Ctrl-C at a native Windows console, during a forwarded command;
+- the shells that were open before the update (the old `ws` function still in memory);
+- interactive completion.
+
+That confirmation is recorded as given. No command output, exit status, process id or
+endpoint-security observation accompanied it, and none is added here. Endpoint protection on
+the corporate hosts stays as it was qualified before: both executables installed and ran;
+nobody reported watching what the protection did.
+
+**Stage 9.1 is complete.**
+
+**Outstanding, and not part of the migration:** the WSL update was run with
+`--skip packages,files`, because sudo asks for a password there and none was asked for. The
+system steps (the dnf batch, `/etc/wsl.conf`) have therefore not been applied on that host
+since `c14b3dd`. That is a provisioning task for the owner (an ordinary `mise -C ~ run update`
+at a terminal where sudo can ask), separate from the acceptance of the Rust migration. The
+live checkout there is also behind `main` by the documentation commits since #197.
+
+## Stage 9.2: the ported commands' Python is deleted (release 0.1.10, tests only)
+
+### The audit, before anything was deleted
+
+**What imports what.** Every Python file under `scripts/ws` was parsed (imports inside
+functions included) for the six modules to be deleted: `apply`, `reconcile`, `baseline`,
+`dotfiles`, `diffs`, `commands`. Outside those six and their own tests, the importers were
+exactly the ones the plan listed, all in `cli.py`: the `baseline` function (the hook), the
+`edit/diff/status/record/update` branch, the `reconcile` and `apply` branches, and
+`snapshot_words`. One dynamic import exists (`import_module(f".{cmd}")` in `cli.py`); it is
+given `runs`, `bench`, `resume` or `backup`, never a deleted name. `resume.py` imports
+`cli._open_parser`, which stays. Nothing in `palette.py`, `workspace.py`, `runs.py`,
+`catalog.py` or `ui.py` imported a deleted module: palette `ws` actions call `cli.main`, health
+fixes and the dotfile-target picker call mise and `dispatch`, and the fzf preview callbacks
+re-enter through `core.self_argv` (the binary, when one started the Python).
+
+This is now a test, `test_nothing_that_remains_needs_what_is_deleted`
+(`scripts/ws/tests/test_commands.py`): the six files are absent, no remaining Python file
+imports one, and the one dynamic import is the four-name one.
+
+**What the audit of the Python did not see, and CI did.** Two shell-level fixtures stood a
+script at the pointer that handed *every* command to `ws.py` "as a binary that owns none of
+them would", and so had been served by the Python copies: the PowerShell fixture in
+`test_commands.py` and `scripts/test-config-nu.sh`. The first was found locally (pwsh on
+PATH); the second only by CI's templates job, because Nushell is not installed where the
+change was made. Both now start the real binary when the suite is given one (`WS_BIN`) and
+skip, counted, the checks of the dotfile commands when it is not. `ws-ci.yml` runs both
+suites through the binary it builds and fails if either skips anything.
+
+**A mistake made here, and its repair.** The first version of the PowerShell fixture linked
+the pointer path to `WS_BIN`. A later test in that class writes its own stand-in at that
+path, and through the link it overwrote the binary: the development build and a scratch copy
+of the 0.1.9 release. Both were test artefacts and were restored (rebuilt; re-extracted from
+the release archive). The installed binary of this host was never involved (its size and
+time were checked). The fixture now writes a script that starts the binary; the rule is in
+`docs/claude/verification.md`.
+
+### Every deleted Python test, and the Rust test that holds its guarantee
+
+76 Python tests were deleted. 63 have a Rust test of the same name (less `test_`); the other
+13 are named below with the reason. Four guarantees were held only by the Python or by the
+comparison of the two implementations; their Rust tests were written, and passed, before the
+Python was removed (marked **added in this stage**). Paths are under `crates/ws/`.
+
+| Deleted Python test (`scripts/ws/tests/`) | Rust test | Note |
+|---|---|---|
+| `test_apply.py` `Apply.test_a_repo_only_change_applies_without_asking` | `tests/apply.rs` `a_repo_only_change_applies_without_asking` |  |
+| `test_apply.py` `Apply.test_a_local_only_edit_is_shown_and_refused_without_a_terminal` | `tests/apply.rs` `a_local_only_edit_is_shown_and_refused_without_a_terminal` |  |
+| `test_apply.py` `Apply.test_both_sides_changed_asks` | `tests/apply.rs` `both_sides_changed_asks` |  |
+| `test_apply.py` `Apply.test_a_missing_baseline_asks` | `tests/apply.rs` `a_missing_baseline_asks` |  |
+| `test_apply.py` `Apply.test_a_corrupt_baseline_asks` | `tests/apply.rs` `a_corrupt_baseline_asks` |  |
+| `test_apply.py` `Apply.test_a_mode_only_difference_applies_without_asking` | `tests/apply.rs` `a_mode_only_difference_applies_without_asking` |  |
+| `test_apply.py` `Apply.test_a_missing_source_doesnt_ask` | `tests/apply.rs` `a_missing_source_doesnt_ask` |  |
+| `test_apply.py` `Apply.test_a_template_differing_only_in_mode_applies` | `tests/apply.rs` `a_template_differing_only_in_mode_applies` |  |
+| `test_apply.py` `Apply.test_a_template_mise_shows_no_text_diff_for_still_asks` | `tests/apply.rs` `a_template_mise_shows_no_text_diff_for_still_asks` |  |
+| `test_apply.py` `Apply.test_something_of_the_wrong_kind_in_the_way_refuses` | `tests/apply.rs` `something_of_the_wrong_kind_in_the_way_stops_it` |  |
+| `test_apply.py` `Apply.test_arguments_that_change_what_mise_applies_are_refused` | `tests/apply.rs` `an_argument_that_changes_what_mise_applies_is_refused`, `arguments_reach_mise_as_given` |  |
+| `test_apply.py` `Apply.test_a_template_that_cant_be_rendered_still_asks` | `tests/apply.rs` `a_template_that_cant_be_rendered_still_asks` |  |
+| `test_apply.py` `Apply.test_it_asks_and_does_what_it_is_told` | `tests/apply.rs` `it_asks_and_does_what_it_is_told` |  |
+| `test_apply.py` `Apply.test_without_a_prompt_the_hook_backs_up` | `tests/apply.rs` `without_a_prompt_the_hook_backs_up` |  |
+| `test_apply.py` `Apply.test_an_edit_while_the_prompt_waits_stops_the_apply` | `tests/apply.rs` `an_edit_while_the_prompt_waits_stops_the_apply` |  |
+| `test_apply.py` `Apply.test_a_file_put_at_risk_while_the_prompt_waits_stops_it` | `tests/apply.rs` `a_file_put_at_risk_while_the_prompt_waits_stops_it` |  |
+| `test_apply.py` `Apply.test_a_template_render_changed_while_the_prompt_waits_stops_it` | `tests/apply.rs` `a_template_render_changed_while_the_prompt_waits_stops_it` |  |
+| `test_apply.py` `Apply.test_a_recheck_that_cant_run_stops_it` | `tests/apply.rs` `a_recheck_that_cant_run_stops_it` |  |
+| `test_apply.py` `Apply.test_a_backup_that_fails_stops_it` | `tests/apply.rs` `a_backup_that_fails_stops_it` |  |
+| `test_apply.py` `Apply.test_a_wrong_config_root_always_refuses` | `tests/apply.rs` `a_wrong_config_root_always_refuses` |  |
+| `test_apply.py` `Apply.test_no_config_root_skips_only_that_check` | `tests/apply.rs` `no_config_root_skips_only_that_check` |  |
+| `test_apply.py` `Apply.test_a_status_that_fails_applies_with_a_warning_and_mises_exit_code` | `tests/apply.rs` `a_status_that_fails_stops_unless_overridden` | changed on purpose (design 5.4): it stops; `WS_NO_BACKUP=1` gives the old outcome, mise's status included |
+| `test_apply.py` `Apply.test_an_unreadable_file_is_a_check_that_couldnt_run` | `tests/apply.rs` `an_unreadable_file_is_a_check_that_couldnt_run` |  |
+| `test_backups.py` `SnapshotHook.test_nothing_to_back_up_goes_ahead` | `tests/baseline.rs` `nothing_to_back_up_goes_ahead` |  |
+| `test_backups.py` `SnapshotHook.test_a_local_edit_is_backed_up` | `tests/baseline.rs` `a_local_edit_is_backed_up` |  |
+| `test_backups.py` `SnapshotHook.test_a_local_edit_that_cant_be_backed_up_stops_the_apply` | `tests/baseline.rs` `a_local_edit_that_cant_be_backed_up_stops_the_apply` |  |
+| `test_backups.py` `SnapshotHook.test_something_of_the_wrong_kind_in_the_way_stops_the_apply` | `tests/baseline.rs` `something_of_the_wrong_kind_in_the_way_stops_the_apply` | **added in this stage** |
+| `test_backups.py` `SnapshotHook.test_a_check_that_cant_run_goes_ahead_and_says_so` | `tests/baseline.rs` `a_check_that_cant_run_stops_the_apply`, `the_override_goes_ahead_and_says_so_every_time` | changed on purpose (design 5.4): it stops |
+| `test_backups.py` `SnapshotHook.test_a_caller_that_backed_up_skips_it` | `tests/baseline.rs` `a_caller_that_backed_up_skips_it` |  |
+| `test_backups.py` `BackupSets.test_sets_made_at_once_never_collide` | `tests/store_processes.rs` `sets_made_at_once_never_collide` | **added in this stage** (eight processes); in one process: src/dotfiles/backup.rs sets_made_in_the_same_second_never_collide |
+| `test_dotfiles.py` `Diffs.test_apply_unified_round_trips` | `src/dotfiles/diffs.rs` `apply_unified_round_trips` | **added in this stage** (400 generated edits) |
+| `test_dotfiles.py` `Diffs.test_mise_style_missing_file_and_mismatch` | `src/dotfiles/diffs.rs` `mise_style_missing_file_and_mismatch` |  |
+| `test_dotfiles.py` `Diffs.test_header_like_content` | `src/dotfiles/diffs.rs` `header_like_content` |  |
+| `test_dotfiles.py` `Diffs.test_incomplete_patches_are_refused` | `src/dotfiles/diffs.rs` `incomplete_patches_are_refused` |  |
+| `test_dotfiles.py` `Diffs.test_crlf_lines_survive` | `src/dotfiles/diffs.rs` `crlf_lines_survive` |  |
+| `test_dotfiles.py` `Diffs.test_merge3` | `src/dotfiles/diffs.rs` `merge3_merges_and_counts_conflicts` |  |
+| `test_dotfiles.py` `Model.test_file_entry_classes` | `src/dotfiles/model.rs` `file_entry_classes` |  |
+| `test_dotfiles.py` `Model.test_directory_entry_is_per_file` | `tests/reconcile.rs` `directory_entry_is_per_file` | also src/dotfiles/model.rs |
+| `test_dotfiles.py` `Model.test_apply_one_file_in_a_directory` | `tests/reconcile.rs` `apply_one_file_in_a_directory` |  |
+| `test_dotfiles.py` `Model.test_removed_from_repo_and_deleted_locally` | `tests/reconcile.rs` `removed_from_repo_and_deleted_locally` | also src/dotfiles/model.rs |
+| `test_dotfiles.py` `Model.test_record_never_deletes_a_source_that_was_never_deployed` | `tests/reconcile.rs` `record_never_deletes_a_source_that_was_never_deployed` |  |
+| `test_dotfiles.py` `Model.test_a_baseline_key_never_leads_outside_its_entry` | `tests/reconcile.rs` `a_baseline_key_never_leads_outside_its_entry` |  |
+| `test_dotfiles.py` `Model.test_conflict_markers_are_seen_in_a_crlf_file` | `src/dotfiles/diffs.rs` `merge3_merges_and_counts_conflicts` | the same three assertions; as a program: tests/reconcile.rs a_half_resolved_conflict_in_a_crlf_file_is_not_written |
+| `test_dotfiles.py` `Model.test_an_editor_that_fails_aborts_the_merge` | `tests/reconcile.rs` `an_editor_that_fails_aborts_the_merge` |  |
+| `test_dotfiles.py` `Model.test_merge_both_sides` | `tests/reconcile.rs` `merge_both_sides` |  |
+| `test_dotfiles.py` `Model.test_merge_conflict_never_writes_markers_unattended` | `tests/reconcile.rs` `merge_conflict_never_writes_markers_unattended` |  |
+| `test_dotfiles.py` `Model.test_a_file_changed_between_planning_and_execution` | `tests/reconcile.rs` `a_file_changed_between_planning_and_execution` |  |
+| `test_dotfiles.py` `Model.test_every_file_a_plan_reads_is_checked` | `tests/reconcile.rs` `every_file_a_plan_reads_is_checked` |  |
+| `test_dotfiles.py` `Model.test_a_file_created_while_the_prompt_waits` | `tests/reconcile.rs` `a_file_created_while_the_prompt_waits` |  |
+| `test_dotfiles.py` `Model.test_a_template_changed_before_mise_applies_it` | `tests/reconcile.rs` `a_template_changed_before_mise_applies_it` |  |
+| `test_dotfiles.py` `Model.test_an_edit_during_the_confirmation_is_caught` | `tests/reconcile.rs` `an_edit_during_the_confirmation_is_caught` |  |
+| `test_dotfiles.py` `Model.test_the_backup_is_what_was_checked` | `tests/reconcile.rs` `the_backup_is_what_was_checked` |  |
+| `test_dotfiles.py` `Model.test_template_rendered_from_mises_diff` | `tests/reconcile.rs` `template_rendered_from_mises_diff` |  |
+| `test_dotfiles.py` `Model.test_template_merge_keeps_the_template` | `tests/reconcile.rs` `template_merge_keeps_the_template` |  |
+| `test_dotfiles.py` `Model.test_unrenderable_template_is_said_not_guessed` | `tests/reconcile.rs` `unrenderable_template_is_said_not_guessed` |  |
+| `test_dotfiles.py` `Model.test_snapshot_backs_up_only_what_an_apply_would_lose` | `tests/baseline.rs` `snapshot_backs_up_only_what_an_apply_would_lose` |  |
+| `test_dotfiles.py` `Model.test_snapshot_without_a_baseline_says_so_once` | `tests/baseline.rs` `snapshot_without_a_baseline_says_so_once` |  |
+| `test_dotfiles.py` `Model.test_record_hook_skips_unrendered_templates_and_forgets_dropped_entries` | `src/dotfiles/model.rs` `templates_are_judged_by_state_when_not_rendered`, `record_forgets_entries_no_longer_declared_and_files_gone_from_both_sides` |  |
+| `test_dotfiles.py` `Model.test_store_for_another_home_is_read_only` | `src/dotfiles/store.rs` `store_for_another_home_is_read_only` |  |
+| `test_dotfiles.py` `Model.test_store_and_backups_are_private` | `tests/reconcile.rs` `store_and_backups_are_private` | also src/dotfiles/backup.rs |
+| `test_dotfiles.py` `Model.test_a_readable_store_is_tightened` | `tests/reconcile.rs` `a_readable_store_is_tightened` | also src/dotfiles/store.rs |
+| `test_dotfiles.py` `Model.test_cancelled_picker_changes_nothing` | `tests/reconcile.rs` `cancelled_picker_changes_nothing` |  |
+| `test_store.py` `Damage.test_a_damaged_index_is_reported_kept_and_replaced` | `src/dotfiles/store.rs` `a_damaged_index_is_reported_kept_and_replaced` |  |
+| `test_store.py` `Damage.test_every_shape_ws_cant_use_counts_as_damaged` | `src/dotfiles/store.rs` `every_shape_ws_cant_use_counts_as_damaged` |  |
+| `test_store.py` `Damage.test_another_format_version_is_read_only` | `src/dotfiles/store.rs` `another_format_version_is_read_only` |  |
+| `test_store.py` `Damage.test_a_newer_format_written_meanwhile_is_not_overwritten` | `src/dotfiles/store.rs` `a_newer_format_written_meanwhile_is_not_overwritten` |  |
+| `test_store.py` `Damage.test_an_unreadable_index_is_read_only` | `src/dotfiles/store.rs` `an_unreadable_index_is_read_only` |  |
+| `test_store.py` `Damage.test_a_missing_or_altered_blob_is_no_baseline` | `src/dotfiles/store.rs` `a_missing_or_altered_blob_is_no_baseline` |  |
+| `test_store.py` `Concurrency.test_two_stores_keep_each_others_updates` | `src/dotfiles/store.rs` `two_stores_keep_each_others_updates` |  |
+| `test_store.py` `Concurrency.test_one_stores_cleanup_spares_anothers_unsaved_blob` | `src/dotfiles/store.rs` `one_stores_cleanup_spares_anothers_unsaved_blob` |  |
+| `test_store.py` `Concurrency.test_no_lock_is_held_between_load_and_save` | `src/dotfiles/store.rs` `no_lock_is_held_between_load_and_save` |  |
+| `test_store.py` `Concurrency.test_a_held_lock_makes_save_wait_then_give_up_keeping_the_changes` | `src/dotfiles/store.rs` `a_held_lock_makes_save_wait_then_give_up_keeping_the_changes` |  |
+| `test_store.py` `Concurrency.test_processes_saving_at_once_lose_nothing` | `tests/store_processes.rs` `processes_saving_at_once_lose_nothing` | **added in this stage** (four processes, forty saves each) |
+| `test_commands.py` `Commands.test_mise_delegation_from_another_directory` | `tests/cli.rs` `mise_delegation_from_another_directory` |  |
+| `test_commands.py` `Commands.test_windows_update_is_a_mise_task` | `tests/cli.rs` `update_runs_this_hosts_mise_task` | expects `run update-windows` on Windows; Windows CI runs it |
+| `test_commands.py` `NativeDispatch.test_started_directly_python_keeps_its_own_implementation` | `scripts/ws/tests/test_commands.py` `test_started_directly_a_native_command_goes_to_the_pointer` | replaced: there is no implementation to keep |
+
+The Python tests kept from those files: the three task tests (`tasks/dotfiles-snapshot`,
+`dotfiles-baseline`, `ws-activate`), now `test_hook_tasks.py`.
+
+**The comparisons of the two implementations** (`tests/differential.rs`,
+`tests/store_interop.rs`, the `against_python` modules of `tests/{apply,baseline,reconcile}.rs`)
+are deleted with the implementation they compared. What they held beyond "the two agree":
+
+| Was held by | Now held by |
+|---|---|
+| `store_interop.rs`: each implementation waits for the other's lock, gives up keeping its changes, mixed writers lose nothing | `tests/store_processes.rs`: the same four situations between processes of the one implementation left |
+| `store_interop.rs`: backup sets from both never collide | `tests/store_processes.rs` `sets_made_at_once_never_collide` |
+| `store_interop.rs`: the index is written as Python's `json.dumps(indent=1)` writes it; an index only Python can read is left alone | `src/dotfiles/store.rs` `index_is_written_as_python_writes_it`, `strings_are_escaped_as_python_escapes_them`, `an_index_python_reads_and_this_cannot_is_left_alone` (unchanged: a rollback to an older checkout still reads this index) |
+| `baseline.rs` `apply_unified_agrees_with_python_on_a_corpus` | `src/dotfiles/diffs.rs` `apply_unified_round_trips` |
+
+A check that the new process tests can fail: with the store's lock made a no-op, three of the
+four fail (`updates were lost`); the lock was put back and the file compared with the original.
+
+### What changed
+
+- **Deleted:** `wslib/{apply,reconcile,baseline,dotfiles,diffs,commands}.py` (1,833 lines),
+  `test_apply.py`, `test_dotfiles.py`, `test_store.py`, the hook and backup-set tests of
+  `test_backups.py`, the two Rust comparison files and three comparison modules, the
+  `WS_PYTHON_COPY` switch everywhere, and four helpers nothing else used
+  (`core.home_key`, `core.fingerprint`, `core.is_executable`, `ui.pause`).
+- **`cli.py`:** one hand-off. A command the binary owns goes to the binary that started the
+  Python, or (a shell still running `ws.py` itself) to the pointer. A binary that did not
+  list a ported command is told it is too old (127, naming the update): there is no copy to
+  serve it. In practice that branch is unreachable with any released binary (every one since
+  0.1.5 lists all eight, and the pointer exists only from 0.1.6).
+- **Kept:** the bridge for shells opened before stage 9.1 (`core.PORTED`, `core.native`,
+  `tests/old_wrappers/`), and everything the forward list needs.
+- **The gate (`ws check-repo`) is unchanged.** Its state-format contract was written to read
+  the index version "from the Python while it is there" and from `store.rs`; with
+  `baseline.py` gone it reads `store.rs` alone. Its forwarding-target contract still finds
+  `SUBCOMMANDS`, `"_preview"` and `BINARY_NATIVE` in `cli.py`.
+
+### Does the released 0.1.9 accept the cleaned tree? Yes
+
+Established before the deletion was committed, then by CI:
+
+| Check | Result |
+|---|---|
+| `ws check-repo` of the cleaned tree by the released 0.1.9 (WSL) | "ws 0.1.9 can operate", exit 0 |
+| The same on the RHEL 8.10 host and the Windows 11 host, by each host's installed 0.1.9, on a temporary copy of the tree | exit 0 on both |
+| CI `pinned-binary-linux` (AlmaLinux 8 and 9) and `pinned-binary-windows`: cold install of the pinned 0.1.9, its gate, the hooks | pass |
+| The whole Python suite through the released 0.1.9 (WSL; zsh, bash, fzf, pwsh and mise present) | 99 tests, 0 skipped, pass |
+| `scripts/test-config-nu.sh` through the released 0.1.9 (the pinned nu 0.113.1) | 38 checks pass |
+
+So the tree change needs no new executable to be deployed. A release is still required, by
+the release rule and not by compatibility: files under `crates/ws` changed (tests and
+comments only; no line of the program's own code), and that raises the version to 0.1.10.
+The rule was followed, not adjusted: this PR carries the bump, merging it publishes 0.1.10,
+and the pin follows in its own PR. 0.1.10 behaves as 0.1.9 does.
+
+### Regression results
+
+On WSL, at the final commit:
+
+| Suite | Result |
+|---|---|
+| Rust, Linux: `cargo test --workspace --locked` | 305 pass (lib 112, apply 50, baseline 24, checkrepo 16, cli 22, native_hook 6, reconcile 49, store_processes 4, wsdev 16 + 6) |
+| `cargo fmt --check`; `cargo clippy --all-targets -D warnings`, Linux and `x86_64-pc-windows-msvc` | clean |
+| Python suite, no binary (as lint runs it) | 99 run, 12 skipped for want of a binary (and 8 more where pwsh is absent), pass |
+| Python suite through the development binary | 99, 0 skipped, pass |
+| Python suite through the released 0.1.9 | 99, 0 skipped, pass |
+| `test-config-nu.sh`: no binary / development binary / released 0.1.9 | 27 / 38 / 38 pass |
+| `mise run lint` (123 checks; upgrade matrix 81, pin scripts 132) | pass |
+
+CI on the pull request repeats the Rust suite on Linux and Windows, the two suites through
+the built binary on Linux, the pinned-binary jobs and lint.
+
+The counts fell from 324 Rust and 172 Python tests because the comparisons and the tests of
+deleted code went; the table above is where each guarantee is now.
+
+**Behaviour, by hand, with the real 0.1.9 against the cleaned tree** (a scratch home on WSL
+with a real mise and a full apply; then the RHEL and Windows hosts read-only, with `WS_REPO`
+pointing at a temporary copy of the tree and `WS_STATE_DIR` at a copy of the state):
+
+| What | WSL scratch home | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Native: `status --json`, `reconcile --list`, `baseline status` | exit 0, same output as before | exit 0 | exit 0 |
+| Exit status passed on: `baseline nonsense`, `reconcile --nonsense` | 2, 2 | 2 | 2 |
+| Forwarded: `help`, `actions --json`, `complete re`, `complete reconcile --`, `complete edit` | as before | as before | as before |
+| New wrapper: `open --cd` changes the shell's directory | yes (zsh) | not run | not run |
+| Old wrapper (the pre-9.1 function): native, forwarded, `open --cd`, exit status | zsh and bash: all reach the binary; 2 passed on | `ws.py` by itself: reaches the binary; 2 passed on | the same |
+| Pointer missing: new wrapper / old wrapper | 127 with the update named / 127 from `ws.py`, and `help` still works | not run | not run |
+| Palette dispatch, pickers and fzf preview callbacks (pty, real fzf) | the suite's `Pickers`, through 0.1.9: pass | not run | not run |
+
+On the real hosts nothing was deployed and nothing written outside a temporary directory,
+which was removed. Not verified on them for this stage: the wrappers in a live interactive
+shell against the cleaned tree (they get it with the next ordinary update).
+
+One thing noticed and left alone, unrelated to this change: `ws actions --json | head -c 30`
+on the RHEL host's Python 3.13 prints "Exception ignored on flushing sys.stdout:
+BrokenPipeError". The forwarded Python catches the error but not the flush at exit.
+
+### Independent review
+
+A reviewer with no part in the change read the commit against the questions: does anything
+still depend on what was deleted, is the dispatch right on every path, was coverage lost, are
+the new tests sound, will the CI step work, are the docs true. Findings, and what was done:
+
+| Finding | Action |
+|---|---|
+| `test-config-nu.sh` still relied on the Python copies (important) | already found by CI; fixed as described above |
+| The new CI step had no `pipefail`: a failing suite piped into `tee` would have been green (important) | `shell: bash` (which sets it) |
+| `apt-get install` with no index refresh to fall back on | the same fallback as `lint.yml` |
+| `docs/claude/verification.md` and `test-ws.sh`'s header described the Python copies | rewritten |
+| One assertion in a new test could not fail | removed |
+
+It found no remaining dependency, no dispatch defect and no lost coverage, and confirmed
+that the one fixture which links to the real binary (`RealBinary`) never writes through the
+link.
+
+### Performance: the stage 6 Python against the released 0.1.9
+
+**Method.** hyperfine 2.0.0, no intermediate shell (`-N`), 5 warm-up runs, 40 measured (30 on
+Windows), output discarded. "Python" is the tree at the stage 6 commit `e3fbee7` (the six
+modules are byte-identical from there to their deletion), run by mise's interpreter given by
+path. "As the old shell function ran it" adds what `python-cli` did on every call: start
+mise to ask where Python is, then start it. "Rust" is the released 0.1.9 at the pointer.
+Each pair ran on the same host, minutes apart, on the same home, state and mise (2026.12.0),
+and each pair's output was compared first: identical bytes and exit status for every command
+but `apply`, whose two streams interleave differently (same text, same exit 1).
+
+- **WSL:** a scratch home (109 managed files, a full apply, a baseline for each). Python 3.14.8, 14 logical CPUs.
+- **RHEL 8.10:** the real home, read-only, with `WS_STATE_DIR` on a copy of the state (109 files). The interpreter mise gave there is 3.13.11; 4 CPUs.
+- **Windows 11:** the real home, read-only, the same way (120 files). Python 3.14.8, 14 logical CPUs.
+
+Not measured on the two real hosts: `apply` (refusing needs an edited file in the home; on
+WSL one was made in the scratch home and removed) and shell start-up. On Windows the old
+function was PowerShell's, so "as the old function ran it" was not measured as one command
+there; its extra cost is the `mise which` row.
+
+Milliseconds, mean ± standard deviation.
+
+**WSL**
+
+| Command | Python alone | Python as the old shell function ran it | Rust (0.1.9) | Rust vs Python alone | Rust vs old function |
+|---|---|---|---|---|---|
+| `status --json` | 106.9 ± 10.6 | 167.0 ± 15.4 | 66.7 ± 9.4 | 1.60x | 2.50x |
+| `reconcile --list` | 142.9 ± 14.5 | 210.4 ± 17.3 | 83.2 ± 16.0 | 1.72x | 2.53x |
+| `baseline status` | 48.1 ± 2.3 | 106.8 ± 2.5 | 1.3 ± 0.4 | 35.70x | 79.28x |
+| `baseline snapshot (nothing to back up)` | 134.7 ± 7.9 | 191.9 ± 10.4 | 67.1 ± 2.3 | 2.01x | 2.86x |
+| `apply (refused: no terminal)` | 144.3 ± 11.7 | 219.7 ± 11.6 | 82.1 ± 13.3 | 1.76x | 2.68x |
+| `help (forwarded)` | 53.9 ± 8.2 | 113.5 ± 9.6 | 110.2 ± 5.5 | 0.49x | 1.03x |
+| `complete op (forwarded)` | 41.2 ± 3.4 | 98.5 ± 3.7 | 97.3 ± 3.5 | 0.42x | 1.01x |
+| `complete reconcile -- (forwarded)` | 44.4 ± 3.8 | 106.9 ± 6.9 | 98.4 ± 5.0 | 0.45x | 1.09x |
+
+| Part | ms |
+|---|---|
+| `ws --version` (the binary starting) | 0.4 ± 0.1 |
+| `python -c pass` (the interpreter starting) | 8.6 ± 0.5 |
+| `python -c 'import wslib.cli'` (interpreter + ws's own imports) | 37.3 ± 6.6 |
+| `mise --version` (mise starting) | 9.9 ± 0.6 |
+| `mise -C ~ which python3` | 56.0 ± 4.8 |
+| `mise -C ~ dot status --json` | 57.8 ± 5.3 |
+| `zsh -i -c exit`, run 1: old rc / new rc | 492.6 ± 35.6 / 489.2 ± 27.9 |
+| `zsh -i -c exit`, run 2: old rc / new rc | 474.2 ± 16.1 / 475.8 ± 15.9 |
+| `bash -i -c exit`, run 1: old rc / new rc | 339.8 ± 22.0 / 320.0 ± 20.5 |
+| `bash -i -c exit`, run 2: old rc / new rc | 314.8 ± 11.9 / 318.4 ± 15.4 |
+
+**RHEL 8.10**
+
+| Command | Python alone | Python as the old shell function ran it | Rust (0.1.9) | Rust vs Python alone | Rust vs old function |
+|---|---|---|---|---|---|
+| `status --json` | 226.0 ± 22.9 | 358.6 ± 32.2 | 120.4 ± 19.1 | 1.88x | 2.98x |
+| `reconcile --list` | 365.3 ± 34.1 | 506.4 ± 42.9 | 196.4 ± 25.6 | 1.86x | 2.58x |
+| `baseline status` | 136.6 ± 15.5 | 265.0 ± 21.0 | 4.3 ± 0.9 | 32.01x | 62.09x |
+| `baseline snapshot (nothing to back up)` | 349.9 ± 23.3 | 470.6 ± 29.4 | 178.0 ± 20.0 | 1.97x | 2.64x |
+| `help (forwarded)` | 145.2 ± 13.3 | 280.0 ± 14.9 | 265.6 ± 17.4 | 0.55x | 1.05x |
+| `complete op (forwarded)` | 93.7 ± 9.8 | 222.9 ± 15.1 | 220.5 ± 23.3 | 0.43x | 1.01x |
+| `complete reconcile -- (forwarded)` | 89.9 ± 9.9 | 223.7 ± 22.1 | 222.9 ± 22.5 | 0.40x | 1.00x |
+
+| Part | ms |
+|---|---|
+| `ws --version` (the binary starting) | 0.7 ± 0.4 |
+| `python -c pass` (the interpreter starting) | 54.6 ± 8.4 |
+| `python -c 'import wslib.cli'` (interpreter + ws's own imports) | 69.6 ± 8.8 |
+| `mise --version` (mise starting) | 24.7 ± 7.5 |
+| `mise -C ~ which python3` | 123.9 ± 16.9 |
+| `mise -C ~ dot status --json` | 123.4 ± 19.2 |
+
+**Windows 11**
+
+| Command | Python alone | Python as the old shell function ran it | Rust (0.1.9) | Rust vs Python alone | Rust vs old function |
+|---|---|---|---|---|---|
+| `status --json` | 374.4 ± 22.9 | n/a | 311.1 ± 23.9 | 1.20x | not measured as one |
+| `reconcile --list` | 469.3 ± 29.2 | n/a | 402.9 ± 32.8 | 1.16x | not measured as one |
+| `baseline status` | 111.2 ± 8.4 | n/a | 18.8 ± 3.1 | 5.93x | not measured as one |
+| `baseline snapshot (nothing to back up)` | 466.9 ± 34.9 | n/a | 391.0 ± 32.4 | 1.19x | not measured as one |
+| `help (forwarded)` | 114.7 ± 9.1 | n/a | 222.7 ± 10.0 | 0.52x | not measured as one |
+| `complete op (forwarded)` | 94.0 ± 5.7 | n/a | 210.5 ± 11.1 | 0.45x | not measured as one |
+| `complete reconcile -- (forwarded)` | 94.2 ± 7.1 | n/a | 203.5 ± 9.1 | 0.46x | not measured as one |
+
+| Part | ms |
+|---|---|
+| `ws --version` (the binary starting) | 16.6 ± 2.1 |
+| `python -c pass` (the interpreter starting) | 34.9 ± 3.3 |
+| `python -c 'import wslib.cli'` (interpreter + ws's own imports) | 69.2 ± 6.1 |
+| `mise --version` (mise starting) | 40.2 ± 3.8 |
+| `mise -C ~ which python3` | 93.6 ± 10.7 |
+| `mise -C ~ dot status --json` | 278.8 ± 25.5 |
+
+**mise starts.** Counted with a logging stand-in ahead of mise on PATH: `status --json`,
+`reconcile --list`, `baseline snapshot` and `apply` start mise once in both implementations
+(`dot status --json`); `baseline status` starts it in neither. The binary starts mise once
+(`which python3`) for each forwarded command, exactly as the old shell function did.
+
+**Where the time went**, from the parts (WSL figures; the other hosts in brackets where
+they differ in kind):
+
+- **mise is most of what is left.** `mise dot status --json` alone is 58 ms of the 67 ms a
+  native `status --json` takes: about 9 ms is ws. On Windows it is 279 of 311 ms, which is
+  why the native commands there are only 1.2 times faster than the Python alone. This share
+  is the same in both implementations and no part of this migration changed it.
+- **No longer asking mise where Python is:** about 56 ms per command (124 on RHEL, 94 on
+  Windows). This is the difference between the two Python columns, it applies to every
+  native command, and it is the largest single saving on Linux.
+- **No interpreter and no imports:** about 37 ms (70 on RHEL and Windows) to start Python
+  and import ws's own modules, against 0.4 ms for the binary to start (0.7 on RHEL; 17 on
+  Windows, where starting any process costs that).
+- **The work itself in Rust rather than Python:** what remains after those. For
+  `status --json`: Python alone 107 − 58 (mise) − 37 (start and imports) leaves about 12 ms,
+  against about 9 ms in Rust: small either way. `baseline status`, which runs nothing else,
+  is the clean case: 48 ms to 1.3 ms.
+- **Forwarded commands cost what they did.** Through the binary, `help` and completion take
+  the same time as through the old function (within noise): one `mise which`, one Python.
+  They are about twice the Python alone, as they were before. Completion at the prompt is
+  therefore unchanged: about 100 ms on WSL, 220 on RHEL, 205 on Windows.
+- **Shell start-up is unchanged**, as expected: the rc files differ only in the text of the
+  `ws` function; nothing runs at start-up. Two interleaved runs each of zsh and bash agree
+  within their own spread.
+
+Nothing here is an estimate of a change that was not made. Removing the per-call
+`mise which` from forwarded commands, or the `mise dot status` from native ones, would be
+optimisation beyond this migration and was not attempted.

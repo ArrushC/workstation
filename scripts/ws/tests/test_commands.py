@@ -83,17 +83,12 @@ class NativeDispatch(Scratch):
         self.assertIn('if cmd in ("runs", "bench", "resume", "backup"):\n        from importlib import import_module', source)
 
     def test_every_native_command_is_dispatched_only_by_the_choke_point(self):
-        # Each of them, whatever follows it, goes to the binary from cli.main; this program
-        # imports nothing to serve it.
-        import sys as _sys
-
+        # Each of them, whatever follows it, goes to the binary from cli.main.
         for cmd in sorted(core.PORTED):
-            before = set(_sys.modules)
             with self.started_by_the_binary():
                 rc = cli.main([cmd, "--anything", "two words"])
             self.assertEqual(rc, 5, cmd)
             self.assertEqual(self.calls.read_text().splitlines()[-1], f"{cmd} --anything two words|2")
-            self.assertEqual({m for m in set(_sys.modules) - before if m.startswith("wslib")}, set(), cmd)
         self.assertEqual(len(self.calls.read_text().splitlines()), len(core.PORTED))
         # And it is the list the binary has (cli.rs NATIVE), which lint holds equal too.
         rust = (REPO / "crates/ws/src/cli.rs").read_text(encoding="utf-8")
