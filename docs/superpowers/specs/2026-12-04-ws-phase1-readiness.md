@@ -403,3 +403,32 @@ evidence for it and are not native-console verification, which only this step is
 
 If endpoint protection blocks the copy, that is the result to record. Nothing works around
 it; a shell then says the pointer is missing or returns 127, and provisioning is unaffected.
+
+## Stage 9.1: acceptance assessment
+
+Deployed on the RHEL host and the Windows host; the evidence file has the table of what
+was verified where. In short:
+
+- **New shells, on both real hosts: accepted on the evidence.** The function is the direct
+  wrapper; native and forwarded commands, completion, the directory hand-back, exit
+  statuses, arguments and a conditional `wsa` all behave; the deployment is the pinned
+  0.1.9 with the pointer its exact executable.
+- **Old shells that survived an update: shown in isolation only.** A real zsh and bash kept
+  alive across a real update in a scratch home work against the new checkout through the
+  bridge. On the real hosts the update had already happened, so that row is open there.
+- **WSL's real home: not deployed.** Blocked by an uncommitted `.gitignore` change that is
+  the owner's.
+
+**Remaining manual checks (the owner's), and nothing else:**
+
+1. **Windows, native Ctrl-C (mandatory).** In a real console, in a new shell and in any
+   shell still open from before the update: the palette, Ctrl-C, the prompt back once, no
+   Python of that command left.
+2. **An old shell on each real host**, if one from before the update is still open: that
+   its `ws` still names `ws.py`, and that it still works.
+3. **The WSL host**: decide what to do with the `.gitignore` change; then an ordinary
+   update and `stage9.1-accept.sh` there.
+4. **Endpoint security**, where the owner can see it: whether anything was delayed,
+   blocked or flagged.
+
+**Stage 9.2 is not started.** No Python implementation has been deleted.

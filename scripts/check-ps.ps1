@@ -27,6 +27,7 @@ $targets = @(
     'scripts/ws-dotfiles-baseline.ps1',
     'scripts/ws-activate.ps1',
     'scripts/test-upgrade-matrix.ps1',
+    'docs/superpowers/acceptance/stage9.1-accept.ps1',
     'crates/ws/tests/fixtures/hooks/ws-dotfiles-baseline.ps1',
     'scripts/test-herdr-app.ps1',
     'scripts/kiri.ps1',
