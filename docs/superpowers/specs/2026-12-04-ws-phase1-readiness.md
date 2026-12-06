@@ -243,7 +243,7 @@ stage 8 is approved and merged, on each host after an ordinary `ws update`:
 |---|---|---|
 | Pre-apply hook | the pre-apply line is printed by the pinned binary; with a local edit, a backup set appears and the apply proceeds; with the backup made impossible, the bootstrap stops and the edit is intact | the same, through the PowerShell task |
 | Hook does not use the pointer | holds with the pointer removed beforehand | the same |
-| Activation | `~/.local/bin/ws` is a link whose target is `mise where`'s binary | `%LOCALAPPDATA%\workstation\bin\ws.exe` exists; `--version` is the pin; its SHA-256 equals that of `<mise where>\ws.exe`; nothing else is left in that directory |
+| Activation | `~/.local/bin/ws` is a link whose target is `mise where`'s binary | `%LOCALAPPDATA%\workstation\bin\ws.exe` exists; `--version` is the pin; its SHA-256 equals that of `<mise where>\ws.exe`; no temporary file of the activation (`.ws.exe.ws-*`) is left in that directory, which also holds other launchers |
 | Activation starts from the mise-installed version | the `post-tools` task runs `<mise where>/ws activate` | the same with `ws.exe` |
 | Idempotence and a version move | a second `ws update` reports "already active"; after the next pin, the pointer is the new version | the same; and once with a `ws.exe` from the pointer directory left running in another window during the update |
 | A fresh host | on a new container, the backup check runs before any other tool is installed | a profile whose path has a space or a non-ASCII character, if one is available: otherwise this stays CI-only and is said so |
@@ -300,3 +300,67 @@ The commands are in the stage 8 hand-over to the owner.
 (old revisions' `update.ps1` reaching `mise bootstrap` exactly once), on a runner or in
 scratch, never destructively on a real workstation. The historical upgrade matrix covers
 Linux only.
+
+## Stage 8: final acceptance assessment
+
+**Accepted by the owner on both native hosts with 0.1.7** (RHEL 8.10; Windows 11 with
+PowerShell 7): the update exits 0, the hooks run the pinned binary, the baseline is
+recorded, the pointer is created by the update and is the exact mise-installed release, and
+a repeated activation is a no-op. Details in the evidence file.
+
+| Requirement | State |
+|---|---|
+| The approved hook forms, exactly | Held by the released binary's gate in CI on every PR, and by `check_ws_hooks` in lint |
+| The pinned executable installed and found without the pointer | Shown: CI on three platforms, a scratch home, and both native hosts (the hook ran before any pointer existed) |
+| Fail closed | Shown with the real release in throwaway environments (a failed backup, a missing binary); not injected on native hosts, by decision |
+| The backup overrides | `WS_NO_BACKUP=1` and `WS_BACKED_UP=1` shown with the real release on three platforms |
+| Post-apply never blocks | Shown, including with the binary missing |
+| Activation from the mise-installed release | Shown on three CI platforms and both native hosts |
+| Pointer management | Linux link: atomic, verified on the EL8 host. Windows copy: hash-verified on the Windows host; replacement of a running copy and interrupted replacement shown on a Windows runner only |
+| Upgrade path | Linux: nine revisions. Windows: eight revisions under both PowerShells, against stand-ins |
+| Python wrappers and forwarding | Unchanged |
+| Recovery instructions | In the README; corrected after review |
+
+**Still unverified, and said so:** endpoint security at any step on any host (the binaries
+ran; no observation was supplied); replacing a *running* Windows copy on a real host; a
+Windows profile path outside ASCII on a real host; an update whose download fails after a
+new pin was pulled (it stops the apply, with no override).
+
+**Release in production:** 0.1.8 is pinned on `main` (a test-only change from 0.1.7). Hosts
+move to it on their next update; the check for that is three lines per host (the hand-over).
+
+## Stage 9.1: implementation readiness
+
+Stage 9.1 switches the four shells' `ws` to the pointer and keeps `ws.py` as the bridge for
+shells already open. Nothing of it is started.
+
+**Ready:**
+
+- The pointer exists on both native hosts and is the pinned release; activation keeps it
+  current on every update.
+- The binary owns every ported command; the Python hands them back to it (`WS_NATIVE`),
+  which is what makes an old wrapper land in the binary.
+- The Windows pointer is a program at a fixed path, so the PowerShell and Nushell wrappers
+  call it directly: no file to read, no launcher.
+- The upgrade path to the tip is tested on both OSes.
+
+**To settle inside stage 9.1, before its PR is presented:**
+
+1. **Whether it can be repository-only.** The released binary's gate reads the shell files
+   and `wslib/cli.py`'s hand-back. The new wrappers and the choke-point change must pass
+   0.1.8's `check-repo` as written, or a release that knows them comes first (the two-step
+   rule). To be established at the start, with the released binary, not at the end.
+2. **No test under `crates/ws` may need to change**, or the stage carries a release, as
+   stage 8 did. `the_real_checkout_passes` copies the shell files it reads; a new file the
+   gate comes to read would repeat stage 8's defect. Check its copy list first.
+3. **Windows Ctrl-C** (deferred from stage 7): the forwarder waits for the Python instead
+   of replacing itself, so Ctrl-C at a Python prompt can return the shell slightly early.
+   Once the wrappers start the binary, every forwarded command goes through that path.
+4. **A missing pointer**: each wrapper prints one line naming the update and returns 127,
+   with no Python fallback (plan). On Windows the pointer directory is shared with other
+   launchers, which changes nothing for a wrapper that names `ws.exe` by its full path.
+5. **Endpoint security on the Windows copy**: from stage 9 the copy is what every `ws` the
+   person types runs. It ran on the Windows host; what endpoint software does with it at
+   each run is still unobserved, and stage 9's acceptance should record it.
+
+**Blockers for starting stage 9.1:** none known. It needs the owner's explicit approval.

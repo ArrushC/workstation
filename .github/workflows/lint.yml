@@ -260,6 +260,12 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/test-wezterm-nightly.ps1
+      # Old revisions' update.ps1 against stand-ins, in a temporary directory: nothing of
+      # the runner's profile is touched (scripts/test-upgrade-matrix.sh is the Linux twin).
+      - name: Test the Windows upgrade path across history
+        if: always()
+        shell: pwsh
+        run: ./scripts/test-upgrade-matrix.ps1
       - name: Test Herdr app installer
         if: always()
         shell: pwsh
