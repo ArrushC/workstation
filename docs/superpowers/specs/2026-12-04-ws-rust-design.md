@@ -114,7 +114,9 @@ mise per call, and nothing depends on the current directory or a project's mise 
   the pointer atomically (the launcher writer's rename-retry code) at the end of a successful
   bootstrap, update or rollback. In phases 1 to 3 no `ws` process owns a whole
   update yet, so a `post-tools` hook (`ws activate`) writes it; it is the pinned binary,
-  which always matches the checkout that pinned it. Phase 4 moves the write to `ws update`. This is the pattern `ccline` and `hc`
+  which always matches the checkout that pinned it. Activation always starts from the exact
+  mise-installed version (the hook runs `<mise where>/ws activate`), never from the active
+  link or copy, and `ws activate` refuses a binary whose version is not the pin. Phase 4 moves the write to `ws update`. This is the pattern `ccline` and `hc`
   already use (on Windows both are copies).
 - **Shells.** The `ws` function in all four shells calls the pointer by absolute path, never a
   `PATH` lookup, a shim or `mise which`. So an open shell uses the new binary on its next `ws`

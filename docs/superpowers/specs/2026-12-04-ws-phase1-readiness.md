@@ -33,7 +33,7 @@ attested assets, and installed in CI on AlmaLinux 8, AlmaLinux 9 and Windows fro
 | The stage 8 hook wrapper (Linux) | Finds the pinned binary through mise, never through the pointer; installs it if missing; anything but success stops the bootstrap. Shown under the real pinned mise: eight ways of failing or not starting each leave the file untouched; a stale pointer is ignored; a cold start with the real release installs it and runs; and eleven changes the gate refuses are each shown to defeat the hook for real | 7.1 |
 | The gate cannot be skipped quietly | A tree that drops a pin its base had fails the compatibility jobs instead of skipping them, as does an unpinned tree on a base that approved production; the one unpinned, approved tree that passes is the approval itself, on a base with neither (so the approval can merge before the first pin); the pin in another spelling, backend, case or file, or behind a TOML escape, fails them at any time | 7.1 |
 | One pin parser | Every guard reads the pin as TOML, as mise does; the gate also holds it to the line the scripts read | 7.1 |
-| Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time on both OSes, with a bounded wait; never over a file or link it did not write (the link, `ws.path` and `ws.cmd` each); an interrupted activation is finished by the next | 7.1 |
+| Pointer | Only the exact pinned release; atomic; idempotent; one activation at a time on both OSes, with a bounded wait; never over a file or link it did not write (the link on Linux; on Windows, since 0.1.7, a copy of the binary known by its hash); an interrupted activation is finished by the next | 7.1 |
 | Independent review | Stages 5, 6 and 7.1 each reviewed by a reviewer with no part in writing them, running the binary; every important finding fixed with a regression test. Stage 7.1 was reviewed three times and the third confirmed twice: the second pass replaced "recognised shapes" with exact forms for the pre-apply hook; the third, of those forms and the amended activation, found the comparison ignored the interpreter line and directives; its confirmation pass found four more ways round, which is what replaced every list of refused things with whole-file comparison and lists of allowed things; the second confirmed those closed and found two deliberate routes (a dotfile entry writing into mise's own config; a tool shipping a `bash`), both closed. The activation and the wrapper were found sound by running them | 5, 6, 7.1 |
 
 Test counts at this stage: 319 Rust tests in the workspace; 149 Python tests, run both
@@ -115,10 +115,7 @@ directly and through the binary; 87 checks of the pin scripts.
   Windows runner) and this WSL host.
 - `ws activate` from a real mise install directory, on any host.
 - Anything on Windows by hand: endpoint-security behaviour with the larger binary, the
-  launcher `ws.cmd` outside CI, the picker.
-- A Windows account whose profile path has characters outside ASCII. `ws activate` refuses
-  there, because `ws.cmd` would misread the path. Such a host cannot take stage 8 as
-  designed.
+  pointer outside CI, the picker.
 - How long the windows named under "the last race" are.
 
 ## Blockers
@@ -217,9 +214,12 @@ owner's to merge like any other.
 | Pin job | An approval rewrites the pin branch on current `main` before the PR is marked ready. Tested logic; not run live |
 | CI | The Rust suite runs when the parts of the checkout it reads change; mise is installed on Windows too |
 
-**A decision in this release for the owner:** the Windows pointer is a copy of the binary
-where the design had a path file and a batch launcher. The reasons and the alternative are
-in the evidence file; the design's 5.3 is amended to say so.
+**Decided by the owner at the merge of 0.1.7:** the Windows pointer is a verified copy of
+the binary at `%LOCALAPPDATA%\workstation\bin\ws.exe`, replacing the path file and batch
+launcher: no code-page dependency, no launcher in between, no shell-specific argument
+forwarding. The extra disk use and the interrupted-replacement limitation (a `ws` that is
+"not found" until the next activation) are accepted. The design (5.3) and the plan's
+stages 8 and 9 say so; activation always starts from the exact mise-installed version.
 
 **Remaining before stage 8 can be called ready:**
 
@@ -233,3 +233,21 @@ in the evidence file; the design's 5.3 is amended to say so.
 **Limitations that stand:** as listed above, and for Windows: a profile directory with
 cmd's special characters in its name would fail closed in the hook task, not pass; an
 activation writes a program file, which endpoint software may hold or inspect.
+
+## Native-host verification still owed (stage 8's acceptance; nothing here is done)
+
+Nothing of the pointer or of the hooks-through-the-binary has run on a real host. When
+stage 8 is approved and merged, on each host after an ordinary `ws update`:
+
+| What | Linux hosts (EL8 native, WSL) | Windows host |
+|---|---|---|
+| Pre-apply hook | the pre-apply line is printed by the pinned binary; with a local edit, a backup set appears and the apply proceeds; with the backup made impossible, the bootstrap stops and the edit is intact | the same, through the PowerShell task |
+| Hook does not use the pointer | holds with the pointer removed beforehand | the same |
+| Activation | `~/.local/bin/ws` is a link whose target is `mise where`'s binary | `%LOCALAPPDATA%\workstation\bin\ws.exe` exists; `--version` is the pin; its SHA-256 equals that of `<mise where>\ws.exe`; nothing else is left in that directory |
+| Activation starts from the mise-installed version | the `post-tools` task runs `<mise where>/ws activate` | the same with `ws.exe` |
+| Idempotence and a version move | a second `ws update` reports "already active"; after the next pin, the pointer is the new version | the same; and once with a `ws.exe` from the pointer directory left running in another window during the update |
+| A fresh host | on a new container, the backup check runs before any other tool is installed | a profile whose path has a space or a non-ASCII character, if one is available: otherwise this stays CI-only and is said so |
+| Endpoint security | what, if anything, it said when the tool was installed and first run | what it said when the tool was installed, when the copy was written into the pointer directory, and at the copy's first run; whether any step was delayed, blocked or quarantined |
+
+Endpoint-security behaviour has not been observed for any release so far (it was not
+recorded for 0.1.6), so it is unverified on both platforms, not merely on Windows.
