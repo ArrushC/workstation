@@ -27,6 +27,8 @@ on:
       - 'dotfiles/windows/Documents/**'
       - 'dotfiles/windows/AppData/Roaming/nushell/**'
       - 'scripts/ws-dotfiles-*.ps1'
+      # Nushell's ws is tested here with the binary (the step after the Rust suite).
+      - 'scripts/test-config-nu.sh'
   push:
     branches: [main]
     paths: # the same list as pull_request (no YAML anchors: not every reader resolves them)
@@ -49,6 +51,8 @@ on:
       - 'dotfiles/windows/Documents/**'
       - 'dotfiles/windows/AppData/Roaming/nushell/**'
       - 'scripts/ws-dotfiles-*.ps1'
+      # Nushell's ws is tested here with the binary (the step after the Rust suite).
+      - 'scripts/test-config-nu.sh'
 
 concurrency:
   group: ws-ci-${{ github.event.pull_request.number || github.ref }}
@@ -91,15 +95,26 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
       # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
       # binary just built: the Python has no copy of a native command, so the tests that run
-      # one need a binary, and lint's run of this suite (scripts/test-ws.sh) skips them. Here
-      # nothing may be skipped. Linux only: the suite's stand-ins are bash scripts.
-      - name: The Python suite through this binary
+      # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
+      # invariants job, scripts/test-config-nu.sh in the templates job) skip them. Here
+      # nothing may be skipped. Linux only: the suites' stand-ins are bash scripts. The nu is
+      # the one lint.yml's templates job installs (a syntax checker's pin, not a fleet tool).
+      - name: The Python suite and Nushell's ws through this binary
         if: runner.os == 'Linux'
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
         run: |
           sudo apt-get install -y -q zsh fzf >/dev/null
-          cd scripts/ws/tests
-          WS_BIN="$GITHUB_WORKSPACE/crates/target/debug/ws" PYTHONDONTWRITEBYTECODE=1 python run_parallel.py | tee "$RUNNER_TEMP/ws-suite.txt"
+          NU=0.113.1
+          curl -fsSL "https://github.com/nushell/nushell/releases/download/${NU}/nu-${NU}-x86_64-unknown-linux-musl.tar.gz" -o "$RUNNER_TEMP/nu.tgz"
+          tar -xzf "$RUNNER_TEMP/nu.tgz" -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/nu-${NU}-x86_64-unknown-linux-musl/nu" /usr/local/bin/nu
+          export WS_BIN="$GITHUB_WORKSPACE/crates/target/debug/ws"
+          "$WS_BIN" --version
+          (cd scripts/ws/tests && python run_parallel.py) | tee "$RUNNER_TEMP/ws-suite.txt"
           ! grep -E '^skipped ' "$RUNNER_TEMP/ws-suite.txt"
+          bash scripts/test-config-nu.sh | tee "$RUNNER_TEMP/ws-nu.txt"
+          ! grep -E 'skipped' "$RUNNER_TEMP/ws-nu.txt"
 
   # A change to the ws program's sources must raise its version above the highest release
   # (crates/wsdev/src/release.rs). The first log line names the tag it compared against.
