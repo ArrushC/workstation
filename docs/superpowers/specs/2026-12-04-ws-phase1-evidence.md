@@ -1866,11 +1866,14 @@ configuration changed, no privilege asked for.
   earlier). No shell of the agent's could predate the update there. Shells that did survive
   it exist on both (the owner's open terminals); the agent did not type into them. The
   old-shell rows for those hosts are the owner's to fill.
-- **The WSL host's real checkout could not be updated**: it is 27 commits behind, and the
-  pull would overwrite an uncommitted change to `.gitignore` that is the owner's and was not
-  to be touched. Its real home has never had a pointer. It is as it was.
-- So the one place a shell could be started before an update and kept across it was a
-  scratch home on the WSL host, and the survived-shell evidence is from there.
+- **The WSL host's real checkout was left alone at first**: it was 27 commits behind with an
+  uncommitted change of the owner's to `.gitignore`, and the agent took the pull to be
+  blocked by it. So the first survived-shell evidence came from a scratch home on the WSL
+  host (the method below).
+- **Then the WSL host was deployed for real**, with the owner's authorisation (the section
+  after the table), and the same evidence was repeated on the actual host. The table's WSL
+  column is that run; where the scratch home showed something the real host did not need
+  to, it says so.
 
 **Method for the surviving shells (WSL, isolated).** A scratch home whose checkout was at
 `50fb9b1` (0.1.9 pinned, the old wrappers), its dotfiles applied by a real `mise bootstrap
@@ -1890,26 +1893,26 @@ Nushell, with stand-ins or the real binary); – = not verified.
 
 | Requirement | WSL | RHEL 8.10 | Windows 11 |
 |---|---|---|---|
-| Revision before and after the update | I: `50fb9b1` to `afb1ac4` | A: `50fb9b1` to `afb1ac4` (the owner's pull, from the reflog); the agent's own run was already at `afb1ac4` | A: the same |
-| The update's exit status | I: 0 | A: 0 (the agent's run) | A: 0 (the agent's run) |
-| Pre-apply hook ran | I: 109 files checked, nothing to back up | A: 109 files checked | A: 120 files checked |
-| Installed and active: `ws 0.1.9 (96e53bfd8796)` | I | A | A |
-| The pointer is the mise-installed executable | I: the link resolves to it | A: the link resolves to it | A: the copy has its SHA-256; nothing of an activation left beside it |
-| `check-repo` | I: exit 0 | A: exit 0 | A: exit 0 |
-| Activation idempotent | I: already active, exit 0 | A: already active, exit 0 | A: already active, exit 0 |
-| **Old shell**: body still names `ws.py` | I: a zsh and a bash that survived the update | – (the owner's terminals) | – (the owner's terminals) |
-| Old shell: `ws status --json`, `ws reconcile --list`, through the bridge to the binary | I: exit 0 each | T; – on the host | T (PowerShell); – on the host |
-| Old shell: `ws help`, `ws complete`, `ws open --cd` (forwarded; the directory handed back) | I | T; – on the host | T; – on the host |
-| Old shell: a usage error's status (2) and an argument with spaces, through the Python and back | I | T | T |
-| **New shell**: body names the pointer's path and no `ws.py` | I: zsh, bash | A: zsh, bash (login, interactive) | A: PowerShell 7 with the profile; Nushell (its `ws` names no `ws.py` and calls `ws-bin`) |
-| New shell: `ws status --json`, `ws reconcile --list` | I | A: exit 0; 47 entries, all applied; nothing to reconcile (109 files) | A: PowerShell and Nushell; 47 entries, all applied; nothing to reconcile (120 files) |
-| New shell: `ws help`, `ws complete re` | I | A | A |
-| New shell: `ws open --cd`, the shell changes directory | I | A | A: PowerShell and Nushell |
-| New shell: a usage error is exit 2; an argument with spaces arrives whole | I | A | A (Nushell: the def ends with 2) |
-| `wsa`, run only after status and reconcile succeeded, the status parsed, every entry was applied and there was nothing to reconcile | I: run in all four shells, exit 0 | A: run in new zsh and bash, exit 0 | A: run in new PowerShell, exit 0 |
-| Tab completion in a real interactive shell | I: bash (zsh's menu needs tools the scratch home lacks) | A: zsh and bash on a pty offer `reconcile`, `record`, `resume` | A: PowerShell's registered completer answers; the key itself was not pressed |
-| A picker cancelled (the palette, opened and closed with Esc) | – (no fzf in the scratch home) | A: zsh and bash on a pty; the prompt returns, exit 0, no `ws.py` left | – |
-| Ctrl-C at the palette | – | A: zsh and bash on a pty; the prompt returns once, nothing stray, no `ws.py` left. (On Linux the binary has become the Python by then: the easy case) | **– : mandatory, and the owner's.** Not attempted: a key sent from WSL or to a non-interactive PowerShell is not a native console's Ctrl-C |
+| Revision before and after the update | A: `c14b3dd` (before the ws program existed) to `afb1ac4`, in one update | A: `50fb9b1` to `afb1ac4` (the owner's pull, from the reflog); the agent's own run was already at `afb1ac4` | A: the same |
+| The update's exit status | A: 0 | A: 0 (the agent's run) | A: 0 (the agent's run) |
+| Pre-apply hook ran | A: it installed 0.1.9 itself (the host had never had it), then 109 files checked, nothing to back up | A: 109 files checked | A: 120 files checked |
+| Installed and active: `ws 0.1.9 (96e53bfd8796)` | A | A | A |
+| The pointer is the mise-installed executable | A: created by this update; the link resolves to it | A: the link resolves to it | A: the copy has its SHA-256; nothing of an activation left beside it |
+| `check-repo` | A: exit 0 | A: exit 0 | A: exit 0 |
+| Activation idempotent | A: already active, exit 0 | A: already active, exit 0 | A: already active, exit 0 |
+| **Old shell**: body still names `ws.py` | A: a zsh and a bash started on the real home before the update and still running after it (also I, in the scratch home) | – (the owner's terminals) | – (the owner's terminals) |
+| Old shell: `ws status --json`, `ws reconcile --list`, through the bridge to the binary | A: exit 0 each | T; – on the host | T (PowerShell); – on the host |
+| Old shell: `ws help`, `ws complete`, `ws open --cd` (forwarded; the directory handed back) | A | T; – on the host | T; – on the host |
+| Old shell: a usage error's status (2) and an argument with spaces, through the Python and back | A | T | T |
+| **New shell**: body names the pointer's path and no `ws.py` | A: zsh, bash (login, interactive) | A: zsh, bash (login, interactive) | A: PowerShell 7 with the profile; Nushell (its `ws` names no `ws.py` and calls `ws-bin`) |
+| New shell: `ws status --json`, `ws reconcile --list` | A: exit 0; 47 entries, all applied; nothing to reconcile (109 files) | A: exit 0; 47 entries, all applied; nothing to reconcile (109 files) | A: PowerShell and Nushell; 47 entries, all applied; nothing to reconcile (120 files) |
+| New shell: `ws help`, `ws complete re` | A | A | A |
+| New shell: `ws open --cd`, the shell changes directory | A | A | A: PowerShell and Nushell |
+| New shell: a usage error is exit 2; an argument with spaces arrives whole | A | A | A (Nushell: the def ends with 2) |
+| `wsa`, run only after status and reconcile succeeded, the status parsed, every entry was applied and there was nothing to reconcile | A: run in the two old shells and the two new ones, exit 0 | A: run in new zsh and bash, exit 0 | A: run in new PowerShell, exit 0 |
+| Tab completion in a real interactive shell | A: zsh and bash on a pty offer `reconcile`, `record`, `resume` | A: zsh and bash on a pty offer `reconcile`, `record`, `resume` | A: PowerShell's registered completer answers; the key itself was not pressed |
+| A picker cancelled (the palette, opened and closed with Esc) | A: zsh and bash on a pty; the prompt returns, exit 0, no `ws.py` left | A: zsh and bash on a pty; the prompt returns, exit 0, no `ws.py` left | – |
+| Ctrl-C at the palette | A: zsh and bash on a pty; the prompt returns once, nothing stray, no `ws.py` left | A: zsh and bash on a pty; the prompt returns once, nothing stray, no `ws.py` left. (On Linux the binary has become the Python by then: the easy case) | **– : mandatory, and the owner's.** Not attempted: a key sent from WSL or to a non-interactive PowerShell is not a native console's Ctrl-C |
 | Endpoint security | not observable | not observable from a session: every command ran and none was refused; whether any was inspected is not known | the same: the update, the copy and every `ws` ran without a refusal the agent could see; nothing more is claimed |
 
 `ws reconcile`'s own picker was not opened on any host: there was nothing to reconcile, so
@@ -1920,6 +1923,27 @@ Noticed and left alone: on Windows `TabExpansion2 'ws re'` returns every subcomm
 completer is handed its words when run this way, and the same code as before this stage but
 for the program it starts; whether the key press filters is for a real console to say.
 
+**The WSL host, deployed for real.** Why its pull refused, precisely: not because upstream
+touches `.gitignore` (it does not, and nothing it adds collides with the untracked `.ignore`
+or the ignored `graft/`), but because this account's git has `pull.rebase = true`, and a
+rebasing pull refuses to start with any unstaged change in the tree, wherever it is. (The
+agent had first said the pull would overwrite the file. That was a misreading of a diff
+summary, and it was wrong.) What was done:
+
+1. An independent copy of both files, the patch and their SHA-256 outside the checkout.
+2. A real `zsh -i` and `bash -i` started on the real home, old `ws` in both, kept running.
+3. `git stash push -- .gitignore`: that one path and nothing else. `.ignore` stayed where
+   it was, untracked.
+4. The update, without the system steps (`--skip packages,files`: sudo asks for a password
+   here and none was asked for): exit 0, `c14b3dd` to `afb1ac4`. A host that had never had
+   the ws program went from the last revision before it to stage 9.1 in one update: the
+   old `tasks/update` pulled and re-ran the pulled copy; the pre-apply hook installed 0.1.9
+   itself and ran it; activation made the pointer.
+5. `git stash pop`: clean. Both files' SHA-256 equal the copies taken in step 1, and the
+   tree's status is what it was (` M .gitignore`, `?? .ignore`).
+6. The acceptance in the two shells that had been running since before the update, in two
+   new ones, and on a pty.
+
 The acceptance run in each shell is kept as `docs/superpowers/acceptance/stage9.1-accept.sh`
 (sourced into zsh or bash) and `stage9.1-accept.ps1`: `wsa` is inside a condition there,
-not under a comment.
+not under a comment, and each leaves the caller's directory and settings as it found them.
