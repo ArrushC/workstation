@@ -25,6 +25,12 @@ if WS_BIN:
     os.environ.setdefault("WS_FORWARD_SCRIPT", str(WS / "ws.py"))
 else:
     WS_CMD = [sys.executable, str(WS / "ws.py")]
+# Run by itself (as a subprocess, or in this process through cli.main), ws.py sends a ported
+# command to this host's active ws binary: a shell opened before the wrappers switched does
+# exactly that. These tests are of the Python's own copies, so they ask for them. It is
+# ignored where the ws binary started the Python (WS_BIN), and test_wrappers.py takes it
+# away to test the bridge.
+os.environ.setdefault("WS_PYTHON_COPY", "1")
 
 
 class Scratch(unittest.TestCase):

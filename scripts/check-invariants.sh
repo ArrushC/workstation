@@ -2762,21 +2762,70 @@ PY
   else
     note "no python with tomllib — skipped compiling scripts/ws (CI enforces)"
   fi
+  # Every shell's ws starts this host's active ws program by its absolute path (phase 1,
+  # stage 9.1): never the Python, never a PATH lookup, never `mise which` on each call. With no
+  # pointer it says how to get one and returns 127; nothing falls back to ws.py.
+  local body
   for f in dotfiles/zshrc.tera dotfiles/bashrc.tera; do
-    grep -q 'python-cli "$HOME/.config/mise/scripts/ws/ws.py" "$@"' "$f" || {
-      bad "$f: ws() doesn't run scripts/ws/ws.py through python-cli"
+    body=$(sed -n '/^ws() {/,/^}/p' "$f")
+    # shellcheck disable=SC2016  # the literal text of the wrapper's lines
+    grep -q '"$HOME/.local/bin/ws" "$@"' <<<"$body" || {
+      bad "$f: ws() doesn't run ~/.local/bin/ws by its path"
       errs=$((errs + 1))
     }
+    # shellcheck disable=SC2016
+    grep -q '\[ -x "$HOME/.local/bin/ws" \] || {' <<<"$body" && grep -q 'return 127' <<<"$body" || {
+      bad "$f: ws() doesn't return 127 when ~/.local/bin/ws is missing"
+      errs=$((errs + 1))
+    }
+    if grep -qE 'ws\.py|python-cli|mise which|\$\(mise|command -v' <<<"$body"; then
+      bad "$f: ws() names ws.py or python-cli, or looks the program up instead of using its path"
+      errs=$((errs + 1))
+    fi
     n=$((n + 1))
   done
-  grep -q 'join scripts ws ws.py) \.\.\.\$args' dotfiles/windows/AppData/Roaming/nushell/config.nu.tera || {
-    bad "config.nu.tera: ws doesn't run scripts/ws/ws.py"
+  # shellcheck disable=SC2016
+  for f in dotfiles/config/zsh/completions/_ws dotfiles/config/bash/completions.bash; do
+    grep -q '"$HOME/.local/bin/ws" complete ' "$f" && ! grep -vE '^\s*#' "$f" | grep -qE 'ws\.py|python-cli' || {
+      bad "$f: ws completion doesn't ask ~/.local/bin/ws by its path"
+      errs=$((errs + 1))
+    }
+  done
+  f=dotfiles/windows/AppData/Roaming/nushell/config.nu.tera
+  body=$(sed -n '/^def ws-bin \[\] {/,/^# wsh -- /p' "$f")
+  # shellcheck disable=SC2016
+  grep -qF '$env.LOCALAPPDATA | path join workstation bin ws.exe' <<<"$body" && grep -qF '^$bin ...$args' <<<"$body" && grep -qF 'exit 127' <<<"$body" || {
+    bad "config.nu.tera: ws doesn't run %LOCALAPPDATA%\\workstation\\bin\\ws.exe by its path, or doesn't return 127 without it"
     errs=$((errs + 1))
   }
-  grep -qF "Join-Path \$env:WORKSTATION_REPO 'scripts\\ws\\ws.py') @args" dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera || {
-    bad "PowerShell profile: ws doesn't run scripts\\ws\\ws.py"
+  if grep -qE 'ws\.py|ws-python|mise .*which' <<<"$body"; then
+    bad "config.nu.tera: ws names ws.py or asks mise for an interpreter"
+    errs=$((errs + 1))
+  fi
+  f=dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera
+  body=$(sed -n '/^function ws {/,/^}/p' "$f")
+  # shellcheck disable=SC2016
+  grep -qF "Join-Path \$env:LOCALAPPDATA 'workstation\\bin\\ws.exe'" <<<"$body" && grep -qF '& $wsBin @args' <<<"$body" && grep -qF 'LASTEXITCODE = 127' <<<"$body" || {
+    bad "PowerShell profile: ws doesn't run %LOCALAPPDATA%\\workstation\\bin\\ws.exe by its path, or doesn't return 127 without it"
     errs=$((errs + 1))
   }
+  if grep -qE 'ws\.py|which python' <<<"$body" || grep -qF "scripts\\ws\\ws.py') complete" "$f"; then
+    bad "PowerShell profile: ws or its completer names ws.py or asks mise for an interpreter"
+    errs=$((errs + 1))
+  fi
+  # The bridge for shells opened before the switch: ws.py takes every ported command to the
+  # binary, and its list of them is the binary's own.
+  if [ "$(sed -n 's/^PORTED = frozenset({\(.*\)})$/\1/p' scripts/ws/wslib/core.py | tr -d '" ' | tr ',' '\n' | sort | tr '\n' ' ')" != \
+    "$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' crates/ws/src/cli.rs | grep -oE '"[a-z-]+"' | tr -d '"' | sort | tr '\n' ' ')" ]; then
+    bad "scripts/ws/wslib/core.py PORTED is not crates/ws/src/cli.rs NATIVE: a shell still running ws.py would run a ported command's old copy"
+    errs=$((errs + 1))
+  fi
+  for f in zsh bash bash-completion zsh-completion nu ps1; do
+    [ -s "scripts/ws/tests/old_wrappers/$f" ] || {
+      bad "scripts/ws/tests/old_wrappers/$f is missing: the wrappers as they were before stage 9.1 are what the bridge is tested with"
+      errs=$((errs + 1))
+    }
+  done
   for f in dotfiles/zshrc.tera dotfiles/bashrc.tera dotfiles/windows/AppData/Roaming/nushell/config.nu.tera dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera; do
     if ! grep -qE '^(wsh\(\) \{$|def wsh \[\] \{ ws help \}$|function wsh \{ ws help \}$)' "$f" || grep -q "^workstation aliases\|^workstation commands" "$f"; then
       bad "$f: wsh must be \`ws help\` (the catalogue), not its own text"
@@ -2795,7 +2844,7 @@ PY
     diff <(printf '%s\n' "$zsh_body") <(printf '%s\n' "$bash_body") | sed 's/^/       /' | head -20
     errs=$((errs + 1))
   fi
-  [ "$errs" -eq 0 ] && ok "ws, wsh and wsa in zshrc/bashrc (same ws body), config.nu and the PowerShell profile call scripts/ws/ws.py"
+  [ "$errs" -eq 0 ] && ok "ws in zshrc/bashrc (same body), config.nu and the PowerShell profile starts the active ws by its path (127 without it); wsh and wsa hand over to it; ws.py's ported list is the binary's"
 }
 
 # Every test script is run by something, every PowerShell script is linted, and lint.yml's

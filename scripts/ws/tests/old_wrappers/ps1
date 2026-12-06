@@ -1,0 +1,24 @@
+# The PowerShell profile's ws function as it was before stage 9.1 (commit c33afb2). Never edit.
+function ws {
+    if ($args.Count -eq 1 -and $args[0] -eq 'status') {
+        (ws status --json | ConvertFrom-Json).files | Select-Object target, mode, state
+        return
+    }
+    $py = mise -C $env:USERPROFILE which python 2>$null
+    if (-not $py) { Write-Warning "ws: mise's Python isn't installed yet (run mise install python)"; $global:LASTEXITCODE = 127; return }
+    $out = [System.IO.Path]::GetTempFileName()
+    $env:WS_OUT = $out
+    $env:WS_SHELL = 'pwsh'
+    try { & $py (Join-Path $env:WORKSTATION_REPO 'scripts\ws\ws.py') @args }
+    finally {
+        $wsExit = $LASTEXITCODE
+        Remove-Item Env:WS_OUT, Env:WS_SHELL -ErrorAction SilentlyContinue
+    }
+    $todo = @(Get-Content -LiteralPath $out -Encoding UTF8 -ErrorAction SilentlyContinue)
+    Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue
+    foreach ($line in $todo) {
+        $kind, $value = $line -split "`t", 2
+        if ($kind -eq 'cd') { Set-Location -LiteralPath $value }
+    }
+    $global:LASTEXITCODE = $wsExit
+}

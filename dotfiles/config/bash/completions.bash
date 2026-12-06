@@ -18,9 +18,9 @@ _workstation_complete_bootstrap() {
 complete -F _workstation_complete_bootstrap bootstrap.sh ./bootstrap.sh
 
 # ws: subcommands, project names after `ws open`, and flags, from `ws complete` (the same
-# list zsh's _ws and Nushell's ws-complete offer). python-cli is bashrc.tera's.
+# list zsh's _ws and Nushell's ws-complete offer), asked of this host's active ws by its path.
 _workstation_complete_ws() {
-  mapfile -t COMPREPLY < <(python-cli "$HOME/.config/mise/scripts/ws/ws.py" complete "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)
+  mapfile -t COMPREPLY < <("$HOME/.local/bin/ws" complete "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)
 }
 
 complete -F _workstation_complete_ws ws

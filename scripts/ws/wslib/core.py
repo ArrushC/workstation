@@ -222,17 +222,50 @@ def self_argv(*args: str) -> list[str]:
     return [sys.executable, str(WS_PY), *args]
 
 
+# The commands the ws binary owns. When the binary started this program it says so itself
+# (BINARY_NATIVE, its own list, whatever its version). This list is for the other case: a
+# shell opened before the wrappers switched to the binary (stage 9.1) still runs ws.py
+# directly, and its ported commands must reach the binary all the same, never the copies of
+# them still in this package.
+PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile"})
+# Tests and the differential comparison run this program by itself to see what its own copy
+# of a ported command does. That is the one way to get it, it is never set by anything a
+# person runs, and it is ignored when a binary started this program. (Read, not taken out of
+# the environment as the hand-off variables are: a test's hooks and child processes are
+# further runs of this program that need the same answer.)
+PYTHON_COPY = os.environ.get("WS_PYTHON_COPY", "") == "1"
+# One more hand-off than any real chain has (the palette, a native command, fzf's preview).
+MAX_DEPTH = 8
+
+
+def pointer() -> Path:
+    """This host's active ws: what `ws activate` keeps at the release the checkout pins."""
+    if IS_WINDOWS:
+        local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(local) / "workstation" / "bin" / "ws.exe"
+    return Path.home() / ".local" / "bin" / "ws"
+
+
 def native(argv: list[str]) -> int:
-    """Run a command the ws binary owns (BINARY_NATIVE) there, and return its exit status.
-    The one way Python reaches a ported command; cli.main is the only caller."""
-    if not BINARY:
-        return die("this command is the ws binary's now, and it isn't installed: run mise -C ~ run update", 127)
+    """Run a command the ws binary owns there, and return its exit status: in the binary that
+    started this program, or, when none did (a shell still running ws.py itself), in this
+    host's active one. The one way Python reaches a ported command; cli.main is the only
+    caller. There is no falling back to the Python's own copy."""
+    update = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
+    if DEPTH >= MAX_DEPTH:
+        return die(f"refusing to hand a command over again ({DEPTH} hand-offs already): this is a bug in ws", 70)
+    binary = BINARY
+    if not binary:
+        where = pointer()
+        if not where.is_file():
+            return die(f"ws {argv[0]} is the ws program's now, and {where} is missing: {update} puts it back", 127)
+        binary = str(where)
     env = dict(os.environ)
     env["WS_DISPATCH_DEPTH"] = str(DEPTH + 1)
     try:
-        return subprocess.run([BINARY, *argv], env=env, check=False).returncode
+        return subprocess.run([binary, *argv], env=env, check=False).returncode
     except OSError as e:
-        return die(f"could not start {BINARY}: {e}", 127)
+        return die(f"could not start {binary}: {e}. {update} puts it back", 127)
 
 
 def emit(kind: str, value: str) -> bool:

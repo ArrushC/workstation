@@ -94,13 +94,20 @@ def _main(argv: list[str]) -> int:
     cmd = argv[0] if argv and argv[0] in SUBCOMMANDS else ""
     rest = argv[1:] if cmd else argv
     # Every dispatch in this program ends here, the palette's `ws` actions included, so this
-    # is the one place a ported command is handed to the ws binary (crates/ws). Only when the
-    # binary started this program, and only the commands that binary said are its own: an
-    # older binary than this checkout expects gets nothing it would only send back, and a
-    # shell wrapper that still runs ws.py itself keeps the code below.
+    # is the one place a ported command is handed to the ws binary (crates/ws).
+    #
+    # - The binary started this program: it listed its own commands (BINARY_NATIVE), and
+    #   exactly those go back to it. A command it did not list is one that binary does not
+    #   have (it is older than this checkout), so it cannot be sent there; the copy below
+    #   serves it, as it always has.
+    # - No binary started this program: a shell opened before the wrappers switched is still
+    #   running ws.py itself. Every ported command goes to this host's active binary, and
+    #   with none there it fails with the way to get one. It never runs the copy below.
     from . import core
 
-    if cmd and cmd in core.BINARY_NATIVE and core.BINARY:
+    if cmd and core.BINARY and cmd in core.BINARY_NATIVE:
+        return core.native(argv)
+    if cmd in core.PORTED and not core.BINARY and not core.PYTHON_COPY:
         return core.native(argv)
     if cmd == "baseline":
         return baseline(rest)
