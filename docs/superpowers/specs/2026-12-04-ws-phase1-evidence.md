@@ -1687,7 +1687,30 @@ hand-over carries `ws update` and the other mise pass-throughs.
 | `a_child_does_not_outlive_a_killed_ws` | failed: "the Python was left running after ws.exe was killed" | passes: the child is gone within the limit |
 | `what_a_finished_command_left_running_stays`: a child that starts a detached process and exits 0 | passed | passes: the detached process is still running after `ws.exe` has exited |
 
-**Not verified:** Ctrl-C itself. A test can send Ctrl-Break to one process group; Ctrl-C
+**After the owner's review** (before the merge). As first written, the rule was taken off
+the job after the wait whether or not the wait had succeeded, and neither the handler's
+registration nor the release was checked. Now:
+
+- The rule comes off only when the wait has confirmed the child's exit. A wait that fails
+  leaves it on, and the tie is dropped with it on, so the child ends with `ws.exe` instead
+  of running on unwatched; the message says which (`a_wait_that_fails_does_not_release_the_
+  child`, with a real child, on the Windows runner). Where there was no tie, the message
+  says the child may still be running.
+- Registering the handler and taking the rule off are both checked, and a failure of
+  either is said on stderr (`the_handler_registers`,
+  `releasing_reports_whether_the_rule_came_off`, `a_confirmed_exit_releases_what_was_left_
+  running`).
+
+**Best effort, by design, and documented in the code:** the child is started and then put
+in the job, so in the moment between a kill of `ws.exe` leaves it running, and anything it
+has already started is outside the job (closing that would take a launcher that starts the
+child suspended, which is not worth what it guards); and where the terminal runs `ws.exe`
+inside a job that allows none inside it, no tie is made, the wait and the interrupts still
+work, and a killed `ws.exe` leaves its child as every release before 0.1.9 did.
+
+**Not verified:** Ctrl-C itself, which stays a mandatory step of the Windows acceptance:
+the Ctrl-Break tests are evidence for the handler, not a substitute for a person pressing
+Ctrl-C at a real console. A test can send Ctrl-Break to one process group; Ctrl-C
 goes to everything on the console, the test and cargo included, and is switched off in a
 new group. The handler answers the two events in the same line of code, so the difference
 is the console's, and pressing Ctrl-C at a forwarded command's prompt is a step of stage
