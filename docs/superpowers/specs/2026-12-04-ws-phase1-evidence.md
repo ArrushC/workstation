@@ -2163,8 +2163,10 @@ On WSL, at the final commit:
 | `test-config-nu.sh`: no binary / development binary / released 0.1.9 | 27 / 38 / 38 pass |
 | `mise run lint` (123 checks; upgrade matrix 81, pin scripts 132) | pass |
 
-CI on the pull request repeats the Rust suite on Linux and Windows, the two suites through
-the built binary on Linux, the pinned-binary jobs and lint.
+CI on the pull request (#200), at its head: the Rust suite on Linux and Windows, the two
+suites through the built binary on Linux (99 tests and 38 checks, nothing skipped), the
+pinned 0.1.9 installed cold on AlmaLinux 8, AlmaLinux 9 and Windows with its gate and hooks,
+the version rule, and lint's invariants, templates and Windows jobs: all pass.
 
 The counts fell from 324 Rust and 172 Python tests because the comparisons and the tests of
 deleted code went; the table above is where each guarantee is now.
@@ -2200,7 +2202,7 @@ the new tests sound, will the CI step work, are the docs true. Findings, and wha
 | Finding | Action |
 |---|---|
 | `test-config-nu.sh` still relied on the Python copies (important) | already found by CI; fixed as described above |
-| The new CI step had no `pipefail`: a failing suite piped into `tee` would have been green (important) | `shell: bash` (which sets it) |
+| The new CI step had no `pipefail`: a failing suite piped into `tee` would have been green (important) | `shell: bash` (which sets it). It had in fact been green over a failure: with the fix, the five pty tests of the pickers showed as timing out on the runner, where the distribution's fzf is older than the options the pickers use and draws nothing. Those tests had never run in CI (lint installs no fzf). The step now installs fzf at the version `config.toml` pins, and the run that followed shows fzf 0.75.0, "Ran 99 tests (0 skipped)" and "38 passed, 0 failed" |
 | `apt-get install` with no index refresh to fall back on | the same fallback as `lint.yml` |
 | `docs/claude/verification.md` and `test-ws.sh`'s header described the Python copies | rewritten |
 | One assertion in a new test could not fail | removed |
