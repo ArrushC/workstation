@@ -1423,6 +1423,32 @@ The Linux pointer (the link) is unchanged.
   already, so this path runs again only if the approval is withdrawn and given back.
 - `production-pin` asks the base branch (above), which stands.
 
+**Independent review of the Windows wrapper and the pointer** (a reviewer with no part in
+writing them, running the scripts under PowerShell against real mise and the pointer's
+code in a copy of the crate; no Windows host). Verdict: nothing blocking. It found no way
+for the wrapper to pass without the snapshot running and succeeding, and no way for the
+copy to replace a foreign file or leave a mixture. It read in mise's source that an inline
+`run_windows` goes to cmd whole (`cmd /s /c "<text>"`), so the quoted script path arrives
+as written, and it ran the wrapper from a directory named with spaces, `déjà 用户`, `'`,
+`&`, `%`, `^`, `!` and parentheses: every failure was exit 3, a multi-line or empty answer
+from `mise where` included, and megabytes on mise's output did not stall it. Acted on:
+
+- *Should fix:* the temporary file was created with a plain create, which writes through a
+  link. A link planted under the exact temporary name would have had its target
+  overwritten and then become `ws.exe`. It is now removed first and the file created new
+  (`the_copy_is_never_written_over_somebody_elses`, the planted-link case).
+- The read-back of the copy waits out a scanner as the rename does; an old copy left aside
+  is cleared by a later activation that has nothing else to do; the Windows hook tests
+  assert the pinned binary was the thing asked in each failing case; the Windows pointer
+  tests compare the record with the copy's own hash; `put`'s "could not be put back"
+  branch and an unreadable record have tests.
+
+Left as notes: the post-apply task's `|| exit /b 0` with PowerShell missing is not
+exercised on Windows (the pre hook stops first), so it rests on cmd; the running-copy test
+shows an activation succeeds while the copy runs, not which of the two ways it took; a
+`pwsh` that resolved to a batch shim instead of a program is a cmd grey area (mise's is a
+program).
+
 Suites at this point: Rust 324 on Linux and 280 on Windows in CI; Python 149 both ways; 132
 checks of the pin scripts; PSScriptAnalyzer over 25 scripts.
 

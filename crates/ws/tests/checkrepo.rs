@@ -2340,10 +2340,12 @@ fn pointed(host: &Host, exes: &[PathBuf]) -> usize {
     #[cfg(not(unix))]
     {
         let copy = std::fs::read(host.bin().join("ws.exe")).unwrap();
-        assert!(
-            record.starts_with("sha256:") && record.lines().count() == 1,
-            "{record}"
-        );
+        use sha2::{Digest, Sha256};
+        let hash: String = Sha256::digest(&copy)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(record, format!("sha256:{hash}\n"));
         exes.iter()
             .position(|exe| std::fs::read(exe).unwrap() == copy)
             .expect("the pointer is a copy of neither")

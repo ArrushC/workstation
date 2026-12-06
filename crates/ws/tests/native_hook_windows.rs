@@ -222,32 +222,41 @@ fn a_snapshot_that_succeeds_lets_the_apply_go_ahead() {
 #[test]
 fn a_snapshot_that_fails_or_cannot_start_stops_provisioning() {
     let Some(mise) = mise() else { return };
+    // With each: whether the pinned binary is there to be asked. Where it is, it must have
+    // been asked, so that the bootstrap failed because of its answer and not before it.
     type Arrange = fn(&Host);
-    let cases: [(&str, Arrange); 8] = [
-        ("it exits 3: a file could not be backed up", |host| {
+    let cases: [(&str, bool, Arrange); 8] = [
+        ("it exits 3: a file could not be backed up", true, |host| {
             host.pinned_ws(3)
         }),
-        ("it exits 1: any other failure", |host| host.pinned_ws(1)),
-        ("it exits 2: a usage error", |host| host.pinned_ws(2)),
-        ("it ends as a killed program does", |host| {
+        ("it exits 1: any other failure", true, |host| {
+            host.pinned_ws(1)
+        }),
+        ("it exits 2: a usage error", true, |host| host.pinned_ws(2)),
+        ("it ends as a killed program does", true, |host| {
             host.pinned_ws(-1073741510)
         }),
-        ("it exits with a status above 255", |host| {
+        ("it exits with a status above 255", true, |host| {
             host.pinned_ws(4096)
         }),
-        ("the binary is missing from its install directory", |host| {
-            std::fs::create_dir_all(host.install_dir()).unwrap();
-        }),
-        ("the binary is there and is not a program", |host| {
+        (
+            "the binary is missing from its install directory",
+            false,
+            |host| {
+                std::fs::create_dir_all(host.install_dir()).unwrap();
+            },
+        ),
+        ("the binary is there and is not a program", false, |host| {
             std::fs::create_dir_all(host.install_dir()).unwrap();
             std::fs::write(host.install_dir().join("ws.exe"), "not a program").unwrap();
         }),
         (
             "the pinned release is not installed and cannot be installed",
+            false,
             |_| {},
         ),
     ];
-    for (n, (what, arrange)) in cases.into_iter().enumerate() {
+    for (n, (what, asked, arrange)) in cases.into_iter().enumerate() {
         let host = Host::new(&format!("stop-{n}"), &mise);
         // A file an apply would overwrite, so there is something to lose.
         host.write("home/.rc", "a local edit\n");
@@ -264,9 +273,10 @@ fn a_snapshot_that_fails_or_cannot_start_stops_provisioning() {
             "{what}: the file was overwritten\n{}",
             said(&out)
         );
-        assert!(
-            !host.calls().contains("record"),
-            "{what}: the apply ran\n{}",
+        assert_eq!(
+            host.calls(),
+            if asked { "baseline\tsnapshot\n" } else { "" },
+            "{what}: what the pinned binary was asked\n{}",
             said(&out)
         );
     }

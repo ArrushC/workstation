@@ -286,13 +286,13 @@ fn mark(bytes: &[u8]) -> PathBuf {
     PathBuf::from(text)
 }
 
-/// `std::fs::rename`, waiting a moment on Windows when something else has the file open:
-/// an on-access scanner opens each new file as it is closed, and for that long a rename
-/// fails with "access denied" or "in use" (errors 5 and 32).
-fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Try `action` again for up to a second on Windows while something else has the file
+/// open: an on-access scanner opens each new file as it is closed, and for that long a
+/// rename or a read fails with "access denied" or "in use" (errors 5 and 32).
+fn patiently<T>(mut action: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let started = Instant::now();
     loop {
-        match std::fs::rename(from, to) {
+        match action() {
             Err(error)
                 if cfg!(windows)
                     && matches!(error.raw_os_error(), Some(5 | 32))
@@ -303,6 +303,10 @@ fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
             other => return other,
         }
     }
+}
+
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    patiently(|| std::fs::rename(from, to))
 }
 
 /// Move `temporary` to `target`. When that is refused and there is a file at `target` (on
@@ -374,6 +378,8 @@ pub fn copy(dir: &Path, exe: &Path, record_at: &Path, wait: Duration) -> Result<
                 if ours != [this.clone()] {
                     record(record_at, &[this.as_path()])?;
                 }
+                // An old copy that was running when it was moved aside may have stopped.
+                clear_leftovers(dir, ".ws.exe.ws-old-", |meta| meta.is_file());
                 return Ok(Outcome::Already);
             }
             if !ours.contains(&there) {
@@ -397,7 +403,17 @@ pub fn copy(dir: &Path, exe: &Path, record_at: &Path, wait: Duration) -> Result<
     let temporary = dir.join(format!(".ws.exe.ws-tmp-{}", std::process::id()));
     let written = (|| -> std::io::Result<bool> {
         use std::io::Write;
-        let mut file = std::fs::File::create(&temporary)?;
+        // A new file, never one that is there: whatever has this name (a link somebody
+        // put there would be written through) is removed first, and if it cannot be,
+        // creating fails.
+        match std::fs::remove_file(&temporary) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
         #[cfg(unix)]
@@ -407,7 +423,7 @@ pub fn copy(dir: &Path, exe: &Path, record_at: &Path, wait: Duration) -> Result<
         }
         drop(file);
         // What is on the disk is what was read: nothing is moved into place unseen.
-        Ok(mark(&std::fs::read(&temporary)?) == this)
+        Ok(mark(&patiently(|| std::fs::read(&temporary))?) == this)
     })();
     match written {
         Ok(true) => {}
@@ -696,6 +712,31 @@ mod tests {
         assert!(s.copy(NEW).is_err());
         assert_eq!(s.pointer(), "patched by hand");
         assert_eq!(s.recorded(), marked(OLD));
+        // A link under the very name this run's temporary file will have: the copy is not
+        // written through it. The link goes; what it pointed at is untouched.
+        #[cfg(unix)]
+        {
+            let s = Scratch::new("planted-link");
+            std::fs::create_dir_all(s.bin()).unwrap();
+            let victim = s.dir.join("victim");
+            std::fs::write(&victim, "somebody's file").unwrap();
+            let planted = s
+                .bin()
+                .join(format!(".ws.exe.ws-tmp-{}", std::process::id()));
+            std::os::unix::fs::symlink(&victim, &planted).unwrap();
+            assert_eq!(s.copy(NEW).unwrap(), Outcome::Written);
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "somebody's file");
+            assert!(s.bin().join(COPY).symlink_metadata().unwrap().is_file());
+            assert_eq!(s.pointer(), NEW);
+            assert_eq!(s.listing(), [COPY]);
+        }
+        // A record that cannot be read as text: whose the copy is cannot be told.
+        let s = Scratch::new("unreadable-record");
+        assert_eq!(s.copy(OLD).unwrap(), Outcome::Written);
+        std::fs::write(s.record(), [0xff, 0xfe, 0x00]).unwrap();
+        let error = s.copy(NEW).unwrap_err().to_string();
+        assert!(error.contains("cannot tell whether"), "{error}");
+        assert_eq!(s.pointer(), OLD);
         // Somebody's file that only looks like a temporary one of ours stays.
         let s = Scratch::new("foreign-leftover");
         std::fs::create_dir_all(s.bin()).unwrap();
@@ -735,6 +776,11 @@ mod tests {
         std::fs::write(s.bin().join(".ws.exe.ws-tmp-777"), NEW).unwrap();
         assert_eq!(s.copy(NEW).unwrap(), Outcome::Written);
         assert_eq!(s.pointer(), NEW);
+        assert_eq!(s.listing(), [COPY]);
+        // An old copy left aside because it was still running is cleared by a later
+        // activation that has nothing else to do.
+        std::fs::write(s.bin().join(".ws.exe.ws-old-778"), OLD).unwrap();
+        assert_eq!(s.copy(NEW).unwrap(), Outcome::Already);
         assert_eq!(s.listing(), [COPY]);
         // A first activation that died before anything was in place: only a record.
         let s = Scratch::new("interrupted-first");
@@ -810,8 +856,26 @@ mod tests {
         assert!(error.contains("it is as it was"), "{error}");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), OLD);
         assert_eq!(s.listing(), [COPY]);
+        // The old one moved aside, the new one refused, and the old one cannot be put back
+        // either: the message says where it is, and the next activation starts from there.
+        arrange();
+        let aside_only = |from: &Path, to: &Path| {
+            if from == target && to == aside {
+                std::fs::rename(from, to)
+            } else {
+                Err(denied())
+            }
+        };
+        let error = put(&temporary, &target, &aside, &aside_only)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("could not be put back"), "{error}");
+        assert!(error.contains(".ws.exe.ws-old-1"), "{error}");
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), OLD);
+        assert_eq!(s.listing(), [".ws.exe.ws-old-1"]);
+        std::fs::remove_file(&aside).unwrap();
         // No file there and the move refused: said, and nothing left behind.
-        std::fs::remove_file(&target).unwrap();
+        assert!(!target.exists());
         std::fs::write(&temporary, NEW).unwrap();
         assert!(put(&temporary, &target, &aside, &nothing).is_err());
         assert_eq!(s.listing(), Vec::<String>::new());
