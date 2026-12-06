@@ -104,6 +104,8 @@ fn commands_mise_implements_behave_as_the_python_did() {
     for (case, (args, mise_stdout, mise_exit)) in cases.iter().enumerate() {
         let mut py = Command::new(&python);
         py.arg(ws_py());
+        // The Python's own copy is what is being compared (see tests/support/host.rs).
+        py.env("WS_PYTHON_COPY", "1");
         let old = observe("py", case, mise_stdout, *mise_exit, py, args);
         let new = observe("rs", case, mise_stdout, *mise_exit, Command::new(WS), args);
         assert_eq!(new, old, "ws {args:?} differs from the Python");
