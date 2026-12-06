@@ -2597,12 +2597,19 @@ fn activate_puts_a_copy_that_runs_from_any_directory_name() {
         .output()
         .unwrap();
     assert_eq!(usage.status.code(), Some(2), "{usage:?}");
-    let by_cmd = Command::new("cmd.exe")
-        .args(["/d", "/c"])
-        .arg(&copy)
-        .args(["check-repo", "one dir", "two!"])
-        .output()
-        .unwrap();
+    // cmd takes its command as one string: with `/s`, everything between the first quote
+    // and the last is the command, so a program path with spaces in it can be quoted.
+    let by_cmd = {
+        use std::os::windows::process::CommandExt;
+        Command::new("cmd.exe")
+            .args(["/d", "/s", "/c"])
+            .raw_arg(format!(
+                "\"\"{}\" check-repo \"one dir\" two!\"",
+                copy.display()
+            ))
+            .output()
+            .unwrap()
+    };
     assert_eq!(by_cmd.status.code(), Some(2), "{by_cmd:?}");
     let script = "& $env:WS_COPY --version; if ($LASTEXITCODE -ne 0) { exit 90 }; & $env:WS_COPY check-repo $env:WS_ODD; exit $LASTEXITCODE";
     let by_pwsh = Command::new("pwsh")

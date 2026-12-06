@@ -84,7 +84,9 @@ jobs:
           version: 2026.12.0
           install: false
           cache: false
-      - run: cargo test --workspace --locked
+      # Every test binary runs even when one fails: a Windows failure is seen whole, not
+      # one binary a push.
+      - run: cargo test --workspace --locked --no-fail-fast
 
   # A change to the ws program's sources must raise its version above the highest release
   # (crates/wsdev/src/release.rs). The first log line names the tag it compared against.
