@@ -403,3 +403,34 @@ evidence for it and are not native-console verification, which only this step is
 
 If endpoint protection blocks the copy, that is the result to record. Nothing works around
 it; a shell then says the pointer is missing or returns 127, and provisioning is unaffected.
+
+## Stage 9.1: acceptance assessment
+
+Deployed on all three hosts: the WSL host, the RHEL host and the Windows host. The evidence
+file has the table of what was verified where. In short:
+
+- **New shells, on all three real hosts: accepted on the evidence.** The function is the
+  direct wrapper; native and forwarded commands, completion, the directory hand-back, exit
+  statuses, arguments and a conditional `wsa` all behave; the deployment is the pinned
+  0.1.9 with the pointer its exact executable.
+- **Old shells that survived an update: shown on the actual WSL host** (a real zsh and bash
+  started before the update and still running after it), and in a scratch home. On the
+  RHEL and Windows hosts the update had already happened when the agent arrived, so there
+  it rests on the automated tests until the owner checks one of the terminals still open.
+- **The WSL host went from the last revision before the ws program to stage 9.1 in one
+  update**, which is the upgrade matrix's first case on a real host.
+- **Interactive behaviour on Linux** (completion by the Tab key, the palette cancelled with
+  Esc and interrupted with Ctrl-C): shown on a pty on the WSL and RHEL hosts.
+
+**Remaining manual checks (the owner's), and nothing else:**
+
+1. **Windows, native Ctrl-C (mandatory).** In a real console, in a new shell and in any
+   shell still open from before the update: the palette, Ctrl-C, the prompt back once, no
+   Python of that command left. With it, whether Tab filters `ws re` in a real console.
+2. **An old shell on the RHEL host and on the Windows host**, if one from before the
+   update is still open: that its `ws` still names `ws.py`, and that it still works.
+3. **Endpoint security**, where the owner can see it: whether anything was delayed,
+   blocked or flagged. From the sessions the agent had, every command ran and none was
+   refused; whether any was inspected is not known, and nothing more is claimed.
+
+**Stage 9.2 is not started.** No Python implementation has been deleted.
