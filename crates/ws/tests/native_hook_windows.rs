@@ -59,10 +59,19 @@ impl Host {
             mise: mise.to_path_buf(),
         };
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
+        // mise on Windows asks the system for the home directory and takes no word from the
+        // environment, so `~` in a dotfile target would be the runner's own profile. The
+        // target is written out in full instead, inside the scratch home.
+        let target = host
+            .home()
+            .join(".rc")
+            .display()
+            .to_string()
+            .replace('\\', "/");
         host.write(
             "home/.config/mise/config.toml",
             &format!(
-                "[settings]\nlocked = true\n\n[tools]\n\"github:ArrushC/workstation\" = {{ version = \"9.9.9\", version_prefix = \"ws-v\", platforms = {{ linux-x64 = {{ asset_pattern = \"ws-{{{{version}}}}-x86_64-unknown-linux-musl.tar.gz\" }}, windows-x64 = {{ asset_pattern = \"ws-{{{{version}}}}-x86_64-pc-windows-msvc.zip\" }} }} }}\n\n[dotfiles]\n\"~/.rc\" = {{ source = \"dotfiles/rc\", mode = \"copy\" }}\n\n[tasks.dotfiles-snapshot-win]\nrun_windows = '{WINDOWS_SNAPSHOT_RUN}'\nrun = \"true\"\n\n[tasks.dotfiles-baseline-win]\nrun_windows = '{WINDOWS_RECORD_RUN}'\nrun = \"true\"\n\n[bootstrap.hooks]\npre-dotfiles = \"mise run --skip-tools dotfiles-snapshot-win\"\npost-dotfiles = \"mise run --skip-tools dotfiles-baseline-win\"\n"
+                "[settings]\nlocked = true\n\n[tools]\n\"github:ArrushC/workstation\" = {{ version = \"9.9.9\", version_prefix = \"ws-v\", platforms = {{ linux-x64 = {{ asset_pattern = \"ws-{{{{version}}}}-x86_64-unknown-linux-musl.tar.gz\" }}, windows-x64 = {{ asset_pattern = \"ws-{{{{version}}}}-x86_64-pc-windows-msvc.zip\" }} }} }}\n\n[dotfiles]\n\"{target}\" = {{ source = \"dotfiles/rc\", mode = \"copy\" }}\n\n[tasks.dotfiles-snapshot-win]\nrun_windows = '{WINDOWS_SNAPSHOT_RUN}'\nrun = \"true\"\n\n[tasks.dotfiles-baseline-win]\nrun_windows = '{WINDOWS_RECORD_RUN}'\nrun = \"true\"\n\n[bootstrap.hooks]\npre-dotfiles = \"mise run --skip-tools dotfiles-snapshot-win\"\npost-dotfiles = \"mise run --skip-tools dotfiles-baseline-win\"\n"
             ),
         );
         // The lock a pin PR carries, for a release that cannot be fetched: an install that
@@ -125,7 +134,9 @@ impl Host {
             .env("HOME", self.home())
             .env("LOCALAPPDATA", self.dir.join("local"))
             .env("APPDATA", self.dir.join("roaming"))
-            .env_remove("XDG_CONFIG_HOME")
+            // For the same reason `{{ xdg_config_home }}` in the tasks is given here: it is
+            // where the scripts they run are.
+            .env("XDG_CONFIG_HOME", self.home().join(".config"))
             .env_remove("MISE_ENV")
             .env_remove("MISE_GLOBAL_CONFIG_FILE")
             .env("MISE_CONFIG_DIR", self.home().join(".config").join("mise"))
