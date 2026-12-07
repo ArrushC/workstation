@@ -19,7 +19,9 @@ files() {
     echo '];'
     echo 'pub const FORWARDED: &[&str] = &["help", "open"];'
   } >"$T/cli.rs"
-  printf '%s\n' "$3" >"$T/cli.py"
+  printf 'COMPLETED = ("edit", "status", "help", "runs",\n             "bench", "actions")\nSUBCOMMANDS = (*COMPLETED, "complete")\n%s\n' "$3" >"$T/cli.py"
+  rm -f "$T"/runs.py "$T"/bench.py
+  touch "$T/runs.py" "$T/bench.py"
 }
 # expect <exit> <text in the output, or empty> <name>
 expect() {
@@ -37,7 +39,9 @@ expect() {
 BRANCHES='    if cmd == "help":
         pass
     if cmd in ("runs", "bench"):
-        pass
+        from importlib import import_module
+
+        return import_module(f".{cmd}", __package__).main(rest)
     elif cmd == "complete":
         pass'
 
@@ -55,6 +59,18 @@ files "edit,status" "edit status actions" "$BRANCHES"
 expect 1 '`actions` is NATIVE in cli.rs, is not in PORTED, and cli.py has no branch for it' "native, not ported, and the Python has no branch: served by nobody"
 files "edit" "edit status actions" "$BRANCHES"
 expect 1 '`status` is NATIVE' "two at once: both are reported"
+files "edit,status" "edit status runs" "$BRANCHES"
+rm "$T/runs.py"
+expect 1 "cli.py's branch for it loads runs.py, which is not there" "a branch that loads the command's module, and the module is gone"
+files "edit,status" "edit status frobnicate" "$BRANCHES
+    if cmd == \"frobnicate\":
+        pass"
+expect 1 '`frobnicate` is NATIVE in cli.rs but is not one of cli.py'"'"'s SUBCOMMANDS' "a native command the Python would take for search words"
+files "edit,status" "edit status runs2" "$BRANCHES"
+expect 1 '`runs2` is NATIVE' "a name with a digit in it is read, not dropped"
+files "edit,status" "edit status" "$BRANCHES"
+sed -i 's|^    "edit",$|    // "zzz" comes later\n    "edit",|' "$T/cli.rs"
+expect 0 "" "a comment inside NATIVE that quotes a word is not an entry"
 printf 'PORTED = set()\n' >"$T/core.py"
 expect 1 'no `PORTED = frozenset' "a PORTED that cannot be read is a failure, not an empty list"
 files "edit" "edit" "$BRANCHES"

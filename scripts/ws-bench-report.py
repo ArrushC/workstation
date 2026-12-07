@@ -3,9 +3,10 @@
 
     ws-bench-report.py <dir> [<dir> ...]
 
-Each `<label>-<case>-<side>.json` is one hyperfine result. Rows are cases, columns are
+Each `<label>@<case>@<side>.json` is one hyperfine result (`@` cannot occur in a label or a
+case name, so the three parts are never confused). Rows are cases, columns are
 `<label> <side>`, cells are `mean ± standard deviation` in milliseconds. With exactly two
-columns for a case the ratio of the first to the second is added. Parts (`<label>-part-…`)
+columns for a case the ratio of the first to the second is added. Parts (`<label>@part@…`)
 and the number of times each side started mise are listed after the table. Markdown.
 """
 from __future__ import annotations
@@ -34,19 +35,22 @@ def main(argv: list[str]) -> int:
         if not directory.is_dir():
             print(f"ws-bench-report: {directory} is not a directory", file=sys.stderr)
             return 2
-        for host in sorted(directory.glob("*-host.txt")):
+        for host in sorted(directory.glob("*@host.txt")):
             hosts.append(host.read_text(encoding="utf-8").strip())
         for path in sorted(directory.glob("*.json")):
-            stem = path.stem
-            if "-part-" in stem:
-                parts[stem] = result(path)
-                continue
-            for side in ("ws", "python"):
-                if stem.endswith("-" + side):
-                    label, _, case = stem[: -len(side) - 1].partition("-")
-                    cases.setdefault(case, {})[f"{label} {side}"] = result(path)
+            fields = path.stem.split("@")
+            if len(fields) != 3:
+                print(f"ws-bench-report: {path.name} is not <label>@<case>@<side>.json", file=sys.stderr)
+                return 2
+            label, case, side = fields
+            column = f"{label} {side}"
+            store = parts if case == "part" else cases.setdefault(case, {})
+            if column in store:
+                print(f"ws-bench-report: {case} has {column} twice", file=sys.stderr)
+                return 2
+            store[column] = result(path)
         for path in sorted(directory.glob("*.mise-calls")):
-            calls[path.name[: -len(".mise-calls")]] = path.read_text(encoding="utf-8").splitlines()
+            calls[path.name[: -len(".mise-calls")].replace("@", " ")] = path.read_text(encoding="utf-8").splitlines()
     if not cases and not parts:
         print("ws-bench-report: no results found", file=sys.stderr)
         return 1

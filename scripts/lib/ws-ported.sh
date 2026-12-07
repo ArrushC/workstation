@@ -12,7 +12,16 @@
 # - every PORTED command is NATIVE (or ws.py would send it to a binary that has no such
 #   command of its own);
 # - every NATIVE command that is not PORTED still has its branch in cli.py (or nothing
-#   would serve it for a shell running ws.py, or for an older binary that forwards it).
+#   would serve it for a shell running ws.py, or for an older binary that forwards it), and
+#   where that branch loads a module named after the command, the module is there;
+# - every command in either list is one of cli.py's SUBCOMMANDS (or the Python would take
+#   it for the palette's search words).
+#
+# This is a necessary condition, read from text. It does not show that a branch's code
+# works: a deletion is justified by the deployed pin, the dependency audit and the suites
+# (phase 2 plan, section 6a). The three routes that are not command names (`_preview`, the
+# palette, `--help`) are not expressed here yet; the change that restructures the
+# dispatcher around routes (plan, section 6b) extends this rule with them.
 #
 # Prints one line per problem and exits 1; nothing and 0 when the lists agree.
 set -u
@@ -25,7 +34,9 @@ bad() {
 }
 
 ported=$(sed -n 's/^PORTED = frozenset({\(.*\)})$/\1/p' "$core" | tr -d '" ' | tr ',' '\n' | sed '/^$/d' | sort)
-native=$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' "$rust" | grep -oE '"[a-z_-]+"' | tr -d '"' | sort)
+# COMPLETED and SUBCOMMANDS, each `NAME = ( … )` over one or more lines, taken together.
+subcommands=$(sed -n '/^\(COMPLETED\|SUBCOMMANDS\) = (/,/)$/p' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort -u)
+native=$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' "$rust" | grep -vE '^\s*//' | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort)
 [ -n "$ported" ] || bad "$core: no \`PORTED = frozenset({...})\` on one line"
 [ -n "$native" ] || bad "$rust: no \`pub const NATIVE: &[&str] = &[ ... ];\`"
 [ "$problems" -eq 0 ] || exit 1
@@ -36,11 +47,19 @@ while IFS= read -r name; do
 done <<<"$ported"
 
 # The dispatcher's branches: `if cmd == "name":` and `if cmd in ("a", "b"):`.
-served=$(grep -E '^\s*(el)?if cmd (== "|in \()' "$cli" | grep -oE '"[a-z_-]+"' | tr -d '"' | sort -u)
+served=$(grep -E '^\s*(el)?if cmd (== "|in \()' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort -u)
+# The branch that loads a module named after the command (`import_module(f".{cmd}", …)`):
+# the commands it names are served only while that module's file exists.
+by_module=$(grep -B3 -E 'import_module\(f"\.\{cmd\}"' "$cli" | grep -E '^\s*(el)?if cmd in \(' | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort -u)
 while IFS= read -r name; do
+  grep -qxF -- "$name" <<<"$subcommands" ||
+    bad "\`$name\` is NATIVE in cli.rs but is not one of cli.py's SUBCOMMANDS: the Python would take it for the palette's search words"
   grep -qxF -- "$name" <<<"$ported" && continue
-  grep -qxF -- "$name" <<<"$served" ||
+  if ! grep -qxF -- "$name" <<<"$served"; then
     bad "\`$name\` is NATIVE in cli.rs, is not in PORTED, and cli.py has no branch for it: nothing would run it for a shell still running ws.py"
+  elif grep -qxF -- "$name" <<<"$by_module" && [ ! -f "$(dirname "$cli")/$name.py" ]; then
+    bad "\`$name\` is NATIVE in cli.rs, is not in PORTED, and cli.py's branch for it loads $name.py, which is not there"
+  fi
 done <<<"$native"
 
 [ "$problems" -eq 0 ]

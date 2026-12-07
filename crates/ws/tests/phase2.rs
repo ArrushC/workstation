@@ -7,9 +7,12 @@
 //!
 //! - While the binary forwards the command (today, for all of these), the second run is the
 //!   path every shell takes now: the two must agree in everything observed.
-//! - Once the binary lists the command as its own (`ws::cli::NATIVE`), the same case becomes
-//!   the differential test with no edit: the binary then runs with a Python that fails if
-//!   it is started, so the comparison is of two implementations and cannot be of one twice.
+//! - Once the binary answers the command itself, the same case becomes the differential
+//!   test with no edit. Which it is, is observed on every run: the binary is given an
+//!   interpreter that records being started, and a run in which it was never started is the
+//!   Rust answering alone. The comparison is then of two implementations and cannot be of
+//!   one twice. The binary's own lists (`NATIVE`, `FORWARDED`) are checked against what was
+//!   observed, not relied on.
 //! - When the Python no longer has the command, its side says so (`HANDED_ON`) and the case
 //!   fails by name: it is then removed, after its guarantee is mapped to a Rust test.
 //!
@@ -563,21 +566,32 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
         )];
     }
 
-    let b = World::build(case.name, "binary", &case.setup);
+    // Who answers for the binary is found out, not read from a list: the binary is first
+    // run where the only interpreter it could start is one that records the call and exits
+    // 97. If that interpreter was never started, the binary answered by itself and that run
+    // is the Rust side. If it was, the binary forwards this, and the comparison is with the
+    // binary forwarding to the real Python, in a world of its own. This holds for the routes
+    // that are not command names too (`ws --help`, the palette).
+    let probe = World::build(case.name, "probe", &case.setup);
+    let probed = probe.binary_alone(case.shell, case.args);
+    let native = !probed.calls.contains_key("python-trap");
     let which = route(case.args);
-    let native = ws::cli::NATIVE.contains(&which);
+    if ws::cli::NATIVE.contains(&which) && !native {
+        problems.push(format!(
+            "{}: `{which}` is listed as native, but the binary started a Python for it",
+            case.name
+        ));
+    }
+    if ws::cli::FORWARDED.contains(&which) && native {
+        problems.push(format!(
+            "{}: `{which}` is listed as forwarded, but the binary answered without a Python",
+            case.name
+        ));
+    }
     let new = if native {
-        // Two implementations: the binary must answer without starting any Python.
-        let seen = b.binary_alone(case.shell, case.args);
-        if seen.calls.contains_key("python-trap") {
-            problems.push(format!(
-                "{}: `{which}` is listed as native, but the binary started a Python for it",
-                case.name
-            ));
-        }
-        seen
+        probed
     } else {
-        b.binary(python, case.shell, case.args)
+        World::build(case.name, "binary", &case.setup).binary(python, case.shell, case.args)
     };
     let sides = if native {
         "the Rust"
@@ -615,10 +629,24 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
         } else {
             match std::fs::read_to_string(&file) {
                 Ok(kept) if kept.replace("\r\n", "\n") == now => {}
-                Ok(kept) => problems.push(format!(
-                    "{}: the Python's behaviour is not the snapshot's\n--- snapshot\n{kept}--- now\n{now}",
-                    case.name
-                )),
+                Ok(kept) => {
+                    let (kept_lines, now_lines): (Vec<&str>, Vec<&str>) =
+                        (kept.lines().collect(), now.lines().collect());
+                    let first = (0..kept_lines.len().max(now_lines.len()))
+                        .find(|i| kept_lines.get(*i) != now_lines.get(*i))
+                        .unwrap_or(0);
+                    problems.push(format!(
+                        "{}: the Python's behaviour is not the snapshot's ({}).\n  first \
+                         difference at line {}:\n    snapshot: {:?}\n    now:      {:?}\n  If \
+                         the Python was changed on purpose, WS_BLESS=1 rewrites the snapshots \
+                         for review; otherwise this is a regression.\n--- now, whole\n{now}",
+                        case.name,
+                        file.display(),
+                        first + 1,
+                        kept_lines.get(first),
+                        now_lines.get(first)
+                    ));
+                }
                 Err(_) => problems.push(format!(
                     "{}: no snapshot at {} (WS_BLESS=1 writes it, for review)",
                     case.name,
@@ -716,6 +744,10 @@ fn two_worlds_are_built_alike_and_share_nothing() {
     );
     assert_eq!(seen_a.state, seen_b.state);
     assert!(seen_a.state.contains_key("state/workspaces.json"));
+    assert!(
+        seen_a.state.contains_key("state/"),
+        "directories are entries"
+    );
     // A write in one is seen there, and only there.
     a.write("state/only-here", "x\n");
     let (after_a, after_b) = (
@@ -819,6 +851,24 @@ fn every_kind_of_difference_is_reported() {
         let found = changed(change);
         assert_eq!(found.len(), 1, "{want}: {found:#?}");
         assert!(found[0].starts_with(want), "{want}: {found:#?}");
+    }
+    // An empty directory one side made, and a link to somewhere else, are differences too.
+    std::fs::create_dir_all(world.root.join("state").join("runs")).unwrap();
+    let found = differences("a", &base, "b", &world.binary_alone("zsh", &["--version"]));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with("state: state/runs/"), "{found:#?}");
+    std::fs::remove_dir(world.root.join("state").join("runs")).unwrap();
+    #[cfg(unix)]
+    {
+        let link = world.root.join("state").join("link");
+        std::os::unix::fs::symlink("one", &link).unwrap();
+        let one = world.binary_alone("zsh", &["--version"]);
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("two", &link).unwrap();
+        let two = world.binary_alone("zsh", &["--version"]);
+        let found = differences("a", &one, "b", &two);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].contains("(link to one)") && found[0].contains("(link to two)"));
     }
 }
 

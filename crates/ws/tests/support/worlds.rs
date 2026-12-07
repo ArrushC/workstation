@@ -93,7 +93,7 @@ impl World {
         ));
         let _ = std::fs::remove_dir_all(&root);
         let world = World { root };
-        for dir in ["home", "state", "cfg", "bin", "fake", "out"] {
+        for dir in ["home", "state", "cfg", "bin", "fake", "out", "local"] {
             std::fs::create_dir_all(world.root.join(dir)).unwrap();
         }
         // The Python, copied: it finds its catalogue beside itself.
@@ -116,6 +116,11 @@ impl World {
             "home/.config/mise/README.md",
             "# checkout\n\n## ws\n\nthe commands\n",
         );
+        // The checkout is a git worktree, and commands run from inside it: "the project the
+        // current directory is in" is then this checkout, which ws never counts as a
+        // project, wherever the temporary directory happens to be (inside a repository,
+        // say). Without this the search for a project walks up out of the world.
+        world.write("home/.config/mise/.git/HEAD", "ref: refs/heads/main\n");
         for tool in ["mise", "zoxide"] {
             world.stand_in(tool);
         }
@@ -184,10 +189,13 @@ impl World {
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
         command
-            .current_dir(self.home())
+            .current_dir(self.checkout())
             .env("PATH", std::env::join_paths(path).unwrap())
             .env("HOME", self.home())
             .env("USERPROFILE", self.home())
+            // On Windows the active ws is under LOCALAPPDATA, not the home: without this
+            // the Python could hand a command to the machine's installed ws.exe.
+            .env("LOCALAPPDATA", self.root.join("local"))
             .env("WS_REPO", self.checkout())
             .env("WS_STATE_DIR", self.root.join("state"))
             .env("WS_CONFIG_DIR", self.root.join("cfg"))
@@ -230,6 +238,20 @@ impl World {
     /// `ws.py`, with no binary behind it. A scratch home has no pointer, so a command the
     /// Python no longer has cannot be answered by anything else: it says so (`HANDED_ON`).
     pub fn python(&self, python: &Path, shell: &str, args: &[&str]) -> Seen {
+        for pointer in [
+            self.home().join(".local").join("bin").join("ws"),
+            self.root
+                .join("local")
+                .join("workstation")
+                .join("bin")
+                .join("ws.exe"),
+        ] {
+            assert!(
+                pointer.symlink_metadata().is_err(),
+                "{} exists: the Python could hand a command to it",
+                pointer.display()
+            );
+        }
         let mut command = Command::new(python);
         command.arg(self.ws_py()).args(args);
         self.env(&mut command, shell);
@@ -292,15 +314,17 @@ impl World {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let meta = path.symlink_metadata().unwrap();
-            if meta.is_dir() {
-                self.list(&path, into);
-                continue;
-            }
             let name = path
                 .strip_prefix(&self.root)
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
+            if meta.is_dir() {
+                // A directory is an entry too: an empty one a side creates is a difference.
+                into.insert(format!("{name}/"), ("(directory)".to_string(), 0));
+                self.list(&path, into);
+                continue;
+            }
             #[cfg(unix)]
             let mode = {
                 use std::os::unix::fs::PermissionsExt;
@@ -309,7 +333,8 @@ impl World {
             #[cfg(not(unix))]
             let mode = 0;
             let content = if meta.file_type().is_symlink() {
-                "(link)".to_string()
+                let target = std::fs::read_link(&path).unwrap_or_default();
+                format!("(link to {})", self.normalise(&target.to_string_lossy()))
             } else {
                 self.normalise(&String::from_utf8_lossy(&std::fs::read(&path).unwrap()))
             };

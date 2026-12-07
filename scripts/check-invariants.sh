@@ -2857,7 +2857,7 @@ PY
     diff <(printf '%s\n' "$zsh_body") <(printf '%s\n' "$bash_body") | sed 's/^/       /' | head -20
     errs=$((errs + 1))
   fi
-  [ "$errs" -eq 0 ] && ok "ws in zshrc/bashrc (same body), config.nu and the PowerShell profile starts the active ws by its path (127 without it); wsh and wsa hand over to it; ws.py's ported list is the binary's"
+  [ "$errs" -eq 0 ] && ok "ws in zshrc/bashrc (same body), config.nu and the PowerShell profile starts the active ws by its path (127 without it); wsh and wsa hand over to it; what ws.py hands to the binary is native there, and what is native but not handed over the Python still serves"
 }
 
 # Every test script is run by something, every PowerShell script is linted, and lint.yml's
