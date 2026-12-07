@@ -7,40 +7,32 @@ version = "0.12.5"
 backend = "aqua:neovim/neovim"
 specifiers = ["0.12.5"]
 
-[tools."aqua:neovim/neovim"."platforms.linux-x64"]
-checksum = "sha256:bce0f56eda1f1b1db6eee8f4133d7a38813ea07933837dd1777411ca384c6875"
-url = "https://github.com/neovim/neovim/releases/download/v0.12.5/nvim-linux-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/neovim/neovim/releases/assets/526503737"
-
 [tools."aqua:neovim/neovim"."platforms.windows-x64"]
 checksum = "sha256:de8625ba8cf65ebf40eb80a388ba1ec8e9c15b30218821e2c639119b05920de1"
 url = "https://github.com/neovim/neovim/releases/download/v0.12.5/nvim-win64.zip"
 url_api = "https://api.github.com/repos/neovim/neovim/releases/assets/526503770"
 
 [[tools.bat]]
-version = "0.26.1"
+version = "0.27.0"
 backend = "aqua:sharkdp/bat"
-specifiers = ["0.26.1"]
+specifiers = ["0.27.0"]
 
 [tools.bat."platforms.linux-x64"]
-checksum = "sha256:726f04c8f576a7fd18b7634f1bbf2f915c43494c1c0f013baa3287edb0d5a2a3"
-url = "https://github.com/sharkdp/bat/releases/download/v0.26.1/bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/323549181"
+checksum = "sha256:0ac86f417ef02d5dc07ac641c84ee979d3781a6482656fa957b3803737955223"
+checksum_source = "mise-versions"
+url = "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/803662118"
 
 [tools.bat."platforms.windows-x64"]
-checksum = "sha256:0f729b4b6f5f28d395c641eacc2e9ff68d0096b85aa0eec344aa62425144b69b"
-url = "https://github.com/sharkdp/bat/releases/download/v0.26.1/bat-v0.26.1-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/323549116"
+checksum = "sha256:3c0b0a9765bd4679de82a1f2772c522025eea5a1de5f7b97c6fa119c25721b1b"
+checksum_source = "mise-versions"
+url = "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/803668054"
 
 [[tools.cmake]]
 version = "4.4.4"
 backend = "aqua:Kitware/CMake"
 specifiers = ["4.4.4"]
-
-[tools.cmake."platforms.linux-x64"]
-checksum = "sha256:e5bb807f7728cb60cd8b27ebc97a2edb469b68655f21e844a600c3575b76f5bb"
-url = "https://github.com/Kitware/CMake/releases/download/v4.4.4/cmake-4.4.4-linux-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/Kitware/CMake/releases/assets/605992585"
 
 [tools.cmake."platforms.windows-x64"]
 checksum = "sha256:bace36e94b31c68ab6fa295f26dfa11219e0701cf7c94b0284a7d1cb13dac536"
@@ -48,19 +40,21 @@ url = "https://github.com/Kitware/CMake/releases/download/v4.4.4/cmake-4.4.4-win
 url_api = "https://api.github.com/repos/Kitware/CMake/releases/assets/605998125"
 
 [[tools.codex]]
-version = "0.172.0"
+version = "0.174.0"
 backend = "aqua:openai/codex"
-specifiers = ["0.172.0"]
+specifiers = ["0.174.0"]
 
 [tools.codex."platforms.linux-x64"]
-checksum = "sha256:63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991"
-url = "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/openai/codex/releases/assets/785031494"
+checksum = "sha256:c354d08714521549f1b7f68de00c1eceab1672ef621f421e803ba056a7a51013"
+checksum_source = "mise-versions"
+url = "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/openai/codex/releases/assets/830027365"
 
 [tools.codex."platforms.windows-x64"]
-checksum = "sha256:b723674d7caf26a3f55121a02d6cad8f3ac8ddf5860747a6edde1c904cf593af"
-url = "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-pc-windows-msvc.tar.gz"
-url_api = "https://api.github.com/repos/openai/codex/releases/assets/785029625"
+checksum = "sha256:046e192bf216ee99937a2fbfec376446a1aa3fc4983099e5f7b2f037c76b7bee"
+checksum_source = "mise-versions"
+url = "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-x86_64-pc-windows-msvc.tar.gz"
+url_api = "https://api.github.com/repos/openai/codex/releases/assets/830025974"
 
 [[tools.eza]]
 version = "0.23.5"
@@ -108,47 +102,49 @@ url = "https://github.com/junegunn/fzf/releases/download/v0.75.0/fzf-0.75.0-wind
 url_api = "https://api.github.com/repos/junegunn/fzf/releases/assets/720590885"
 
 [[tools.gh]]
-version = "2.106.0"
+version = "2.106.1"
 backend = "aqua:cli/cli"
-specifiers = ["2.106.0"]
+specifiers = ["2.106.1"]
 
 [tools.gh."platforms.linux-x64"]
-checksum = "sha256:a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
-url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/793444853"
+checksum = "sha256:1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d"
+url = "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/829690864"
 provenance = "github-attestations"
 
 [tools.gh."platforms.windows-x64"]
-checksum = "sha256:d406f442ca0baa3d3e9c695e9cded1aa48e67dad3294b8947e5ab84f980b4844"
-url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_windows_amd64.zip"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/793445150"
+checksum = "sha256:13a7ffb0aee8d0a172a6749916dd6d7b6b5013d4c3b08ef0533c6be769f61425"
+url = "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_windows_amd64.zip"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/829691011"
 provenance = "github-attestations"
 
 [[tools."github:1jehuang/jcode"]]
-version = "0.99.1"
+version = "1.4.0"
 backend = "github:1jehuang/jcode"
-specifiers = ["0.99.1"]
+specifiers = ["1.4.0"]
 
 [tools."github:1jehuang/jcode".options]
 asset_pattern = "jcode-linux-x86_64.tar.gz"
 
 [tools."github:1jehuang/jcode"."platforms.linux-x64"]
-checksum = "sha256:0b2a612de97c6e01ae6de1c0cff555b3460cf8364d1a11d2f8649fc0c9d7a1e6"
-url = "https://github.com/1jehuang/jcode/releases/download/v0.99.1/jcode-linux-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/1jehuang/jcode/releases/assets/666173628"
+checksum = "sha256:59d8ab3ecdf70b8153f6fb6672fb0fcf1c5839d21fb0ff385a020e8d7f73a247"
+checksum_source = "mise-versions"
+url = "https://github.com/1jehuang/jcode/releases/download/v1.4.0/jcode-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/1jehuang/jcode/releases/assets/822133352"
 
 [[tools."github:1jehuang/jcode"]]
-version = "0.99.1"
+version = "1.4.0"
 backend = "github:1jehuang/jcode"
-specifiers = ["0.99.1"]
+specifiers = ["1.4.0"]
 
 [tools."github:1jehuang/jcode".options]
 asset_pattern = "jcode-windows-x86_64.tar.gz"
 
 [tools."github:1jehuang/jcode"."platforms.windows-x64"]
-checksum = "sha256:c74f56b57df8df9b23f48a3e76382b3ca05d41c85fb7e8218319931a0560dcae"
-url = "https://github.com/1jehuang/jcode/releases/download/v0.99.1/jcode-windows-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/1jehuang/jcode/releases/assets/666173486"
+checksum = "sha256:dc493cbed292ba740c63baaa3a82df6460a7fedc92c9fa865ad9354a7b948dc3"
+checksum_source = "mise-versions"
+url = "https://github.com/1jehuang/jcode/releases/download/v1.4.0/jcode-windows-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/1jehuang/jcode/releases/assets/822133628"
 
 [[tools."github:ArrushC/workstation"]]
 version = "0.1.11"
@@ -233,47 +229,49 @@ url = "https://github.com/Haleclipse/CCometixLine/releases/download/v2.0.1/cclin
 url_api = "https://api.github.com/repos/Haleclipse/CCometixLine/releases/assets/673249903"
 
 [[tools."github:atuinsh/atuin"]]
-version = "18.25.1"
+version = "18.26.0"
 backend = "github:atuinsh/atuin"
-specifiers = ["18.25.1"]
+specifiers = ["18.26.0"]
 
 [tools."github:atuinsh/atuin".options]
 asset_pattern = "atuin-x86_64-unknown-linux-musl.tar.gz"
 
 [tools."github:atuinsh/atuin"."platforms.linux-x64"]
-checksum = "sha256:f2bc97588d5aa91f49b992298544e13776df044cb4baf606875c7cc8444e9e00"
-url = "https://github.com/atuinsh/atuin/releases/download/v18.25.1/atuin-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/atuinsh/atuin/releases/assets/773455551"
+checksum = "sha256:3a5dfc6c8d627c3e21721c68f4705c6c50c579b6df5ca7c833d22b72a0e41c1f"
+url = "https://github.com/atuinsh/atuin/releases/download/v18.26.0/atuin-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/atuinsh/atuin/releases/assets/825290116"
 provenance = "github-attestations"
 
 [[tools."github:atuinsh/atuin"]]
-version = "18.25.1"
+version = "18.26.0"
 backend = "github:atuinsh/atuin"
-specifiers = ["18.25.1"]
+specifiers = ["18.26.0"]
 
 [tools."github:atuinsh/atuin".options]
 asset_pattern = "atuin-x86_64-pc-windows-msvc.zip"
 
 [tools."github:atuinsh/atuin"."platforms.windows-x64"]
-checksum = "sha256:8c1a4c51251fd79f93551dcb66d23e8e34b3d49df56e47dbf853418cfadc167a"
-url = "https://github.com/atuinsh/atuin/releases/download/v18.25.1/atuin-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/atuinsh/atuin/releases/assets/773455517"
+checksum = "sha256:1f2f5f2fdefa558841b11f34414679fafefb4537debe7087530e36b3b1f2ffeb"
+url = "https://github.com/atuinsh/atuin/releases/download/v18.26.0/atuin-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/atuinsh/atuin/releases/assets/825290081"
 provenance = "github-attestations"
 
 [[tools."github:can1357/oh-my-pi"]]
-version = "19.2.1"
+version = "19.4.6"
 backend = "github:can1357/oh-my-pi"
-specifiers = ["19.2.1"]
+specifiers = ["19.4.6"]
 
 [tools."github:can1357/oh-my-pi"."platforms.linux-x64"]
-checksum = "sha256:e8b937f9bf023baa147bdd300ad5421af0a6ef8b1f350c47a9a93d5fca94feca"
-url = "https://github.com/can1357/oh-my-pi/releases/download/v19.2.1/omp-linux-x64"
-url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/792397292"
+checksum = "sha256:b3fa9e0b98a9471da58d82e08aada619e8a3f377c8403b40c9498bf3f6a87043"
+checksum_source = "mise-versions"
+url = "https://github.com/can1357/oh-my-pi/releases/download/v19.4.6/omp-linux-x64"
+url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/840975894"
 
 [tools."github:can1357/oh-my-pi"."platforms.windows-x64"]
-checksum = "sha256:2d039b068497333c2e23c06531ed50314edb9ec96123fa1a5d24a78316a1e5db"
-url = "https://github.com/can1357/oh-my-pi/releases/download/v19.2.1/omp-windows-x64.exe"
-url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/792397294"
+checksum = "sha256:2f2809dc8006e9fefd26f329d97bce0017c350349d09a8b94f5e3cbc36f7dcf3"
+checksum_source = "mise-versions"
+url = "https://github.com/can1357/oh-my-pi/releases/download/v19.4.6/omp-windows-x64.exe"
+url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/840975885"
 
 [[tools."github:carapace-sh/carapace-bin"]]
 version = "1.8.0"
@@ -282,11 +280,6 @@ specifiers = ["1.8.0"]
 
 [tools."github:carapace-sh/carapace-bin".options]
 asset_pattern = "carapace-bin_{version}_windows_amd64.zip"
-
-[tools."github:carapace-sh/carapace-bin"."platforms.linux-x64"]
-checksum = "sha256:ee5ba25180a8929e34c5b7f4aa20f898369c31c5e5939f68819cda0da1959762"
-url = "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.0/carapace-bin_1.8.0_windows_amd64.zip"
-url_api = "https://api.github.com/repos/carapace-sh/carapace-bin/releases/assets/589311077"
 
 [tools."github:carapace-sh/carapace-bin"."platforms.windows-x64"]
 checksum = "sha256:ee5ba25180a8929e34c5b7f4aa20f898369c31c5e5939f68819cda0da1959762"
@@ -320,30 +313,32 @@ url = "https://github.com/clice-io/clice/releases/download/v1.0.0/clice-1.0.0.x8
 url_api = "https://api.github.com/repos/clice-io/clice/releases/assets/751338043"
 
 [[tools."github:dandavison/delta"]]
-version = "0.22.0"
+version = "0.23.0"
 backend = "github:dandavison/delta"
-specifiers = ["0.22.0"]
+specifiers = ["0.23.0"]
 
 [tools."github:dandavison/delta".options]
 asset_pattern = "delta-{{ version }}-x86_64-unknown-linux-musl.tar.gz"
 
 [tools."github:dandavison/delta"."platforms.linux-x64"]
-checksum = "sha256:04bc8cde7e73e8603ce75fe6054453f316ca47263aa7d5832748ab442f5ad051"
-url = "https://github.com/dandavison/delta/releases/download/0.22.0/delta-0.22.0-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/781461863"
+checksum = "sha256:1472cad04c27ef25e986a04bdec77f8eb0c2ba3b1a8c9c0a5ac5440e2a10c17a"
+checksum_source = "mise-versions"
+url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/805655490"
 
 [[tools."github:dandavison/delta"]]
-version = "0.22.0"
+version = "0.23.0"
 backend = "github:dandavison/delta"
-specifiers = ["0.22.0"]
+specifiers = ["0.23.0"]
 
 [tools."github:dandavison/delta".options]
 asset_pattern = "delta-{{ version }}-x86_64-pc-windows-msvc.zip"
 
 [tools."github:dandavison/delta"."platforms.windows-x64"]
-checksum = "sha256:c9e1eb86cceaa4713c47bdeb4ce2476b78ac7f1082dac8b9cb66cad508cbdd5c"
-url = "https://github.com/dandavison/delta/releases/download/0.22.0/delta-0.22.0-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/781464813"
+checksum = "sha256:8dafc839dec532f0c6aab7cbbdb346d61f86774f27a910e0d3ecc1e36a5c2423"
+checksum_source = "mise-versions"
+url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/805662000"
 
 [[tools."github:mstorsjo/llvm-mingw"]]
 version = "20261006"
@@ -352,11 +347,6 @@ specifiers = ["20261006"]
 
 [tools."github:mstorsjo/llvm-mingw".options]
 asset_pattern = "llvm-mingw-{version}-ucrt-x86_64.zip"
-
-[tools."github:mstorsjo/llvm-mingw"."platforms.linux-x64"]
-checksum = "sha256:317492c456aa27ee607a5919f1d2d38dcdc1112516a24d0bf4b00d078f52d17a"
-url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261006/llvm-mingw-20261006-ucrt-x86_64.zip"
-url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/618062564"
 
 [tools."github:mstorsjo/llvm-mingw"."platforms.windows-x64"]
 checksum = "sha256:317492c456aa27ee607a5919f1d2d38dcdc1112516a24d0bf4b00d078f52d17a"
@@ -408,23 +398,23 @@ url = "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-pc-w
 url_api = "https://api.github.com/repos/sxyazi/yazi/releases/assets/539261401"
 
 [[tools."github:tt-a1i/archify"]]
-version = "3.3.2"
+version = "3.3.5"
 backend = "github:tt-a1i/archify"
-specifiers = ["3.3.2"]
+specifiers = ["3.3.5"]
 
 [tools."github:tt-a1i/archify".options]
 asset_pattern = "archify.zip"
 
 [tools."github:tt-a1i/archify"."platforms.linux-x64"]
-checksum = "sha256:932d915f83fdbf44796cc6b20b085455a763491306e1b8dee92047e11dddc0ea"
-url = "https://github.com/tt-a1i/archify/releases/download/v3.3.2/archify.zip"
-url_api = "https://api.github.com/repos/tt-a1i/archify/releases/assets/792347707"
+checksum = "sha256:9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
+url = "https://github.com/tt-a1i/archify/releases/download/v3.3.5/archify.zip"
+url_api = "https://api.github.com/repos/tt-a1i/archify/releases/assets/840843653"
 provenance = "github-attestations"
 
 [tools."github:tt-a1i/archify"."platforms.windows-x64"]
-checksum = "sha256:932d915f83fdbf44796cc6b20b085455a763491306e1b8dee92047e11dddc0ea"
-url = "https://github.com/tt-a1i/archify/releases/download/v3.3.2/archify.zip"
-url_api = "https://api.github.com/repos/tt-a1i/archify/releases/assets/792347707"
+checksum = "sha256:9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
+url = "https://github.com/tt-a1i/archify/releases/download/v3.3.5/archify.zip"
+url_api = "https://api.github.com/repos/tt-a1i/archify/releases/assets/840843653"
 provenance = "github-attestations"
 
 [[tools.go]]
@@ -449,11 +439,6 @@ specifiers = ["0.24.0"]
 version = "25.07.1"
 backend = "aqua:helix-editor/helix"
 specifiers = ["25.07.1"]
-
-[tools.helix."platforms.linux-x64"]
-checksum = "sha256:3f08e63ecd388fff657ad39722f88bb03dcf326f1f2da2700d99e1dc40ab2e8b"
-url = "https://github.com/helix-editor/helix/releases/download/25.07.1/helix-25.07.1-x86_64-linux.tar.xz"
-url_api = "https://api.github.com/repos/helix-editor/helix/releases/assets/274144380"
 
 [tools.helix."platforms.windows-x64"]
 checksum = "sha256:5c8325ced8bacd8418d62706f669e96d9c3578a9237526e34d546900cbc049b6"
@@ -512,28 +497,23 @@ version = "1.13.2"
 backend = "aqua:ninja-build/ninja"
 specifiers = ["1.13.2"]
 
-[tools.ninja."platforms.linux-x64"]
-checksum = "sha256:5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6"
-url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip"
-url_api = "https://api.github.com/repos/ninja-build/ninja/releases/assets/318865358"
-
 [tools.ninja."platforms.windows-x64"]
 checksum = "sha256:07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65"
 url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip"
 url_api = "https://api.github.com/repos/ninja-build/ninja/releases/assets/318863577"
 
 [[tools.node]]
-version = "26.13.1"
+version = "26.14.0"
 backend = "core:node"
-specifiers = ["26.13.1"]
+specifiers = ["26.14.0"]
 
 [tools.node."platforms.linux-x64"]
-checksum = "sha256:518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778"
-url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.gz"
+checksum = "sha256:a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c"
+url = "https://nodejs.org/dist/v26.14.0/node-v26.14.0-linux-x64.tar.gz"
 
 [tools.node."platforms.windows-x64"]
-checksum = "sha256:e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7"
-url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-win-x64.zip"
+checksum = "sha256:3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c"
+url = "https://nodejs.org/dist/v26.14.0/node-v26.14.0-win-x64.zip"
 
 [[tools."npm:oh-my-mermaid"]]
 version = "0.2.0"
@@ -549,30 +529,23 @@ version = "0.113.1"
 backend = "aqua:nushell/nushell"
 specifiers = ["0.113.1"]
 
-[tools.nushell."platforms.linux-x64"]
-checksum = "sha256:9008d309aaa35e29ed5d5985306a83e2bf5093e31677d4cd969914552d12b8fb"
-url = "https://github.com/nushell/nushell/releases/download/0.113.1/nu-0.113.1-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/nushell/nushell/releases/assets/433380313"
-
 [tools.nushell."platforms.windows-x64"]
 checksum = "sha256:fd3e56dac9f866d2d3fe2fabd6580c14371afdcec9ddda54624a50986d36b3d2"
 url = "https://github.com/nushell/nushell/releases/download/0.113.1/nu-0.113.1-x86_64-pc-windows-msvc.zip"
 url_api = "https://api.github.com/repos/nushell/nushell/releases/assets/433389998"
 
 [[tools.opencode]]
-version = "2.4.2"
+version = "2.4.5"
 backend = "aqua:anomalyco/opencode"
-specifiers = ["2.4.2"]
+specifiers = ["2.4.5"]
 
 [tools.opencode."platforms.linux-x64"]
-checksum = "sha256:452912288f934d1771bd5bd0d8611ba3a6adc3db3ac3333c37facf373770ba66"
-url = "https://github.com/anomalyco/opencode/releases/download/v2.4.2/opencode-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/anomalyco/opencode/releases/assets/793781428"
+checksum = "sha256:51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff"
+url = "https://opencode.ai/files/bin/2.4.5/opencode-linux-x64.tar.gz"
 
 [tools.opencode."platforms.windows-x64"]
-checksum = "sha256:a8ab3034ca5b3ec8476e9ee73b1dc334b6d8e93edaaf224b3d2a5205e2cbfb99"
-url = "https://github.com/anomalyco/opencode/releases/download/v2.4.2/opencode-windows-x64.zip"
-url_api = "https://api.github.com/repos/anomalyco/opencode/releases/assets/793781518"
+checksum = "sha256:81c16317fe4edc8cdc550219b059cf57baa585bbf63c0233700add9eefe04c20"
+url = "https://opencode.ai/files/bin/2.4.5/opencode-windows-x64.zip"
 
 [[tools.powershell]]
 version = "7.7.0"
@@ -652,30 +625,26 @@ url = "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16
 url_api = "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/780739355"
 
 [[tools.starship]]
-version = "1.27.0"
+version = "1.28.0"
 backend = "aqua:starship/starship"
-specifiers = ["1.27.0"]
+specifiers = ["1.28.0"]
 
 [tools.starship."platforms.linux-x64"]
-checksum = "sha256:3b94758850901717eb36aa1b53f8492c1322506ec6d41273bc6151e79ed8e4a1"
-url = "https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/starship/starship/releases/assets/650074501"
+checksum = "sha256:354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136"
+checksum_source = "mise-versions"
+url = "https://github.com/starship/starship/releases/download/v1.28.0/starship-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/starship/starship/releases/assets/841245351"
 
 [tools.starship."platforms.windows-x64"]
-checksum = "sha256:7764f861805376af2812dd78c84fadc16b714cf3f346baed9b597bfda8484403"
-url = "https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/starship/starship/releases/assets/650074470"
+checksum = "sha256:072c2829e53d009b32bfa11a176900c2e7ee8348245bcc5b48e4f283519be227"
+checksum_source = "mise-versions"
+url = "https://github.com/starship/starship/releases/download/v1.28.0/starship-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/starship/starship/releases/assets/841245308"
 
 [[tools.tree-sitter]]
 version = "0.27.0"
 backend = "aqua:tree-sitter/tree-sitter"
 specifiers = ["0.27.0"]
-
-[tools.tree-sitter."platforms.linux-x64"]
-checksum = "sha256:20a1f39ec1c45f2211492dcb8881c802b643b554bb196869a29ac3778277fa77"
-url = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.0/tree-sitter-linux-x64.gz"
-url_api = "https://api.github.com/repos/tree-sitter/tree-sitter/releases/assets/536857303"
-provenance = "github-attestations"
 
 [tools.tree-sitter."platforms.windows-x64"]
 checksum = "sha256:2d6c014b4e91d3d302ba7b30b3b625914027c3861ae7817e068a273e3f034550"
@@ -684,33 +653,35 @@ url_api = "https://api.github.com/repos/tree-sitter/tree-sitter/releases/assets/
 provenance = "github-attestations"
 
 [[tools.uv]]
-version = "0.13.10"
+version = "0.13.13"
 backend = "aqua:astral-sh/uv"
-specifiers = ["0.13.10"]
+specifiers = ["0.13.13"]
 
 [tools.uv."platforms.linux-x64"]
-checksum = "sha256:bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/788885027"
+checksum = "sha256:f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/832744071"
 provenance = "github-attestations"
 
 [tools.uv."platforms.windows-x64"]
-checksum = "sha256:297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/788885003"
+checksum = "sha256:b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/832744048"
 provenance = "github-attestations"
 
 [[tools.zoxide]]
-version = "0.10.0"
+version = "0.11.0"
 backend = "aqua:ajeetdsouza/zoxide"
-specifiers = ["0.10.0"]
+specifiers = ["0.11.0"]
 
 [tools.zoxide."platforms.linux-x64"]
-checksum = "sha256:2d93385b99f3e82cf2701609a1bffcad863fbeb75aa3fe7eb6be4d29be68b1ae"
-url = "https://github.com/ajeetdsouza/zoxide/releases/download/v0.10.0/zoxide-0.10.0-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/ajeetdsouza/zoxide/releases/assets/466316293"
+checksum = "sha256:566b8401ac2bf1bb8e3c7f823fc7061624b86ad330862ba99bcebd478dce19b0"
+checksum_source = "mise-versions"
+url = "https://github.com/ajeetdsouza/zoxide/releases/download/v0.11.0/zoxide-0.11.0-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/ajeetdsouza/zoxide/releases/assets/826644547"
 
 [tools.zoxide."platforms.windows-x64"]
-checksum = "sha256:f465ae548f8754c8e7edbc60b45fbf58c92bfe123db83d790252d6810fa5daf1"
-url = "https://github.com/ajeetdsouza/zoxide/releases/download/v0.10.0/zoxide-0.10.0-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/ajeetdsouza/zoxide/releases/assets/466316769"
+checksum = "sha256:cfc6e70f4daa794502023f90eb810756e678e90c7c98d8b95e55c26daa25c6e8"
+checksum_source = "mise-versions"
+url = "https://github.com/ajeetdsouza/zoxide/releases/download/v0.11.0/zoxide-0.11.0-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/ajeetdsouza/zoxide/releases/assets/826645465"
