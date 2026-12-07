@@ -333,7 +333,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   with no pointer it prints one line naming the update and returns 127 (`check_ws`). `ws.py` run by
   itself (a shell opened before stage 9.1; `tests/old_wrappers/` are those functions, never edited)
   sends every `core.PORTED` command to the pointer; `PORTED` equals `cli.rs` `NATIVE` (`check_ws`).
-  That bridge stays until phase 2 removes `ws.py`. A Python test that runs a ported command needs a
+  That bridge stays until phase 2 removes `ws.py`. While a command moves (phase 2 plan, section 5),
+  `PORTED` is a subset of `NATIVE` and a native command not yet in `PORTED` keeps its branch in
+  `cli.py` (`scripts/lib/ws-ported.sh`, `check_ws`): the binary gets a command first, and its Python
+  is deleted only after that binary is pinned and deployed. A Python test that runs a ported command needs a
   binary (`WS_BIN`, `helpers.needs_binary`): lint's run skips those, `ws-ci.yml` runs them all
   through `scripts/ws-suites.sh`, which fails on any skip (`scripts/test-ws-suites.sh`).
 - The picker returns an action id; the argv comes from the catalogue or mise's task list. A `change`

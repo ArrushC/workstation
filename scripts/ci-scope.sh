@@ -72,6 +72,8 @@ classify() {
   # Covered by the invariants job alone: its own checks, the shell self-tests it runs
   # (test-bootstrap.sh, test-mise-install.sh, ...), shellcheck, shfmt and gitleaks.
   bootstrap.sh | scripts/*.sh) ;;
+  # The benchmark's report (a development tool; scripts/test-ws-bench.sh runs it).
+  scripts/ws-bench-report.py) ;;
   docs/* | .claude/* | .gitignore | .gitleaks.toml) ;;
   mise.lock | mise.*.lock | locks/* | configs/*) ;;
   .github/workflows/*) ;;

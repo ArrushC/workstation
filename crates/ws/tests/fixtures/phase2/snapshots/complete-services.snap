@@ -1,0 +1,11 @@
+exit: 0
+--- stdout
+up
+down
+list
+attach
+process
+graph
+--help
+--- stderr
+--- hand-back

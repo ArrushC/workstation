@@ -1,0 +1,8 @@
+exit: 0
+--- stdout
+~/.zshrc
+~/.zshenv
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	dot	status	--json	NO_COLOR=1

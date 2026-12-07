@@ -1,0 +1,7 @@
+exit: 0
+--- stdout
+start
+search
+show
+--- stderr
+--- hand-back

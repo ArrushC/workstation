@@ -1,0 +1,375 @@
+//! Two isolated worlds for comparing implementations of a `ws` command (phase 2 plan,
+//! section 8).
+//!
+//! A case is a function that builds a scratch home, checkout, state and configuration. It
+//! is called once for each side, into separate directories, and each implementation runs in
+//! its own: they never share a file either could write, and are never run one after the
+//! other on the same fixture.
+//!
+//! What a run yields, all of it compared: stdout, stderr, the exit status, every call made
+//! to a stand-in program (argv, and the variables asked for), the shell hand-back file
+//! (`WS_OUT`), and every file under the world afterwards with its content and mode.
+//!
+//! The checkout in each world holds a copy of the Python (`scripts/ws/ws.py`, `wslib`) and
+//! a fixture catalogue, so "the Python" is started explicitly and reads nothing of the real
+//! checkout's catalogue. Stand-ins are the `wsfake` program, which runs on Linux and
+//! Windows alike.
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub const WS: &str = env!("CARGO_BIN_EXE_ws");
+pub const FAKE: &str = env!("CARGO_BIN_EXE_wsfake");
+
+/// What a side prints when it has no implementation of the command and hands it on: seen in
+/// the Python's output, it means the comparison would not be of the Python at all.
+pub const HANDED_ON: &str = "is the ws program's now";
+
+/// The token a world's own path is replaced with. The one difference two correct runs in
+/// two directories must have.
+pub const ROOT: &str = "<ROOT>";
+
+pub fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+/// A Python 3.11+ to run the Python implementation with: `WS_TEST_PYTHON`, else `python3`,
+/// else `python`. In CI its absence is a failure, never a skip.
+pub fn python() -> Option<PathBuf> {
+    let named = std::env::var_os("WS_TEST_PYTHON").map(PathBuf::from);
+    let candidates = match named {
+        Some(named) => vec![named],
+        None => vec![PathBuf::from("python3"), PathBuf::from("python")],
+    };
+    let found = candidates.into_iter().find(|candidate| {
+        Command::new(candidate)
+            .args([
+                "-c",
+                "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)",
+            ])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+    if found.is_none() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no Python 3.11+ to run the Python implementation: not skippable in CI"
+        );
+        eprintln!("skipped: no Python 3.11+ (set WS_TEST_PYTHON)");
+    }
+    found
+}
+
+pub struct World {
+    pub root: PathBuf,
+}
+
+/// Everything observed of one run.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub code: i32,
+    pub out: String,
+    pub err: String,
+    /// Stand-in name to its call lines.
+    pub calls: BTreeMap<String, String>,
+    pub hand_back: String,
+    /// Path under the world to (content, mode).
+    pub state: BTreeMap<String, (String, u32)>,
+}
+
+impl World {
+    /// A new world: home, checkout (with the Python and the fixture catalogue), state and
+    /// configuration directories, and stand-ins for mise and zoxide. `setup` adds the rest.
+    pub fn build(case: &str, side: &str, setup: &dyn Fn(&World)) -> World {
+        let root = std::env::temp_dir().join(format!(
+            "ws-worlds-{}-{}-{case}-{side}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = World { root };
+        for dir in ["home", "state", "cfg", "bin", "fake", "out"] {
+            std::fs::create_dir_all(world.root.join(dir)).unwrap();
+        }
+        // The Python, copied: it finds its catalogue beside itself.
+        let from = repo().join("scripts").join("ws");
+        let to = world.checkout().join("scripts").join("ws");
+        std::fs::create_dir_all(to.join("wslib")).unwrap();
+        std::fs::copy(from.join("ws.py"), to.join("ws.py")).unwrap();
+        for entry in std::fs::read_dir(from.join("wslib")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "py") {
+                std::fs::copy(&path, to.join("wslib").join(path.file_name().unwrap())).unwrap();
+            }
+        }
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/actions.toml"),
+            to.join("actions.toml"),
+        )
+        .unwrap();
+        world.write(
+            "home/.config/mise/README.md",
+            "# checkout\n\n## ws\n\nthe commands\n",
+        );
+        for tool in ["mise", "zoxide"] {
+            world.stand_in(tool);
+        }
+        // mise: no tasks unless a case says otherwise; a status with two targets.
+        world.write("fake/tasks.json", "[]\n");
+        world.write(
+            "fake/status.json",
+            "{\"files\": [{\"target\": \"~/.zshrc\"}, {\"target\": \"~/.zshenv\"}, {\"target\": \"~/.gitconfig\"}]}\n",
+        );
+        world.write(
+            "fake/mise.rules",
+            "tasks ls\ttasks.json\t0\ndot status --json\tstatus.json\t0\n",
+        );
+        setup(&world);
+        world
+    }
+
+    pub fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
+    pub fn checkout(&self) -> PathBuf {
+        self.home().join(".config").join("mise")
+    }
+
+    pub fn ws_py(&self) -> PathBuf {
+        self.checkout().join("scripts").join("ws").join("ws.py")
+    }
+
+    pub fn write(&self, path: &str, text: &str) {
+        let file = self.root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    /// A git worktree as discovery sees one: a directory holding `.git`.
+    pub fn project(&self, path: &str) {
+        std::fs::create_dir_all(self.root.join(path).join(".git")).unwrap();
+        self.write(&format!("{path}/.git/HEAD"), "ref: refs/heads/main\n");
+    }
+
+    /// Put `wsfake` on this world's PATH under `name` (once: asked again, it is already there).
+    pub fn stand_in(&self, name: &str) -> PathBuf {
+        let dir = self.root.join("bin");
+        #[cfg(unix)]
+        {
+            let path = dir.join(name);
+            if path.symlink_metadata().is_err() {
+                std::os::unix::fs::symlink(FAKE, &path).unwrap();
+            }
+            path
+        }
+        #[cfg(not(unix))]
+        {
+            let path = dir.join(format!("{name}.exe"));
+            if !path.exists() {
+                std::fs::copy(FAKE, &path).unwrap();
+            }
+            path
+        }
+    }
+
+    fn env(&self, command: &mut Command, shell: &str) {
+        let mut path = vec![self.root.join("bin")];
+        path.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        command
+            .current_dir(self.home())
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .env("HOME", self.home())
+            .env("USERPROFILE", self.home())
+            .env("WS_REPO", self.checkout())
+            .env("WS_STATE_DIR", self.root.join("state"))
+            .env("WS_CONFIG_DIR", self.root.join("cfg"))
+            .env("WS_OUT", self.root.join("out").join("ws-out"))
+            .env("WS_SHELL", shell)
+            .env("WSFAKE_DIR", self.root.join("fake"))
+            .env("WSFAKE_RECORD_ENV", "NO_COLOR")
+            .env("NO_COLOR", "1")
+            .env("WS_NONINTERACTIVE", "1")
+            // A fixed editor: what an action "runs" must not depend on which editors the
+            // machine running the tests has.
+            .env("EDITOR", "ws-test-editor")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1")
+            .stdin(Stdio::null());
+        for gone in [
+            "WS_SELF",
+            "WS_NATIVE",
+            "WS_DISPATCH_DEPTH",
+            "WS_PYTHON",
+            "WS_FORWARD_SCRIPT",
+            "WS_MUX",
+            "WS_COLOR",
+            "XDG_STATE_HOME",
+            "XDG_CONFIG_HOME",
+            "PROJECT_ROOT",
+            "HC_TERMINAL_ID",
+            "ZELLIJ",
+            "ZELLIJ_SESSION_NAME",
+            "VISUAL",
+            "SHELL",
+            "LD_LIBRARY_PATH",
+        ] {
+            command.env_remove(gone);
+        }
+    }
+
+    /// The Python implementation, started as itself: the interpreter and this world's
+    /// `ws.py`, with no binary behind it. A scratch home has no pointer, so a command the
+    /// Python no longer has cannot be answered by anything else: it says so (`HANDED_ON`).
+    pub fn python(&self, python: &Path, shell: &str, args: &[&str]) -> Seen {
+        let mut command = Command::new(python);
+        command.arg(self.ws_py()).args(args);
+        self.env(&mut command, shell);
+        self.seen(command)
+    }
+
+    /// The binary, forwarding what it has not ported to this world's Python.
+    pub fn binary(&self, python: &Path, shell: &str, args: &[&str]) -> Seen {
+        let mut command = Command::new(WS);
+        command.args(args);
+        self.env(&mut command, shell);
+        command.env("WS_PYTHON", python);
+        self.seen(command)
+    }
+
+    /// The binary with no Python it could use: the interpreter it would start is a
+    /// stand-in that records the call and exits 97. A command the binary runs itself never
+    /// starts it (`python-trap` has no calls afterwards); one it forwards does.
+    pub fn binary_alone(&self, shell: &str, args: &[&str]) -> Seen {
+        let trap = self.stand_in("python-trap");
+        self.write("fake/python-trap.exit", "97\n");
+        let mut command = Command::new(WS);
+        command.args(args);
+        self.env(&mut command, shell);
+        command.env("WS_PYTHON", trap);
+        self.seen(command)
+    }
+
+    fn seen(&self, mut command: Command) -> Seen {
+        let output = command.output().expect("the program starts");
+        let text = |bytes: &[u8]| self.normalise(&String::from_utf8_lossy(bytes));
+        let mut calls = BTreeMap::new();
+        let mut state = BTreeMap::new();
+        self.list(&self.root, &mut state);
+        for (path, (content, _)) in &state {
+            if let Some(name) = path
+                .strip_prefix("fake/")
+                .and_then(|p| p.strip_suffix(".calls"))
+            {
+                calls.insert(name.to_string(), content.clone());
+            }
+        }
+        // The stand-ins' own files and the hand-back file are reported on their own.
+        state.retain(|path, _| !path.starts_with("fake/") && !path.starts_with("bin/"));
+        let hand_back = state
+            .remove("out/ws-out")
+            .map(|(content, _)| content)
+            .unwrap_or_default();
+        Seen {
+            code: output.status.code().unwrap_or(-1),
+            out: text(&output.stdout),
+            err: text(&output.stderr),
+            calls,
+            hand_back,
+            state,
+        }
+    }
+
+    fn list(&self, dir: &Path, into: &mut BTreeMap<String, (String, u32)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = path.symlink_metadata().unwrap();
+            if meta.is_dir() {
+                self.list(&path, into);
+                continue;
+            }
+            let name = path
+                .strip_prefix(&self.root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            #[cfg(unix)]
+            let mode = {
+                use std::os::unix::fs::PermissionsExt;
+                meta.permissions().mode() & 0o7777
+            };
+            #[cfg(not(unix))]
+            let mode = 0;
+            let content = if meta.file_type().is_symlink() {
+                "(link)".to_string()
+            } else {
+                self.normalise(&String::from_utf8_lossy(&std::fs::read(&path).unwrap()))
+            };
+            into.insert(name, (content, mode));
+        }
+    }
+
+    /// The one normalisation: this world's own path, however it is written (as the OS
+    /// writes it, with forward slashes, or with the backslashes doubled as JSON writes
+    /// them), becomes `ROOT`. Line endings are made `\n`, because Windows programs write
+    /// `\r\n`. Nothing else is changed: not a path under the root, not a count, not a word.
+    pub fn normalise(&self, text: &str) -> String {
+        let native = self.root.display().to_string();
+        let mut out = text.replace("\r\n", "\n");
+        for spelling in [
+            native.replace('\\', "\\\\"),
+            native.replace('\\', "/"),
+            native.clone(),
+        ] {
+            out = out.replace(&spelling, ROOT);
+        }
+        out
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Every way two runs differ, one line each. Empty when they agree.
+pub fn differences(a_name: &str, a: &Seen, b_name: &str, b: &Seen) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut field =
+        |what: &str, left: &dyn std::fmt::Debug, right: &dyn std::fmt::Debug, same: bool| {
+            if !same {
+                found.push(format!(
+                    "{what}:\n  {a_name}: {left:?}\n  {b_name}: {right:?}"
+                ));
+            }
+        };
+    field("exit status", &a.code, &b.code, a.code == b.code);
+    field("stdout", &a.out, &b.out, a.out == b.out);
+    field("stderr", &a.err, &b.err, a.err == b.err);
+    field(
+        "hand-back (WS_OUT)",
+        &a.hand_back,
+        &b.hand_back,
+        a.hand_back == b.hand_back,
+    );
+    let names: std::collections::BTreeSet<&String> = a.calls.keys().chain(b.calls.keys()).collect();
+    for name in names {
+        let (left, right) = (a.calls.get(name), b.calls.get(name));
+        field(&format!("calls to {name}"), &left, &right, left == right);
+    }
+    let paths: std::collections::BTreeSet<&String> = a.state.keys().chain(b.state.keys()).collect();
+    for path in paths {
+        let (left, right) = (a.state.get(path), b.state.get(path));
+        field(&format!("state: {path}"), &left, &right, left == right);
+    }
+    found
+}

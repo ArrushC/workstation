@@ -1336,9 +1336,9 @@ check_bootstrap() {
 # The hook and pin-table self-tests run on every lint. git exports GIT_INDEX_FILE /
 # GIT_DIR / GIT_WORK_TREE to its hooks; the tests make temp repos, so unset them.
 check_self_tests() {
-  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws-suites.sh, scripts/test-ws.sh)"
+  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws-suites.sh, scripts/test-ws-ported.sh, scripts/test-ws-bench.sh, scripts/test-ws.sh)"
   local out t
-  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws-suites.sh scripts/test-ws.sh; do
+  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws-suites.sh scripts/test-ws-ported.sh scripts/test-ws-bench.sh scripts/test-ws.sh; do
     if [ "${t%% *}" = .claude/hooks/test-hooks.sh ] && ! command -v jq >/dev/null 2>&1; then
       note "jq missing — test-hooks.sh skipped (it builds its inputs with jq)"
       continue
@@ -2824,12 +2824,15 @@ PY
     errs=$((errs + 1))
   fi
   # The bridge for shells opened before the switch: ws.py takes every ported command to the
-  # binary, and its list of them is the binary's own.
-  if [ "$(sed -n 's/^PORTED = frozenset({\(.*\)})$/\1/p' scripts/ws/wslib/core.py | tr -d '" ' | tr ',' '\n' | sort | tr '\n' ' ')" != \
-    "$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' crates/ws/src/cli.rs | grep -oE '"[a-z-]+"' | tr -d '"' | sort | tr '\n' ' ')" ]; then
-    bad "scripts/ws/wslib/core.py PORTED is not crates/ws/src/cli.rs NATIVE: a shell still running ws.py could not reach a command only the binary has"
+  # binary. Its list (PORTED) is what the Python no longer has, the binary's (NATIVE) what it
+  # runs itself: every ported command is native, and a native command that is not ported yet
+  # is still served by cli.py (scripts/lib/ws-ported.sh; scripts/test-ws-ported.sh).
+  local line
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    bad "$line"
     errs=$((errs + 1))
-  fi
+  done < <(bash scripts/lib/ws-ported.sh scripts/ws/wslib/core.py crates/ws/src/cli.rs scripts/ws/wslib/cli.py 2>&1)
   for f in zsh bash bash-completion zsh-completion nu ps1; do
     [ -s "scripts/ws/tests/old_wrappers/$f" ] || {
       bad "scripts/ws/tests/old_wrappers/$f is missing: the wrappers as they were before stage 9.1 are what the bridge is tested with"

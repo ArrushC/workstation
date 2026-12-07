@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# test-ws-ported.sh: scripts/lib/ws-ported.sh, the rule check_ws applies to the real files,
+# on made-up ones: the lists equal, a command native but still served by the Python (the
+# state between a release and the deletion of its Python), and each way of getting it wrong.
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)" || exit 1
+trap 'rm -rf "$T"' EXIT
+pass=0
+fail=0
+
+# files <ported, comma-separated> <native, space-separated> <cli.py branches>
+files() {
+  printf 'X = 1\nPORTED = frozenset({%s})\nMAX = 8\n' "$(sed 's/[^,]*/"&"/g; s/,/, /g' <<<"$1")" >"$T/core.py"
+  {
+    echo 'pub const NATIVE: &[&str] = &['
+    for name in $2; do printf '    "%s",\n' "$name"; done
+    echo '];'
+    echo 'pub const FORWARDED: &[&str] = &["help", "open"];'
+  } >"$T/cli.rs"
+  printf '%s\n' "$3" >"$T/cli.py"
+}
+# expect <exit> <text in the output, or empty> <name>
+expect() {
+  local out rc
+  out=$(bash "$ROOT/scripts/lib/ws-ported.sh" "$T/core.py" "$T/cli.rs" "$T/cli.py" 2>&1)
+  rc=$?
+  if [ "$rc" -eq "$1" ] && { [ -z "$2" ] || [[ "$out" == *"$2"* ]]; } && { [ "$1" -ne 0 ] || [ -z "$out" ]; }; then
+    pass=$((pass + 1))
+  else
+    printf 'FAIL %s: exit %s (want %s)\n%s\n' "$3" "$rc" "$1" "$out"
+    fail=$((fail + 1))
+  fi
+}
+
+BRANCHES='    if cmd == "help":
+        pass
+    if cmd in ("runs", "bench"):
+        pass
+    elif cmd == "complete":
+        pass'
+
+files "edit,status" "edit status" "$BRANCHES"
+expect 0 "" "the two lists equal"
+files "edit,status" "edit status complete" "$BRANCHES"
+expect 0 "" "native in the binary, its Python still there (between the release and the deletion)"
+files "edit,status" "edit status runs bench" "$BRANCHES"
+expect 0 "" "...served by a branch that names several commands"
+files "edit,status,complete" "edit status complete" "$BRANCHES"
+expect 0 "" "...and after the deletion, when it has joined PORTED (a leftover branch is harmless)"
+files "edit,status,complete" "edit status" "$BRANCHES"
+expect 1 'PORTED names `complete`, which is not in cli.rs NATIVE' "ported before the binary has it"
+files "edit,status" "edit status actions" "$BRANCHES"
+expect 1 '`actions` is NATIVE in cli.rs, is not in PORTED, and cli.py has no branch for it' "native, not ported, and the Python has no branch: served by nobody"
+files "edit" "edit status actions" "$BRANCHES"
+expect 1 '`status` is NATIVE' "two at once: both are reported"
+printf 'PORTED = set()\n' >"$T/core.py"
+expect 1 'no `PORTED = frozenset' "a PORTED that cannot be read is a failure, not an empty list"
+files "edit" "edit" "$BRANCHES"
+printf 'pub const OTHER: &[&str] = &[];\n' >"$T/cli.rs"
+expect 1 'no `pub const NATIVE' "a NATIVE that cannot be read is a failure too"
+
+# And the real files pass, which is what lint asserts.
+out=$(bash "$ROOT/scripts/lib/ws-ported.sh" "$ROOT/scripts/ws/wslib/core.py" "$ROOT/crates/ws/src/cli.rs" "$ROOT/scripts/ws/wslib/cli.py" 2>&1)
+if [ $? -eq 0 ] && [ -z "$out" ]; then pass=$((pass + 1)); else
+  echo "FAIL the real files: $out"
+  fail=$((fail + 1))
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "all $pass ws-ported cases passed"
+else
+  echo "test-ws-ported: $pass passed, $fail failed"
+  exit 1
+fi

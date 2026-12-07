@@ -1,0 +1,856 @@
+//! Phase 2, stage 2.0: the behaviour of the commands that move first (completion, help,
+//! actions), written down before any of them is ported, and the harness that will compare
+//! the Rust with the Python when one is.
+//!
+//! Each case runs twice, in two separate worlds built by the same function
+//! (`support/worlds.rs`): once as the Python started by itself, once through the binary.
+//!
+//! - While the binary forwards the command (today, for all of these), the second run is the
+//!   path every shell takes now: the two must agree in everything observed.
+//! - Once the binary lists the command as its own (`ws::cli::NATIVE`), the same case becomes
+//!   the differential test with no edit: the binary then runs with a Python that fails if
+//!   it is started, so the comparison is of two implementations and cannot be of one twice.
+//! - When the Python no longer has the command, its side says so (`HANDED_ON`) and the case
+//!   fails by name: it is then removed, after its guarantee is mapped to a Rust test.
+//!
+//! The Python's output is also held to a snapshot (`fixtures/phase2/snapshots`), so the
+//! behaviour to preserve is on record and a change to it is seen. `WS_BLESS=1` rewrites
+//! the snapshots; a rewritten snapshot is a reviewed change, never a routine one.
+
+#[path = "support/worlds.rs"]
+mod worlds;
+
+use std::path::{Path, PathBuf};
+
+use worlds::{HANDED_ON, ROOT, Seen, World, differences, python};
+
+/// Where a snapshot is valid. The fixture catalogue filters by OS, so `help` and `actions`
+/// differ between the two, and so does any output that prints a path (separators). The
+/// rest of completion does not. On Windows a `Unix` case is still run and compared between
+/// its two sides; only the snapshot is not consulted there.
+#[derive(Clone, Copy, PartialEq)]
+enum Snapshot {
+    Everywhere,
+    Unix,
+    /// Compared between the two sides only (the real catalogue, which changes often).
+    None,
+}
+
+struct Case {
+    name: &'static str,
+    shell: &'static str,
+    args: &'static [&'static str],
+    setup: fn(&World),
+    snapshot: Snapshot,
+}
+
+fn nothing(_: &World) {}
+
+/// Three projects under the default root, one of them two levels down; one known only to
+/// the registry; one that zoxide remembers and nothing else does.
+fn projects(world: &World) {
+    world.project("home/projects/alpha");
+    world.project("home/projects/beta tools");
+    world.project("home/projects/group/gamma");
+    world.project("elsewhere/delta");
+    world.project("elsewhere/epsilon");
+    let path = |name: &str| {
+        world
+            .root
+            .join("elsewhere")
+            .join(name)
+            .display()
+            .to_string()
+    };
+    // The registry as `ws open` writes it; zoxide as `query --list --score` prints it.
+    world.write(
+        "state/workspaces.json",
+        &format!(
+            "{{\n \"version\": 1,\n \"workspaces\": {{\n  \"delta-0a1b2c\": {{\n   \"path\": \"{}\",\n   \"opened\": \"2026-12-01T10:00:00+00:00\"\n  }}\n }}\n}}\n",
+            path("delta").replace('\\', "\\\\")
+        ),
+    );
+    world.write(
+        "fake/zoxide.stdout",
+        &format!(
+            "  12.5 {}\n   3.0 {}\nnot a line zoxide prints\n",
+            path("epsilon"),
+            path("gone")
+        ),
+    );
+}
+
+fn mise_fails(world: &World) {
+    world.write(
+        "fake/mise.rules",
+        "dot status\t\t1\ntasks ls\ttasks.json\t0\n",
+    );
+}
+
+fn mise_prints_rubbish(world: &World) {
+    world.write("fake/status.json", "not json\n");
+}
+
+fn with_tasks(world: &World) {
+    world.write(
+        "fake/tasks.json",
+        "[{\"name\": \"lint\", \"description\": \"Run every check\", \"source\": \"tasks/lint\"}, {\"name\": \"python-env\", \"description\": \"the curated one replaces this\"}]\n",
+    );
+}
+
+fn broken_prefs(world: &World) {
+    projects(world);
+    world.write("cfg/projects.toml", "roots = [\n");
+}
+
+fn real_catalogue(world: &World) {
+    std::fs::copy(
+        worlds::repo().join("scripts/ws/actions.toml"),
+        world.checkout().join("scripts/ws/actions.toml"),
+    )
+    .unwrap();
+}
+
+const CASES: &[Case] = &[
+    // --- completion ----------------------------------------------------------------------
+    Case {
+        name: "complete-nothing-typed",
+        shell: "zsh",
+        args: &["complete"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-empty-word",
+        shell: "zsh",
+        args: &["complete", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-re",
+        shell: "zsh",
+        args: &["complete", "re"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-no-match",
+        shell: "zsh",
+        args: &["complete", "zz"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-hidden-subcommands",
+        shell: "zsh",
+        args: &["complete", "ba"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-projects",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: projects,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-prefix",
+        shell: "bash",
+        args: &["complete", "open", "b"],
+        setup: projects,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-no-projects",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-flags",
+        shell: "zsh",
+        args: &["complete", "open", "--"],
+        setup: projects,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-flag-prefix",
+        shell: "zsh",
+        args: &["complete", "open", "--l"],
+        setup: projects,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-after-a-flag",
+        shell: "zsh",
+        args: &["complete", "open", "--cd", "a"],
+        setup: projects,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-broken-prefs",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: broken_prefs,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-resume-projects",
+        shell: "zsh",
+        args: &["complete", "resume", ""],
+        setup: projects,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-resume-flags",
+        shell: "zsh",
+        args: &["complete", "resume", "--"],
+        setup: projects,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-reconcile-flags",
+        shell: "zsh",
+        args: &["complete", "reconcile", "--"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-reconcile-flag-prefix",
+        shell: "zsh",
+        args: &["complete", "reconcile", "--re"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-reconcile-word",
+        shell: "zsh",
+        args: &["complete", "reconcile", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-edit-targets",
+        shell: "zsh",
+        args: &["complete", "edit", ""],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-edit-prefix",
+        shell: "zsh",
+        args: &["complete", "edit", "~/.zsh"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-diff-targets",
+        shell: "nu",
+        args: &["complete", "diff", "~/.g"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-edit-flag",
+        shell: "zsh",
+        args: &["complete", "edit", "--"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-edit-mise-fails",
+        shell: "zsh",
+        args: &["complete", "edit", ""],
+        setup: mise_fails,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-edit-mise-rubbish",
+        shell: "zsh",
+        args: &["complete", "edit", ""],
+        setup: mise_prints_rubbish,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-runs",
+        shell: "zsh",
+        args: &["complete", "runs", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-runs-prefix",
+        shell: "zsh",
+        args: &["complete", "runs", "s"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-bench",
+        shell: "zsh",
+        args: &["complete", "bench", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-backup",
+        shell: "pwsh",
+        args: &["complete", "backup", "r"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-debug",
+        shell: "zsh",
+        args: &["complete", "debug", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-services",
+        shell: "zsh",
+        args: &["complete", "services", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-health",
+        shell: "zsh",
+        args: &["complete", "health", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-status",
+        shell: "zsh",
+        args: &["complete", "status", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-apply",
+        shell: "zsh",
+        args: &["complete", "apply", "--"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-unknown-command",
+        shell: "zsh",
+        args: &["complete", "nosuch", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-third-word",
+        shell: "zsh",
+        args: &["complete", "runs", "show", ""],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    // --- help: the cheatsheet, per shell --------------------------------------------------
+    Case {
+        name: "help-zsh",
+        shell: "zsh",
+        args: &["help"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "help-bash",
+        shell: "bash",
+        args: &["help"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "help-nu",
+        shell: "nu",
+        args: &["help"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "help-pwsh",
+        shell: "pwsh",
+        args: &["help"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "help-no-shell",
+        shell: "",
+        args: &["help"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "help-extra-words",
+        shell: "zsh",
+        args: &["help", "reconcile"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "usage-long",
+        shell: "zsh",
+        args: &["--help"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "usage-short",
+        shell: "zsh",
+        args: &["-h"],
+        setup: nothing,
+        snapshot: Snapshot::Everywhere,
+    },
+    // --- actions: the catalogue as a list --------------------------------------------------
+    Case {
+        name: "actions",
+        shell: "zsh",
+        args: &["actions"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "actions-json",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "actions-json-pwsh",
+        shell: "pwsh",
+        args: &["actions", "--json"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "actions-words",
+        shell: "zsh",
+        args: &["actions", "dotfiles"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "actions-synonym",
+        shell: "zsh",
+        args: &["actions", "--json", "fix"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "actions-two-words",
+        shell: "zsh",
+        args: &["actions", "python", "rebuild"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "actions-no-match",
+        shell: "zsh",
+        args: &["actions", "zzzz"],
+        setup: nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "actions-with-tasks",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: with_tasks,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "actions-mise-fails",
+        shell: "zsh",
+        args: &["actions"],
+        setup: |w| w.write("fake/mise.rules", "tasks ls\t\t1\n"),
+        snapshot: Snapshot::Unix,
+    },
+    // --- the real catalogue: the two sides against each other, no snapshot -----------------
+    Case {
+        name: "real-help-zsh",
+        shell: "zsh",
+        args: &["help"],
+        setup: real_catalogue,
+        snapshot: Snapshot::None,
+    },
+    Case {
+        name: "real-help-bash",
+        shell: "bash",
+        args: &["help"],
+        setup: real_catalogue,
+        snapshot: Snapshot::None,
+    },
+    Case {
+        name: "real-help-nu",
+        shell: "nu",
+        args: &["help"],
+        setup: real_catalogue,
+        snapshot: Snapshot::None,
+    },
+    Case {
+        name: "real-help-pwsh",
+        shell: "pwsh",
+        args: &["help"],
+        setup: real_catalogue,
+        snapshot: Snapshot::None,
+    },
+    Case {
+        name: "real-actions-json",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: real_catalogue,
+        snapshot: Snapshot::None,
+    },
+    Case {
+        name: "real-actions",
+        shell: "pwsh",
+        args: &["actions"],
+        setup: real_catalogue,
+        snapshot: Snapshot::None,
+    },
+];
+
+/// The route of a command line, as the plan names them (section 6b).
+fn route(args: &[&str]) -> &'static str {
+    match args.first().copied() {
+        None => "palette",
+        Some("-h" | "--help") => "usage",
+        Some("_preview") => "_preview",
+        Some(first) => ws::cli::NATIVE
+            .iter()
+            .chain(ws::cli::FORWARDED)
+            .find(|name| **name == first)
+            .copied()
+            .unwrap_or("palette"),
+    }
+}
+
+fn render(seen: &Seen) -> String {
+    let mut text = format!("exit: {}\n--- stdout\n{}", seen.code, seen.out);
+    text.push_str(&format!("--- stderr\n{}", seen.err));
+    text.push_str(&format!("--- hand-back\n{}", seen.hand_back));
+    for (name, calls) in &seen.calls {
+        text.push_str(&format!("--- calls to {name}\n{calls}"));
+    }
+    text
+}
+
+fn snapshot_file(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/phase2/snapshots")
+        .join(format!("{name}.snap"))
+}
+
+fn run(case: &Case, python: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let pristine = World::build(case.name, "pristine", &case.setup);
+    let before = pristine.binary_alone(case.shell, &["--version"]).state;
+
+    let a = World::build(case.name, "python", &case.setup);
+    let old = a.python(python, case.shell, case.args);
+    if old.err.contains(HANDED_ON) {
+        return vec![format!(
+            "{}: the Python no longer has this command. Map the case to the Rust test that \
+             holds its guarantee, then remove it.",
+            case.name
+        )];
+    }
+
+    let b = World::build(case.name, "binary", &case.setup);
+    let which = route(case.args);
+    let native = ws::cli::NATIVE.contains(&which);
+    let new = if native {
+        // Two implementations: the binary must answer without starting any Python.
+        let seen = b.binary_alone(case.shell, case.args);
+        if seen.calls.contains_key("python-trap") {
+            problems.push(format!(
+                "{}: `{which}` is listed as native, but the binary started a Python for it",
+                case.name
+            ));
+        }
+        seen
+    } else {
+        b.binary(python, case.shell, case.args)
+    };
+    let sides = if native {
+        "the Rust"
+    } else {
+        "the binary (forwarding)"
+    };
+    for difference in differences("the Python", &old, sides, &new) {
+        problems.push(format!("{}: {difference}", case.name));
+    }
+
+    // These three commands read: neither side may leave anything behind.
+    for (who, seen) in [("the Python", &old), (sides, &new)] {
+        if seen.state != before {
+            let changed: Vec<&String> = seen
+                .state
+                .iter()
+                .filter(|(path, entry)| before.get(*path) != Some(entry))
+                .map(|(path, _)| path)
+                .chain(before.keys().filter(|path| !seen.state.contains_key(*path)))
+                .collect();
+            problems.push(format!("{}: {who} changed state: {changed:?}", case.name));
+        }
+    }
+
+    let wanted = match case.snapshot {
+        Snapshot::Everywhere => true,
+        Snapshot::Unix => cfg!(unix),
+        Snapshot::None => false,
+    };
+    if wanted {
+        let file = snapshot_file(case.name);
+        let now = render(&old);
+        if std::env::var_os("WS_BLESS").is_some() {
+            std::fs::write(&file, &now).unwrap();
+        } else {
+            match std::fs::read_to_string(&file) {
+                Ok(kept) if kept.replace("\r\n", "\n") == now => {}
+                Ok(kept) => problems.push(format!(
+                    "{}: the Python's behaviour is not the snapshot's\n--- snapshot\n{kept}--- now\n{now}",
+                    case.name
+                )),
+                Err(_) => problems.push(format!(
+                    "{}: no snapshot at {} (WS_BLESS=1 writes it, for review)",
+                    case.name,
+                    file.display()
+                )),
+            }
+        }
+    }
+    problems
+}
+
+fn run_all(prefix: &str) {
+    let Some(python) = python() else { return };
+    let mut problems = Vec::new();
+    let mut ran = 0;
+    for case in CASES.iter().filter(|case| case.name.starts_with(prefix)) {
+        problems.extend(run(case, &python));
+        ran += 1;
+    }
+    assert!(ran > 0, "no case is named {prefix}*");
+    assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
+}
+
+#[test]
+fn completion_is_as_recorded_and_the_same_through_the_binary() {
+    run_all("complete-");
+}
+
+#[test]
+fn help_and_usage_are_as_recorded_and_the_same_through_the_binary() {
+    run_all("help-");
+    run_all("usage-");
+}
+
+#[test]
+fn actions_are_as_recorded_and_the_same_through_the_binary() {
+    run_all("actions");
+}
+
+#[test]
+fn the_real_catalogue_reads_the_same_through_the_binary() {
+    run_all("real-");
+}
+
+// --- the cases themselves ------------------------------------------------------------------
+
+#[test]
+fn every_case_has_its_snapshot_and_every_snapshot_its_case() {
+    let mut names: Vec<&str> = CASES.iter().map(|case| case.name).collect();
+    names.sort();
+    let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(unique.len(), names.len(), "two cases share a name");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/snapshots");
+    let mut kept: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter_map(|name| name.strip_suffix(".snap").map(str::to_string))
+        .collect();
+    kept.sort();
+    let wanted: Vec<String> = CASES
+        .iter()
+        .filter(|case| case.snapshot != Snapshot::None)
+        .map(|case| case.name.to_string())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(kept, wanted);
+}
+
+/// Every command these cases cover is one the binary knows, and none is taken for search
+/// words: the route of each case is its command.
+#[test]
+fn every_case_is_of_a_command_the_binary_knows() {
+    for case in CASES {
+        let which = route(case.args);
+        let expected = match case.args[0] {
+            "-h" | "--help" => "usage",
+            first => first,
+        };
+        assert_eq!(which, expected, "{}", case.name);
+    }
+}
+
+// --- the harness, held to what it claims ---------------------------------------------------
+
+/// Two worlds built by one function are equal in content and separate on disk.
+#[test]
+fn two_worlds_are_built_alike_and_share_nothing() {
+    let a = World::build("isolation", "a", &projects);
+    let b = World::build("isolation", "b", &projects);
+    assert_ne!(a.root, b.root);
+    let (seen_a, seen_b) = (
+        a.binary_alone("zsh", &["--version"]),
+        b.binary_alone("zsh", &["--version"]),
+    );
+    assert_eq!(seen_a.state, seen_b.state);
+    assert!(seen_a.state.contains_key("state/workspaces.json"));
+    // A write in one is seen there, and only there.
+    a.write("state/only-here", "x\n");
+    let (after_a, after_b) = (
+        a.binary_alone("zsh", &["--version"]),
+        b.binary_alone("zsh", &["--version"]),
+    );
+    assert!(after_a.state.contains_key("state/only-here"));
+    assert!(!after_b.state.contains_key("state/only-here"));
+    let found = differences("a", &after_a, "b", &after_b);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with("state: state/only-here"), "{found:#?}");
+}
+
+/// The one normalisation replaces a world's own path and nothing else: a different path
+/// under the root, a different number and a different word are all still differences.
+#[test]
+fn normalisation_hides_only_the_worlds_own_path() {
+    let a = World::build("normalise", "a", &nothing);
+    let b = World::build("normalise", "b", &nothing);
+    let native = |world: &World, tail: &str| format!("{}{tail}", world.root.display());
+    assert_eq!(
+        a.normalise(&native(&a, "/home/x")),
+        format!("{ROOT}/home/x")
+    );
+    assert_eq!(
+        a.normalise(&native(&a, "/home/x")),
+        b.normalise(&native(&b, "/home/x"))
+    );
+    // The same path as JSON writes it on Windows, and with forward slashes.
+    let slashes = a.root.display().to_string().replace('\\', "/");
+    assert_eq!(a.normalise(&format!("{slashes}/y")), format!("{ROOT}/y"));
+    let doubled = a.root.display().to_string().replace('\\', "\\\\");
+    assert_eq!(
+        a.normalise(&format!("\"{doubled}\"")),
+        format!("\"{ROOT}\"")
+    );
+    assert_eq!(a.normalise("line\r\nline\r\n"), "line\nline\n");
+    // What it must not hide.
+    for (left, right) in [
+        (native(&a, "/home/one"), native(&b, "/home/two")),
+        ("3 file(s)".to_string(), "4 file(s)".to_string()),
+        (
+            "reconcile record".to_string(),
+            "reconcile resume".to_string(),
+        ),
+        (
+            "/tmp/elsewhere/a".to_string(),
+            "/tmp/elsewhere/b".to_string(),
+        ),
+        (
+            "2026-12-07T10:00:00".to_string(),
+            "2026-12-07T10:00:01".to_string(),
+        ),
+    ] {
+        assert_ne!(a.normalise(&left), b.normalise(&right), "{left} / {right}");
+    }
+    // Another world's path is not this world's to replace.
+    assert_ne!(a.normalise(&native(&b, "/x")), format!("{ROOT}/x"));
+}
+
+/// Each kind of difference is reported by name: status, both streams, the hand-back, a
+/// stand-in's calls, a file's content, a file's mode, a file only one side has.
+#[test]
+fn every_kind_of_difference_is_reported() {
+    let world = World::build("differences", "a", &nothing);
+    let base = world.binary_alone("zsh", &["--version"]);
+    let changed = |change: &dyn Fn(&mut Seen)| {
+        let mut other = world.binary_alone("zsh", &["--version"]);
+        change(&mut other);
+        differences("a", &base, "b", &other)
+    };
+    assert!(changed(&|_| {}).is_empty());
+    type Change<'a> = &'a dyn Fn(&mut Seen);
+    let cases: [(&str, Change); 8] = [
+        ("exit status", &|s| s.code = 3),
+        ("stdout", &|s| s.out.push('x')),
+        ("stderr", &|s| s.err.push_str("warning\n")),
+        ("hand-back (WS_OUT)", &|s| {
+            s.hand_back = "cd\t/x\n".to_string()
+        }),
+        ("calls to mise", &|s| {
+            s.calls
+                .insert("mise".to_string(), "dot\tstatus\n".to_string());
+        }),
+        ("state: home/.config/mise/README.md", &|s| {
+            s.state
+                .get_mut("home/.config/mise/README.md")
+                .unwrap()
+                .0
+                .push('x');
+        }),
+        ("state: home/.config/mise/README.md", &|s| {
+            s.state.get_mut("home/.config/mise/README.md").unwrap().1 = 0o600;
+        }),
+        ("state: state/new", &|s| {
+            s.state
+                .insert("state/new".to_string(), (String::new(), 0o644));
+        }),
+    ];
+    for (want, change) in cases {
+        let found = changed(change);
+        assert_eq!(found.len(), 1, "{want}: {found:#?}");
+        assert!(found[0].starts_with(want), "{want}: {found:#?}");
+    }
+}
+
+/// Which side answered is shown, not assumed. A command the binary runs itself never
+/// starts the Python; one it forwards does; and the Python by itself, asked for a command
+/// it no longer has, says so instead of running anything.
+#[test]
+fn which_implementation_answered_can_be_told() {
+    let Some(python) = python() else { return };
+    // Native: the trap is never started.
+    let world = World::build("which", "native", &nothing);
+    let seen = world.binary_alone("zsh", &["baseline", "status"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
+    // Forwarded: the trap is what answers, with its own exit status.
+    let world = World::build("which", "forwarded", &nothing);
+    let seen = world.binary_alone("zsh", &["help"]);
+    assert_eq!(seen.code, 97, "{seen:#?}");
+    let trap = &seen.calls["python-trap"];
+    assert!(trap.contains("ws.py\thelp"), "{trap}");
+    // The Python by itself, for a command only the binary has: it hands it on, and with no
+    // pointer in a scratch home that is a refusal. It never looks like an answer.
+    let world = World::build("which", "ported", &nothing);
+    let seen = world.python(&python, "zsh", &["status", "--json"]);
+    assert_eq!(seen.code, 127, "{seen:#?}");
+    assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
+    assert_eq!(seen.out, "");
+    // And for a command it has, it is the Python that answers: no binary is anywhere.
+    let seen = world.python(&python, "zsh", &["complete", "re"]);
+    assert_eq!(
+        (seen.code, seen.out.as_str()),
+        (0, "reconcile\nrecord\nresume\n")
+    );
+    assert!(!seen.err.contains(HANDED_ON));
+}
