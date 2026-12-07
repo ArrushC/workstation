@@ -182,6 +182,11 @@ stays inside `crates/ws/src`; and the file it names exists there as a regular fi
 | Any symbolic link anywhere under `crates/ws/src`, whether or not something includes it | simpler than reasoning about which links matter; there are none today |
 | `#[path = …]` leading outside `crates/ws/src` | a module compiled into the program from outside the boundary |
 | A named file that does not exist | a typo must not pass as "nothing found" |
+| `include!` of a file that is not `.rs` | included code is only read by this check if it is a `.rs` file under `src` |
+| `path` set inside a larger attribute (`cfg_attr(…, path = …)`), on one line or wrapped over several | not `#[path = "…"]` alone, so it is not read |
+
+The macro is found however it is written: `std::include_str!`, `include_str !`,
+`include_str![…]`.
 
 **Build script and Cargo configuration.** These can reach files without any `include`. The
 guard therefore also holds, by text:
@@ -192,7 +197,12 @@ guard therefore also holds, by text:
   under `crates/ws/tests`, with one stated exception: the two test-support binaries the
   package declares (`wsfake`, `wsstore`, `path = "tests/support/…"`). Those are the reason
   for section 5's `--bin ws`: they are built for the test suites and are no part of the
-  production build. The guard holds the exception to exactly those two entries.
+  production build. The guard holds the exception to exactly those two entries;
+- none of the three Cargo files sets a `path` that leads elsewhere: in
+  `crates/ws/Cargo.toml` a `path` must be inside `src/`, and the other two may set none.
+  A path dependency, a `[patch]` or a target in another directory would make that
+  directory part of the program without its being a release input. One that is needed
+  is added to `RELEASE_INPUTS` and allowed in the guard in the same change.
 
 **What this guard is, and is not.** It is a regression safeguard against the mistakes that
 are likely here: embedding a test fixture again, pointing a module at a file under `tests`,
@@ -206,6 +216,19 @@ commit. No general dependency analysis is proposed.
 
 It also asserts the positive: the five hook files exist under `src/hooks`, and they are
 the files `checkrepo.rs` embeds.
+
+**Known edges of a text check** (from the independent review of the implementation; none
+occurs in the tree today):
+
+- It errs towards refusing. A use of one of these macros in a trailing comment, a block
+  comment or a string, a raw string or a trailing comma as the argument, or an attribute
+  whose text happens to hold `path =` (an error-message attribute, say) is refused although
+  harmless, and has to be written differently.
+- It reads attributes that start a line. `mod a { #[path = "…"] mod b; }` written on one
+  line would not be seen; `cargo fmt`, which CI enforces, does not leave it on one line.
+- A `#[path]` inside an inline module is resolved from the file's directory, which is
+  shallower than the compiler's base: it can refuse a legitimate path, never accept an
+  escape.
 
 ### 7. The four readers stay consistent, from one list
 

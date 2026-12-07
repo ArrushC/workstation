@@ -21,8 +21,13 @@ struct Tree {
 
 impl Tree {
     fn new(name: &str) -> Tree {
-        let root =
-            std::env::temp_dir().join(format!("wsdev-boundary-{}-{name}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "wsdev-boundary-{}-{}-{name}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos())
+        ));
         let _ = std::fs::remove_dir_all(&root);
         let tree = Tree { root };
         let embeds: String = EMBEDDED_HOOKS
@@ -189,6 +194,84 @@ fn a_module_path_outside_the_source_is_refused() {
     tree.refused("a #[path] attribute that is not");
 }
 
+/// A `path` inside an attribute that rustfmt has wrapped over several lines is still seen.
+#[test]
+fn a_module_path_in_a_wrapped_attribute_is_refused() {
+    let tree = Tree::new("path-wrapped");
+    tree.append(
+        "crates/ws/src/lib.rs",
+        "#[cfg_attr(\n    all(windows, not(test)),\n    path = \"../tests/support/extra.rs\"\n)]\nmod extra;\n",
+    );
+    tree.refused("crates/ws/src/lib.rs:3: a #[path] attribute that is not");
+    // An ordinary assignment to something called `path` is not an attribute.
+    let tree = Tree::new("path-variable");
+    tree.append(
+        "crates/ws/src/lib.rs",
+        "pub fn f() {\n    let path = \"../tests/support/extra.rs\";\n    let _ = path;\n}\n",
+    );
+    assert_eq!(violations(&tree.root), Vec::<String>::new());
+}
+
+/// Code brought in with `include!` must be a `.rs` file, so that it is read here too.
+#[test]
+fn included_code_must_be_a_source_file_this_guard_reads() {
+    let tree = Tree::new("include-inc");
+    tree.write(
+        "crates/ws/src/generated.inc",
+        "const X: &str = include_str!(\"../tests/fixtures/data.json\");\n",
+    );
+    tree.append("crates/ws/src/lib.rs", "include!(\"generated.inc\");\n");
+    tree.refused("include!(\"generated.inc\") is code from a file that is not .rs");
+    // As a .rs file it is read, and what it does is seen.
+    let tree = Tree::new("include-rs");
+    tree.write(
+        "crates/ws/src/generated.rs",
+        "const X: &str = include_str!(\"../tests/fixtures/data.json\");\n",
+    );
+    tree.append("crates/ws/src/lib.rs", "include!(\"generated.rs\");\n");
+    tree.refused(
+        "crates/ws/src/generated.rs:1: include_str!(\"../tests/fixtures/data.json\") leaves",
+    );
+}
+
+/// However the macro is spaced or qualified, it is the macro.
+#[test]
+fn the_macro_is_found_however_it_is_written() {
+    for (name, line) in [
+        (
+            "spaced",
+            "const X: &str = include_str !(\"../tests/fixtures/data.json\");\n",
+        ),
+        (
+            "spaced-bracket",
+            "const X: &str = include_str!  (\"../tests/fixtures/data.json\");\n",
+        ),
+        (
+            "qualified",
+            "const X: &str = std::include_str!(\"../tests/fixtures/data.json\");\n",
+        ),
+        (
+            "core",
+            "const X: &[u8] = core::include_bytes!(\"../tests/fixtures/data.json\");\n",
+        ),
+        (
+            "square",
+            "const X: &str = include_str![\"../tests/fixtures/data.json\"];\n",
+        ),
+    ] {
+        let tree = Tree::new(name);
+        tree.append("crates/ws/src/lib.rs", line);
+        tree.refused("leaves crates/ws/src");
+    }
+    // A name that merely contains one is something else.
+    let tree = Tree::new("other-macro");
+    tree.append(
+        "crates/ws/src/lib.rs",
+        "macro_rules! my_include { ($x:expr) => {}; }\nmy_include!(\"../tests/x\");\nfn include_all() {}\n",
+    );
+    assert_eq!(violations(&tree.root), Vec::<String>::new());
+}
+
 #[test]
 fn a_name_that_does_not_exist_is_refused() {
     let tree = Tree::new("missing");
@@ -233,6 +316,43 @@ fn the_build_script_may_not_name_tests_or_include_anything() {
         "const X: &str = include_str!(\"src/hooks/dotfiles-baseline\");\nfn main() {}\n",
     );
     tree.refused("crates/ws/build.rs:1: include_str! in the build script");
+    let tree = Tree::new("build-path");
+    tree.write(
+        "crates/ws/build.rs",
+        "#[path = \"../wsdev/src/release.rs\"]\nmod release;\nfn main() {}\n",
+    );
+    tree.refused("crates/ws/build.rs:1: a #[path] attribute in the build script");
+}
+
+/// A path dependency or a target outside `src` would make another directory part of the
+/// program without its being a release input.
+#[test]
+fn a_cargo_file_may_not_point_the_package_at_another_directory() {
+    let tree = Tree::new("path-dependency");
+    tree.append(
+        "crates/ws/Cargo.toml",
+        "\n[dependencies]\nwscore = { path = \"../wscore\" }\n",
+    );
+    tree.refused("crates/ws/Cargo.toml:13: a path outside src");
+    let tree = Tree::new("lib-path");
+    tree.append(
+        "crates/ws/Cargo.toml",
+        "\n[lib]\npath = \"../shared/lib.rs\"\n",
+    );
+    tree.refused("crates/ws/Cargo.toml:13: a path outside src");
+    let tree = Tree::new("workspace-path");
+    tree.append(
+        "Cargo.toml",
+        "\n[patch.crates-io]\nanyhow = { path = \"vendor/anyhow\" }\n",
+    );
+    tree.refused("Cargo.toml:5: a path");
+    // Targets in src, the build script and the two support programs are what there is.
+    let tree = Tree::new("ordinary-paths");
+    tree.append(
+        "crates/ws/Cargo.toml",
+        "\n[lib]\npath = \"src/lib.rs\"\n\n[[bin]]\nname = \"ws\"\npath = \"src/main.rs\"\n",
+    );
+    assert_eq!(violations(&tree.root), Vec::<String>::new());
 }
 
 #[test]

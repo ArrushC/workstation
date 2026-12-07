@@ -72,7 +72,13 @@ impl Repo {
     }
 
     fn empty(name: &str) -> Repo {
-        let root = std::env::temp_dir().join(format!("wsdev-rule-{}-{name}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "wsdev-rule-{}-{}-{name}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos())
+        ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let repo = Repo { root };

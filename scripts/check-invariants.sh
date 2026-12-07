@@ -2398,7 +2398,7 @@ check_linger_clipboard() {
 # (CI's pinned-binary jobs run that); this check gives the same answer before a push. The four
 # files are copies of crates/ws/src/hooks/, which the binary embeds and which are
 # run under the real mise on both OSes (crates/ws/tests/native_hook*.rs). To change one,
-# change the fixture, release a ws that knows it, pin that release, then copy it here.
+# change the embedded form, release a ws that knows it, pin that release, then copy it here.
 check_ws_hooks() {
   hdr "ws hooks (the pinned binary through mise: approved forms, activation from mise's install)"
   local f=crates/ws/src/hooks missing=() pair src dst

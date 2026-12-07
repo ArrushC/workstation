@@ -108,35 +108,67 @@ fn line_of(text: &str, at: usize) -> usize {
 }
 
 /// Every `include…!( … )` in `code`: where it starts and the text between its brackets.
-/// `None` for the text when the brackets do not close.
+/// `None` for the text when there is no bracket or it does not close. However it is
+/// written: `std::include_str!`, `include_str !`, `include_str![…]`.
 fn includes(code: &str) -> Vec<(usize, &'static str, Option<&str>)> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut seen = Vec::new();
-    for name in INCLUDES {
-        let mut from = 0;
-        while let Some(offset) = code[from..].find(name) {
-            let at = from + offset;
-            from = at + name.len();
-            // `include!` inside `my_include!`, or `include_str!` matched as `include!`'s
-            // prefix, is not this macro.
-            let before = code[..at].chars().next_back();
-            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+    let mut from = 0;
+    while let Some(offset) = code[from..].find("include") {
+        let at = from + offset;
+        from = at + "include".len();
+        // Part of a longer name (`my_include!`, `include_all`) is not this macro.
+        if code[..at].chars().next_back().is_some_and(word) {
+            continue;
+        }
+        let end = code[at..].find(|c| !word(c)).map_or(code.len(), |n| at + n);
+        let name = match &code[at..end] {
+            "include" => INCLUDES[2],
+            "include_str" => INCLUDES[0],
+            "include_bytes" => INCLUDES[1],
+            _ => continue,
+        };
+        let Some(rest) = code[end..].trim_start().strip_prefix('!') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let open = rest.chars().next();
+        let close = match open {
+            Some('(') => ')',
+            Some('[') => ']',
+            Some('{') => '}',
+            _ => {
+                seen.push((at, name, None));
                 continue;
             }
-            let rest = code[from..].trim_start();
-            let open = rest.chars().next();
-            let close = match open {
-                Some('(') => ')',
-                Some('[') => ']',
-                Some('{') => '}',
-                _ => {
-                    seen.push((at, *name, None));
-                    continue;
-                }
-            };
-            seen.push((at, *name, bracketed(&rest[1..], open.unwrap(), close)));
+        };
+        seen.push((at, name, bracketed(&rest[1..], open.unwrap(), close)));
+    }
+    seen
+}
+
+/// Every attribute in `code` that sets `path`: the line it starts on and what is between
+/// its square brackets, which may run over several lines.
+fn path_attributes(code: &str) -> Vec<(usize, &str)> {
+    let mut seen = Vec::new();
+    let mut offset = 0;
+    for (index, line) in code.split('\n').enumerate() {
+        let trimmed = line.trim_start();
+        let start = offset + (line.len() - trimmed.len());
+        offset += line.len() + 1;
+        let opened = if trimmed.starts_with("#![") {
+            3
+        } else if trimmed.starts_with("#[") {
+            2
+        } else {
+            continue;
+        };
+        // An attribute that never closes is taken to the end of its line.
+        let content = bracketed(&code[start + opened..], '[', ']').unwrap_or(&trimmed[opened..]);
+        if path_attribute(content).is_some() {
+            seen.push((index + 1, content));
         }
     }
-    seen.sort_by_key(|(at, _, _)| *at);
     seen
 }
 
@@ -190,6 +222,10 @@ fn source_file(
     for (at, name, argument) in includes(&code) {
         let line = line_of(&code, at);
         match argument.and_then(plain_literal) {
+            Some(path) if name == "include!" && !path.ends_with(".rs") => found.push(format!(
+                "{here}:{line}: {name}(\"{path}\") is code from a file that is not .rs, \
+                 which this check does not read"
+            )),
             Some(path) => {
                 if let Err(why) = inside(file, path, source, real_source) {
                     found.push(format!("{here}:{line}: {name}(\"{path}\") {why}"));
@@ -201,35 +237,30 @@ fn source_file(
             )),
         }
     }
-    for (index, line) in code.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if !(trimmed.starts_with("#[") || trimmed.starts_with("#![")) {
-            continue;
-        }
-        let Some(at) = path_attribute(trimmed) else {
-            continue;
-        };
-        let value = trimmed[at..].trim_start();
-        let literal = value
-            .strip_suffix(']')
-            .map(str::trim_end)
+    for (line, content) in path_attributes(&code) {
+        // `path = "…"` and nothing else in the attribute; anything more (a `cfg_attr`,
+        // a second key) is not read.
+        let literal = content
+            .trim()
+            .strip_prefix("path")
+            .map(str::trim_start)
+            .and_then(|rest| rest.strip_prefix('='))
             .and_then(plain_literal);
         match literal {
             Some(path) => {
                 if let Err(why) = inside(file, path, source, real_source) {
-                    found.push(format!("{here}:{}: #[path = \"{path}\"] {why}", index + 1));
+                    found.push(format!("{here}:{line}: #[path = \"{path}\"] {why}"));
                 }
             }
             None => found.push(format!(
-                "{here}:{}: a #[path] attribute that is not `#[path = \"…\"]` alone: it cannot \
-                 be shown to stay inside {SOURCE}",
-                index + 1
+                "{here}:{line}: a #[path] attribute that is not `#[path = \"…\"]` alone: it \
+                 cannot be shown to stay inside {SOURCE}"
             )),
         }
     }
 }
 
-/// Where the value of a `path = …` starts in an attribute line, if the line has one.
+/// Where the value of a `path = …` starts in `line`, if it has one.
 fn path_attribute(line: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(offset) = line[from..].find("path") {
@@ -303,6 +334,11 @@ fn build_script(root: &Path, found: &mut Vec<String>) {
             line_of(&code, at)
         ));
     }
+    for (line, _) in path_attributes(&code) {
+        found.push(format!(
+            "{name}:{line}: a #[path] attribute in the build script"
+        ));
+    }
     for (index, line) in code.lines().enumerate() {
         if line.contains("tests") {
             found.push(format!(
@@ -320,23 +356,61 @@ fn cargo_file(root: &Path, name: &str, found: &mut Vec<String>) {
     let mut support = 0;
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
-        if line.starts_with('#') || !(line.contains("tests/") || line.contains("tests\\")) {
+        if line.starts_with('#') {
             continue;
         }
         if name == "crates/ws/Cargo.toml" && TEST_SUPPORT.contains(&line) {
             support += 1;
             continue;
         }
-        found.push(format!(
-            "{name}:{}: names a path under `tests`, which is not a release input: {line}",
-            index + 1
-        ));
+        if line.contains("tests/") || line.contains("tests\\") {
+            found.push(format!(
+                "{name}:{}: names a path under `tests`, which is not a release input: {line}",
+                index + 1
+            ));
+            continue;
+        }
+        // A path dependency, a patch or a target elsewhere makes another directory part of
+        // the program. In the package's own manifest a target inside `src` is what there is;
+        // anywhere else, no `path` at all. One that is needed is added to
+        // `release::RELEASE_INPUTS` and allowed here in the same change.
+        for value in path_values(line) {
+            if name == "crates/ws/Cargo.toml" {
+                if !(value.starts_with("src/") && !value.contains("..")) {
+                    found.push(format!(
+                        "{name}:{}: a path outside src, which is not a release input: {line}",
+                        index + 1
+                    ));
+                }
+            } else {
+                found.push(format!(
+                    "{name}:{}: a path to another directory, which is not a release input: {line}",
+                    index + 1
+                ));
+            }
+        }
     }
     if support > TEST_SUPPORT.len() {
         found.push(format!(
             "{name}: a test-support program is declared more than once"
         ));
     }
+}
+
+/// The value of every `path = "…"` on a line of a Cargo file.
+fn path_values(line: &str) -> Vec<&str> {
+    let mut values = Vec::new();
+    let mut rest = line;
+    while let Some(at) = path_attribute(rest) {
+        rest = rest[at..].trim_start();
+        let Some(value) = rest.strip_prefix('"') else {
+            continue;
+        };
+        let end = value.find('"').unwrap_or(value.len());
+        values.push(&value[..end]);
+        rest = &value[end..];
+    }
+    values
 }
 
 fn embedded_hooks(root: &Path, source: &Path, found: &mut Vec<String>) {
