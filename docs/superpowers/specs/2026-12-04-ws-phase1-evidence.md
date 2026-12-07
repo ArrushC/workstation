@@ -2202,6 +2202,7 @@ the new tests sound, will the CI step work, are the docs true. Findings, and wha
 | Finding | Action |
 |---|---|
 | `test-config-nu.sh` still relied on the Python copies (important) | already found by CI; fixed as described above |
+| (After the owner's review, 2026-12-07) The step's skip checks were bare `! grep` lines, which errexit does not act on: an unexpected skip in the Python suite would have left the step green | The step's body is now `scripts/ws-suites.sh`: each suite must exit 0, print no skip, and print its result line, with an explicit failure branch for each. `scripts/test-ws-suites.sh` (lint) runs it with stand-in suites: a skip in the Python suite, a skip in the Nushell suite, Nushell absent, a failing suite piped into `tee`, a suite that says nothing, each exit 1; both whole, exit 0; and the workflow holds no `! command` line |
 | The new CI step had no `pipefail`: a failing suite piped into `tee` would have been green (important) | `shell: bash` (which sets it). It had in fact been green over a failure: with the fix, the five pty tests of the pickers showed as timing out on the runner, where the distribution's fzf is older than the options the pickers use and draws nothing. Those tests had never run in CI (lint installs no fzf). The step now installs fzf at the version `config.toml` pins, and the run that followed shows fzf 0.75.0, "Ran 99 tests (0 skipped)" and "38 passed, 0 failed" |
 | `apt-get install` with no index refresh to fall back on | the same fallback as `lint.yml` |
 | `docs/claude/verification.md` and `test-ws.sh`'s header described the Python copies | rewritten |
@@ -2323,10 +2324,19 @@ they differ in kind):
   `status --json`: Python alone 107 − 58 (mise) − 37 (start and imports) leaves about 12 ms,
   against about 9 ms in Rust: small either way. `baseline status`, which runs nothing else,
   is the clean case: 48 ms to 1.3 ms.
-- **Forwarded commands cost what they did.** Through the binary, `help` and completion take
-  the same time as through the old function (within noise): one `mise which`, one Python.
-  They are about twice the Python alone, as they were before. Completion at the prompt is
-  therefore unchanged: about 100 ms on WSL, 220 on RHEL, 205 on Windows.
+- **Forwarded commands on Linux cost what they did.** On WSL and RHEL, through the binary,
+  `help` and completion take the same time as through the old shell function (within
+  noise): one `mise which`, one Python. They are about twice the Python alone, as they were
+  before. Completion at the prompt is therefore unchanged there: about 100 ms on WSL, 220
+  on RHEL.
+- **Forwarded commands on Windows: slower than direct Python, measured; against the old
+  wrapper, not measured.** The Windows table compares the binary's forwarding with Python
+  started directly, and on that comparison forwarding is 1.9 to 2.2 times slower (`help`
+  115 to 223 ms, `complete op` 94 to 211 ms). That is not a comparison with what a Windows
+  shell did before: the old PowerShell and Nushell functions also asked mise for Python on
+  every call, and that whole path was never timed. Nothing here says whether forwarded
+  commands on Windows became faster, slower or stayed the same. See "Windows forwarded
+  commands, measured again" below for the nearest thing to it and why it does not settle it.
 - **Shell start-up is unchanged**, as expected: the rc files differ only in the text of the
   `ws` function; nothing runs at start-up. Two interleaved runs each of zsh and bash agree
   within their own spread.
@@ -2334,3 +2344,33 @@ they differ in kind):
 Nothing here is an estimate of a change that was not made. Removing the per-call
 `mise which` from forwarded commands, or the `mise dot status` from native ones, would be
 optimisation beyond this migration and was not attempted.
+
+**Windows forwarded commands, measured again (2026-12-07).** A second session on the same
+host, to put a figure beside the old path. All three columns were run the same way this time
+(hyperfine through `cmd`, which it calibrates and subtracts; 5 warm-ups, 30 runs, two rounds),
+so they compare with each other and not with the table above; the host was also slower that
+day (direct Python `help` 151 ms against 115).
+
+- *Python direct:* the stage 6 `ws.py` by the interpreter's path.
+- *A stand-in for the old wrapper:* a `.cmd` file that asks `mise -C %USERPROFILE% which
+  python` and runs `ws.py` with the answer, which is what the old PowerShell function did
+  per call. Its output was compared with the binary's first (identical). It is not the old
+  function: `for /f` starts one more `cmd.exe` to run the lookup, which PowerShell did not,
+  and PowerShell's own work around the call (a temporary file, reading it back) is absent.
+- *Rust:* the released 0.1.9 at the pointer.
+
+| Command (ms, mean ± sd; round 1, round 2) | Python direct | Stand-in for the old wrapper | Rust forwarding |
+|---|---|---|---|
+| `help` | 152 ± 15, 151 ± 13 | 375 ± 27, 378 ± 38 | 321 ± 26, 314 ± 23 |
+| `complete op` | 147 ± 53, 130 ± 9 | 342 ± 34, 361 ± 25 | 305 ± 28, 291 ± 19 |
+| `complete reconcile --` | 130 ± 10, 128 ± 12 | 381 ± 46, 361 ± 30 | 297 ± 17, 289 ± 15 |
+| `mise -C ~ which python` alone | 125 ± 8 | | |
+
+What this supports: forwarding is about 2.1 to 2.3 times slower than Python started
+directly (again), and faster than this stand-in by 10 to 20 per cent. What it does not
+support: a statement about the real old wrapper. The stand-in carries a process start the
+old function did not have, of unknown cost on this host (where starting `ws.exe` alone takes
+about 17 ms), so the old function was faster than the stand-in by some amount that was not
+measured. The honest position is unchanged: on Windows the forwarded commands are slower
+than direct Python by a measured factor of about two, and their change against the old
+shell path is unmeasured.

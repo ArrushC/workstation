@@ -29,6 +29,7 @@ on:
       - 'scripts/ws-dotfiles-*.ps1'
       # Nushell's ws is tested here with the binary (the step after the Rust suite).
       - 'scripts/test-config-nu.sh'
+      - 'scripts/ws-suites.sh'
   push:
     branches: [main]
     paths: # the same list as pull_request (no YAML anchors: not every reader resolves them)
@@ -53,6 +54,7 @@ on:
       - 'scripts/ws-dotfiles-*.ps1'
       # Nushell's ws is tested here with the binary (the step after the Rust suite).
       - 'scripts/test-config-nu.sh'
+      - 'scripts/ws-suites.sh'
 
 concurrency:
   group: ws-ci-${{ github.event.pull_request.number || github.ref }}
@@ -97,15 +99,12 @@ jobs:
       # binary just built: the Python has no copy of a native command, so the tests that run
       # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
       # invariants job, scripts/test-config-nu.sh in the templates job) skip them. Here
-      # nothing may be skipped. Linux only: the suites' stand-ins are bash scripts. The nu is
+      # nothing may be skipped (scripts/ws-suites.sh). Linux only: the suites' stand-ins are bash scripts. The nu is
       # the one lint.yml's templates job installs (a syntax checker's pin, not a fleet tool).
       - name: The Python suite and Nushell's ws through this binary
         if: runner.os == 'Linux'
-        # Named, so that it runs with pipefail: without it a failing suite piped into tee
-        # would leave this step green.
+        # Named, so that it runs with pipefail.
         shell: bash
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
         run: |
           # A stale package index on the runner image must not fail this (as in lint.yml).
           sudo apt-get install -y -q zsh >/dev/null ||
@@ -124,10 +123,8 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/nu-${NU}-x86_64-unknown-linux-musl/nu" /usr/local/bin/nu
           export WS_BIN="$GITHUB_WORKSPACE/crates/target/debug/ws"
           "$WS_BIN" --version
-          (cd scripts/ws/tests && python run_parallel.py) | tee "$RUNNER_TEMP/ws-suite.txt"
-          ! grep -E '^skipped ' "$RUNNER_TEMP/ws-suite.txt"
-          bash scripts/test-config-nu.sh | tee "$RUNNER_TEMP/ws-nu.txt"
-          ! grep -E 'skipped' "$RUNNER_TEMP/ws-nu.txt"
+          # Fails on a failing suite and on any skip (scripts/test-ws-suites.sh holds it to that).
+          bash scripts/ws-suites.sh
 
   # A change to the ws program's sources must raise its version above the highest release
   # (crates/wsdev/src/release.rs). The first log line names the tag it compared against.

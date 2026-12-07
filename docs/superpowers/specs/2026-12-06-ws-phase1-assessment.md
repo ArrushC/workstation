@@ -15,7 +15,10 @@ stages 1 to 9.2 (design: `2026-12-04-ws-rust-design.md`; plan:
   3 times faster than what the old shell function actually ran. On Windows the gain is 1.2
   times, because mise's own status call dominates there. `baseline status`, which calls
   nothing else, is 30 to 80 times faster on Linux and 6 times on Windows.
-- Forwarded commands, completion and shell start-up are unchanged in speed.
+- On Linux, forwarded commands, completion and shell start-up are unchanged in speed. On
+  Windows, forwarded commands through the binary are about twice as slow as Python started
+  directly (measured); how they compare with the old Windows shell function, which also
+  asked mise for Python on every call, was not measured.
 - The code is larger, not smaller: about 9,700 lines of Rust (tests apart) replaced about
   1,900 lines of Python and added a gate, a pointer and a Windows process supervisor that
   had no Python counterpart.
@@ -105,8 +108,8 @@ after 5 warm-ups, the stage 6 Python against the released 0.1.9 on the same home
 | `baseline status` | 48 / 107 / 1.3 | 137 / 265 / 4.3 | 111 / 19 |
 | `baseline snapshot`, nothing to back up | 135 / 192 / 67 | 350 / 471 / 178 | 467 / 391 |
 | `apply`, refused without a terminal | 144 / 220 / 82 | not measured | not measured |
-| `help` (forwarded) | 54 / 114 / 110 | 145 / 280 / 266 | 115 / 223 |
-| `complete op` (forwarded) | 41 / 99 / 97 | 94 / 223 / 221 | 94 / 211 |
+| `help` (forwarded) | 54 / 114 / 110 | 145 / 280 / 266 | 115 / 223 (direct Python, not the old shell path) |
+| `complete op` (forwarded) | 41 / 99 / 97 | 94 / 223 / 221 | 94 / 211 (direct Python, not the old shell path) |
 | zsh start (old rc / new rc) | 474 / 476 | not measured | n/a |
 | bash start (old rc / new rc) | 315 / 318 | not measured | n/a |
 | the binary starting (`ws --version`) | 0.4 | 0.7 | 17 |
@@ -121,8 +124,18 @@ Where the improvement comes from, largest first on Linux:
 
 What did not change: the one `mise dot status --json` every status-reading command makes (58
 ms on WSL, 123 on RHEL, 279 on Windows), which is now most of a native command's time
-(about 87 per cent on WSL, 90 on Windows); forwarded commands, which still pay one `mise which` and one Python;
-completion; shell start-up.
+(about 87 per cent on WSL, 90 on Windows); and, on Linux, forwarded commands (still one
+`mise which` and one Python), completion and shell start-up.
+
+Windows forwarded commands need their own sentence. The Windows column above sets the
+binary's forwarding against Python started directly, and forwarding is the slower of the
+two by a factor of about two (`help` 115 to 223 ms, completion 94 to 211 ms). That is a
+measured slowdown against direct Python. It is not a measurement against the old Windows
+shell function, which was never timed as a whole. A second session (in the evidence) timed
+a stand-in for that old path and found forwarding 10 to 20 per cent faster than the
+stand-in, but the stand-in starts a process the old function did not, so it does not
+settle the question. Whether Windows forwarded commands got faster or slower than they
+were is not known.
 
 Limits of these figures: one run per host, minutes apart, on machines doing other things
 (standard deviations of 5 to 15 per cent are in the evidence); the RHEL and Windows runs
@@ -182,8 +195,11 @@ Distribution overhead, as it works today:
    before stage 9.1. Removing `ws.py` in phase 2 breaks those shells until they are
    reloaded; that needs a notice.
 3. **Tests are release inputs.** A test-only change under `crates/ws` forces a release and
-   a pin. It has happened twice outright (0.1.8, 0.1.10). Whether tests should stay in the release inputs is
-   a design question for the owner, not something to change in passing.
+   a pin. It has happened twice outright (0.1.8, 0.1.10). The owner has decided (2026-12-07)
+   that independent test-only changes should not need a production release, while anything
+   that can affect the shipped executable stays a release input, the compatibility fixtures
+   under `crates/ws/tests` that are embedded in the program included. A separate proposal
+   for that boundary is to be approved before anything changes.
 4. **The gate's exact comparisons** (hook files byte for byte, allow-lists for config tables,
    settings and environment variables) make a change to any of them a release first. This
    is the recorded phase 4 follow-up.
@@ -212,29 +228,35 @@ Distribution overhead, as it works today:
 | EL8, EL9, WSL and Windows | Met, verified on a host of each |
 | `main` stays working; each stage reviewable and merged on the owner's word | Met; every stage was its own pull request |
 | Architectural simplification, not Rust for its own sake | Partly. Simpler: the hooks no longer need a Python before the tools phase and no longer pass silently when they cannot run; a native command starts one process instead of mise, Python and the script; the shells' functions look nothing up. Not simpler: more code, a second language, a release for every change to the program, and a gate that must be kept in step |
-| Performance | Improved where measured, modestly on Windows; unchanged for forwarded commands and shell start |
+| Performance | Native commands improved on every host, modestly on Windows. Forwarded commands and shell start unchanged on Linux. Windows forwarded commands: about twice as slow as direct Python, and not measured against the old shell path |
 
 ## Recommendations for phase 2
 
 In the order they would pay back:
 
 1. **Port completion first.** It is the one forwarded command people run constantly, it is
-   small, and natively it would drop from about 100 to 220 ms to roughly what
-   `baseline status` costs. Its flag lists already name the native commands.
+   small, and it costs 100 to 220 ms on Linux today, nearly all of it mise and Python
+   starting. A native completion would start neither; what it would then cost has not been
+   measured. Its flag lists already name the native commands.
 2. **Port `help` and `actions`** (the catalogue reader): small, read-only, and they remove
    the most visible wait after completion.
 3. **Then the palette and `ws open`**, the bulk of what remains, with the fzf previews.
-   Decide beforehand whether `runs`, `bench`, `resume`, `backup`, `services` and `debug`
-   are worth porting or should stay scripts; they are rarely run and would not be missed
-   as Python if Python remains installed anyway for other tools.
+   The less used commands (`runs`, `bench`, `resume`, `backup`, `services`, `debug`) are
+   not exempt: the objective remains to replace every first-party Python implementation
+   with Rust, keeping the shell adapters. Where they fall in the order is for the phase 2
+   plan. (An earlier draft of this document suggested they might stay in Python; the owner
+   corrected that.)
 4. **Remove `ws.py` and the bridge last**, with a notice that open shells must be reloaded,
    and only once the pointer has been everywhere for a while.
-5. **Before phase 2 starts, settle two process questions:** whether tests remain release
-   inputs (item 3 above), and how much of the gate's exact comparison to keep (phase 4's
-   question, but phase 2 will touch the same lists).
+5. **Before phase 2 starts:** the release-policy refinement (limitation 3) as its own
+   approved proposal, and a view on how much of the gate's exact comparison to keep
+   (phase 4's question, but phase 2 will touch the same lists).
 6. **Keep measuring on the same footing.** The benchmark script and its inputs are simple
    enough to repeat; the per-call `mise which` for forwarded commands disappears by itself
    as commands are ported, so it needs no separate optimisation.
 
-Performance work beyond the migration (the `mise dot status` call, start-up on Windows) is a
-separate subject, to be taken up after the migration and not folded into phase 2.
+Performance work beyond the migration is a separate subject, not folded into phase 2. The
+measurements point at two things outside ws's own code: starting mise (the status call and
+the Python lookup) and starting a process on Windows.
+
+Phase 2 has not been started. Its sequencing is for its own plan, approved separately.

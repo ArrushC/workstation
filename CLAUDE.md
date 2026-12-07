@@ -330,7 +330,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   itself (a shell opened before stage 9.1; `tests/old_wrappers/` are those functions, never edited)
   sends every `core.PORTED` command to the pointer; `PORTED` equals `cli.rs` `NATIVE` (`check_ws`).
   That bridge stays until phase 2 removes `ws.py`. A Python test that runs a ported command needs a
-  binary (`WS_BIN`, `helpers.needs_binary`): lint's run skips those, `ws-ci.yml` runs them all.
+  binary (`WS_BIN`, `helpers.needs_binary`): lint's run skips those, `ws-ci.yml` runs them all
+  through `scripts/ws-suites.sh`, which fails on any skip (`scripts/test-ws-suites.sh`).
 - The picker returns an action id; the argv comes from the catalogue or mise's task list. A `change`
   action prints its command and asks. Shell functions are inserted on the prompt, never run by ws.
 - Reconcile never copies a rendered template over its `.tera` source, never `mise dot add`s a
