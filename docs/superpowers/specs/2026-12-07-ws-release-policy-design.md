@@ -163,6 +163,15 @@ every `.rs` file under `crates/ws/src` and of `crates/ws/build.rs`. It is a text
 handful of constructs, with no Rust parser behind it, and it is deliberately strict: what
 it cannot show to be inside the boundary, it rejects.
 
+**Where it looks.** `crates/ws/src` in this checkout, and that directory itself: if
+`crates`, `crates/ws` or `crates/ws/src` is a symbolic link, is not a directory, or
+resolves to anywhere but that place in the checkout, the guard stops there and says so
+(a link in its place would move the boundary, and everything below would be checked
+against the wrong tree). `crates/ws/Cargo.toml`, `crates/ws/build.rs`, the workspace
+`Cargo.toml` and `.cargo/config.toml` may not be links either. While walking the source,
+a directory that cannot be listed, an entry that cannot be read and a file that cannot be
+examined or read are each reported; nothing is passed over as though it were not there.
+
 **What it looks for.** Every use of `include_str!`, `include_bytes!` or `include!`, and
 every `#[path = …]` attribute, wherever it appears in those files (test modules included:
 no attempt is made to tell them apart).
@@ -193,16 +202,28 @@ guard therefore also holds, by text:
 
 - `crates/ws/build.rs` uses none of the constructs above and does not name `tests` at all
   (today it reads two environment variables and asks git for the commit);
-- `.cargo/config.toml`, the workspace `Cargo.toml` and `crates/ws/Cargo.toml` name no path
-  under `crates/ws/tests`, with one stated exception: the two test-support binaries the
-  package declares (`wsfake`, `wsstore`, `path = "tests/support/…"`). Those are the reason
-  for section 5's `--bin ws`: they are built for the test suites and are no part of the
-  production build. The guard holds the exception to exactly those two entries;
-- none of the three Cargo files sets a `path` that leads elsewhere: in
-  `crates/ws/Cargo.toml` a `path` must be inside `src/`, and the other two may set none.
-  A path dependency, a `[patch]` or a target in another directory would make that
-  directory part of the program without its being a release input. One that is needed
-  is added to `RELEASE_INPUTS` and allowed in the guard in the same change.
+- the Cargo files are read as TOML, so that what they mean is checked and not how a line
+  happens to be written (quoting, inline tables, key order and spacing decide nothing; a
+  file that is not TOML is itself a finding). In `crates/ws/Cargo.toml`:
+  - the build script is `build.rs`;
+  - `[lib]` and every `[[bin]]` are built from inside `src/` (or have no `path`, which is
+    Cargo's default there), with one exception, by target: the binary named `wsfake` may
+    be built from `tests/support/wsfake.rs` and the binary named `wsstore` from
+    `tests/support/wsstore.rs`, each from that one file. The exception belongs to those
+    two targets. The `ws` binary, the library or any other target naming either file, the
+    two files swapped, or a third program under `tests/support` is refused. They are the
+    reason for section 5's `--bin ws`: built for the test suites, no part of the
+    production build;
+  - no entry of `[dependencies]`, `[build-dependencies]` or their `[target.….…]` forms,
+    and nothing under `[patch]` or `[replace]`, has a `path`: a path dependency would make
+    another directory part of the program without its being a release input;
+  - `[dev-dependencies]`, `[[test]]`, `[[bench]]` and `[[example]]` are not the program's
+    and are not read.
+- the workspace `Cargo.toml` and `.cargo/config.toml` set no `path` or `paths` anywhere
+  and name nothing under `tests`.
+
+A path that is needed is added to `RELEASE_INPUTS` and allowed in the guard in the same
+change.
 
 **What this guard is, and is not.** It is a regression safeguard against the mistakes that
 are likely here: embedding a test fixture again, pointing a module at a file under `tests`,

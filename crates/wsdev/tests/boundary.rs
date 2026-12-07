@@ -282,6 +282,77 @@ fn a_name_that_does_not_exist_is_refused() {
     tree.refused("names a file that does not exist");
 }
 
+/// The boundary is that directory in this checkout, not whatever a link there leads to.
+#[cfg(unix)]
+#[test]
+fn the_source_directory_must_be_itself_and_not_a_link() {
+    use std::os::unix::fs::symlink;
+    // crates/ws/src is a link to a directory elsewhere (here: under tests).
+    let tree = Tree::new("src-link");
+    let real = tree.root.join("crates/ws/tests/real-src");
+    std::fs::rename(tree.root.join("crates/ws/src"), &real).unwrap();
+    symlink(&real, tree.root.join("crates/ws/src")).unwrap();
+    tree.refused("crates/ws/src is a symbolic link");
+    // A directory above it is a link: the package is somewhere else.
+    let tree = Tree::new("package-link");
+    let outside = tree.root.join("elsewhere");
+    std::fs::rename(tree.root.join("crates/ws"), &outside).unwrap();
+    symlink(&outside, tree.root.join("crates/ws")).unwrap();
+    tree.refused("crates/ws is a symbolic link");
+    // The manifest or the build script is a link.
+    let tree = Tree::new("manifest-link");
+    let manifest = tree.root.join("crates/ws/Cargo.toml");
+    std::fs::rename(&manifest, tree.root.join("crates/ws/tests/Cargo.toml")).unwrap();
+    symlink(tree.root.join("crates/ws/tests/Cargo.toml"), &manifest).unwrap();
+    tree.refused("crates/ws/Cargo.toml is a symbolic link");
+    let tree = Tree::new("build-link");
+    let build = tree.root.join("crates/ws/build.rs");
+    std::fs::remove_file(&build).unwrap();
+    symlink(tree.root.join("crates/ws/tests/support/extra.rs"), &build).unwrap();
+    tree.refused("crates/ws/build.rs is a symbolic link");
+    // Not a directory at all, or not there.
+    let tree = Tree::new("src-file");
+    std::fs::remove_dir_all(tree.root.join("crates/ws/src")).unwrap();
+    std::fs::write(tree.root.join("crates/ws/src"), "").unwrap();
+    tree.refused("crates/ws/src is not a directory");
+    let tree = Tree::new("src-gone");
+    std::fs::remove_dir_all(tree.root.join("crates/ws/src")).unwrap();
+    tree.refused("crates/ws/src is missing");
+}
+
+/// What cannot be read is reported, never passed over as though nothing were there.
+#[cfg(unix)]
+#[test]
+fn a_directory_or_file_that_cannot_be_read_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let tree = Tree::new("unreadable-dir");
+    let dir = tree.root.join("crates/ws/src/dotfiles");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable_anyway = std::fs::read_dir(&dir).is_ok(); // root reads everything
+    let found = violations(&tree.root);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !readable_anyway {
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(
+            found[0].starts_with("crates/ws/src/dotfiles: cannot be read ("),
+            "{found:#?}"
+        );
+    }
+    let tree = Tree::new("unreadable-file");
+    let file = tree.root.join("crates/ws/src/dotfiles/model.rs");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable_anyway = std::fs::read(&file).is_ok();
+    let found = violations(&tree.root);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    if !readable_anyway {
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(
+            found[0].starts_with("crates/ws/src/dotfiles/model.rs: cannot be read"),
+            "{found:#?}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symbolic_link_under_the_source_is_refused_included_or_not() {
@@ -324,54 +395,174 @@ fn the_build_script_may_not_name_tests_or_include_anything() {
     tree.refused("crates/ws/build.rs:1: a #[path] attribute in the build script");
 }
 
-/// A path dependency or a target outside `src` would make another directory part of the
-/// program without its being a release input.
+const MANIFEST: &str = r#"[package]
+name = "ws"
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ws"
+path = "src/main.rs"
+
+[[bin]]
+name = "wsfake"
+path = "tests/support/wsfake.rs"
+test = false
+
+[[bin]]
+name = "wsstore"
+path = "tests/support/wsstore.rs"
+test = false
+
+[dependencies]
+anyhow = "1"
+
+[dev-dependencies]
+helper = { path = "tests/helper" }
+
+[[test]]
+name = "cli"
+path = "tests/cli.rs"
+"#;
+
+/// The manifest as it is written today, in full, is accepted: the program's targets in
+/// `src`, the two support programs from their own files, and test-only entries.
 #[test]
-fn a_cargo_file_may_not_point_the_package_at_another_directory() {
-    let tree = Tree::new("path-dependency");
-    tree.append(
+fn the_package_manifest_as_written_is_accepted() {
+    let tree = Tree::new("manifest-ok");
+    tree.write("crates/ws/Cargo.toml", MANIFEST);
+    assert_eq!(violations(&tree.root), Vec::<String>::new());
+    // The same meaning written other ways in TOML: literal strings, an inline array of
+    // tables, quoted keys, multi-line strings, other spacing.
+    tree.write(
         "crates/ws/Cargo.toml",
-        "\n[dependencies]\nwscore = { path = \"../wscore\" }\n",
-    );
-    tree.refused("crates/ws/Cargo.toml:13: a path outside src");
-    let tree = Tree::new("lib-path");
-    tree.append(
-        "crates/ws/Cargo.toml",
-        "\n[lib]\npath = \"../shared/lib.rs\"\n",
-    );
-    tree.refused("crates/ws/Cargo.toml:13: a path outside src");
-    let tree = Tree::new("workspace-path");
-    tree.append(
-        "Cargo.toml",
-        "\n[patch.crates-io]\nanyhow = { path = \"vendor/anyhow\" }\n",
-    );
-    tree.refused("Cargo.toml:5: a path");
-    // Targets in src, the build script and the two support programs are what there is.
-    let tree = Tree::new("ordinary-paths");
-    tree.append(
-        "crates/ws/Cargo.toml",
-        "\n[lib]\npath = \"src/lib.rs\"\n\n[[bin]]\nname = \"ws\"\npath = \"src/main.rs\"\n",
+        r#"package = { name = 'ws', build = 'build.rs' }
+lib = { 'path' = 'src/lib.rs' }
+bin = [
+  { name = 'ws', path = './src/main.rs' },
+  { "name" = "wsfake", "path"   =   'tests/support/wsfake.rs' },
+  { path = """tests/support/wsstore.rs""", name = "wsstore" },
+]
+"#,
     );
     assert_eq!(violations(&tree.root), Vec::<String>::new());
 }
 
+/// The exception is for two named programs, each from its own file. It is no way for the
+/// program itself, or anything else, to be built from `tests`.
 #[test]
-fn a_cargo_file_may_name_only_the_two_test_support_programs_under_tests() {
-    let tree = Tree::new("manifest");
-    tree.append(
-        "crates/ws/Cargo.toml",
-        "\n[[bin]]\nname = \"third\"\npath = \"tests/support/extra.rs\"\n",
-    );
-    tree.refused("crates/ws/Cargo.toml:14: names a path under `tests`");
+fn the_test_support_exception_is_for_those_two_targets_and_nothing_else() {
+    type Case = (&'static str, &'static str, &'static str, &'static str);
+    let cases: [Case; 12] = [
+        (
+            "ws-from-support",
+            "name = \"ws\"\npath = \"src/main.rs\"",
+            "name = \"ws\"\npath = \"tests/support/wsfake.rs\"",
+            "[[bin]] ws: path \"tests/support/wsfake.rs\" is outside src",
+        ),
+        (
+            "ws-literal-string",
+            "name = \"ws\"\npath = \"src/main.rs\"",
+            "name = 'ws'\n\"path\" = 'tests/support/wsstore.rs'",
+            "[[bin]] ws: path \"tests/support/wsstore.rs\" is outside src",
+        ),
+        (
+            "lib-from-support",
+            "[lib]\npath = \"src/lib.rs\"",
+            "[lib]\npath = \"tests/support/wsstore.rs\"",
+            "[lib]: path \"tests/support/wsstore.rs\" is outside src",
+        ),
+        (
+            "swapped",
+            "name = \"wsfake\"\npath = \"tests/support/wsfake.rs\"",
+            "name = \"wsfake\"\npath = \"tests/support/wsstore.rs\"",
+            "[[bin]] wsfake: path \"tests/support/wsstore.rs\" is not tests/support/wsfake.rs",
+        ),
+        (
+            "support-elsewhere",
+            "name = \"wsfake\"\npath = \"tests/support/wsfake.rs\"",
+            "name = \"wsfake\"\npath = \"tests/fixtures/wsfake.rs\"",
+            "[[bin]] wsfake: path \"tests/fixtures/wsfake.rs\" is not tests/support/wsfake.rs",
+        ),
+        (
+            "third-program",
+            "[dependencies]",
+            "[[bin]]\nname = \"third\"\npath = \"tests/support/wsfake.rs\"\n\n[dependencies]",
+            "[[bin]] third: path \"tests/support/wsfake.rs\" is outside src",
+        ),
+        (
+            "traversal",
+            "name = \"ws\"\npath = \"src/main.rs\"",
+            "name = \"ws\"\npath = \"src/../tests/support/wsfake.rs\"",
+            "[[bin]] ws: path \"src/../tests/support/wsfake.rs\" is outside src",
+        ),
+        (
+            "absolute",
+            "[lib]\npath = \"src/lib.rs\"",
+            "[lib]\npath = \"/tmp/lib.rs\"",
+            "[lib]: path \"/tmp/lib.rs\" is outside src",
+        ),
+        (
+            "build-script-elsewhere",
+            "build = \"build.rs\"",
+            "build = \"tests/support/build.rs\"",
+            "[package] build = \"tests/support/build.rs\": the build script must be build.rs",
+        ),
+        (
+            "path-dependency",
+            "anyhow = \"1\"",
+            "anyhow = \"1\"\nwscore = { path = \"../wscore\" }",
+            "[dependencies] wscore: a path dependency (\"../wscore\")",
+        ),
+        (
+            "target-path-dependency",
+            "[dev-dependencies]",
+            "[target.'cfg(windows)'.dependencies.winbits]\npath = \"tests/support/winbits\"\n\n[dev-dependencies]",
+            "[target.cfg(windows).dependencies] winbits: a path dependency (\"tests/support/winbits\")",
+        ),
+        (
+            "build-dependency",
+            "[dev-dependencies]",
+            "[build-dependencies]\ngen = { path = \"tests/support/gen\" }\n\n[dev-dependencies]",
+            "[build-dependencies] gen: a path dependency (\"tests/support/gen\")",
+        ),
+    ];
+    for (name, from, to, want) in cases {
+        let tree = Tree::new(name);
+        assert!(MANIFEST.contains(from), "{name}");
+        tree.write("crates/ws/Cargo.toml", &MANIFEST.replacen(from, to, 1));
+        tree.refused(want);
+    }
+    // A manifest that is not TOML says nothing that can be relied on.
+    let tree = Tree::new("not-toml");
+    tree.write("crates/ws/Cargo.toml", "[package\nname = \"ws\"\n");
+    tree.refused("crates/ws/Cargo.toml: cannot be read as TOML");
+}
+
+/// The workspace manifest and the Cargo configuration set no path to anywhere, and name
+/// nothing under `tests`.
+#[test]
+fn the_workspace_manifest_and_cargo_configuration_point_nowhere_else() {
     let tree = Tree::new("workspace-manifest");
     tree.append("Cargo.toml", "exclude = [\"crates/ws/tests/fixtures\"]\n");
-    tree.refused("Cargo.toml:3: names a path under `tests`");
+    tree.refused("Cargo.toml: workspace.exclude names a path under `tests`");
     let tree = Tree::new("cargo-config");
     tree.append(
         ".cargo/config.toml",
         "[env]\nWS_FIXTURES = { value = \"crates/ws/tests/fixtures\", relative = true }\n",
     );
-    tree.refused(".cargo/config.toml:4: names a path under `tests`");
+    tree.refused(".cargo/config.toml: env.WS_FIXTURES.value names a path under `tests`");
+    let tree = Tree::new("workspace-patch");
+    tree.append(
+        "Cargo.toml",
+        "\n[patch.crates-io]\nanyhow = { path = \"vendor/anyhow\" }\n",
+    );
+    tree.refused("Cargo.toml: patch.crates-io.anyhow.path = \"vendor/anyhow\"");
+    let tree = Tree::new("config-paths");
+    tree.write(".cargo/config.toml", "paths = [\"../override\"]\n");
+    tree.refused(".cargo/config.toml: paths is set");
 }
 
 #[test]

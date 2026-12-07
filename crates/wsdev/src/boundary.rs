@@ -24,22 +24,74 @@ pub const EMBEDDED_HOOKS: &[&str] = &[
     "ws-dotfiles-snapshot.ps1",
     "ws-dotfiles-baseline.ps1",
 ];
-/// The only lines of a Cargo file that may name a path under `tests`: the two programs the
-/// test suites start. The production build names its one binary, so it never compiles them.
-const TEST_SUPPORT: &[&str] = &[
-    r#"path = "tests/support/wsfake.rs""#,
-    r#"path = "tests/support/wsstore.rs""#,
+/// The two programs the test suites start, and the one file each is built from. They are
+/// targets of the `ws` package, declared in its manifest, and the only targets that may be
+/// built from outside `src`. The production build names its one binary (`--bin ws`), so it
+/// never compiles them.
+const TEST_SUPPORT: &[(&str, &str)] = &[
+    ("wsfake", "tests/support/wsfake.rs"),
+    ("wsstore", "tests/support/wsstore.rs"),
 ];
+const PACKAGE: &str = "crates/ws";
 const INCLUDES: &[&str] = &["include_str!", "include_bytes!", "include!"];
 
 /// Everything wrong with the boundary in the checkout at `root`, one line each. Empty when
 /// it holds.
 pub fn violations(root: &Path) -> Vec<String> {
+    // The boundary is these directories in this checkout. A link in their place would move
+    // it somewhere else, and everything below would be checked against the wrong tree.
+    for part in ["crates", PACKAGE, SOURCE] {
+        match root.join(part).symlink_metadata() {
+            Err(_) => return vec![format!("{part} is missing")],
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return vec![format!(
+                    "{part} is a symbolic link: the production boundary is that directory in \
+                     this checkout, not what a link leads to"
+                )];
+            }
+            Ok(meta) if !meta.is_dir() => return vec![format!("{part} is not a directory")],
+            Ok(_) => {}
+        }
+    }
     let mut found = Vec::new();
     let source = root.join(SOURCE);
-    let Ok(real_source) = source.canonicalize() else {
-        return vec![format!("{SOURCE} is missing")];
+    let real_source = match (root.canonicalize(), source.canonicalize()) {
+        // Joined a component at a time: on Windows a resolved path is a verbatim one, in
+        // which `/` is not a separator.
+        (Ok(real_root), Ok(real_source))
+            if real_source
+                == SOURCE
+                    .split('/')
+                    .fold(real_root.clone(), |p, part| p.join(part)) =>
+        {
+            real_source
+        }
+        (Ok(_), Ok(real_source)) => {
+            return vec![format!(
+                "{SOURCE} resolves to {}, which is not that directory in this checkout",
+                real_source.display()
+            )];
+        }
+        (Err(why), _) | (_, Err(why)) => {
+            return vec![format!("{SOURCE} cannot be resolved ({why})")];
+        }
     };
+    for file in [
+        "crates/ws/Cargo.toml",
+        "crates/ws/build.rs",
+        "Cargo.toml",
+        ".cargo/config.toml",
+    ] {
+        if root
+            .join(file)
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            found.push(format!(
+                "{file} is a symbolic link (what it names is not a release input)"
+            ));
+        }
+    }
     let mut files = Vec::new();
     walk(&source, root, &mut files, &mut found);
     files.sort();
@@ -49,8 +101,9 @@ pub fn violations(root: &Path) -> Vec<String> {
         }
     }
     build_script(root, &mut found);
-    for manifest in [".cargo/config.toml", "Cargo.toml", "crates/ws/Cargo.toml"] {
-        cargo_file(root, manifest, &mut found);
+    package_manifest(root, &mut found);
+    for name in ["Cargo.toml", ".cargo/config.toml"] {
+        other_cargo_file(root, name, &mut found);
     }
     embedded_hooks(root, &source, &mut found);
     found
@@ -63,17 +116,36 @@ fn shown(path: &Path, root: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// Every regular file under `dir`; a symbolic link of any kind is a finding and is not
-/// followed.
+/// Every regular file under `dir`. A symbolic link of any kind is a finding and is not
+/// followed; whatever cannot be listed or examined is a finding too, never passed over.
 fn walk(dir: &Path, root: &Path, files: &mut Vec<PathBuf>, found: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        found.push(format!("{}: cannot be read", shown(dir, root)));
-        return;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(why) => {
+            found.push(format!("{}: cannot be read ({why})", shown(dir, root)));
+            return;
+        }
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = path.symlink_metadata() else {
-            continue;
+    for entry in entries {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(why) => {
+                found.push(format!(
+                    "{}: an entry cannot be read ({why})",
+                    shown(dir, root)
+                ));
+                continue;
+            }
+        };
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(why) => {
+                found.push(format!(
+                    "{}: cannot be examined ({why})",
+                    shown(&path, root)
+                ));
+                continue;
+            }
         };
         if meta.file_type().is_symlink() {
             found.push(format!(
@@ -349,68 +421,187 @@ fn build_script(root: &Path, found: &mut Vec<String>) {
     }
 }
 
-fn cargo_file(root: &Path, name: &str, found: &mut Vec<String>) {
-    let Ok(text) = std::fs::read_to_string(root.join(name)) else {
+/// A Cargo file as TOML, or a finding saying why not. `None` when the file is not there.
+fn toml_of(root: &Path, name: &str, found: &mut Vec<String>) -> Option<toml::Table> {
+    let file = root.join(name);
+    if file.symlink_metadata().is_err() {
+        return None;
+    }
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(why) => {
+            found.push(format!("{name}: cannot be read ({why})"));
+            return None;
+        }
+    };
+    match toml::from_str::<toml::Table>(&text) {
+        Ok(doc) => Some(doc),
+        Err(why) => {
+            let why = why.to_string();
+            found.push(format!(
+                "{name}: cannot be read as TOML ({})",
+                why.lines().next().unwrap_or_default()
+            ));
+            None
+        }
+    }
+}
+
+/// `path` as a manifest writes it names a file inside the package's `src`: relative,
+/// forward slashes, no `..`, and under `src/`.
+fn in_src(path: &str) -> bool {
+    let path = path.strip_prefix("./").unwrap_or(path);
+    let mut parts = path.split('/');
+    parts.next() == Some("src")
+        && !path.contains('\\')
+        && !path.contains(':')
+        && parts.clone().count() >= 1
+        && parts.all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// The package's manifest, read as TOML so that the way a line is written decides nothing:
+/// what the program is built from is `src` and `build.rs`; the two test-support programs
+/// are the two named targets and nothing else; no dependency of the program is a path.
+/// Test-only entries (`[dev-dependencies]`, `[[test]]`, `[[bench]]`, `[[example]]`) are
+/// not the program's and are not read.
+fn package_manifest(root: &Path, found: &mut Vec<String>) {
+    let name = "crates/ws/Cargo.toml";
+    let Some(doc) = toml_of(root, name, found) else {
         return;
     };
-    let mut support = 0;
-    for (index, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.starts_with('#') {
+    let text = |value: &toml::Value| match value {
+        toml::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    match doc.get("package").and_then(|package| package.get("build")) {
+        None | Some(toml::Value::Boolean(_)) => {}
+        Some(toml::Value::String(script)) if script == "build.rs" => {}
+        Some(other) => found.push(format!(
+            "{name}: [package] build = {other}: the build script must be build.rs, which is \
+             a release input"
+        )),
+    }
+    if let Some(path) = doc.get("lib").and_then(|lib| lib.get("path"))
+        && !path.as_str().is_some_and(in_src)
+    {
+        found.push(format!(
+            "{name}: [lib]: path \"{}\" is outside src, which is not a release input",
+            text(path)
+        ));
+    }
+    let bins = match doc.get("bin") {
+        None => &[][..],
+        Some(toml::Value::Array(bins)) => bins.as_slice(),
+        Some(_) => {
+            found.push(format!("{name}: `bin` is not a list of targets"));
+            &[][..]
+        }
+    };
+    for bin in bins {
+        let target = bin
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("(unnamed)");
+        let Some(path) = bin.get("path") else {
+            continue; // Cargo's default, src/main.rs or src/bin/<name>.rs
+        };
+        let written = text(path);
+        if path.as_str().is_some_and(in_src) {
             continue;
         }
-        if name == "crates/ws/Cargo.toml" && TEST_SUPPORT.contains(&line) {
-            support += 1;
-            continue;
+        match TEST_SUPPORT.iter().find(|(program, _)| *program == target) {
+            Some((_, file)) if written == *file => {}
+            Some((_, file)) => found.push(format!(
+                "{name}: [[bin]] {target}: path \"{written}\" is not {file}, the one file \
+                 that test-support program is built from"
+            )),
+            None => found.push(format!(
+                "{name}: [[bin]] {target}: path \"{written}\" is outside src, which is not a \
+                 release input (only wsfake and wsstore are built from tests/support, each \
+                 from its own file)"
+            )),
         }
-        if line.contains("tests/") || line.contains("tests\\") {
-            found.push(format!(
-                "{name}:{}: names a path under `tests`, which is not a release input: {line}",
-                index + 1
-            ));
-            continue;
+    }
+    let mut sections: Vec<(String, &toml::Value)> = Vec::new();
+    for kind in ["dependencies", "build-dependencies"] {
+        if let Some(table) = doc.get(kind) {
+            sections.push((kind.to_string(), table));
         }
-        // A path dependency, a patch or a target elsewhere makes another directory part of
-        // the program. In the package's own manifest a target inside `src` is what there is;
-        // anywhere else, no `path` at all. One that is needed is added to
-        // `release::RELEASE_INPUTS` and allowed here in the same change.
-        for value in path_values(line) {
-            if name == "crates/ws/Cargo.toml" {
-                if !(value.starts_with("src/") && !value.contains("..")) {
-                    found.push(format!(
-                        "{name}:{}: a path outside src, which is not a release input: {line}",
-                        index + 1
-                    ));
+        if let Some(toml::Value::Table(targets)) = doc.get("target") {
+            for (cfg, target) in targets {
+                if let Some(table) = target.get(kind) {
+                    sections.push((format!("target.{cfg}.{kind}"), table));
                 }
-            } else {
+            }
+        }
+    }
+    for (section, table) in sections {
+        let Some(table) = table.as_table() else {
+            continue;
+        };
+        for (dependency, spec) in table {
+            if let Some(path) = spec.get("path") {
                 found.push(format!(
-                    "{name}:{}: a path to another directory, which is not a release input: {line}",
-                    index + 1
+                    "{name}: [{section}] {dependency}: a path dependency (\"{}\"), which is \
+                     not a release input",
+                    text(path)
                 ));
             }
         }
     }
-    if support > TEST_SUPPORT.len() {
-        found.push(format!(
-            "{name}: a test-support program is declared more than once"
-        ));
+    for kind in ["patch", "replace"] {
+        if let Some(table) = doc.get(kind) {
+            paths_in(name, kind, table, found);
+        }
     }
 }
 
-/// The value of every `path = "…"` on a line of a Cargo file.
-fn path_values(line: &str) -> Vec<&str> {
-    let mut values = Vec::new();
-    let mut rest = line;
-    while let Some(at) = path_attribute(rest) {
-        rest = rest[at..].trim_start();
-        let Some(value) = rest.strip_prefix('"') else {
-            continue;
-        };
-        let end = value.find('"').unwrap_or(value.len());
-        values.push(&value[..end]);
-        rest = &value[end..];
+/// The workspace manifest or the Cargo configuration: no `path` to anywhere (a patch, a
+/// replacement, an override), and nothing named under `tests`.
+fn other_cargo_file(root: &Path, name: &str, found: &mut Vec<String>) {
+    let Some(doc) = toml_of(root, name, found) else {
+        return;
+    };
+    for (key, value) in &doc {
+        paths_in(name, key, value, found);
     }
-    values
+}
+
+/// Every `path`/`paths` key and every string naming `tests/` under `value`, reported with
+/// the key that leads to it.
+fn paths_in(name: &str, key: &str, value: &toml::Value, found: &mut Vec<String>) {
+    let last = key.rsplit('.').next().unwrap_or(key);
+    if last == "path" {
+        found.push(format!(
+            "{name}: {key} = {value}: a path to another directory, which is not a release input"
+        ));
+        return;
+    }
+    if last == "paths" {
+        found.push(format!(
+            "{name}: {key} is set: an override of where packages come from, which is not a \
+             release input"
+        ));
+        return;
+    }
+    match value {
+        toml::Value::String(text) if text.contains("tests/") || text.contains("tests\\") => {
+            found.push(format!(
+                "{name}: {key} names a path under `tests`, which is not a release input: {text}"
+            ));
+        }
+        toml::Value::Array(items) => {
+            for item in items {
+                paths_in(name, key, item, found);
+            }
+        }
+        toml::Value::Table(table) => {
+            for (inner, item) in table {
+                paths_in(name, &format!("{key}.{inner}"), item, found);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn embedded_hooks(root: &Path, source: &Path, found: &mut Vec<String>) {
