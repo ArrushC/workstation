@@ -1,6 +1,10 @@
 # ws release policy: which changes need a release
 
-**Status: a proposal for the owner's approval. Nothing here is implemented.**
+**Status: approved by the owner on 2026-12-07** (approach A, `crates/ws/src/hooks/`,
+in-source test modules stay inputs, `Cargo.lock` stays a whole-file input), with two
+refinements asked for and written in below: the production build names the one shipped
+binary (section 5), and the guard covers constructed include paths, traversal, symlinks and
+`#[path]`, and says what it is not (section 6). Implementation is a separate pull request.
 
 ## Why
 
@@ -139,17 +143,69 @@ All remain inputs, whole files, with no attempt to tell a "test-only" edit from 
   too. Accepted for simplicity.
 - `build.rs`, `rust-toolchain.toml`, `.cargo/config.toml`, `ws-release.yml`: as today.
 
+**The production build names the one binary it ships.** The release workflow's build
+becomes
+
+```
+cargo build --release --locked -p ws --bin ws --target "$TARGET"
+```
+
+Today it builds the whole package, which also compiles `wsfake` and `wsstore` (the
+test-support programs under `tests/support`) in release mode and then discards them. With
+`--bin ws` the production build compiles nothing under `crates/ws/tests`. The test jobs are
+unchanged: `cargo test` still builds the support programs where the suites need them. A
+workflow test holds the release build to this form.
+
 ### 6. One guard for the boundary
 
-A test in `crates/wsdev/tests` (it already holds the workflow rules) reads every file under
-`crates/ws/src` and `crates/ws/build.rs` and fails if an `include_str!`, `include_bytes!`,
-`include!` or `#[path = …]` names a path that leaves `crates/ws/src`. It is a text match on
-four constructs, not a classification of code. Its purpose is the one failure the new rule
-could otherwise allow: someone embedding a file from `tests` again, so that a "test-only"
-change alters the executable unreleased.
+A test in `crates/wsdev/tests` (where the workflow rules already live) reads the text of
+every `.rs` file under `crates/ws/src` and of `crates/ws/build.rs`. It is a text check on a
+handful of constructs, with no Rust parser behind it, and it is deliberately strict: what
+it cannot show to be inside the boundary, it rejects.
 
-It also asserts the positive: the five hook files exist under `src/hooks` and are the ones
-`checkrepo.rs` embeds.
+**What it looks for.** Every use of `include_str!`, `include_bytes!` or `include!`, and
+every `#[path = …]` attribute, wherever it appears in those files (test modules included:
+no attempt is made to tell them apart).
+
+**What it accepts.** Only this: the argument is one plain string literal and nothing else;
+the path in it is relative; resolved from the directory of the file that names it, it
+stays inside `crates/ws/src`; and the file it names exists there as a regular file.
+
+**What it rejects, each with the reason printed:**
+
+| Case | Why |
+|---|---|
+| The argument is built, not written: `concat!(…)`, `env!(…)`, a constant, any macro or expression | the path cannot be read from the text, so it cannot be shown to be inside. Rejected even if it would resolve inside |
+| An absolute path, or one that starts from `CARGO_MANIFEST_DIR` or `OUT_DIR` | the same |
+| A path whose `..` components take it out of `crates/ws/src` at any point, even if it comes back in | traversal: the simple rule is "never leaves", not "ends up inside" |
+| A path that resolves, after symbolic links are followed, outside `crates/ws/src` | a link inside `src` pointing at `tests` would pass a purely textual check |
+| Any symbolic link anywhere under `crates/ws/src`, whether or not something includes it | simpler than reasoning about which links matter; there are none today |
+| `#[path = …]` leading outside `crates/ws/src` | a module compiled into the program from outside the boundary |
+| A named file that does not exist | a typo must not pass as "nothing found" |
+
+**Build script and Cargo configuration.** These can reach files without any `include`. The
+guard therefore also holds, by text:
+
+- `crates/ws/build.rs` uses none of the constructs above and does not name `tests` at all
+  (today it reads two environment variables and asks git for the commit);
+- `.cargo/config.toml`, the workspace `Cargo.toml` and `crates/ws/Cargo.toml` name no path
+  under `crates/ws/tests`, with one stated exception: the two test-support binaries the
+  package declares (`wsfake`, `wsstore`, `path = "tests/support/…"`). Those are the reason
+  for section 5's `--bin ws`: they are built for the test suites and are no part of the
+  production build. The guard holds the exception to exactly those two entries.
+
+**What this guard is, and is not.** It is a regression safeguard against the mistakes that
+are likely here: embedding a test fixture again, pointing a module at a file under `tests`,
+linking one in. It is not a proof that the shipped executable depends on nothing outside
+the release inputs. A build script could read any file at build time, a dependency's build
+script could, a procedural macro could, and none of that is visible to a text check. The
+rule that holds beyond what the guard can see is a rule for people and review: **build
+scripts and Cargo configuration must not introduce a dependency on a path that is not a
+release input.** A change that needs one adds the path to `RELEASE_INPUTS` in the same
+commit. No general dependency analysis is proposed.
+
+It also asserts the positive: the five hook files exist under `src/hooks`, and they are
+the files `checkrepo.rs` embeds.
 
 ### 7. The four readers stay consistent, from one list
 
@@ -216,8 +272,13 @@ Must hold whatever the change:
 13. `ws-release.yml`'s path filter equals `RELEASE_INPUTS` (exists; updated for the new list);
 14. `ws-ci.yml`'s triggers cover every release input **and** `crates/ws/tests` (the second
     half is new);
-15. nothing in `src` or `build.rs` embeds a file from outside `src` (new; section 6), shown
-    to fail on a planted `include_str!("../tests/…")`;
+15. the guard of section 6 (new), shown on scratch copies of the source tree to pass as the
+    tree is and to fail, each with its own message, on: `include_str!("../tests/x")`; a path
+    that leaves `src` and comes back; an absolute path; `include_str!(concat!(…))`;
+    `include_bytes!(env!(…))`; `#[path = "../tests/x.rs"]`; a symbolic link under `src`; a
+    name that does not exist; `tests` named in `build.rs`; a third `tests/` path in a manifest;
+15a. the release workflow's build step is `cargo build --release --locked -p ws --bin ws`
+    (new);
 16. the four live hook files equal the embedded ones at their new path (`check_ws_hooks`,
     exists; path updated);
 17. the released, pinned binary's `check-repo` accepts the tree (the `pinned-binary` jobs,
@@ -235,29 +296,29 @@ Must hold whatever the change:
 
 | Risk | Answer |
 |---|---|
-| A file the executable embeds ends up outside the inputs again | the guard (section 6, test 15) |
+| A file the executable embeds ends up outside the inputs again | the guard (section 6, test 15), which is a safeguard and not a proof; beyond it, the stated rule for build scripts and configuration, and review |
+| The production build compiles code from `tests` | `--bin ws` (section 5, test 15a) |
 | A test-only change alters the executable some other way (a feature flag, a manifest) | manifests and the lock stay inputs whole (section 5) |
 | The path filter, the rule and the release-state check drift apart | one list; the existing equality test |
 | A tests-only change merges without its tests having run | CI triggers are unchanged and now asserted to cover `crates/ws/tests` (test 14) |
 | The move changes what an old binary thinks of a tree | no released binary reads the fixture paths from a tree; confirmed by running the pinned gate on the moved tree |
 
-## Left for the owner
+## Decided by the owner (2026-12-07)
 
-1. **Approve A, or choose B.** A moves five files and gives a rule with no exceptions; B
-   moves none and gives a rule with one. This proposal recommends A.
-2. **`crates/ws/src/hooks/` as the name** for the embedded hook forms' new home.
-3. **In-source test modules stay release inputs** (section 3). The alternative is to move
-   unit tests out of `src` over time, which is a larger change than this policy and is not
-   proposed.
-4. **`Cargo.lock` shared with `wsdev`** stays a whole-file input (section 5).
+1. Approach A.
+2. `crates/ws/src/hooks/` for the embedded hook forms.
+3. In-source test modules stay release inputs.
+4. `Cargo.lock` stays a whole-file input, changes attributable to `wsdev` included.
+5. The production build is `--bin ws`.
+6. The guard is strict about what it cannot establish, and is documented as a safeguard.
 
-## Implementation outline, if approved
+## Implementation outline
 
 One pull request, release 0.1.11, then its pin:
 
 1. the new regression tests in `crates/wsdev`, failing where they describe the new rule;
-2. the move of the five files, the paths that follow them, the narrowed list and workflow
-   filter, in one commit;
+2. the move of the five files (bytes unchanged), the paths that follow them, the narrowed
+   list and workflow filter, and `--bin ws`, in one commit;
 3. the pinned 0.1.10 gate run on the moved tree before merging;
 4. documentation: README ("Releasing"), `CLAUDE.md`, the design's section 6.2.
 
