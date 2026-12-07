@@ -18,4 +18,5 @@ State on 2026-12-06: phase 1 is done through stage 9.2 (PR #200). The eight dotf
 - No Rust toolchain is installed on the hosts. For development: `mise run rust-toolchain` in the checkout (the one command that runs mise with lock mode off); it must never touch ordinary provisioning.
 - Python tests that run a dotfile command need `WS_BIN`; a fixture puts a script that starts the binary at a pointer path, never a link to it (a test wrote through such a link and overwrote the binary, 2026-12-06).
 - A stand-in "binary" in a shell-level test (`scripts/test-config-nu.sh`, the PowerShell fixture) that hands everything to `ws.py` cannot serve a dotfile command: grep the shell tests, not only the Python, when changing what the Python serves.
+- Outstanding verification (owner, 2026-12-07): the next genuine test-only change under `crates/ws/tests` must be shown to pass CI with no version bump, publish nothing, and leave `wsdev release-state` at `duplicate`. Do not make a change just to demonstrate it; record the result when it happens.
 - The worktree is `~/worktrees/ws-phase0`.

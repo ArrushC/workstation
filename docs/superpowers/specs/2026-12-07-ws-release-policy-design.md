@@ -391,3 +391,56 @@ One commit moves the five files (their SHA-256 unchanged), updates every reader,
 Looking back with the new list: between `ws-v0.1.7` and `ws-v0.1.8` nothing under
 `crates/ws/src` changed, so 0.1.8 would not have been needed. 0.1.10 would still have been:
 it added a test inside `src/dotfiles/diffs.rs`, which section 3 keeps as a release input.
+
+## The owner's corrections to the guard, and the release (2026-12-07)
+
+Before #204 merged, two corrections to the guard were asked for and made (sections 6's
+"Where it looks" and the Cargo files read as TOML describe the result):
+
+- the source directory, the package directory and `crates` must each be that directory in
+  the checkout and not a link, the Cargo files and the build script may not be links, and
+  whatever cannot be listed or examined during the walk is reported;
+- the `tests/support` exception belongs to the binary targets `wsfake` and `wsstore`, each
+  from its own file, read from the manifest's structure; the `ws` binary, the library or any
+  other target naming those files is refused however the manifest is written.
+
+#204 merged as `65599fa`. `ws-v0.1.11` was published from that commit: the tag points at it,
+the release is immutable, both assets pass attestation verification against
+`ws-release.yml`, the Linux archive holds one entry (`ws`, 1,704,792 bytes) and the Windows
+archive one (`ws.exe`, 1,790,976 bytes), and the binary reports `ws 0.1.11 (65599fa1400d)`.
+The pin (#205) changed `config.toml`, `mise.lock` and the generated tool list only; its
+checksums are the downloaded assets'; its `pinned-binary` jobs installed 0.1.11 cold on
+AlmaLinux 8, AlmaLinux 9 and Windows and ran its gate and hooks. It merged as `278e665` on
+the owner's word; lint, ws-ci, ws-compat and disk-budget pass on `main` there.
+
+## Deployed (2026-12-07)
+
+On the hosts themselves, through the existing SSH and WSL interop, no elevation asked for
+(the system steps skipped on WSL and RHEL with `--skip packages,files`, as before). Each
+host went from `3561140` (0.1.10) to `0f9cba4`, the generated disk-budget commit after the
+pin.
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Ordinary update | exit 0; `.gitignore` alone stashed and put back, both local files' SHA-256 equal the independent backup | exit 0; tree clean | exit 0; tree clean |
+| Pre-apply hook, read from that update's output | installed 0.1.11, then "nothing to back up (109 managed file(s) checked…)" | the same, 109 files (captured on the host this time, so observed, not inferred) | the same, 120 files |
+| Post-apply hook; activation | "dotfile baselines updated (1)"; "now names ws 0.1.11" | the same | the same |
+| Active executable | `ws 0.1.11 (65599fa1400d)`, the link to mise's 0.1.11 install, SHA-256 equal to the release's binary | the same, same SHA-256 | the same version; the active copy equals mise's install and the release's `ws.exe`; the other launchers there untouched |
+| `ws check-repo` of the live checkout | exit 0 | exit 0 | exit 0 |
+| The hook forms in the checkout | `crates/ws/src/hooks` (5 files); the old directory gone | the same | the same |
+| State | 3 backup sets and 109 baselines, before and after | 5 and 109 | 9 and 120 |
+| A new shell: `status --json`, `reconcile --list`, a usage error, `help`, `complete re`, `actions --json`, `open --cd` | 0, 0 ("Nothing to reconcile"), 2, 0, `reconcile record resume`, 0, the shell moved | the same | the same (PowerShell with the profile) |
+| The pre-9.1 function: a native command and `help` | 0 and 0 | 0 and 0 | 0 and 0 (the function, not the shim) |
+
+Not repeated: the phase 1 acceptance suite, the interactive pty checks, `wsa`.
+
+## Closed, with one item kept open
+
+The release-policy refinement is complete: designed, approved, implemented, released as
+0.1.11, pinned and deployed.
+
+**Outstanding verification (not a blocker, by the owner's decision):** a real test-only
+change has not yet gone through under the new rule. The next genuine, independent
+improvement under `crates/ws/tests` is to show: CI runs the suites, `version-rule` passes
+with the version unchanged, no release run publishes anything, and `wsdev release-state`
+answers `duplicate`. No change is to be made only to demonstrate it.
