@@ -2374,3 +2374,88 @@ about 17 ms), so the old function was faster than the stand-in by some amount th
 measured. The honest position is unchanged: on Windows the forwarded commands are slower
 than direct Python by a measured factor of about two, and their change against the old
 shell path is unmeasured.
+
+### 0.1.10 released and pinned; the cleaned tree deployed (2026-12-07)
+
+**The owner's corrections before the merge**, both made in #200: the CI step's skip checks
+became explicit failure branches in `scripts/ws-suites.sh`, held by `scripts/test-ws-suites.sh`
+(above, in the review table); and the statements about Windows forwarded commands were
+rewritten to say what was measured (above, under Performance). The second Windows session was
+accepted as supplementary, with the limitation stated there.
+
+**The release.** #200 merged as `93854eb`. `ws-release.yml` published `ws-v0.1.10` from that
+commit: not a draft, not a prerelease, and the API reports it immutable. Both assets pass
+`gh attestation verify` against `ws-release.yml` in this repository. The Linux binary reports
+`ws 0.1.10 (93854ebd02b7)` and is 1,704,792 bytes, the size of 0.1.9 (no program code
+changed). The asset checksums are the ones the pin wrote into `mise.lock`. The pin, #201,
+changed `config.toml`, `mise.lock` and the generated tool list; its `pinned-binary` jobs
+installed 0.1.10 cold on AlmaLinux 8, AlmaLinux 9 and Windows and ran its gate and hooks.
+It merged as `3561140` on the owner's word. On `main` at that commit: lint, ws-ci, ws-compat
+and disk-budget all pass.
+
+**Three kinds of evidence, kept apart.**
+
+*A. On the hosts themselves* (the real home of each; the existing SSH and WSL interop; no
+elevation asked for; the system steps skipped on WSL and RHEL with `--skip packages,files`):
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Ordinary update, `afb1ac4` to `3561140` | exit 0. Only `.gitignore` stashed first (this account's `pull.rebase` refuses any unstaged change) and put back after: both local files' SHA-256 equal the independent backup, status ` M .gitignore`, `?? .ignore` as before | exit 0 (tree clean before and after) | exit 0 (tree clean before and after) |
+| Pre-apply hook in that update | installed 0.1.10 itself, then "nothing to back up (109 managed file(s) checked…)" | the same line, 109 files (read from a second run: see below) | installed 0.1.10 itself, then the same line, 120 files |
+| Post-apply hook, activation | "dotfile baselines updated (1)"; "active: … now names ws 0.1.10" | activation moved the pointer in the first run; the second says "already active: … names ws 0.1.10" | "dotfile baselines updated (1)"; "active: … now names ws 0.1.10" |
+| Active executable | `ws 0.1.10 (93854ebd02b7)`; the link names mise's 0.1.10 install; its SHA-256 equals the release asset's binary | the same version, link and SHA-256 | the same version; the active copy's SHA-256 equals mise's installed `ws.exe`; the other launchers in that directory untouched |
+| `ws check-repo` of the live checkout by the active binary | "ws 0.1.10 can operate", exit 0 | exit 0 | exit 0 |
+| The six deleted modules in the checkout | absent | absent | absent |
+| State | 3 backup sets before and after; 109 baselines | 5 before and after; 109 | 9 before and after; 120 |
+| New shell (zsh, bash; PowerShell with the profile): the function names the pointer, not `ws.py` | yes, both | yes, both | yes |
+| Native: `status --json`, `reconcile --list` | 0, 0, "Nothing to reconcile" | the same | the same |
+| Exit status passed on: a usage error; an argument with spaces kept whole | 2; 1 with the argument named once | the same | the same |
+| Forwarded: `help`, `complete re` | 0; `reconcile record resume` | the same | the same |
+| Directory hand-back: `open --cd` | the shell moved | the shell moved | the session moved |
+| `wsa`, run only because status and reconcile both succeeded, every entry was applied and nothing was to reconcile | run, exit 0, in both shells | run, exit 0, in both shells | run, exit 0 |
+| The pre-9.1 function (the fixture, loaded into a fresh shell on the real home): native, exit status, `help`, `complete`, `open --cd` | zsh and bash: all through `ws.py` to the binary; 2 passed on; the shell moved | zsh: the same | PowerShell: the same; no `ws.py` process left |
+| Interactive, on a pty | zsh and bash: `ws re<Tab>` offers `reconcile record resume`; the palette opens and Esc returns the prompt with exit 0 | not run | not run |
+
+Three things about table A, as they happened:
+
+- **RHEL's first update printed nothing after the pull.** The pulled copy of the update
+  re-ran itself, and from there its output did not reach the capturing session; the host's
+  state showed it had finished (the tree at `3561140`, 0.1.10 installed, the pointer moved).
+  The update was run a second time, with nothing to pull, to read the hooks' own lines:
+  exit 0. The RHEL hook lines in the table are from that second run; that the first run's
+  pre-apply hook installed 0.1.10 is inferred from the state, not read from output.
+- **The palette's dispatch was not exercised on a host.** An attempt to drive it on the WSL
+  pty picked the wrong action: the search words matched "record changed dotfiles", a change
+  action, and the palette asked "Run it? [y/N]" before doing anything. It was not answered
+  yes and nothing ran (the checkout and the state were checked afterwards). No further
+  attempt was made on a real home; dispatch is covered in B.
+- **A first run of the old PowerShell function tested nothing.** The fixture has no `.ps1`
+  extension, so dot-sourcing it defined no function and `ws` resolved to mise's shim. It
+  showed as a directory that did not change. Copied to a `.ps1` name and loaded, the
+  function is the old one (its body names `ws.py`) and behaves as the table says.
+
+Not repeated, by the owner's decision: the whole stage 9.1 suite, and Ctrl-C at a native
+Windows console (the process supervision is the code of 0.1.9, unchanged). Endpoint
+protection: 0.1.10 installed and ran on both corporate hosts; what the protection did was
+not observed.
+
+*B. Isolated* (a scratch home on WSL with a real mise and a full apply, and the suites'
+own scratch homes; the released 0.1.10 binary):
+
+| | Result |
+|---|---|
+| The Python suite and the Nushell checks at `3561140` through the released 0.1.10 (`scripts/ws-suites.sh`) | 99 tests and 38 checks, nothing skipped, pass. These include the palette on a pty with the real fzf (a change asks first and runs on yes; Esc runs nothing), the reconcile picker and its previews, the wrappers new and old, and a pointer that leads back to the Python being stopped |
+| A pointer older than the checkout's pin (0.1.9 at the pointer, the tree pinning 0.1.10), new and old function | "ws: ws 0.1.9 is older than this checkout's pin 0.1.10: run mise -C ~ run update", exit 1; `ws update` still starts; `help` still works |
+| No pointer, new function | "…/.local/bin/ws is missing or cannot run: mise -C ~ run update puts it back", exit 127 |
+| No pointer, old function | "ws status is the ws program's now, and …/.local/bin/ws is missing: mise -C ~ run update puts it back", exit 127; `help` still works |
+| Recovery by the update's own steps | the pre-apply task installed 0.1.10 and ran it; `ws-activate` reported "now names ws 0.1.10"; the next `ws reconcile --list` exit 0 |
+
+*C. Automated CI*, at `3561140`: the Rust suite on Linux and Windows; both suites through
+the built binary on Linux with nothing skipped; the pinned 0.1.10 installed cold on
+AlmaLinux 8, AlmaLinux 9 and Windows with its gate and hooks; the upgrade matrices; lint.
+
+**Still outstanding, none of it blocking:** the system steps of the update on WSL (as
+before) and now also on RHEL for this update (both skipped because no elevation was asked
+for; an ordinary update by the owner at a terminal applies them); the palette's dispatch
+and interactive completion on RHEL and Windows against the cleaned tree were not exercised
+on the hosts.

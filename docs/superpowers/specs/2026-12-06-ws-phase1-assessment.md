@@ -230,6 +230,31 @@ Distribution overhead, as it works today:
 | Architectural simplification, not Rust for its own sake | Partly. Simpler: the hooks no longer need a Python before the tools phase and no longer pass silently when they cannot run; a native command starts one process instead of mise, Python and the script; the shells' functions look nothing up. Not simpler: more code, a second language, a release for every change to the program, and a gate that must be kept in step |
 | Performance | Native commands improved on every host, modestly on Windows. Forwarded commands and shell start unchanged on Linux. Windows forwarded commands: about twice as slow as direct Python, and not measured against the old shell path |
 
+## Final acceptance (2026-12-07)
+
+`ws-v0.1.10` is released (immutable, attested) and pinned on `main` (`3561140`), and the
+cleaned repository is deployed on the WSL, RHEL 8.10 and Windows 11 hosts. On each: the
+ordinary update ran to exit 0, the pre-apply hook ran the pinned binary, the active
+executable is 0.1.10 and is byte for byte the released one, the binary's gate accepts the
+live checkout, native and forwarded commands, exit statuses, the directory hand-back, a
+conditional `wsa` and the pre-9.1 shell function all behave as before, and no state, backup
+or local change was lost. Missing and outdated pointers were exercised in a scratch home:
+each stops with the command that repairs it (127, or 1 for an outdated one), and that
+command repairs it. The detail, separated into host verification, isolated testing and CI,
+is in the evidence file ("0.1.10 released and pinned; the cleaned tree deployed").
+
+**Blockers: none.** Phase 1 is complete as planned.
+
+Open items that are not blockers:
+
+- System provisioning steps skipped on WSL and, for this update, on RHEL (no elevation was
+  requested). The owner's ordinary update at a terminal applies them.
+- Not exercised on the hosts against the cleaned tree: the palette's dispatch (covered by
+  the pty tests through the released binary) and interactive completion on RHEL and Windows.
+- Endpoint protection behaviour was not observed.
+- The limitations listed above, which are the starting point for phase 2 and for the
+  release-policy refinement.
+
 ## Recommendations for phase 2
 
 In the order they would pay back:
