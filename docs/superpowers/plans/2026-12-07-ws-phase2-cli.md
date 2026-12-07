@@ -1,7 +1,10 @@
 # ws in Rust, phase 2: the rest of the CLI
 
-**Status: a plan for the owner's review and approval. Nothing in it is implemented, and no
-stage starts without the owner's word.**
+**Status: approved by the owner on 2026-12-07** as the overall architecture and sequence,
+with the seven decisions of section 12 settled and six refinements written in (transitional
+dispatch, what enforces compatibility, differential method, state and concurrency, the
+final removal, stage sizing). **Stage 2.0 alone is authorised.** No other stage starts
+without the owner's word.
 
 **Goal.** Remove the remaining first-party Python from the `ws` executable and CLI: every
 command `ws` has runs in the Rust program, the forwarding to Python and the old-shell bridge
@@ -181,9 +184,9 @@ fallback copies, so the order matters more than it did:
    This changes `scripts/ws` and `crates/ws/tests` only: under the refined release policy it
    needs no version and publishes nothing. *Owner approves the merge.*
 
-Step 4 must not come before step 2: a tree without the Python for a command, pinned to a
-binary that still forwards it, is refused by that binary's own gate (its forwarding-target
-contract), which is the protection working as intended.
+Step 4 must not come before step 2. What holds that order is stated exactly in section 6a:
+the gate holds part of it, and the rest is held by the deployed pin, a dependency audit and
+tests that run the commands.
 
 One lint rule changes in the preparation stage to allow step 1: today `check_ws` requires
 `core.PORTED` to equal `cli.rs`'s `NATIVE`. It becomes: `PORTED` is a subset of `NATIVE`, and
@@ -201,7 +204,136 @@ every `NATIVE` command not in `PORTED` still has its Python (so nothing is ever 
 | The four shell wrappers and completion functions | they call `ws complete` and read `WS_OUT` | not touched by phase 2 |
 | The end of forwarding | `forward.rs` and the Python lookup go | the binary that forwards nothing is released and pinned before `scripts/ws/wslib` is deleted |
 
+### 6a. What enforces compatibility, and what does not
+
+The gate (`ws check-repo`, the pinned binary's, on every pull request) is not weakened and
+is not asked to do more than it does. For the Python it forwards to, it checks that
+`ws.py`, `cli.py` and `core.py` exist and are not empty, that `cli.py`'s `SUBCOMMANDS`
+names every command that binary forwards, that `"_preview"` appears, and that the text
+`BINARY_NATIVE` appears. That is a check of files, declarations and markers. **It does not
+show that the Python behind a declared command still works**: a tree that keeps the name in
+`SUBCOMMANDS` and deletes the module passes the gate and fails at run time.
+
+So a deletion (step 4) is justified by all of these, each recorded in the stage's evidence,
+and never by a passing `check-repo` alone:
+
+| What must be true | What shows it |
+|---|---|
+| The binary every host runs has the command natively | the pin merged on `main` is the release that made it native, and the deployment check on the three hosts shows that version active |
+| Nothing that remains in Python imports or calls what is deleted | the dependency audit (the AST test of stage 9.2, extended to the modules of this stage), plus a search of the shell-level tests and fixtures, which stage 9.2 showed the AST audit does not see |
+| Every route into the deleted code is redirected or refused, by name | the transitional dispatch tests of section 6b, for each route |
+| The commands still work, through the pinned release, on a tree without the Python | the Python suite, the Nushell checks and the Rust suite through the released binary, nothing skipped; then the host check |
+| No guarantee is lost with the differential tests | the table mapping each deleted test to the Rust test that holds its guarantee |
+
+**Rollback restores a pair, not a pin.** The repository's Python and the pinned binary must
+be a combination that worked on `main` before:
+
+- *Before a stage's deletion* (after steps 1 to 3): reverting the pin pull request is
+  enough. The previous binary forwards the command and the tree still has its Python.
+- *After a stage's deletion* (step 4): reverting the pin alone leaves an older binary
+  forwarding a command to Python that is no longer there. The rollback is to revert the
+  deletion first (restoring the Python and its tests), confirm with the older release's gate
+  **and** the suites through that older release, and only then revert the pin. Each stage's
+  evidence names the two commits to revert and the order, and that sequence is rehearsed in
+  a scratch clone before the deletion is merged.
+- Rolling back never rewrites a release: an older, already published version is pinned
+  again; nothing is republished.
+
+### 6b. Dispatch while both exist
+
+Today's Python dispatcher (`cli._main`) decides in this order: `_preview` (before anything
+else), then `-h`/`--help` (prints the usage text), then whether the first word is one of
+`SUBCOMMANDS`; a first word that is not, or no word at all, is the palette. Only after that
+does it hand a ported command to the binary. So when the palette's Python is deleted,
+adding names to `PORTED` is not enough: four routes do not pass through a command name.
+
+**Routes.** Before any route that is not a command name is ported (so before stage 2.3's
+deletion, as a repository-only change to `cli.py` with its own tests and its own review),
+the dispatcher is restructured to name the route of an invocation first, before it does
+anything else, and to make every later decision on the route. Stage 2.0 does not touch the
+dispatcher. The routes:
+
+| Invocation | Route |
+|---|---|
+| `ws` (no arguments) | `palette` |
+| `ws <words>` where the first word is not a subcommand | `palette` |
+| `ws _preview …` | `_preview` |
+| `ws -h`, `ws --help` | `usage` |
+| `ws <subcommand> …` | that subcommand |
+
+`SUBCOMMANDS` stays complete in `cli.py` until `ws.py` is deleted, and phase 2 adds no
+subcommand name, so a command is never taken for search words by either implementation,
+old or new. (A binary also treats an unknown first word as search words; with a fixed set of
+names, the two always agree on which words are commands.)
+
+**Who serves a route.** Two lists, one rule, the same for commands and for the three routes
+that are not commands:
+
+- the binary tells the Python what it serves itself (`WS_NATIVE`, today command names; from
+  the stage that makes them native it also names `_preview`, `palette` and `usage`);
+- `core.PORTED` lists what the Python no longer has (today commands; extended with the same
+  three names at their step 4).
+
+| Python was started by | Route is in that binary's list | Route is in `PORTED` | What happens |
+|---|---|---|---|
+| a binary | yes | either | handed back to that binary (one hop; it does not forward what it lists) |
+| a binary | no | no | the Python serves it, as now |
+| a binary | no | yes | refused: exit 127, "… is the ws program's now, and the one that started this is too old to have it: `mise -C ~ run update` brings it up to date". The Python does not have it, and the binary that asked does not either |
+| no binary (a shell running `ws.py` itself) | n/a | yes | handed to this host's pointer; with no pointer, 127 with the same update command |
+| no binary | n/a | no | the Python serves it |
+
+The third row is the distinction the owner asked to keep: **a command native in the calling
+binary** goes back to it; **a command only a newer pointer has** is not quietly sent to that
+pointer on the calling binary's behalf. The calling binary is the one the wrapper, a hook or
+a person chose; it is told it is too old.
+
+**No recursion, by construction and by a bound.** A binary never forwards a route it lists,
+so a hand-back ends there. A hand-off to the pointer from a shell running `ws.py` reaches a
+binary that either lists the route (ends) or does not and forwards it back with itself as
+the caller (row three: refused). `WS_DISPATCH_DEPTH` still stops anything else at eight
+hand-offs with exit 70, and its test stays.
+
+**Stage 2.3 in particular** (palette, `_preview`, `usage`; `help` and `actions` moved at
+2.2). After its step 4 the tree has no `palette.py` or `catalog.py`:
+
+| Case | From a current shell (wrapper starts the pointer) | From a shell that runs `ws.py` itself |
+|---|---|---|
+| `ws` with no arguments | the binary's palette | route `palette` is in `PORTED`: the pointer, which draws the palette |
+| `ws <search words>` | the binary's palette with those words | the same, the words passed on unchanged |
+| `ws _preview <dir> <id>` | the binary (fzf was started by the binary and calls it by its own path) | the pointer; in practice only a picker started before the update asks, and it gets the new binary's preview of the same files |
+| `ws --help`, `ws -h` | the binary prints the usage text | route `usage` in `PORTED`: the pointer |
+| a palette pick whose action is a `ws` command still in Python (`open`, `runs`, …) | the binary runs that command through its own dispatch, which forwards it to the Python with itself as the caller; one forward, no palette code involved | the same, after the hand-off to the pointer |
+| preview callbacks of a Python picker (`open --preview`, `runs show`) | `core.self_argv` names the calling binary, which forwards `open` or `runs` to the Python again | the same |
+| the shell hand-back | `WS_OUT` and `WS_SHELL` are inherited through every hop; the native palette writes `insert` and `cd` lines itself, and a forwarded command writes its own | the same; the old wrapper reads the same file |
+| an older binary at the pointer after the tree has moved on | its own safeguard first (below); if it forwards a deleted route, row three: 127 | the pointer is that older binary: the same |
+
+Each cell is a test at stage 2.3, with the old-wrapper fixtures for the right-hand column,
+and one test that no route reaches an import of a deleted module (every route is run with
+the deleted modules absent and must end in a hand-off, a refusal or the Python that
+remains).
+
+**The outdated-binary safeguard, extended.** Since phase 1 a binary older than the
+checkout's pin refuses the commands that judge the checkout ("ws X is older than this
+checkout's pin Y: run mise -C ~ run update", exit 1), and `update`, `--version`,
+`check-repo` and `activate` are never refused, so recovery is always available. As commands
+become native the same rule is applied to each on its merits, decided and tested at its
+stage:
+
+| Command | Refused when the binary is older than the pin? | Why |
+|---|---|---|
+| `update`, `--version`, `check-repo`, `activate` | never | recovery and identity |
+| `complete` | no; it answers from what it has, quietly | a completion must never print an error into a prompt; it changes nothing |
+| `help`, `actions`, the palette, `_preview`, `health` | yes | they interpret the checkout's `actions.toml`, which a newer tree may write in a way an older binary misreads; the palette can run what it reads |
+| `open`, `resume` | yes | they write the registry and start sessions |
+| `runs`, `bench`, `backup`, `services`, `debug` | yes | they write state or act on the host |
+
 ## 7. Stages
+
+If a stage proves too large to review safely (2.3, 2.4 and 2.6 are the candidates), it is
+split into smaller stages with their own releases, proposed to the owner before the work
+is accumulated into one pull request. The number of releases is therefore not fixed: one
+per stage that changes the program, plus any correction a compatibility-sensitive defect
+genuinely needs.
 
 Each stage is independently reviewable, leaves `main` working, and ends at an owner
 decision. "Release" means the established sequence: version bump in the pull request,
@@ -215,7 +347,7 @@ immutable attested release on merge, pin pull request, owner's merge, deployment
   this is the same idea, written for the phase 2 commands.
 - Characterisation of today's behaviour, as tests against the Python, for the first commands
   to move (completion, help, actions): the cases the Rust must then satisfy.
-- The lint rule of section 5 (`PORTED` a subset of `NATIVE`).
+- The lint rule of section 5 (`PORTED` a subset of `NATIVE`, and nothing in neither).
 - The benchmark script and its inputs committed, so each stage measures the same way.
 - **This stage is the real test-only change the release policy is waiting for.** It adds
   independent integration tests under `crates/ws/tests` and nothing under `src`. It is to
@@ -327,7 +459,10 @@ is recorded.
 
 - `FORWARDED` is empty; `forward.rs`, the Python lookup (`WS_PYTHON`, `mise which python3`)
   and the hand-off variables (`WS_SELF`, `WS_NATIVE`, `WS_DISPATCH_DEPTH`) are removed from
-  the program; an unknown command is the palette's search words, as today.
+  the program; an unknown command is the palette's search words, as today. The Windows
+  child supervision is not part of this removal (stage 2.8's note).
+- Version 0.2.0.
+- The no-Python test (stage 2.8's note) is added here and must pass before the release.
 - The gate: its forwarding-target contract has nothing to check for this binary. Its other
   contracts are unchanged.
 - Release, pin, deploy. Until the next stage the Python is still in the tree and is reached
@@ -335,33 +470,97 @@ is recorded.
 
 ### 2.8 Removing the Python (repository only), in two steps
 
-**2.8a: `ws.py` becomes a notice.** `scripts/ws/wslib` and the Python tests of it are
-deleted. `ws.py` is reduced to a few lines, still parseable by Python 3.6, with no imports
+**What is production and what is test infrastructure.** `scripts/ws/ws.py` and
+`scripts/ws/wslib/` are the production Python, and they go. `scripts/ws/tests/` holds two
+kinds of thing, and only one goes:
+
+| In `scripts/ws/tests` | Kind | At 2.8 |
+|---|---|---|
+| Tests that import `wslib` and test its functions (catalogue, dispatch internals, workspace internals, the journal) | tests of production Python | deleted with the code, each guarantee already held by a Rust test (the mapping table of its stage) |
+| `test_wrappers.py` (zsh and bash functions, old and new, and the real binary), `test_hook_tasks.py` (the three hook tasks), `test_mise.py` (the end-to-end run against real mise), `test_fzf.py` (pickers on a pty with the real fzf), the PowerShell profile tests, `helpers.py`, `run_parallel.py`, `old_wrappers/` | test infrastructure for things that stay: shells, hooks, pickers, the whole program | **kept**. They already run `ws` as a program through `WS_BIN`; any that still import `wslib` for a fixture are changed to build the fixture through the binary first |
+
+The kept tests move, in one rename with no content change beyond paths, to `tests/ws/` at
+the top of the checkout (proposed; the place is confirmed at the stage), so that
+`scripts/ws` holds `actions.toml` and, for a time, the notice, and nothing under it is
+mistaken for production code. `scripts/test-ws.sh`, `scripts/ws-suites.sh`, `ws-ci.yml`,
+`scripts/ci-scope.sh` and `check_ci_coverage` follow the path. CI keeps running them through
+the built binary with nothing skipped, and the `pinned-binary` jobs are unchanged. Python
+remains needed to *run these tests*, in CI and on a developer's machine; that is the
+harness, by decision 5, not a requirement of `ws`.
+
+**No Python at run time, shown and not assumed.** A test added at 2.7 and kept for good runs
+every `ws` command and route with no Python anywhere it could be found: `PATH` without
+`python`, `python3` or `wpy`, and a stand-in mise whose `which python` fails and records
+that it was asked. Each command must behave as documented and the stand-in must show that
+mise was never asked for an interpreter. On the hosts, after the 2.7 pin, the same is
+checked once with the real commands under a `PATH` stripped of Python. An external tool the
+user selects (an editor, a debugger, a task a catalogue action runs) may have its own
+dependencies, Python included; that is that tool's concern and is outside this claim.
+
+**Windows child supervision stays.** The supervisor in `core::process` (Ctrl-C left to the
+child, the child taken down if `ws.exe` is killed) was written for forwarding to Python,
+but the need is not Python's: the native palette, pickers, editor, `runs start` and the
+session tools are all children `ws.exe` starts and waits for at a console. It is kept, its
+tests are re-pointed from a Python child to a native one, and nothing in 2.7 removes it.
+
+**2.8a: `ws.py` becomes a notice.** `scripts/ws/wslib` and the tests of production Python
+are deleted (the table above). `ws.py` is reduced to a few lines, still parseable by Python 3.6, with no imports
 from the package: it prints one line to stderr, "this shell's ws is from before an update:
 open a new shell (or `exec $SHELL`) to get the current one", and then runs this host's
 pointer with the same arguments and returns its status, so a stale shell keeps working while
-it says so. `PORTED`, the bridge tests and `tests/old_wrappers/` reduce to that one
+it says so. `PORTED`, the bridge tests and `old_wrappers/` reduce to that one
 behaviour. Lint's rules about the Python (the 3.6 parse, every `.py` compiles) reduce to
-this file.
+this file. No current wrapper depends on it: lint already refuses a wrapper that names
+`ws.py` or asks mise for an interpreter, and that check stays. Only a shell still holding a
+pre-9.1 function reaches the notice, and for that shell alone it uses Python.
 
-**2.8b: `ws.py` is deleted**, with `tests/old_wrappers/`, after an interval the owner
-chooses (section 12). A shell still open from before stage 9.1 then gets Python's "can't
+**2.8b: `ws.py` is deleted**, with `old_wrappers/` and the bridge tests, no sooner than two
+weeks after every host has deployed 2.8a, and only on the owner's explicit approval
+(decision 4). A shell still open from before stage 9.1 then gets Python's "can't
 open file" and exit 2. That is the only user-visible break in phase 2, it affects only
 shells older than the deployment of stage 9.1 (2026-12-06), and 2.8a will have told them.
 
-With 2.8b: `scripts/ws` holds `actions.toml` only; `scripts/test-ws.sh`, `ws-suites.sh` and
-the CI steps that run the Python suite go or shrink to what remains (section 8); README,
-`CLAUDE.md` and the design's phase table are updated.
+With 2.8b: `scripts/ws` holds `actions.toml` only; the kept tests are where 2.8a put them
+and still run in CI; README, `CLAUDE.md` and the design's phase table are updated.
 
 ## 8. Tests
 
 **Differential, before any deletion.** Stage 2.0's harness, extended at each stage with that
-stage's commands: same scratch home, same stand-in tools, Python and Rust side by side;
-stdout, stderr, exit status and resulting state compared, with what legitimately differs
-(temporary paths, times) normalised and each normalisation listed. A command's Python is
-deleted only when its differential set passes on Linux and Windows CI and the stage's pin is
-merged. The differential tests are deleted with the Python they compared, and each guarantee
-they held is mapped to a Rust test first, as stage 9.2 did (a table per stage).
+stage's commands. Its rules:
+
+- **Two isolated worlds, built identically.** Each case is a function that builds a scratch
+  home, checkout, state and configuration. It is called twice, into two separate
+  directories, and each implementation runs in its own. The two never share a file that
+  either can write, and they are never run one after the other against the same fixture.
+  This holds for read-only commands too, so that the rule has no exceptions to remember.
+- **What is compared:** stdout, stderr and the exit status; the argv, working directory and
+  selected environment of every external program started (the stand-ins record them); the
+  shell hand-back file (`WS_OUT`); and the resulting state as a listing of every file under
+  the scratch root with its content and, on Unix, its mode.
+- **Normalisation is a named list, and a short one.** The only differences removed are ones
+  that must differ between two correct runs: the scratch directory's own path, and, where a
+  command writes them, times and random ids. Each is replaced by a fixed token by a named
+  rule, each rule is listed in the harness with the reason, and a test of the harness
+  itself shows that a real difference in the same position is still reported (a wrong
+  path under the scratch root, a different count, a different word). Nothing is normalised
+  by pattern across whole outputs.
+- **The Python side is the Python.** Since stage 9.1 a `ws.py` that nobody's binary started
+  sends ported commands to the pointer, and a binary given a command it owns never asks the
+  Python. So the harness starts the Python explicitly (the interpreter and `ws.py`, with no
+  `WS_SELF`), only for commands the Python still implements, and proves which side
+  answered: the Rust side runs with no interpreter reachable (a `WS_PYTHON` that fails if
+  started), the Python side with no `ws` binary reachable (a scratch home has no pointer,
+  and a hand-off would exit 127). A case whose two sides turn out to be the same
+  implementation fails for that reason.
+- **Windows is covered only where it is really run.** The stand-in programs are the Rust
+  `wsfake` binary the Rust suite already builds for both platforms, not shell scripts, so a
+  case that uses them runs natively on Windows CI. A case that needs a Bash-only stand-in
+  is marked Unix-only and is reported as such; it is not counted as Windows coverage.
+
+A command's Python is deleted only when its differential set passes on Linux and Windows
+CI and the conditions of section 6a hold. The differential tests are deleted with the
+Python they compared, and each guarantee they held is mapped to a Rust test first, as stage
+9.2 did (a table per stage).
 
 **The Python tests that exist today** (99, in `scripts/ws/tests`): each is either a test of
 Python code that is being deleted, in which case its guarantee moves to a Rust test of the
@@ -392,6 +591,41 @@ picker cancelled; Ctrl-C while a child runs; no terminal. The rule from phase 1 
 nothing a person wrote is overwritten unseen, writes are atomic, private things stay
 private (0700 and 0600), and a file `ws` cannot use is reported, not replaced.
 
+### State and concurrency
+
+Atomic replacement keeps a reader from seeing half a file. It does not stop two writers
+that each read, change and write from losing one of the changes. The plan does not claim
+otherwise:
+
+- **The workspace registry (`workspaces.json`).** Today's Python reads it, adds or moves one
+  entry and writes it back atomically, with no lock: two `ws open` at the same moment can
+  lose one "last opened" entry. That is today's behaviour and its cost is small (an
+  ordering hint, rebuilt on the next open). Stage 2.4 first **characterises** it with
+  tests: two Python writers, two Rust writers, and one of each, on one file, recording what
+  is lost and that the file is always whole and readable by both. The Rust `open` then
+  matches the Python (same format, atomic replacement, no lock) while both can write.
+  If a stronger guarantee is wanted, it needs either a lock both implementations take
+  (a change to the Python) or to wait until the Python `open` is gone; either is **put to
+  the owner as its own proposal before anything is implemented**. No lock file, lock
+  protocol or format change is introduced silently.
+- **Run and benchmark records.** Each record is its own directory, so there is no shared
+  file to lose. The Rust store creates the directory exclusively (create, fail if it
+  exists) and on a collision retries with a new random suffix, a bounded number of times,
+  then fails with a message; it never reuses or merges into an existing directory. Kept
+  exactly: the name `YYYYmmdd-HHMMSS-ffffff-<12 hex>` in UTC, so that names sort
+  chronologically and `latest` is the newest; `id` equal to the directory name; 0700
+  directories and 0600 files; and every record already on a host stays readable (the
+  characterisation set includes records written by the current Python, and a record with
+  fields this version does not know).
+- **Host identity.** "Is this run still running" compares the record's `host` with this
+  host's name. The Rust value must equal what Python's `platform.node()` returns, or runs
+  recorded before the change would all look foreign. This is verified on each supported
+  host, not assumed: WSL, the RHEL 8.10 host with its directory-backed account, and Windows
+  11, by running both and comparing, with the result recorded at stage 2.5. If they differ
+  on any host (a fully qualified name on one side, case on Windows), the difference is
+  resolved towards what the existing records hold.
+- **Notes, generated layouts, service files:** single-writer by nature; written atomically.
+
 ## 9. Performance
 
 Measured at every stage for the commands it moved, with the phase 1 method: hyperfine, 5
@@ -409,11 +643,13 @@ where the time goes, not changed.
 
 ## 10. Recovery
 
-- Every stage is revertible by reverting its pin: the previous binary forwards the command
-  and the tree at that commit still has its Python (that is what step 4's ordering
-  guarantees until the deletion).
-- After a deletion (step 4), going back means reverting the deletion and the pin together;
-  the gate refuses the half-way state, so it cannot be deployed by accident.
+- Rollback restores a compatible pair of repository and pin, in the order section 6a gives:
+  before a stage's deletion, reverting the pin is enough; after it, the deletion is
+  reverted first and verified with the older release, and only then the pin. Reverting
+  only the pin after a deletion is not a rollback.
+- The gate catches some half-way states (a forwarded command no longer declared) and not
+  others (a declared command whose module is gone). The suites through the release to be
+  pinned are what show a combination works.
 - A host whose pointer is missing or older than the pin gets today's messages and exit
   statuses (127; 1 with "run mise -C ~ run update"), and `ws update` keeps working.
 - State needs no recovery step: no format changes, and both implementations read what the
@@ -435,35 +671,24 @@ Phase 2 is complete when: `cli::FORWARDED` is empty in the pinned binary; `scrip
 no Python but, until 2.8b, the notice; no `ws` command starts a Python; the three hosts run
 that binary; and the assessment for phase 2 is accepted.
 
-## 12. Decisions for the owner
+## 12. Decided by the owner (2026-12-07)
 
-1. **The order.** As asked, with three dependency-driven adjustments: read-only workspace
-   discovery moves up into the completion stage; the record store and `runs`/`bench` come
-   before `resume`, which needs both; and the palette (2.3) comes before `open` (2.4) as
-   listed. Approve, or reorder.
-2. **`--help` text of the option-parsing commands** (`open`, `runs`, `bench`, `resume`,
-   `backup`, `services`, `debug`). The Python's is generated by `argparse`. Proposed: the
-   same options, descriptions, exit statuses (0 for help, 2 for misuse) and the first usage
-   line, written by hand, without reproducing argparse's line wrapping byte for byte.
-   `argparse` also accepts unambiguous abbreviations of long options (`--li` for `--list`);
-   proposed: keep that, since it is behaviour someone may rely on. The alternative for both
-   is byte-identical output, at a real cost in code.
-3. **`actions.toml` stays at `scripts/ws/actions.toml`** through phase 2 (section 6), leaving
-   a `scripts/ws` directory with one data file in it. Moving it is cheap later and needs a
-   release first.
-4. **The interval between 2.8a and 2.8b**: how long a stale shell is told to reload before
-   `ws.py` goes. Proposed: until every host has been updated past 2.8a and at least two
-   weeks have passed; or never delete the notice, at the cost of one small Python file that
-   only stale shells reach.
-5. **The test harness stays Python through phase 2** (section 8), as a CI tool. The
-   alternative, porting the wrapper and pty tests to Rust, needs a pty in Rust tests (a
-   dev-dependency or raw calls) and is better weighed with phase 6.
-6. **No new dependencies**, with two things done by hand: the record id's random suffix from
-   the standard library's randomly seeded hasher (uniqueness, not secrecy; the name is
-   already time-ordered), and the host name from the system call on Unix and the
-   environment on Windows, held equal to what Python recorded by a differential test.
-7. **Version numbers**: continue 0.1.x through phase 2, one release per stage 2.1 to 2.7
-   (seven), or mark the end of forwarding (2.7) as 0.2.0.
+1. **The order** as proposed, with read-only workspace discovery in the completion stage
+   and the record store ahead of `resume`.
+2. **Arguments.** Existing semantics, options, unambiguous abbreviations of long options,
+   the handling of ambiguous ones, and exit statuses are preserved. Help text for the
+   `argparse`-based commands is written by hand; `argparse`'s line wrapping is not
+   reproduced byte for byte.
+3. **`actions.toml` stays at `scripts/ws/actions.toml`** throughout phase 2.
+4. **The reload notice** stays for at least two weeks after every host has deployed the
+   notice stage (2.8a). Deleting it (2.8b) needs the owner's explicit approval.
+5. **Python remains a development and CI test-harness language.** Removing the production
+   runtime dependency does not mean rewriting working test infrastructure.
+6. **Dependencies:** existing ones and the standard library are preferred. A dependency that
+   materially improves correctness, portability or maintainability may be proposed at the
+   stage that needs it.
+7. **Versions:** 0.1.x through the intermediate stages; **0.2.0 for stage 2.7**, the end of
+   Python forwarding.
 
 ## 13. Risks
 
@@ -475,7 +700,7 @@ that binary; and the assessment for phase 2 is accepted.
 | TOML read by a different parser (`tomllib` then, the `toml` crate now) | the differential set includes the real `actions.toml` and preference files with every construct they use; a file one accepts and the other refuses is a finding |
 | A stage's Rust is released and found wrong after the pin | revert the pin (section 10); the Python is still there until step 4 |
 | The work is larger than phase 1 suggests: about 2,300 lines of Python, and phase 1's ratio was three and a half lines of Rust for one of Python | stages are sized so that each is reviewable alone; the plan does not promise a line count |
-| More releases | seven, each with a real change to the program; test-only work no longer adds any |
+| More releases | one per stage that changes the program (seven as staged, more if a stage is split or a correction is needed); test-only work no longer adds any |
 
 ## 14. Not in phase 2
 
