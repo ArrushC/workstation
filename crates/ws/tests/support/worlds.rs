@@ -8,7 +8,8 @@
 //!
 //! What a run yields, all of it compared: stdout, stderr, the exit status, every call made
 //! to a stand-in program (argv, and the variables asked for), the shell hand-back file
-//! (`WS_OUT`), and every file under the world afterwards with its content and mode.
+//! (`WS_OUT`), and everything under the world afterwards: each file byte for byte, each
+//! directory, each link's target, with Unix permission bits (`Content`).
 //!
 //! The checkout in each world holds a copy of the Python (`scripts/ws/ws.py`, `wslib`) and
 //! a fixture catalogue, so "the Python" is started explicitly and reads nothing of the real
@@ -77,7 +78,37 @@ pub struct Seen {
     pub calls: BTreeMap<String, String>,
     pub hand_back: String,
     /// Path under the world to (content, mode).
-    pub state: BTreeMap<String, (String, u32)>,
+    pub state: BTreeMap<String, (Content, u32)>,
+}
+
+/// What is at a path under a world afterwards, kept exactly.
+///
+/// A file is its bytes, compared as bytes: nothing is decoded, and no line ending is
+/// changed, so two files that differ in one byte (an invalid UTF-8 sequence, `\r\n` for
+/// `\n`) differ here. The single change made to them is the one two correct runs in two
+/// directories need: the world's own path, as a sequence of bytes, is replaced by `ROOT`
+/// (a registry holds the paths of the projects it lists). A directory is itself an entry,
+/// and a link is where it points.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Content {
+    File(Vec<u8>),
+    Directory,
+    Link(String),
+}
+
+impl std::fmt::Debug for Content {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Content::Directory => write!(f, "(directory)"),
+            Content::Link(target) => write!(f, "(link to {target})"),
+            // As text where it is text, so a difference can be read; as bytes where it is
+            // not, so two different invalid sequences are not shown as the same thing.
+            Content::File(bytes) => match std::str::from_utf8(bytes) {
+                Ok(text) => write!(f, "{text:?}"),
+                Err(_) => write!(f, "{} bytes, not UTF-8: {bytes:02x?}", bytes.len()),
+            },
+        }
+    }
 }
 
 impl World {
@@ -297,19 +328,25 @@ impl World {
         let mut calls = BTreeMap::new();
         let mut state = BTreeMap::new();
         self.list(&self.root, &mut state);
+        // A stand-in's record of its calls and the hand-back file are text ws or a test
+        // program wrote for a reader: they are compared as text, line endings made `\n`.
+        let as_text = |content: &Content| match content {
+            Content::File(bytes) => String::from_utf8_lossy(bytes).replace("\r\n", "\n"),
+            other => format!("{other:?}"),
+        };
         for (path, (content, _)) in &state {
             if let Some(name) = path
                 .strip_prefix("fake/")
                 .and_then(|p| p.strip_suffix(".calls"))
             {
-                calls.insert(name.to_string(), content.clone());
+                calls.insert(name.to_string(), as_text(content));
             }
         }
         // The stand-ins' own files and the hand-back file are reported on their own.
         state.retain(|path, _| !path.starts_with("fake/") && !path.starts_with("bin/"));
         let hand_back = state
             .remove("out/ws-out")
-            .map(|(content, _)| content)
+            .map(|(content, _)| as_text(&content))
             .unwrap_or_default();
         Seen {
             code: output.status.code().unwrap_or(-1),
@@ -321,7 +358,7 @@ impl World {
         }
     }
 
-    fn list(&self, dir: &Path, into: &mut BTreeMap<String, (String, u32)>) {
+    fn list(&self, dir: &Path, into: &mut BTreeMap<String, (Content, u32)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let meta = path.symlink_metadata().unwrap();
@@ -330,12 +367,8 @@ impl World {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
-            if meta.is_dir() {
-                // A directory is an entry too: an empty one a side creates is a difference.
-                into.insert(format!("{name}/"), ("(directory)".to_string(), 0));
-                self.list(&path, into);
-                continue;
-            }
+            // The permission bits, on Unix. On Windows this is 0 for everything: access
+            // there is by ACL, which these bits say nothing about and this does not compare.
             #[cfg(unix)]
             let mode = {
                 use std::os::unix::fs::PermissionsExt;
@@ -343,20 +376,56 @@ impl World {
             };
             #[cfg(not(unix))]
             let mode = 0;
+            if meta.is_dir() {
+                // A directory is an entry too, with its own permissions: an empty one a
+                // side creates, or one made 0755 where the other made it 0700, differs.
+                into.insert(format!("{name}/"), (Content::Directory, mode));
+                self.list(&path, into);
+                continue;
+            }
             let content = if meta.file_type().is_symlink() {
                 let target = std::fs::read_link(&path).unwrap_or_default();
-                format!("(link to {})", self.normalise(&target.to_string_lossy()))
+                Content::Link(self.normalise(&target.to_string_lossy()))
             } else {
-                self.normalise(&String::from_utf8_lossy(&std::fs::read(&path).unwrap()))
+                Content::File(self.rooted(&std::fs::read(&path).unwrap()))
             };
             into.insert(name, (content, mode));
         }
     }
 
-    /// The one normalisation: this world's own path, however it is written (as the OS
-    /// writes it, with forward slashes, or with the backslashes doubled as JSON writes
-    /// them), becomes `ROOT`. Line endings are made `\n`, because Windows programs write
-    /// `\r\n`. Nothing else is changed: not a path under the root, not a count, not a word.
+    /// `bytes` with this world's own path replaced by `ROOT`, and nothing else touched: no
+    /// decoding, no line endings. The spellings are the ones `normalise` knows.
+    pub fn rooted(&self, bytes: &[u8]) -> Vec<u8> {
+        let native = self.root.display().to_string();
+        let mut out = bytes.to_vec();
+        for spelling in [
+            native.replace('\\', "\\\\"),
+            native.replace('\\', "/"),
+            native.clone(),
+        ] {
+            let needle = spelling.as_bytes();
+            let mut replaced = Vec::with_capacity(out.len());
+            let mut at = 0;
+            while at < out.len() {
+                if out[at..].starts_with(needle) {
+                    replaced.extend_from_slice(ROOT.as_bytes());
+                    at += needle.len();
+                } else {
+                    replaced.push(out[at]);
+                    at += 1;
+                }
+            }
+            out = replaced;
+        }
+        out
+    }
+
+    /// For what a program prints (stdout, stderr), which is text: this world's own path,
+    /// however it is written (as the OS writes it, with forward slashes, or with the
+    /// backslashes doubled as JSON writes them), becomes `ROOT`, and line endings are made
+    /// `\n`, because a Windows program's text streams write `\r\n`. Nothing else is
+    /// changed: not a path under the root, not a count, not a word. Files left on disk are
+    /// not passed through this (`rooted`): their line endings are part of what they are.
     pub fn normalise(&self, text: &str) -> String {
         let native = self.root.display().to_string();
         let mut out = text.replace("\r\n", "\n");

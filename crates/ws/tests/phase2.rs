@@ -25,7 +25,7 @@ mod worlds;
 
 use std::path::{Path, PathBuf};
 
-use worlds::{HANDED_ON, ROOT, Seen, World, differences, python};
+use worlds::{Content, HANDED_ON, ROOT, Seen, World, differences, python};
 
 /// Where a snapshot is valid. The fixture catalogue filters by OS, so `help` and `actions`
 /// differ between the two, and so does any output that prints a path (separators). The
@@ -833,18 +833,15 @@ fn every_kind_of_difference_is_reported() {
                 .insert("mise".to_string(), "dot\tstatus\n".to_string());
         }),
         ("state: home/.config/mise/README.md", &|s| {
-            s.state
-                .get_mut("home/.config/mise/README.md")
-                .unwrap()
-                .0
-                .push('x');
+            s.state.get_mut("home/.config/mise/README.md").unwrap().0 =
+                Content::File(b"changed".to_vec());
         }),
         ("state: home/.config/mise/README.md", &|s| {
             s.state.get_mut("home/.config/mise/README.md").unwrap().1 = 0o600;
         }),
         ("state: state/new", &|s| {
             s.state
-                .insert("state/new".to_string(), (String::new(), 0o644));
+                .insert("state/new".to_string(), (Content::File(Vec::new()), 0o644));
         }),
     ];
     for (want, change) in cases {
@@ -870,6 +867,124 @@ fn every_kind_of_difference_is_reported() {
         assert_eq!(found.len(), 1, "{found:#?}");
         assert!(found[0].contains("(link to one)") && found[0].contains("(link to two)"));
     }
+}
+
+/// Files left behind are compared as the bytes they are. Two files that differ only in an
+/// invalid UTF-8 sequence, or only in their line endings, are different files; a text
+/// decoding would have shown the first pair as the same replacement character, and a
+/// line-ending normalisation would have hidden the second.
+#[test]
+fn files_are_compared_byte_for_byte() {
+    let state_of = |name: &str, bytes: &[u8]| {
+        let world = World::build("bytes", name, &nothing);
+        std::fs::write(world.root.join("state").join("blob"), bytes).unwrap();
+        world.binary_alone("zsh", &["--version"])
+    };
+    let same = differences(
+        "a",
+        &state_of("same-a", b"caf\xc3\xa9\n"),
+        "b",
+        &state_of("same-b", b"caf\xc3\xa9\n"),
+    );
+    assert!(same.is_empty(), "{same:#?}");
+    for (name, left, right) in [
+        ("invalid-utf8", &b"name \xff\n"[..], &b"name \xfe\n"[..]),
+        ("lone-continuation", b"\x80", b"\xbf"),
+        ("truncated-sequence", b"caf\xc3", b"caf\xe2"),
+        ("crlf", b"one\r\ntwo\r\n", b"one\ntwo\n"),
+        ("one-crlf", b"one\ntwo\r\n", b"one\ntwo\n"),
+        ("final-newline", b"one\n", b"one"),
+        ("nul", b"a\0b", b"ab"),
+    ] {
+        let found = differences(
+            "a",
+            &state_of(&format!("{name}-a"), left),
+            "b",
+            &state_of(&format!("{name}-b"), right),
+        );
+        assert_eq!(found.len(), 1, "{name}: {found:#?}");
+        assert!(
+            found[0].starts_with("state: state/blob"),
+            "{name}: {found:#?}"
+        );
+    }
+    // The two invalid sequences are shown as what they are, not as one replacement mark.
+    let found = differences(
+        "a",
+        &state_of("shown-a", b"\xff"),
+        "b",
+        &state_of("shown-b", b"\xfe"),
+    );
+    assert!(
+        found[0].contains("[ff]") && found[0].contains("[fe]"),
+        "{found:#?}"
+    );
+
+    // The one thing replaced in a file is the world's own path, as bytes, and only that:
+    // a registry naming a project under each world is the same registry; one naming a
+    // different project is not; and bytes around the path are kept as they are.
+    let registry = |name: &str, project: &str, ending: &[u8]| {
+        let world = World::build("bytes", name, &nothing);
+        let mut bytes = world.root.join(project).display().to_string().into_bytes();
+        bytes.extend_from_slice(ending);
+        std::fs::write(world.root.join("state").join("blob"), bytes).unwrap();
+        world.binary_alone("zsh", &["--version"])
+    };
+    let (a, b) = (
+        registry("root-a", "alpha", b"\xff\r\n"),
+        registry("root-b", "alpha", b"\xff\r\n"),
+    );
+    assert!(differences("a", &a, "b", &b).is_empty());
+    assert_eq!(
+        a.state["state/blob"].0,
+        Content::File(
+            [
+                ROOT.as_bytes(),
+                std::path::MAIN_SEPARATOR_STR.as_bytes(),
+                b"alpha\xff\r\n"
+            ]
+            .concat()
+        )
+    );
+    let other = registry("root-c", "beta", b"\xff\r\n");
+    assert_eq!(differences("a", &a, "c", &other).len(), 1);
+    let ending = registry("root-d", "alpha", b"\xff\n");
+    assert_eq!(differences("a", &a, "d", &ending).len(), 1);
+}
+
+/// A directory's permission bits are compared on Unix: one side making a private
+/// directory 0755 where the other makes it 0700 is a difference. (On Windows the bits are
+/// not a thing a directory has; access there is by ACL, which this harness does not read.)
+#[cfg(unix)]
+#[test]
+fn directory_permissions_are_compared() {
+    use std::os::unix::fs::PermissionsExt;
+    let with_mode = |name: &str, mode: u32| {
+        let world = World::build("dir-mode", name, &nothing);
+        let dir = world.root.join("state").join("runs");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        world.binary_alone("zsh", &["--version"])
+    };
+    let private = with_mode("private", 0o700);
+    assert_eq!(private.state["state/runs/"], (Content::Directory, 0o700));
+    assert!(differences("a", &private, "b", &with_mode("private-too", 0o700)).is_empty());
+    let found = differences("a", &private, "b", &with_mode("open", 0o755));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with("state: state/runs/"), "{found:#?}");
+    assert!(
+        found[0].contains("448") && found[0].contains("493"),
+        "{found:#?}"
+    ); // 0o700, 0o755
+    // And a file's, as before.
+    let world = World::build("dir-mode", "file", &nothing);
+    let file = world.root.join("state").join("secret");
+    std::fs::write(&file, "x").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        world.binary_alone("zsh", &["--version"]).state["state/secret"].1,
+        0o600
+    );
 }
 
 /// Which side answered is shown, not assumed. A command the binary runs itself never

@@ -24,10 +24,22 @@ manifest, no lock file and no workflow is changed.
   that "the project the current directory is in" is always that checkout (never counted as
   a project) and never something above the temporary directory. The suite passes with the
   temporary directory inside a repository.
-- **One normalisation:** the world's own path, however written (native, forward slashes,
-  JSON-doubled backslashes), becomes `<ROOT>`; line endings become `\n`. A test holds it to
-  that: a different path under the root, a different number, a different word, a different
-  time and a path outside the root all stay different.
+- **Two kinds of comparison, kept apart.**
+  - *What a program prints* (stdout, stderr, and the stand-ins' call records and the
+    hand-back file, which are text written for a reader) is compared as text: the world's
+    own path, however written (native, forward slashes, JSON-doubled backslashes), becomes
+    `<ROOT>`, and `\r\n` becomes `\n`, because a Windows program's text streams write it.
+    A test holds this to hide nothing else: a different path under the root, a different
+    number, word or time, and a path outside the root all stay different.
+  - *What is left on disk* is compared as bytes. Nothing is decoded and no line ending is
+    touched; the single replacement is the world's own path, as a byte sequence. A test
+    shows that two files differing only in an invalid UTF-8 sequence, in `\r\n` against
+    `\n`, in a final newline or in a NUL are reported, that the two invalid sequences are
+    shown as different bytes, and that bytes around a replaced path are kept.
+- **Permissions.** Unix permission bits are recorded for files and for directories (a
+  directory made 0755 on one side and 0700 on the other is a difference, with a test). On
+  Windows the bits are recorded as 0 for everything: access there is by ACL, which the
+  harness does not read, and no equivalence is claimed.
 - **Which side answered is observed on every case.** The Python is started as itself
   (interpreter and `ws.py`, no `WS_SELF`), in a world with no active `ws` at either place
   one could be: `~/.local/bin/ws` under the scratch home, and on Windows
