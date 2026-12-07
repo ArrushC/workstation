@@ -78,9 +78,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   if they can't).
 - The four hook files are the forms the pinned `ws` knows, byte for byte: `tasks/dotfiles-
   snapshot`, `tasks/dotfiles-baseline`, `scripts/ws-dotfiles-snapshot.ps1`, `scripts/ws-dotfiles-
-  baseline.ps1` are copies of `crates/ws/tests/fixtures/hooks/` (`check_ws_hooks`), and the two
+  baseline.ps1` are copies of `crates/ws/src/hooks/` (`check_ws_hooks`), and the two
   `-win` tasks' `run_windows` are fixed text. `ws check-repo` (CI's `pinned-binary-*` jobs)
-  refuses a tree where any differs, a comment included. To change one: change the fixture,
+  refuses a tree where any differs, a comment included. To change one: change the embedded form,
   release a `ws` that knows it, merge its pin, then copy it. The same goes for a new `[env]`
   variable, `[settings]` key or top-level table in a config (allow-lists in `checkrepo.rs`).
 - `ws activate` is on `post-tools` on both OSes (`tasks/ws-activate`,
@@ -312,8 +312,12 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - The dotfile commands (`edit`, `diff`, `status`, `record`, `update`, `baseline`, `apply`,
   `reconcile`) exist only in the binary (`crates/ws/src/dotfiles/`, `commands.rs`); the Python has
   no copy. `scripts/ws` is what the binary forwards to: the palette, `open`, `help`, completion,
-  `runs`/`bench`/`resume`/`backup`/`services`/`debug`/`health`. A change under `crates/ws` (tests
-  included) needs a version bump, a release and its pin.
+  `runs`/`bench`/`resume`/`backup`/`services`/`debug`/`health`. A change that can affect the
+  executable (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain and cargo
+  config, `ws-release.yml`: `RELEASE_INPUTS`) needs a version bump, a release and its pin. A change
+  only under `crates/ws/tests` needs none. A `#[cfg(test)]` module in `src` counts as `src`. What
+  the program embeds lives in `src` (`src/hooks`); nothing in `src` or `build.rs` may reach outside
+  it (`wsdev::boundary`, a safeguard, not a proof).
 - One catalogue: `actions.toml` feeds the palette and `wsh` (`ws help`) in all four shells; never
   put a cheatsheet back in an rc file (`check_ws`). ASCII only (PowerShell 5.1 consoles).
 - Workflow logic lives in ws, not in the four profiles: every shell's `wsa` is one line calling

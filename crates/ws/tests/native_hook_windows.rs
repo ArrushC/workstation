@@ -1,4 +1,4 @@
-//! The stage 8 Windows hook wrappers (`tests/fixtures/hooks/ws-dotfiles-*.ps1`) under the
+//! The stage 8 Windows hook wrappers (`src/hooks/ws-dotfiles-*.ps1`) under the
 //! real, pinned mise on Windows: a real `mise bootstrap --only dotfiles` in a scratch home
 //! whose config pins `ws` and declares the two hook tasks exactly as `check-repo` knows
 //! them, with the pinned "release" standing in mise's own install directory.
@@ -58,7 +58,7 @@ impl Host {
             dir,
             mise: mise.to_path_buf(),
         };
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/hooks");
         // mise on Windows asks the system for the home directory and takes no word from the
         // environment, so `~` in a dotfile target would be the runner's own profile. The
         // target is written out in full instead, inside the scratch home.

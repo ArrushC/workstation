@@ -323,3 +323,27 @@ One pull request, release 0.1.11, then its pin:
 4. documentation: README ("Releasing"), `CLAUDE.md`, the design's section 6.2.
 
 Phase 2 is not part of this and is not started.
+
+## As implemented (release 0.1.11)
+
+One commit moves the five files (their SHA-256 unchanged), updates every reader, narrows
+`RELEASE_INPUTS` and the workflow filter, and makes the production build `--bin ws`.
+
+- The guard is `wsdev::boundary` (`crates/wsdev/src/boundary.rs`), run on the checkout and
+  on scratch layouts by `crates/wsdev/tests/boundary.rs`.
+- The rule is run for real on scratch git repositories by
+  `crates/wsdev/tests/release_rule.rs`: eleven production changes each need a higher
+  version and are `conflict` against a published one; seven test-only changes need neither
+  and are `duplicate`; `stale`; a run of releases with test-only changes between them; and
+  the move itself against a tag with the old layout.
+- On a scratch clone of this repository with its real tags: the reorganisation with the
+  version left at 0.1.10 fails the version check and is `conflict`; at 0.1.11 it passes and
+  is `publish`; after a (scratch) 0.1.11 tag, changes to an integration test, a new test
+  fixture, a support program and `wsdev` together pass and are `duplicate`; an embedded
+  hook form, a `#[cfg(test)]` module in a source file, and a lock change made for `wsdev`
+  alone each fail and are `conflict`.
+- The released 0.1.10 gate accepts the reorganised tree.
+
+Looking back with the new list: between `ws-v0.1.7` and `ws-v0.1.8` nothing under
+`crates/ws/src` changed, so 0.1.8 would not have been needed. 0.1.10 would still have been:
+it added a test inside `src/dotfiles/diffs.rs`, which section 3 keeps as a release input.

@@ -192,11 +192,14 @@ cannot change.
 ### 6.2 Version and release policy
 
 - The version in `crates/ws/Cargo.toml` is an ordering, not an API promise.
-- **Release inputs** are everything that can change the shipped executable: `crates/ws/**`
-  (sources, `build.rs`, and every embedded file, which must live there), the workspace
-  `Cargo.toml` (profiles and build settings), `Cargo.lock`, `rust-toolchain.toml`,
-  `.cargo/config.toml`, and the release workflow file. `crates/wsdev/**`, dotfiles, configs and
-  docs are not. The list is one constant that the check and the workflow's path filter both
+- **Release inputs** are everything that can change the shipped executable:
+  `crates/ws/src/**` (sources and every embedded file, which must live there),
+  `crates/ws/build.rs`, `crates/ws/Cargo.toml`, the workspace `Cargo.toml` (profiles and
+  build settings), `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml`, and the
+  release workflow file. `crates/ws/tests/**` (integration tests, their support programs
+  and fixtures only tests read), `crates/wsdev/**`, dotfiles, configs and docs are not.
+  (Refined on 2026-12-07: `2026-12-07-ws-release-policy-design.md`. Until then all of
+  `crates/ws` was an input, and test-only changes caused releases 0.1.8 and 0.1.10.) The list is one constant that the check and the workflow's path filter both
   read. (A `Cargo.lock` change made only for `wsdev` still counts: a rare, harmless release.)
 - **Rule:** if the release inputs differ from those at the highest published tag, the declared
   version must be greater than that tag's. The check runs in CI with tags fetched, on PRs

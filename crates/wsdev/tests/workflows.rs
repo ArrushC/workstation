@@ -27,7 +27,7 @@ fn release_workflow_paths_match_inputs() {
     let inputs: BTreeSet<String> = RELEASE_INPUTS
         .iter()
         .map(|p| match *p {
-            "crates/ws" => "crates/ws/**".to_string(),
+            "crates/ws/src" => "crates/ws/src/**".to_string(),
             other => other.to_string(),
         })
         .collect();
@@ -154,6 +154,52 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
             "{read} is a release input"
         );
     }
+}
+
+/// The production build compiles the one binary it ships and nothing else of the package:
+/// `wsfake` and `wsstore` (tests/support) are for the test suites, which build them themselves.
+#[test]
+fn the_release_build_names_the_one_binary_it_ships() {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ws-release.yml"),
+    )
+    .unwrap();
+    let builds: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#') && line.contains("cargo build"))
+        .collect();
+    assert_eq!(builds.len(), 1, "{builds:?}");
+    assert!(
+        builds[0].ends_with(r#"cargo build --release --locked -p ws --bin ws --target "$TARGET""#),
+        "{}",
+        builds[0]
+    );
+}
+
+/// Tests are not release inputs, and they still run: a change under `crates/ws/tests`
+/// (or anywhere else in the workspace) starts the CI workflow, on a pull request and on main.
+#[test]
+fn ci_runs_for_a_test_only_change() {
+    let doc = workflow("ws-ci.yml");
+    for event in ["pull_request", "push"] {
+        let filter: Vec<String> = doc["on"][event]["paths"]
+            .as_sequence()
+            .expect("paths is a list")
+            .iter()
+            .map(|p| p.as_str().unwrap().to_string())
+            .collect();
+        assert!(
+            filter.iter().any(|p| p == "crates/**"),
+            "{event}: {filter:?}"
+        );
+    }
+    assert!(
+        !RELEASE_INPUTS
+            .iter()
+            .any(|input| input.starts_with("crates/ws/tests")),
+        "a path under crates/ws/tests is a release input"
+    );
 }
 
 /// The CI workflow has to run for every release input too, or a change could merge untested.

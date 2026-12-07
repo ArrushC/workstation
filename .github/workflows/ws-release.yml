@@ -3,7 +3,8 @@ name: ws-release
 # then proposes the pin (design: docs/superpowers/specs/2026-12-04-ws-rust-design.md, 6.3).
 #
 # - A push to main that touches a release input starts it. The path list below is the list in
-#   crates/wsdev/src/release.rs; a test holds them equal.
+#   crates/wsdev/src/release.rs; a test holds them equal. crates/ws/tests is not in it: a
+#   test-only change publishes nothing (ws-ci.yml still runs every test).
 # - It also runs daily. Every step is safe to repeat, so that run publishes a version a failed
 #   run left unpublished and refreshes the pin PR if the pin is behind.
 # - One run at a time, never cancelled part-way. GitHub keeps a single pending run, so a
@@ -14,7 +15,9 @@ on:
   push:
     branches: [main]
     paths:
-      - 'crates/ws/**'
+      - 'crates/ws/src/**'
+      - 'crates/ws/build.rs'
+      - 'crates/ws/Cargo.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -116,7 +119,9 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add "$TARGET"
-          WS_BUILD_COMMIT="${GITHUB_SHA::12}" cargo build --release --locked -p ws --target "$TARGET"
+          # --bin ws: the one binary that ships. The package's test-support programs
+          # (tests/support) are built by the test jobs, never here.
+          WS_BUILD_COMMIT="${GITHUB_SHA::12}" cargo build --release --locked -p ws --bin ws --target "$TARGET"
       # Each archive holds the one executable at its root and nothing else.
       - name: Package (Linux)
         if: runner.os == 'Linux'

@@ -38,5 +38,5 @@
 - [Global orchestration, git + SVN](project-global-orchestration.md) — company SVN on remote dev servers; Pro authorized, DeepSeek not; ws-agent (the DSH super-agent adoption) removed 2026-12-03, don't rebuild it unasked.
 - [trail and Claude Code](project-trail-claude-wiring.md) — trail 0.30.5 (ex-graft): `trail` bin only, MCP server `trail`, what `trail init` writes, and the settings merge dropping its user-level PreToolUse hooks.
 - [python 3.15 and TypeScript 7 holds](project-python-typescript-holds.md) — both built and tested 2026-11-28 and parked: TS7's server is pull-diagnostics only (Claude Code, helix lose them); harlequin has no 3.15 wheel for tree-sitter. Branches kept.
-- [ws Rust migration](project-ws-rust-migration.md) — phase 1 (dotfile core) done with stage 9.2, 2026-12-06; phase 2 needs explicit approval; release inputs (tests included) need a version bump, release, pin.
+- [ws Rust migration](project-ws-rust-migration.md) — phase 1 (dotfile core) done with stage 9.2, 2026-12-06; phase 2 needs explicit approval; what can affect the executable needs a version bump, release, pin; `crates/ws/tests` alone does not.
 - [No sd with $ in the replacement](feedback-no-sd-with-dollar-replacements.md) — sd turned `rm -rf "${T:?}/…"` into `rm -rf "/"`; edit shell text with Edit or Python, and read an rm line back before running.
