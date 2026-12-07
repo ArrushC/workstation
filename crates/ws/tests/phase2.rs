@@ -232,6 +232,117 @@ fn same_name_twice(world: &World) {
     world.project("home/projects/group/tool");
 }
 
+/// Lines zoxide does not print but the reading of them is defined for: a score with no
+/// path (which names the current directory), a line with no score, blanks, odd scores.
+fn zoxide_odd_lines(world: &World) {
+    world.project("home/projects/alpha");
+    world.project("far/beta");
+    world.write(
+        "fake/zoxide.stdout",
+        &format!(
+            "no-score-here\n\n   \n  12.5\n-3 {0}\n1e2 {0}\nx {0}\ninf {0}\n",
+            world.root.join("far").join("beta").display()
+        ),
+    );
+}
+
+/// Worktree records that name no directory: empty, and a bare name. Each names the
+/// current directory.
+fn worktree_records_naming_nothing(world: &World) {
+    world.project("home/projects/engine");
+    world.write("home/projects/engine/.git/worktrees/empty/gitdir", "\n");
+    world.write(
+        "home/projects/engine/.git/worktrees/bare/gitdir",
+        "name-only\n",
+    );
+}
+
+/// A linked worktree whose `.git` file names its main through `..`: the main's name is
+/// then `..`, and the label says so.
+fn worktree_main_through_dotdot(world: &World) {
+    world.project("home/projects/engine");
+    std::fs::create_dir_all(world.root.join("home/projects/engine/sub")).unwrap();
+    let main = world.root.join("home/projects/engine");
+    world.write(
+        "home/projects/engine/.git/worktrees/fix/gitdir",
+        &format!("{}\n", world.root.join("home/wt/fix/.git").display()),
+    );
+    world.write(
+        "home/wt/fix/.git",
+        &format!(
+            "gitdir: {}\n",
+            main.join("sub")
+                .join("..")
+                .join(".git")
+                .join("worktrees")
+                .join("fix")
+                .display()
+        ),
+    );
+}
+
+/// A relative `gitdir:` that goes through a link to a main whose record is gone: the path
+/// is resolved as far as it exists.
+#[cfg(unix)]
+fn worktree_relative_through_a_link(world: &World) {
+    world.project("home/projects/other");
+    std::os::unix::fs::symlink(
+        world.root.join("home/projects/other"),
+        world.root.join("home/projects/mainlink"),
+    )
+    .unwrap();
+    world.write(
+        "home/projects/fix/.git",
+        "gitdir: ../mainlink/.git/worktrees/gone\n",
+    );
+}
+#[cfg(not(unix))]
+fn worktree_relative_through_a_link(_: &World) {}
+
+fn roots_not_text(world: &World) {
+    world.project("home/True/one");
+    world.project("home/projects/default");
+    world.write("cfg/projects.toml", "roots = [true]\n");
+}
+
+fn registry_workspaces_a_list(world: &World) {
+    world.project("home/projects/alpha");
+    world.write("state/workspaces.json", "{\"workspaces\": [\"a\"]}\n");
+}
+
+fn registry_workspaces_text(world: &World) {
+    world.project("home/projects/alpha");
+    world.write("state/workspaces.json", "{\"workspaces\": \"x\"}\n");
+}
+
+fn registry_empty_file(world: &World) {
+    world.project("home/projects/alpha");
+    world.write("state/workspaces.json", "");
+}
+
+fn status_files_empty_object(world: &World) {
+    world.write("fake/status.json", "{\"files\": {}}\n");
+}
+
+fn status_files_empty_text(world: &World) {
+    world.write("fake/status.json", "{\"files\": \"\"}\n");
+}
+
+fn status_files_an_object(world: &World) {
+    world.write("fake/status.json", "{\"files\": {\"a\": 1}}\n");
+}
+
+fn status_good_but_mise_exits_badly(world: &World) {
+    world.write(
+        "fake/mise.rules",
+        "dot status\tstatus.json\t1\ntasks ls\ttasks.json\t0\n",
+    );
+}
+
+/// Cases whose fixture needs something only Unix has (a symbolic link, a file name that is
+/// not Unicode). On Windows they are not run, and are not counted as run there.
+const UNIX_ONLY: &[&str] = &["complete-open-worktree-through-link"];
+
 fn real_catalogue(world: &World) {
     std::fs::copy(
         worlds::repo().join("scripts/ws/actions.toml"),
@@ -551,6 +662,90 @@ const CASES: &[Case] = &[
         setup: worktrees,
         snapshot: Snapshot::Everywhere,
     },
+    Case {
+        name: "complete-open-zoxide-odd-lines",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: zoxide_odd_lines,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-open-worktree-records-empty",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: worktree_records_naming_nothing,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-open-worktree-dotdot",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: worktree_main_through_dotdot,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-open-worktree-through-link",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: worktree_relative_through_a_link,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-open-roots-not-text",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: roots_not_text,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-open-registry-workspaces-list",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: registry_workspaces_a_list,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-open-registry-workspaces-text",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: registry_workspaces_text,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-open-registry-empty-file",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: registry_empty_file,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-edit-files-empty-object",
+        shell: "zsh",
+        args: &["complete", "edit", ""],
+        setup: status_files_empty_object,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-edit-files-empty-text",
+        shell: "zsh",
+        args: &["complete", "edit", ""],
+        setup: status_files_empty_text,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-edit-files-an-object",
+        shell: "zsh",
+        args: &["complete", "edit", ""],
+        setup: status_files_an_object,
+        snapshot: Snapshot::Unix,
+    },
+    Case {
+        name: "complete-edit-mise-exits-badly",
+        shell: "zsh",
+        args: &["complete", "edit", "~/.z"],
+        setup: status_good_but_mise_exits_badly,
+        snapshot: Snapshot::Unix,
+    },
     // --- help: the cheatsheet, per shell --------------------------------------------------
     Case {
         name: "help-zsh",
@@ -781,6 +976,9 @@ fn snapshot_file(name: &str) -> PathBuf {
 
 fn run(case: &Case, python: &Path) -> Vec<String> {
     let mut problems = Vec::new();
+    if cfg!(not(unix)) && UNIX_ONLY.contains(&case.name) {
+        return problems;
+    }
     let pristine = World::build(case.name, "pristine", &case.setup);
     let before = pristine.binary_alone(case.shell, &["--version"]).state;
 

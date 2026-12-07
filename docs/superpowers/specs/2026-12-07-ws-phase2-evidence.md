@@ -194,14 +194,15 @@ not in the Python's `PORTED`, which the lint rule of stage 2.0 allows and holds.
 
 ### Rust against Python: the harness's second role, for the first time
 
-With `complete` native, the 44 completion cases of `tests/phase2.rs` are differential
-tests with no edit to the 34 that existed: each runs the Python by itself in one world and
+With `complete` native, the 56 completion cases of `tests/phase2.rs` are differential
+tests, the 34 that existed among them with their inputs unedited (16 of their snapshots
+changed in one recorded value when the worlds stopped setting `NO_COLOR`, below): each runs the Python by itself in one world and
 the binary in another with an interpreter that records being started. In every one the
 binary answered alone (the interpreter was never started), and stdout, stderr, exit
 status, the calls to mise and zoxide, the hand-back and the state left behind are equal,
 with one named exception below.
 
-Ten cases were added for discovery, each with a snapshot of the Python: a main worktree
+Twenty-two cases were added, each with a snapshot of the Python. Ten for discovery: a main worktree
 with two linked ones (one sharing its name, one whose directory is gone, one with no
 record); roots named in the preferences (`~`, absolute, absent; three levels deep and
 hidden directories not found; the default root then not looked at); zoxide's history (a
@@ -209,6 +210,21 @@ directory inside a worktree, projects by marker file, a plain directory, the hom
 that is gone); zoxide failing; a registry that is not JSON; registry entries whose
 directory is gone or that carry unknown fields; an entry with no path (which names the
 current directory, in both); two projects of one name.
+
+Twelve more came from the independent review (below), each an input on which the first
+version of the Rust differed from the Python and now does not: zoxide lines with a score
+and no path (the current directory), with no score, with odd scores; a worktree record
+that is empty or names no directory; a linked worktree reached as `..` (its label is
+`..-fix`, in both); a worktree reached through a symbolic link (not run on Windows);
+roots in the preferences that are not text (`true` is the root `True`, as the Python's
+`str()` makes it); a registry whose `workspaces` is a list or text, or that is an empty
+file; mise's document with `files` an empty object, empty text or a non-empty object; a
+mise that exits badly after printing its document.
+
+The worlds no longer set `NO_COLOR` for every program: each implementation sets it itself
+for mise, and the recorded calls show it (`NO_COLOR=1` for mise from both, unset for
+zoxide from both). Before this the harness set it for everything, and so could not see
+that the Rust did not.
 
 **The one deliberate difference, approved by the owner:** an unreadable `projects.toml`.
 Both print one line on stderr, `ws: <file>: <reason> (ignored)`, exit 0 and offer the same
@@ -219,11 +235,30 @@ only when both sides print exactly one line of that shape naming the same file; 
 the allowance shows that another file, a missing "(ignored)", an empty reason, a second
 line or a different prefix is not excused. No other stderr is normalised anywhere.
 
-**Where the Rust is deliberately not the Python** and no comparison is possible, because
-the Python stops with a traceback (`tests/complete.rs`, Rust alone): a registry that is a
-list, whose `workspaces` is a list or a string, or whose entries are not objects; a
-`projects.toml` that is not UTF-8. In each the Rust offers the candidates it can and, for
-the preferences, says the one line.
+**Where no comparison is possible**, because the Python stops with a traceback and exit 1
+(`tests/complete.rs`, the Rust alone): a registry that is a list, whose `workspaces` is
+null, whose entries are not objects, or whose `path` is a number or null; a target in
+mise's document that is not text; a `projects.toml` that is not UTF-8; and, on Unix, a
+project directory whose name is not UTF-8 (the Rust prints the bytes of the name). In each
+the Rust exits 0 and offers the candidates it can and, for the preferences, says the one
+line. The first version of this section listed a `workspaces` list or text among these;
+the Python answers those, and they are compared instead.
+
+**One difference that is NOT approved and needs the owner's decision: TOML 1.1.** The
+Rust parser (the `toml` crate already in the tree, 0.9) reads TOML 1.1; Python 3.14's
+`tomllib` reads TOML 1.0. A `projects.toml` using 1.1-only syntax (an inline table over
+several lines, or with a trailing comma; `\e` and `\xHH` in strings; a time without
+seconds) is *used* by the Rust and *reported and ignored* by the Python. That is a
+difference in what is accepted, not in the wording of a refusal, so the approved wording
+difference does not cover it. Verified: the same file is refused by the Python
+("Invalid initial character for a key part") and read by the binary
+(`toml_1_1_syntax_in_the_preferences_is_read`, which records the behaviour and says it is
+undecided). No file of ours or on the three hosts uses such syntax (the file is
+hand-written and optional). During coexistence the two could disagree about such a file
+only between completion (Rust) and `ws open` (Python) until stage 2.2. The choices: accept
+it as a second narrow deliberate difference (recommended: the crate has no 1.0-only mode,
+and a second parser or a hand-written pre-check to refuse valid TOML 1.1 is code whose
+only purpose is to keep an older grammar), or hold the Rust to 1.0.
 
 ### Completion never starts a Python
 
@@ -232,6 +267,30 @@ the preferences, says the one line.
 started, stderr is empty, nothing is handed back, and the world afterwards is byte for
 byte what it was. zoxide is started once for project names and mise once for dotfile
 targets, and neither for anything else.
+
+### Independent review
+
+A reviewer with no part in the implementation read the pushed branch against the Python
+and tried inputs the cases did not have. Its findings, and what was done:
+
+| Finding | Outcome |
+|---|---|
+| The Rust reads TOML 1.1, the Python 1.0 | Not changed; recorded above for the owner's decision |
+| The Rust did not set `NO_COLOR=1` for mise, and the harness hid that by setting it for everything | Fixed in both; the calls now show it |
+| `{"files": {}}` and `{"files": ""}` from mise: the Python prints an empty line, the Rust printed nothing | Fixed; compared |
+| A zoxide line with a score and no path: the current directory to the Python, dropped by the Rust | Fixed; compared |
+| A worktree record that is empty or names nothing: the current directory to the Python | Fixed; compared |
+| A project reached as `..` was labelled differently | Fixed; compared |
+| A path with a missing component was resolved differently (the Python resolves as far as it exists) | Fixed; covered by the stale-registry and gone-worktree cases |
+| The limit on zoxide and mise could be outlasted by a grandchild holding the pipe | Fixed: the wait is bounded whatever holds the pipe |
+| Roots that are not text (`roots = [true]`) | Fixed; compared |
+| A directory name that is not UTF-8 was printed lossily | Fixed: its bytes; the Python cannot print it at all, so Rust-only |
+| This document and a test comment said the Python tracebacks on shapes it answers | Corrected; those shapes moved to the comparison |
+| Tests that could pass for the wrong reason (zoxide absent with nothing for it to say; no exit status asserted) | Strengthened |
+
+Limit, stated: two projects of one name where one is a linked worktree are told apart by
+`ws open`, not by completion, which prints names; that part of discovery is not separately
+observable until `ws open --list` is native (stage 2.2), where it is compared.
 
 ### Real shells
 
@@ -271,15 +330,18 @@ status were compared first: identical. Milliseconds, mean ± standard deviation.
 
 | Workload | Forwarded today (0.1.11) | Python direct | Native | Native against forwarded | against Python direct |
 |---|---|---|---|---|---|
-| Static: `complete re` | 130.5 ± 10.1 | 45.7 ± 3.2 | 0.4 ± 0.2 | about 300 times | about 110 times |
-| Options: `complete reconcile --` | 127.5 ± 6.5 | 47.5 ± 4.2 | 0.5 ± 0.2 | about 250 times | about 95 times |
-| Project discovery: `complete open p` (30 projects, no zoxide in this home) | 152.9 ± 5.4 | 73.1 ± 4.5 | 1.2 ± 0.3 | about 130 times | about 60 times |
-| Dotfile targets: `complete edit ~/.` | 202.3 ± 8.3 | 124.2 ± 9.4 | 80.5 ± 6.7 | 2.5 times | 1.5 times |
+| Static: `complete re` | 136.0 ± 11.8 | 47.8 ± 5.3 | 0.4 ± 0.1 | about 300 times | about 110 times |
+| Options: `complete reconcile --` | 130.8 ± 8.6 | 47.4 ± 5.0 | 0.5 ± 0.2 | about 250 times | about 95 times |
+| Project discovery: `complete open p` (30 projects, no zoxide in this home) | 155.5 ± 5.9 | 75.5 ± 3.9 | 1.2 ± 0.3 | about 130 times | about 60 times |
+| Dotfile targets: `complete edit ~/.` | 207.1 ± 6.5 | 127.5 ± 9.5 | 81.3 ± 7.7 | 2.5 times | 1.6 times |
 
-Other programs, measured in the same runs: mise finding Python 76 ± 6 (paid by every
-forwarded command, by none natively); the interpreter starting 24 ± 2; mise's dotfile
-status 74 ± 4 (paid by target completion in all three, and now 90 per cent of its native
-time); the binary starting 0.5. Starts of mise per command, counted: forwarded 1 (2 for
+(Measured again after the review's fixes, which changed the code being timed; the first
+run's figures were within one standard deviation of these.)
+
+Other programs, measured in the same runs: mise finding Python 83 ± 5 (paid by every
+forwarded command, by none natively); the interpreter starting 24 ± 1; mise's dotfile
+status 76 ± 3 (paid by target completion in all three, and now over 90 per cent of its
+native time); the binary starting 0.5. Starts of mise per command, counted: forwarded 1 (2 for
 targets), Python direct 0 (1), native 0 (1).
 
 So the native Rust's own work is under a millisecond for static and option completion and

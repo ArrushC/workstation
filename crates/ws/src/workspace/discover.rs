@@ -9,7 +9,8 @@
 //! types is its label.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -39,24 +40,33 @@ pub struct Project {
     pub main: Option<PathBuf>,
 }
 
+/// The last component of a path as text is made from it: a name, `..` where the path ends
+/// in one, nothing for a root. (What Python's `Path.name` gives.)
+fn name(path: &Path) -> OsString {
+    match path.components().next_back() {
+        Some(Component::Normal(name)) => name.to_os_string(),
+        Some(Component::ParentDir) => OsString::from(".."),
+        _ => OsString::new(),
+    }
+}
+
 impl Project {
     /// A linked worktree is named after its main one too, unless they share a name:
-    /// `ws` and its worktree `fix` is `ws-fix`.
-    pub fn label(&self) -> String {
-        let name = |path: &Path| {
-            path.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
+    /// `ws` and its worktree `fix` is `ws-fix`. A name is kept as the filesystem has it,
+    /// bytes that are not UTF-8 included.
+    pub fn label(&self) -> OsString {
         let own = name(&self.path);
         if let Some(main) = &self.main
             && main != &self.path
             && name(main) != own
         {
-            return format!("{}-{own}", name(main));
+            let mut label = name(main);
+            label.push("-");
+            label.push(&own);
+            return label;
         }
         if own.is_empty() {
-            "root".to_string()
+            OsString::from("root")
         } else {
             own
         }
@@ -133,8 +143,11 @@ fn roots(prefs: &toml::Table) -> Vec<PathBuf> {
     {
         return list
             .iter()
+            // Anything that is not text is taken as the text Python makes of it.
             .map(|root| match root {
                 toml::Value::String(text) => expand(text),
+                toml::Value::Boolean(true) => PathBuf::from("True"),
+                toml::Value::Boolean(false) => PathBuf::from("False"),
                 other => PathBuf::from(other.to_string()),
             })
             .collect();
@@ -187,15 +200,20 @@ fn zoxide_dirs() -> Vec<PathBuf> {
     };
     out.lines()
         .filter_map(|line| {
-            let (score, path) = line.trim().split_once(' ')?;
+            // A score alone names no path, which is the current directory (as an empty
+            // path is everywhere here).
+            let line = line.trim();
+            let (score, path) = line.split_once(' ').unwrap_or((line, ""));
             score.parse::<f64>().ok()?;
             Some(PathBuf::from(path.trim()))
         })
         .collect()
 }
 
-/// What `command` prints, if it finishes in time. Its stdin is closed and its stderr is not
-/// shown: a helper's complaint must not land in a prompt that is being completed.
+/// What `command` prints, if it finishes in time: it must have exited and its output must
+/// have ended within `limit`. (Something it started can hold its output open after it has
+/// gone; that is waited for no longer than the limit either.) Its stdin is closed and its
+/// stderr is not shown: a helper's complaint must not land in a prompt being completed.
 pub fn output_within(mut command: Command, limit: Duration) -> Option<String> {
     let mut child = command
         .stdin(Stdio::null())
@@ -204,10 +222,11 @@ pub fn output_within(mut command: Command, limit: Duration) -> Option<String> {
         .spawn()
         .ok()?;
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
+    let (done, output) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = std::io::Read::read_to_end(&mut stdout, &mut bytes);
-        bytes
+        let _ = done.send(bytes);
     });
     let deadline = Instant::now() + limit;
     loop {
@@ -223,8 +242,34 @@ pub fn output_within(mut command: Command, limit: Duration) -> Option<String> {
             }
         }
     }
-    let bytes = reader.join().ok()?;
+    let bytes = output
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// `path` resolved as far as it exists, the rest kept as written (`.` dropped, `..`
+/// stepping back): what Python's `Path.resolve()` gives for a path that is not all there.
+fn resolve_loosely(path: &Path) -> PathBuf {
+    // The longest leading part that is there, resolved; then what follows it, as written.
+    let parts: Vec<Component> = path.components().collect();
+    for kept in (1..=parts.len()).rev() {
+        let leading: PathBuf = parts[..kept].iter().collect();
+        let Some(mut out) = resolve(&leading) else {
+            continue;
+        };
+        for part in &parts[kept..] {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        return out;
+    }
+    path.to_path_buf()
 }
 
 /// `path` with links followed and made absolute, or `None` when it is not there.
@@ -278,9 +323,7 @@ fn gitdir(top: &Path) -> Option<PathBuf> {
     if named.is_absolute() {
         Some(named)
     } else {
-        // Resolved where it exists; left as written where it does not, as it is only read.
-        let joined = top.join(named);
-        Some(resolve(&joined).unwrap_or(joined))
+        Some(resolve_loosely(&top.join(named)))
     }
 }
 
@@ -306,7 +349,12 @@ fn linked_worktrees(top: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter_map(|entry| {
             let text = std::fs::read_to_string(entry.path().join("gitdir")).ok()?;
-            let worktree = Path::new(text.trim()).parent()?.to_path_buf();
+            // The directory holding the `.git` file named. A record that names no
+            // directory (empty, or a bare name) names the current one.
+            let worktree = match Path::new(text.trim()).parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+                _ => PathBuf::from("."),
+            };
             worktree.is_dir().then_some(worktree)
         })
         .collect()
@@ -345,6 +393,11 @@ pub fn discover(prefs: &toml::Table) -> Vec<Project> {
     };
 
     for dir in zoxide_dirs() {
+        let dir = if dir.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            dir
+        };
         if dir.is_dir()
             && let Some(top) = project_root(&dir)
         {
@@ -391,8 +444,8 @@ pub fn discover(prefs: &toml::Table) -> Vec<Project> {
 }
 
 /// The labels of every project, each once, sorted: what `ws open <Tab>` offers.
-pub fn labels(prefs: &toml::Table) -> Vec<String> {
-    let mut labels: Vec<String> = discover(prefs).iter().map(Project::label).collect();
+pub fn labels(prefs: &toml::Table) -> Vec<OsString> {
+    let mut labels: Vec<OsString> = discover(prefs).iter().map(Project::label).collect();
     labels.sort();
     labels.dedup();
     labels

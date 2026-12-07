@@ -1,8 +1,8 @@
 //! `ws complete` as a program, in the cases the comparison with the Python
-//! (`tests/phase2.rs`) cannot hold: inputs the Python answers with a traceback, variables
-//! the comparison does not vary, and what must be true of every answer: no Python is
-//! started, nothing is written, the exit status is 0, and stderr stays empty unless the
-//! preferences themselves are unreadable.
+//! (`tests/phase2.rs`) does not hold: inputs on which the Python stops with a traceback
+//! (each test says which), variables the comparison does not vary, and what must be true of
+//! every answer: no Python is started, nothing is written, the exit status is 0, and stderr
+//! stays empty unless the preferences themselves are unreadable.
 
 #[path = "support/worlds.rs"]
 mod worlds;
@@ -107,7 +107,9 @@ fn only_the_two_lookups_start_another_program() {
 }
 
 /// A registry in a shape `ws open` never writes gives no projects from it and nothing on
-/// stderr. (The Python stops with a traceback on these, so they are not in the comparison.)
+/// stderr. The Python stops with a traceback and exit 1 on some of these (`workspaces`
+/// null, a `path` that is a number or null), so they cannot be compared; the shapes it is
+/// known to answer (`workspaces` a list or text, an empty file) are also in `phase2.rs`.
 #[test]
 fn a_registry_of_the_wrong_shape_is_no_projects_and_no_error() {
     for (name, registry) in [
@@ -122,8 +124,10 @@ fn a_registry_of_the_wrong_shape_is_no_projects_and_no_error() {
             "path-not-string",
             "{\"workspaces\": {\"a\": {\"path\": 7}}}\n",
         ),
+        ("workspaces-null", "{\"workspaces\": null}\n"),
+        ("path-null", "{\"workspaces\": {\"a\": {\"path\": null}}}\n"),
         ("empty", ""),
-        ("not-utf8", "\u{0}"),
+        ("a-nul", "\u{0}"),
     ] {
         let world = World::build("complete", name, &|world: &World| {
             world.project("home/projects/alpha");
@@ -195,10 +199,12 @@ fn dotfile_targets_need_mise_and_its_document() {
     for (name, status) in [
         ("not-json", "nope\n"),
         ("no-files", "{\"edits\": []}\n"),
-        ("files-not-list", "{\"files\": {}}\n"),
+        ("files-a-number", "{\"files\": 3}\n"),
+        ("files-an-object", "{\"files\": {\"a\": 1}}\n"),
         ("entry-not-object", "{\"files\": [\"~/.zshrc\"]}\n"),
         ("no-target", "{\"files\": [{\"source\": \"x\"}]}\n"),
         ("target-not-string", "{\"files\": [{\"target\": 3}]}\n"),
+        ("target-null", "{\"files\": [{\"target\": null}]}\n"),
     ] {
         let world = World::build("complete", name, &|world: &World| {
             world.write("fake/status.json", status);
@@ -230,19 +236,79 @@ fn zoxide_is_optional() {
         world.project("home/projects/alpha");
         world.project("far/beta");
     };
+    // A line with a score and no path is the directory completion runs in (the world's
+    // checkout, `mise`), as it is to the Python: `phase2.rs` compares that.
     let world = World::build("complete", "zoxide-odd", &setup);
     world.write(
         "fake/zoxide.stdout",
         &format!(
-            "no-score-here\nnan {0}\n\n   \n1.5\n-3 {0}\n1e2 {0}\nx {0}\n",
+            "no-score-here\nnan {0}\n\n   \n-3 {0}\n1e2 {0}\nx {0}\n",
             world.root.join("far").join("beta").display()
         ),
     );
     assert_eq!(lines(&complete(&world, &["open", ""])), ["alpha", "beta"]);
+    // With zoxide gone, what it remembered is not offered. The stand-in's answer is left
+    // in place, so the absence below is zoxide's and not an empty fixture's.
     let world = World::build("complete", "zoxide-gone", &setup);
+    world.write(
+        "fake/zoxide.stdout",
+        &format!("1.0 {}\n", world.root.join("far").join("beta").display()),
+    );
+    assert_eq!(lines(&complete(&world, &["open", ""])), ["alpha", "beta"]);
     for tool in ["zoxide", "zoxide.exe"] {
         let _ = std::fs::remove_file(world.root.join("bin").join(tool));
     }
     let seen = world.binary_alone_with("zsh", &["complete", "open", ""], &[("PATH", "")]);
-    assert_eq!((lines(&seen), seen.err.as_str()), (vec!["alpha"], ""));
+    assert_eq!(
+        (seen.code, lines(&seen), seen.err.as_str()),
+        (0, vec!["alpha"], "")
+    );
+}
+
+/// A directory whose name is not UTF-8 is offered by the bytes of its name. (The Python
+/// stops with a traceback and exit 1 when it prints such a name.)
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_utf8_is_offered_as_its_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let world = World::build("complete", "odd-name", &|world: &World| {
+        world.project("home/projects/alpha");
+        let odd = world
+            .root
+            .join("home/projects")
+            .join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        std::fs::create_dir_all(odd.join(".git")).unwrap();
+    });
+    let out = std::process::Command::new(worlds::WS)
+        .args(["complete", "open", "c"])
+        .env_clear()
+        .env("HOME", world.root.join("home"))
+        .env("WS_STATE_DIR", world.root.join("state"))
+        .env("WS_CONFIG_DIR", world.root.join("cfg"))
+        .env("PATH", "")
+        .current_dir(world.root.join("home"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"caf\xe9\n");
+    assert_eq!(out.stderr, b"");
+}
+
+/// TOML 1.1 syntax in the preferences: an inline table over several lines with a trailing
+/// comma. The Rust parser reads it; the Python's `tomllib` is a TOML 1.0 parser, reports
+/// the file and ignores it. This is a difference in what is accepted, not in wording, so
+/// it is NOT covered by the approved wording difference: the test records what the binary
+/// does until the owner decides.
+#[test]
+fn toml_1_1_syntax_in_the_preferences_is_read() {
+    let world = World::build("complete", "toml-1.1", &|world: &World| {
+        world.project("home/projects/from-default");
+        world.project("home/code/from-prefs");
+        world.write(
+            "cfg/projects.toml",
+            "roots = [\"~/code\"]\nstartup = { editor = \"nvim\",\n  run = \"x\", }\n",
+        );
+    });
+    let seen = complete(&world, &["open", ""]);
+    assert_eq!((lines(&seen), seen.err.as_str()), (vec!["from-prefs"], ""));
 }
