@@ -65,13 +65,6 @@ def confirm(question: str, default: bool = False) -> bool:
     return default if not reply else reply.startswith("y")
 
 
-def pause(prompt: str = "Press Enter to go back ") -> None:
-    try:
-        input(prompt)
-    except (EOFError, KeyboardInterrupt):
-        print()
-
-
 def choose(question: str, options: list[tuple[str, str]], default: str = "") -> str:
     """A one-letter menu for terminals without fzf: options are (key, label)."""
     if not core.interactive():

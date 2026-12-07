@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# test-ws.sh: scripts/ws's tests (reconcile's classification, templates, directory entries,
-# backups and hooks; the palette's catalogue and dispatch; workspace identity and what
-# `ws open` runs), on fixtures in scratch homes, plus one end-to-end run against the real
-# mise when it is installed. Needs a Python with tomllib (3.11+); skipped without one.
+# test-ws.sh: scripts/ws's tests (the palette's catalogue and dispatch; workspace identity
+# and what `ws open` runs; the hand-off of the ws binary's own commands; the shells' ws
+# functions, new and as they were; the hook tasks), on fixtures in scratch homes. With
+# WS_BIN naming a ws binary, also the tests that run a dotfile command: the pickers on a
+# pty, and one end-to-end run against the real mise when it is installed. Without it those
+# are skipped and counted (ws-ci.yml runs them all). The dotfile commands themselves are
+# tested in crates/ws. Needs a Python with tomllib (3.11+); skipped without one.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

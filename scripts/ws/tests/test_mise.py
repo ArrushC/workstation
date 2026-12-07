@@ -12,11 +12,12 @@ import subprocess
 import sys
 import unittest
 
-from helpers import REPO, WS_CMD, Scratch
+from helpers import REPO, WS_CMD, Scratch, needs_binary
 
 WS_PY = REPO / "scripts/ws/ws.py"
 
 
+@needs_binary
 @unittest.skipUnless(shutil.which("mise"), "mise not installed")
 class RealMise(Scratch):
     def setUp(self) -> None:

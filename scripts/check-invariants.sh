@@ -1336,9 +1336,9 @@ check_bootstrap() {
 # The hook and pin-table self-tests run on every lint. git exports GIT_INDEX_FILE /
 # GIT_DIR / GIT_WORK_TREE to its hooks; the tests make temp repos, so unset them.
 check_self_tests() {
-  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws.sh)"
+  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws-suites.sh, scripts/test-ws.sh)"
   local out t
-  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws.sh; do
+  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws-suites.sh scripts/test-ws.sh; do
     if [ "${t%% *}" = .claude/hooks/test-hooks.sh ] && ! command -v jq >/dev/null 2>&1; then
       note "jq missing — test-hooks.sh skipped (it builds its inputs with jq)"
       continue
@@ -2827,7 +2827,7 @@ PY
   # binary, and its list of them is the binary's own.
   if [ "$(sed -n 's/^PORTED = frozenset({\(.*\)})$/\1/p' scripts/ws/wslib/core.py | tr -d '" ' | tr ',' '\n' | sort | tr '\n' ' ')" != \
     "$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' crates/ws/src/cli.rs | grep -oE '"[a-z-]+"' | tr -d '"' | sort | tr '\n' ' ')" ]; then
-    bad "scripts/ws/wslib/core.py PORTED is not crates/ws/src/cli.rs NATIVE: a shell still running ws.py would run a ported command's old copy"
+    bad "scripts/ws/wslib/core.py PORTED is not crates/ws/src/cli.rs NATIVE: a shell still running ws.py could not reach a command only the binary has"
     errs=$((errs + 1))
   fi
   for f in zsh bash bash-completion zsh-completion nu ps1; do
@@ -2841,7 +2841,7 @@ PY
       bad "$f: wsh must be \`ws help\` (the catalogue), not its own text"
       errs=$((errs + 1))
     fi
-    # wsa's logic is ws apply's (scripts/ws/wslib/apply.py): a profile only hands over.
+    # wsa's logic is ws apply's (crates/ws/src/dotfiles/apply.rs): a profile only hands over.
     if ! grep -qxE 'wsa\(\) \{ ws apply "\$@"; \}|def --wrapped wsa \[\.\.\.args\] \{ ws apply \.\.\.\$args \}|function wsa \{ ws apply @args \}' "$f"; then
       bad "$f: wsa must be one line calling \`ws apply\`, not its own apply logic"
       errs=$((errs + 1))

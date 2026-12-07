@@ -2,7 +2,8 @@ name: ws-ci
 # The Rust workspace (crates/): format, lints and tests on both OSes, and the version rule.
 # lint.yml covers everything else and does not build Rust; its scope map (scripts/ci-scope.sh)
 # gives these paths no job of its own. scripts/ws/** is here because the tests hold the
-# binary's and the Python's command lists equal. Installing the released binary is
+# binary's and the Python's command lists equal, and because the Python suite runs here
+# through the binary. Installing the released binary is
 # ws-compat.yml's job, on every pull request.
 on:
   pull_request:
@@ -26,6 +27,9 @@ on:
       - 'dotfiles/windows/Documents/**'
       - 'dotfiles/windows/AppData/Roaming/nushell/**'
       - 'scripts/ws-dotfiles-*.ps1'
+      # Nushell's ws is tested here with the binary (the step after the Rust suite).
+      - 'scripts/test-config-nu.sh'
+      - 'scripts/ws-suites.sh'
   push:
     branches: [main]
     paths: # the same list as pull_request (no YAML anchors: not every reader resolves them)
@@ -48,6 +52,9 @@ on:
       - 'dotfiles/windows/Documents/**'
       - 'dotfiles/windows/AppData/Roaming/nushell/**'
       - 'scripts/ws-dotfiles-*.ps1'
+      # Nushell's ws is tested here with the binary (the step after the Rust suite).
+      - 'scripts/test-config-nu.sh'
+      - 'scripts/ws-suites.sh'
 
 concurrency:
   group: ws-ci-${{ github.event.pull_request.number || github.ref }}
@@ -71,8 +78,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The comparisons with the Python implementation (tests/differential.rs,
-      # tests/store_interop.rs) need a Python 3.11+; in CI they fail rather than skip.
+      # A Python 3.11+ for the tests that hand a command to one (tests/forward_windows.rs),
+      # the one that drives a terminal (tests/apply.rs) and the Python suite below; in CI
+      # those tests fail rather than skip.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -87,6 +95,36 @@ jobs:
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
       - run: cargo test --workspace --locked --no-fail-fast
+      # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
+      # binary just built: the Python has no copy of a native command, so the tests that run
+      # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
+      # invariants job, scripts/test-config-nu.sh in the templates job) skip them. Here
+      # nothing may be skipped (scripts/ws-suites.sh). Linux only: the suites' stand-ins are bash scripts. The nu is
+      # the one lint.yml's templates job installs (a syntax checker's pin, not a fleet tool).
+      - name: The Python suite and Nushell's ws through this binary
+        if: runner.os == 'Linux'
+        # Named, so that it runs with pipefail.
+        shell: bash
+        run: |
+          # A stale package index on the runner image must not fail this (as in lint.yml).
+          sudo apt-get install -y -q zsh >/dev/null ||
+            { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q zsh >/dev/null; }
+          # fzf at the version config.toml pins: the pickers use options the distribution's
+          # older fzf does not have (it draws nothing, and every picker test times out).
+          FZF="$(sed -n 's/^fzf = "\(.*\)"$/\1/p' config.toml)"
+          [ -n "$FZF" ] || { echo "no fzf pin found in config.toml" >&2; exit 1; }
+          curl -fsSL "https://github.com/junegunn/fzf/releases/download/v${FZF}/fzf-${FZF}-linux_amd64.tar.gz" -o "$RUNNER_TEMP/fzf.tgz"
+          tar -xzf "$RUNNER_TEMP/fzf.tgz" -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/fzf" /usr/local/bin/fzf
+          fzf --version
+          NU=0.113.1
+          curl -fsSL "https://github.com/nushell/nushell/releases/download/${NU}/nu-${NU}-x86_64-unknown-linux-musl.tar.gz" -o "$RUNNER_TEMP/nu.tgz"
+          tar -xzf "$RUNNER_TEMP/nu.tgz" -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/nu-${NU}-x86_64-unknown-linux-musl/nu" /usr/local/bin/nu
+          export WS_BIN="$GITHUB_WORKSPACE/crates/target/debug/ws"
+          "$WS_BIN" --version
+          # Fails on a failing suite and on any skip (scripts/test-ws-suites.sh holds it to that).
+          bash scripts/ws-suites.sh
 
   # A change to the ws program's sources must raise its version above the highest release
   # (crates/wsdev/src/release.rs). The first log line names the tag it compared against.

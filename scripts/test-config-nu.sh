@@ -28,12 +28,18 @@ fail=0
 sed 's/{{[^}]*}}//g' "$ROOT/dotfiles/windows/AppData/Roaming/nushell/config.nu.tera" >"$CFG"
 
 # mise: `dot status --json` prints the fixture; `which` answers from MISE_WHICH_*;
-# anything else echoes its arguments.
-cat >"$T/status.json" <<'JSON'
+# anything else echoes its arguments. The fixture is a status the ws binary can read (each
+# entry has its source, and the sources exist): one file in step, one the repo has and this
+# home does not yet, which an apply writes without asking.
+mkdir -p "$T/src"
+printf 'one\n' >"$T/src/gitconfig"
+printf 'one\n' >"$HOMEDIR/.gitconfig"
+printf 'two\n' >"$T/src/zshrc"
+cat >"$T/status.json" <<JSON
 {
   "files": [
-    { "target": "~/.gitconfig", "mode": "template", "state": "applied", "origin": { "config_root": "/h" } },
-    { "target": "~/.zshrc", "mode": "template", "state": "differs", "origin": { "config_root": "/h" } }
+    { "target": "~/.gitconfig", "source": "$T/src/gitconfig", "mode": "copy", "state": "applied", "origin": { "config_root": "/h" } },
+    { "target": "~/.zshrc", "source": "$T/src/zshrc", "mode": "copy", "state": "differs", "origin": { "config_root": "/h" } }
   ],
   "edits": [],
   "history": []
@@ -134,7 +140,7 @@ run_nu "ws-complete 'ws re' | length"
 check "...and completion offers nothing, quietly" is "0"
 check "...and mise was asked for no interpreter" bash -c '! grep -q "which python" "$1"' _ "$LOG"
 
-echo "-- ws (this PC's active ws: a stand-in that hands every command to scripts/ws/ws.py)"
+echo "-- ws (this PC's active ws: the ws binary when WS_BIN names one, else a stand-in for what the Python serves)"
 WSPY=""
 for p in wpy python3; do
   if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import tomllib' 2>/dev/null; then
@@ -145,29 +151,21 @@ done
 if [ -n "$WSPY" ]; then
   mkdir -p "$HOMEDIR/.config" "$T/proj dir/.git"
   ln -sfn "$ROOT" "$HOMEDIR/.config/mise" # WORKSTATION_REPO, as on Windows
-  # The active copy, where config.nu looks for it. The stand-in runs this tree's ws.py as a
-  # binary that owns none of its commands would, so each answer is the one config.nu got
-  # when it ran the Python itself.
+  # The active copy, where config.nu looks for it. With WS_BIN, a script that starts that
+  # binary (never a link to it: nothing here may write through to the binary), telling it
+  # which Python and ws.py to forward to. Without, a stand-in that hands every command to
+  # this tree's ws.py: enough for what the Python serves (help, completion, open), and the
+  # checks of the dotfile commands, which only the binary has, are skipped and counted.
   mkdir -p "$LOCALAPPDATA/workstation/bin"
-  printf '#!/bin/sh\nWS_SELF="$0" WS_NATIVE="" exec "%s" "%s/scripts/ws/ws.py" "$@"\n' "$WSPY" "$ROOT" >"$LOCALAPPDATA/workstation/bin/ws.exe"
+  if [ -n "${WS_BIN:-}" ]; then
+    printf '#!/bin/sh\nWS_PYTHON="%s" WS_FORWARD_SCRIPT="%s/scripts/ws/ws.py" exec "%s" "$@"\n' "$WSPY" "$ROOT" "$WS_BIN" >"$LOCALAPPDATA/workstation/bin/ws.exe"
+  else
+    printf '#!/bin/sh\nWS_SELF="$0" WS_NATIVE="" exec "%s" "%s/scripts/ws/ws.py" "$@"\n' "$WSPY" "$ROOT" >"$LOCALAPPDATA/workstation/bin/ws.exe"
+  fi
   chmod +x "$LOCALAPPDATA/workstation/bin/ws.exe"
   : >"$LOG"
 
   echo "-- ws* commands"
-  run_nu 'ws-targets | str join ","'
-  check "ws-targets lists the tracked targets" is "~/.gitconfig,~/.zshrc"
-  run_nu 'ws status | columns | str join ","'
-  check "wss is a table of target, mode and state" is "target,mode,state"
-  run_nu 'wss | where state == differs | get target.0'
-  check "wss can be filtered by state" is "~/.zshrc"
-  run_nu 'wss --foo'
-  check "an argument to wss passes through to mise" has "dot status --foo"
-  run_nu 'wse ~/.zshrc --apply'
-  check "wse passes its arguments through" has "dot edit"
-  check "wse passes mise's flags through" bash -c '[[ "$1" =~ dot\ edit\ .*\.zshrc\ --apply ]]' _ "$OUT"
-  run_nu 'wsd'
-  check "wsd with no argument diffs everything" has "dot diff"
-
   run_nu 'wsh'
   check "wsh prints the catalogue for Nushell (its per-machine override dir)" has 'nushell\autoload'
   check "...and no other shell's" bash -c '[[ "$1" != *".zshrc.local"* ]]' _ "$OUT"
@@ -175,21 +173,39 @@ if [ -n "$WSPY" ]; then
   check "ws open --cd changes Nushell's directory (def --env)" has "$T/proj dir"
   run_nu "ws-complete 'ws re'"
   check "ws completes its subcommands" has "reconcile"
-  run_nu 'wsa --force-dotfiles'
-  check "wsa is ws apply, which refuses a config root other than this home (exit 1)" \
-    bash -c '[ "$1" -eq 1 ] && [[ "$2" == *"would apply the wrong checkout"* ]]' _ "$RC" "$OUT"
-  sed "s|\"/h\"|\"$HOMEDIR\"|" "$T/status.json" >"$T/status.home.json" && mv "$T/status.json" "$T/status.h.json"
-  cp "$T/status.home.json" "$T/status.json"
-  : >"$LOG"
-  run_nu 'wsa --force-dotfiles'
-  check "...and otherwise applies, with wsa's flags" grep -q -- "bootstrap --only dotfiles --yes --force-dotfiles" "$LOG"
-  ls "${TMPDIR:-/tmp}"/ws-out.* >"$T/ws-out.before" 2>/dev/null
-  MISE_BOOTSTRAP_RC=4 run_nu 'wsa; print "not reached"'
-  check "...exiting with mise's status when the apply fails, and stopping there" \
-    bash -c '[ "$1" -eq 4 ] && [[ "$2" != *"not reached"* ]]' _ "$RC" "$OUT"
-  ls "${TMPDIR:-/tmp}"/ws-out.* >"$T/ws-out.after" 2>/dev/null
-  check "...and ws removes its WS_OUT file even then" cmp -s "$T/ws-out.before" "$T/ws-out.after"
-  mv "$T/status.h.json" "$T/status.json"
+  if [ -n "${WS_BIN:-}" ]; then
+    run_nu 'ws-targets | str join ","'
+    check "ws-targets lists the tracked targets" is "~/.gitconfig,~/.zshrc"
+    run_nu 'ws status | columns | str join ","'
+    check "wss is a table of target, mode and state" is "target,mode,state"
+    run_nu 'wss | where state == differs | get target.0'
+    check "wss can be filtered by state" is "~/.zshrc"
+    run_nu 'wss --foo'
+    check "an argument to wss passes through to mise" has "dot status --foo"
+    run_nu 'wse ~/.zshrc --apply'
+    check "wse passes its arguments through" has "dot edit"
+    check "wse passes mise's flags through" bash -c '[[ "$1" =~ dot\ edit\ .*\.zshrc\ --apply ]]' _ "$OUT"
+    run_nu 'wsd'
+    check "wsd with no argument diffs everything" has "dot diff"
+
+    run_nu 'wsa --force-dotfiles'
+    check "wsa is ws apply, which refuses a config root other than this home (exit 1)" \
+      bash -c '[ "$1" -eq 1 ] && [[ "$2" == *"would apply the wrong checkout"* ]]' _ "$RC" "$OUT"
+    sed "s|\"/h\"|\"$HOMEDIR\"|" "$T/status.json" >"$T/status.home.json" && mv "$T/status.json" "$T/status.h.json"
+    cp "$T/status.home.json" "$T/status.json"
+    : >"$LOG"
+    run_nu 'wsa --force-dotfiles'
+    check "...and otherwise applies, with wsa's flags" grep -q -- "bootstrap --only dotfiles --yes --force-dotfiles" "$LOG"
+    ls "${TMPDIR:-/tmp}"/ws-out.* >"$T/ws-out.before" 2>/dev/null
+    MISE_BOOTSTRAP_RC=4 run_nu 'wsa; print "not reached"'
+    check "...exiting with mise's status when the apply fails, and stopping there" \
+      bash -c '[ "$1" -eq 4 ] && [[ "$2" != *"not reached"* ]]' _ "$RC" "$OUT"
+    ls "${TMPDIR:-/tmp}"/ws-out.* >"$T/ws-out.after" 2>/dev/null
+    check "...and ws removes its WS_OUT file even then" cmp -s "$T/ws-out.before" "$T/ws-out.after"
+    mv "$T/status.h.json" "$T/status.json"
+  else
+    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands are skipped; CI's ws-ci job runs them)"
+  fi
   check "none of it asked mise for an interpreter (the copy is started by its path)" bash -c '! grep -q "which python" "$1"' _ "$LOG"
   check "the wrapper names the copy by its path" grep -qF '$env.LOCALAPPDATA | path join workstation bin ws.exe' "$ROOT/dotfiles/windows/AppData/Roaming/nushell/config.nu.tera"
   rm -rf "$LOCALAPPDATA/workstation"

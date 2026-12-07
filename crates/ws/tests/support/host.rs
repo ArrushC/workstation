@@ -114,10 +114,6 @@ impl Host {
             .env("WSFAKE_DIR", &self.dir)
             .env("NO_COLOR", "1")
             .env("WS_NONINTERACTIVE", "1")
-            // Where this is the Python run by itself (the comparisons), it is to run its own
-            // copy of a command, not look for a ws binary to hand it to: from stage 9.1 a
-            // `ws.py` nobody's binary started sends a ported command to the pointer.
-            .env("WS_PYTHON_COPY", "1")
             .env_remove("XDG_STATE_HOME")
             .env_remove("WS_BACKED_UP")
             .env_remove("WS_NO_BACKUP")
@@ -183,6 +179,8 @@ impl Seen {
     }
 }
 
+/// A Python for a test that needs a pseudo-terminal driven (its `pty` module): a tool of
+/// the test, nothing of ws's.
 pub fn python() -> Option<PathBuf> {
     let named = std::env::var_os("WS_TEST_PYTHON")
         .map(PathBuf::from)
@@ -198,72 +196,11 @@ pub fn python() -> Option<PathBuf> {
     if !ok {
         assert!(
             std::env::var_os("CI").is_none(),
-            "no Python 3.11+: the comparison cannot be skipped in CI"
+            "no Python 3.11+ to drive a terminal with: this test cannot be skipped in CI"
         );
-        eprintln!("skipped: no Python 3.11+ to run the old implementation (set WS_TEST_PYTHON)");
+        eprintln!("skipped: no Python 3.11+ to drive a terminal with (set WS_TEST_PYTHON)");
     }
     ok.then_some(named)
-}
-
-/// The state directory as a list of facts, with times and set names left out: the index's
-/// records, the blobs, and each backup set's entries with the content of each copy.
-pub fn state_of(host: &Host) -> String {
-    let root = host.state().join("dotfiles");
-    let home = host.home().display().to_string();
-    let mut facts = Vec::new();
-    if let Ok(raw) = std::fs::read(root.join("baseline.json")) {
-        let doc: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-        for (key, record) in doc["files"].as_object().unwrap() {
-            facts.push(format!(
-                "record {key} {} {} {}",
-                record["sha256"], record["entry"], record["how"]
-            ));
-        }
-    }
-    let mut blobs: Vec<String> = std::fs::read_dir(root.join("blobs"))
-        .map(|d| {
-            d.flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-    blobs.sort();
-    facts.push(format!("blobs {}", blobs.join(" ")));
-    for (dir, entries) in host.backup_sets() {
-        let reason = dir.file_name().unwrap().to_string_lossy()[15..].to_string();
-        let mut lines: Vec<String> = entries
-            .iter()
-            .map(|e| {
-                let copy = std::fs::read(&e.backup).unwrap();
-                let within = e.backup.replace(&dir.display().to_string(), "<set>");
-                format!(
-                    "  {} -> {within} [{}] mode {} {:?}",
-                    e.original.replace(&home, "~"),
-                    e.why,
-                    e.mode,
-                    copy
-                )
-            })
-            .collect();
-        lines.sort();
-        facts.push(format!("set{reason}\n{}", lines.join("\n")));
-    }
-    facts.join("\n")
-}
-
-/// stdout with what differs from run to run made the same: the scratch directory and the
-/// time in a backup set's name.
-pub fn settled(host: &Host, text: &str) -> String {
-    let text = text.replace(&host.dir.display().to_string(), "<scratch>");
-    let mut out = String::new();
-    let mut rest = text.as_str();
-    while let Some(at) = rest.find("/backups/") {
-        let (before, after) = rest.split_at(at + "/backups/".len());
-        out.push_str(before);
-        out.push_str("<time>");
-        rest = &after[15.min(after.len())..];
-    }
-    out + rest
 }
 
 /// Run `command` at a prompt: wait for a yes/no question, run `meanwhile` while it waits,

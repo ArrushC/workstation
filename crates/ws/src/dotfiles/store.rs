@@ -814,7 +814,7 @@ mod tests {
         assert_eq!(std::fs::read(s.blob(&data)).unwrap(), data);
     }
 
-    // --- an index that cannot be used (tests/test_store.py::Damage) ----------------------
+    // --- an index that cannot be used (the Python's Damage tests, by name) ---------------
 
     #[test]
     fn a_damaged_index_is_reported_kept_and_replaced() {
@@ -1085,7 +1085,7 @@ mod tests {
         assert_eq!(mode(&outside), 0o644); // a link is never followed
     }
 
-    // --- several stores at once (tests/test_store.py::Concurrency) -----------------------
+    // --- several stores at once (the Python's Concurrency tests, by name) ----------
 
     #[test]
     fn two_stores_keep_each_others_updates() {

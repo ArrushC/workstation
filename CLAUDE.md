@@ -87,7 +87,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `scripts/ws-activate.ps1`): started from mise's install of the pin, never from the pointer;
   it never fails a bootstrap and never retries around a refusal (endpoint protection included).
   Linux: the link `~/.local/bin/ws`. Windows: a copy at `%LOCALAPPDATA%\workstation\bin\ws.exe`.
-  Nothing uses the pointer until the shell wrappers switch (stage 9). Tests:
+  Every shell's `ws` starts it. Tests:
   `ws-install-check.{sh,ps1} hooks` (the real release, CI), `scripts/test-upgrade-matrix.sh` (lint).
 - Linux-only steps hang off `config.linux.toml`'s `final` hook (vcpkg, fonts, wezterm-terminfo…):
   a full `mise bootstrap` only, never `--only dotfiles`.
@@ -308,14 +308,19 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - Never add `zellij-autolock` or an unmaintained plugin untested against the pinned zellij. Judge
   whether a plugin loaded from zellij's log, not `dump-layout`.
 
-**ws (`scripts/ws`)**
+**ws (`crates/ws`, and `scripts/ws` for what it forwards)**
+- The dotfile commands (`edit`, `diff`, `status`, `record`, `update`, `baseline`, `apply`,
+  `reconcile`) exist only in the binary (`crates/ws/src/dotfiles/`, `commands.rs`); the Python has
+  no copy. `scripts/ws` is what the binary forwards to: the palette, `open`, `help`, completion,
+  `runs`/`bench`/`resume`/`backup`/`services`/`debug`/`health`. A change under `crates/ws` (tests
+  included) needs a version bump, a release and its pin.
 - One catalogue: `actions.toml` feeds the palette and `wsh` (`ws help`) in all four shells; never
   put a cheatsheet back in an rc file (`check_ws`). ASCII only (PowerShell 5.1 consoles).
 - Workflow logic lives in ws, not in the four profiles: every shell's `wsa` is one line calling
-  `ws apply` (`wslib/apply.py`; `check_ws`). A profile keeps only what a child process can't do:
+  `ws apply` (`dotfiles/apply.rs`; `check_ws`). A profile keeps only what a child process can't do:
   change directory, fill the prompt, complete, bind keys. `ws apply` asks only when content
-  would be lost (`dotfiles.at_risk`, the same rule the pre-apply backup uses); a check that
-  can't run warns and applies. After a yes it re-runs the whole check (mise re-renders
+  would be lost (`model::at_risk`, the same rule the pre-apply backup uses); a check that
+  can't run stops it (`WS_NO_BACKUP=1` is the way past). After a yes it re-runs the whole check (mise re-renders
   templates, so their variables count), backs up itself and stops on any change or failed
   backup. Backup sets are claimed by an exclusive `mkdir` (`-N` on a collision), never a
   check-then-create. In nu 0.113 a failing external ends the def, so config.nu's
@@ -324,7 +329,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   with no pointer it prints one line naming the update and returns 127 (`check_ws`). `ws.py` run by
   itself (a shell opened before stage 9.1; `tests/old_wrappers/` are those functions, never edited)
   sends every `core.PORTED` command to the pointer; `PORTED` equals `cli.rs` `NATIVE` (`check_ws`).
-  `WS_PYTHON_COPY=1` is for tests of the Python's own copies only, and is ignored under a binary.
+  That bridge stays until phase 2 removes `ws.py`. A Python test that runs a ported command needs a
+  binary (`WS_BIN`, `helpers.needs_binary`): lint's run skips those, `ws-ci.yml` runs them all
+  through `scripts/ws-suites.sh`, which fails on any skip (`scripts/test-ws-suites.sh`).
 - The picker returns an action id; the argv comes from the catalogue or mise's task list. A `change`
   action prints its command and asks. Shell functions are inserted on the prompt, never run by ws.
 - Reconcile never copies a rendered template over its `.tera` source, never `mise dot add`s a
@@ -333,16 +340,17 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `mise dot diff` applied to the live file, each hunk read by its header's line counts (content
   can look like a `---` header); a patch that doesn't apply exactly is "can't render".
 - The baseline store copies private files (`~/.ssh/config`): its directories 0700, its files
-  0600 (`core.private_dir`, `atomic_write(..., PRIVATE)`); `baseline.secure` tightens an old one.
+  0600 (`core::fs::private_dir`, `atomic_write(..., PRIVATE)`); `store::secure` tightens an old one.
 - A Store keeps changes (and their blobs) in memory; only `save()` writes, holding `baseline.lock`
-  (flock / msvcrt) while it re-reads, merges, writes and cleans up, never across a prompt. An index
+  (`File::try_lock`) while it re-reads, merges, writes and cleans up, never across a prompt. An index
   ws can't use is never overwritten unseen: damaged is kept as `baseline.json.damaged-*` at the
   next save (blob cleanup pauses while one exists), another version or home is read-only.
-- A reconcile Plan carries the fingerprints (`core.fingerprint`: sha256 + st_mode, or missing) of
+- A reconcile Plan carries the fingerprints (`core::fs::fingerprint`: sha256 + st_mode, or missing) of
   every file its Item read (live, source; a template's `.tera`, not its variables); `execute`
   refuses if any changed, and backs up the bytes it checked. (`ws apply`'s recheck, above, goes
   through mise's render, so there a template's variables count too.)
-- Baselines, backups and the workspace registry are host state (`core.state_dir()`); per-host
+- Baselines, backups and the workspace registry are host state (`state_dir()`, the same rule in
+  `core/paths.rs` and `wslib/core.py`); per-host
   preferences are `~/.config/workstation/projects.toml`. Startup commands come only from there or
   `--run`, never from a project.
 - `ws.py` stays parseable by EL8's python3.6 and imports `wslib` only after its version check

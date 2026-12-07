@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as _dt
-import hashlib
 import os
 import shlex
 import shutil
@@ -71,11 +70,6 @@ def tilde(path: Path | str) -> str:
     return "~" if str(rel) == "." else "~/" + rel.as_posix()
 
 
-def home_key(path: Path) -> str:
-    """The baseline key of a live file: its home-relative path, with forward slashes."""
-    return path.relative_to(home()).as_posix()
-
-
 def which(name: str) -> str | None:
     return shutil.which(name)
 
@@ -118,16 +112,6 @@ def read_bytes(path: Path) -> bytes | None:
         return None
 
 
-def fingerprint(path: Path, data: bytes | None) -> tuple[str, int] | None:
-    """What a plan saw of a path: the sha256 of `data` (its content as read; "" when it isn't a
-    file) and its st_mode, or None when nothing was there."""
-    try:
-        st = path.stat()
-    except OSError:
-        return None if data is None else (hashlib.sha256(data).hexdigest(), -1)
-    return (hashlib.sha256(data).hexdigest() if data is not None else "", st.st_mode)
-
-
 def atomic_write(path: Path, data: bytes, mode: int | None = None) -> None:
     """Write via a sibling temp file and a rename, so a crash never leaves half a file. The
     temp file is created with `mode`, so a private file is never readable on the way."""
@@ -147,15 +131,6 @@ def private_dir(path: Path) -> Path:
     if not IS_WINDOWS and path.stat().st_mode & 0o077:
         os.chmod(path, 0o700)
     return path
-
-
-def is_executable(path: Path) -> bool:
-    if IS_WINDOWS:
-        return False
-    try:
-        return bool(path.stat().st_mode & 0o111)
-    except OSError:
-        return False
 
 
 def stamp() -> str:
@@ -222,18 +197,14 @@ def self_argv(*args: str) -> list[str]:
     return [sys.executable, str(WS_PY), *args]
 
 
-# The commands the ws binary owns. When the binary started this program it says so itself
-# (BINARY_NATIVE, its own list, whatever its version). This list is for the other case: a
-# shell opened before the wrappers switched to the binary (stage 9.1) still runs ws.py
-# directly, and its ported commands must reach the binary all the same, never the copies of
-# them still in this package.
+# The commands the ws binary owns: this package has no copy of any of them. When the binary
+# started this program it says which are its own itself (BINARY_NATIVE, whatever its
+# version). This list is for the other case: a shell opened before the wrappers switched to
+# the binary (stage 9.1) still runs ws.py directly, and its ported commands must reach the
+# binary all the same. It equals cli.rs's NATIVE (check_ws).
 PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile"})
-# Tests and the differential comparison run this program by itself to see what its own copy
-# of a ported command does. That is the one way to get it, it is never set by anything a
-# person runs, and it is ignored when a binary started this program. (Read, not taken out of
-# the environment as the hand-off variables are: a test's hooks and child processes are
-# further runs of this program that need the same answer.)
-PYTHON_COPY = os.environ.get("WS_PYTHON_COPY", "") == "1"
+# What puts this host's ws binary back, or brings it up to date.
+UPDATE = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
 # One more hand-off than any real chain has (the palette, a native command, fzf's preview).
 MAX_DEPTH = 8
 
@@ -250,22 +221,21 @@ def native(argv: list[str]) -> int:
     """Run a command the ws binary owns there, and return its exit status: in the binary that
     started this program, or, when none did (a shell still running ws.py itself), in this
     host's active one. The one way Python reaches a ported command; cli.main is the only
-    caller. There is no falling back to the Python's own copy."""
-    update = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
+    caller. There is nothing to fall back to: the Python has no copy of them."""
     if DEPTH >= MAX_DEPTH:
         return die(f"refusing to hand a command over again ({DEPTH} hand-offs already): this is a bug in ws", 70)
     binary = BINARY
     if not binary:
         where = pointer()
         if not where.is_file():
-            return die(f"ws {argv[0]} is the ws program's now, and {where} is missing: {update} puts it back", 127)
+            return die(f"ws {argv[0]} is the ws program's now, and {where} is missing: {UPDATE} puts it back", 127)
         binary = str(where)
     env = dict(os.environ)
     env["WS_DISPATCH_DEPTH"] = str(DEPTH + 1)
     try:
         return subprocess.run([binary, *argv], env=env, check=False).returncode
     except OSError as e:
-        return die(f"could not start {binary}: {e}. {update} puts it back", 127)
+        return die(f"could not start {binary}: {e}. {UPDATE} puts it back", 127)
 
 
 def emit(kind: str, value: str) -> bool:

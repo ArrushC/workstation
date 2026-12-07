@@ -17,7 +17,7 @@ import termios
 import time
 import unittest
 
-from helpers import REPO, WS_CMD, Scratch
+from helpers import REPO, WS_CMD, Scratch, needs_binary
 
 WS_PY = str(REPO / "scripts/ws/ws.py")
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]|\r")
@@ -107,17 +107,16 @@ class Pickers(Scratch):
         self.assertEqual(t.wait(), 0)
         self.assertNotRegex(self.log.read_text() if self.log.exists() else "", r"dot (apply|add|diff)|run ")
 
+    @needs_binary
     def test_reconcile_records_from_the_list(self) -> None:
         st = self.entries({"target": "~/.rc file", "source": "dotfiles/rc file"})
         src, live = self.repo / "dotfiles/rc file", self.home / ".rc file"
         self.write(src, "one\n")
         self.write(live, "one\n")
-        from wslib import baseline, dotfiles
-
-        store = baseline.Store()
-        dotfiles.record_agreed(dotfiles.load(store, status_doc=st), store, "test")
-        self.write(live, "one\nlive edit\n")
         self.fake_mise(st, log=self.log)
+        recorded = subprocess.run([*WS_CMD, "baseline", "record"], capture_output=True, text=True)
+        self.assertEqual((recorded.returncode, recorded.stderr), (0, ""))
+        self.write(live, "one\nlive edit\n")
         t = Tty([*WS_CMD, "reconcile"])
         t.expect(r"local\s+~/\.rc file")
         t.expect(r"baseline: yes")            # the preview, with the local change below it
@@ -132,6 +131,7 @@ class Pickers(Scratch):
         self.assertEqual(t.wait(), 0)
         self.assertEqual(src.read_text(), "one\nlive edit\n")
 
+    @needs_binary
     def test_reconcile_escape_changes_nothing(self) -> None:
         st = self.entries({"target": "~/.rc", "source": "dotfiles/rc"})
         self.write(self.repo / "dotfiles/rc", "repo\n")

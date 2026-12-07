@@ -16,7 +16,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import REPO, WS_BIN, WS_CMD, Scratch
+from helpers import REPO, WS_CMD, Scratch, needs_binary
 
 from wslib import catalog, palette
 from wslib.catalog import Action
@@ -180,20 +180,18 @@ class Cli(Scratch):
         return subprocess.run([*WS_CMD, *args], capture_output=True,
                               text=True, env=dict(os.environ, **(env or {})))
 
+    @needs_binary
     def test_hooks_never_fail(self) -> None:
-        # No mise on PATH at all: the hook says so and exits 0, so a bootstrap carries on.
+        # No mise on PATH at all: the post-apply hook says so and exits 0, so a bootstrap
+        # carries on. The pre-apply hook fails closed (design 5.4): a check that can't run
+        # stops the apply.
         p = self.run_ws("baseline", "record", env={"PATH": str(self.bin)})
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("not recorded", p.stderr)
         self.fake("mise", "echo 'not json'")
         p = self.run_ws("baseline", "snapshot")
-        if WS_BIN:
-            # The ws binary fails closed (design 5.4): a check that can't run stops the apply.
-            self.assertEqual(p.returncode, 3, p.stderr)
-            self.assertIn("PRE-APPLY CHECK FAILED: the check couldn't run", p.stderr)
-        else:
-            self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn("no pre-apply backup: the check couldn't run", p.stderr)  # not "nothing to back up"
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("PRE-APPLY CHECK FAILED: the check couldn't run", p.stderr)
 
     def test_help_matches_catalogue(self) -> None:
         p = self.run_ws("help", env={"WS_SHELL": "nu"})
