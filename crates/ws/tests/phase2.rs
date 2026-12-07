@@ -106,6 +106,132 @@ fn broken_prefs(world: &World) {
     world.write("cfg/projects.toml", "roots = [\n");
 }
 
+/// A main worktree with two linked ones (one sharing its name), as `git worktree add`
+/// leaves them: the main's `.git/worktrees/<name>/gitdir` names the linked one's `.git`
+/// file, which names that directory back.
+fn worktrees(world: &World) {
+    world.project("home/projects/engine");
+    let at = |path: &str| world.root.join(path).display().to_string();
+    for (name, place) in [("fix", "home/wt/fix"), ("engine", "home/wt/other/engine")] {
+        world.write(
+            &format!("home/projects/engine/.git/worktrees/{name}/gitdir"),
+            &format!("{}\n", at(&format!("{place}/.git"))),
+        );
+        world.write(
+            &format!("home/projects/engine/.git/worktrees/{name}/HEAD"),
+            "ref: refs/heads/topic\n",
+        );
+        world.write(
+            &format!("{place}/.git"),
+            &format!(
+                "gitdir: {}\n",
+                at(&format!("home/projects/engine/.git/worktrees/{name}"))
+            ),
+        );
+    }
+    // One whose directory is gone, and one whose record is unreadable.
+    world.write(
+        "home/projects/engine/.git/worktrees/gone/gitdir",
+        &format!("{}\n", at("home/wt/gone/.git")),
+    );
+    std::fs::create_dir_all(world.root.join("home/projects/engine/.git/worktrees/empty")).unwrap();
+}
+
+/// Roots named in the preferences, one with `~`, one absolute, one that is not there; the
+/// default root is then not looked at.
+fn configured_roots(world: &World) {
+    world.project("home/projects/not-looked-at");
+    world.project("home/code/one");
+    world.project("home/code/nested/two");
+    world.project("home/code/nested/deeper/three"); // three levels: too deep
+    world.project("home/code/.hidden/four");
+    world.project("home/code/nested/.five");
+    world.project("work/six");
+    std::fs::create_dir_all(world.root.join("home/code/plain")).unwrap();
+    world.write(
+        "cfg/projects.toml",
+        &format!(
+            "roots = [\"~/code\", '{}', \"~/absent\"]\neditor = \"hx\"\n",
+            world.root.join("work").display()
+        ),
+    );
+}
+
+/// What zoxide remembers: a directory inside a worktree, a directory that is a project by
+/// a marker file, a plain directory, the home itself, a path that is gone.
+fn zoxide_history(world: &World) {
+    world.project("far/repo");
+    std::fs::create_dir_all(world.root.join("far/repo/src/deep")).unwrap();
+    world.write("far/marked/Cargo.toml", "[package]\n");
+    world.write("far/make/Makefile", "all:\n");
+    std::fs::create_dir_all(world.root.join("far/plain")).unwrap();
+    let at = |path: &str| world.root.join(path).display().to_string();
+    world.write(
+        "fake/zoxide.stdout",
+        &format!(
+            "  40.0 {}\n  30.5 {}\n  20 {}\n  10.0 {}\n   5.0 {}\n   2.0 {}\n   1.0 {}\n",
+            at("far/repo/src/deep"),
+            at("far/marked"),
+            at("far/make"),
+            at("far/plain"),
+            at("home"),
+            at("far/gone"),
+            at("far/repo"),
+        ),
+    );
+}
+
+fn zoxide_fails(world: &World) {
+    projects(world);
+    world.write("fake/zoxide.exit", "1\n");
+}
+
+/// The registry in the states it can be left in that both implementations read the same
+/// way: not JSON, an entry whose directory is gone, an entry with no path.
+fn registry_not_json(world: &World) {
+    projects(world);
+    world.write("state/workspaces.json", "{ not json\n");
+}
+
+fn registry_stale_entries(world: &World) {
+    world.project("elsewhere/kept");
+    let at = |name: &str| {
+        world
+            .root
+            .join("elsewhere")
+            .join(name)
+            .display()
+            .to_string()
+            .replace('\\', "\\\\")
+    };
+    world.write(
+        "state/workspaces.json",
+        &format!(
+            "{{\n \"version\": 1,\n \"workspaces\": {{\n  \"kept-000000\": {{\"path\": \"{}\", \"opened\": \"x\"}},\n  \"gone-000000\": {{\"path\": \"{}\"}},\n  \"extra-000000\": {{\"path\": \"{}\", \"unknown\": [1, 2]}}\n }}\n}}\n",
+            at("kept"),
+            at("gone"),
+            at("kept"),
+        ),
+    );
+}
+
+/// An entry with no path, or an empty one, names the directory the command runs in: here
+/// the checkout, which discovery (unlike the catalogue) counts as a project.
+fn registry_entry_without_a_path(world: &World) {
+    world.project("home/projects/alpha");
+    world.write(
+        "state/workspaces.json",
+        "{\"version\": 1, \"workspaces\": {\"a-000000\": {\"opened\": \"x\"}, \"b-000000\": {\"path\": \"\"}}}\n",
+    );
+}
+
+/// Two projects with one name, from two sources, are one candidate.
+fn same_name_twice(world: &World) {
+    world.project("home/projects/app");
+    world.project("home/projects/group/app");
+    world.project("home/projects/group/tool");
+}
+
 fn real_catalogue(world: &World) {
     std::fs::copy(
         worlds::repo().join("scripts/ws/actions.toml"),
@@ -354,6 +480,77 @@ const CASES: &[Case] = &[
         setup: nothing,
         snapshot: Snapshot::Everywhere,
     },
+    // --- discovery, through completion -----------------------------------------------------
+    Case {
+        name: "complete-open-worktrees",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: worktrees,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-worktree-prefix",
+        shell: "zsh",
+        args: &["complete", "open", "engine-"],
+        setup: worktrees,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-configured-roots",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: configured_roots,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-zoxide",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: zoxide_history,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-zoxide-fails",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: zoxide_fails,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-registry-not-json",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: registry_not_json,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-registry-stale",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: registry_stale_entries,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-registry-no-path",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: registry_entry_without_a_path,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-open-same-name",
+        shell: "zsh",
+        args: &["complete", "open", ""],
+        setup: same_name_twice,
+        snapshot: Snapshot::Everywhere,
+    },
+    Case {
+        name: "complete-resume-worktrees",
+        shell: "nu",
+        args: &["complete", "resume", "e"],
+        setup: worktrees,
+        snapshot: Snapshot::Everywhere,
+    },
     // --- help: the cheatsheet, per shell --------------------------------------------------
     Case {
         name: "help-zsh",
@@ -535,6 +732,37 @@ fn route(args: &[&str]) -> &'static str {
     }
 }
 
+/// Deliberate differences between the two implementations, each as narrow as it can be
+/// made and each approved by the owner. A case not named here is compared exactly.
+///
+/// `TOML_REASON`: an unreadable `projects.toml` is reported on stderr as
+/// `ws: <file>: <the parser's reason> (ignored)` and then ignored. The reason is the TOML
+/// parser's own wording, and Python's parser and Rust's word it differently. What is held
+/// equal: that there is exactly this one line, the file it names, the "(ignored)", the exit
+/// status, the candidates printed and everything else observed. What is not: the reason's
+/// text, which must only be there. Nothing else on stderr is excused, in this case or any.
+const TOML_REASON: &[&str] = &["complete-open-broken-prefs"];
+const REASON: &str = "<the parser's reason>";
+
+/// `stderr` with the parser's reason replaced, if it is exactly the one line that carries
+/// one; otherwise what is wrong with it.
+fn without_toml_reason(stderr: &str) -> Result<String, String> {
+    let line = stderr
+        .strip_suffix('\n')
+        .filter(|line| !line.contains('\n'))
+        .ok_or_else(|| format!("not exactly one line: {stderr:?}"))?;
+    let (before, rest) = line
+        .split_once("projects.toml: ")
+        .ok_or_else(|| format!("does not name projects.toml: {line:?}"))?;
+    let reason = rest
+        .strip_suffix(" (ignored)")
+        .ok_or_else(|| format!("does not end \" (ignored)\": {line:?}"))?;
+    if !before.starts_with("ws: ") || reason.trim().is_empty() {
+        return Err(format!("not `ws: <file>: <reason> (ignored)`: {line:?}"));
+    }
+    Ok(format!("{before}projects.toml: {REASON} (ignored)\n"))
+}
+
 fn render(seen: &Seen) -> String {
     let mut text = format!("exit: {}\n--- stdout\n{}", seen.code, seen.out);
     text.push_str(&format!("--- stderr\n{}", seen.err));
@@ -598,6 +826,18 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     } else {
         "the binary (forwarding)"
     };
+    // The snapshot keeps the Python's own words; the comparison of the two sides excuses
+    // only what is named in `TOML_REASON`, and only when both sides have that exact shape.
+    let snapshot_of = render(&old);
+    let (mut old, mut new) = (old, new);
+    if native && TOML_REASON.contains(&case.name) {
+        for (who, seen) in [("the Python", &mut old), (sides, &mut new)] {
+            match without_toml_reason(&seen.err) {
+                Ok(masked) => seen.err = masked,
+                Err(why) => problems.push(format!("{}: {who}'s stderr is {why}", case.name)),
+            }
+        }
+    }
     for difference in differences("the Python", &old, sides, &new) {
         problems.push(format!("{}: {difference}", case.name));
     }
@@ -623,7 +863,7 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     };
     if wanted {
         let file = snapshot_file(case.name);
-        let now = render(&old);
+        let now = snapshot_of;
         if std::env::var_os("WS_BLESS").is_some() {
             std::fs::write(&file, &now).unwrap();
         } else {
@@ -728,6 +968,36 @@ fn every_case_is_of_a_command_the_binary_knows() {
         };
         assert_eq!(which, expected, "{}", case.name);
     }
+}
+
+/// The one excused difference is as narrow as it says: the reason's wording, and nothing
+/// around it.
+#[test]
+fn the_toml_reason_allowance_excuses_only_the_reason() {
+    let python = "ws: <ROOT>/cfg/projects.toml: Invalid value (at end of document) (ignored)\n";
+    let rust = "ws: <ROOT>/cfg/projects.toml: unclosed array, expected `]` (at byte 9) (ignored)\n";
+    assert_eq!(without_toml_reason(python), without_toml_reason(rust));
+    assert!(without_toml_reason(python).unwrap().contains(REASON));
+    // Another file, no "(ignored)", no reason, a second line, another prefix, nothing at
+    // all: none of these is the line, so none is excused.
+    let other_file = "ws: <ROOT>/cfg/backup.toml: bad (ignored)\n";
+    assert!(without_toml_reason(other_file).is_err());
+    assert_ne!(
+        without_toml_reason("ws: <ROOT>/other/projects.toml: bad (ignored)\n"),
+        without_toml_reason(python)
+    );
+    for not_it in [
+        "ws: <ROOT>/cfg/projects.toml: bad\n",
+        "ws: <ROOT>/cfg/projects.toml:  (ignored)\n",
+        "ws: <ROOT>/cfg/projects.toml: bad (ignored)\nTraceback (most recent call last):\n",
+        "warning: <ROOT>/cfg/projects.toml: bad (ignored)\n",
+        "ws: <ROOT>/cfg/projects.toml: bad (ignored)",
+        "",
+    ] {
+        assert!(without_toml_reason(not_it).is_err(), "{not_it:?}");
+    }
+    // And it is one case, by name.
+    assert_eq!(TOML_REASON, ["complete-open-broken-prefs"]);
 }
 
 // --- the harness, held to what it claims ---------------------------------------------------

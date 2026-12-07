@@ -90,10 +90,11 @@ class NativeDispatch(Scratch):
             self.assertEqual(rc, 5, cmd)
             self.assertEqual(self.calls.read_text().splitlines()[-1], f"{cmd} --anything two words|2")
         self.assertEqual(len(self.calls.read_text().splitlines()), len(core.PORTED))
-        # And it is the list the binary has (cli.rs NATIVE), which lint holds equal too.
+        # And each is one the binary has (cli.rs NATIVE); the binary may have more, still
+        # served here until its release is pinned (scripts/lib/ws-ported.sh).
         rust = (REPO / "crates/ws/src/cli.rs").read_text(encoding="utf-8")
         native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
-        self.assertEqual(set(re.findall(r'"([^"]+)"', native.group(1))), set(core.PORTED))
+        self.assertLessEqual(set(core.PORTED), set(re.findall(r'"([^"]+)"', native.group(1))))
 
     def test_a_native_command_goes_to_the_binary_when_the_binary_started_python(self):
         with self.started_by_the_binary(native=("status", "update")):

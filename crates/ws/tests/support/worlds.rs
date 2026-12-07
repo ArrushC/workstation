@@ -313,12 +313,20 @@ impl World {
     /// stand-in that records the call and exits 97. A command the binary runs itself never
     /// starts it (`python-trap` has no calls afterwards); one it forwards does.
     pub fn binary_alone(&self, shell: &str, args: &[&str]) -> Seen {
+        self.binary_alone_with(shell, args, &[])
+    }
+
+    /// `binary_alone`, with these variables set on top of the world's own.
+    pub fn binary_alone_with(&self, shell: &str, args: &[&str], more: &[(&str, &str)]) -> Seen {
         let trap = self.stand_in("python-trap");
         self.write("fake/python-trap.exit", "97\n");
         let mut command = Command::new(WS);
         command.args(args);
         self.env(&mut command, shell);
         command.env("WS_PYTHON", trap);
+        for (name, value) in more {
+            command.env(name, value);
+        }
         self.seen(command)
     }
 

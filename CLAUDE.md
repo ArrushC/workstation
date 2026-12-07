@@ -46,7 +46,7 @@ Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
 `%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
-`scripts/ws/` (Python 3.11+ stdlib on mise's Python: palette, `ws open`, help, completion); `actions.toml` is the one catalogue (palette and `wsh`).
+`scripts/ws/` (Python 3.11+ stdlib on mise's Python: palette, `ws open`, help; completion is the binary's from 0.1.12); `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -311,7 +311,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 **ws (`crates/ws`, and `scripts/ws` for what it forwards)**
 - The dotfile commands (`edit`, `diff`, `status`, `record`, `update`, `baseline`, `apply`,
   `reconcile`) exist only in the binary (`crates/ws/src/dotfiles/`, `commands.rs`); the Python has
-  no copy. `scripts/ws` is what the binary forwards to: the palette, `open`, `help`, completion,
+  no copy. `ws complete` and the read-only project discovery it needs (`complete.rs`,
+  `workspace/discover.rs`) are native from 0.1.12; its Python stays until that release is pinned and
+  deployed (phase 2 plan, section 5). `scripts/ws` is what the binary forwards to: the palette, `open`, `help`,
   `runs`/`bench`/`resume`/`backup`/`services`/`debug`/`health`. A change that can affect the
   executable (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain and cargo
   config, `ws-release.yml`: `RELEASE_INPUTS`) needs a version bump, a release and its pin. A change

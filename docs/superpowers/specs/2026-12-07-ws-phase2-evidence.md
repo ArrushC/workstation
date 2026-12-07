@@ -149,3 +149,152 @@ for.
 | `wsdev release-state` | `duplicate` |
 | The suites run all the same | `ws-ci`: the Rust suite on Linux and Windows, the Python suite and Nushell checks through the built binary; `ws-compat`; lint |
 | No executable is published | to be confirmed after the merge: `ws-release` is not started by this push (its path filter), the daily run answers `duplicate`, and the newest release stays `ws-v0.1.11` |
+
+### Stage 2.0 completed (2026-12-07)
+
+Two corrections the owner asked for before the merge: files left behind are compared byte
+for byte, with the textual comparison of what a program prints kept apart from it, and
+directories carry their Unix permission bits (both described above, each with a test that
+fails with the earlier behaviour put back). #208 merged as `a0e931b`.
+
+| Check after the merge | Result |
+|---|---|
+| Release inputs against `ws-v0.1.11` | no difference |
+| `main` declares and pins | 0.1.11 and 0.1.11 |
+| Workflows on the merge commit | lint, ws-ci, ws-compat: pass |
+| A release run started by the merge | none (the newest `ws-release` runs are the scheduled one before it and the push that made 0.1.11) |
+| `wsdev release-state` on `main` | `duplicate` |
+| Newest release | `ws-v0.1.11` |
+| The scheduled release run | the last one before the merge (2026-12-07 17:17 UTC, on `bf0671b`): plan `duplicate`; build, test, publish skipped. The next scheduled run, on a commit that includes this stage, is to be recorded here when it has happened |
+
+The release-policy verification kept open since 0.1.11 is therefore shown: a genuine
+test-only change ran every suite, needed no version, and published nothing.
+
+## Stage 2.1: completion, native (release 0.1.12)
+
+Authorised by the owner on 2026-12-07. `ws complete` and the read-only project discovery it
+needs run in the binary. **The Python's completion is untouched** and stays until 0.1.12 is
+pinned, deployed and accepted (plan, section 5): `complete` is in the binary's `NATIVE` and
+not in the Python's `PORTED`, which the lint rule of stage 2.0 allows and holds.
+
+### What was built
+
+- `crates/ws/src/complete.rs`: the candidates for the word being completed. Subcommands
+  (the two internal ones not offered); project names after `open` and `resume`; flags of
+  `open` and `reconcile`; dotfile targets after `edit` and `diff`; the word lists of `runs`,
+  `bench`, `backup`, `debug`, `services`, `resume`, `health`; `--help` for the rest.
+- `crates/ws/src/workspace/discover.rs`: projects from zoxide, the configured roots two
+  levels down, the registry and the linked worktrees of what those find; project identity
+  (resolved path) and label; `projects.toml` and the registry read, never written.
+- `cli.rs`: `complete` is native. It is not held to the checkout's pin (the plan's table):
+  a completion answers from what it has and never prints an error into a prompt.
+- No new dependency. zoxide is given five seconds and mise twenty before discovery or
+  completion goes on without them (the Python waits five for zoxide and has no limit for
+  mise).
+
+### Rust against Python: the harness's second role, for the first time
+
+With `complete` native, the 44 completion cases of `tests/phase2.rs` are differential
+tests with no edit to the 34 that existed: each runs the Python by itself in one world and
+the binary in another with an interpreter that records being started. In every one the
+binary answered alone (the interpreter was never started), and stdout, stderr, exit
+status, the calls to mise and zoxide, the hand-back and the state left behind are equal,
+with one named exception below.
+
+Ten cases were added for discovery, each with a snapshot of the Python: a main worktree
+with two linked ones (one sharing its name, one whose directory is gone, one with no
+record); roots named in the preferences (`~`, absolute, absent; three levels deep and
+hidden directories not found; the default root then not looked at); zoxide's history (a
+directory inside a worktree, projects by marker file, a plain directory, the home, a path
+that is gone); zoxide failing; a registry that is not JSON; registry entries whose
+directory is gone or that carry unknown fields; an entry with no path (which names the
+current directory, in both); two projects of one name.
+
+**The one deliberate difference, approved by the owner:** an unreadable `projects.toml`.
+Both print one line on stderr, `ws: <file>: <reason> (ignored)`, exit 0 and offer the same
+candidates from the default root. The reason is the TOML parser's wording and differs:
+"Invalid value (at end of document)" from Python's, "unclosed array, expected `]` (at byte
+9)" from Rust's. The comparison excuses exactly that text, for that one case by name, and
+only when both sides print exactly one line of that shape naming the same file; a test of
+the allowance shows that another file, a missing "(ignored)", an empty reason, a second
+line or a different prefix is not excused. No other stderr is normalised anywhere.
+
+**Where the Rust is deliberately not the Python** and no comparison is possible, because
+the Python stops with a traceback (`tests/complete.rs`, Rust alone): a registry that is a
+list, whose `workspaces` is a list or a string, or whose entries are not objects; a
+`projects.toml` that is not UTF-8. In each the Rust offers the candidates it can and, for
+the preferences, says the one line.
+
+### Completion never starts a Python
+
+`tests/complete.rs` runs every subcommand and none, with six shapes of following words
+(144 command lines), with the recording interpreter as the only one reachable: it is never
+started, stderr is empty, nothing is handed back, and the world afterwards is byte for
+byte what it was. zoxide is started once for project names and mise once for dotfile
+targets, and neither for anything else.
+
+### Real shells
+
+Through the built binary (`scripts/ws-suites.sh`, nothing skipped): the zsh and bash
+completion functions, old and new; PowerShell's completer (`TabExpansion2`) and the
+profile's function; Nushell's `ws-complete`. 99 tests and 38 checks pass, and pass through
+the pinned 0.1.11 on the same tree, which is the coexistence the plan requires.
+
+On a pty in the WSL scratch home, with this branch's binary as the active `ws`:
+
+| Typed, then Tab | zsh | bash |
+|---|---|---|
+| `ws re` | reconcile, record, resume | the same |
+| `ws reconcile --` | all seven flags | the same |
+| `ws open proj-1` | proj-1 | proj-1, proj-10 … proj-19 |
+| `ws edit ~/.zsh` | nothing offered | ~/.zshenv, ~/.zshrc |
+
+The two zsh rows that differ from bash are the same with the released binary that forwards
+to the Python (checked the same way): how zsh's completion handles a unique prefix and a
+word beginning `~/` is the completer's, and unchanged by this stage. No `ws.py` process was
+left behind. Not done before release: PowerShell and Nushell at a real Windows console
+(their completers are exercised by the suites above); they are part of the deployment
+check after the pin.
+
+### Compatibility with the pinned 0.1.11
+
+The tree's Python is unchanged. The pinned 0.1.11 `check-repo` accepts the tree; both
+suites pass through 0.1.11 with nothing skipped; `PORTED` is unchanged, so a shell still
+running `ws.py` keeps completing through the Python.
+
+### Measurements (WSL, scratch home; hyperfine, 5 warm-ups, 40 runs)
+
+The released 0.1.11 forwarding to the Python, the Python started directly, and this
+branch's optimised static build, on the same home (109 managed files, 30 projects under
+the default root), same mise (2026.12.0) and Python (3.13.11). Each pair's output and exit
+status were compared first: identical. Milliseconds, mean ± standard deviation.
+
+| Workload | Forwarded today (0.1.11) | Python direct | Native | Native against forwarded | against Python direct |
+|---|---|---|---|---|---|
+| Static: `complete re` | 130.5 ± 10.1 | 45.7 ± 3.2 | 0.4 ± 0.2 | about 300 times | about 110 times |
+| Options: `complete reconcile --` | 127.5 ± 6.5 | 47.5 ± 4.2 | 0.5 ± 0.2 | about 250 times | about 95 times |
+| Project discovery: `complete open p` (30 projects, no zoxide in this home) | 152.9 ± 5.4 | 73.1 ± 4.5 | 1.2 ± 0.3 | about 130 times | about 60 times |
+| Dotfile targets: `complete edit ~/.` | 202.3 ± 8.3 | 124.2 ± 9.4 | 80.5 ± 6.7 | 2.5 times | 1.5 times |
+
+Other programs, measured in the same runs: mise finding Python 76 ± 6 (paid by every
+forwarded command, by none natively); the interpreter starting 24 ± 2; mise's dotfile
+status 74 ± 4 (paid by target completion in all three, and now 90 per cent of its native
+time); the binary starting 0.5. Starts of mise per command, counted: forwarded 1 (2 for
+targets), Python direct 0 (1), native 0 (1).
+
+So the native Rust's own work is under a millisecond for static and option completion and
+about a millisecond for discovery over 30 projects; target completion is mise's status call
+plus about six milliseconds.
+
+**On the real WSL home, read-only**, with the real zoxide (27 remembered directories, ten
+of them on the Windows drive): the same seven candidates natively as through the installed
+0.1.11; `zoxide query` alone 43 ± 9 ms; project completion 504 ± 111 ms natively and 770 ±
+101 ms as installed. Nearly all of that is neither ws nor zoxide: it is looking at
+directories on `/mnt/c`, which WSL reaches slowly, and both implementations look at the
+same ones. It is recorded as where the time goes on this host; nothing was changed to
+avoid it.
+
+Not measured before release: RHEL 8.10 and Windows. An unreleased binary was not run on
+the corporate hosts; both are measured with the released 0.1.12 at the deployment check,
+where on Windows the comparison is exact for the first time (forwarded against native,
+same shell).
