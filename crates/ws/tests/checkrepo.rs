@@ -65,7 +65,7 @@ impl Tree {
         // Today's pre-apply script is the tree's own, whole: the gate compares every byte.
         tree.write(
             "tasks/dotfiles-snapshot",
-            &include_str!("fixtures/hooks/dotfiles-snapshot.today").replace("\r\n", "\n"),
+            &include_str!("../src/hooks/dotfiles-snapshot.today").replace("\r\n", "\n"),
         );
         tree.write(
             "tasks/dotfiles-baseline",
@@ -116,9 +116,9 @@ impl Tree {
             &format!("jq = \"1.8.2\"\n{}\n", pin_line("0.1.6")),
         );
         // The hook lines stay as they are; the tasks become the wrappers that find the pinned
-        // binary through mise (tests/fixtures/hooks, tried under real mise in native_hook.rs).
+        // binary through mise (src/hooks, tried under real mise in native_hook.rs).
         // On Windows the two tasks run the PowerShell scripts that do the same.
-        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/hooks");
         for task in ["dotfiles-snapshot", "dotfiles-baseline"] {
             tree.write(
                 &format!("tasks/{task}"),
@@ -139,7 +139,7 @@ impl Tree {
 
     /// The Windows hook tasks in their stage 8 form, on a tree in today's.
     fn windows_native(&self) {
-        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/hooks");
         self.replace(
             "config.windows.toml",
             "run_windows = 'python \"{{ xdg_config_home }}/mise/scripts/ws/ws.py\" baseline snapshot || (if errorlevel 3 if not errorlevel 4 exit /b 3) & exit /b 0'",

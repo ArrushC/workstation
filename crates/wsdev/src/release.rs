@@ -10,8 +10,19 @@ use anyhow::{Result, anyhow, bail};
 
 /// Everything that can change the shipped executable, as paths git understands. The release
 /// workflow's `paths:` filter must name the same set (`tests/workflows.rs` holds them equal).
+///
+/// `crates/ws/tests` is not here: integration tests, their support programs and the
+/// fixtures only tests read cannot reach the executable, so a change to them needs no
+/// release. That is true because everything the program embeds lives in `crates/ws/src`
+/// (the hook forms are in `src/hooks`), which `boundary` and `tests/boundary.rs` hold. A
+/// test module inside a source file is a change to a source file, and needs a release.
+/// Manifests, the lock file and the build script are inputs whole, with no attempt to tell
+/// a test-only edit apart. A build script or Cargo setting that comes to depend on another
+/// path adds that path here in the same change.
 pub const RELEASE_INPUTS: &[&str] = &[
-    "crates/ws",
+    "crates/ws/src",
+    "crates/ws/build.rs",
+    "crates/ws/Cargo.toml",
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",

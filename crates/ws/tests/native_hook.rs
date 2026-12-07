@@ -1,4 +1,4 @@
-//! The stage 8 hook wrappers (`tests/fixtures/hooks/`) under the real, pinned mise: a real
+//! The stage 8 hook wrappers (`src/hooks/`, the forms the binary embeds) under the real, pinned mise: a real
 //! `mise bootstrap --only dotfiles` in a scratch home whose config pins `ws` and declares
 //! the hooks, with the pinned "release" standing in mise's own install directory.
 //!
@@ -48,7 +48,7 @@ impl Host {
             dir,
             mise: mise.to_path_buf(),
         };
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/hooks");
         host.write(
             "home/.config/mise/config.toml",
             "[settings]\nlocked = true\n\n[tools]\n\"github:ArrushC/workstation\" = { version = \"9.9.9\", version_prefix = \"ws-v\", platforms = { linux-x64 = { asset_pattern = \"ws-{{version}}-x86_64-unknown-linux-musl.tar.gz\" }, windows-x64 = { asset_pattern = \"ws-{{version}}-x86_64-pc-windows-msvc.zip\" } } }\n\n[dotfiles]\n\"~/.rc\" = { source = \"dotfiles/rc\", mode = \"copy\" }\n\n[bootstrap.hooks]\npre-dotfiles = \"mise run --skip-tools dotfiles-snapshot\"\npost-dotfiles = \"mise run --skip-tools dotfiles-baseline || true\"\n",

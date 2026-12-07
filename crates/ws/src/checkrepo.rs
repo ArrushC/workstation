@@ -986,9 +986,7 @@ const PRE_FORMS: &[PreForm] = &[
         os: Os::Linux,
         line: "mise run --skip-tools dotfiles-snapshot",
         task: "dotfiles-snapshot",
-        form: Form::Script(include_str!(
-            "../tests/fixtures/hooks/dotfiles-snapshot.today"
-        )),
+        form: Form::Script(include_str!("hooks/dotfiles-snapshot.today")),
     },
     PreForm {
         os: Os::Windows,
@@ -1029,13 +1027,13 @@ const PRE_FORMS: &[PreForm] = &[
 /// tree, and the script, whole.
 pub const WINDOWS_SNAPSHOT_RUN: &str = "pwsh -NoProfile -ExecutionPolicy Bypass -File \"{{ xdg_config_home }}/mise/scripts/ws-dotfiles-snapshot.ps1\" || exit /b 3";
 pub const WINDOWS_SNAPSHOT_SCRIPT: &str = "scripts/ws-dotfiles-snapshot.ps1";
-const WINDOWS_SNAPSHOT: &str = include_str!("../tests/fixtures/hooks/ws-dotfiles-snapshot.ps1");
+const WINDOWS_SNAPSHOT: &str = include_str!("hooks/ws-dotfiles-snapshot.ps1");
 
 /// The stage 8 post-apply task on Windows, the same three things. Like the Linux one it
 /// reaches `ws baseline record` by a path mise gives it, so it is known by its text.
 pub const WINDOWS_RECORD_RUN: &str = "pwsh -NoProfile -ExecutionPolicy Bypass -File \"{{ xdg_config_home }}/mise/scripts/ws-dotfiles-baseline.ps1\" || exit /b 0";
 pub const WINDOWS_RECORD_SCRIPT: &str = "scripts/ws-dotfiles-baseline.ps1";
-const WINDOWS_RECORD: &str = include_str!("../tests/fixtures/hooks/ws-dotfiles-baseline.ps1");
+const WINDOWS_RECORD: &str = include_str!("hooks/ws-dotfiles-baseline.ps1");
 
 /// Whether a PowerShell script in the tree is `known`. Line ends are set aside on both
 /// sides and on every platform: a Windows checkout has CRLF, PowerShell reads either, and
@@ -1045,11 +1043,11 @@ fn same_powershell(text: &str, known: &str) -> bool {
 }
 
 /// The stage 8 pre-apply task on Linux, whole (see `PRE_FORMS`).
-const NATIVE_SNAPSHOT: &str = include_str!("../tests/fixtures/hooks/dotfiles-snapshot");
+const NATIVE_SNAPSHOT: &str = include_str!("hooks/dotfiles-snapshot");
 
 /// The stage 8 post-apply task on Linux, whole. It reaches `ws baseline record` through a
 /// path mise gives it, which the reader cannot follow, so it is known by its text.
-const NATIVE_RECORD: &str = include_str!("../tests/fixtures/hooks/dotfiles-baseline");
+const NATIVE_RECORD: &str = include_str!("hooks/dotfiles-baseline");
 
 /// Whether a script in the tree is `known`, byte for byte. The text built into this binary
 /// may have been checked out with CRLF line ends where it was built, so those are set aside

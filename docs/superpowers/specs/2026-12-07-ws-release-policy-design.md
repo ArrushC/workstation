@@ -163,6 +163,15 @@ every `.rs` file under `crates/ws/src` and of `crates/ws/build.rs`. It is a text
 handful of constructs, with no Rust parser behind it, and it is deliberately strict: what
 it cannot show to be inside the boundary, it rejects.
 
+**Where it looks.** `crates/ws/src` in this checkout, and that directory itself: if
+`crates`, `crates/ws` or `crates/ws/src` is a symbolic link, is not a directory, or
+resolves to anywhere but that place in the checkout, the guard stops there and says so
+(a link in its place would move the boundary, and everything below would be checked
+against the wrong tree). `crates/ws/Cargo.toml`, `crates/ws/build.rs`, the workspace
+`Cargo.toml` and `.cargo/config.toml` may not be links either. While walking the source,
+a directory that cannot be listed, an entry that cannot be read and a file that cannot be
+examined or read are each reported; nothing is passed over as though it were not there.
+
 **What it looks for.** Every use of `include_str!`, `include_bytes!` or `include!`, and
 every `#[path = …]` attribute, wherever it appears in those files (test modules included:
 no attempt is made to tell them apart).
@@ -182,17 +191,39 @@ stays inside `crates/ws/src`; and the file it names exists there as a regular fi
 | Any symbolic link anywhere under `crates/ws/src`, whether or not something includes it | simpler than reasoning about which links matter; there are none today |
 | `#[path = …]` leading outside `crates/ws/src` | a module compiled into the program from outside the boundary |
 | A named file that does not exist | a typo must not pass as "nothing found" |
+| `include!` of a file that is not `.rs` | included code is only read by this check if it is a `.rs` file under `src` |
+| `path` set inside a larger attribute (`cfg_attr(…, path = …)`), on one line or wrapped over several | not `#[path = "…"]` alone, so it is not read |
+
+The macro is found however it is written: `std::include_str!`, `include_str !`,
+`include_str![…]`.
 
 **Build script and Cargo configuration.** These can reach files without any `include`. The
 guard therefore also holds, by text:
 
 - `crates/ws/build.rs` uses none of the constructs above and does not name `tests` at all
   (today it reads two environment variables and asks git for the commit);
-- `.cargo/config.toml`, the workspace `Cargo.toml` and `crates/ws/Cargo.toml` name no path
-  under `crates/ws/tests`, with one stated exception: the two test-support binaries the
-  package declares (`wsfake`, `wsstore`, `path = "tests/support/…"`). Those are the reason
-  for section 5's `--bin ws`: they are built for the test suites and are no part of the
-  production build. The guard holds the exception to exactly those two entries.
+- the Cargo files are read as TOML, so that what they mean is checked and not how a line
+  happens to be written (quoting, inline tables, key order and spacing decide nothing; a
+  file that is not TOML is itself a finding). In `crates/ws/Cargo.toml`:
+  - the build script is `build.rs`;
+  - `[lib]` and every `[[bin]]` are built from inside `src/` (or have no `path`, which is
+    Cargo's default there), with one exception, by target: the binary named `wsfake` may
+    be built from `tests/support/wsfake.rs` and the binary named `wsstore` from
+    `tests/support/wsstore.rs`, each from that one file. The exception belongs to those
+    two targets. The `ws` binary, the library or any other target naming either file, the
+    two files swapped, or a third program under `tests/support` is refused. They are the
+    reason for section 5's `--bin ws`: built for the test suites, no part of the
+    production build;
+  - no entry of `[dependencies]`, `[build-dependencies]` or their `[target.….…]` forms,
+    and nothing under `[patch]` or `[replace]`, has a `path`: a path dependency would make
+    another directory part of the program without its being a release input;
+  - `[dev-dependencies]`, `[[test]]`, `[[bench]]` and `[[example]]` are not the program's
+    and are not read.
+- the workspace `Cargo.toml` and `.cargo/config.toml` set no `path` or `paths` anywhere
+  and name nothing under `tests`.
+
+A path that is needed is added to `RELEASE_INPUTS` and allowed in the guard in the same
+change.
 
 **What this guard is, and is not.** It is a regression safeguard against the mistakes that
 are likely here: embedding a test fixture again, pointing a module at a file under `tests`,
@@ -206,6 +237,19 @@ commit. No general dependency analysis is proposed.
 
 It also asserts the positive: the five hook files exist under `src/hooks`, and they are
 the files `checkrepo.rs` embeds.
+
+**Known edges of a text check** (from the independent review of the implementation; none
+occurs in the tree today):
+
+- It errs towards refusing. A use of one of these macros in a trailing comment, a block
+  comment or a string, a raw string or a trailing comma as the argument, or an attribute
+  whose text happens to hold `path =` (an error-message attribute, say) is refused although
+  harmless, and has to be written differently.
+- It reads attributes that start a line. `mod a { #[path = "…"] mod b; }` written on one
+  line would not be seen; `cargo fmt`, which CI enforces, does not leave it on one line.
+- A `#[path]` inside an inline module is resolved from the file's directory, which is
+  shallower than the compiler's base: it can refuse a legitimate path, never accept an
+  escape.
 
 ### 7. The four readers stay consistent, from one list
 
@@ -323,3 +367,27 @@ One pull request, release 0.1.11, then its pin:
 4. documentation: README ("Releasing"), `CLAUDE.md`, the design's section 6.2.
 
 Phase 2 is not part of this and is not started.
+
+## As implemented (release 0.1.11)
+
+One commit moves the five files (their SHA-256 unchanged), updates every reader, narrows
+`RELEASE_INPUTS` and the workflow filter, and makes the production build `--bin ws`.
+
+- The guard is `wsdev::boundary` (`crates/wsdev/src/boundary.rs`), run on the checkout and
+  on scratch layouts by `crates/wsdev/tests/boundary.rs`.
+- The rule is run for real on scratch git repositories by
+  `crates/wsdev/tests/release_rule.rs`: eleven production changes each need a higher
+  version and are `conflict` against a published one; seven test-only changes need neither
+  and are `duplicate`; `stale`; a run of releases with test-only changes between them; and
+  the move itself against a tag with the old layout.
+- On a scratch clone of this repository with its real tags: the reorganisation with the
+  version left at 0.1.10 fails the version check and is `conflict`; at 0.1.11 it passes and
+  is `publish`; after a (scratch) 0.1.11 tag, changes to an integration test, a new test
+  fixture, a support program and `wsdev` together pass and are `duplicate`; an embedded
+  hook form, a `#[cfg(test)]` module in a source file, and a lock change made for `wsdev`
+  alone each fail and are `conflict`.
+- The released 0.1.10 gate accepts the reorganised tree.
+
+Looking back with the new list: between `ws-v0.1.7` and `ws-v0.1.8` nothing under
+`crates/ws/src` changed, so 0.1.8 would not have been needed. 0.1.10 would still have been:
+it added a test inside `src/dotfiles/diffs.rs`, which section 3 keeps as a release input.
