@@ -1,0 +1,21 @@
+exit: 0
+--- stdout
+reconcile
+open
+apply
+help
+health
+actions
+edit
+diff
+status
+record
+update
+runs
+services
+debug
+bench
+resume
+backup
+--- stderr
+--- hand-back

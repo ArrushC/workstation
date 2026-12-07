@@ -1,0 +1,130 @@
+# A small catalogue for the phase 2 characterisation tests: one action of each way to run,
+# of each kind, with the filters (os, shells, requires) and the cheatsheet switches. It is
+# not the real catalogue, so a change to that one does not move these snapshots.
+
+[groups]
+order = ["workstation", "projects", "docs"]
+workstation = "Workstation"
+projects = "Project workspaces"
+docs = "Documentation"
+
+[synonyms]
+rebuild = ["reinstall", "fix"]
+dotfiles = ["rc", "drift"]
+
+[[action]]
+id = "status"
+title = "Dotfile status"
+desc = "every managed file and its state"
+group = "workstation"
+kind = "read"
+keywords = ["dotfiles", "list"]
+alias = "ws status"
+run = ["mise", "-C", "{home}", "dot", "status"]
+
+[[action]]
+id = "reconcile"
+title = "Reconcile dotfiles"
+desc = "review each file that differs"
+group = "workstation"
+kind = "open"
+keywords = ["dotfiles"]
+alias = "ws reconcile"
+fixes = ["dotfiles"]
+ws = ["reconcile"]
+
+[[action]]
+id = "rebuild-env"
+title = "Rebuild the Python env"
+desc = "a fresh generation from the lock"
+group = "workstation"
+kind = "change"
+keywords = ["rebuild", "python"]
+os = ["linux"]
+task = "python-env"
+task_args = ["--rebuild"]
+
+[[action]]
+id = "edit-one"
+title = "Edit a dotfile's source"
+group = "workstation"
+kind = "open"
+alias = "ws edit <file>"
+run = ["mise", "-C", "{home}", "dot", "edit", "{arg}"]
+pick = "dotfile-targets"
+
+[[action]]
+id = "needs-absent"
+title = "Only with a tool that is not here"
+group = "workstation"
+kind = "read"
+requires = ["ws-test-no-such-tool"]
+run = ["ws-test-no-such-tool", "--version"]
+
+[[action]]
+id = "windows-only"
+title = "Windows only"
+group = "workstation"
+kind = "read"
+os = ["windows"]
+alias = "wsw"
+run = ["mise", "-C", "{home}", "doctor"]
+
+[[action]]
+id = "zs"
+title = "A zellij session here"
+desc = "a shell function, put on the prompt"
+group = "projects"
+kind = "open"
+shells = ["zsh", "bash"]
+alias = "zs"
+insert = "zs"
+
+[[action]]
+id = "checkout"
+title = "Go to the checkout"
+group = "projects"
+kind = "open"
+alias = "wscd"
+cd = "{repo}"
+
+[[action]]
+id = "local-config"
+title = "Edit this host's overrides"
+group = "projects"
+kind = "open"
+wsh = false
+edit = "{repo}/config.local.toml"
+
+[[action]]
+id = "readme-ws"
+title = "Read: the ws commands"
+group = "docs"
+kind = "open"
+doc = "README.md#ws"
+
+[[action]]
+id = "about"
+title = "What this is"
+group = "docs"
+kind = "info"
+text = ["one line", "another line"]
+
+[[note]]
+title = "Common flow"
+text = ["ws edit <file>   edit the source", "ws apply         apply to ~"]
+
+[[note]]
+title = "Linux only"
+os = ["linux"]
+text = ["cd ~/.config/mise && git status"]
+
+[[note]]
+title = "Windows only"
+os = ["windows"]
+text = ["cd ~\\.config\\mise; git status"]
+
+[[note]]
+title = "zsh only"
+shells = ["zsh"]
+text = ["~/.zshrc.local"]

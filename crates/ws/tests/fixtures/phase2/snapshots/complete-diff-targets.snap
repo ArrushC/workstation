@@ -1,0 +1,7 @@
+exit: 0
+--- stdout
+~/.gitconfig
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	dot	status	--json	NO_COLOR=1

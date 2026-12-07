@@ -1,0 +1,7 @@
+exit: 0
+--- stdout
+reconcile
+record
+resume
+--- stderr
+--- hand-back

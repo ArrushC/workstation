@@ -1,0 +1,10 @@
+exit: 0
+--- stdout
+start
+list
+search
+show
+rerun
+--help
+--- stderr
+--- hand-back

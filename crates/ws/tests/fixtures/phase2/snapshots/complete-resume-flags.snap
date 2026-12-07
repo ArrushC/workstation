@@ -1,0 +1,10 @@
+exit: 0
+--- stdout
+--list
+--json
+--note
+--cd
+--tab
+--help
+--- stderr
+--- hand-back

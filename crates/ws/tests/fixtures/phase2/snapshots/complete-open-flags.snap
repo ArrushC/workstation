@@ -1,0 +1,11 @@
+exit: 0
+--- stdout
+--layout
+--editor
+--run
+--cd
+--tab
+--list
+--prefs
+--- stderr
+--- hand-back

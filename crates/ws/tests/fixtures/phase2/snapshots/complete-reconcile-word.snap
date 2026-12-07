@@ -1,0 +1,11 @@
+exit: 0
+--- stdout
+--list
+--json
+--record
+--apply
+--merge
+--yes
+--backups
+--- stderr
+--- hand-back

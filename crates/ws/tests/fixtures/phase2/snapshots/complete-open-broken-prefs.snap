@@ -1,0 +1,12 @@
+exit: 0
+--- stdout
+alpha
+beta tools
+delta
+epsilon
+gamma
+--- stderr
+ws: <ROOT>/cfg/projects.toml: Invalid value (at end of document) (ignored)
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=1

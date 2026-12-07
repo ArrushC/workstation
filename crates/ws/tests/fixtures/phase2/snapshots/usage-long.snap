@@ -1,0 +1,21 @@
+exit: 0
+--- stdout
+usage: ws [words...]          the palette (search starts with the words)
+       ws reconcile [...]     review dotfiles that differ from the repo (ws reconcile -h)
+       ws open [project]      open a project workspace (ws open -h)
+       ws apply [...]         apply the repo's dotfiles, asking before a local edit is lost (wsa)
+       ws health              run the health report and fix a finding
+       ws help                the cheatsheet (wsh)
+       ws actions [--json]    list every action and what it runs
+       ws edit|diff|status|record [...]   delegate to mise dot (flags pass through)
+       ws update [...]       update this host through its mise task
+       ws runs [...]         record commands, browse output and rerun a previous run
+       ws services [...]     project services through process-compose
+       ws debug [...]        record/replay debugging through rr (Linux)
+       ws bench [...]        benchmarks with Git and host metadata
+       ws resume [...]       recent projects, notes, jobs and failed runs
+       ws backup [...]       configured restic backups and restore checks
+
+Use ws <command> --help for details. Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still work.
+--- stderr
+--- hand-back
