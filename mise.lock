@@ -151,33 +151,33 @@ url = "https://github.com/1jehuang/jcode/releases/download/v0.99.1/jcode-windows
 url_api = "https://api.github.com/repos/1jehuang/jcode/releases/assets/666173486"
 
 [[tools."github:ArrushC/workstation"]]
-version = "0.1.9"
+version = "0.1.10"
 backend = "github:ArrushC/workstation"
-specifiers = ["0.1.9"]
+specifiers = ["0.1.10"]
 
 [tools."github:ArrushC/workstation".options]
 asset_pattern = "ws-{{ version }}-x86_64-unknown-linux-musl.tar.gz"
 version_prefix = "ws-v"
 
 [tools."github:ArrushC/workstation"."platforms.linux-x64"]
-checksum = "sha256:efc630ace704d3fcb2c348cb37b2617ac4c9a0c1f39ba9cee2f7a476a4e6c36c"
-url = "https://github.com/ArrushC/workstation/releases/download/ws-v0.1.9/ws-0.1.9-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/ArrushC/workstation/releases/assets/841842032"
+checksum = "sha256:a0148a5a2e31ed275f6a1d20c79d6b616ae8fdb9e5a3e40d7008402526bef9aa"
+url = "https://github.com/ArrushC/workstation/releases/download/ws-v0.1.10/ws-0.1.10-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/ArrushC/workstation/releases/assets/845240272"
 provenance = "github-attestations"
 
 [[tools."github:ArrushC/workstation"]]
-version = "0.1.9"
+version = "0.1.10"
 backend = "github:ArrushC/workstation"
-specifiers = ["0.1.9"]
+specifiers = ["0.1.10"]
 
 [tools."github:ArrushC/workstation".options]
 asset_pattern = "ws-{{ version }}-x86_64-pc-windows-msvc.zip"
 version_prefix = "ws-v"
 
 [tools."github:ArrushC/workstation"."platforms.windows-x64"]
-checksum = "sha256:ac9c6eeca5f83e012dd308c7664fc715f37c56f3a53fed7d19562ab6223c5bde"
-url = "https://github.com/ArrushC/workstation/releases/download/ws-v0.1.9/ws-0.1.9-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/ArrushC/workstation/releases/assets/841842030"
+checksum = "sha256:f1585632c71a0d80f818de4120dc66e4a5bebac9013d1704e27ff086401a5b67"
+url = "https://github.com/ArrushC/workstation/releases/download/ws-v0.1.10/ws-0.1.10-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/ArrushC/workstation/releases/assets/845240270"
 provenance = "github-attestations"
 
 [[tools."github:DevToys-app/DevToys"]]
