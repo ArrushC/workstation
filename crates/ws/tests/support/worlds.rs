@@ -84,7 +84,18 @@ impl World {
     /// A new world: home, checkout (with the Python and the fixture catalogue), state and
     /// configuration directories, and stand-ins for mise and zoxide. `setup` adds the rest.
     pub fn build(case: &str, side: &str, setup: &dyn Fn(&World)) -> World {
-        let root = std::env::temp_dir().join(format!(
+        // The temporary directory as the filesystem spells it: with links followed and, on
+        // Windows, long names (a runner's is given as `RUNNER~1`). The Python compares a
+        // path it resolved with one it was given, so a world reached by another spelling
+        // is not recognised as itself. (Windows' `\\?\` prefix is taken off again: it is
+        // not how a path reaches a program from a shell.)
+        let base = std::env::temp_dir();
+        let base = base.canonicalize().unwrap_or(base);
+        let base = match base.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+            Some(plain) => PathBuf::from(plain),
+            None => base,
+        };
+        let root = base.join(format!(
             "ws-worlds-{}-{}-{case}-{side}",
             std::process::id(),
             std::time::SystemTime::now()

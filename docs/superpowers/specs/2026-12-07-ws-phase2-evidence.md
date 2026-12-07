@@ -72,6 +72,12 @@ Things the snapshots put on record that the port has to decide about, each at it
 - `ws actions` shows the editor an `edit` action would start, so its text depends on
   `EDITOR`; the harness fixes it.
 - A word after a flag still completes as a project (`open --cd a`).
+- "The project the current directory is in" is never this checkout, but the Python decides
+  that by comparing a resolved path with `WS_REPO` as given. Where the checkout is reached
+  by another spelling (a Windows short name, a link), the checkout is taken for a project
+  and its tasks are listed twice over. Windows CI showed this when the harness first ran
+  commands from inside the checkout; the harness now builds its worlds under the temporary
+  directory's resolved name. Whether the Rust keeps or corrects this is for stage 2.2.
 
 Snapshots with paths or OS-filtered content are consulted on Unix only (22 of the 51); on
 Windows those cases still run and are compared between their two sides.
