@@ -286,7 +286,8 @@ fn native_commands_are_python_subcommands() {
     }
 }
 
-/// After stage 6 exactly these are still the Python's: everything else it had is native.
+/// After phase 2's stage 2.1 exactly these are still the Python's: everything else it had
+/// is native.
 /// (The palette, with or without search words, and `_preview` are not subcommands there.)
 #[test]
 fn the_forward_list_is_exactly_this() {
@@ -298,8 +299,8 @@ fn the_forward_list_is_exactly_this() {
         .filter(|name| !native.contains(name.as_str()))
         .collect();
     let want = [
-        "actions", "backup", "bench", "complete", "debug", "health", "help", "open", "resume",
-        "runs", "services",
+        "actions", "backup", "bench", "debug", "health", "help", "open", "resume", "runs",
+        "services",
     ];
     assert_eq!(
         forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -323,7 +324,8 @@ fn the_forward_list_is_exactly_this() {
             "update",
             "baseline",
             "apply",
-            "reconcile"
+            "reconcile",
+            "complete"
         ]
     );
 }

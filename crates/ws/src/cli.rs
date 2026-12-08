@@ -21,6 +21,7 @@ pub const NATIVE: &[&str] = &[
     "baseline",
     "apply",
     "reconcile",
+    "complete",
 ];
 
 /// Commands that exist only here; the Python never had them.
@@ -31,8 +32,8 @@ pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
 /// (An unknown first word is the palette's search, which is the Python's too, but nothing a
 /// hook or a task should ever run.)
 pub const FORWARDED: &[&str] = &[
-    "actions", "backup", "bench", "complete", "debug", "health", "help", "open", "resume", "runs",
-    "services", "_preview",
+    "actions", "backup", "bench", "debug", "health", "help", "open", "resume", "runs", "services",
+    "_preview",
 ];
 
 pub fn main(args: Vec<OsString>) -> ExitCode {
@@ -48,6 +49,8 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         "baseline" => baseline(&args[1..]),
         "apply" => crate::dotfiles::apply::main(&args[1..], pin_refusal()),
         "reconcile" => guarded(None, || crate::dotfiles::reconcile::main(&args[1..])),
+        // Not held to the checkout's pin: it answers from what it has and never complains.
+        "complete" => crate::complete::main(&args[1..]),
         // Everything else is the Python's until it is ported, including search words for the
         // palette and `--help`.
         _ => forward::to_python(&args),

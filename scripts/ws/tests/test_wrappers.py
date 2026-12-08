@@ -283,11 +283,13 @@ class OldWrappers(Scratch):
                                    capture_output=True, text=True, env=self.env)
                 self.assertIn(f"the binary ran: {command} --probe", p.stdout, p.stderr)
                 self.assertEqual(self.binary_calls(), [f"{command} --probe|depth=1"])
-        # The same list as the binary's own (crates/ws/src/cli.rs NATIVE).
+        # Each of them is one the binary runs itself (crates/ws/src/cli.rs NATIVE). The binary
+        # may have more: a command it has just taken over stays in the Python, and out of
+        # PORTED, until that binary is pinned (scripts/lib/ws-ported.sh holds the rule).
         rust = (REPO / "crates/ws/src/cli.rs").read_text()
         native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
         assert native
-        self.assertEqual(set(re.findall(r'"([a-z-]+)"', native.group(1))), set(core.PORTED))
+        self.assertLessEqual(set(core.PORTED), set(re.findall(r'"([a-z_-]+)"', native.group(1))))
 
     def test_an_old_wrapper_runs_a_forwarded_command_in_python(self) -> None:
         for shell in self.shells():

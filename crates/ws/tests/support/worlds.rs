@@ -244,8 +244,11 @@ impl World {
             .env("WS_OUT", self.root.join("out").join("ws-out"))
             .env("WS_SHELL", shell)
             .env("WSFAKE_DIR", self.root.join("fake"))
+            // Each call to a stand-in records whether NO_COLOR was set for it. It is not set
+            // for the world as a whole (nothing here writes to a terminal, so nothing is
+            // coloured anyway): only then does the record show what the implementation
+            // itself set for the program it started, and a difference there is seen.
             .env("WSFAKE_RECORD_ENV", "NO_COLOR")
-            .env("NO_COLOR", "1")
             .env("WS_NONINTERACTIVE", "1")
             // A fixed editor: what an action "runs" must not depend on which editors the
             // machine running the tests has.
@@ -262,6 +265,7 @@ impl World {
             "WS_FORWARD_SCRIPT",
             "WS_MUX",
             "WS_COLOR",
+            "NO_COLOR",
             "XDG_STATE_HOME",
             "XDG_CONFIG_HOME",
             "PROJECT_ROOT",
@@ -313,12 +317,20 @@ impl World {
     /// stand-in that records the call and exits 97. A command the binary runs itself never
     /// starts it (`python-trap` has no calls afterwards); one it forwards does.
     pub fn binary_alone(&self, shell: &str, args: &[&str]) -> Seen {
+        self.binary_alone_with(shell, args, &[])
+    }
+
+    /// `binary_alone`, with these variables set on top of the world's own.
+    pub fn binary_alone_with(&self, shell: &str, args: &[&str], more: &[(&str, &str)]) -> Seen {
         let trap = self.stand_in("python-trap");
         self.write("fake/python-trap.exit", "97\n");
         let mut command = Command::new(WS);
         command.args(args);
         self.env(&mut command, shell);
         command.env("WS_PYTHON", trap);
+        for (name, value) in more {
+            command.env(name, value);
+        }
         self.seen(command)
     }
 

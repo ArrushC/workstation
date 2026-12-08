@@ -25,6 +25,40 @@ def git(*args: str, cwd: Path) -> None:
                     *args], cwd=cwd, check=True, capture_output=True)
 
 
+class ShippedPreferencesAreToml10(unittest.TestCase):
+    """What the repository gives a person for projects.toml reads with the Python's parser.
+
+    The ws binary reads TOML 1.1 (0.1.12 on); `ws open` (with its
+    preview) and `ws resume` are still this Python, whose tomllib is a TOML 1.0 parser, and so is every
+    released binary that forwards to it. Until they are native, the template that
+    `ws open --prefs` writes and the README's example must be files both read.
+    """
+
+    def uncommented(self, text: str) -> str:
+        # The template is all comments: a line that is `# key = …` or `# [table]` is the
+        # example a person uncomments.
+        out = []
+        for line in text.splitlines():
+            m = re.match(r"#\s?((?:[A-Za-z_]+\s*=|\[).*)$", line)
+            out.append(m.group(1) if m else line)
+        return "\n".join(out)
+
+    def test_the_template_and_its_examples(self):
+        import tomllib
+        self.assertEqual(tomllib.loads(workspace.PREFS_TEMPLATE), {})
+        doc = tomllib.loads(self.uncommented(workspace.PREFS_TEMPLATE))
+        self.assertEqual(doc["roots"], ["~/projects", "~/src"])
+        self.assertEqual(doc["project"]["~/projects/example"]["startup"]["run"], "mise run dev")
+
+    def test_the_readme_example(self):
+        import tomllib
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        after = readme.split("projects.toml` (`ws open --prefs` creates it", 1)[1]
+        block = after.split("```toml\n", 1)[1].split("```", 1)[0]
+        doc = tomllib.loads(block)
+        self.assertEqual(doc["project"]["~/projects/app"]["startup"]["editor"], "nvim .")
+
+
 class Identity(unittest.TestCase):
     def test_stable_distinct_and_clean(self) -> None:
         a = workspace.session_name(Path("/srv/a/app"))

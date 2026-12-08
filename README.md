@@ -438,7 +438,7 @@ Plugins install only from the `nvim-plugins` task (the `final` hook, so `ws upda
 
 ## ws: the palette, dotfile reconciliation and project workspaces
 
-`ws` is one program behind a small `ws` function in zsh, bash, Nushell and PowerShell. The function starts this host's active `ws` binary by its absolute path (`~/.local/bin/ws`; Windows `%LOCALAPPDATA%\workstation\bin\ws.exe`), which runs what it has taken over itself (the dotfile commands, with neither mise nor Python started first) and hands the rest (the palette, `ws open`, `ws help`, completion) to `scripts/ws/ws.py` on mise's Python. A shell opened before that switch still runs `ws.py` itself, and `ws.py` takes those commands to the same binary, so both kinds of shell behave alike; if the binary is missing, `ws` says so with the command that puts it back and returns 127. Its actions come from one catalogue, `scripts/ws/actions.toml`, which `ws help` prints as the cheatsheet. Add an action there and both pick it up.
+`ws` is one program behind a small `ws` function in zsh, bash, Nushell and PowerShell. The function starts this host's active `ws` binary by its absolute path (`~/.local/bin/ws`; Windows `%LOCALAPPDATA%\workstation\bin\ws.exe`), which runs what it has taken over itself (the dotfile commands, with neither mise nor Python started first) (completion too, from 0.1.12) and hands the rest (the palette, `ws open`, `ws help`) to `scripts/ws/ws.py` on mise's Python. A shell opened before that switch still runs `ws.py` itself, and `ws.py` takes those commands to the same binary, so both kinds of shell behave alike; if the binary is missing, `ws` says so with the command that puts it back and returns 127. Its actions come from one catalogue, `scripts/ws/actions.toml`, which `ws help` prints as the cheatsheet. Add an action there and both pick it up.
 
 | Command | What it does |
 |---|---|
@@ -520,6 +520,8 @@ layout = "ops"
 startup = { editor = "nvim .", run = "mise run dev" }   # opt-in; pane name = command
 suspended = true                                        # startup commands wait for Enter
 ```
+
+Keep the file to TOML 1.0 syntax (an inline table on one line, no trailing comma): completion reads TOML 1.1 from `ws` 0.1.12 on, but `ws open` and `ws resume` still read it with a 1.0 parser and would report the file and ignore it.
 
 Startup commands come only from this file or `--run`, never from the project, and run only when a session is created. Nothing a project carries is executed by `ws open`. The picker previews each project's branch, worktree, session state, preferences and mise tasks.
 

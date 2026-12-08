@@ -3,6 +3,7 @@
 pub mod checkrepo;
 pub mod cli;
 pub mod commands;
+pub mod complete;
 pub mod core;
 pub mod dotfiles;
 pub mod forward;
@@ -10,3 +11,4 @@ pub mod pointer;
 pub mod shell;
 pub mod ui;
 pub mod version;
+pub mod workspace;

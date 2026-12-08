@@ -1,0 +1,8 @@
+exit: 0
+--- stdout
+alpha
+mise
+--- stderr
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=
