@@ -174,8 +174,14 @@ if [ -n "$WSPY" ]; then
   check "...and no other shell's" bash -c '[[ "$1" != *".zshrc.local"* ]]' _ "$OUT"
   run_nu "ws open --cd '$T/proj dir'; pwd"
   check "ws open --cd changes Nushell's directory (def --env)" has "$T/proj dir"
+  # Completion is answered by the binary alone (its Python was deleted after 0.1.12): the
+  # stand-in for what the Python serves cannot answer it, so the checks of what is OFFERED
+  # need WS_BIN (answered()). The checks of what ws is ASKED hold either way.
+  answered() {
+    if [ -n "${WS_BIN:-}" ]; then check "$@"; fi
+  }
   run_nu "ws-complete [ws re]"
-  check "ws completes its subcommands" has "reconcile"
+  answered "ws completes its subcommands" has "reconcile"
 
   echo "-- ws completion through Nushell's completion engine (nu --ide-complete)"
   # complete_at <line> [how many characters before its end the cursor is]: what the engine
@@ -191,10 +197,10 @@ if [ -n "$WSPY" ]; then
   asked() { [ "$ASKED" = "$1" ]; }
   complete_at 'ws re'
   check "a prefix reaches ws" asked '[complete][re]'
-  check "...and what ws prints is what is offered" has '["reconcile", "record", "resume"]'
+  answered "...and what ws prints is what is offered" has '["reconcile", "record", "resume"]'
   complete_at 'ws reconcile --'
   check "a flag is completed: ws is asked about a word beginning --" asked '[complete][reconcile][--]'
-  check "...and its flags are offered" has '"--list"'
+  answered "...and its flags are offered" has '"--list"'
   complete_at 'ws reconcile --l'
   check "...and a flag's prefix" asked '[complete][reconcile][--l]'
   complete_at 'ws open '
@@ -216,11 +222,11 @@ if [ -n "$WSPY" ]; then
   check "after a parenthesised argument ws gets it as three words" asked '[complete][open][(][echo][a][)][--]'
   PAREN="$OUT"
   complete_at 'ws open one --'
-  check "...and offers what it offers after a plain one" bash -c '[ -n "$1" ] && [ "$1" = "$2" ] && [[ "$1" == *"--"* ]]' _ "$PAREN" "$OUT"
+  answered "...and offers what it offers after a plain one" bash -c '[ -n "$1" ] && [ "$1" = "$2" ] && [[ "$1" == *"--"* ]]' _ "$PAREN" "$OUT"
   complete_at 'ws open (echo a) '
   PAREN="$OUT"
   complete_at 'ws open one '
-  check "...for an empty word too" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$PAREN" "$OUT"
+  answered "...for an empty word too" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$PAREN" "$OUT"
   complete_at 'ws edit zz-no-such'
   check "no candidate is an empty list, not an empty candidate" has '{"completions": []}'
   check "the config keeps no list of ws commands" bash -c '! sed -n "/^def ws-complete/,/^}/p" "$1" | grep -q -E "reconcile|resume|--backups"' _ "$CFG"
@@ -255,7 +261,7 @@ if [ -n "$WSPY" ]; then
     check "...and ws removes its WS_OUT file even then" cmp -s "$T/ws-out.before" "$T/ws-out.after"
     mv "$T/status.h.json" "$T/status.json"
   else
-    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands are skipped; CI's ws-ci job runs them)"
+    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands and the 5 of what completion offers are skipped; CI's ws-ci job runs them)"
   fi
   check "none of it asked mise for an interpreter (the copy is started by its path)" bash -c '! grep -q "which python" "$1"' _ "$LOG"
   check "the wrapper names the copy by its path" grep -qF '$env.LOCALAPPDATA | path join workstation bin ws.exe' "$ROOT/dotfiles/windows/AppData/Roaming/nushell/config.nu.tera"

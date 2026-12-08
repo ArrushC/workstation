@@ -201,8 +201,10 @@ def self_argv(*args: str) -> list[str]:
 # started this program it says which are its own itself (BINARY_NATIVE, whatever its
 # version). This list is for the other case: a shell opened before the wrappers switched to
 # the binary (stage 9.1) still runs ws.py directly, and its ported commands must reach the
-# binary all the same. It equals cli.rs's NATIVE (check_ws).
-PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile"})
+# binary all the same. Every name here is in cli.rs's NATIVE (scripts/lib/ws-ported.sh): a
+# command joins this list when its Python is deleted, after the binary that has it is
+# pinned and deployed (`complete`: 0.1.12).
+PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete"})
 # What puts this host's ws binary back, or brings it up to date.
 UPDATE = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
 # One more hand-off than any real chain has (the palette, a native command, fzf's preview).

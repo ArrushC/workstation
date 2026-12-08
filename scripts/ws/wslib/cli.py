@@ -5,6 +5,12 @@ from __future__ import annotations
 import argparse
 import sys
 
+# The subcommands, in the order completion offered them when this program answered it. The
+# two tuples keep their names and shape: the ws binary's gate (`ws check-repo`, in every
+# release that forwards anything) reads SUBCOMMANDS, `*COMPLETED` included, to see that this
+# program knows each command it is handed. Completion itself is the binary's
+# (crates/ws/src/complete.rs); `complete` stays here so that it is a command, not the
+# palette's search words, and core.PORTED sends it on.
 COMPLETED = ("reconcile", "open", "apply", "help", "health", "actions", "edit", "diff", "status",
              "record", "update", "runs", "services", "debug", "bench", "resume", "backup")
 SUBCOMMANDS = (*COMPLETED, "baseline", "complete")
@@ -120,50 +126,6 @@ def _main(argv: list[str]) -> int:
         from .palette import main as palette
 
         return palette([a for a in rest if not a.startswith("--")], list_only=True, as_json="--json" in rest)
-    if cmd == "complete":
-        return complete(rest)
     from .palette import main as palette
 
     return palette(rest)
-
-
-def complete(words: list[str]) -> int:
-    """Candidates for the word being completed, for the zsh, bash and Nushell completers."""
-    if len(words) <= 1:
-        cur = words[0] if words else ""
-        print("\n".join(s for s in COMPLETED if s.startswith(cur)))
-        return 0
-    sub, cur = words[0], words[-1]
-    if sub in ("open", "resume") and not cur.startswith("-"):
-        from .workspace import discover
-
-        names = sorted({p.label for p in discover()})
-        print("\n".join(n for n in names if n.startswith(cur)))
-    elif sub == "open":
-        print("\n".join(f for f in ["--layout", "--editor", "--run", "--cd", "--tab", "--list", "--prefs"] if f.startswith(cur)))
-    elif sub == "reconcile":
-        print("\n".join(f for f in ["--list", "--json", "--record", "--apply", "--merge", "--yes", "--backups"]
-                        if f.startswith(cur)))
-    elif sub in ("edit", "diff") and not cur.startswith("-"):
-        import json
-        from . import core
-
-        result = core.mise("dot", "status", "--json")
-        try:
-            targets = [f["target"] for f in json.loads(result.stdout)["files"]]
-            print("\n".join(t for t in targets if t.startswith(cur)))
-        except (ValueError, KeyError, TypeError):
-            pass
-    else:
-        choices = {
-            "runs": ("start", "list", "search", "show", "rerun", "--help"),
-            "bench": ("run", "list", "compare", "--help"),
-            "backup": ("config", "init", "run", "snapshots", "ls", "restore", "check", "verify", "--help"),
-            "debug": ("check", "record", "replay", "--help"),
-            "services": ("up", "down", "list", "attach", "process", "graph", "--help"),
-            "resume": ("--list", "--json", "--note", "--cd", "--tab", "--help"),
-            "health": ("--report", "--help"),
-        }
-        print("\n".join(s for s in choices.get(sub, ("--help",)) if s.startswith(cur)))
-    return 0
-

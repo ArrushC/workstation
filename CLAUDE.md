@@ -329,8 +329,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - The dotfile commands (`edit`, `diff`, `status`, `record`, `update`, `baseline`, `apply`,
   `reconcile`) exist only in the binary (`crates/ws/src/dotfiles/`, `commands.rs`); the Python has
   no copy. `ws complete` and the read-only project discovery it needs (`complete.rs`,
-  `workspace/discover.rs`) are native from 0.1.12; its Python stays until that release is pinned and
-  deployed (phase 2 plan, section 5). The binary reads TOML 1.1 and the Python 1.0: what we ship for
+  `workspace/discover.rs`) are native from 0.1.12 and the Python has no copy (deleted after 0.1.12 was
+  deployed and accepted; `complete` is in `PORTED`; the Python's `workspace.discover` stays for
+  `ws open` and `ws resume`). Its differential cases are now the Rust against the Python's recorded
+  answers (`tests/phase2.rs` `RECORDED`; `WS_BLESS` leaves those snapshots alone). The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
   (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: the palette, `open`, `help`,
   `runs`/`bench`/`resume`/`backup`/`services`/`debug`/`health`. A change that can affect the

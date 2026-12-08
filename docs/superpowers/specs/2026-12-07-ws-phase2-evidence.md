@@ -1013,3 +1013,88 @@ rules), in the phase 2 plan (section 8) and in project memory: no automated key 
 isolated scratch environment with stand-ins; Ctrl-C never assumed to clear a line;
 sessions ended from the controlling process; before-and-after evidence; on unintended
 execution stop, keep the evidence, report and get approval before any repair.
+
+## Stage 2.1 accepted; the Python's completion removed (repository only)
+
+**Acceptance (the owner, 2026-12-08).** Stage 2.1 is formally accepted: the native
+completion, the deployment of 0.1.12, the shell corrections and the closure of the
+incident. The owner personally performed the native Windows console acceptance, in
+PowerShell 7 and in Nushell, with actual Tab completion, for `ws re`, `ws reconcile --`,
+`ws open ` and `ws edit ~/.g`: eight checks, all passed. That is recorded as the owner's
+statement; no output, timing or further observation of it is held here.
+
+**What this change is.** Step 4 of "how a command moves" (plan, section 5) for `complete`:
+the Python's copy is deleted and `complete` joins `core.PORTED`. No release input is
+touched; no new ws release.
+
+### What was removed, and what was kept on purpose
+
+| | |
+|---|---|
+| Removed | `cli.complete()` (40 lines) and the dispatcher's `if cmd == "complete"` branch, in `scripts/ws/wslib/cli.py` |
+| Added | `"complete"` in `core.PORTED`: a shell still running `ws.py` (opened before stage 9.1) sends completion to this host's active binary, as it does the dotfile commands |
+| Kept: `COMPLETED` and `SUBCOMMANDS` in `cli.py`, names and shape | every released binary's gate (`ws check-repo`) reads `SUBCOMMANDS`, `*COMPLETED` included; `complete` stays in it so that the Python treats it as a command and hands it on, not as search words. A test now holds `COMPLETED` equal to the binary's list |
+| Kept: `workspace.discover()` and all of `workspace.py` | `ws open` (2.4) and `ws resume` (2.6) are still this Python |
+| Kept: `core.mise`, `core.native`, the bridge | used by every forwarded command and by `PORTED` |
+
+### Dependency audit
+
+Every reference to the removed function, by search of the tree (code and tests; documents
+aside), including dynamic ones:
+
+| Reference | Kind | Outcome |
+|---|---|---|
+| `cli._main`: `if cmd == "complete": return complete(rest)` | direct | removed with it |
+| `scripts/ws/tests/test_commands.py`: `cli.complete([cmd[:2]])` | direct, in a test | replaced: the Python has no `complete`, `COMPLETED` equals the binary's list, and (with the binary) every public command is completed by it |
+| `getattr`, `import_module`, string dispatch | dynamic | none reach it: `import_module(f".{cmd}")` is used only for `runs`, `bench`, `resume`, `backup` (the branch names them), and nothing looks a function up by the command's name |
+| `from .workspace import discover` inside `complete` | what it used | `discover` has other users (`workspace.main`, `resume.py`); kept |
+| `json`, `core.mise("dot", "status", "--json")` inside `complete` | what it used | `core.mise` has other users; the `json` import was local to the function |
+| zsh `_ws`, bash `completions.bash`, `config.nu`, the PowerShell profile | callers of completion | all start the active binary by its path; none names `ws.py` (`check_ws` holds that) |
+| `old_wrappers/bash-completion` (a shell opened before stage 9.1) | caller, through `ws.py` | now reaches the binary through `PORTED`; tested (below) |
+| `scripts/test-ws-bench.sh`, `README` timing example | name `complete` as a benchmark case | the test uses stand-ins and is unaffected; the README's example no longer suggests timing completion against the Python |
+| `scripts/test-config-nu.sh`, the PowerShell test class | relied on the Python stand-in answering completion when no binary is given | the five Nushell checks of what is *offered* and the PowerShell completion test now need the binary (run in `ws-ci`, where nothing may be skipped); the checks of what ws is *asked* run either way |
+
+### Coverage: where each removed comparison went
+
+The 56 completion cases were a comparison of two running programs. With one of them gone
+they are, with the same names, inputs and worlds, **the Rust against the record the
+Python left** (`tests/phase2.rs`, `RECORDED`): the snapshot of the Python's last run.
+Nothing a case held is dropped: stdout, stderr, the exit status, the calls to mise and
+zoxide with their arguments and `NO_COLOR`, the hand-back, that no Python is started, and
+that nothing is written.
+
+| Removed (Rust against live Python) | Surviving (Rust against the Python's record) |
+|---|---|
+| 37 cases whose answer is the same on both OSes | the same 37, against one snapshot, on Linux and Windows |
+| 19 cases whose answer differs by OS (a path in a call record or on stderr). On Windows these were compared between the two programs only, with no snapshot | the same 19, against the Unix snapshot on Linux and, **new**, against a Windows snapshot recorded from the Python on the Windows runner before its deletion (18 of them: one case, a worktree through a symbolic link, is not run on Windows, as before) |
+| the one approved wording difference (`complete-open-broken-prefs`) | the same allowance: the parser's reason is masked in the record and in the Rust's answer, both of which must have the one line's exact shape |
+| "the Python no longer has this command" failing the case by name | `which_implementation_answered_can_be_told`: the Python alone, asked to complete, hands on (127, the "ws program's now" line, nothing on stdout) |
+| a change in the Python being seen through `WS_BLESS` | the record cannot be rewritten by `WS_BLESS`; only `WS_BLESS_RECORDED=1` does, from the Rust, for a change the owner has approved. `a_recorded_case_fails_when_the_rust_differs_from_the_record` holds that a different answer fails |
+
+Also still there, unchanged: `tests/complete.rs` (the Rust alone on the inputs the Python
+could not answer, the 144 command lines that start no Python and write nothing, TOML 1.1);
+the unit tests in `complete.rs` and `discover.rs`; the shells' tests through their own
+engines (`test-ws-completion.ps1`, `test-config-nu.sh`, `test_wrappers.py`). No shell-level
+or interactive test was removed. The help and actions cases are untouched and still
+compare the two programs.
+
+What is given up, stated: no test now runs the Python's completion, because there is
+none; the record is fixed at the Python's last answers on Linux and on Windows.
+
+### Old shells and the gate
+
+| Check | Result |
+|---|---|
+| A pre-9.1 zsh and bash function: `ws complete re`, `ws complete open ''`, `ws complete edit '~/.g'` | each reaches the active binary once, words as given (the empty word and `~/.g` included), and returns its answer and status |
+| The pre-9.1 bash completion function | offers what the active binary printed |
+| The same with no binary at the pointer | nothing on stdout, exit 127, "ws complete is the ws program's now … mise -C ~ run update puts it back"; the old completion function offers nothing; a forwarded command (`ws help`) still works |
+| Every `PORTED` command, `complete` among them, run through `ws.py` | goes to the binary and to no Python copy |
+| `scripts/lib/ws-ported.sh` | `PORTED` ⊆ `NATIVE`, `complete` in `SUBCOMMANDS`: passes |
+| The released 0.1.12 `ws check-repo` on this tree | "ws 0.1.12 can operate" |
+| Both suites through the released 0.1.12, nothing skipped | pass (104 tests, 54 checks) |
+
+**Rollback, as the plan says (a compatible pair).** With this tree and a pin put back to
+0.1.11 or older, that binary would forward `complete` to a Python that no longer has it
+and be told it is too old (127; completers then offer nothing). A rollback of the pin
+below 0.1.12 therefore goes with the tree from before this change.
+

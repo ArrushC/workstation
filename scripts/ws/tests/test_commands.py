@@ -20,11 +20,24 @@ from wslib import backup, bench, cli, core, history, resume, workflows, workspac
 
 
 class Commands(Scratch):
-    def test_all_public_commands_complete_and_have_help(self):
+    def test_the_python_has_no_completion_and_the_binary_offers_every_public_command(self):
+        # Completion is the binary's (crates/ws/src/complete.rs); this program keeps only the
+        # list the gate reads, and it is the binary's list, in the binary's order.
+        self.assertFalse(hasattr(cli, "complete"))
+        self.assertIn("complete", core.PORTED)
+        rust = (REPO / "crates/ws/src/complete.rs").read_text()
+        listed = re.search(r"const COMPLETED: &\[&str\] = &\[(.*?)\];", rust, re.S)
+        assert listed
+        self.assertEqual(tuple(re.findall(r'"([a-z_-]+)"', listed.group(1))), cli.COMPLETED)
+
+    @needs_binary
+    def test_every_public_command_is_completed_by_the_binary(self):
         for cmd in cli.COMPLETED:
-            with redirect_stdout(io.StringIO()) as out:
-                cli.complete([cmd[:2]])
-            self.assertIn(cmd, out.getvalue().splitlines())
+            p = subprocess.run([*WS_CMD, "complete", cmd[:2]], capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(cmd, p.stdout.splitlines())
+
+    def test_all_public_commands_have_help(self):
         # Help for workflows must not invoke tools, open an editor, or write state.
         for cmd in ("runs", "bench", "resume", "backup", "services", "debug"):
             with mock.patch.object(core, "run", side_effect=AssertionError("help ran a command")), redirect_stdout(io.StringIO()):
@@ -362,6 +375,7 @@ esac''')
         self.assertIn('"state":"differs"', result.stdout)
         self.assertIn("two words\nexit=7", result.stdout)
 
+    @needs_binary
     def test_completion(self):
         # Through PowerShell's completion engine and this tree's ws: what is offered is what
         # ws answers for the words typed, not every subcommand (which is what a completer
