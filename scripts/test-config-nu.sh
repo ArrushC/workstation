@@ -136,7 +136,7 @@ check "with no active ws, wsh says what is missing and how to get it" said "ws.e
 check "...and returns 127" is_rc 127
 run_nu 'wsa; print "not reached"'
 check "...and so does wsa, stopping there" bash -c '[ "$1" -eq 127 ] && [[ "$2" == *"is missing"* ]] && [[ "$2" != *"not reached"* ]]' _ "$RC" "$OUT"
-run_nu "ws-complete 'ws re' | length"
+run_nu "ws-complete [ws re] | length"
 check "...and completion offers nothing, quietly" is "0"
 check "...and mise was asked for no interpreter" bash -c '! grep -q "which python" "$1"' _ "$LOG"
 
@@ -157,10 +157,13 @@ if [ -n "$WSPY" ]; then
   # this tree's ws.py: enough for what the Python serves (help, completion, open), and the
   # checks of the dotfile commands, which only the binary has, are skipped and counted.
   mkdir -p "$LOCALAPPDATA/workstation/bin"
+  # Either way it first records the arguments it was started with, each as [argument], when
+  # WS_ARGS names a file: what Nushell's completion hands it is checked below.
+  RECORD='if [ -n "${WS_ARGS:-}" ]; then for a in "$@"; do printf "[%s]" "$a" >>"$WS_ARGS"; done; echo >>"$WS_ARGS"; fi'
   if [ -n "${WS_BIN:-}" ]; then
-    printf '#!/bin/sh\nWS_PYTHON="%s" WS_FORWARD_SCRIPT="%s/scripts/ws/ws.py" exec "%s" "$@"\n' "$WSPY" "$ROOT" "$WS_BIN" >"$LOCALAPPDATA/workstation/bin/ws.exe"
+    printf '#!/bin/sh\n%s\nWS_PYTHON="%s" WS_FORWARD_SCRIPT="%s/scripts/ws/ws.py" exec "%s" "$@"\n' "$RECORD" "$WSPY" "$ROOT" "$WS_BIN" >"$LOCALAPPDATA/workstation/bin/ws.exe"
   else
-    printf '#!/bin/sh\nWS_SELF="$0" WS_NATIVE="" exec "%s" "%s/scripts/ws/ws.py" "$@"\n' "$WSPY" "$ROOT" >"$LOCALAPPDATA/workstation/bin/ws.exe"
+    printf '#!/bin/sh\n%s\nWS_SELF="$0" WS_NATIVE="" exec "%s" "%s/scripts/ws/ws.py" "$@"\n' "$RECORD" "$WSPY" "$ROOT" >"$LOCALAPPDATA/workstation/bin/ws.exe"
   fi
   chmod +x "$LOCALAPPDATA/workstation/bin/ws.exe"
   : >"$LOG"
@@ -171,8 +174,44 @@ if [ -n "$WSPY" ]; then
   check "...and no other shell's" bash -c '[[ "$1" != *".zshrc.local"* ]]' _ "$OUT"
   run_nu "ws open --cd '$T/proj dir'; pwd"
   check "ws open --cd changes Nushell's directory (def --env)" has "$T/proj dir"
-  run_nu "ws-complete 'ws re'"
+  run_nu "ws-complete [ws re]"
   check "ws completes its subcommands" has "reconcile"
+
+  echo "-- ws completion through Nushell's completion engine (nu --ide-complete)"
+  # complete_at <line> [how many characters before its end the cursor is]: what the engine
+  # offers for the line, after the rendered config, in OUT; what ws was started with in ASKED.
+  complete_at() {
+    printf "source '%s'\n%s" "$CFG" "$1" >"$T/ide.nu"
+    : >"$T/ws.args"
+    OUT="$(cd "$T" && WS_ARGS="$T/ws.args" PATH="$BIN:/usr/bin:/bin" HOME="$HOMEDIR" USERPROFILE="$HOMEDIR" \
+      "$NU" --no-config-file --ide-complete "$(($(wc -c <"$T/ide.nu") - ${2:-0}))" "$T/ide.nu" 2>&1)"
+    RC=$?
+    ASKED="$(cat "$T/ws.args")"
+  }
+  asked() { [ "$ASKED" = "$1" ]; }
+  complete_at 'ws re'
+  check "a prefix reaches ws" asked '[complete][re]'
+  check "...and what ws prints is what is offered" has '["reconcile", "record", "resume"]'
+  complete_at 'ws reconcile --'
+  check "a flag is completed: ws is asked about a word beginning --" asked '[complete][reconcile][--]'
+  check "...and its flags are offered" has '"--list"'
+  complete_at 'ws reconcile --l'
+  check "...and a flag's prefix" asked '[complete][reconcile][--l]'
+  complete_at 'ws open '
+  check "after a space the last word is empty, and it is given" asked '[complete][open][]'
+  complete_at 'ws open "proj dir" --'
+  check "a quoted word reaches ws without its quotes" asked '[complete][open][proj dir][--]'
+  complete_at "ws open 'proj dir' --"
+  check "...single-quoted too" asked '[complete][open][proj dir][--]'
+  complete_at 'ws edit ~/.g'
+  check "a word beginning ~ reaches ws as typed" asked '[complete][edit][~/.g]'
+  complete_at 'ws re --list' 7
+  check "only what is before the cursor is given" asked '[complete][re]'
+  complete_at 'ws  --list' 7
+  check "...an empty word in a gap before a later word" asked '[complete][]'
+  complete_at 'ws edit zz-no-such'
+  check "no candidate is an empty list, not an empty candidate" has '{"completions": []}'
+  check "the config keeps no list of ws commands" bash -c '! sed -n "/^def ws-complete/,/^}/p" "$1" | grep -q -E "reconcile|resume|--backups"' _ "$CFG"
   if [ -n "${WS_BIN:-}" ]; then
     run_nu 'ws-targets | str join ","'
     check "ws-targets lists the tracked targets" is "~/.gitconfig,~/.zshrc"

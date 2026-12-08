@@ -324,6 +324,16 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   it (`wsdev::boundary`, a safeguard, not a proof).
 - One catalogue: `actions.toml` feeds the palette and `wsh` (`ws help`) in all four shells; never
   put a cheatsheet back in an rc file (`check_ws`). ASCII only (PowerShell 5.1 consoles).
+- Completion in every shell is `ws complete <the words up to the cursor>`; no shell keeps a list of
+  commands. The words reach ws as a command would get them. PowerShell: a `-Native` completer (a
+  completer for a command always gets word, AST, cursor: never the five-parameter form), which starts
+  ws through `ProcessStartInfo`, not `&` (pwsh 7 turns a word beginning `~` into the home directory,
+  5.1 drops an empty argument). Nushell: `@complete ws-complete` on `ws` (a completer on the parameter
+  is never asked about a word beginning `-`). zsh: `(Q)` words, and targets added with `compadd -Q`.
+  Tests go through each shell's own engine and record the argv ws received: `scripts/test-ws-completion.ps1`
+  (5.1 and pwsh, CI `windows-http`; `New-ArgvRecorder` in `lib/test-helpers.ps1`),
+  `test-config-nu.sh` (`nu --ide-complete`), `test_wrappers.py`. `scripts/test-ws-bench.ps1` holds
+  `ws-bench.ps1` to timing the command line it compared.
 - Workflow logic lives in ws, not in the four profiles: every shell's `wsa` is one line calling
   `ws apply` (`dotfiles/apply.rs`; `check_ws`). A profile keeps only what a child process can't do:
   change directory, fill the prompt, complete, bind keys. `ws apply` asks only when content

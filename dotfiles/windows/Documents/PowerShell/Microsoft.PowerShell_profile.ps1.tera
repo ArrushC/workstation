@@ -392,15 +392,77 @@ function Get-AdminPassword {
 }
 Set-Alias -Name adminpw -Value Get-AdminPassword
 
-# Completion comes from the same registry as bash, zsh and Nushell.
-Register-ArgumentCompleter -CommandName ws -ScriptBlock {
-    param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
+# Completion comes from the same registry as bash, zsh and Nushell: `ws complete <words>`
+# answers, and nothing about ws's commands is written here.
+#
+# A completer registered for a command (not for one parameter) is a native completer:
+# PowerShell calls it with the word, the command's AST and the cursor position, whatever
+# the parameter list says, in Windows PowerShell 5.1 and in 7 alike. The words ws is given
+# are the ones before the cursor, as their values (a quoted word without its quotes), then
+# the word the cursor is in up to the cursor, which is empty after a space.
+#
+# The program is started directly, not with `&`: PowerShell 7 rewrites a word that begins
+# with `~` into the home directory before a native program sees it, and Windows
+# PowerShell 5.1 drops an empty argument; ws must get `~/.g` and the empty last word as
+# typed. Windows PowerShell 5.1 never asks a completer about a word that begins with `-`
+# after a function, so there flags are not offered.
+Register-ArgumentCompleter -Native -CommandName ws -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
     $wsBin = Join-Path $env:LOCALAPPDATA 'workstation\bin\ws.exe'
     if (-not (Test-Path -LiteralPath $wsBin -PathType Leaf)) { return }
-    $words = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.Value })
-    if ($wordToComplete -eq '') { $words += '' }
-    & $wsBin complete @words | ForEach-Object {
-        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+    $words = New-Object System.Collections.Generic.List[string]
+    $inWord = $false
+    foreach ($element in @($commandAst.CommandElements | Select-Object -Skip 1)) {
+        $start = $element.Extent.StartOffset
+        if ($start -ge $cursorPosition) { break }
+        if ($element.Extent.EndOffset -lt $cursorPosition) {
+            if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                $element -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) { $words.Add($element.Value) }
+            else { $words.Add($element.Extent.Text) }
+            continue
+        }
+        # The word the cursor is in, or at the end of: its text up to the cursor, without
+        # the quote it opens with (and the one it closes with, when the cursor is after it).
+        $text = $element.Extent.Text.Substring(0, $cursorPosition - $start)
+        if ($text -match '^([''"])') {
+            $quote = $Matches[1]
+            $text = $text.Substring(1)
+            if ($text.EndsWith($quote)) { $text = $text.Substring(0, $text.Length - 1) }
+            if ($quote -eq "'") { $text = $text.Replace("''", "'") }
+        }
+        $words.Add($text)
+        $inWord = $true
+        break
+    }
+    if (-not $inWord) { $words.Add('') }
+
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $wsBin
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $argv = @('complete') + $words
+    if ($start.PSObject.Properties['ArgumentList']) { foreach ($a in $argv) { $start.ArgumentList.Add($a) } }
+    else {
+        # .NET Framework (Windows PowerShell 5.1) takes one string: quote as the C runtime reads it.
+        $start.Arguments = ($argv | ForEach-Object {
+                if ($_ -ne '' -and $_ -notmatch '[\s"]') { $_ }
+                else { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
+            }) -join ' '
+    }
+    try {
+        $process = [System.Diagnostics.Process]::Start($start)
+        $null = $process.StandardError.ReadToEndAsync()   # read and dropped: nothing reaches the prompt
+        $out = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+    } catch { return }
+    foreach ($candidate in ($out -split "\r?\n")) {
+        if ($candidate -eq '') { continue }
+        # What is put on the line: quoted when PowerShell would otherwise split or expand it.
+        $insert = if ($candidate -match '[\s''"`$;|&(){}<>@#,]') { "'" + $candidate.Replace("'", "''") + "'" } else { $candidate }
+        [System.Management.Automation.CompletionResult]::new($insert, $candidate, 'ParameterValue', $candidate)
     }
 }
 

@@ -2,7 +2,19 @@
 # ws's completion (zshrc.tera's ws): subcommands, project names after `ws open`, and
 # flags, from `ws complete`, the same list bash (completions.bash) and Nushell
 # (config.nu's ws-complete) offer.
-local -a cands
-cands=("${(@f)$("$HOME/.local/bin/ws" complete "${(@)words[2,CURRENT]}" 2>/dev/null)}")
+#
+# ws is given the words as they would reach a command ((Q): `\~/.zsh` and `"my pro` are
+# `~/.zsh` and `my pro`), not as they are written on the line. A dotfile target is named
+# with its `~/` and is put on the line that way (-Q), as bash puts it and as a person
+# types it: quoted to `\~/.zshrc` it no longer matched what the next Tab asked for, and
+# nothing was offered. Everything else is quoted by zsh as usual (a name with a space).
+local -a cands plain targets
+local c
+cands=("${(@f)$("$HOME/.local/bin/ws" complete "${(@Q)words[2,CURRENT]}" 2>/dev/null)}")
 cands=(${cands:#}) # nothing to offer (no pointer, no match) is no candidate, not an empty one
-compadd -a cands
+for c in $cands; do
+  if [[ $c == \~/* ]]; then targets+=("~/${(q)c#\~/}"); else plain+=("$c"); fi
+done
+(( $#plain )) && compadd -a plain
+(( $#targets )) && compadd -Q -a targets
+return 0

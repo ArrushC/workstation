@@ -328,7 +328,7 @@ class PowerShell(Scratch):
             found = re.search(rf"^function {name} \{{(?:[^\n]*\}}|\n.*?^\}})", source, re.M | re.S)
             assert found
             definitions.append(found.group())
-        definitions.append(source[source.index("Register-ArgumentCompleter -CommandName ws"):].split("\n}\n", 1)[0] + "\n}\n")
+        definitions.append(source[source.index("Register-ArgumentCompleter -Native -CommandName ws"):].split("\n}\n", 1)[0] + "\n}\n")
         self.profile = self.write(self.root / "profile.ps1", "\n".join(definitions))
         # This PC's active ws, where the profile looks for it: the ws binary when the suite has
         # one (WS_BIN; helpers.py tells it which Python and ws.py to forward to), else a
@@ -363,8 +363,19 @@ esac''')
         self.assertIn("two words\nexit=7", result.stdout)
 
     def test_completion(self):
-        result = self.ps("(TabExpansion2 'ws up' 5).CompletionMatches.CompletionText")
-        self.assertIn("update", result.stdout, result.stderr)
+        # Through PowerShell's completion engine and this tree's ws: what is offered is what
+        # ws answers for the words typed, not every subcommand (which is what a completer
+        # that hands ws no words gets back). scripts/test-ws-completion.ps1 holds the
+        # argument handling itself, on Windows, in both PowerShells.
+        def offered(line: str, at: int | None = None) -> list[str]:
+            result = self.ps(f"(TabExpansion2 '{line}' {len(line) if at is None else at}).CompletionMatches.CompletionText")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.split()
+        self.assertEqual(offered("ws up"), ["update"])
+        self.assertEqual(offered("ws re"), ["reconcile", "record", "resume"])
+        self.assertEqual(offered("ws reconcile --l"), ["--list"])
+        self.assertEqual(offered("ws re --list", 5), ["reconcile", "record", "resume"])
+        self.assertIn("reconcile", offered("ws "))
         self.assertFalse((self.root / "mise.which").exists(), "the profile asked mise for an interpreter")
 
     @needs_binary

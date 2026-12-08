@@ -611,3 +611,153 @@ Python's completion stays until its deletion is separately authorised.
 - No person-at-a-window check on Windows (the manual list above).
 - The scratch workloads are small; the real-home figure shows what a slow filesystem does.
 
+## Shell completion and the Windows benchmark script, corrected (repository only)
+
+Authorised by the owner on 2026-12-08 after the findings above. No release input is
+touched: profiles, a completion file, two scripts and tests. No new ws release.
+
+### PowerShell: the completer was given no words
+
+*Cause, measured, not assumed.* A probe completer registered both ways (`-CommandName x`
+and `-Native -CommandName x`) for a function was called, in both forms, with three
+arguments (word, command AST, cursor position) on PowerShell 7.7 (Linux and Windows) and
+on Windows PowerShell 5.1. A completer for a command, as opposed to one parameter, is a
+native completer whatever its parameter list says. The profile's block declared the five
+parameters of a parameter completer, so its `$commandAst` was empty and it ran
+`ws complete` with nothing: every subcommand, whatever was typed. This was so on 5.1 as
+well, and with any ws; when it began was not traced further.
+
+*The correction* (`Microsoft.PowerShell_profile.ps1.tera`; the 5.1 profile dot-sources
+it and needs no change): `-Native`, the three documented parameters, and the words taken
+from the AST up to the cursor (a quoted word as its value, the word under the cursor cut
+at the cursor, an empty word after a space). ws is started through `ProcessStartInfo`
+(`ArgumentList` on 7; a quoted `Arguments` string on 5.1's .NET Framework), not `&`:
+PowerShell 7 rewrites a word beginning `~` into the home directory before a native
+program sees it, and 5.1 drops an empty argument. A candidate with a space or a quote is
+put on the line single-quoted. The `ws` function, its hand-back, its argument forwarding
+and its exit status are untouched. No command name is in the profile.
+
+*Limit on Windows PowerShell 5.1:* it never calls a completer for a word beginning `-`
+after a function, so flags are not offered there (held by a test, so that the comment
+stays true).
+
+*Tests through PowerShell's own engine* (`scripts/test-ws-completion.ps1`, `TabExpansion2`),
+with a real program at the pointer's path that records its argument list
+(`New-ArgvRecorder`: on Windows a console program compiled by Windows PowerShell's
+`Add-Type`, elsewhere a shell script): prefix; second word; empty last word; flags;
+quoted words open, closed, with a doubled quote, and before the word completed; names
+with a space or a quote put on the line quoted and read back as the name; `~/.g` and `~`
+as typed; the cursor at the end of, inside and between words, and after another
+statement; CR LF and LF output; an empty line is no candidate; stderr and a failing exit
+do not reach the session or `$LASTEXITCODE`; no command name in the completer; no ws,
+nothing offered and nothing said.
+
+| Where | The corrected profile | The profile on `main` |
+|---|---|---|
+| PowerShell 7.7, Windows host | 12 of 12 | 9 fail: "ws was given [complete], wanted [complete][re]", and so on |
+| Windows PowerShell 5.1, Windows host | 12 of 12 | 9 fail (the flag case passes: 5.1 does not ask) |
+| PowerShell 7.7, Linux | 12 of 12 | 9 fail |
+
+The suite's earlier PowerShell check (`TabExpansion2 'ws up'` contains `update`) passed
+on the broken completer, because every subcommand contains it. It now asserts the exact
+candidates for five lines, through the binary (`test_commands.py`).
+
+### Nushell: no flag was ever offered
+
+*Cause.* Nushell does not ask a parameter's completer (`...args: string@ws-complete`)
+about a word beginning `-`. Through its own engine (`nu --ide-complete`, nu 0.113.1) with
+the config on `main`: `ws reconcile --` offers nothing and ws is **not started**, with
+0.1.11 and with 0.1.12 alike. So this was never the binary, and not new.
+
+*The correction* (`config.nu.tera`): the command-wide completer the pinned Nushell has,
+`@complete ws-complete` on `def ws`, whose completer gets the words as Nushell split them
+up to the cursor; quotes are taken off a quoted word, and an empty line is no candidate.
+`def --env --wrapped ws [...args: string]` is otherwise as it was: forwarding, the
+hand-back and the exit status are not touched. `wse`/`wsd` keep `ws-targets`.
+
+*Tests through the engine* (`scripts/test-config-nu.sh`, thirteen new checks; the stand-in
+records what ws was started with): prefix, flags and a flag's prefix, empty last word,
+double- and single-quoted words, `~/.g` as typed, the cursor before the end and in a gap,
+no candidate as an empty list, no command name in the config. Against the config on
+`main` six of them fail (the flag and quote cases, and the old call form).
+
+*Limit, unchanged:* inside a quote that is still open (`ws open "my p`) Nushell's engine
+does not call the completer at all, before or after.
+
+### zsh: `ws edit ~/.zsh` then Tab offered nothing
+
+*Cause.* `_ws` added candidates with plain `compadd`, which quotes: `~/.zshrc` went on
+the line as `\~/.zshrc`, and the next Tab sent ws the word as written, `\~/.zsh…`, which
+matches no target. (Seen in a bare `zsh -f` with only `_ws` loaded: the line became
+`\~/.zsh`, then nothing.)
+
+*The correction* (`_ws`, straightforward): the words are given to ws unquoted (`(Q)`), and
+a candidate beginning `~/` is added with `compadd -Q`, so it goes on the line as bash puts
+it and as a person types it; ws takes a target as `~/…` or as the path the shell expands
+it to (both checked). Everything else is quoted by zsh as before.
+
+*Checked:* by key presses in a bare zsh and in the real interactive zsh with fzf-tab
+(`ws edit ~/.zsh` then Tab: `~/.zshenv`, `~/.zshrc`; before: nothing); in
+`test_wrappers.py` (the words ws receives for an escaped and a quoted word, and `-Q` for a
+target). *Limit:* a word typed as `\~/.zsh` is still not completed; write `~/.zsh`.
+
+### `scripts/ws-bench.ps1`
+
+- Both sides of a case are started as processes with exactly the case's words
+  (`ProcessStartInfo.ArgumentList`); hyperfine is handed the same words. The comparison no
+  longer goes through `&`, which had turned `~/.` into `<home>/.`.
+- stdout, **stderr** and the exit status are all compared (stderr was discarded).
+- Line endings are the one thing excused, in the two text streams, and the compare file
+  says so ("same (line endings differ)"); a lone CR, a missing final newline or a space
+  is a difference. Files on disk are not this script's business; the harness's lossless
+  rule for them is unchanged.
+- A hyperfine that exits non-zero or cannot be started fails the run (it was ignored).
+
+`scripts/test-ws-bench.ps1` (twelve cases, recorded argv): `~/.` reaches both sides as
+written and is the command line hyperfine is given; a difference in stdout, in stderr or
+in the status is not timed and fails the run, each named in the compare file; the same
+failing status and stderr on both sides is one workload; CR LF against LF is timed and
+said; only line endings are excused; one bad case does not hide another; hyperfine
+failing or missing fails the run; and, with the real hyperfine, every start of the
+recorder (the comparison's and hyperfine's) had the same arguments. On Linux pwsh and the
+Windows host: 12 of 12. Against the script on `main`: 9 fail, the first with "ws was
+given: [complete][edit][<home>/.]". CI's Windows runner has no hyperfine, so the last
+case is run on a host and says so in CI.
+
+**The Windows target benchmark, run again** with the corrected script, same host, same
+conditions (released 0.1.11 and 0.1.12, the Python, scratch project root, state and
+zoxide directories, 40 runs):
+
+| Dotfile targets, Windows | Forwarded 0.1.11 | Python direct | Native 0.1.12 |
+|---|---|---|---|
+| First run (the comparison step compared another command line) | 448.1 ± 29.7 | 315.8 ± 19.5 | 272.4 ± 27.9 |
+| Run again (compared: 24 targets, 686 characters from the Python and 662 from the binary, "same (line endings differ)") | 469.1 ± 48.0 | 333.5 ± 21.6 | 287.1 ± 20.6 |
+
+Both runs timed the same command line; only what was compared beforehand differs. The
+second is a few per cent slower in every column and noisier (so was the project case in
+the same run, 81.8 ± 11.4 against 61.6 ± 7.8): the host, not the script. The ratios are
+unchanged: 1.6 times against forwarded, 1.2 against the Python. The three other cases
+compared "same" for 0.1.11 and "same (line endings differ)" for 0.1.12, which is finding
+1 seen by the tool.
+
+### Interactive, with the corrections loaded for one session (not yet deployed)
+
+Keys written to an interactive shell on the Windows host through WSL interop's
+pseudo-console, as before. PowerShell 7.7 with the corrected completer dot-sourced:
+`ws re` Tab: reconcile, record, resume; `ws reconcile --` Tab: the seven flags;
+`ws open m` Tab: the three projects beginning `m`; `ws edit ~/.g` Tab: `~/.gitconfig`;
+`ws open ` Tab: the projects. Nushell started with a copy of the live config carrying the
+corrected block: the same, and `ws reconcile --` Tab now lists the seven flags
+(`--l` completes to `--list`). A person at a native Windows console after deployment is
+the owner's acceptance, not claimed here.
+
+### Remaining limits
+
+- Windows PowerShell 5.1: no flag completion (above).
+- Nushell: nothing inside an open quote; zsh: nothing for a word typed with `\~`.
+- PowerShell 7 rewrites `~/x` typed after `ws` itself (`ws edit ~/.gitconfig` reaches ws
+  as the expanded path). That is the `ws` function's `& $wsBin @args`, existing behaviour
+  that this change was told to preserve (measured: a function's splatted `~/.g` reaches a
+  native program as `C:\Users\<user>/.g`). `ws diff ~/.gitconfig` typed that way exits 0 on
+  the Windows host; other commands were not examined.
+

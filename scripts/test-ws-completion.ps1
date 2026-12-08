@@ -1,0 +1,161 @@
+# Tests the PowerShell profile's completer for `ws` through PowerShell's own completion
+# engine (TabExpansion2), with a real program at the path the profile starts that records
+# the arguments it received (New-ArgvRecorder) and prints the candidates it was told to:
+#   the words before the cursor reach `ws complete` as typed: a prefix, a flag, a quoted
+#   word without its quotes, an empty last word after a space, a word beginning `~` not
+#   turned into the home directory, and nothing after the cursor; candidates are offered
+#   as the program printed them (LF or CR LF), a name with a space or a quote is put on
+#   the line quoted, an empty line is no candidate; a missing program offers nothing and
+#   says nothing; the profile holds no list of ws's commands.
+# The profile's `ws` function is taken from the profile too: the completer is registered
+# for a function, as it is in a real session.
+#   -Profile <path>: test another copy of the profile (the one before the correction fails
+#   the argument cases: it gave `ws complete` no words at all).
+# Nothing outside a temporary directory is read or written: LOCALAPPDATA points into it
+# for this process only. Windows PowerShell 5.1 and pwsh; ASCII only.
+param([string]$Profile = '')
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\test-helpers.ps1')
+if (-not $Profile) { $Profile = Join-Path $PSScriptRoot '..\dotfiles\windows\Documents\PowerShell\Microsoft.PowerShell_profile.ps1.tera' }
+$source = [System.IO.File]::ReadAllText($Profile) -replace "`r`n", "`n"
+
+$tmp = New-TestTempDir 'ws-completion-'
+$env:LOCALAPPDATA = Join-Path $tmp 'local app data'      # a space, as a real profile path can have
+$env:ARGV_RECORDER_DIR = Join-Path $tmp 'recorded'
+$null = New-Item -ItemType Directory -Force -Path $env:ARGV_RECORDER_DIR
+$pointer = New-ArgvRecorder (Join-Path $env:LOCALAPPDATA 'workstation\bin\ws.exe')
+$calls = Join-Path $env:ARGV_RECORDER_DIR 'ws.calls'
+$is51 = $PSVersionTable.PSVersion.Major -lt 6
+
+# The profile's ws function and its completer, as the profile has them.
+$function = [regex]::Match($source, '(?ms)^function ws \{\n.*?^\}').Value
+$from = $source.IndexOf("`nRegister-ArgumentCompleter ")
+$to = $source.IndexOf('# --- Per-machine override')
+if (-not $function -or $from -lt 0 -or $to -lt $from) { throw "the ws function or its completer was not found in $Profile" }
+$completer = $source.Substring($from, $to - $from)
+. ([scriptblock]::Create($function))
+. ([scriptblock]::Create($completer))
+
+# Complete $Line with the cursor at $At (default: its end), the program printing $Prints.
+# Returns what was offered (the text put on the line) and what the program was started with.
+function Complete-Line([string]$Line, [int]$At = -1, [string]$Prints = "one`n") {
+    if ($At -lt 0) { $At = $Line.Length }
+    # A session has no strict mode, and the completer runs in the caller's: off here, so
+    # that what is tested is what a session does.
+    Set-StrictMode -Off
+    [System.IO.File]::WriteAllText((Join-Path $env:ARGV_RECORDER_DIR 'ws.stdout'), $Prints)
+    if (Test-Path -LiteralPath $calls) { Remove-Item -LiteralPath $calls }
+    $matches_ = @((TabExpansion2 $Line $At).CompletionMatches | ForEach-Object { $_.CompletionText })
+    $asked = @(if (Test-Path -LiteralPath $calls) { Get-Content -LiteralPath $calls -Encoding UTF8 })
+    [pscustomobject]@{ Offered = [string[]]$matches_; Asked = [string[]]$asked }
+}
+function Assert-Asked($Result, [string]$Want, [string]$What) {
+    Assert ($Result.Asked.Count -eq 1) "${What}: ws was started $($Result.Asked.Count) time(s): $($Result.Asked -join ' ; ')"
+    Assert ($Result.Asked[0] -ceq $Want) "${What}: ws was given $($Result.Asked[0]), wanted $Want"
+}
+
+Write-Host "ws completion in the PowerShell profile (PowerShell $($PSVersionTable.PSVersion))"
+
+Test-Case 'a prefix reaches ws, and what ws prints is what is offered' {
+    $r = Complete-Line 'ws re' -Prints "reconcile`nrecord`nresume`n"
+    Assert-Asked $r '[complete][re]' 'ws re'
+    Assert (($r.Offered -join ',') -ceq 'reconcile,record,resume') "offered: $($r.Offered -join ',')"
+}
+
+Test-Case 'the second word is completed knowing the first' {
+    $r = Complete-Line 'ws open al' -Prints "alpha`n"
+    Assert-Asked $r '[complete][open][al]' 'ws open al'
+    Assert (($r.Offered -join ',') -ceq 'alpha') "offered: $($r.Offered -join ',')"
+}
+
+Test-Case 'after a space the last word is empty, and it is given' {
+    Assert-Asked (Complete-Line 'ws ') '[complete][]' 'ws<space>'
+    Assert-Asked (Complete-Line 'ws open ') '[complete][open][]' 'ws open<space>'
+}
+
+Test-Case 'a flag is completed (PowerShell 7; 5.1 does not ask a completer about a word beginning -)' {
+    $r = Complete-Line 'ws reconcile --' -Prints "--list`n--json`n"
+    if ($is51) {
+        Assert ($r.Asked.Count -eq 0) "Windows PowerShell 5.1 asked the completer about a flag: the profile's comment is out of date"
+    } else {
+        Assert-Asked $r '[complete][reconcile][--]' 'ws reconcile --'
+        Assert (($r.Offered -join ',') -ceq '--list,--json') "offered: $($r.Offered -join ',')"
+        Assert-Asked (Complete-Line 'ws reconcile --l') '[complete][reconcile][--l]' 'ws reconcile --l'
+    }
+}
+
+Test-Case 'a quoted word reaches ws without its quotes, open or closed' {
+    Assert-Asked (Complete-Line 'ws open "my p') '[complete][open][my p]' 'an open double quote'
+    Assert-Asked (Complete-Line "ws open 'my p") '[complete][open][my p]' 'an open single quote'
+    Assert-Asked (Complete-Line 'ws open "my project"') '[complete][open][my project]' 'a closed quote, cursor after it'
+    Assert-Asked (Complete-Line "ws open 'it''") "[complete][open][it']" 'a doubled quote inside single quotes'
+    Assert-Asked (Complete-Line 'ws open "my project" a') '[complete][open][my project][a]' 'a quoted word before the one completed'
+}
+
+Test-Case 'a name with a space or a quote is put on the line quoted; a plain one is not' {
+    $r = Complete-Line 'ws open ' -Prints "alpha`nmy project`nit's`n"
+    Assert (($r.Offered -join ',') -ceq "alpha,'my project','it''s'") "offered: $($r.Offered -join ',')"
+    # What is put on the line is read back by PowerShell as the name itself.
+    foreach ($o in $r.Offered) {
+        $back = (Invoke-Expression "Write-Output $o")
+        Assert ($back -cin 'alpha', 'my project', "it's") "put on the line as $o, read back as $back"
+    }
+}
+
+Test-Case 'a word beginning ~ reaches ws as typed, not as the home directory' {
+    $r = Complete-Line 'ws edit ~/.g' -Prints "~/.gitconfig`n"
+    Assert-Asked $r '[complete][edit][~/.g]' 'ws edit ~/.g'
+    Assert (($r.Offered -join ',') -ceq '~/.gitconfig') "offered: $($r.Offered -join ',')"
+    Assert-Asked (Complete-Line 'ws edit ~') '[complete][edit][~]' 'ws edit ~'
+}
+
+Test-Case 'only what is before the cursor is given' {
+    Assert-Asked (Complete-Line 'ws re --list' -At 5) '[complete][re]' 'the cursor at the end of the first word'
+    Assert-Asked (Complete-Line 'ws rec --list' -At 5) '[complete][re]' 'the cursor inside a word'
+    Assert-Asked (Complete-Line 'ws  --list' -At 3) '[complete][]' 'the cursor in a gap before a later word'
+    Assert-Asked (Complete-Line 'Write-Output x; ws re') '[complete][re]' 'ws after another statement'
+}
+
+Test-Case 'CR LF and LF output are the same candidates; an empty line is none' {
+    $lf = Complete-Line 'ws re' -Prints "reconcile`nrecord`n"
+    $crlf = Complete-Line 'ws re' -Prints "reconcile`r`nrecord`r`n"
+    Assert (($lf.Offered -join ',') -ceq 'reconcile,record') "LF: $($lf.Offered -join ',')"
+    Assert (($crlf.Offered -join ',') -ceq 'reconcile,record') "CR LF: $($crlf.Offered -join ',')"
+    $none = Complete-Line 'ws edit zz' -Prints "`n"
+    Assert-Asked $none '[complete][edit][zz]' 'an empty answer'
+    Assert (@($none.Offered | Where-Object { $_ -eq '' -or $_ -eq "''" }).Count -eq 0) "an empty line was offered: $($none.Offered -join ',')"
+}
+
+Test-Case 'what ws says on stderr, and a failing exit, do not reach the session' {
+    [System.IO.File]::WriteAllText((Join-Path $env:ARGV_RECORDER_DIR 'ws.stderr'), "ws: projects.toml: bad (ignored)`n")
+    [System.IO.File]::WriteAllText((Join-Path $env:ARGV_RECORDER_DIR 'ws.exit'), '3')
+    try {
+        $before = $global:LASTEXITCODE
+        $said = @(& { Complete-Line 'ws re' -Prints "reconcile`n" } 2>&1)
+        $r = $said[-1]
+        Assert ($said.Count -eq 1) "something was written besides the result: $($said | Out-String)"
+        Assert (($r.Offered -join ',') -ceq 'reconcile') "offered: $($r.Offered -join ',')"
+        Assert ($global:LASTEXITCODE -eq $before) "completion changed `$LASTEXITCODE from $before to $global:LASTEXITCODE"
+    } finally {
+        Remove-Item -LiteralPath (Join-Path $env:ARGV_RECORDER_DIR 'ws.stderr'), (Join-Path $env:ARGV_RECORDER_DIR 'ws.exit') -ErrorAction SilentlyContinue
+    }
+}
+
+Test-Case 'the profile keeps no list of ws commands' {
+    foreach ($name in 'reconcile', 'resume', 'services', '--backups', '--merge') {
+        Assert (-not $completer.Contains($name)) "the completer names $name"
+    }
+}
+
+Test-Case 'with no ws there, nothing is offered by it and nothing is said' {
+    Remove-Item -LiteralPath $pointer
+    $said = @(& { Complete-Line 'ws re' } 2>&1)
+    $r = $said[-1]
+    Assert ($said.Count -eq 1) "something was written: $($said | Out-String)"
+    Assert ($r.Asked.Count -eq 0) 'something was started'
+    Assert ('reconcile' -notin $r.Offered -and 'one' -notin $r.Offered) "offered: $($r.Offered -join ',')"
+}
+
+Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+Complete-Test 'ws completion'

@@ -244,13 +244,26 @@ def --wrapped wsu [...args] { ws update ...$args }
 def ws-bin [] {
     $env.LOCALAPPDATA | path join workstation bin ws.exe
 }
-def ws-complete [context: string] {
+# Completion for the whole of ws's command line (@complete), not for one parameter: a
+# completer on the parameter is never asked about a word beginning `-`, so no flag was
+# ever offered. Nushell hands over the words up to the cursor as it split them (the last
+# is empty after a space), each as it is written: a quoted word comes with its quotes,
+# which are taken off here. `ws complete` answers; nothing about ws's commands is written
+# here.
+def ws-complete [spans: list<string>] {
     let bin = (ws-bin)
     if not ($bin | path exists) { return [] }
-    let words = ($context | split row " " | skip 1)
-    try { ^$bin complete ...$words | lines } catch { [] }
+    let words = ($spans | skip 1 | each {|w|
+        let quote = ($w | str substring 0..0)
+        if $quote not-in ['"' "'" '`'] { $w } else {
+            let rest = ($w | str substring 1..)
+            if ($rest | str ends-with $quote) { $rest | str substring 0..-2 } else { $rest }
+        }
+    })
+    try { ^$bin complete ...$words | lines | where $it != "" } catch { [] }
 }
-def --env --wrapped ws [...args: string@ws-complete] {
+@complete ws-complete
+def --env --wrapped ws [...args: string] {
     let bin = (ws-bin)
     if not ($bin | path exists) {
         print -e $"ws: ($bin) is missing: mise -C ~ run update-windows puts it back"

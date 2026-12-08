@@ -14,10 +14,19 @@
     mise's dotfile status, the interpreter starting.
 
     It measures and changes nothing; everything it writes is under -Out. Give it read-only
-    commands and a copy of the state (WS_STATE_DIR) on a real host. Before timing it checks
-    that the two sides of a case exit alike and print the same text; a case whose sides
-    differ is not timed, and the run fails: two sides that differ are not one workload. scripts/ws-bench-report.py reads the
-    results. (The count of mise starts that the Linux script takes is not taken here.)
+    commands and a copy of the state (WS_STATE_DIR) on a real host.
+
+    Before timing a case it runs each side once, started as a process with exactly the
+    case's words as its arguments: not through PowerShell's `&`, which rewrites a word
+    beginning `~` into the home directory before the program sees it, so that what is
+    compared is the command line hyperfine then times. The two sides must exit alike and
+    write the same stdout and the same stderr. One difference is allowed, in both
+    streams, because both are text: line endings (the Python's text streams write CR LF
+    on Windows, the binary LF; the owner's decision, 2026-12-08), and the compare file
+    says when that is the only difference. A case whose sides differ in anything else is
+    not timed, and the run fails: two sides that differ are not one workload. A hyperfine
+    that fails or cannot be started fails the run too. scripts/ws-bench-report.py reads
+    the results. (The count of mise starts that the Linux script takes is not taken here.)
 #>
 [CmdletBinding()]
 param(
@@ -38,6 +47,7 @@ if (-not (Test-Path -LiteralPath $Ws -PathType Leaf)) { throw "no ws binary at $
 if ($PythonWs -and -not (Test-Path -LiteralPath $PythonWs -PathType Leaf)) { throw "no ws.py at $PythonWs" }
 $hf = if ($env:WS_BENCH_HYPERFINE) { $env:WS_BENCH_HYPERFINE } else { (Get-Command hyperfine -ErrorAction SilentlyContinue).Source }
 if (-not $hf) { throw 'hyperfine is not on PATH' }
+if (-not (Get-Command $hf -CommandType Application -ErrorAction SilentlyContinue)) { throw "hyperfine cannot be started: $hf" }
 $mise = (Get-Command mise.exe -ErrorAction SilentlyContinue).Source
 $py = ''
 if ($PythonWs) {
@@ -57,10 +67,40 @@ $hostLines = @(
 )
 Set-Content -LiteralPath (Join-Path $Out "$Label@host.txt") -Value $hostLines
 
+$script:failed = $false
 function Measure-One {
     param([string]$Name, [string]$CommandLine)
-    & $hf -N --warmup $Warmup --runs $Runs --ignore-failure --export-json (Join-Path $Out "$Name.json") `
-        --command-name $Name $CommandLine *> (Join-Path $Out "$Name.err")
+    $global:LASTEXITCODE = 0
+    try {
+        & $hf -N --warmup $Warmup --runs $Runs --ignore-failure --export-json (Join-Path $Out "$Name.json") `
+            --command-name $Name $CommandLine *> (Join-Path $Out "$Name.err")
+        $code = $LASTEXITCODE
+    } catch { $code = "not started: $($_.Exception.Message)" }
+    if ($code -ne 0) {
+        [Console]::Error.WriteLine("ws-bench: hyperfine failed for $Name ($code; see $(Join-Path $Out "$Name.err"))")
+        $script:failed = $true
+    }
+}
+
+# Start a program with exactly these arguments, nothing between: stdout, stderr (as
+# UTF-8 text, bytes otherwise untouched) and the exit status.
+function Invoke-Plain {
+    param([string]$Program, [string[]]$Arguments)
+    $start = [System.Diagnostics.ProcessStartInfo]::new($Program)
+    foreach ($a in $Arguments) { $start.ArgumentList.Add($a) }
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $start.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
+    $process = [System.Diagnostics.Process]::Start($start)
+    $process.StandardInput.Close()
+    $err = $process.StandardError.ReadToEndAsync()
+    $out = $process.StandardOutput.ReadToEnd()
+    $process.WaitForExit()
+    [pscustomobject]@{ Out = $out; Err = $err.Result; Exit = $process.ExitCode }
 }
 
 Measure-One "$Label@part@ws-starts" "`"$Ws`" --version"
@@ -77,15 +117,21 @@ $different = $false
 foreach ($c in $Case) {
     $name, $arguments = $c -split '\|', 2
     $words = @($arguments -split ' ' | Where-Object { $_ -ne '' })
-    $wsText = (& $Ws @words 2>$null | Out-String)
-    $wsCode = $LASTEXITCODE
-    $line = "${name}: ws exit=$wsCode chars=$($wsText.Length)"
+    $wsRun = Invoke-Plain $Ws $words
+    $line = "${name}: ws exit=$($wsRun.Exit) chars=$($wsRun.Out.Length)"
     if ($py) {
-        $pyText = (& $py $PythonWs @words 2>$null | Out-String)
-        $pyCode = $LASTEXITCODE
-        $same = if ($wsCode -eq $pyCode -and $wsText -ceq $pyText) { 'same' } else { $different = $true; 'DIFFERENT' }
-        $line += "; python exit=$pyCode chars=$($pyText.Length); output and status: $same"
+        $pyRun = Invoke-Plain $py (@($PythonWs) + $words)
+        $exact = $wsRun.Out -ceq $pyRun.Out -and $wsRun.Err -ceq $pyRun.Err
+        $text = ($wsRun.Out -replace "`r`n", "`n") -ceq ($pyRun.Out -replace "`r`n", "`n") -and
+            ($wsRun.Err -replace "`r`n", "`n") -ceq ($pyRun.Err -replace "`r`n", "`n")
+        $same = if ($wsRun.Exit -ne $pyRun.Exit -or -not $text) { $different = $true; 'DIFFERENT' }
+        elseif ($exact) { 'same' }
+        else { 'same (line endings differ)' }
+        $line += "; python exit=$($pyRun.Exit) chars=$($pyRun.Out.Length); output, stderr and status: $same"
         if ($same -eq 'DIFFERENT') {
+            if ($wsRun.Exit -ne $pyRun.Exit) { $line += ' [exit status]' }
+            if (($wsRun.Out -replace "`r`n", "`n") -cne ($pyRun.Out -replace "`r`n", "`n")) { $line += ' [stdout]' }
+            if (($wsRun.Err -replace "`r`n", "`n") -cne ($pyRun.Err -replace "`r`n", "`n")) { $line += ' [stderr]' }
             Add-Content -LiteralPath $compare -Value "$line (not timed)"
             continue
         }
@@ -95,7 +141,8 @@ foreach ($c in $Case) {
     if ($py) { Measure-One "$Label@$name@python" "`"$py`" `"$PythonWs`" $arguments" }
 }
 if ($different) {
-    Write-Error "a case's two sides differ (see $compare): it was not timed"
+    [Console]::Error.WriteLine("ws-bench: a case's two sides differ (see $compare): it was not timed")
     exit 1
 }
+if ($script:failed) { exit 1 }
 Write-Output "ws-bench: $Label written to $Out"
