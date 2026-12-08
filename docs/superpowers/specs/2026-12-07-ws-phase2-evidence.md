@@ -165,7 +165,7 @@ fails with the earlier behaviour put back). #208 merged as `a0e931b`.
 | A release run started by the merge | none (the newest `ws-release` runs are the scheduled one before it and the push that made 0.1.11) |
 | `wsdev release-state` on `main` | `duplicate` |
 | Newest release | `ws-v0.1.11` |
-| The scheduled release run | the last one before the merge (2026-12-07 17:17 UTC, on `bf0671b`): plan `duplicate`; build, test, publish skipped. The next scheduled run, on a commit that includes this stage, is to be recorded here when it has happened |
+| The scheduled release run | the last one before the merge (2026-12-07 17:17 UTC, on `bf0671b`): plan `duplicate`; build, test, publish skipped. **Closed by the owner on 2026-12-08** on the merge-time evidence in this table. Recorded as it is: no scheduled run saw the tree with only stage 2.0 in it, because 0.1.12 was published (08:22 UTC, 2026-12-08) before the next one ran. Nothing is to be manufactured to observe it; the next test-only change that happens naturally is the next opportunity |
 
 The release-policy verification kept open since 0.1.11 is therefore shown: a genuine
 test-only change ran every suite, needed no version, and published nothing.
@@ -398,3 +398,216 @@ Not measured before release: RHEL 8.10 and Windows. An unreleased binary was not
 the corporate hosts; both are measured with the released 0.1.12 at the deployment check,
 where on Windows the comparison is exact for the first time (forwarded against native,
 same shell).
+
+## Stage 2.1 deployed: 0.1.12 on the three hosts (2026-12-08)
+
+#209 merged as `17bfb21`; `ws-v0.1.12` published from it (immutable; both assets verify
+against `ws-release.yml` at that commit; the Linux archive holds `ws` and the Windows zip
+`ws.exe`, nothing else); pin #210 merged as `56959eb` (the version in `config.toml`, the
+two lock entries with the release's digests, the generated inventory line). `main`'s
+lint, ws-ci, ws-compat and disk-budget runs passed on it. Hosts were updated to `92a91f4`
+(the pin plus the disk-budget re-measure) with the ordinary update, through the existing
+access (local, SSH, WSL interop). Nothing was elevated; the system steps were skipped as
+before (`--skip packages,files` on Linux).
+
+**The Python's completion is still in the tree**, and stays until the owner authorises
+its deletion.
+
+### Deployment
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Update | exit 0 | exit 0 | exit 0 |
+| Pre-apply hook | "nothing to back up (109 managed file(s) checked…)" | the same, 109 | the same, 120 |
+| Baseline hook | "dotfile baselines updated (1)" | the same | the same |
+| Activation | "now names ws 0.1.12" | the same | the same |
+| Active = installed = released | SHA-256 equal to the release's `ws` | equal | equal to the release's `ws.exe` |
+| `ws check-repo` | "ws 0.1.12 can operate" , 0 | the same | the same |
+| Backups, baseline | 3 before and after; 109 recorded | 5; 109 | 9; 120 |
+| Local changes | ` M .gitignore`, `?? .ignore`, equal to the independent backup by SHA-256 | tree clean | tree clean |
+| Native (phase 1): `status --json`, `reconcile --list`, a usage error | 0, "Nothing to reconcile", 2 | the same | the same |
+| Forwarded: `help`, `actions --json`, `open --cd` (and `runs list` on Linux) | 0 each | 0 each | 0 each |
+| A pre-9.1 shell function (the fixture) | native 0, help 0, `complete re` three names | the same | the same |
+| Recovery | the update that did all this is the recovery path; 0.1.11 run against the new pin is told "older than this checkout's pin 0.1.12: run mise -C ~ run update" | | |
+
+On Windows the update's log has one `mise ERROR … 0.1.12 not installed` line before the
+install: the pre-dotfiles hook asking `mise where` for the pin, which it then installs,
+as designed.
+
+### Native completion on the hosts
+
+- **No Python.** Linux, both hosts: `strace -f -e execve` around each of the four
+  completions. Programs actually started: `ws` alone for subcommands and flags; `ws` and
+  `zoxide` for project names; `ws`, `mise` (and the `git` and `hostname` mise's templates
+  run) for dotfile targets. No interpreter and no `ws.py`. Windows: the first three run
+  with a PATH of `System32` only (no mise, no Python reachable) and answer; no `python`
+  process exists afterwards. This is in addition to the test that holds it in CI.
+- **Nothing of ours written.** The state directory (every file's hash, mode and time on
+  Linux; hash, size and time on Windows), the registry and `projects.toml` are the same
+  before and after the completions.
+- **One qualification, zoxide's own:** `zoxide query --list --score` rewrites its
+  database file with the same bytes and a new modification time, and creates it in an
+  empty data directory. Measured with zoxide alone. Discovery starts that command exactly
+  as the Python does, so this is unchanged by this stage; "read-only" here means ws
+  writes nothing and asks zoxide only to list.
+- **The same candidates as the Python**, line for line, for all four on each host.
+
+### Measurements with the released binaries
+
+Each host: the released 0.1.11 (forwarding to the Python), the Python started directly,
+and the released 0.1.12, by `scripts/ws-bench.{sh,ps1}`: hyperfine, no shell, 5 warm-ups,
+40 runs, the same mise (2026.12.0), each pair's output compared before timing (with the
+exception under Findings, 3). Milliseconds, mean ± standard deviation.
+
+**The workload is the same 30 projects and the same four command lines everywhere, but
+the homes differ**, so compare columns within a host, not hosts with each other:
+
+- WSL: the scratch home of the earlier table (a whole bootstrapped home, 109 managed
+  files, no zoxide on its PATH).
+- RHEL and Windows: a 9 GB scratch home was not built on corporate hosts. The real home
+  (109 and 120 managed files), with the project root, the ws state directory and zoxide's
+  data directory pointed at empty scratch directories for the run. zoxide is therefore
+  started (and finds nothing) in the project case on these two.
+
+WSL (AlmaLinux 9 on WSL2; quieter than at the first measurement, so every column is lower):
+
+| Workload | Forwarded 0.1.11 | Python direct | Native 0.1.12 | Saved against forwarded | Speed-up against forwarded | against Python |
+|---|---|---|---|---|---|---|
+| Static | 93.4 ± 3.8 | 35.8 ± 2.1 | 0.3 ± 0.1 | 93 | about 300 times | about 120 times |
+| Options | 100.2 ± 6.6 | 34.5 ± 1.3 | 0.3 ± 0.1 | 100 | about 300 times | about 110 times |
+| Projects | 115.5 ± 6.3 | 59.8 ± 6.0 | 0.9 ± 0.1 | 115 | about 130 times | about 65 times |
+| Targets | 158.6 ± 5.2 | 92.9 ± 3.4 | 61.2 ± 3.3 | 97 | 2.6 times | 1.5 times |
+
+Parts: the binary starting 0.4 ± 0.1; mise starting 10.9 ± 0.9; mise finding Python
+71.1 ± 4.0; the interpreter 18.9 ± 1.4; mise's dotfile status 59.5 ± 4.4.
+
+RHEL 8.10 (a shared server; note the spread):
+
+| Workload | Forwarded 0.1.11 | Python direct | Native 0.1.12 | Saved against forwarded | Speed-up against forwarded | against Python |
+|---|---|---|---|---|---|---|
+| Static | 212.9 ± 17.9 | 90.8 ± 9.2 | 0.8 ± 0.3 | 212 | about 270 times | about 110 times |
+| Options | 202.6 ± 18.0 | 93.1 ± 9.5 | 1.0 ± 0.3 | 202 | about 200 times | about 90 times |
+| Projects | 272.3 ± 29.2 | 130.7 ± 15.2 | 10.9 ± 3.0 | 261 | 25 times | 12 times |
+| Targets | 339.5 ± 31.4 | 209.2 ± 21.5 | 109.8 ± 13.0 | 230 | 3.1 times | 1.9 times |
+
+Parts: the binary starting 0.8 ± 0.2; mise starting 25.3 ± 6.0; mise finding Python
+118.1 ± 14.4; the interpreter 56.6 ± 9.9; mise's dotfile status 105.4 ± 15.1. Native
+project completion here is nearly all the start of zoxide (through mise's shim), which the
+WSL scratch home did not have.
+
+Windows 11 (the first exact forwarded-against-native comparison on Windows):
+
+| Workload | Forwarded 0.1.11 | Python direct | Native 0.1.12 | Saved against forwarded | Speed-up against forwarded | against Python |
+|---|---|---|---|---|---|---|
+| Static | 175.3 ± 17.9 | 61.9 ± 3.3 | 17.7 ± 3.2 | 158 | 9.9 times | 3.5 times |
+| Options | 167.7 ± 5.7 | 58.0 ± 2.6 | 17.5 ± 2.8 | 150 | 9.6 times | 3.3 times |
+| Projects | 247.0 ± 18.2 | 131.4 ± 8.8 | 61.6 ± 7.8 | 185 | 4.0 times | 2.1 times |
+| Targets | 448.1 ± 29.7 | 315.8 ± 19.5 | 272.4 ± 27.9 | 176 | 1.6 times | 1.2 times |
+
+Parts: the binary starting 17.5 ± 1.4; mise starting 40.3 ± 3.8; mise finding Python
+83.6 ± 3.2; the interpreter 37.9 ± 3.5; mise's dotfile status 252.7 ± 15.0. On this host
+starting any process costs about 17 ms, which is the whole of native static and option
+completion; whether endpoint protection is part of that was not measured and is not
+claimed. Target completion is mise's status call (93 per cent of it).
+
+The real-home figure recorded earlier stands beside these: on the WSL home, with ten
+remembered directories on `/mnt/c`, project completion took about half a second natively
+and three quarters forwarded, nearly all of it the filesystem. Nothing was optimised.
+
+### Interactive completion through the deployed binary
+
+"Keys" below means characters and Tab written to a pseudo-terminal that an interactive
+shell was reading; "programmatic" means the completer function was called by a script.
+
+| Shell | How | `ws re` | `ws reconcile --` | `ws open m…` | `ws edit ~/.…` |
+|---|---|---|---|---|---|
+| zsh, WSL real home | keys, Linux pty | reconcile, record, resume | the seven flags | `mise` | nothing offered for `~/.zsh` (as with 0.1.11: zsh's handling of `~/`) |
+| bash, WSL real home | keys, Linux pty | reconcile, record, resume | the seven flags | completed to the common prefix `mise` | `~/.zshenv`, `~/.zshrc` |
+| Nushell, Windows | keys, to `nu.exe` started through WSL interop | menu: reconcile, record, resume | "NO RECORDS FOUND" | menu: three project names beginning `m` | completed `~/.g` to `~/.gitconfig` |
+| PowerShell 7.7, Windows | keys, to `pwsh.exe` started through WSL interop | menu of all 17 subcommands (Findings, 4) | the same 17 | the same 17 | the same 17 |
+| PowerShell 7.7, Windows | programmatic (`TabExpansion2`, profile loaded) | all 17 | all 17 | all 17 | all 17 |
+
+What this is not: a person at a Windows Terminal, WezTerm or Warp window. The Windows
+shells were real interactive processes on the Windows host with the real profile, but
+their console was the pseudo-console WSL interop gives them, and line editing through it
+was imperfect (Escape and Ctrl-U did not clear the line, so each Nushell line was typed
+in a fresh session). **Manual checks for the owner at a native console** (each is type,
+Tab, look, Ctrl-C):
+
+1. PowerShell: `ws re` Tab. Expected if finding 4 is right: all 17 subcommands, not three.
+2. PowerShell: `ws open ` Tab and `ws edit ~/.g` Tab. Expected: the same 17.
+3. Nushell: `ws re` Tab (three names); `ws open ` Tab (project names); `ws edit ~/.g` Tab
+   (`~/.gitconfig`); `ws reconcile --` Tab (expected: no records).
+
+### Findings, and the owner's decisions (2026-12-08)
+
+The owner accepted the stage 2.1 implementation, the deployment on the three hosts and
+the measurements on 2026-12-08, and decided each finding as recorded under it. The
+Python's completion stays until its deletion is separately authorised.
+
+1. **Windows line endings (a difference the comparison did not show).** On Windows the
+   Python's completion ends lines with CR LF (a text stream) and the Rust's with LF. The
+   harness makes `\r\n` into `\n` in what programs print (stage 2.0, documented), so the
+   56 cases could not see it; it was seen here by reading both through the process API
+   (662 against 686 characters for 24 lines). Every completer splits on either (the
+   profile's pipeline, Nushell's `lines`), the candidates are the same line for line, and
+   Nushell's menus above came from the LF output. The phase 1 native commands already
+   print LF on Windows. Not changed. It should be either accepted as a named difference
+   or the Rust made to print CR LF on Windows; and the harness could report line endings
+   of stdout without failing on them. The owner's decision.
+   *Decision:* LF from the Rust on Windows is accepted as a named, deliberate difference from the
+   Python's CR LF, as the native commands already print; no CR LF is produced to imitate a
+   text stream. Completion's consumers (the four completers) take either. The harness may
+   go on making line endings alike in what programs print; what is left on disk stays
+   under the lossless byte comparison, line endings included. The two rules are separate
+   and stay so (`worlds.rs`: `normalise` for text, `rooted` for files).
+
+2. **zoxide touches its own database on a query** (above). Unchanged by this stage.
+   *Decision:* accepted. The claim is that ws itself writes no persistent state during completion;
+   what zoxide does to its own database is zoxide's, and the Python started it the same
+   way. Its invocation is not changed and nothing is cached.
+
+3. **`scripts/ws-bench.ps1` compares a different command line than it times when a word
+   begins with `~`.** PowerShell 7.7 expands a leading `~` in an argument to a native
+   program, so the comparison step ran `complete edit C:\Users\…/.` on both sides (both
+   printed an empty line, "same"), while hyperfine timed the literal `~/.` (24 targets).
+   The timing is of the intended workload; the equality for that case rests on the
+   separate line-for-line check above, not on the script's own. A repository-only fix
+   (start both sides without PowerShell's argument rewriting) is owed, and interacts with
+   finding 1, because a byte comparison on Windows would then report the line endings.
+   *Decision:* to be corrected in a repository-only PR, with tests that record the argv actually
+   received: the compared and the timed command lines identical, stderr and exit status
+   compared too, hyperfine's failures propagated, the approved line-ending equivalence
+   applied to text only. The Windows target benchmark is then run again and both results
+   kept.
+
+4. **PowerShell completion for `ws` offers every subcommand whatever is typed, on
+   PowerShell 7.7.** The profile registers its completer with `-CommandName ws` and a
+   five-parameter script block. On this host PowerShell calls it with three arguments
+   (the word, the command's AST, the cursor position: measured with a probe completer),
+   so the block finds no words and runs `ws complete` with none, which lists the
+   subcommands. 0.1.11 given no words prints the same list, so this is the profile's and
+   **not introduced by 0.1.12**; when it began was not established. It is a dotfile
+   change (both PowerShell profiles; the suite's PowerShell test did not catch it and
+   needs a case that would), outside this stage: proposed as a separate change.
+   *Decision:* a narrowly scoped correction of both profiles is authorised as a separate
+   repository-only PR, with tests through PowerShell's own completion engine that fail on
+   today's profile, on 7.7 and on Windows PowerShell 5.1 where supported, and no copy of the
+   catalogue in a profile.
+
+5. **Nushell offers nothing after `ws reconcile --`.** The binary answers that line with
+   the seven flags (also on Windows). Not investigated further; most likely Nushell
+   completes a word beginning `--` as one of the definition's own flags and does not ask
+   the completer. Whether 0.1.11 behaved the same at a console was not observed.
+   *Decision:* to be investigated in the same PR (0.1.11 and 0.1.12 by equivalent tests; what the
+   pinned Nushell offers for command-wide completion), with a small profile correction if
+   one exists. The zsh `~/` limitation in the table above is to be traced to its cause as
+   well, and corrected only if that is straightforward.
+
+### Not done, and limits
+
+- Endpoint protection was never observed acting on the binary; nothing is claimed about it.
+- The system provisioning steps (dnf, `/etc`) were skipped on both Linux hosts, as before.
+- No person-at-a-window check on Windows (the manual list above).
+- The scratch workloads are small; the real-home figure shows what a slow filesystem does.
+
