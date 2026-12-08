@@ -250,18 +250,11 @@ impl Places {
             path.map(|path| python_path(&path.to_string_lossy()))
                 .unwrap_or_default()
         };
-        let repo = match std::env::var_os("WS_REPO").filter(|value| !value.is_empty()) {
-            Some(repo) => python_path(&repo.to_string_lossy()),
-            None => paths::repo()
-                .map(|repo| {
-                    let real = discover::resolve(&repo).unwrap_or(repo);
-                    python_path(&real.to_string_lossy())
-                })
-                .unwrap_or_default(),
-        };
         Places {
             home: text(paths::home()),
-            repo,
+            repo: checkout()
+                .map(|repo| python_path(&repo.to_string_lossy()))
+                .unwrap_or_default(),
             state: text(paths::state_dir()),
         }
     }
@@ -277,12 +270,69 @@ impl Places {
 /// A path as Python's `str(Path(text))` writes it: repeated separators, `.` parts and a
 /// trailing separator gone; `.` for the empty path.
 pub fn python_path(text: &str) -> String {
-    let tidy: PathBuf = Path::new(text).components().collect();
+    let tidy: PathBuf = Path::new(text)
+        .components()
+        .filter(|part| !matches!(part, std::path::Component::CurDir))
+        .collect();
     if tidy.as_os_str().is_empty() {
-        ".".to_string()
-    } else {
-        tidy.to_string_lossy().into_owned()
+        return ".".to_string();
     }
+    let tidy = tidy.to_string_lossy().into_owned();
+    // POSIX keeps exactly two leading slashes as they are; so does Python.
+    if cfg!(unix) && text.starts_with("//") && !text.starts_with("///") {
+        return format!("/{tidy}");
+    }
+    tidy
+}
+
+/// This checkout, as the Python names it: `WS_REPO` as given, else the directory two above
+/// the Python's own (`scripts/ws`), where it really is. The Python the binary forwards to
+/// is the checkout's unless a test or a developer names another, so this is the checkout
+/// itself unless they do.
+fn checkout() -> Option<PathBuf> {
+    if let Some(repo) = std::env::var_os("WS_REPO").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(python_path(&repo.to_string_lossy())));
+    }
+    let script = crate::forward::script().ok()?;
+    let above = script.parent()?.parent()?.parent()?;
+    Some(discover::resolve(above).unwrap_or_else(|| above.to_path_buf()))
+}
+
+/// Python's `str.splitlines()` on what a program wrote to stderr, read as Python reads
+/// text (`\r\n` and `\r` are line ends too), then `strip()`ped as a whole first.
+fn python_lines(text: &str) -> Vec<&str> {
+    let ends = |c: char| {
+        matches!(
+            c,
+            '\n' | '\r'
+                | '\x0b'
+                | '\x0c'
+                | '\x1c'
+                | '\x1d'
+                | '\x1e'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+    };
+    let text = text.trim_matches(super::wrap::is_python_space);
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(ends) {
+        lines.push(&rest[..at]);
+        let after = &rest[at..];
+        let skip = if after.starts_with("\r\n") {
+            2
+        } else {
+            after.chars().next().map_or(1, char::len_utf8)
+        };
+        rest = &after[skip..];
+    }
+    lines.push(rest);
+    lines
 }
 
 /// A path for display, `~/…` under the home, as the Python's `core.tilde` gives it.
@@ -465,8 +515,18 @@ impl Catalogue {
             Some(toml::Value::Table(groups)) => {
                 for (id, heading) in groups {
                     if id == "order" {
-                        catalogue.order = strings(heading)
-                            .ok_or("[groups] order must be a list of group names")?;
+                        // The groups named, in their order. What is not a name there is
+                        // said and left out (the Python reads text letter by letter).
+                        let named = heading.as_array().map(Vec::as_slice).unwrap_or_default();
+                        catalogue.order = named
+                            .iter()
+                            .filter_map(|name| name.as_str().map(str::to_string))
+                            .collect();
+                        if !heading.is_array() || catalogue.order.len() != named.len() {
+                            catalogue
+                                .problems
+                                .push("groups: `order` must be a list of group names".to_string());
+                        }
                     } else {
                         match heading.as_str() {
                             Some(heading) => {
@@ -667,7 +727,7 @@ impl Catalogue {
                     &action.alias
                 };
                 let desc = match action.desc.strip_prefix(&format!("{alias}:")) {
-                    Some(rest) => rest.trim_start(),
+                    Some(rest) => rest.trim_start_matches(super::wrap::is_python_space),
                     None => &action.desc,
                 };
                 let mut body = super::wrap::wrap(desc, 52);
@@ -856,13 +916,16 @@ fn mise_tasks(local_in: Option<&Path>) -> (Vec<Map<String, Value>>, String) {
             let Ok(home) = paths::home() else {
                 return (Vec::new(), "mise tasks failed".to_string());
             };
-            command.arg("-C").arg(home).args(["tasks", "ls", "--json"]);
+            command
+                .arg("-C")
+                .arg(python_path(&home.to_string_lossy()))
+                .args(["tasks", "ls", "--json"]);
         }
     }
     command.env("NO_COLOR", "1");
     let ran = run_within(command, "mise", tasks_limit());
     if ran.code != 0 {
-        let lines: Vec<&str> = ran.err.trim().lines().collect();
+        let lines = python_lines(&ran.err);
         let reason = lines
             .iter()
             .find(|line| line.to_lowercase().contains("trust"))
@@ -931,7 +994,7 @@ pub fn project_dir(cwd: &Path) -> Option<PathBuf> {
         Some(discover::resolve(&path).unwrap_or(path))
     };
     let home = real(paths::home());
-    let repo = real(paths::repo());
+    let repo = checkout().map(|repo| discover::resolve(&repo).unwrap_or(repo));
     let is = |dir: &Path, place: &Option<PathBuf>| place.as_deref() == Some(dir);
     let mut top = discover::toplevel(cwd);
     if top.is_none() {
@@ -955,19 +1018,19 @@ pub fn project_dir(cwd: &Path) -> Option<PathBuf> {
 impl Catalogue {
     /// The checkout's mise tasks (unless an action already runs one) and the tasks of the
     /// project the current directory is in. mise is asked for both at once. Nothing is run.
-    pub fn discover(&self, cwd: &Path) -> Vec<Action> {
+    pub fn discover(&self, cwd: Option<&Path>) -> Vec<Action> {
         let curated: HashSet<&str> = self
             .actions
             .iter()
             .filter(|action| !action.task.is_empty())
             .map(|action| action.task.as_str())
             .collect();
-        let project = project_dir(cwd);
+        // With no current directory (it was removed) there is no project; the checkout's
+        // own tasks are listed all the same.
+        let project = cwd.and_then(project_dir);
         let (global, local) = std::thread::scope(|scope| {
             let global = scope.spawn(|| mise_tasks(None));
-            let local = project
-                .as_ref()
-                .map(|_| scope.spawn(|| mise_tasks(Some(cwd))));
+            let local = project.as_ref().map(|_| scope.spawn(|| mise_tasks(cwd)));
             let global = global.join().unwrap_or_default();
             let local = local.map(|local| local.join().unwrap_or_default());
             (global, local)
@@ -1087,10 +1150,16 @@ const OS: &str = if cfg!(windows) { "windows" } else { "linux" };
 fn write_out(text: &str) -> ExitCode {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
-    // A reader that has gone (a closed pipe) is not this command's failure.
-    let _ = out.write_all(text.as_bytes());
-    let _ = out.flush();
-    ExitCode::SUCCESS
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        // A reader that has gone (`ws actions | head`) is not this command's failure.
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        // Anything else is: a full disk must not look like an answer.
+        Err(error) => {
+            eprintln!("ws: the output could not be written: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `ws help`: the cheatsheet for this OS and shell. Words after `help` are not read.
@@ -1127,11 +1196,15 @@ pub fn actions_main(args: &[std::ffi::OsString]) -> ExitCode {
     for problem in &catalogue.problems {
         eprintln!("ws: actions.toml: {problem}");
     }
+    // What an action runs names the home (`mise -C <home> …`): without one there is no
+    // true answer to print.
+    if let Err(error) = paths::home() {
+        eprintln!("ws: {error}");
+        return ExitCode::FAILURE;
+    }
     let shell = current_shell();
     let mut found = catalogue.actions.clone();
-    if let Ok(cwd) = std::env::current_dir() {
-        found.extend(catalogue.discover(&cwd));
-    }
+    found.extend(catalogue.discover(std::env::current_dir().ok().as_deref()));
     let actions: Vec<Action> = found
         .into_iter()
         .filter(|action| action.available(OS, &shell))
@@ -1163,4 +1236,59 @@ pub fn actions_main(args: &[std::ffi::OsString]) -> ExitCode {
         ));
     }
     write_out(&text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Each expectation is what Python 3.14 gives: `str(Path(text))`.
+    #[cfg(unix)]
+    #[test]
+    fn paths_are_tidied_as_python_tidies_them() {
+        for (text, want) in [
+            ("./foo/../bar//baz/", "foo/../bar/baz"),
+            ("//x/y", "//x/y"),
+            ("///x/y", "/x/y"),
+            ("", "."),
+            (".", "."),
+            ("./", "."),
+            ("a/./b", "a/b"),
+            ("/a//b/", "/a/b"),
+            ("./tasks/x", "tasks/x"),
+            ("..", ".."),
+            ("../a", "../a"),
+        ] {
+            assert_eq!(python_path(text), want, "{text:?}");
+        }
+    }
+
+    // The reason taken from what mise wrote to stderr: the line that mentions trust, else
+    // the first, read as Python reads it (`strip().splitlines()` after universal newlines).
+    #[test]
+    fn the_reason_is_the_trust_line_or_the_first_as_python_splits_lines() {
+        let reason = |err: &str| {
+            let lines = python_lines(err);
+            lines
+                .iter()
+                .find(|line| line.to_lowercase().contains("trust"))
+                .or(lines.first())
+                .map_or("mise tasks failed".to_string(), |line| line.to_string())
+        };
+        for (err, want) in [
+            (
+                "progress\rmise ERROR not trusted\n",
+                "mise ERROR not trusted",
+            ),
+            ("\x1f\nreal first", "real first"),
+            ("a\r\nb trust\n", "b trust"),
+            (" \n\n", "mise tasks failed"),
+            ("one\x0btwo trust", "two trust"),
+            ("x\u{2028}y", "x"),
+            ("", "mise tasks failed"),
+            ("only", "only"),
+        ] {
+            assert_eq!(reason(err), want, "{err:?}");
+        }
+    }
 }

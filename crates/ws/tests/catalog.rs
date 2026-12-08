@@ -6,21 +6,24 @@
 use ws::palette::catalog::{Action, Catalogue, Places};
 use ws::palette::wrap::wrap;
 
-/// 3,300-odd texts (every description and title in the real catalogue, and random strings
-/// of words, hyphens, dashes, punctuation, whitespace and non-ASCII letters), each folded
-/// by Python 3.14's `textwrap.wrap` at two widths. Regenerate with the script in the stage
-/// 2.2 evidence; the record is Python's, never this code's.
+/// Some 13,000 foldings recorded from Python 3.14's `textwrap.wrap`: every description and
+/// title in the real catalogue; random strings of words, hyphens, dashes, punctuation,
+/// whitespace and non-ASCII letters; random strings of single ASCII characters weighted to
+/// what the word-break rules name (the class a first corpus missed, found by the
+/// independent review: `x-1-ab`); and the separators U+001C to U+001F. Each at two widths.
+/// The record is Python's, never this code's: the script that writes it is in the stage
+/// 2.2 evidence.
 #[test]
 fn descriptions_fold_as_pythons_textwrap_folds_them() {
     let cases: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/phase2/wrap.json")).unwrap();
     let mut wrong = Vec::new();
     let cases = cases.as_array().unwrap();
-    assert!(cases.len() > 3000);
+    assert!(cases.len() > 12000);
     for case in cases {
-        let text = case["text"].as_str().unwrap();
-        let width = case["width"].as_u64().unwrap() as usize;
-        let want: Vec<&str> = case["lines"]
+        let text = case[0].as_str().unwrap();
+        let width = case[1].as_u64().unwrap() as usize;
+        let want: Vec<&str> = case[2]
             .as_array()
             .unwrap()
             .iter()
@@ -362,10 +365,6 @@ fn a_file_that_is_not_a_catalogue_is_refused_whole() {
         ("[[action]\nid = 1\n", "at byte"),
         ("groups = 3\n", "[groups] must be a table"),
         (
-            "[groups]\norder = \"a b\"\n",
-            "[groups] order must be a list",
-        ),
-        (
             "[action]\nid = \"x\"\n",
             "[[action]] must be a list of tables",
         ),
@@ -403,6 +402,24 @@ fn a_synonym_or_heading_of_the_wrong_type_is_named_and_left_out() {
         [("ok".to_string(), vec!["fine".to_string()])]
     );
     assert_eq!(catalogue.actions.len(), 1);
+}
+
+/// `[groups] order` that is not a list of names: the names that are there are used, and it
+/// is said. (The Python reads text letter by letter, and ignores what is not a name.)
+#[test]
+fn an_order_of_the_wrong_shape_is_named_and_what_can_be_used_is() {
+    let catalogue = Catalogue::parse("[groups]\norder = [\"g\", 5, \"h\"]\ng = \"G\"\n").unwrap();
+    assert_eq!(catalogue.order, ["g", "h"]);
+    assert_eq!(
+        catalogue.problems,
+        ["groups: `order` must be a list of group names"]
+    );
+    let catalogue = Catalogue::parse("[groups]\norder = \"gh\"\ng = \"G\"\n").unwrap();
+    assert_eq!(catalogue.order, Vec::<String>::new());
+    assert_eq!(
+        catalogue.problems,
+        ["groups: `order` must be a list of group names"]
+    );
 }
 
 fn actions(world: &World, more: &[(&str, &str)]) -> Seen {
@@ -542,8 +559,8 @@ fn a_mise_that_does_not_answer_is_stopped_at_the_limit() {
     );
 }
 
-/// The two listings are asked at once: two mises that each take a second are both
-/// answered in well under two.
+/// The two listings are asked at once: two mises that each take two seconds are both
+/// answered in well under four.
 #[test]
 fn the_two_task_listings_run_at_the_same_time() {
     let world = World::build("catalog", "both", &|world: &World| {
@@ -551,7 +568,7 @@ fn the_two_task_listings_run_at_the_same_time() {
         world.write("cwd", "home/proj");
         world.write(
             "fake/mise.rules",
-            "tasks ls --json --local\tlocal.json\t0\t\t1500\ntasks ls\ttasks.json\t0\t\t1500\n",
+            "tasks ls --json --local\tlocal.json\t0\t\t2000\ntasks ls\ttasks.json\t0\t\t2000\n",
         );
         world.write("fake/tasks.json", "[{\"name\": \"one\"}]\n");
         world.write("fake/local.json", "[{\"name\": \"two\"}]\n");
@@ -565,7 +582,7 @@ fn the_two_task_listings_run_at_the_same_time() {
         "{listed:?}"
     );
     assert!(
-        took < std::time::Duration::from_millis(2700),
+        took < std::time::Duration::from_millis(3600),
         "took {took:?}: one after the other"
     );
 }
@@ -581,6 +598,11 @@ fn task_output_that_is_not_a_list_is_no_tasks() {
         let seen = actions(&world, &[]);
         assert_eq!((seen.code, seen.err.as_str()), (0, ""), "{output:?}");
         assert!(!ids(&seen).iter().any(|id| id.contains(':')), "{output:?}");
+        // mise was asked, and it is its answer that was read as no tasks.
+        assert!(
+            seen.calls["mise"].contains("tasks\tls\t--json"),
+            "{output:?}"
+        );
     }
 }
 
@@ -619,5 +641,108 @@ fn the_checkout_is_not_a_project_when_the_home_is_reached_through_a_link() {
     assert!(
         !seen.calls["mise"].contains("--local"),
         "mise was asked for the checkout's tasks as a project's"
+    );
+}
+
+/// With no home in the environment there is no true answer to what an action runs
+/// (`mise -C <home> …`): `ws actions` says so and exits 1. (The Python looks the home up in
+/// the password database; ws never does, since phase 1.) The cheatsheet names no path and
+/// is printed.
+#[test]
+fn without_a_home_actions_says_so_and_help_is_printed() {
+    let world = World::build("catalog", "no-home", &|_: &World| {});
+    let seen = world.binary_alone_with("zsh", &["actions"], &[("HOME", ""), ("USERPROFILE", "")]);
+    assert_eq!((seen.code, seen.out.as_str()), (1, ""), "{seen:#?}");
+    assert!(seen.err.starts_with("ws: "), "{seen:#?}");
+    assert!(!seen.calls.contains_key("mise"));
+    let seen = world.binary_alone_with("zsh", &["help"], &[("HOME", ""), ("USERPROFILE", "")]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(seen.out.starts_with("workstation commands."));
+}
+
+/// Output that cannot be written is a failure that is said, not an answer; a reader that
+/// has gone is neither. (The Python exits 120 for both, with the interpreter's message.)
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_a_failure_and_a_closed_pipe_is_not() {
+    use std::process::{Command, Stdio};
+    let world = World::build("catalog", "write", &|_: &World| {});
+    let run = |stdout: Stdio| {
+        let mut command = Command::new(worlds::WS);
+        command
+            .args(["actions", "--json"])
+            .current_dir(world.checkout())
+            .env("HOME", world.home())
+            .env("WS_REPO", world.checkout())
+            .env("WS_STATE_DIR", world.root.join("state"))
+            .env("WSFAKE_DIR", world.root.join("fake"))
+            .env("PATH", world.root.join("bin"))
+            .env_remove("WS_FORWARD_SCRIPT")
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(Stdio::piped());
+        command.spawn().unwrap()
+    };
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = run(Stdio::from(full)).wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).starts_with("ws: the output could not be written")
+    );
+    // A pipe whose reader closes without reading.
+    let mut child = run(Stdio::piped());
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).as_ref()
+        ),
+        (Some(0), "")
+    );
+}
+
+/// Run from a directory that has since been removed: there is no project, and the
+/// checkout's own tasks are still listed. (The Python stops with a traceback.)
+#[cfg(unix)]
+#[test]
+fn a_current_directory_that_is_gone_is_no_project() {
+    use std::process::{Command, Stdio};
+    let world = World::build("catalog", "gone", &|world: &World| {
+        world.write("fake/tasks.json", "[{\"name\": \"fmt\"}]\n");
+    });
+    let gone = world.root.join("gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    let mut command = Command::new(worlds::WS);
+    command
+        .args(["actions", "--json"])
+        .current_dir(&gone)
+        .env("HOME", world.home())
+        .env("WS_REPO", world.checkout())
+        .env("WS_STATE_DIR", world.root.join("state"))
+        .env("WSFAKE_DIR", world.root.join("fake"))
+        .env("PATH", world.root.join("bin"))
+        .env_remove("WS_FORWARD_SCRIPT")
+        .stdin(Stdio::null());
+    // The directory is removed after the child has it as its own.
+    use std::os::unix::process::CommandExt;
+    let dir = gone.clone();
+    unsafe {
+        command.pre_exec(move || std::fs::remove_dir(&dir));
+    }
+    let out = command.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("\"id\": \"task:fmt\"") && !text.contains("\"id\": \"project:"),
+        "{text}"
     );
 }

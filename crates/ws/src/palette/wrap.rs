@@ -6,6 +6,14 @@
 //! `width`, a word longer than a line being broken.
 //!
 //! Lengths are counted in characters, as Python counts them.
+//!
+//! One limit, stated: which characters are letters, digits and word characters is asked of
+//! Rust's Unicode tables, and Python's `re` asks its own. They agree on ASCII, which is
+//! all the catalogue may hold (a test keeps it so), and on the letters of ordinary text;
+//! they differ on a few classes outside it (a numeric that is not a decimal digit, such as
+//! a superscript or a fraction, is a letter to Python here; a combining mark that Unicode
+//! calls alphabetic is a word character here and not to Python). A description with such
+//! a character next to a hyphen can be folded at a different place.
 
 /// The whitespace `textwrap` knows: `'\t\n\x0b\x0c\r '`. Nothing else separates words.
 fn is_space(c: char) -> bool {
@@ -57,7 +65,7 @@ fn expand_tabs(text: &str) -> Vec<char> {
 /// ```text
 /// ( whitespace+
 /// | (?<=[\w!"'&.,?]) -{2,} (?=\w)                         an em-dash between words
-/// | nonspace+? (?: -(?: (?<=letter{2}-) | (?<=letter-[\w!"'&.,?]-) ) (?= letter -? letter)
+/// | nonspace+? (?: -(?: (?<=letter{2}-) | (?<=letter-letter-) ) (?= letter -? letter)
 ///              | (?= whitespace | end )
 ///              | (?<=[\w!"'&.,?]) (?= -{2,}\w ) ) )
 /// ```
@@ -102,7 +110,7 @@ fn split(text: &[char]) -> Vec<String> {
                         || (after >= 4
                             && is_letter(text[after - 4])
                             && text[after - 3] == '-'
-                            && is_word_punct(text[after - 2]));
+                            && is_letter(text[after - 2]));
                 let ahead = after < n
                     && is_letter(text[after])
                     && ((after + 1 < n && is_letter(text[after + 1]))
@@ -130,8 +138,14 @@ fn width_of(text: &str) -> usize {
     text.chars().count()
 }
 
+/// Whitespace as Python's `str.strip()` and `str.isspace()` see it: Unicode's, and the four
+/// separators U+001C to U+001F, which Unicode does not count.
+pub fn is_python_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
 fn is_blank(text: &str) -> bool {
-    text.trim().is_empty()
+    text.chars().all(is_python_space)
 }
 
 /// `textwrap.wrap(text, width)`: the lines, none wider than `width`, none starting or

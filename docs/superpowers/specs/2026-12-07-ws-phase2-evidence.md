@@ -1169,7 +1169,7 @@ stage and are still the Python's.
 - `cli.rs`: `help` and `actions` are native, and refused when the binary is older than the
   checkout's pin (the plan's table: they interpret the checkout's own data), with nothing
   printed and mise not asked.
-- Reused: stage 2.1's `toplevel`, `resolve` and `tilde`; phase 1's `shell_join`,
+- Reused: stage 2.1's `toplevel` and `resolve`; phase 1's `shell_join`,
   `editor_argv`, `python_json` (the JSON document is `json.dumps(…, indent=1)`), the pin
   guard.
 - Nothing here runs an action or a task: mise is asked only to list (`tasks ls --json`).
@@ -1188,7 +1188,9 @@ no crate: `indexmap` is already built for `serde_json`'s own `preserve_order`, a
 binary observed to start no Python: the 20 of stage 2.0 unchanged and 34 new. Every one
 agrees in stdout, stderr, exit status, the calls to mise (arguments and `NO_COLOR`), the
 hand-back and the state left behind, on Linux and on Windows, with no allowance for
-wording. Each also has the Python's answer as a snapshot, one for each OS where the answer
+wording. (As text: the harness, as documented at stage 2.0, makes line endings alike in
+what programs print and runs the Python in UTF-8; what that leaves unseen on Windows is
+in the table of differences below.) Each also has the Python's answer as a snapshot, one for each OS where the answer
 differs by OS (34 new Windows snapshots, recorded from the Python on the Windows runner).
 
 What the new cases cover:
@@ -1236,9 +1238,11 @@ check.
 
 The Python tests stay while the Python does. Added beyond them: the file's order is kept
 (`tables_keep_the_files_order`); placeholders; folding against a record of Python's
-`textwrap` (3,324 texts: every description and title of the real catalogue and random
-strings of words, hyphens, dashes, punctuation, whitespace and non-ASCII letters, at two
-widths each; the first run of it found one fault in the port, since corrected); a mise
+`textwrap` (13,338 foldings: every description and title of the real catalogue, random
+strings of words, hyphens, dashes, punctuation, whitespace and non-ASCII letters, and
+random strings of single ASCII characters weighted to what the break rules name, at two
+widths each; the first corpus found one fault in the port and the independent review a
+second that it had missed, both corrected and the corpus enlarged to hold the class); a mise
 that does not answer is stopped at the limit; the two listings run at the same time; the
 outdated-binary refusal.
 
@@ -1250,12 +1254,22 @@ by a test of the Rust alone, with what the Python was observed to do on it (Pyth
 
 | Input | The Python | The Rust |
 |---|---|---|
-| An entry with a field the model does not have | problem line in CPython's words: `typo: Action.__init__() got an unexpected keyword argument 'titel'. Did you mean 'title'?`; the entry is left out | `typo: unknown field `titel``, one line for each such field; the entry is left out |
+| An entry with a field the model does not have | problem line in CPython's words: `typo: Action.__init__() got an unexpected keyword argument 'titel'. Did you mean 'title'?`; only the first fault is named; the entry is left out | `typo: unknown field `titel``, one line for each fault; the entry is left out |
 | An entry with no `id` or no `title` | `no-title: Action.__init__() missing 1 required positional argument: 'title'`; left out | `no-title: missing `title``; left out |
-| A value of the wrong type (`title = 5`, `keywords = "one two"`, `run = ["ok", 3]`, `wsh = "yes"`) | accepted. Then, by the value: a traceback in `ws actions` (`title = 5`, `run` with a number), or it works by accident (`keywords` text is taken letter by letter); the cheatsheet may print it | `id: `title` must be text` (and so on, one line a field); the entry is left out. **Narrower** than the Python: nothing it refuses is accepted here |
-| A synonym that is text, a group heading that is not | the synonym is taken as its letters; the heading fails the cheatsheet with a traceback | `synonyms: `fix` must be a list of words`, `groups: `main` must be a heading (text)`; that one is left out, the catalogue is used |
+| A value of the wrong type (`title = 5`, `keywords = "one two"`, `run = ["ok", 3]`, `wsh = "yes"`) | accepted. Then, by the value: a traceback in `ws actions` (`title = 5`, `run` with a number), or it works by accident (`keywords` text is taken letter by letter); the cheatsheet may print it | `id: `title` must be text` (and so on, one line a field); the entry is left out. Narrower than the Python |
+| A synonym that is text; a group heading that is not text; `[groups] order` that is text, or has an item that is not a name | the synonym and the order are read letter by letter, a non-name in `order` is ignored; the heading fails the cheatsheet with a traceback | `synonyms: `fix` must be a list of words`, `groups: `main` must be a heading (text)`, `groups: `order` must be a list of group names`; that one is left out (of `order`, the names that are there are used), the catalogue is used. An action in a group whose heading was left out then also gets the usual "group … isn't in [groups]" line |
 | A file that is not TOML, `[groups]` or `[synonyms]` not a table, `[action]` instead of `[[action]]`, the file missing | a traceback, exit 1, for `help` and for `actions` | one line, `ws: <file>: <reason>`, exit 1, nothing on stdout, mise not asked |
-| mise printing JSON that is a number, `null` or `true` for its tasks | a traceback | no tasks |
+| **A catalogue in TOML 1.1 syntax, or beginning with a byte-order mark** | refused (TOML 1.0 parser): a traceback, exit 1 | **read and used.** The same difference the owner approved for `projects.toml` at stage 2.1, here for `actions.toml`; it is wider acceptance at the level of the file, and is put for approval as such. The shipped file is ASCII TOML 1.0 and is parsed by the Python's tests on every run |
+| mise printing JSON that is a number, `null` or `true` for its tasks; or JSON with `NaN` in it | a traceback; with `NaN`, the task is listed | no tasks; with `NaN`, "mise tasks ls: unreadable output" |
+| A task whose `name`, `description` or `source` is not text (a number, a list) | Python's `str()` of it (`100000.0`, `['a', 'b']`) | the JSON text of it (`1e+5`, `["a","b"]`); `True`, `False` and `None` are the same in both |
+| The current directory has been removed | a traceback | no project; the checkout's tasks are listed |
+| `HOME` (Windows: `USERPROFILE`) unset or empty | the home is looked up in the password database | `ws actions`: one line and exit 1 (ws never looks a home up, since phase 1); `ws help` is printed |
+| stdout cannot be written (a full disk); stdout's reader has gone (`ws actions \| head`) | exit 120 with the interpreter's "Exception ignored … BrokenPipeError", for both | a full disk: `ws: the output could not be written: …`, exit 1; a reader that has gone: exit 0, nothing said |
+| mise's stdin | inherited from ws | closed (`/dev/null`). mise is only asked to list; with its output captured it has no terminal to ask on in either |
+| A tool an action `requires` that is a file on PATH this user may not execute though someone may (mode `0001`, `0010`) | not found (`os.access`) | found (any execute bit). Rare; said rather than chased |
+| A problem line quoting a value with a non-printable character | Python's `repr` escapes it (`'it\xads'`) | control characters are escaped; other non-printables are written as they are |
+| Characters outside ASCII in a description, next to a hyphen: a numeric that is not a decimal digit (`½`, `²`), a combining mark Unicode calls alphabetic | folded by Python's `re` classes | folded by Rust's Unicode classes, which differ for those. The catalogue is ASCII (a test holds it) |
+| **On Windows: line endings and encoding of what is printed** | CR LF; and, when its output is not a terminal, the ANSI code page | LF and UTF-8, as every native command prints. The line endings are the difference the owner accepted for completion; the encoding is the same kind and is put for approval here. The cheatsheet and the curated actions are ASCII, so only a task or project name outside ASCII shows it |
 | The home, or the checkout, reached by another spelling than its real one (through a link; on Windows a short name) | see below | see below |
 
 The problem lines the Python and the Rust both print for a faulty-but-kept entry
@@ -1277,6 +1291,40 @@ makes the stated rule hold there. Held by
 `the_checkout_is_not_a_project_when_the_home_is_reached_through_a_link` (Unix). The
 differential cases run under the directory's real spelling, where the two agree.
 
+### Independent review
+
+A reviewer with no part in the work read the port against the Python line by line and
+ran both on inputs the cases lack, in scratch directories with a stand-in mise. Its
+findings and what was done:
+
+| Finding | Outcome |
+|---|---|
+| `wrap.rs` broke `x-1-ab` after its second hyphen: the second look-behind is letter, hyphen, letter, hyphen, and the port had allowed punctuation or a digit in the middle | Fixed; the class is in the recorded corpus now (13,338 foldings, all equal) |
+| U+001C to U+001F are whitespace to Python's `strip` and were not to the port | Fixed, in the folding and where the cheatsheet trims a description |
+| Other non-ASCII character classes differ between Python's `re` and Rust | A stated limit (table above); the catalogue is ASCII |
+| On Windows the real Python writes CR LF and the ANSI code page, which the harness's settings hide | Stated in the table; nothing changed |
+| `[groups] order` of the wrong shape was refused whole, where the Python works | Now a named problem, the usable names kept; the false comment in the test corrected |
+| TOML 1.1 and a byte-order mark are accepted where the Python refuses | Stated and put for approval (table) |
+| A removed current directory skipped the checkout's tasks too | Fixed: no project, global tasks listed |
+| mise was given the home as the environment spells it, the Python tidies it | Fixed (`/x/home/` is `/x/home`) |
+| `python_path` kept a leading `./` and collapsed exactly two leading slashes | Fixed, with Python's answers as the test |
+| The reason taken from mise's stderr split lines on `\n` only | Fixed: lines as Python splits them, after its `strip` |
+| Write failures all exited 0 | A full disk is now exit 1 and said; a gone reader stays 0 (table) |
+| With no `HOME`, `mise -C ''` was printed | `ws actions` now refuses with the reason (table) |
+| The checkout was taken from `WS_REPO` or `~/.config/mise`; the Python, with `WS_REPO` unset, takes it from its own file | Fixed: the same derivation (it matters only when a test or a developer names another Python) |
+| stdin, the execute bit, `repr` of non-printables, task values that are not text, `NaN` | Stated (table) |
+| The evidence said `tilde` was reused, and that the corpus had found the port's only fault | Corrected |
+| Tests: a timing margin of 300 ms; a test that would pass if mise were never asked | Margin widened (two 2-second stand-ins under 3.6 s); the test now requires the call |
+
+Checked by the reviewer and found the same in both: shell detection; argument handling
+(`--json` anywhere, `-j`, `--`, `--help`, an empty word); search (case, synonyms,
+non-ASCII); JSON escaping and column padding with non-ASCII and emoji; the 22-column
+boundary; placeholders; project detection in fifteen set-ups; process handling (300 KB on
+both pipes, a grandchild holding a pipe, the kill at the limit, no deadlock or zombie);
+and that the Python hands `help` and `actions` back only to a binary that lists them, so
+nothing loops. `WS_DEBUG_TASKS_LIMIT_MS` is absent from the release build (its name is
+not in the binary). Not checkable by the reviewer: Windows, and the real mise.
+
 ### Compatibility
 
 | Check | Result |
@@ -1292,10 +1340,12 @@ differential cases run under the directory's real spelling, where the two agree.
 ### Measurements (WSL scratch home; hyperfine, 5 warm-ups, 40 runs; ms, mean ± sd)
 
 The released 0.1.12 forwarding to the Python, the Python started directly, and this
-branch's optimised static build; the real catalogue, the real mise (2026.12.0), Python
-3.13.11; each pair's output and status compared first: identical. Two runs were made (the
+branch's optimised static build; the real catalogue, the real mise (2026.12.0), the scratch
+home's Python 3.13.11 (the observations of the Python's behaviour above were made with
+3.14.8, the hosts' pin); each pair's output and status compared first: identical. Two runs were made (the
 second after one small change to where the catalogue is found, and on a busier machine);
-both are given, because the second is noisy.
+both are given, because the second is noisy. Both were made before the review's fixes,
+which do not touch what is timed beyond a few string operations; they were not repeated.
 
 | Workload | Forwarded 0.1.12 | Python direct | Native | against forwarded | against Python |
 |---|---|---|---|---|---|
