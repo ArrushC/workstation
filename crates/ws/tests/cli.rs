@@ -148,7 +148,7 @@ fn forwarding_sets_ws_self_and_counts_the_hand_off() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WSFAKE_RECORD_ENV", "WS_SELF,WS_DISPATCH_DEPTH")
-        .arg("help"));
+        .arg("health"));
     assert!(out.status.success());
     let call = s.calls("python").pop().unwrap();
     let me = std::fs::canonicalize(WS).unwrap();
@@ -168,7 +168,7 @@ fn a_dispatch_chain_deeper_than_eight_is_refused() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WS_DISPATCH_DEPTH", "8")
-        .arg("help"));
+        .arg("health"));
     assert_eq!(out.status.code(), Some(70));
     assert!(text(&out.stderr).contains("refusing to hand a command over again"));
     assert!(s.calls("python").is_empty());
@@ -182,7 +182,7 @@ fn forwarding_without_python_says_so_and_exits_127() {
         .ws()
         .env_remove("WS_PYTHON")
         .env("PATH", s.dir.join("empty"))
-        .arg("help"));
+        .arg("health"));
     assert_eq!(out.status.code(), Some(127));
     assert!(
         text(&out.stderr).contains("run mise -C ~ run update"),
@@ -196,7 +196,7 @@ fn forwarding_without_the_script_says_so_and_exits_127() {
     let s = Scratch::new("noscript");
     let python = s.fake("python");
     std::fs::remove_file(s.dir.join("ws.py")).unwrap();
-    let out = run(s.ws().env("WS_PYTHON", &python).arg("help"));
+    let out = run(s.ws().env("WS_PYTHON", &python).arg("health"));
     assert_eq!(out.status.code(), Some(127));
     assert!(s.calls("python").is_empty());
 }
@@ -211,7 +211,7 @@ fn python_is_found_through_mise_for_the_home_directory() {
         .ws()
         .env_remove("WS_PYTHON")
         .env("PATH", &s.dir)
-        .arg("help"));
+        .arg("health"));
     assert!(out.status.success(), "{}", text(&out.stderr));
     let name = if cfg!(windows) { "python" } else { "python3" };
     let home = s.dir.join("home");
@@ -232,7 +232,7 @@ fn home_unset_is_an_error_not_a_lookup() {
         .env_remove("WS_FORWARD_SCRIPT")
         .env_remove("HOME")
         .env_remove("USERPROFILE")
-        .arg("help"));
+        .arg("health"));
     assert_eq!(out.status.code(), Some(2));
     assert!(
         text(&out.stderr).contains("is not set"),
@@ -299,8 +299,7 @@ fn the_forward_list_is_exactly_this() {
         .filter(|name| !native.contains(name.as_str()))
         .collect();
     let want = [
-        "actions", "backup", "bench", "debug", "health", "help", "open", "resume", "runs",
-        "services",
+        "backup", "bench", "debug", "health", "open", "resume", "runs", "services",
     ];
     assert_eq!(
         forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -325,7 +324,9 @@ fn the_forward_list_is_exactly_this() {
             "baseline",
             "apply",
             "reconcile",
-            "complete"
+            "complete",
+            "help",
+            "actions"
         ]
     );
 }
@@ -339,7 +340,7 @@ fn forwarding_names_the_native_commands() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WSFAKE_RECORD_ENV", "WS_NATIVE")
-        .arg("help"));
+        .arg("health"));
     assert!(out.status.success());
     let call = s.calls("python").pop().unwrap();
     assert!(
@@ -512,6 +513,31 @@ fn an_older_binary_refuses_repo_commands_but_runs_update() {
     );
     assert!(err.contains("run mise -C ~ run update"), "{err}");
     assert!(s.calls("mise").is_empty());
+
+    // The catalogue is the checkout's own data: `help` and `actions` are refused the same
+    // way, print nothing, and ask mise for nothing. Completion is not (it must never put
+    // an error on a prompt).
+    for args in [&["help"][..], &["actions"], &["actions", "--json"]] {
+        let out = run(released(&s).args(args));
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert_eq!(text(&out.stdout), "", "{args:?}");
+        let err = text(&out.stderr);
+        assert!(
+            err.contains("is older than this checkout's pin 99.0.0")
+                && err.contains("run mise -C ~ run update"),
+            "{args:?}: {err}"
+        );
+    }
+    assert!(s.calls("mise").is_empty());
+    let out = run(released(&s).args(["complete", "re"]));
+    assert_eq!(
+        (
+            out.status.code(),
+            text(&out.stdout).as_str(),
+            text(&out.stderr).as_str()
+        ),
+        (Some(0), "reconcile\nrecord\nresume\n", "")
+    );
 
     assert!(run(released(&s).arg("update")).status.success());
     assert!(run(released(&s).arg("status")).status.success());

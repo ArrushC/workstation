@@ -1,0 +1,16 @@
+exit: 0
+--- stdout
+read    Long                                      mise -C <ROOT>/home dot status --json
+change  Prefix                                    <ROOT>/home/.config/mise/scripts/x.sh <ROOT>/state/x 'a b' 'it'"'"'s' '<dotfile-targets>'
+open    No description                            cd '<ROOT>/state/somewhere else'
+info    Shown by its title                        
+read    Has an alias and is hidden                ws status --json 'two words'
+open    Édite un fichier                          ws-test-editor <ROOT>/home/x/y.toml
+read    In a group that is not in order           show docs/x.md
+change  A task with arguments                     mise -C <ROOT>/home run deploy --to '<ROOT>/home/x y'
+--- stderr
+ws: actions.toml: title-shown: group 'unnamed' isn't in [groups]
+ws: actions.toml: alias-hidden: group 'unnamed' isn't in [groups]
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	tasks	ls	--json	NO_COLOR=1

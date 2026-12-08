@@ -21,6 +21,8 @@ on:
       # to what they test. (The first pin merged without this list and broke a test unseen.)
       - 'config*.toml'
       - 'tasks/**'
+      # tests/catalog.rs holds every `doc = "file#heading"` of the catalogue to a heading there.
+      - 'README.md'
       - 'dotfiles/zshrc.tera'
       - 'dotfiles/bashrc.tera'
       - 'dotfiles/local/bin/**'
@@ -46,6 +48,8 @@ on:
       # to what they test. (The first pin merged without this list and broke a test unseen.)
       - 'config*.toml'
       - 'tasks/**'
+      # tests/catalog.rs holds every `doc = "file#heading"` of the catalogue to a heading there.
+      - 'README.md'
       - 'dotfiles/zshrc.tera'
       - 'dotfiles/bashrc.tera'
       - 'dotfiles/local/bin/**'
@@ -94,6 +98,17 @@ jobs:
           cache: false
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
+      # TEMPORARY (removed before this branch is presented): record the Python's answers on
+      # Windows for the new cases whose snapshot differs by OS.
+      - name: Record the Windows snapshots (temporary)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: WS_BLESS=1 cargo test -p ws --locked --test phase2 || true
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-snapshots
+          path: crates/ws/tests/fixtures/phase2/snapshots/*.windows.snap
       - run: cargo test --workspace --locked --no-fail-fast
       # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
       # binary just built: the Python has no copy of a native command, so the tests that run

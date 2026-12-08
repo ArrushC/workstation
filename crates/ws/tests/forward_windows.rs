@@ -77,7 +77,7 @@ impl Scratch {
         let path = self.dir.join("stand-in.py");
         std::fs::write(&path, script).unwrap();
         Command::new(WS)
-            .arg("help")
+            .arg("health")
             .arg(&self.dir)
             .env("WS_PYTHON", python)
             .env("WS_FORWARD_SCRIPT", &path)

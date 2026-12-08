@@ -226,12 +226,22 @@ impl World {
     }
 
     fn env(&self, command: &mut Command, shell: &str) {
+        // The world's stand-ins first, then the machine's PATH; or the stand-ins alone, for
+        // a case that needs a program to be nowhere (a file `only-world-path` in the root).
         let mut path = vec![self.root.join("bin")];
-        path.extend(std::env::split_paths(
-            &std::env::var_os("PATH").unwrap_or_default(),
-        ));
+        if !self.root.join("only-world-path").exists() {
+            path.extend(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            ));
+        }
         command
-            .current_dir(self.checkout())
+            // Commands run in the checkout, unless a case names another directory in the
+            // world (a file `cwd` holding its path under the root): a project's own tasks
+            // are found from where the command is run.
+            .current_dir(match std::fs::read_to_string(self.root.join("cwd")) {
+                Ok(place) => self.root.join(place.trim()),
+                Err(_) => self.checkout(),
+            })
             .env("PATH", std::env::join_paths(path).unwrap())
             .env("HOME", self.home())
             .env("USERPROFILE", self.home())
