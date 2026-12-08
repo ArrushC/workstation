@@ -1139,3 +1139,189 @@ Tab. The second is inferred from the config, not observed, and is not changed he
 Not checkable by the reviewer: anything on Windows. The Windows runs are CI's: the 33
 Windows snapshots are compared there on every run.
 
+## Stage 2.1 complete (2026-12-08)
+
+The cleanup merged as `685e079` (#214) on the owner's word. Afterwards: `main` declares
+and pins 0.1.12; no release input differs from `ws-v0.1.12`; the released 0.1.12
+`ws check-repo` accepts the tree; `release-state` is `duplicate` and the merge started no
+release run; lint, ws-ci and ws-compat passed on `main`. The Python's recorded answers
+(the snapshots) stay as regression references: they are not regenerated from the Rust as
+a matter of routine, and a discrepancy with one is a finding, not a reason to rewrite it.
+
+## Stage 2.2: the catalogue, `ws help` and `ws actions`, native (release 0.1.13)
+
+Authorised by the owner on 2026-12-08. **The Python's catalogue, help and actions are
+untouched** and stay until 0.1.13 is pinned, deployed and accepted: `help` and `actions`
+are in the binary's `NATIVE` and not in the Python's `PORTED`. `ws --help` (the usage
+text), the palette, `_preview`, running a pick and the health picker are not part of this
+stage and are still the Python's.
+
+### What was built
+
+- `crates/ws/src/palette/catalog.rs`: a typed action model with explicit validation;
+  `actions.toml` read from where it is (`scripts/ws/actions.toml`, beside the Python the
+  binary forwards to, which reads the file beside itself); the OS, shell and tool filters;
+  placeholders; mise's tasks, the checkout's and the current project's, asked for at the
+  same time with the same 20-second limit each; search words and synonyms; the cheatsheet;
+  the list as text and as JSON.
+- `crates/ws/src/palette/wrap.rs`: Python's `textwrap.wrap` with its defaults, by which the
+  cheatsheet's descriptions are folded.
+- `cli.rs`: `help` and `actions` are native, and refused when the binary is older than the
+  checkout's pin (the plan's table: they interpret the checkout's own data), with nothing
+  printed and mise not asked.
+- Reused: stage 2.1's `toplevel`, `resolve` and `tilde`; phase 1's `shell_join`,
+  `editor_argv`, `python_json` (the JSON document is `json.dumps(…, indent=1)`), the pin
+  guard.
+- Nothing here runs an action or a task: mise is asked only to list (`tasks ls --json`).
+
+**One change to a dependency's features, and why.** `toml` is built with
+`preserve_order`, so a table is read in the file's order. The Python reads `[synonyms]`
+and `[groups]` into dicts, which keep the file's order, and an action's search words list
+its synonyms in that order (seen in the palette's lines from stage 2.3; the search itself
+does not depend on it). A sorted map would have reordered them silently. The feature adds
+no crate: `indexmap` is already built for `serde_json`'s own `preserve_order`, and
+`Cargo.lock` changes only in the version of `ws`.
+
+### Rust against Python
+
+54 help and actions cases, each run by the Python alone and by the binary alone, the
+binary observed to start no Python: the 20 of stage 2.0 unchanged and 34 new. Every one
+agrees in stdout, stderr, exit status, the calls to mise (arguments and `NO_COLOR`), the
+hand-back and the state left behind, on Linux and on Windows, with no allowance for
+wording. Each also has the Python's answer as a snapshot, one for each OS where the answer
+differs by OS (34 new Windows snapshots, recorded from the Python on the Windows runner).
+
+What the new cases cover:
+
+| Area | Cases |
+|---|---|
+| Shells | zsh, bash, Nushell, PowerShell and no shell named, for help and for actions |
+| The real catalogue | help in four shells, actions as text and as JSON (stage 2.0's six, now Rust against Python) |
+| A catalogue with every fault the loader reports and keeps | duplicate id, a kind and a shell that are not ones, an undeclared group and the default group undeclared, no runner, three runners, `pick` without `run`, a quote in an id: the same problem lines, in the same words, and the same listing; and the cheatsheet from it |
+| A catalogue using the rest of the model | an alias wider than the column, a description beginning with its alias, tabs and hyphens to fold at, a group in `order` with no heading and one with a heading not in `order`, `wsh` against its default, placeholders in every runner, a path to tidy, non-ASCII text, notes for two shells, with no title and with no text; synonyms in three orders |
+| Filters | a required tool present and absent; OS and shell |
+| Search | one word, two, upper case, a synonym, a chain of synonyms, no match; flags that are not `--json` ignored; JSON not filtered by words |
+| Global tasks | one an action already runs, a hidden one, one from a file (not listed on Windows), no name, a null description, sources under the home and elsewhere, values that are not text, items that are not tasks |
+| Project tasks | a git project (run from two levels inside it): plain, colons in the name, one mise marks global, a hidden one, no description; a directory that is a project only by its `mise.toml`; the home and a plain directory (mise is then not asked for local tasks) |
+| Untrusted and failing | mise refusing an untrusted config (the line that mentions trust is the reason), failing otherwise (its first line), failing with nothing said, printing what is not JSON |
+| mise's output | not JSON, an object, empty |
+| mise missing | from the whole PATH, in the home and in a project |
+| State | unchanged in every case, by both |
+
+**One rule of comparison added, and stated:** the two task listings are started at the
+same moment by both implementations, so which stand-in writes its line in the call record
+first is decided by neither program (the Python's own order changed between runs). Those
+two lines, and no others, are put in one order before comparing; a test holds the rule to
+exactly that (a missing, repeated or differently-argued call is still a difference).
+
+Also compared, on the real catalogue with the real mise in the scratch home, before each
+measurement: `help`, `actions`, `actions --json`, `actions dotfiles`, and `actions --json`
+in a project with three tasks: byte-identical output and status, by the benchmark's own
+check.
+
+### The Python's catalogue tests, by guarantee (`tests/catalog.rs`)
+
+| Python test (`test_palette.py`) | Rust test |
+|---|---|
+| `test_loads_clean` | `the_real_catalogue_loads_clean` |
+| `test_ascii_only` | `the_real_catalogue_is_ascii` |
+| `test_tasks_exist` | `every_task_an_action_runs_exists` |
+| `test_docs_exist` | `every_doc_an_action_shows_exists` |
+| `test_fixes_name_health_rows` | `every_row_an_action_repairs_is_a_health_row` |
+| `test_search_by_intent` | `searching_by_intent_finds_the_action` |
+| `test_os_and_shell_filters` | `os_shell_and_tool_filters` |
+| `test_help_per_shell` | `the_cheatsheet_is_per_os_and_shell` |
+| `test_discovered_tasks` | `discovered_tasks_are_listed_with_what_they_run`, and the project cases above |
+| `test_help_matches_catalogue` | the `real-help-*` cases |
+
+The Python tests stay while the Python does. Added beyond them: the file's order is kept
+(`tables_keep_the_files_order`); placeholders; folding against a record of Python's
+`textwrap` (3,324 texts: every description and title of the real catalogue and random
+strings of words, hyphens, dashes, punctuation, whitespace and non-ASCII letters, at two
+widths each; the first run of it found one fault in the port, since corrected); a mise
+that does not answer is stopped at the limit; the two listings run at the same time; the
+outdated-binary refusal.
+
+### Deliberate differences, for the owner's approval
+
+None of these is hidden by a normalisation: each is an input outside the 54 cases, held
+by a test of the Rust alone, with what the Python was observed to do on it (Python
+3.14.8, in a scratch directory).
+
+| Input | The Python | The Rust |
+|---|---|---|
+| An entry with a field the model does not have | problem line in CPython's words: `typo: Action.__init__() got an unexpected keyword argument 'titel'. Did you mean 'title'?`; the entry is left out | `typo: unknown field `titel``, one line for each such field; the entry is left out |
+| An entry with no `id` or no `title` | `no-title: Action.__init__() missing 1 required positional argument: 'title'`; left out | `no-title: missing `title``; left out |
+| A value of the wrong type (`title = 5`, `keywords = "one two"`, `run = ["ok", 3]`, `wsh = "yes"`) | accepted. Then, by the value: a traceback in `ws actions` (`title = 5`, `run` with a number), or it works by accident (`keywords` text is taken letter by letter); the cheatsheet may print it | `id: `title` must be text` (and so on, one line a field); the entry is left out. **Narrower** than the Python: nothing it refuses is accepted here |
+| A synonym that is text, a group heading that is not | the synonym is taken as its letters; the heading fails the cheatsheet with a traceback | `synonyms: `fix` must be a list of words`, `groups: `main` must be a heading (text)`; that one is left out, the catalogue is used |
+| A file that is not TOML, `[groups]` or `[synonyms]` not a table, `[action]` instead of `[[action]]`, the file missing | a traceback, exit 1, for `help` and for `actions` | one line, `ws: <file>: <reason>`, exit 1, nothing on stdout, mise not asked |
+| mise printing JSON that is a number, `null` or `true` for its tasks | a traceback | no tasks |
+| The home, or the checkout, reached by another spelling than its real one (through a link; on Windows a short name) | see below | see below |
+
+The problem lines the Python and the Rust both print for a faulty-but-kept entry
+(duplicate id, kind, runners, group, `pick`, shells) are the same words, Python's quoting
+of the value included, and are compared in the 54 cases.
+
+**The short-path discrepancy recorded at stage 2.0, characterised and corrected.** "The
+project the current directory is in" is never the home and never this checkout. The
+Python decides that by comparing the worktree it found, which it resolved (links
+followed; on Windows the long name), with the home and the checkout as the environment
+spells them, unresolved. When they are spelt another way (a home that is a link to where
+it really is; a Windows path with an 8.3 short name, as a CI runner's temporary directory
+has), the two are not equal, the checkout is taken for a project of its own, mise is
+asked a second time for its tasks with `--local`, and they are listed again as
+`project:` actions. Observed for the Python with a linked home. The Rust resolves both
+sides before comparing, so the checkout is recognised however it is reached: its tasks
+are listed once. This is a change of behaviour only where the spelling differs, and it
+makes the stated rule hold there. Held by
+`the_checkout_is_not_a_project_when_the_home_is_reached_through_a_link` (Unix). The
+differential cases run under the directory's real spelling, where the two agree.
+
+### Compatibility
+
+| Check | Result |
+|---|---|
+| The pinned 0.1.12 `ws check-repo` on this tree | "ws 0.1.12 can operate" (the Python is unchanged; 0.1.12 goes on forwarding `help` and `actions` to it) |
+| This build's `ws check-repo` on this tree | can operate |
+| Both suites through this build, nothing skipped | pass (106 tests, 54 checks) |
+| The completion records (56 cases, 18 Windows snapshots) | unchanged and still pass |
+| Existing snapshots | none rewritten: 34 new Unix and 34 new Windows files only |
+| `actions.toml` | not changed; still read by the Python's tests on every run, so it stays TOML 1.0 |
+| A shell running `ws.py` itself | serves `help` and `actions` from the Python, as before (not in `PORTED`) |
+
+### Measurements (WSL scratch home; hyperfine, 5 warm-ups, 40 runs; ms, mean ± sd)
+
+The released 0.1.12 forwarding to the Python, the Python started directly, and this
+branch's optimised static build; the real catalogue, the real mise (2026.12.0), Python
+3.13.11; each pair's output and status compared first: identical. Two runs were made (the
+second after one small change to where the catalogue is found, and on a busier machine);
+both are given, because the second is noisy.
+
+| Workload | Forwarded 0.1.12 | Python direct | Native | against forwarded | against Python |
+|---|---|---|---|---|---|
+| `ws help` (no mise) | 136.5 ± 4.2 | 69.7 ± 4.7 | 3.3 ± 0.6 | about 40 times | about 20 times |
+| `ws actions` (text; global tasks) | 267.8 ± 13.0 | 189.5 ± 5.5 | 120.0 ± 10.2 | 2.2 times | 1.6 times |
+| `ws actions --json` (global tasks) | 259.1 ± 8.7 | 186.5 ± 3.9 | 113.1 ± 3.4 | 2.3 times | 1.6 times |
+| `ws actions dotfiles` (filtered) | 259.9 ± 10.0 | 188.5 ± 8.1 | 114.4 ± 4.5 | 2.3 times | 1.6 times |
+| `ws actions --json` in a project (global and local tasks) | 300.6 ± 8.2 | 249.0 ± 14.8 | 172.8 ± 20.8 | 1.7 times | 1.4 times |
+
+The second run, same order: help 138.5 ± 19.0, 111.6 ± 47.0, 3.8 ± 0.8; actions 275.7 ±
+23.0, 187.7 ± 9.8, 117.7 ± 9.9; JSON 272.3 ± 29.9, 180.1 ± 5.8, 109.6 ± 4.7; filtered
+297.9 ± 125.3, 178.1 ± 7.1, 108.7 ± 4.6; project 334.4 ± 52.1, 289.1 ± 55.2, 161.0 ± 10.0.
+(The Python-direct column of each run is the one measured beside the native binary.)
+
+External programs, same sessions: `mise -C ~ tasks ls --json` alone 111.8 ± 6.8 (115.2 ±
+9.7 in the first run); `mise tasks ls --json --local` in the project 117.2 ± 5.6; mise
+finding Python 68 to 70; the interpreter starting 21 to 28; the binary starting 0.4.
+
+Read plainly: `ws help` asks no other program and is now a few milliseconds of the
+binary's own work (reading and filtering a thousand-line catalogue, including looking on
+PATH for each tool an action requires). `ws actions` is mise's task listing plus a few
+milliseconds: about 112 of its 113 to 120 are mise. In a project the two listings run at
+once, but on this machine two mises at once take longer than one (161 to 173 against 112
+for one alone), which is mise's and the machine's, not ws's. No command that asks mise
+can be faster than mise; nothing was done to make mise faster, and nothing is proposed.
+
+Not measured: `ws --help` (not migrated in this stage); RHEL 8.10 and Windows, which are
+measured with the released 0.1.13 at deployment, as for 0.1.12.
+
