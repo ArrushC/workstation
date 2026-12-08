@@ -886,7 +886,7 @@ during the investigation.
 | **Left behind, not repaired** | **`~/.dotfiles/.zshclear`, an empty file (0 bytes), on both hosts**, created 12:35:20 (WSL) and 12:38:12 (RHEL); the directory `~/.dotfiles` has that time and holds nothing else. There is no `~/.zshclear` | listing with times |
 | Local changes (WSL) | ` M .gitignore`, `?? .ignore`, equal by SHA-256 to the independent backup; no stash | compared |
 | RHEL tree | Clean, no stash | `git status` |
-| Registry | Last written 12:34:20 (WSL) and 12:37:10 (RHEL) by the deployment check's own `ws open --cd`, seconds **before** each session began; one entry, the checkout, with that time. Not written by the incident | file time against the first mistyped line (12:34:28, 12:37:19) |
+| Registry | Last written 12:34:20 (WSL) and 12:37:10 (RHEL), seconds **before** each last session began; one entry, the checkout, with that time (the deployment check's own `ws open --cd`). So it was not written during or after those two sessions. For the three earlier WSL sessions the file's time says nothing: it was rewritten later | file time against the first mistyped line (12:34:28, 12:37:19) |
 | Baseline, backups | Baseline last written by the update's hook (12:34:01, 12:36:50), before the sessions; backups 3 and 5 as before the update, none dated today | times, counts |
 | Nothing else in the home, two levels down, was created in the WSL session's window except `~/.zsh_history` and `~/.dotfiles` | | `find` by time |
 | Processes | No fzf, editor or mise left; the kept terminals are the ones that were there | process list, `hc ls` |
@@ -896,8 +896,10 @@ What each command did, from the code and the reproduction:
 - `ws reclear` is the palette searched for "reclear": the picker opened (the 12 seconds),
   the keys meant for the next check went into its search box, and Ctrl-C cancelled it.
   Only Enter runs a pick, and none was sent to it. Exit 0 is the palette's answer to a
-  cancel. *Verified by code, exit status and duration; no pick was possible.*
-- `ws reconcile --clear` is refused as an unknown flag before anything is read.
+  cancel. *Observed: the exit status and the 12 seconds. Inferred from the code and from
+  the keys my check sent: that the picker was cancelled without a pick.*
+- `ws reconcile --clear` is refused as an unknown flag. *Observed: exit 2 in milliseconds.
+  Inferred from the code: that nothing is read or written before the refusal.*
 - `ws edit ~/.zshclear` is `mise dot edit` for a path mise does not manage. On a
   terminal mise asks "dotfiles: add ~/.zshclear?" with Yes preselected. *Reproduced in
   the scratch home:* the `exit` and Enter that my check typed next submitted **Yes**;
@@ -954,24 +956,60 @@ Not establishable for Windows: what the Nushell sessions ran, if anything, after
 the exact output of any mistyped command; and whether zoxide's database was touched by
 the two `ws open` lines (a query touches it, as recorded above for completion).
 
-#### What remains, and what is asked
+#### How to read this record
 
-Nothing further was repaired. For the owner's decision:
+Three kinds of statement are kept apart above and should stay so:
 
-1. `~/.dotfiles/.zshclear` (empty) and, if it is agreed that the directory was created by
-   this, `~/.dotfiles` itself, on WSL and on RHEL: remove, or leave.
-2. The mistyped lines in the history files (zsh and atuin on WSL, zsh on RHEL, PSReadLine
-   on Windows): left as they are, as instructed.
-3. The copy of the WSL `config.toml` change is in the session's scratch directory and
-   goes when that is cleared; say if it should be kept elsewhere.
+- **Observed:** what a history file, an exit status, a file's bytes or time, a listing or
+  a process table showed.
+- **Inferred:** what the code, the timings and the scratch reproduction say must have
+  happened in between (that a picker was cancelled, that a prompt was answered Yes on the
+  real hosts as it was in the reproduction, that a mistyped `ws open` found no project).
+- **Not establishable:** listed under each host.
 
-No concrete reason to roll back 0.1.12 or #212 was found: every effect traces to the
-check typing into a buffer it had not cleared, and to mise's prompt defaulting to Yes.
+That no state change was *recorded* in the places looked at is not proof that nothing
+else could have happened: a file rewritten later hides an earlier write (the registry on
+WSL before 12:34 and on Windows before 12:40), a tool may keep state that was not
+examined (the editor's, zoxide's), and Nushell kept no record at all. The owner accepted
+these uncertainties on 2026-12-08; they are not pursued further.
+
+#### Cleanup authorised by the owner, and closure (2026-12-08)
+
+The owner accepted the investigation, required no rollback, and authorised the removal of
+exactly two files, with the directories left in place because their earlier existence
+cannot be established.
+
+| | WSL | RHEL |
+|---|---|---|
+| Checked first | `~/.dotfiles/.zshclear`: a regular file, 0 bytes, one link, not a symbolic link, time 12:35:20; its parent a real directory (not a link) holding only it; no managed entry and no `config*.toml` names it | the same, time 12:38:12 |
+| Removed | that one file, by its exact path (no recursion, no wildcard) | the same |
+| Afterwards | the file is absent; `~/.dotfiles` is kept, now empty | the same |
+| Checkout | `config.toml` unchanged and equal to the commit's; tree status unchanged (` M .gitignore`, `?? .ignore`, equal to the independent backup) | `config.toml` unchanged and equal to the commit's; tree clean |
+
+Nothing else was repaired or removed. The shells' histories are as they were.
+
+**Evidence kept.** The WSL `config.toml` change (the diff, and the file as it stood) is in
+a private directory in that host's home, outside the checkout and separate from the
+local-changes backup: `~/ws-incident-evidence-20261208/` (mode 700, files 600), with a
+`SHA256SUMS` beside them. It is not uploaded and not committed.
+
+| File | SHA-256 |
+|---|---|
+| `wsl-config.toml-unintended-change.patch` | `c80005098c1061cef70258f61681c3a642a0bca03e55be067b0db16dd19ae299` |
+| `wsl-config.toml-as-changed.toml` | `ad81334737fb372f0e5e6149de0c1b38a6ffb10c82e7f9a2efacf3ef1b77ca4b` |
+
+No copy of the RHEL change was kept on that host: its diff was written to a temporary file
+and removed in the same command that restored the file. It was checked then to be the same
+kind of change (the one entry, the same reordering).
+
+The incident is closed on these terms. No concrete reason to roll back 0.1.12 or #212 was
+found: every effect traces to the check typing into a buffer it had not cleared, and to
+mise's prompt defaulting to Yes.
 
 #### Permanent constraints
 
-Recorded in `CLAUDE.md` (Working rules), in the phase 2 plan (section 8) and in project
-memory: no automated key presses against a live home; interactive tests only in a fully
+Approved by the owner as binding on every later stage. Recorded in `CLAUDE.md` (Working
+rules), in the phase 2 plan (section 8) and in project memory: no automated key presses against a live home; interactive tests only in a fully
 isolated scratch environment with stand-ins; Ctrl-C never assumed to clear a line;
 sessions ended from the controlling process; before-and-after evidence; on unintended
 execution stop, keep the evidence, report and get approval before any repair.
