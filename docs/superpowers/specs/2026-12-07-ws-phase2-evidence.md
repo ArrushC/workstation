@@ -1210,8 +1210,8 @@ What the new cases cover:
 | mise missing | from the whole PATH, in the home and in a project |
 | State | unchanged in every case, by both |
 
-**One rule of comparison added, and stated:** the two task listings are started at the
-same moment by both implementations, so which stand-in writes its line in the call record
+**One rule of comparison added, and stated (accepted by the owner):** the two task
+listings are started at the same moment by both implementations, so which stand-in writes its line in the call record
 first is decided by neither program (the Python's own order changed between runs). Those
 two lines, and no others, are put in one order before comparing; a test holds the rule to
 exactly that (a missing, repeated or differently-argued call is still a difference).
@@ -1246,11 +1246,13 @@ second that it had missed, both corrected and the corpus enlarged to hold the cl
 that does not answer is stopped at the limit; the two listings run at the same time; the
 outdated-binary refusal.
 
-### Deliberate differences, for the owner's approval
+### Deliberate differences (approved by the owner, 2026-12-08)
 
-None of these is hidden by a normalisation: each is an input outside the 54 cases, held
-by a test of the Rust alone, with what the Python was observed to do on it (Python
-3.14.8, in a scratch directory).
+The owner approved these on 2026-12-08, with `toml`'s `preserve_order`. None is hidden by
+a normalisation: each is an input outside the 54 cases, held by a test of the Rust alone,
+with what the Python was observed to do on it (Python 3.14.8, in a scratch directory),
+except where a row says it is inferred. The shared `actions.toml` stays ASCII and TOML
+1.0 for as long as a Python reads it and a tree that could be rolled back to needs it.
 
 | Input | The Python | The Rust |
 |---|---|---|
@@ -1269,7 +1271,7 @@ by a test of the Rust alone, with what the Python was observed to do on it (Pyth
 | A tool an action `requires` that is a file on PATH this user may not execute though someone may (mode `0001`, `0010`) | not found (`os.access`) | found (any execute bit). Rare; said rather than chased |
 | A problem line quoting a value with a non-printable character | Python's `repr` escapes it (`'it\xads'`) | control characters are escaped; other non-printables are written as they are |
 | Characters outside ASCII in a description, next to a hyphen: a numeric that is not a decimal digit (`½`, `²`), a combining mark Unicode calls alphabetic | folded by Python's `re` classes | folded by Rust's Unicode classes, which differ for those. The catalogue is ASCII (a test holds it) |
-| **On Windows: line endings and encoding of what is printed** | CR LF; and, when its output is not a terminal, the ANSI code page | LF and UTF-8, as every native command prints. The line endings are the difference the owner accepted for completion; the encoding is the same kind and is put for approval here. The cheatsheet and the curated actions are ASCII, so only a task or project name outside ASCII shows it |
+| **On Windows: line endings and encoding of what is printed** | CR LF; and, when its output is not a terminal, the ANSI code page | LF and UTF-8, as every native command prints. The cheatsheet and the curated actions are ASCII, so only a task or project name outside ASCII shows the encoding. **What was observed and what is inferred:** observed, the Rust's LF on Windows (stage 2.1, 662 against 686 characters) and, on Linux in a Latin-1 locale, the Python writing byte `E9` where the Rust writes `C3 A9` for `é`; inferred from the source and from how Python chooses a text stream's encoding, not observed on Windows, that the forwarded Python there writes the ANSI code page when its output is not a terminal (the test worlds run it with `PYTHONUTF8=1`, the wrappers do not). To be verified on Windows after deployment with a fixture of its own |
 | The home, or the checkout, reached by another spelling than its real one (through a link; on Windows a short name) | see below | see below |
 
 The problem lines the Python and the Rust both print for a faulty-but-kept entry
@@ -1290,6 +1292,26 @@ are listed once. This is a change of behaviour only where the spelling differs, 
 makes the stated rule hold there. Held by
 `the_checkout_is_not_a_project_when_the_home_is_reached_through_a_link` (Unix). The
 differential cases run under the directory's real spelling, where the two agree.
+
+### What validation does not establish (the owner's note, 2026-12-08)
+
+`Catalogue::parse` records a duplicate id, a missing or multiple runner, a kind or group
+that is not one, and the other faults it only reports, in `problems`, and **keeps the
+action in `actions`**: that is the Python's listing behaviour, preserved, and accepted for
+this stage because nothing here runs anything. Parsing an action and reporting, or not
+reporting, a problem with it does not establish that the action is safe to execute.
+
+- The native execution path (stage 2.3) must refuse a malformed or ambiguous action
+  before any side effect: ambiguous ids, a missing or multiple runner, an invalid kind,
+  invalid execution-relevant fields, and collisions introduced by discovered tasks. The
+  requirement is written into the plan's stage 2.3, each refusal a test.
+- The `requires` lookup's executable check is approximate and is for deciding what to
+  list. It is not an authorisation to run anything.
+- A mise task whose name was not text is shown under what `str()` makes of it, for
+  display. That is not permission to run it.
+
+The code says the same where each of these lives (`catalog.rs`: `problems`, `on_path`,
+`python_text`). No execution and no change to the model is made in this stage.
 
 ### Independent review
 

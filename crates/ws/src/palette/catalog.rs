@@ -351,6 +351,9 @@ fn tilde(text: &str) -> String {
     }
 }
 
+/// For deciding what to LIST, not whether something may be run: the execute-bit check is
+/// approximate (any execute bit counts) and is no authorisation of anything.
+///
 /// Python's `shutil.which(name)`: the first file of that name on `PATH` that can be
 /// executed. On Windows the current directory is looked in first and the name is tried
 /// with each extension of `PATHEXT` (and as written, when it already ends in one).
@@ -432,6 +435,15 @@ pub struct Catalogue {
     pub notes: Vec<Note>,
     /// What is wrong with entries, one line each; the entries concerned are still listed
     /// unless they could not be read at all.
+    ///
+    /// THIS IS A LISTING MODEL, NOT AN EXECUTION ONE. An action with a fault that is only
+    /// reported (a duplicate id, no runner or several, a kind or group that is not one,
+    /// `pick` without `run`) stays in `actions`, because `ws help` and `ws actions` list
+    /// it as the Python lists it. Being in `actions`, and having no problem line, does not
+    /// make an action safe to run: whatever runs actions (the palette, stage 2.3) must
+    /// itself refuse, before any side effect, an id that is not unique among curated and
+    /// discovered actions, anything but exactly one runner, a kind that is not one of
+    /// `KINDS`, and any execution-relevant field it cannot use as given.
     pub problems: Vec<String>,
 }
 
@@ -950,6 +962,8 @@ fn mise_tasks(local_in: Option<&Path>) -> (Vec<Map<String, Value>>, String) {
 }
 
 /// A JSON value as Python's `str()` writes it, for a task's name, description and source.
+/// For display. A task whose name was not text is listed under what this makes of it; that
+/// is not a name mise was given, and whatever runs tasks must not run it on this say-so.
 fn python_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
