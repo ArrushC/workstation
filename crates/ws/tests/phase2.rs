@@ -29,12 +29,12 @@ use worlds::{Content, HANDED_ON, ROOT, Seen, World, differences, python};
 
 /// Where a snapshot is valid. The fixture catalogue filters by OS, so `help` and `actions`
 /// differ between the two, and so does any output that prints a path (separators). The
-/// rest of completion does not. On Windows a `Unix` case is still run and compared between
-/// its two sides; only the snapshot is not consulted there.
+/// rest of completion does not. A `PerOs` case has two snapshots: `<name>.snap` for Unix
+/// and `<name>.windows.snap` for Windows, each the Python's answer on that OS.
 #[derive(Clone, Copy, PartialEq)]
 enum Snapshot {
     Everywhere,
-    Unix,
+    PerOs,
     /// Compared between the two sides only (the real catalogue, which changes often).
     None,
 }
@@ -435,7 +435,7 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: broken_prefs,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-resume-projects",
@@ -477,42 +477,42 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-prefix",
         shell: "zsh",
         args: &["complete", "edit", "~/.zsh"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-diff-targets",
         shell: "nu",
         args: &["complete", "diff", "~/.g"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-flag",
         shell: "zsh",
         args: &["complete", "edit", "--"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-mise-fails",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: mise_fails,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-mise-rubbish",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: mise_prints_rubbish,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-runs",
@@ -667,84 +667,84 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: zoxide_odd_lines,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-worktree-records-empty",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: worktree_records_naming_nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-worktree-dotdot",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: worktree_main_through_dotdot,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-worktree-through-link",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: worktree_relative_through_a_link,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-roots-not-text",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: roots_not_text,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-registry-workspaces-list",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: registry_workspaces_a_list,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-registry-workspaces-text",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: registry_workspaces_text,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-registry-empty-file",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: registry_empty_file,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-files-empty-object",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: status_files_empty_object,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-files-empty-text",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: status_files_empty_text,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-files-an-object",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: status_files_an_object,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-mise-exits-badly",
         shell: "zsh",
         args: &["complete", "edit", "~/.z"],
         setup: status_good_but_mise_exits_badly,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     // --- help: the cheatsheet, per shell --------------------------------------------------
     Case {
@@ -752,42 +752,42 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-bash",
         shell: "bash",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-nu",
         shell: "nu",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-pwsh",
         shell: "pwsh",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-no-shell",
         shell: "",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-extra-words",
         shell: "zsh",
         args: &["help", "reconcile"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "usage-long",
@@ -809,63 +809,63 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["actions"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-json",
         shell: "zsh",
         args: &["actions", "--json"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-json-pwsh",
         shell: "pwsh",
         args: &["actions", "--json"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-words",
         shell: "zsh",
         args: &["actions", "dotfiles"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-synonym",
         shell: "zsh",
         args: &["actions", "--json", "fix"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-two-words",
         shell: "zsh",
         args: &["actions", "python", "rebuild"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-no-match",
         shell: "zsh",
         args: &["actions", "zzzz"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-with-tasks",
         shell: "zsh",
         args: &["actions", "--json"],
         setup: with_tasks,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-mise-fails",
         shell: "zsh",
         args: &["actions"],
         setup: |w| w.write("fake/mise.rules", "tasks ls\t\t1\n"),
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     // --- the real catalogue: the two sides against each other, no snapshot -----------------
     Case {
@@ -968,10 +968,15 @@ fn render(seen: &Seen) -> String {
     text
 }
 
-fn snapshot_file(name: &str) -> PathBuf {
+fn snapshot_file(case: &Case) -> PathBuf {
+    let suffix = if case.snapshot == Snapshot::PerOs && cfg!(windows) {
+        "windows.snap"
+    } else {
+        "snap"
+    };
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/phase2/snapshots")
-        .join(format!("{name}.snap"))
+        .join(format!("{}.{suffix}", case.name))
 }
 
 fn run(case: &Case, python: &Path) -> Vec<String> {
@@ -1054,13 +1059,8 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
         }
     }
 
-    let wanted = match case.snapshot {
-        Snapshot::Everywhere => true,
-        Snapshot::Unix => cfg!(unix),
-        Snapshot::None => false,
-    };
-    if wanted {
-        let file = snapshot_file(case.name);
+    if case.snapshot != Snapshot::None {
+        let file = snapshot_file(case);
         let now = snapshot_of;
         if std::env::var_os("WS_BLESS").is_some() {
             std::fs::write(&file, &now).unwrap();
