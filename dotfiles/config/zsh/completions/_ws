@@ -3,11 +3,13 @@
 # flags, from `ws complete`, the same list bash (completions.bash) and Nushell
 # (config.nu's ws-complete) offer.
 #
-# ws is given the words as they would reach a command ((Q): `\~/.zsh` and `"my pro` are
-# `~/.zsh` and `my pro`), not as they are written on the line. A dotfile target is named
+# ws is given the words as they would reach a command ((Q): `\~/.zsh` is `~/.zsh` and
+# `'my pro'` is `my pro`), not as they are written on the line. A dotfile target is named
 # with its `~/` and is put on the line that way (-Q), as bash puts it and as a person
 # types it: quoted to `\~/.zshrc` it no longer matched what the next Tab asked for, and
 # nothing was offered. Everything else is quoted by zsh as usual (a name with a space).
+# Not completed, as before: a word inside a quote that is still open ((Q) leaves it as
+# written), and a target typed as `\~/...` (ws answers, but -Q matches the line as written).
 local -a cands plain targets
 local c
 cands=("${(@f)$("$HOME/.local/bin/ws" complete "${(@Q)words[2,CURRENT]}" 2>/dev/null)}")

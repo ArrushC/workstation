@@ -93,13 +93,23 @@ Test-Case 'a quoted word reaches ws without its quotes, open or closed' {
     Assert-Asked (Complete-Line 'ws open "my project" a') '[complete][open][my project][a]' 'a quoted word before the one completed'
 }
 
+Test-Case 'a word with a quote in it, or ending in a backslash, reaches ws whole (the 5.1 argument string)' {
+    Assert-Asked (Complete-Line "ws open 'a`"b' x") '[complete][open][a"b][x]' 'a double quote inside a word'
+    Assert-Asked (Complete-Line "ws open 'a b\' x") '[complete][open][a b\][x]' 'a space and a trailing backslash'
+    Assert-Asked (Complete-Line "ws open 'a\`"b\\' x") '[complete][open][a\"b\\][x]' 'backslashes before a quote and at the end'
+    Assert-Asked (Complete-Line "ws open '' x") '[complete][open][][x]' 'an empty word in the middle'
+}
+
 Test-Case 'a name with a space or a quote is put on the line quoted; a plain one is not' {
-    $r = Complete-Line 'ws open ' -Prints "alpha`nmy project`nit's`n"
-    Assert (($r.Offered -join ',') -ceq "alpha,'my project','it''s'") "offered: $($r.Offered -join ',')"
-    # What is put on the line is read back by PowerShell as the name itself.
-    foreach ($o in $r.Offered) {
-        $back = & ([scriptblock]::Create("Write-Output $o"))
-        Assert ($back -cin 'alpha', 'my project', "it's") "put on the line as $o, read back as $back"
+    $names = 'alpha', 'my project', "it's", 'a;b', 'x$y', 'p(1)', 'c,d', 'e&f', 'g|h', '#i', '@j', 'k`l', 'm"n', ('caf' + [char]0xE9), ('it' + [char]0x2019 + 's')
+    $r = Complete-Line 'ws open ' -Prints (($names -join "`n") + "`n")
+    Assert ($r.Offered.Count -eq $names.Count) "offered $($r.Offered.Count) of $($names.Count): $($r.Offered -join ',')"
+    Assert ($r.Offered[0] -ceq 'alpha' -and $r.Offered[1] -ceq "'my project'" -and $r.Offered[2] -ceq "'it''s'") "offered: $($r.Offered -join ',')"
+    # What is put on the line is read back by PowerShell as the name itself, each of them
+    # (a name that is not ASCII too: ws writes UTF-8).
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $back = & ([scriptblock]::Create("Write-Output $($r.Offered[$i])"))
+        Assert ($back -ceq $names[$i]) "$($names[$i]) was put on the line as $($r.Offered[$i]) and read back as $back"
     }
 }
 
@@ -128,15 +138,25 @@ Test-Case 'CR LF and LF output are the same candidates; an empty line is none' {
 }
 
 Test-Case 'what ws says on stderr, and a failing exit, do not reach the session' {
-    [System.IO.File]::WriteAllText((Join-Path $env:ARGV_RECORDER_DIR 'ws.stderr'), "ws: projects.toml: bad (ignored)`n")
+    # In a PowerShell of its own, so that what the program writes to stderr would be seen
+    # on that process's stderr if the completer let it through (in this process it would
+    # go straight to the terminal, past every redirection here).
+    [System.IO.File]::WriteAllText((Join-Path $env:ARGV_RECORDER_DIR 'ws.stdout'), "reconcile`n")
+    [System.IO.File]::WriteAllText((Join-Path $env:ARGV_RECORDER_DIR 'ws.stderr'), ("ws: projects.toml: bad (ignored)`n" * 2000))
     [System.IO.File]::WriteAllText((Join-Path $env:ARGV_RECORDER_DIR 'ws.exit'), '3')
+    $session = Join-Path $tmp 'session.ps1'
+    [System.IO.File]::WriteAllText($session, ($function + "`n" + $completer + "`n" + @'
+$global:LASTEXITCODE = 0
+$offered = (TabExpansion2 'ws re' 5).CompletionMatches | ForEach-Object { $_.CompletionText }
+"offered=$($offered -join ',') exit=$global:LASTEXITCODE"
+'@))
     try {
-        $before = $global:LASTEXITCODE
-        $said = @(& { Complete-Line 'ws re' -Prints "reconcile`n" } 2>&1)
-        $r = $said[-1]
-        Assert ($said.Count -eq 1) "something was written besides the result: $($said | Out-String)"
-        Assert (($r.Offered -join ',') -ceq 'reconcile') "offered: $($r.Offered -join ',')"
-        Assert ($global:LASTEXITCODE -eq $before) "completion changed `$LASTEXITCODE from $before to $global:LASTEXITCODE"
+        $shell = (Get-Process -Id $PID).Path
+        $errFile = Join-Path $tmp 'session.err'
+        $said = @(& $shell -NoProfile -ExecutionPolicy Bypass -File $session 2> $errFile)
+        $err = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+        Assert (($said -join '|') -ceq 'offered=reconcile exit=0') "the session printed: $($said -join '|')"
+        Assert ($err -notmatch 'projects\.toml') "the program's stderr reached the session's: $($err.Substring(0, [Math]::Min(200, $err.Length)))"
     } finally {
         Remove-Item -LiteralPath (Join-Path $env:ARGV_RECORDER_DIR 'ws.stderr'), (Join-Path $env:ARGV_RECORDER_DIR 'ws.exit') -ErrorAction SilentlyContinue
     }

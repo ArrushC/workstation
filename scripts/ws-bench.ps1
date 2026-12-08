@@ -43,6 +43,16 @@ $ErrorActionPreference = 'Stop'
 foreach ($c in $Case) {
     if ($c -notmatch '^[A-Za-z0-9._-]+\|[A-Za-z0-9 ._~/=:+,-]*$') { throw "not a case ('name|ws arguments', the arguments plain words): $c" }
 }
+# hyperfine splits the command line it is given as a shell would: inside double quotes a
+# doubled backslash becomes one, and a quote ends the word. A path with either would be
+# timed as another path than the one compared, so it is refused (use a drive letter).
+function Assert-PlainPath([string]$path) {
+    if ($path -and ($path.Contains('\\') -or $path.Contains('"') -or $path.Contains('`') -or $path.Contains('$'))) {
+        throw "a path with \\, a quote, a backtick or `$ cannot be handed to hyperfine unchanged: $path"
+    }
+}
+Assert-PlainPath $Ws
+Assert-PlainPath $PythonWs
 if (-not (Test-Path -LiteralPath $Ws -PathType Leaf)) { throw "no ws binary at $Ws (-Ws names one)" }
 if ($PythonWs -and -not (Test-Path -LiteralPath $PythonWs -PathType Leaf)) { throw "no ws.py at $PythonWs" }
 $hf = if ($env:WS_BENCH_HYPERFINE) { $env:WS_BENCH_HYPERFINE } else { (Get-Command hyperfine -ErrorAction SilentlyContinue).Source }
@@ -53,6 +63,7 @@ $py = ''
 if ($PythonWs) {
     $py = if ($env:WS_BENCH_PYTHON) { $env:WS_BENCH_PYTHON } elseif ($mise) { (& $mise -C $env:USERPROFILE which python).Trim() } else { (Get-Command python.exe).Source }
     if (-not $py) { throw '-PythonWs given, but no Python was found (WS_BENCH_PYTHON names one)' }
+    Assert-PlainPath $py
 }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 

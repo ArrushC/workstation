@@ -248,8 +248,10 @@ def ws-bin [] {
 # completer on the parameter is never asked about a word beginning `-`, so no flag was
 # ever offered. Nushell hands over the words up to the cursor as it split them (the last
 # is empty after a space), each as it is written: a quoted word comes with its quotes,
-# which are taken off here. `ws complete` answers; nothing about ws's commands is written
-# here.
+# which are taken off here (an escape inside them is left as written). `ws complete`
+# answers; nothing about ws's commands is written here. Not completed, as before: a word
+# inside a quote that is still open (Nushell does not ask). A parenthesised argument comes
+# as three words, so what follows one is completed as if it were two words later.
 def ws-complete [spans: list<string>] {
     let bin = (ws-bin)
     if not ($bin | path exists) { return [] }

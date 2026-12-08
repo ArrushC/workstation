@@ -143,11 +143,24 @@ Test-Case 'only line endings are excused: a lone CR, a missing last newline or a
     }
 }
 
-Test-Case 'one differing case does not stop the others being timed, and still fails the run' {
+Test-Case 'each differing case gets its own line, and the run fails' {
     Set-Says ws "one`n"; Set-Says py "one`n" -Exit 1; Set-Says hyperfine
     $r = Invoke-Bench 'a|complete re', 'b|complete op'
     Assert ($r.Exit -eq 1) "exit $($r.Exit)"
     Assert ($r.Compare.Count -eq 2) "compare lines: $($r.Compare.Count)"
+}
+
+Test-Case 'a path hyperfine would read as another path is refused before anything runs' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine
+    $keep = $wsPy
+    try {
+        $script:wsPy = "$tmp$([System.IO.Path]::DirectorySeparatorChar)a\\b.py"   # a doubled backslash, as a UNC path has
+        $wsPy = $script:wsPy
+        $r = Invoke-Bench 'static|complete re'
+    } finally { $script:wsPy = $keep; $wsPy = $keep }
+    Assert ($r.Exit -ne 0) "exit $($r.Exit): $($r.Said)"
+    Assert ($r.Said -match 'cannot be handed to hyperfine unchanged') "said: $($r.Said)"
+    Assert (@(Get-Timed).Count -eq 0) 'something was timed'
 }
 
 Test-Case 'a hyperfine that fails fails the run and is named' {

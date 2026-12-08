@@ -654,9 +654,10 @@ nothing offered and nothing said.
 
 | Where | The corrected profile | The profile on `main` |
 |---|---|---|
-| PowerShell 7.7, Windows host | 12 of 12 | 9 fail: "ws was given [complete], wanted [complete][re]", and so on |
-| Windows PowerShell 5.1, Windows host | 12 of 12 | 9 fail (the flag case passes: 5.1 does not ask) |
-| PowerShell 7.7, Linux | 12 of 12 | 9 fail |
+| PowerShell 7.7, Windows host | 13 of 13 | 11 fail: "ws was given [complete], wanted [complete][re]", and so on |
+| Windows PowerShell 5.1, Windows host | 13 of 13 | 10 fail (the flag case passes: 5.1 does not ask) |
+| PowerShell 7.7, Linux | 13 of 13 | 11 fail |
+| CI `windows-http`, both PowerShells | pass | |
 
 The suite's earlier PowerShell check (`TabExpansion2 'ws up'` contains `update`) passed
 on the broken completer, because every subcommand contains it. It now asserts the exact
@@ -713,14 +714,14 @@ target). *Limit:* a word typed as `\~/.zsh` is still not completed; write `~/.zs
   rule for them is unchanged.
 - A hyperfine that exits non-zero or cannot be started fails the run (it was ignored).
 
-`scripts/test-ws-bench.ps1` (twelve cases, recorded argv): `~/.` reaches both sides as
+`scripts/test-ws-bench.ps1` (thirteen cases, recorded argv): `~/.` reaches both sides as
 written and is the command line hyperfine is given; a difference in stdout, in stderr or
 in the status is not timed and fails the run, each named in the compare file; the same
 failing status and stderr on both sides is one workload; CR LF against LF is timed and
 said; only line endings are excused; one bad case does not hide another; hyperfine
 failing or missing fails the run; and, with the real hyperfine, every start of the
 recorder (the comparison's and hyperfine's) had the same arguments. On Linux pwsh and the
-Windows host: 12 of 12. Against the script on `main`: 9 fail, the first with "ws was
+Windows host: 13 of 13. Against the script on `main`: 9 fail, the first with "ws was
 given: [complete][edit][<home>/.]". CI's Windows runner has no hyperfine, so the last
 case is run on a host and says so in CI.
 
@@ -751,10 +752,43 @@ corrected block: the same, and `ws reconcile --` Tab now lists the seven flags
 (`--l` completes to `--list`). A person at a native Windows console after deployment is
 the owner's acceptance, not claimed here.
 
+### Independent review of the corrections
+
+A reviewer with no part in them read the diff and tried to break each piece on Linux
+(PowerShell 7.7, Nushell 0.113.1, zsh), with mutations of the code under the tests. No
+defect on a common path. What it found, and what was done:
+
+| Finding | Outcome |
+|---|---|
+| The PowerShell completer waited on ws without a bound, and its child could not be interrupted | ws is given 30 seconds, then stopped and nothing offered; stdin is closed. No test starts a program that hangs (said, not held) |
+| `ws-bench.ps1`: hyperfine reads `\\\\` inside quotes as one backslash, so a UNC path would be timed as another path than the one compared | Such a path (or one with a quote, backtick or `$`) is refused before anything runs; tested |
+| The stderr test could not fail: a child's stderr never enters PowerShell's streams | It now runs the completion in a PowerShell of its own and reads that process's stderr; with the redirection removed it fails |
+| The 5.1 argument string was exercised by no test | Words with a quote, a trailing backslash, backslashes before a quote, and an empty word in the middle; with naive quoting forced the case fails on 5.1 ("ws was given [complete][open][ab x]") |
+| Candidate quoting was tested for a space and `'` only; no candidate was outside ASCII | Fifteen names, each read back by PowerShell as itself, including `$ ; ( ) , & \| # @` a backtick, a double quote, `é` and a typographic apostrophe (now quoted and doubled); without UTF-8 decoding the case fails on Windows |
+| A bench test's name claimed more than it tested | Renamed to what it holds |
+| Comments said an open quote in zsh and Nushell, and `\\~/` in zsh, were handled | Corrected; listed below as limits |
+| Nushell: a parenthesised argument arrives as three words | A limit, below |
+| PowerShell: the word under the cursor is read as text, so a backtick escape or a doubled quote inside it reaches ws as written | A limit, below; words before the cursor are parsed |
+
+Checked and found right by the reviewer: offsets in pipelines, blocks, later statements
+and second lines; strict mode; `$Matches` and `$LASTEXITCODE` untouched; the completer is
+used for the function when a `ws` application is also on PATH; no deadlock with 2 MB of
+stderr; the 5.1 quoting expression on eighteen awkward arguments; `@complete` with
+`def --env --wrapped` and unchanged forwarding; zsh's quoting of candidates and that
+`return 0` loses no fallback. Not checkable by the reviewer: anything on Windows; those
+parts are the Windows runs above.
+
 ### Remaining limits
 
 - Windows PowerShell 5.1: no flag completion (above).
-- Nushell: nothing inside an open quote; zsh: nothing for a word typed with `\~`.
+- Inside a quote that is still open nothing is offered in Nushell or zsh (PowerShell does);
+  zsh offers nothing for a target typed as `\~/…`.
+- Nushell: after a parenthesised argument (`ws open (foo) …`) the words are counted wrongly
+  (the engine hands over `(`, `foo`, `)`); before this change the parameter completer got it
+  as one word.
+- PowerShell: in the word under the cursor a backtick escape, a doubled quote or a
+  typographic quote is not interpreted.
+- The completer's 30-second bound is not held by a test.
 - PowerShell 7 rewrites `~/x` typed after `ws` itself (`ws edit ~/.gitconfig` reaches ws
   as the expanded path). That is the `ws` function's `& $wsBin @args`, existing behaviour
   that this change was told to preserve (measured: a function's splatted `~/.g` reaches a

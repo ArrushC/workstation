@@ -404,8 +404,11 @@ Set-Alias -Name adminpw -Value Get-AdminPassword
 # The program is started directly, not with `&`: PowerShell 7 rewrites a word that begins
 # with `~` into the home directory before a native program sees it, and Windows
 # PowerShell 5.1 drops an empty argument; ws must get `~/.g` and the empty last word as
-# typed. Windows PowerShell 5.1 never asks a completer about a word that begins with `-`
-# after a function, so there flags are not offered.
+# typed. It is given thirty seconds (ws itself gives mise twenty); after that it is stopped
+# and nothing is offered, so a Tab cannot hang the prompt. Windows PowerShell 5.1 never
+# asks a completer about a word beginning with `-` after a function, so there flags are
+# not offered. The word under the cursor is read as text, not parsed: a backtick escape or
+# a doubled quote inside it reaches ws as written.
 Register-ArgumentCompleter -Native -CommandName ws -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
     $wsBin = Join-Path $env:LOCALAPPDATA 'workstation\bin\ws.exe'
@@ -440,6 +443,7 @@ Register-ArgumentCompleter -Native -CommandName ws -ScriptBlock {
     $start.FileName = $wsBin
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
@@ -454,14 +458,19 @@ Register-ArgumentCompleter -Native -CommandName ws -ScriptBlock {
     }
     try {
         $process = [System.Diagnostics.Process]::Start($start)
+        $process.StandardInput.Close()
         $null = $process.StandardError.ReadToEndAsync()   # read and dropped: nothing reaches the prompt
-        $out = $process.StandardOutput.ReadToEnd()
-        $process.WaitForExit()
+        $reading = $process.StandardOutput.ReadToEndAsync()
+        if (-not $process.WaitForExit(30000) -or -not $reading.Wait(5000)) {
+            try { $process.Kill() } catch { }
+            return
+        }
+        $out = $reading.Result
     } catch { return }
     foreach ($candidate in ($out -split "\r?\n")) {
         if ($candidate -eq '') { continue }
         # What is put on the line: quoted when PowerShell would otherwise split or expand it.
-        $insert = if ($candidate -match '[\s''"`$;|&(){}<>@#,]') { "'" + $candidate.Replace("'", "''") + "'" } else { $candidate }
+        $insert = if ($candidate -match '[\s''"`$;|&(){}<>@#,\u2018\u2019\u201A\u201B\u201C\u201D\u201E]') { "'" + ($candidate -replace "(['\u2018\u2019\u201A\u201B])", '$1$1') + "'" } else { $candidate }
         [System.Management.Automation.CompletionResult]::new($insert, $candidate, 'ParameterValue', $candidate)
     }
 }
