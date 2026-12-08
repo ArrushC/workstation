@@ -856,3 +856,28 @@ Not done here: a person at a native Windows console. That is the owner's accepta
 the checklist in the pull request that adds this section. The Python's completion is
 still in the tree.
 
+### An accident in the key-press checks, and its repair
+
+The key-press checks above type a line, press Tab, send Ctrl-C and then type `clear` (or
+`exit`) and Enter. Where a completion menu was open (fzf-tab in zsh once `~/` targets were
+offered; PSReadLine's menu), Ctrl-C closed the menu and **left the line**, so the next
+word was appended and the line was run. On the real homes this ran, once each:
+
+- WSL and RHEL (zsh): `ws reclear`, `ws reconcile --clear`, and `ws edit ~/.zshclear`. The
+  last made mise add an entry `"~/.zshclear" = {}` to the checkout's `config.toml` and
+  rewrite the order of its `[dotfiles]` table. No file was created in the home or the
+  repository, and nothing was applied.
+- Windows (PowerShell): `ws open exit.config`, `ws reexitconcile`, `ws reconcile --exitlist`,
+  `ws open mexitaestro-code`. The checkout stayed clean.
+
+Repair, on WSL and RHEL: the change was shown to be only that entry and a reordering (the
+parsed tables equal once the entry is removed), a copy of it was kept, and `config.toml`
+was restored from the commit. Afterwards: the trees are as before (WSL's two local changes
+still equal to the independent backup), `ws reconcile --list` says nothing to reconcile,
+the backup counts are unchanged, and every managed file is `applied`. The shells' history
+files keep those mistyped lines; they were not edited.
+
+The check's fault, not the completion's. Key presses are not sent to a shell in a real
+home again: such a check uses a scratch home, or ends by closing the terminal, never by
+typing after Ctrl-C.
+
