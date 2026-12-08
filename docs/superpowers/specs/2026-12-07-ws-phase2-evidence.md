@@ -820,3 +820,39 @@ parts are the Windows runs above.
   native program as `C:\Users\<user>/.g`). `ws diff ~/.gitconfig` typed that way exits 0 on
   the Windows host; other commands were not examined.
 
+## The shell corrections deployed (2026-12-08)
+
+#212 merged as `5f17fde` after the lifecycle correction, all checks green; `main`'s lint,
+ws-ci and ws-compat runs passed on it. No release input differs from `ws-v0.1.12` (none of
+the eight paths changed), `main` declares and pins 0.1.12, `wsdev release-state` against
+the published releases says `duplicate`, and the merge started no release run.
+
+Each host was updated to `5f17fde` by the ordinary update through the existing access.
+
+| | WSL | RHEL 8.10 | Windows |
+|---|---|---|---|
+| Update | exit 0 | exit 0 | exit 0 |
+| Pre-apply hook | nothing to back up (109 checked) | the same (109) | the same (120) |
+| Baselines | updated (1) | updated (1) | updated (2) |
+| ws | 0.1.12, "already active", same SHA-256 | the same | the same |
+| `ws check-repo` | can operate | can operate | can operate |
+| Backups before and after | 3, 3 | 5, 5 | 9, 9 |
+| Local changes | ` M .gitignore`, `?? .ignore`, equal to the independent backup | clean | clean |
+| `status --json`, `reconcile --list`, `help`, `open --cd` | 0, nothing to reconcile, 0, 0 | the same | the same |
+| What was deployed | `_ws` equal to the repository's | the same | `config.nu` has `@complete ws-complete`; the profile's completer behaves as the corrected one (below) |
+
+Completion through the deployed files:
+
+| Shell, host | How | `ws re` | `ws reconcile --` | `ws open m…` | `ws edit ~/.…` |
+|---|---|---|---|---|---|
+| zsh, WSL and RHEL | keys, Linux pty | reconcile, record, resume | seven flags | `mise` | `~/.zshenv`, `~/.zshrc` (was: nothing) |
+| bash, WSL and RHEL | keys, Linux pty | the same | seven flags | `mise` | `~/.zshenv`, `~/.zshrc` |
+| PowerShell 7.7, Windows | keys, through WSL interop's pseudo-console | reconcile, record, resume (was: all 17) | seven flags | three projects | `~/.gitconfig` |
+| PowerShell 7.7, Windows | programmatic (`TabExpansion2`) | the same; `ws re --list` with the cursor at 5 gives the three; `ws ` gives the subcommands | | | |
+| Windows PowerShell 5.1, Windows | programmatic | reconcile, record, resume | nothing (5.1 does not ask: the stated limit) | three projects | `~/.gitconfig` |
+| Nushell, Windows | keys, through WSL interop's pseudo-console | menu of the three | menu of the seven flags (was: no records) | menu of three projects | completed to `~/.gitconfig` |
+
+Not done here: a person at a native Windows console. That is the owner's acceptance, by
+the checklist in the pull request that adds this section. The Python's completion is
+still in the tree.
+
