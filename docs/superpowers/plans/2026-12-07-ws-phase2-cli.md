@@ -591,6 +591,25 @@ picker cancelled; Ctrl-C while a child runs; no terminal. The rule from phase 1 
 nothing a person wrote is overwritten unseen, writes are atomic, private things stay
 private (0700 and 0600), and a file `ws` cannot use is reported, not replaced.
 
+### Interactive tests: never on a live home (the owner's rule, 2026-12-08)
+
+Added after the stage 2.1 key-press incident (evidence document). It binds every later
+stage, the palette and `ws open` above all, where a mistyped line can start a session.
+
+- No automated key presses against a shell working on a real host's live home, repository
+  or persistent state. Native interactive acceptance on the owner's Windows environment
+  is the owner's.
+- Automated interactive tests run in a genuinely isolated scratch environment: checkout,
+  executable pointer, configuration, state, working directory and the external tools' data
+  (mise, zoxide, atuin, shell history). `HOME` alone is not isolation.
+- Stand-ins for anything that can change real state or start a workload.
+- Ctrl-C is never assumed to have cleared the line; a session is ended from the controlling
+  process, never by typing into a buffer of unknown content.
+- Before-and-after evidence for anything that could affect persistent state.
+- On unintended execution: stop, keep the evidence, report, and get approval before any
+  further state-changing repair.
+- Authorised deployment and narrow read-only host verification remain allowed.
+
 ### State and concurrency
 
 Atomic replacement keeps a reader from seeing half a file. It does not stop two writers

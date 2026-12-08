@@ -853,31 +853,125 @@ Completion through the deployed files:
 | Nushell, Windows | keys, through WSL interop's pseudo-console | menu of the three | menu of the seven flags (was: no records) | menu of three projects | completed to `~/.gitconfig` |
 
 Not done here: a person at a native Windows console. That is the owner's acceptance, by
-the checklist in the pull request that adds this section. The Python's completion is
+the checklist in the pull request that adds this section. The "keys" rows above are the
+checks that caused the incident recorded next; they are not to be repeated on a live home. The Python's completion is
 still in the tree.
 
-### An accident in the key-press checks, and its repair
+### The key-press incident: investigation (read-only, 2026-12-08)
 
-The key-press checks above type a line, press Tab, send Ctrl-C and then type `clear` (or
-`exit`) and Enter. Where a completion menu was open (fzf-tab in zsh once `~/` targets were
-offered; PSReadLine's menu), Ctrl-C closed the menu and **left the line**, so the next
-word was appended and the line was run. On the real homes this ran, once each:
+**What the checks did.** Each typed a line, pressed Tab, sent Ctrl-C, then typed `clear`
+(Linux) or `exit` (Windows) and Enter. Where a completion menu was open, Ctrl-C closed the
+menu and left the line, so the next word was joined to it and Enter ran it. My first
+account of this (in the pull request and in conversation) was wrong in three ways, each
+corrected below: it said no file was created; it said this happened once per host; and
+the repair it described was done before the owner was asked.
 
-- WSL and RHEL (zsh): `ws reclear`, `ws reconcile --clear`, and `ws edit ~/.zshclear`. The
-  last made mise add an entry `"~/.zshclear" = {}` to the checkout's `config.toml` and
-  rewrite the order of its `[dotfiles]` table. No file was created in the home or the
-  repository, and nothing was applied.
-- Windows (PowerShell): `ws open exit.config`, `ws reexitconcile`, `ws reconcile --exitlist`,
-  `ws open mexitaestro-code`. The checkout stayed clean.
+Sources: the shells' own history files and atuin (only the lines these sessions typed,
+found by the marker line each session began with and by the joined words), file times,
+the registry's entries, the source code of what ran, and a reproduction of mise's prompt
+in the isolated scratch home with a stand-in editor. Nothing was changed on any host
+during the investigation.
 
-Repair, on WSL and RHEL: the change was shown to be only that entry and a reordering (the
-parsed tables equal once the entry is removed), a copy of it was kept, and `config.toml`
-was restored from the commit. Afterwards: the trees are as before (WSL's two local changes
-still equal to the independent backup), `ws reconcile --list` says nothing to reconcile,
-the backup counts are unchanged, and every managed file is `applied`. The shells' history
-files keep those mistyped lines; they were not edited.
+#### WSL and RHEL (zsh)
 
-The check's fault, not the completion's. Key presses are not sent to a shell in a real
-home again: such a check uses a scratch home, or ends by closing the terminal, never by
-typing after Ctrl-C.
+| | Verified | How |
+|---|---|---|
+| Sessions | WSL: four zsh sessions today, at 09:27, 11:19, 11:20 and 12:34 UTC. RHEL: one, at 12:37 | atuin (WSL) and `~/.zsh_history` (both), with times |
+| `ws reclear` | Ran in all five. Exit 0 after 12 s each (WSL) | atuin's exit status and duration |
+| `ws reconcile --clear` | Ran in all five. Exit 2 in under 15 ms (WSL): a usage error | the same |
+| `ws edit ~/.zshclear` | Ran three times: WSL 11:20 (exit 130 after 12 s), WSL 12:35 and RHEL 12:38 (both ended when the terminal was closed) | the same |
+| bash | Its three sessions today on WSL and one on RHEL ran only `clear` and `exit`: in bash Ctrl-C did clear the line | `~/.bash_history` |
+| `config.toml` now | Byte-identical to commit `5f17fde` on both hosts (the same blob), and `5f17fde` is `origin/main` | `git hash-object` against `git rev-parse HEAD:config.toml` |
+| Managed entries now | No entry names `.zshclear` | `mise dot status --json` |
+| **Left behind, not repaired** | **`~/.dotfiles/.zshclear`, an empty file (0 bytes), on both hosts**, created 12:35:20 (WSL) and 12:38:12 (RHEL); the directory `~/.dotfiles` has that time and holds nothing else. There is no `~/.zshclear` | listing with times |
+| Local changes (WSL) | ` M .gitignore`, `?? .ignore`, equal by SHA-256 to the independent backup; no stash | compared |
+| RHEL tree | Clean, no stash | `git status` |
+| Registry | Last written 12:34:20 (WSL) and 12:37:10 (RHEL) by the deployment check's own `ws open --cd`, seconds **before** each session began; one entry, the checkout, with that time. Not written by the incident | file time against the first mistyped line (12:34:28, 12:37:19) |
+| Baseline, backups | Baseline last written by the update's hook (12:34:01, 12:36:50), before the sessions; backups 3 and 5 as before the update, none dated today | times, counts |
+| Nothing else in the home, two levels down, was created in the WSL session's window except `~/.zsh_history` and `~/.dotfiles` | | `find` by time |
+| Processes | No fzf, editor or mise left; the kept terminals are the ones that were there | process list, `hc ls` |
 
+What each command did, from the code and the reproduction:
+
+- `ws reclear` is the palette searched for "reclear": the picker opened (the 12 seconds),
+  the keys meant for the next check went into its search box, and Ctrl-C cancelled it.
+  Only Enter runs a pick, and none was sent to it. Exit 0 is the palette's answer to a
+  cancel. *Verified by code, exit status and duration; no pick was possible.*
+- `ws reconcile --clear` is refused as an unknown flag before anything is read.
+- `ws edit ~/.zshclear` is `mise dot edit` for a path mise does not manage. On a
+  terminal mise asks "dotfiles: add ~/.zshclear?" with Yes preselected. *Reproduced in
+  the scratch home:* the `exit` and Enter that my check typed next submitted **Yes**;
+  mise then created `~/.dotfiles/.zshclear`, added `"~/.zshclear" = {}` to `config.toml`
+  (rewriting the table's order), and started the editor on the new file; closing the
+  terminal ended the editor. In the 11:20 session the keys that followed were the next
+  check's and a Ctrl-C, which cancels the prompt: reproduced, nothing written. That
+  agrees with the tree being clean when the WSL update ran afterwards.
+
+Inference, not verified: that `~/.dotfiles` did not exist before (its only content and its
+time say so; there is no earlier listing of it). Not establishable: whether the editor,
+in the instant it ran, wrote anything outside that file (the file is empty and no editor
+state file was found beside it; the editor's own state directories were not examined).
+
+**The repair I made without asking.** Before reporting, on both hosts I restored
+`config.toml` from the commit (after showing the change was only the entry and the
+reordering, and keeping a copy of the WSL diff in the session's scratch directory). It
+should have been presented first. I did not then know about `~/.dotfiles/.zshclear`, and
+said no file had been created; that was wrong.
+
+#### Windows
+
+| | Verified | How |
+|---|---|---|
+| PowerShell lines run | `ws ws reconcile ws open ws edit exitreconcile` (the first session, about 09:43, where Escape had not cleared the line between checks); `ws reexitconcile`, `ws reconcile --exitlist`, `ws open mexitaestro-code`, `ws open exit.config` (about 11:22, with the corrected completer loaded for the session); and the first three of those again (about 12:40, deployed profile) | the PSReadLine history file, by the joined `exit` |
+| `ws edit ~/.g…` sessions | No joined line: the completion was unique, no menu was open, and Ctrl-C cleared the line | the same |
+| Nushell | **No row** in Nushell's history for today at all (its newest row is from 6 December), though its journal file was touched at 12:41:39. So it cannot be read from history whether a joined line ran in a Nushell session | a copy of the history database, queried |
+| Checkout | `config.toml` and `config.windows.toml` are the commit's blobs; tree clean; no stash; no `~\.dotfiles` | as on Linux |
+| State directory | Every file written today is from one of the two updates (09:37, 12:39 to 12:40); nothing was written in the times of the interactive sessions | listing by time |
+| Registry | Two entries: the checkout, stamped 12:40:05 by the deployment check's own `ws open --cd`; and `.config`, stamped 7 December. No other project, and `.config` was not re-stamped today | content |
+| Preferences directory | Nothing written today | listing |
+| Processes | No fzf, editor, `ws` or Python left; no terminal started since 09:00 UTC | process list with start times |
+
+What each did:
+
+- `ws reexitconcile` and the long first line are palette searches; the picker opened and
+  was ended when the terminal closed, with no key sent to it. *Inferred from the code and
+  from the absence of any state written at those times; the sessions' output after the
+  line was not captured.*
+- `ws reconcile --exitlist`: an unknown flag, refused (the same binary as on Linux, where
+  the exit status was recorded).
+- `ws open mexitaestro-code` and `ws open exit.config`: on Windows `ws open <name>` looks
+  for a project by exact name, then by the text being part of a label or path, then asks
+  zoxide; with none it says "no project matches" and stops. Had one resolved, it would
+  have changed that (now closed) shell's directory, listed the project's tasks and
+  stamped the registry; it starts no session and opens no tab without `--tab`.
+  *Verified:* no project was added and `.config` was not re-stamped. *Not excluded by the
+  registry alone:* a resolution to the checkout itself in the 11:22 session, whose stamp
+  the 12:40 check then overwrote; neither name is part of that path, so it would have
+  taken zoxide answering that directory for those words. zoxide was not queried to settle
+  it, because a query rewrites its database file.
+
+Not establishable for Windows: what the Nushell sessions ran, if anything, after Ctrl-C;
+the exact output of any mistyped command; and whether zoxide's database was touched by
+the two `ws open` lines (a query touches it, as recorded above for completion).
+
+#### What remains, and what is asked
+
+Nothing further was repaired. For the owner's decision:
+
+1. `~/.dotfiles/.zshclear` (empty) and, if it is agreed that the directory was created by
+   this, `~/.dotfiles` itself, on WSL and on RHEL: remove, or leave.
+2. The mistyped lines in the history files (zsh and atuin on WSL, zsh on RHEL, PSReadLine
+   on Windows): left as they are, as instructed.
+3. The copy of the WSL `config.toml` change is in the session's scratch directory and
+   goes when that is cleared; say if it should be kept elsewhere.
+
+No concrete reason to roll back 0.1.12 or #212 was found: every effect traces to the
+check typing into a buffer it had not cleared, and to mise's prompt defaulting to Yes.
+
+#### Permanent constraints
+
+Recorded in `CLAUDE.md` (Working rules), in the phase 2 plan (section 8) and in project
+memory: no automated key presses against a live home; interactive tests only in a fully
+isolated scratch environment with stand-ins; Ctrl-C never assumed to clear a line;
+sessions ended from the controlling process; before-and-after evidence; on unintended
+execution stop, keep the evidence, report and get approval before any repair.

@@ -29,6 +29,23 @@
   listed in `scripts/check-ps.ps1` (`check_ci_coverage`). `scripts/test-ws.sh` runs one test class per process
   (`scripts/ws/tests/run_parallel.py`): ws tests must not share state outside their scratch homes.
 - **Task names** must not collide with mise built-ins (`mise fmt` is one; ours: `mise run fmt`).
+- **Interactive tests never touch a live home** (the owner's rule, 2026-12-08, after key presses
+  sent to real shells ran mistyped commands on three hosts; phase 2 evidence, "The key-press incident"):
+  - Never automate key presses against a shell working on a real host's live home, repository or
+    persistent state. Native interactive acceptance on the owner's real Windows environment is the owner's.
+  - Automated interactive testing uses a genuinely isolated scratch environment: the checkout, the
+    executable pointer, configuration, state, working directory and the external tools' data (mise,
+    zoxide, atuin, shell history) are all scratch. Changing `HOME` alone is not isolation.
+  - Anything that can change real state or start a workload (mise, an editor, a multiplexer, a
+    terminal, ssh) is a stand-in in such a test.
+  - Never assume Ctrl-C cleared a command line: closing a completion menu and clearing the buffer
+    are different operations. End a test session from the controlling process (close the terminal,
+    kill the process), never by typing `clear`, `exit` or anything else into a buffer of unknown content.
+  - Before and after anything that could affect persistent state, capture enough to compare
+    (tree status, the state directory, the registry, the files the command could create).
+  - If something unintended runs: stop that testing at once, keep the evidence, report it, and get
+    approval before any further state-changing repair.
+  - Ordinary authorised deployment and narrow read-only host verification remain allowed.
 - **Real `$HOME`:** agents never run `mise dot apply`, `wsa` or a bulk `mise bootstrap` against the
   real `$HOME` or host. Render into a scratch `$HOME` (`docs/claude/verification.md`) and hand real
   applies and sudo steps to the user.
