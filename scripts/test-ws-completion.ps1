@@ -9,16 +9,16 @@
 #   says nothing; the profile holds no list of ws's commands.
 # The profile's `ws` function is taken from the profile too: the completer is registered
 # for a function, as it is in a real session.
-#   -Profile <path>: test another copy of the profile (the one before the correction fails
+#   -ProfilePath <path>: test another copy of the profile (the one before the correction fails
 #   the argument cases: it gave `ws complete` no words at all).
 # Nothing outside a temporary directory is read or written: LOCALAPPDATA points into it
 # for this process only. Windows PowerShell 5.1 and pwsh; ASCII only.
-param([string]$Profile = '')
+param([string]$ProfilePath = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\test-helpers.ps1')
-if (-not $Profile) { $Profile = Join-Path $PSScriptRoot '..\dotfiles\windows\Documents\PowerShell\Microsoft.PowerShell_profile.ps1.tera' }
-$source = [System.IO.File]::ReadAllText($Profile) -replace "`r`n", "`n"
+if (-not $ProfilePath) { $ProfilePath = Join-Path $PSScriptRoot '..\dotfiles\windows\Documents\PowerShell\Microsoft.PowerShell_profile.ps1.tera' }
+$source = [System.IO.File]::ReadAllText($ProfilePath) -replace "`r`n", "`n"
 
 $tmp = New-TestTempDir 'ws-completion-'
 $env:LOCALAPPDATA = Join-Path $tmp 'local app data'      # a space, as a real profile path can have
@@ -32,7 +32,7 @@ $is51 = $PSVersionTable.PSVersion.Major -lt 6
 $function = [regex]::Match($source, '(?ms)^function ws \{\n.*?^\}').Value
 $from = $source.IndexOf("`nRegister-ArgumentCompleter ")
 $to = $source.IndexOf('# --- Per-machine override')
-if (-not $function -or $from -lt 0 -or $to -lt $from) { throw "the ws function or its completer was not found in $Profile" }
+if (-not $function -or $from -lt 0 -or $to -lt $from) { throw "the ws function or its completer was not found in $ProfilePath" }
 $completer = $source.Substring($from, $to - $from)
 . ([scriptblock]::Create($function))
 . ([scriptblock]::Create($completer))
@@ -98,7 +98,7 @@ Test-Case 'a name with a space or a quote is put on the line quoted; a plain one
     Assert (($r.Offered -join ',') -ceq "alpha,'my project','it''s'") "offered: $($r.Offered -join ',')"
     # What is put on the line is read back by PowerShell as the name itself.
     foreach ($o in $r.Offered) {
-        $back = (Invoke-Expression "Write-Output $o")
+        $back = & ([scriptblock]::Create("Write-Output $o"))
         Assert ($back -cin 'alpha', 'my project', "it's") "put on the line as $o, read back as $back"
     }
 }
