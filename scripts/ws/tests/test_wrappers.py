@@ -194,16 +194,27 @@ class Wrappers(Scratch):
                            capture_output=True, text=True)
         self.assertEqual(p.stdout.split(), ["reconcile", "resume"], p.stderr)
         if shutil.which("zsh"):
-            # zsh's _ws, run with a compadd that prints what it is given: the candidates with a
-            # pointer, and none at all (not one empty candidate) without.
-            run = ("compadd() { shift; print -r -- \"n=${#${(P)1}} ${(P)1}\" }; "
-                   f"words=(ws re); CURRENT=2; source '{REPO}/dotfiles/config/zsh/completions/_ws'")
-            env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin"}
-            p = subprocess.run(["zsh", "-f", "-c", run], capture_output=True, text=True, env=env)
-            self.assertEqual(p.stdout.strip(), "n=2 reconcile resume", p.stderr)
+            # zsh's _ws, run with a compadd that prints what it is given (its options, then the
+            # candidates): the candidates with a pointer, and no compadd at all (so not one
+            # empty candidate) without.
+            def zsh_ws(words: str, current: int):
+                run = ("compadd() { local a=${@[-1]}; print -r -- \"${@[1,-2]} n=${#${(P)a}} ${(P)a}\" }; "
+                       f"words=({words}); CURRENT={current}; source '{REPO}/dotfiles/config/zsh/completions/_ws'")
+                env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin"}
+                return subprocess.run(["zsh", "-f", "-c", run], capture_output=True, text=True, env=env)
+            p = zsh_ws("ws re", 2)
+            self.assertEqual(p.stdout.strip(), "-a n=2 reconcile resume", p.stderr)
+            # The words reach ws as a command would get them, not as written on the line
+            # (`\~/.z` is `~/.z`, `'my pro'` is `my pro`); a candidate that is a dotfile target
+            # goes on the line as `~/...` (-Q), where plain compadd made it `\~/...`, which the
+            # next Tab then failed to match. (complete.py prints the words it was given.)
+            p = zsh_ws(r"ws edit '\~/.z'", 3)
+            self.assertEqual(p.stdout.splitlines(), ["-a n=2 complete edit", "-Q -a n=1 ~/.z"], p.stderr)
+            p = zsh_ws(r"ws open \"'my pro'\"", 3)
+            self.assertEqual(p.stdout.splitlines(), ["-a n=3 complete open my pro"], p.stderr)
             self.pointer.unlink()
-            p = subprocess.run(["zsh", "-f", "-c", run], capture_output=True, text=True, env=env)
-            self.assertEqual((p.stdout.strip(), p.stderr), ("n=0", ""))
+            p = zsh_ws("ws re", 2)
+            self.assertEqual((p.stdout.strip(), p.stderr), ("", ""))
             self.point_at(self.root / "complete.py")
         self.assertNotIn("python-cli", (REPO / "dotfiles/config/zsh/completions/_ws").read_text())
         self.assertIn('"$HOME/.local/bin/ws" complete', (REPO / "dotfiles/config/zsh/completions/_ws").read_text())

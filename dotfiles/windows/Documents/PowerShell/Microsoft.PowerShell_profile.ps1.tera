@@ -392,15 +392,99 @@ function Get-AdminPassword {
 }
 Set-Alias -Name adminpw -Value Get-AdminPassword
 
-# Completion comes from the same registry as bash, zsh and Nushell.
-Register-ArgumentCompleter -CommandName ws -ScriptBlock {
-    param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
+# Completion comes from the same registry as bash, zsh and Nushell: `ws complete <words>`
+# answers, and nothing about ws's commands is written here.
+#
+# A completer registered for a command (not for one parameter) is a native completer:
+# PowerShell calls it with the word, the command's AST and the cursor position, whatever
+# the parameter list says, in Windows PowerShell 5.1 and in 7 alike. The words ws is given
+# are the ones before the cursor, as their values (a quoted word without its quotes), then
+# the word the cursor is in up to the cursor, which is empty after a space.
+#
+# The program is started directly, not with `&`: PowerShell 7 rewrites a word that begins
+# with `~` into the home directory before a native program sees it, and Windows
+# PowerShell 5.1 drops an empty argument; ws must get `~/.g` and the empty last word as
+# typed. It is given thirty seconds to exit (ws itself gives mise twenty) and then up to
+# five more for the last of its output to be read; past either it is stopped, with what
+# it started where PowerShell can (7; 5.1 stops the program alone), and nothing is
+# offered, so a Tab cannot hang the prompt. The process object and its redirected streams
+# are released on every path. (WS_COMPLETE_TIMEOUT_MS shortens the thirty seconds: the
+# test of the bound uses it.) Windows PowerShell 5.1 never
+# asks a completer about a word beginning with `-` after a function, so there flags are
+# not offered. The word under the cursor is read as text, not parsed: a backtick escape or
+# a doubled quote inside it reaches ws as written.
+Register-ArgumentCompleter -Native -CommandName ws -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
     $wsBin = Join-Path $env:LOCALAPPDATA 'workstation\bin\ws.exe'
     if (-not (Test-Path -LiteralPath $wsBin -PathType Leaf)) { return }
-    $words = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.Value })
-    if ($wordToComplete -eq '') { $words += '' }
-    & $wsBin complete @words | ForEach-Object {
-        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+    $words = New-Object System.Collections.Generic.List[string]
+    $inWord = $false
+    foreach ($element in @($commandAst.CommandElements | Select-Object -Skip 1)) {
+        $start = $element.Extent.StartOffset
+        if ($start -ge $cursorPosition) { break }
+        if ($element.Extent.EndOffset -lt $cursorPosition) {
+            if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                $element -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) { $words.Add($element.Value) }
+            else { $words.Add($element.Extent.Text) }
+            continue
+        }
+        # The word the cursor is in, or at the end of: its text up to the cursor, without
+        # the quote it opens with (and the one it closes with, when the cursor is after it).
+        $text = $element.Extent.Text.Substring(0, $cursorPosition - $start)
+        if ($text -match '^([''"])') {
+            $quote = $Matches[1]
+            $text = $text.Substring(1)
+            if ($text.EndsWith($quote)) { $text = $text.Substring(0, $text.Length - 1) }
+            if ($quote -eq "'") { $text = $text.Replace("''", "'") }
+        }
+        $words.Add($text)
+        $inWord = $true
+        break
+    }
+    if (-not $inWord) { $words.Add('') }
+
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $wsBin
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $argv = @('complete') + $words
+    if ($start.PSObject.Properties['ArgumentList']) { foreach ($a in $argv) { $start.ArgumentList.Add($a) } }
+    else {
+        # .NET Framework (Windows PowerShell 5.1) takes one string: quote as the C runtime reads it.
+        $start.Arguments = ($argv | ForEach-Object {
+                if ($_ -ne '' -and $_ -notmatch '[\s"]') { $_ }
+                else { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
+            }) -join ' '
+    }
+    $limit = 30000
+    if ($env:WS_COMPLETE_TIMEOUT_MS -match '^[0-9]{1,6}$') { $limit = [int]$env:WS_COMPLETE_TIMEOUT_MS }
+    $process = $null
+    try {
+        $process = [System.Diagnostics.Process]::Start($start)
+        $process.StandardInput.Close()
+        $null = $process.StandardError.ReadToEndAsync()   # read and dropped: nothing reaches the prompt
+        $reading = $process.StandardOutput.ReadToEndAsync()
+        if (-not $process.WaitForExit($limit) -or -not $reading.Wait(5000)) {
+            # With what it started, where this .NET can (7); else the program alone (5.1).
+            try { $process.Kill($true) } catch { try { $process.Kill() } catch { } }
+            return
+        }
+        $out = $reading.Result
+    } catch { return }
+    finally {
+        # Every path: done, not started, or stopped. Disposing closes the redirected
+        # streams, which ends a read still waiting on a program that was stopped.
+        if ($process) { $process.Dispose() }
+    }
+    foreach ($candidate in ($out -split "\r?\n")) {
+        if ($candidate -eq '') { continue }
+        # What is put on the line: quoted when PowerShell would otherwise split or expand it.
+        $insert = if ($candidate -match '[\s''"`$;|&(){}<>@#,\u2018\u2019\u201A\u201B\u201C\u201D\u201E]') { "'" + ($candidate -replace "(['\u2018\u2019\u201A\u201B])", '$1$1') + "'" } else { $candidate }
+        [System.Management.Automation.CompletionResult]::new($insert, $candidate, 'ParameterValue', $candidate)
     }
 }
 

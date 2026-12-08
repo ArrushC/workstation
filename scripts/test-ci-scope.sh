@@ -50,6 +50,7 @@ expect "ws templates windows tool_env" "config.windows.toml"
 # PowerShell.
 expect "powershell windows" "bootstrap.ps1"
 expect "powershell windows" "scripts/test-curl.ps1"
+expect "powershell windows" "scripts/test-ws-completion.ps1 scripts/test-ws-bench.ps1 scripts/ws-bench.ps1"
 expect "powershell windows" "scripts/lib/test-helpers.ps1"
 expect "powershell windows" "PSScriptAnalyzerSettings.psd1"
 expect "ws powershell windows" "scripts/update.ps1"

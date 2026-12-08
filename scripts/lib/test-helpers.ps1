@@ -11,6 +11,7 @@
 #    $script:miseReply (the first key found in the call -> its Out and Exit)
 #  - Assert, Test-Case (each case runs on its own, so one failure doesn't hide the
 #    rest), New-TestTempDir, New-TestFile, Read-Text, Assert-Stub, Complete-Test
+#  - New-ArgvRecorder: a real program that records the arguments it was started with
 # A test redefines any of these after the dot-source when it needs its own.
 # Windows PowerShell 5.1 and pwsh; ASCII only (5.1 reads a BOM-less file in the ANSI
 # code page).
@@ -108,4 +109,81 @@ function Complete-Test([string]$Label) {
     if ($script:failures.Count -gt 0) { throw "$Label checks: $($script:failures.Count) case(s) failed: $($script:failures -join '; ')" }
     Write-Host "$Label checks passed on PowerShell $($PSVersionTable.PSVersion)"
     $global:LASTEXITCODE = 0
+}
+
+# A stand-in program that records what it was started with. It is a real executable (on
+# Windows a console program compiled here by Windows PowerShell's Add-Type, elsewhere a
+# shell script), so that what it records is the argument list a program receives, after
+# whatever the caller's shell did to the command line. Copies of it under other names
+# play other programs. With ARGV_RECORDER_DIR set to a directory, the program <name>:
+#   - appends one line per start to <name>.calls: each argument as [argument]
+#   - writes the bytes of <name>.stdout to stdout and of <name>.stderr to stderr, if there
+#   - waits the seconds in <name>.sleep first, if there (a program that does not answer)
+#   - exits with the number in <name>.exit, or 0
+# <name> is its own file name without the extension. Returns $Path.
+$script:argvRecorder = ''
+function New-ArgvRecorder {
+    param([Parameter(Mandatory)][string]$Path)
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Force -Path $dir }
+    if ($env:OS -ne 'Windows_NT') {
+        $script = @'
+#!/bin/sh
+me=$(basename "$0"); me=${me%.*}
+d=${ARGV_RECORDER_DIR:?}
+line=''
+for a in "$@"; do line="$line[$a]"; done
+printf '%s\n' "$line" >>"$d/$me.calls"
+[ -f "$d/$me.sleep" ] && sleep "$(cat "$d/$me.sleep")"
+[ -f "$d/$me.stdout" ] && cat "$d/$me.stdout"
+[ -f "$d/$me.stderr" ] && cat "$d/$me.stderr" >&2
+[ -f "$d/$me.exit" ] && exit "$(cat "$d/$me.exit")"
+exit 0
+'@ -replace "`r", ''
+        [System.IO.File]::WriteAllText($Path, $script)
+        & chmod +x $Path
+        return $Path
+    }
+    if (-not $script:argvRecorder -or -not (Test-Path -LiteralPath $script:argvRecorder)) {
+        $source = @'
+using System;
+using System.IO;
+using System.Text;
+public static class ArgvRecorder {
+    public static int Main(string[] args) {
+        string me = Path.GetFileNameWithoutExtension(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName);
+        string dir = Environment.GetEnvironmentVariable("ARGV_RECORDER_DIR");
+        if (string.IsNullOrEmpty(dir)) { return 99; }
+        StringBuilder line = new StringBuilder();
+        foreach (string a in args) { line.Append("[").Append(a).Append("]"); }
+        File.AppendAllText(Path.Combine(dir, me + ".calls"), line.ToString() + "\n", new UTF8Encoding(false));
+        string w = Path.Combine(dir, me + ".sleep");
+        if (File.Exists(w)) { System.Threading.Thread.Sleep(int.Parse(File.ReadAllText(w).Trim()) * 1000); }
+        string o = Path.Combine(dir, me + ".stdout");
+        if (File.Exists(o)) { byte[] b = File.ReadAllBytes(o); Stream s = Console.OpenStandardOutput(); s.Write(b, 0, b.Length); s.Flush(); }
+        string e = Path.Combine(dir, me + ".stderr");
+        if (File.Exists(e)) { byte[] b = File.ReadAllBytes(e); Stream s = Console.OpenStandardError(); s.Write(b, 0, b.Length); s.Flush(); }
+        string x = Path.Combine(dir, me + ".exit");
+        return File.Exists(x) ? int.Parse(File.ReadAllText(x).Trim()) : 0;
+    }
+}
+'@
+        $built = Join-Path ([System.IO.Path]::GetTempPath()) ("argv-recorder-$PID-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $null = New-Item -ItemType Directory -Force -Path $built
+        $exe = Join-Path $built 'argv-recorder.exe'
+        $cs = Join-Path $built 'argv-recorder.cs'
+        [System.IO.File]::WriteAllText($cs, $source)
+        # Only Windows PowerShell's Add-Type writes a console program; pwsh's cannot.
+        $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $keep = $env:PSModulePath
+        try {
+            # pwsh's module path would stop 5.1 loading its own modules (see bootstrap.ps1).
+            $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+            $said = & $ps51 -NoProfile -NonInteractive -Command "Add-Type -Path '$cs' -OutputAssembly '$exe' -OutputType ConsoleApplication" 2>&1
+        } finally { $env:PSModulePath = $keep }
+        if (-not (Test-Path -LiteralPath $exe)) { throw "the argument recorder was not built: $said" }
+        $script:argvRecorder = $exe
+    }
+    Copy-Item -LiteralPath $script:argvRecorder -Destination $Path -Force
+    return $Path
 }

@@ -274,6 +274,22 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/test-kiri.ps1
+      # The profile's completer for ws, through each PowerShell's own completion engine
+      # (TabExpansion2), with a program that records the arguments it receives.
+      - name: Test ws completion in the PowerShell profile (Windows PowerShell 5.1)
+        if: always()
+        shell: powershell
+        run: ./scripts/test-ws-completion.ps1
+      - name: Test ws completion in the PowerShell profile (pwsh)
+        if: always()
+        shell: pwsh
+        run: ./scripts/test-ws-completion.ps1
+      # The Windows benchmark script compares what it times (the runner has no hyperfine:
+      # the case that needs the real one says so and is run on a host).
+      - name: Test ws-bench.ps1
+        if: always()
+        shell: pwsh
+        run: ./scripts/test-ws-bench.ps1
       # Downloads today's nightly: a red step with no change here means WezTerm renamed or
       # dropped something wezterm.lua uses, which the next wsu would install.
       - name: Load wezterm.lua in the real WezTerm nightly
