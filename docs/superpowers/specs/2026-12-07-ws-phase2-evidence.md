@@ -539,7 +539,11 @@ Tab, look, Ctrl-C):
 3. Nushell: `ws re` Tab (three names); `ws open ` Tab (project names); `ws edit ~/.g` Tab
    (`~/.gitconfig`); `ws reconcile --` Tab (expected: no records).
 
-### Findings for the owner
+### Findings, and the owner's decisions (2026-12-08)
+
+The owner accepted the stage 2.1 implementation, the deployment on the three hosts and
+the measurements on 2026-12-08, and decided each finding as recorded under it. The
+Python's completion stays until its deletion is separately authorised.
 
 1. **Windows line endings (a difference the comparison did not show).** On Windows the
    Python's completion ends lines with CR LF (a text stream) and the Rust's with LF. The
@@ -573,6 +577,33 @@ Tab, look, Ctrl-C):
    the seven flags (also on Windows). Not investigated further; most likely Nushell
    completes a word beginning `--` as one of the definition's own flags and does not ask
    the completer. Whether 0.1.11 behaved the same at a console was not observed.
+
+   *Decision:* to be investigated in the same PR (0.1.11 and 0.1.12 by equivalent tests; what the
+   pinned Nushell offers for command-wide completion), with a small profile correction if
+   one exists. The zsh `~/` limitation in the table above is to be traced to its cause as
+   well, and corrected only if that is straightforward.
+
+   *Decision:* a narrowly scoped correction of both profiles is authorised as a separate
+   repository-only PR, with tests through PowerShell's own completion engine that fail on
+   today's profile, on 7.7 and on Windows PowerShell 5.1 where supported, and no copy of the
+   catalogue in a profile.
+
+   *Decision:* to be corrected in a repository-only PR, with tests that record the argv actually
+   received: the compared and the timed command lines identical, stderr and exit status
+   compared too, hyperfine's failures propagated, the approved line-ending equivalence
+   applied to text only. The Windows target benchmark is then run again and both results
+   kept.
+
+   *Decision:* accepted. The claim is that ws itself writes no persistent state during completion;
+   what zoxide does to its own database is zoxide's, and the Python started it the same
+   way. Its invocation is not changed and nothing is cached.
+
+   *Decision:* LF from the Rust on Windows is accepted as a named, deliberate difference from the
+   Python's CR LF, as the native commands already print; no CR LF is produced to imitate a
+   text stream. Completion's consumers (the four completers) take either. The harness may
+   go on making line endings alike in what programs print; what is left on disk stays
+   under the lossless byte comparison, line endings included. The two rules are separate
+   and stay so (`worlds.rs`: `normalise` for text, `rooted` for files).
 
 ### Not done, and limits
 
