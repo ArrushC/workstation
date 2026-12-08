@@ -1069,14 +1069,16 @@ that nothing is written.
 | 19 cases whose answer differs by OS (a path in a call record or on stderr). On Windows these were compared between the two programs only, with no snapshot | the same 19, against the Unix snapshot on Linux and, **new**, against a Windows snapshot recorded from the Python on the Windows runner before its deletion (18 of them: one case, a worktree through a symbolic link, is not run on Windows, as before) |
 | the one approved wording difference (`complete-open-broken-prefs`) | the same allowance: the parser's reason is masked in the record and in the Rust's answer, both of which must have the one line's exact shape |
 | "the Python no longer has this command" failing the case by name | `which_implementation_answered_can_be_told`: the Python alone, asked to complete, hands on (127, the "ws program's now" line, nothing on stdout) |
-| a change in the Python being seen through `WS_BLESS` | the record cannot be rewritten by `WS_BLESS`; only `WS_BLESS_RECORDED=1` does, from the Rust, for a change the owner has approved. `a_recorded_case_fails_when_the_rust_differs_from_the_record` holds that a different answer fails |
+| a change in the Python being seen through `WS_BLESS` | `run_recorded` never reads `WS_BLESS`, so the routine bless cannot rewrite a record (by construction; no test holds it). Only `WS_BLESS_RECORDED=1` does, from the Rust, for a change the owner has approved; it writes the Rust's own words and only the snapshot of the OS it runs on. `a_recorded_case_fails_when_the_rust_differs_from_the_record` holds that a different answer fails |
 
 Also still there, unchanged: `tests/complete.rs` (the Rust alone on the inputs the Python
 could not answer, the 144 command lines that start no Python and write nothing, TOML 1.1);
 the unit tests in `complete.rs` and `discover.rs`; the shells' tests through their own
 engines (`test-ws-completion.ps1`, `test-config-nu.sh`, `test_wrappers.py`). No shell-level
-or interactive test was removed. The help and actions cases are untouched and still
-compare the two programs.
+or interactive test was removed. The help and actions cases still compare the two programs,
+with their inputs untouched; the 15 of them whose answer differs by OS gained a Windows
+snapshot of the Python too (33 Windows snapshots in all, 18 for completion), so on Windows
+the Python's help and actions are now also held to a record, which they were not.
 
 What is given up, stated: no test now runs the Python's completion, because there is
 none; the record is fixed at the Python's last answers on Linux and on Windows.
@@ -1091,10 +1093,49 @@ none; the record is fixed at the Python's last answers on Linux and on Windows.
 | Every `PORTED` command, `complete` among them, run through `ws.py` | goes to the binary and to no Python copy |
 | `scripts/lib/ws-ported.sh` | `PORTED` ⊆ `NATIVE`, `complete` in `SUBCOMMANDS`: passes |
 | The released 0.1.12 `ws check-repo` on this tree | "ws 0.1.12 can operate" |
-| Both suites through the released 0.1.12, nothing skipped | pass (104 tests, 54 checks) |
+| Both suites through the released 0.1.12, nothing skipped | pass (106 tests, 54 checks) |
+| The pre-9.1 zsh completion function | reaches the active binary with the words |
+| New and old zsh and bash functions, through the real binary: a forwarded command (`ws help`) | still runs in the Python |
 
-**Rollback, as the plan says (a compatible pair).** With this tree and a pin put back to
-0.1.11 or older, that binary would forward `complete` to a Python that no longer has it
-and be told it is too old (127; completers then offer nothing). A rollback of the pin
-below 0.1.12 therefore goes with the tree from before this change.
+**An active binary older than 0.1.12 beside this tree has no completion.** Reproduced by
+the reviewer with the released 0.1.11 and this tree: `ws complete re` exits 127 with
+nothing on stdout and "ws complete is the ws program's now, and the one that started this
+… is too old to have it: … run update brings it up to date" on stderr (0.1.11 forwards
+`complete`, and the Python no longer has it). zsh, bash and PowerShell drop that line and
+offer nothing. That is so for a pin put back below 0.1.12, which therefore goes with the
+tree from before this change (the plan's compatible pair), **and** for any host that
+pulled this tree while its active binary was still older: one where `ws activate` was
+refused or has not run. The three hosts were each verified at 0.1.12 active today; the
+update that pulls this tree is also what activates the pin.
+
+### Independent review
+
+A reviewer with no part in the change read the diff, ran the dispatch in scratch
+directories and the suites, and found no blocking defect and no loop. Its findings:
+
+| Finding | Outcome |
+|---|---|
+| An active binary older than 0.1.12 with this tree loses completion; the rollback note covered only a pin put back | Stated in full above |
+| The test that puts one case against another's record wrote a wrong record when run under `WS_BLESS_RECORDED`, and the run then failed | It does not run under that variable; the header says what a re-record is (the Rust's words, one OS a run, Windows needs a run on Windows) |
+| One Nushell check ("no candidate is an empty list") passed for any word without the binary | Now needs the binary, with the other five |
+| The renamed real-binary test no longer showed a forwarded command through the wrappers | A test of `ws help` through the real binary and the new and old functions is back |
+| No test of the pre-9.1 zsh completion function | Added |
+| The document said the help and actions cases were untouched | Corrected: they gained Windows snapshots |
+| Stale comments in two tests | Corrected |
+
+Reproduced by the reviewer and found right: the dispatch for 0.1.12 with this tree,
+`ws.py` run directly with a pointer and without, with `WS_SELF` set and `WS_NATIVE` empty
+or naming `complete`, and at the hand-off limit (exit 70); no reference to the removed
+function left, none dynamic; `run_recorded` loses no kind of observation the comparison
+had; the snapshot inventory pins the exact files on both OSes; the released gate accepts
+the tree; no release input changed.
+
+Left as they are, and said: the pre-9.1 Nushell and PowerShell completers have no
+completion test here (the suites' stand-ins are for bash and zsh); and Nushell's
+completer, old and new, does not discard ws's stderr, so a line ws writes there (the
+unreadable-preferences line, or the "too old" line above) would show at the prompt on
+Tab. The second is inferred from the config, not observed, and is not changed here.
+
+Not checkable by the reviewer: anything on Windows. The Windows runs are CI's: the 33
+Windows snapshots are compared there on every run.
 

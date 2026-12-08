@@ -23,7 +23,11 @@
 //! the snapshots of the commands the Python still has; a rewritten snapshot is a reviewed
 //! change, never a routine one. The snapshot of a `RECORDED` command is the Python's last
 //! word and `WS_BLESS` leaves it alone: only `WS_BLESS_RECORDED=1` rewrites it, from the
-//! Rust, for a change of behaviour the owner has approved.
+//! Rust, for a change of behaviour the owner has approved. That rewrite is then the Rust's
+//! own words (the TOML case loses the Python parser's reason), it writes only the
+//! snapshot of the OS it runs on, so the `.windows.snap` files need a run on Windows too
+//! (a temporary CI step that uploads them is how the first ones were recorded), and its
+//! diff is reviewed line by line.
 
 #[path = "support/worlds.rs"]
 mod worlds;
@@ -1240,9 +1244,14 @@ fn completion_is_what_the_python_recorded() {
     run_all("complete-");
 }
 
-/// The record cannot be rewritten by the routine bless, and a difference from it is seen.
+/// A difference from the record is seen. (Not run while the records are being rewritten:
+/// it puts one case's answer against another's record on purpose, and must never be the
+/// one that writes a record.)
 #[test]
 fn a_recorded_case_fails_when_the_rust_differs_from_the_record() {
+    if std::env::var_os("WS_BLESS_RECORDED").is_some() {
+        return;
+    }
     let case = CASES.iter().find(|c| c.name == "complete-re").unwrap();
     assert!(run_recorded(case).is_empty());
     // The same case against another case's record: a different answer is a problem.

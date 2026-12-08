@@ -363,6 +363,17 @@ class OldWrappers(Scratch):
                            capture_output=True, text=True, env=self.env)
         self.assertEqual(p.stdout.split(), ["n=0"], p.stderr)
 
+    def test_an_old_zsh_completion_function_reaches_the_binary(self) -> None:
+        if not shutil.which("zsh"):
+            self.skipTest("zsh not installed")
+        old = Path(__file__).parent / "old_wrappers"
+        # The old _ws, with a compadd that prints what it is given and the old python-cli.
+        run = (f"source '{old}/zsh'; compadd() {{ shift; print -r -- \"${{(P)1}}\" }}; "
+               f"words=(ws re); CURRENT=2; source '{old}/zsh-completion'")
+        p = subprocess.run(["zsh", "-f", "-c", run], capture_output=True, text=True, env=self.env)
+        self.assertEqual(p.stdout.strip(), "the binary ran: complete re", p.stderr)
+        self.assertEqual(self.binary_calls(), ["complete re|depth=1"])
+
     def test_a_pointer_that_comes_back_to_the_python_is_stopped(self) -> None:
         # Something at the pointer that is not the binary (an old script that runs ws.py): the
         # hand-off is counted, and it stops instead of going round for ever.
@@ -443,6 +454,17 @@ esac''')
                     p = self.shell(shell, source, "ws complete re; echo rc=$?")
                     self.assertIn("reconcile", p.stdout.split(), p.stderr)
                     self.assertIn("rc=0", p.stdout.split(), p.stderr)
+
+
+    def test_new_and_old_wrappers_run_a_forwarded_command_in_the_python(self) -> None:
+        # What the binary has not taken over still runs in the Python, through the real
+        # binary and each wrapper: the new one starts the binary, which forwards; the old one
+        # runs ws.py itself.
+        for shell in ("zsh", "bash") if shutil.which("zsh") else ("bash",):
+            for age, source in (("new", self.new(shell)), ("old", self.old(shell))):
+                with self.subTest(shell=shell, wrapper=age):
+                    p = self.shell(shell, source, "ws help | head -n 1; echo rc=$?")
+                    self.assertIn("workstation commands", p.stdout, p.stderr)
 
     def test_a_pointer_older_than_the_checkout_refuses_and_update_still_runs(self) -> None:
         # The checkout pins a newer release than the pointer is: the pointer must not read

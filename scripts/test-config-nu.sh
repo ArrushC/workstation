@@ -154,8 +154,8 @@ if [ -n "$WSPY" ]; then
   # The active copy, where config.nu looks for it. With WS_BIN, a script that starts that
   # binary (never a link to it: nothing here may write through to the binary), telling it
   # which Python and ws.py to forward to. Without, a stand-in that hands every command to
-  # this tree's ws.py: enough for what the Python serves (help, completion, open), and the
-  # checks of the dotfile commands, which only the binary has, are skipped and counted.
+  # this tree's ws.py: enough for what the Python serves (help, open), and the checks of
+  # what only the binary has (the dotfile commands, completion) are skipped and counted.
   mkdir -p "$LOCALAPPDATA/workstation/bin"
   # Either way it first records the arguments it was started with, each as [argument], when
   # WS_ARGS names a file: what Nushell's completion hands it is checked below.
@@ -228,7 +228,7 @@ if [ -n "$WSPY" ]; then
   complete_at 'ws open one '
   answered "...for an empty word too" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$PAREN" "$OUT"
   complete_at 'ws edit zz-no-such'
-  check "no candidate is an empty list, not an empty candidate" has '{"completions": []}'
+  answered "no candidate is an empty list, not an empty candidate" has '{"completions": []}'
   check "the config keeps no list of ws commands" bash -c '! sed -n "/^def ws-complete/,/^}/p" "$1" | grep -q -E "reconcile|resume|--backups"' _ "$CFG"
   if [ -n "${WS_BIN:-}" ]; then
     run_nu 'ws-targets | str join ","'
@@ -261,7 +261,7 @@ if [ -n "$WSPY" ]; then
     check "...and ws removes its WS_OUT file even then" cmp -s "$T/ws-out.before" "$T/ws-out.after"
     mv "$T/status.h.json" "$T/status.json"
   else
-    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands and the 5 of what completion offers are skipped; CI's ws-ci job runs them)"
+    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands and the 6 of what completion offers are skipped; CI's ws-ci job runs them)"
   fi
   check "none of it asked mise for an interpreter (the copy is started by its path)" bash -c '! grep -q "which python" "$1"' _ "$LOG"
   check "the wrapper names the copy by its path" grep -qF '$env.LOCALAPPDATA | path join workstation bin ws.exe' "$ROOT/dotfiles/windows/AppData/Roaming/nushell/config.nu.tera"

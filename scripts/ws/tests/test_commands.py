@@ -346,7 +346,7 @@ class PowerShell(Scratch):
         # This PC's active ws, where the profile looks for it: the ws binary when the suite has
         # one (WS_BIN; helpers.py tells it which Python and ws.py to forward to), else a
         # stand-in that hands every command to this tree's ws.py, which is enough for what the
-        # Python serves (completion, help). mise is asked for no interpreter: a `which` would
+        # Python serves (help; completion needs the binary). mise is asked for no interpreter: a `which` would
         # be answered with nothing.
         self.local = self.root / "local app data"
         self.pointer = self.local / "workstation/bin/ws.exe"
