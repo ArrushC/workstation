@@ -1342,34 +1342,40 @@ not in the binary). Not checkable by the reviewer: Windows, and the real mise.
 The released 0.1.12 forwarding to the Python, the Python started directly, and this
 branch's optimised static build; the real catalogue, the real mise (2026.12.0), the scratch
 home's Python 3.13.11 (the observations of the Python's behaviour above were made with
-3.14.8, the hosts' pin); each pair's output and status compared first: identical. Two runs were made (the
-second after one small change to where the catalogue is found, and on a busier machine);
-both are given, because the second is noisy. Both were made before the review's fixes,
-which do not touch what is timed beyond a few string operations; they were not repeated.
+3.14.8, the hosts' pin); each pair's output and status compared first: identical. Three
+runs were made over the afternoon, on a machine whose load changed between them. The
+table is the last, made with the final build (after the review's fixes); the other two
+follow it, because the absolute figures moved with the machine while the picture did not.
 
 | Workload | Forwarded 0.1.12 | Python direct | Native | against forwarded | against Python |
 |---|---|---|---|---|---|
-| `ws help` (no mise) | 136.5 ± 4.2 | 69.7 ± 4.7 | 3.3 ± 0.6 | about 40 times | about 20 times |
-| `ws actions` (text; global tasks) | 267.8 ± 13.0 | 189.5 ± 5.5 | 120.0 ± 10.2 | 2.2 times | 1.6 times |
-| `ws actions --json` (global tasks) | 259.1 ± 8.7 | 186.5 ± 3.9 | 113.1 ± 3.4 | 2.3 times | 1.6 times |
-| `ws actions dotfiles` (filtered) | 259.9 ± 10.0 | 188.5 ± 8.1 | 114.4 ± 4.5 | 2.3 times | 1.6 times |
-| `ws actions --json` in a project (global and local tasks) | 300.6 ± 8.2 | 249.0 ± 14.8 | 172.8 ± 20.8 | 1.7 times | 1.4 times |
+| `ws help` (no mise) | 163.1 ± 6.0 | 82.8 ± 4.0 | 3.7 ± 0.2 | about 44 times | about 22 times |
+| `ws actions` (text; global tasks) | 311.0 ± 15.3 | 225.0 ± 6.7 | 134.3 ± 3.5 | 2.3 times | 1.7 times |
+| `ws actions --json` (global tasks) | 306.9 ± 9.8 | 225.5 ± 8.5 | 133.5 ± 4.5 | 2.3 times | 1.7 times |
+| `ws actions dotfiles` (filtered) | 302.8 ± 8.4 | 220.0 ± 6.4 | 138.2 ± 8.7 | 2.2 times | 1.6 times |
+| `ws actions --json` in a project (global and local tasks) | 350.8 ± 8.3 | 267.8 ± 12.3 | 172.2 ± 24.2 | 2.0 times | 1.6 times |
 
-The second run, same order: help 138.5 ± 19.0, 111.6 ± 47.0, 3.8 ± 0.8; actions 275.7 ±
-23.0, 187.7 ± 9.8, 117.7 ± 9.9; JSON 272.3 ± 29.9, 180.1 ± 5.8, 109.6 ± 4.7; filtered
-297.9 ± 125.3, 178.1 ± 7.1, 108.7 ± 4.6; project 334.4 ± 52.1, 289.1 ± 55.2, 161.0 ± 10.0.
-(The Python-direct column of each run is the one measured beside the native binary.)
+External programs in that run: `mise -C ~ tasks ls --json` alone 134.0 ± 8.1; `mise tasks
+ls --json --local` in the project 137.9 ± 4.9. (The Python-direct column is the one
+measured beside the native binary.)
 
-External programs, same sessions: `mise -C ~ tasks ls --json` alone 111.8 ± 6.8 (115.2 ±
-9.7 in the first run); `mise tasks ls --json --local` in the project 117.2 ± 5.6; mise
-finding Python 68 to 70; the interpreter starting 21 to 28; the binary starting 0.4.
+The first run (a quieter machine; before the review's fixes), same columns: help 136.5 ±
+4.2, 69.7 ± 4.7, 3.3 ± 0.6; actions 267.8 ± 13.0, 189.5 ± 5.5, 120.0 ± 10.2; JSON 259.1 ±
+8.7, 186.5 ± 3.9, 113.1 ± 3.4; filtered 259.9 ± 10.0, 188.5 ± 8.1, 114.4 ± 4.5; project
+300.6 ± 8.2, 249.0 ± 14.8, 172.8 ± 20.8; mise's global listing alone 115.2 ± 9.7. The
+second (a busy machine, noisy): help 138.5 ± 19.0, 111.6 ± 47.0, 3.8 ± 0.8; actions 275.7
+± 23.0, 187.7 ± 9.8, 117.7 ± 9.9; JSON 272.3 ± 29.9, 180.1 ± 5.8, 109.6 ± 4.7; filtered
+297.9 ± 125.3, 178.1 ± 7.1, 108.7 ± 4.6; project 334.4 ± 52.1, 289.1 ± 55.2, 161.0 ± 10.0;
+mise alone 111.8 ± 6.8. Other parts, across the runs: mise finding Python 68 to 70; the
+interpreter starting 21 to 28; the binary starting 0.4.
 
 Read plainly: `ws help` asks no other program and is now a few milliseconds of the
 binary's own work (reading and filtering a thousand-line catalogue, including looking on
 PATH for each tool an action requires). `ws actions` is mise's task listing plus a few
-milliseconds: about 112 of its 113 to 120 are mise. In a project the two listings run at
-once, but on this machine two mises at once take longer than one (161 to 173 against 112
-for one alone), which is mise's and the machine's, not ws's. No command that asks mise
+milliseconds: in each run its time is mise's own listing time to within the noise (134
+against 134, 113 to 120 against 115, 110 to 118 against 112). In a project the two
+listings run at once, but on this machine two mises at once take longer than one (161 to
+173 against 112 to 134 for one alone), which is mise's and the machine's, not ws's. No command that asks mise
 can be faster than mise; nothing was done to make mise faster, and nothing is proposed.
 
 Not measured: `ws --help` (not migrated in this stage); RHEL 8.10 and Windows, which are
