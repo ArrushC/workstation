@@ -118,6 +118,7 @@ function Complete-Test([string]$Label) {
 # play other programs. With ARGV_RECORDER_DIR set to a directory, the program <name>:
 #   - appends one line per start to <name>.calls: each argument as [argument]
 #   - writes the bytes of <name>.stdout to stdout and of <name>.stderr to stderr, if there
+#   - waits the seconds in <name>.sleep first, if there (a program that does not answer)
 #   - exits with the number in <name>.exit, or 0
 # <name> is its own file name without the extension. Returns $Path.
 $script:argvRecorder = ''
@@ -133,6 +134,7 @@ d=${ARGV_RECORDER_DIR:?}
 line=''
 for a in "$@"; do line="$line[$a]"; done
 printf '%s\n' "$line" >>"$d/$me.calls"
+[ -f "$d/$me.sleep" ] && sleep "$(cat "$d/$me.sleep")"
 [ -f "$d/$me.stdout" ] && cat "$d/$me.stdout"
 [ -f "$d/$me.stderr" ] && cat "$d/$me.stderr" >&2
 [ -f "$d/$me.exit" ] && exit "$(cat "$d/$me.exit")"
@@ -155,6 +157,8 @@ public static class ArgvRecorder {
         StringBuilder line = new StringBuilder();
         foreach (string a in args) { line.Append("[").Append(a).Append("]"); }
         File.AppendAllText(Path.Combine(dir, me + ".calls"), line.ToString() + "\n", new UTF8Encoding(false));
+        string w = Path.Combine(dir, me + ".sleep");
+        if (File.Exists(w)) { System.Threading.Thread.Sleep(int.Parse(File.ReadAllText(w).Trim()) * 1000); }
         string o = Path.Combine(dir, me + ".stdout");
         if (File.Exists(o)) { byte[] b = File.ReadAllBytes(o); Stream s = Console.OpenStandardOutput(); s.Write(b, 0, b.Length); s.Flush(); }
         string e = Path.Combine(dir, me + ".stderr");

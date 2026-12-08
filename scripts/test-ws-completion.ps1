@@ -162,6 +162,50 @@ $offered = (TabExpansion2 'ws re' 5).CompletionMatches | ForEach-Object { $_.Com
     }
 }
 
+Test-Case 'a ws that does not answer is stopped at the bound, and nothing is offered' {
+    # The stand-in waits 60 seconds; the bound is set to half a second for this case.
+    [System.IO.File]::WriteAllText((Join-Path $env:ARGV_RECORDER_DIR 'ws.sleep'), '60')
+    $env:WS_COMPLETE_TIMEOUT_MS = '500'
+    try {
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $r = Complete-Line 'ws re' -Prints "reconcile`n"
+        $watch.Stop()
+        Assert-Asked $r '[complete][re]' 'the ws that hangs'
+        Assert ($watch.Elapsed.TotalSeconds -lt 20) "completion took $([int]$watch.Elapsed.TotalSeconds) s: the bound did not hold"
+        Assert ('reconcile' -notin $r.Offered) "offered from a ws that was stopped: $($r.Offered -join ',')"
+        # The stand-in is gone, not left waiting out its minute.
+        Start-Sleep -Milliseconds 300
+        $left = @(if ($env:OS -eq 'Windows_NT') {
+                Get-Process -Name ws -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $pointer } | ForEach-Object { "ws.exe $($_.Id)" }
+            } else {
+                & ps -eo args | Where-Object { $_ -like "*$pointer*" }
+            })
+        Assert ($left.Count -eq 0) "still running after the bound: $($left -join ' ; ')"
+    } finally {
+        Remove-Item Env:WS_COMPLETE_TIMEOUT_MS -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $env:ARGV_RECORDER_DIR 'ws.sleep') -ErrorAction SilentlyContinue
+    }
+    # And the next completion works: nothing was left holding the program or its streams.
+    $next = Complete-Line 'ws re' -Prints "reconcile`n"
+    Assert (($next.Offered -join ',') -ceq 'reconcile') "after a stopped ws: $($next.Offered -join ',')"
+}
+
+Test-Case 'a ws that cannot be started offers nothing and says nothing' {
+    $bytes = [System.IO.File]::ReadAllBytes($pointer)
+    try {
+        [System.IO.File]::WriteAllText($pointer, 'not a program')
+        if ($env:OS -ne 'Windows_NT') { & chmod -x $pointer }
+        $said = @(& { Complete-Line 'ws re' } 2>&1)
+        Assert ($said.Count -eq 1) "something was written: $($said | Out-String)"
+        Assert ('one' -notin $said[-1].Offered) "offered: $($said[-1].Offered -join ',')"
+    } finally {
+        [System.IO.File]::WriteAllBytes($pointer, $bytes)
+        if ($env:OS -ne 'Windows_NT') { & chmod +x $pointer }
+    }
+    $next = Complete-Line 'ws re' -Prints "reconcile`n"
+    Assert (($next.Offered -join ',') -ceq 'reconcile') "after a ws that could not start: $($next.Offered -join ',')"
+}
+
 Test-Case 'the profile keeps no list of ws commands' {
     foreach ($name in 'reconcile', 'resume', 'services', '--backups', '--merge') {
         Assert (-not $completer.Contains($name)) "the completer names $name"

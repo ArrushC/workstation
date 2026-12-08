@@ -107,11 +107,13 @@ function Invoke-Plain {
     $start.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
     $start.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
     $process = [System.Diagnostics.Process]::Start($start)
-    $process.StandardInput.Close()
-    $err = $process.StandardError.ReadToEndAsync()
-    $out = $process.StandardOutput.ReadToEnd()
-    $process.WaitForExit()
-    [pscustomobject]@{ Out = $out; Err = $err.Result; Exit = $process.ExitCode }
+    try {
+        $process.StandardInput.Close()
+        $err = $process.StandardError.ReadToEndAsync()
+        $out = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        [pscustomobject]@{ Out = $out; Err = $err.Result; Exit = $process.ExitCode }
+    } finally { $process.Dispose() }
 }
 
 Measure-One "$Label@part@ws-starts" "`"$Ws`" --version"

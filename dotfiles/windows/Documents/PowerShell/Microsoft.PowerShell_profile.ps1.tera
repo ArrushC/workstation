@@ -404,8 +404,12 @@ Set-Alias -Name adminpw -Value Get-AdminPassword
 # The program is started directly, not with `&`: PowerShell 7 rewrites a word that begins
 # with `~` into the home directory before a native program sees it, and Windows
 # PowerShell 5.1 drops an empty argument; ws must get `~/.g` and the empty last word as
-# typed. It is given thirty seconds (ws itself gives mise twenty); after that it is stopped
-# and nothing is offered, so a Tab cannot hang the prompt. Windows PowerShell 5.1 never
+# typed. It is given thirty seconds to exit (ws itself gives mise twenty) and then up to
+# five more for the last of its output to be read; past either it is stopped, with what
+# it started where PowerShell can (7; 5.1 stops the program alone), and nothing is
+# offered, so a Tab cannot hang the prompt. The process object and its redirected streams
+# are released on every path. (WS_COMPLETE_TIMEOUT_MS shortens the thirty seconds: the
+# test of the bound uses it.) Windows PowerShell 5.1 never
 # asks a completer about a word beginning with `-` after a function, so there flags are
 # not offered. The word under the cursor is read as text, not parsed: a backtick escape or
 # a doubled quote inside it reaches ws as written.
@@ -456,17 +460,26 @@ Register-ArgumentCompleter -Native -CommandName ws -ScriptBlock {
                 else { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
             }) -join ' '
     }
+    $limit = 30000
+    if ($env:WS_COMPLETE_TIMEOUT_MS -match '^[0-9]{1,6}$') { $limit = [int]$env:WS_COMPLETE_TIMEOUT_MS }
+    $process = $null
     try {
         $process = [System.Diagnostics.Process]::Start($start)
         $process.StandardInput.Close()
         $null = $process.StandardError.ReadToEndAsync()   # read and dropped: nothing reaches the prompt
         $reading = $process.StandardOutput.ReadToEndAsync()
-        if (-not $process.WaitForExit(30000) -or -not $reading.Wait(5000)) {
-            try { $process.Kill() } catch { }
+        if (-not $process.WaitForExit($limit) -or -not $reading.Wait(5000)) {
+            # With what it started, where this .NET can (7); else the program alone (5.1).
+            try { $process.Kill($true) } catch { try { $process.Kill() } catch { } }
             return
         }
         $out = $reading.Result
     } catch { return }
+    finally {
+        # Every path: done, not started, or stopped. Disposing closes the redirected
+        # streams, which ends a read still waiting on a program that was stopped.
+        if ($process) { $process.Dispose() }
+    }
     foreach ($candidate in ($out -split "\r?\n")) {
         if ($candidate -eq '') { continue }
         # What is put on the line: quoted when PowerShell would otherwise split or expand it.

@@ -209,6 +209,18 @@ if [ -n "$WSPY" ]; then
   check "only what is before the cursor is given" asked '[complete][re]'
   complete_at 'ws  --list' 7
   check "...an empty word in a gap before a later word" asked '[complete][]'
+  # Nushell hands a parenthesised argument over as three words. ws decides by the command
+  # and by the word being completed, not by how many lie between, so what is offered is
+  # what it would be for one word there.
+  complete_at 'ws open (echo a) --'
+  check "after a parenthesised argument ws gets it as three words" asked '[complete][open][(][echo][a][)][--]'
+  PAREN="$OUT"
+  complete_at 'ws open one --'
+  check "...and offers what it offers after a plain one" bash -c '[ -n "$1" ] && [ "$1" = "$2" ] && [[ "$1" == *"--"* ]]' _ "$PAREN" "$OUT"
+  complete_at 'ws open (echo a) '
+  PAREN="$OUT"
+  complete_at 'ws open one '
+  check "...for an empty word too" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$PAREN" "$OUT"
   complete_at 'ws edit zz-no-such'
   check "no candidate is an empty list, not an empty candidate" has '{"completions": []}'
   check "the config keeps no list of ws commands" bash -c '! sed -n "/^def ws-complete/,/^}/p" "$1" | grep -q -E "reconcile|resume|--backups"' _ "$CFG"

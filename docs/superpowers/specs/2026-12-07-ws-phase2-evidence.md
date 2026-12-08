@@ -736,7 +736,8 @@ zoxide directories, 40 runs):
 
 Both runs timed the same command line; only what was compared beforehand differs. The
 second is a few per cent slower in every column and noisier (so was the project case in
-the same run, 81.8 ± 11.4 against 61.6 ± 7.8): the host, not the script. The ratios are
+the same run, 81.8 ± 11.4 against 61.6 ± 7.8). Variation in the host between the two runs
+is a plausible explanation; it was not established as the cause. Both sets are kept. The ratios are
 unchanged: 1.6 times against forwarded, 1.2 against the Python. The three other cases
 compared "same" for 0.1.11 and "same (line endings differ)" for 0.1.12, which is finding
 1 seen by the tool.
@@ -760,7 +761,7 @@ defect on a common path. What it found, and what was done:
 
 | Finding | Outcome |
 |---|---|
-| The PowerShell completer waited on ws without a bound, and its child could not be interrupted | ws is given 30 seconds, then stopped and nothing offered; stdin is closed. No test starts a program that hangs (said, not held) |
+| The PowerShell completer waited on ws without a bound, and its child could not be interrupted | ws is given 30 seconds to exit and up to 5 more for its output, then stopped and nothing offered; stdin is closed. Held by a test since the lifecycle correction below |
 | `ws-bench.ps1`: hyperfine reads `\\\\` inside quotes as one backslash, so a UNC path would be timed as another path than the one compared | Such a path (or one with a quote, backtick or `$`) is refused before anything runs; tested |
 | The stderr test could not fail: a child's stderr never enters PowerShell's streams | It now runs the completion in a PowerShell of its own and reads that process's stderr; with the redirection removed it fails |
 | The 5.1 argument string was exercised by no test | Words with a quote, a trailing backslash, backslashes before a quote, and an empty word in the middle; with naive quoting forced the case fails on 5.1 ("ws was given [complete][open][ab x]") |
@@ -778,17 +779,41 @@ stderr; the 5.1 quoting expression on eighteen awkward arguments; `@complete` wi
 `return 0` loses no fallback. Not checkable by the reviewer: anything on Windows; those
 parts are the Windows runs above.
 
+### The process's lifecycle (the owner's correction before merge)
+
+- The PowerShell completer releases its `Process` in a `finally`, on every path: finished,
+  not started (a file that is not a program), and stopped at the bound. Disposing closes
+  the redirected streams, which ends a read still waiting on a stopped program.
+- The bound is stated as it is: **30 seconds for ws to exit, then up to 5 more for the
+  last of its output to be read**; past either, ws is stopped (with what it started on
+  PowerShell 7; the program alone on 5.1, whose .NET has no such call) and nothing is
+  offered. `WS_COMPLETE_TIMEOUT_MS` shortens the first figure; the test uses it, nothing
+  else does.
+- `ws-bench.ps1`'s `Invoke-Plain` disposes its process in a `finally` too.
+- Tests (`test-ws-completion.ps1`, now 15 cases): a stand-in that waits 60 seconds, with
+  the bound at half a second: completion returns, offers nothing, the stand-in is no
+  longer running, and the next completion works; and a ws that cannot be started offers
+  nothing, says nothing, and the next completion works. The whole file runs in 6 s (7.7)
+  and 9 s (5.1) on the Windows host. Against the completer as it was before this
+  correction the bound case fails on 5.1: "completion took 30 s". On Linux, PowerShell 7
+  also leaves no `sleep` behind (the tree is stopped).
+- No process supervision was redesigned and no release input is touched.
+
 ### Remaining limits
 
 - Windows PowerShell 5.1: no flag completion (above).
 - Inside a quote that is still open nothing is offered in Nushell or zsh (PowerShell does);
   zsh offers nothing for a target typed as `\~/…`.
-- Nushell: after a parenthesised argument (`ws open (foo) …`) the words are counted wrongly
-  (the engine hands over `(`, `foo`, `)`); before this change the parameter completer got it
-  as one word.
+- Nushell: a parenthesised argument (`ws open (foo) …`) reaches ws as three words (`(`,
+  `foo`, `)`), where the parameter completer got one. Established as **not** changing any
+  result: ws decides by the command and by the word being completed, never by how many
+  words lie between (the same answer for both forms from the binary for all twelve
+  subcommands tried, for an empty word and a flag, and when the parenthesised word is the
+  command itself). Held through the engine in `test-config-nu.sh`: the same candidates
+  after `(echo a)` as after a plain word. No parser was added. It would matter only if
+  ws's completion came to depend on a word's position.
 - PowerShell: in the word under the cursor a backtick escape, a doubled quote or a
   typographic quote is not interpreted.
-- The completer's 30-second bound is not held by a test.
 - PowerShell 7 rewrites `~/x` typed after `ws` itself (`ws edit ~/.gitconfig` reaches ws
   as the expanded path). That is the `ws` function's `& $wsBin @args`, existing behaviour
   that this change was told to preserve (measured: a function's splatted `~/.g` reaches a
