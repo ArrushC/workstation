@@ -555,7 +555,18 @@ Python's completion stays until its deletion is separately authorised.
    print LF on Windows. Not changed. It should be either accepted as a named difference
    or the Rust made to print CR LF on Windows; and the harness could report line endings
    of stdout without failing on them. The owner's decision.
+   *Decision:* LF from the Rust on Windows is accepted as a named, deliberate difference from the
+   Python's CR LF, as the native commands already print; no CR LF is produced to imitate a
+   text stream. Completion's consumers (the four completers) take either. The harness may
+   go on making line endings alike in what programs print; what is left on disk stays
+   under the lossless byte comparison, line endings included. The two rules are separate
+   and stay so (`worlds.rs`: `normalise` for text, `rooted` for files).
+
 2. **zoxide touches its own database on a query** (above). Unchanged by this stage.
+   *Decision:* accepted. The claim is that ws itself writes no persistent state during completion;
+   what zoxide does to its own database is zoxide's, and the Python started it the same
+   way. Its invocation is not changed and nothing is cached.
+
 3. **`scripts/ws-bench.ps1` compares a different command line than it times when a word
    begins with `~`.** PowerShell 7.7 expands a leading `~` in an argument to a native
    program, so the comparison step ran `complete edit C:\Users\…/.` on both sides (both
@@ -564,6 +575,12 @@ Python's completion stays until its deletion is separately authorised.
    separate line-for-line check above, not on the script's own. A repository-only fix
    (start both sides without PowerShell's argument rewriting) is owed, and interacts with
    finding 1, because a byte comparison on Windows would then report the line endings.
+   *Decision:* to be corrected in a repository-only PR, with tests that record the argv actually
+   received: the compared and the timed command lines identical, stderr and exit status
+   compared too, hyperfine's failures propagated, the approved line-ending equivalence
+   applied to text only. The Windows target benchmark is then run again and both results
+   kept.
+
 4. **PowerShell completion for `ws` offers every subcommand whatever is typed, on
    PowerShell 7.7.** The profile registers its completer with `-CommandName ws` and a
    five-parameter script block. On this host PowerShell calls it with three arguments
@@ -573,37 +590,19 @@ Python's completion stays until its deletion is separately authorised.
    **not introduced by 0.1.12**; when it began was not established. It is a dotfile
    change (both PowerShell profiles; the suite's PowerShell test did not catch it and
    needs a case that would), outside this stage: proposed as a separate change.
-5. **Nushell offers nothing after `ws reconcile --`.** The binary answers that line with
-   the seven flags (also on Windows). Not investigated further; most likely Nushell
-   completes a word beginning `--` as one of the definition's own flags and does not ask
-   the completer. Whether 0.1.11 behaved the same at a console was not observed.
-
-   *Decision:* to be investigated in the same PR (0.1.11 and 0.1.12 by equivalent tests; what the
-   pinned Nushell offers for command-wide completion), with a small profile correction if
-   one exists. The zsh `~/` limitation in the table above is to be traced to its cause as
-   well, and corrected only if that is straightforward.
-
    *Decision:* a narrowly scoped correction of both profiles is authorised as a separate
    repository-only PR, with tests through PowerShell's own completion engine that fail on
    today's profile, on 7.7 and on Windows PowerShell 5.1 where supported, and no copy of the
    catalogue in a profile.
 
-   *Decision:* to be corrected in a repository-only PR, with tests that record the argv actually
-   received: the compared and the timed command lines identical, stderr and exit status
-   compared too, hyperfine's failures propagated, the approved line-ending equivalence
-   applied to text only. The Windows target benchmark is then run again and both results
-   kept.
-
-   *Decision:* accepted. The claim is that ws itself writes no persistent state during completion;
-   what zoxide does to its own database is zoxide's, and the Python started it the same
-   way. Its invocation is not changed and nothing is cached.
-
-   *Decision:* LF from the Rust on Windows is accepted as a named, deliberate difference from the
-   Python's CR LF, as the native commands already print; no CR LF is produced to imitate a
-   text stream. Completion's consumers (the four completers) take either. The harness may
-   go on making line endings alike in what programs print; what is left on disk stays
-   under the lossless byte comparison, line endings included. The two rules are separate
-   and stay so (`worlds.rs`: `normalise` for text, `rooted` for files).
+5. **Nushell offers nothing after `ws reconcile --`.** The binary answers that line with
+   the seven flags (also on Windows). Not investigated further; most likely Nushell
+   completes a word beginning `--` as one of the definition's own flags and does not ask
+   the completer. Whether 0.1.11 behaved the same at a console was not observed.
+   *Decision:* to be investigated in the same PR (0.1.11 and 0.1.12 by equivalent tests; what the
+   pinned Nushell offers for command-wide completion), with a small profile correction if
+   one exists. The zsh `~/` limitation in the table above is to be traced to its cause as
+   well, and corrected only if that is straightforward.
 
 ### Not done, and limits
 
