@@ -71,7 +71,7 @@ pub fn to_python(args: &[OsString]) -> ExitCode {
 }
 
 /// `ws.py`: in the checkout, unless a test or a development run names another.
-fn script() -> anyhow::Result<PathBuf> {
+pub(crate) fn script() -> anyhow::Result<PathBuf> {
     if let Some(script) = std::env::var_os("WS_FORWARD_SCRIPT").filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(script));
     }

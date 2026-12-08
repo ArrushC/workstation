@@ -63,7 +63,7 @@ Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
 `%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
-`scripts/ws/` (Python 3.11+ stdlib on mise's Python: palette, `ws open`, help; completion is the binary's from 0.1.12); `actions.toml` is the one catalogue (palette and `wsh`).
+`scripts/ws/` (Python 3.11+ stdlib on mise's Python: palette, `ws open`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13); `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -332,7 +332,12 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `workspace/discover.rs`) are native from 0.1.12 and the Python has no copy (deleted after 0.1.12 was
   deployed and accepted; `complete` is in `PORTED`; the Python's `workspace.discover` stays for
   `ws open` and `ws resume`). Its differential cases are now the Rust against the Python's recorded
-  answers (`tests/phase2.rs` `RECORDED`; `WS_BLESS` leaves those snapshots alone). The binary reads TOML 1.1 and the Python 1.0: what we ship for
+  answers (`tests/phase2.rs` `RECORDED`; `WS_BLESS` leaves those snapshots alone). The catalogue
+  (`palette/catalog.rs`: the action model, `actions.toml`, mise's tasks, `ws help`, `ws actions`) is
+  native from 0.1.13 with its Python left in place until that release is deployed and accepted; tables
+  are read in the file's order (`toml`'s `preserve_order`), descriptions are folded by a port of
+  Python's `textwrap` held to a record of it (`tests/fixtures/phase2/wrap.json`), and nothing there
+  runs an action. The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
   (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: the palette, `open`, `help`,
   `runs`/`bench`/`resume`/`backup`/`services`/`debug`/`health`. A change that can affect the

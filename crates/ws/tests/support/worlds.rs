@@ -61,7 +61,17 @@ pub fn python() -> Option<PathBuf> {
         );
         eprintln!("skipped: no Python 3.11+ (set WS_TEST_PYTHON)");
     }
-    found
+    // By its own full path: a world may be given a PATH with nothing of the machine's on
+    // it (a case where a program must be nowhere), and the interpreter must still start.
+    found.map(|python| {
+        Command::new(&python)
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .ok()
+            .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+            .filter(|path| path.is_absolute() && path.exists())
+            .unwrap_or(python)
+    })
 }
 
 pub struct World {

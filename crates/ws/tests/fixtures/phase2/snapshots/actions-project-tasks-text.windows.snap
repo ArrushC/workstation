@@ -1,0 +1,10 @@
+exit: 0
+--- stdout
+change  app: mise run build                       cd <ROOT>\home\projects\app && mise run build
+change  app: mise run db:migrate:up               cd <ROOT>\home\projects\app && mise run db:migrate:up
+change  app: mise run test                        cd <ROOT>\home\projects\app && mise run test
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>\home	tasks	ls	--json	NO_COLOR=1
+tasks	ls	--json	--local	NO_COLOR=1

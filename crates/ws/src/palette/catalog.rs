@@ -572,13 +572,13 @@ impl Catalogue {
         Ok(catalogue)
     }
 
-    /// This checkout's catalogue.
+    /// This checkout's catalogue: `scripts/ws/actions.toml`, beside the Python this binary
+    /// hands its other commands to, which reads the file beside itself. While both exist
+    /// the two therefore read one file, wherever a test or a developer points the Python.
     pub fn load() -> Result<Catalogue, String> {
-        let file = paths::repo()
+        let file = crate::forward::script()
             .map_err(|error| error.to_string())?
-            .join("scripts")
-            .join("ws")
-            .join("actions.toml");
+            .with_file_name("actions.toml");
         let text = std::fs::read_to_string(&file)
             .map_err(|error| format!("{}: {error}", discover::tilde(&file)))?;
         Catalogue::parse(&text).map_err(|why| format!("{}: {why}", discover::tilde(&file)))

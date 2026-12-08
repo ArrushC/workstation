@@ -1,0 +1,17 @@
+exit: 0
+--- stdout
+workstation commands. Each acts on this host's own checkout (~/.config/mise),
+whatever the current directory. `ws` searches all of them, and runs the one you pick.
+
+Main:
+  one                     is fine
+  one-again               
+  bad-kind                
+  bad-shell               
+
+Other things:
+  no-runner               
+  two-runners             
+  pick-alone              
+--- stderr
+--- hand-back
