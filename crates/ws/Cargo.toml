@@ -1,6 +1,6 @@
 [package]
 name = "ws"
-version = "0.1.12"
+version = "0.1.13"
 edition.workspace = true
 publish.workspace = true
 build = "build.rs"
@@ -38,5 +38,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # as it was read, whatever its size or spelling.
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "0.10"
-# Reads the config file that declares a dotfile entry, for its exclude list.
-toml = "0.9"
+# Reads the config file that declares a dotfile entry, for its exclude list, the project
+# preferences and the action catalogue. preserve_order: a table is read in the file's order
+# (the catalogue's synonyms and groups are used in that order, as the Python reads them);
+# it adds no crate that serde_json's own preserve_order does not already bring.
+toml = { version = "0.9", features = ["preserve_order"] }

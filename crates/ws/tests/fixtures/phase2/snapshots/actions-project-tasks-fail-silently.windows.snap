@@ -1,0 +1,17 @@
+exit: 0
+--- stdout
+read    Dotfile status                            mise -C <ROOT>\home dot status
+open    Reconcile dotfiles                        ws reconcile
+open    Edit a dotfile's source                   mise -C <ROOT>\home dot edit <dotfile-targets>
+read    Windows only                              mise -C <ROOT>\home doctor
+open    A zellij session here                     zs
+open    Go to the checkout                        cd <ROOT>\home\.config\mise
+open    Edit this host's overrides                ws-test-editor <ROOT>\home\.config\mise\config.local.toml
+open    Read: the ws commands                     show README.md#ws
+info    What this is                              
+info    app: tasks unavailable                    
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>\home	tasks	ls	--json	NO_COLOR=1
+tasks	ls	--json	--local	NO_COLOR=1

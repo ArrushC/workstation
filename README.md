@@ -300,7 +300,7 @@ Compatibility shortcuts still forward to the same commands; they contain no work
 | `wsa` | `ws apply` |
 | `wsh` | `ws help` |
 
-`ws --help` lists subcommands. `ws <command> --help` explains a command; for mise-owned
+`ws --help` lists subcommands. `ws help` prints the cheatsheet for this shell and `ws actions [--json] [words]` every action this host can run and what it runs (both from `scripts/ws/actions.toml`; a faulty entry is named on stderr). `ws <command> --help` explains a command; for mise-owned
 operations it shows mise's help. Completion uses the shared command registry: Tab after `ws` in zsh,
 bash, Nushell and PowerShell asks `ws complete` for subcommands, flags, project names and dotfile targets
 (Windows PowerShell 5.1 offers no flags: it never asks a completer about a word beginning `-`). Linux updates

@@ -1,0 +1,66 @@
+exit: 0
+--- stdout
+[
+ {
+  "id": "long-alias",
+  "title": "Long",
+  "kind": "read",
+  "runs": "mise -C <ROOT>/home dot status --json",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "alias-prefix",
+  "title": "Prefix",
+  "kind": "change",
+  "runs": "<ROOT>/home/.config/mise/scripts/x.sh <ROOT>/state/x 'a b' 'it'\"'\"'s' '<dotfile-targets>'",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "no-desc",
+  "title": "No description",
+  "kind": "open",
+  "runs": "cd '<ROOT>/state/somewhere else'",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "title-shown",
+  "title": "Shown by its title",
+  "kind": "info",
+  "runs": "",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "alias-hidden",
+  "title": "Has an alias and is hidden",
+  "kind": "read",
+  "runs": "ws status --json 'two words'",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "edits",
+  "title": "\u00c9dite un fichier",
+  "kind": "open",
+  "runs": "ws-test-editor <ROOT>/home/x/y.toml",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "in-unlisted",
+  "title": "In a group that is not in order",
+  "kind": "read",
+  "runs": "show docs/x.md",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "task-plain",
+  "title": "A task with arguments",
+  "kind": "change",
+  "runs": "mise -C <ROOT>/home run deploy --to '<ROOT>/home/x y'",
+  "source": "scripts/ws/actions.toml"
+ }
+]
+--- stderr
+ws: actions.toml: title-shown: group 'unnamed' isn't in [groups]
+ws: actions.toml: alias-hidden: group 'unnamed' isn't in [groups]
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	tasks	ls	--json	NO_COLOR=1

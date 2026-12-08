@@ -397,6 +397,29 @@ is recorded.
   `ws health --report` (section 2).
 - A `ws` action whose command is still forwarded (open, runs, …) is run by starting the
   binary itself, which forwards it: no special case.
+- **Execution refuses what listing tolerates (the owner's requirement, 2026-12-08, from
+  stage 2.2's review).** The catalogue model of stage 2.2 keeps an action with a reported
+  fault so that `ws help` and `ws actions` list it as the Python does; a problem line, or
+  the absence of one, says nothing about whether an action may be run. The native
+  execution path therefore validates the action it is about to run, itself, and refuses
+  before any side effect (no process started, nothing written, nothing put on the
+  prompt, no directory changed), with a message naming the action and the reason:
+  - an id that is not unique among the curated actions and the discovered tasks together
+    (a duplicate curated id; a discovered `task:` or `project:` id that collides with a
+    curated one or with another discovered one);
+  - no runner, or more than one;
+  - a kind that is not one of `read`, `change`, `open`, `info` (the kind decides whether
+    the person is asked first);
+  - an execution-relevant field it cannot use as given: `pick` without `run`, an empty
+    argv, a `cwd` that is not a directory, a placeholder left unfilled, a `doc` or `edit`
+    target outside what the action names;
+  - a discovered task whose name was not text in mise's output (stage 2.2 shows such a
+    name converted, for display only);
+  - anything whose `requires` was satisfied only by the listing's approximate check: the
+    program is started by the operating system or not at all, never on that check's word.
+  Each refusal is a test, with the stand-in for the runner showing it was never started.
+  The picker may still show such an action, marked as not runnable. This is added to the
+  action model at stage 2.3; stage 2.2's listing behaviour is not changed by it.
 - Contract: section 4's safety rules, each with a test; without a terminal or without fzf
   the same non-interactive answers as today; exit statuses of what was run.
 - Tests: dispatch tests by name from the Python (8) and the picker tests on a pty with the

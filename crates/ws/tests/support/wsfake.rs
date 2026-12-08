@@ -8,6 +8,8 @@
 //! - or, when `<name>.rules` exists, answers by what it was asked: each line is
 //!   `text<TAB>file<TAB>exit`, and the first whose text is in the space-joined arguments
 //!   decides the file printed (relative to `WSFAKE_DIR`; empty for none) and the exit status.
+//!   Two more fields may follow: a file whose content goes to stderr, and milliseconds to
+//!   wait before answering (a program that is slow, or that does not answer in time).
 //!
 //! `<name>` is its own file name without an extension.
 
@@ -53,6 +55,15 @@ fn main() -> ExitCode {
                 continue;
             };
             if asked.contains(text) {
+                let stderr = fields.next().unwrap_or("");
+                if let Some(wait) = fields.next().and_then(|ms| ms.trim().parse::<u64>().ok()) {
+                    std::thread::sleep(std::time::Duration::from_millis(wait));
+                }
+                if !stderr.is_empty()
+                    && let Ok(err) = std::fs::read(dir.join(stderr))
+                {
+                    let _ = std::io::stderr().write_all(&err);
+                }
                 if !file.is_empty()
                     && let Ok(out) = std::fs::read(dir.join(file))
                 {

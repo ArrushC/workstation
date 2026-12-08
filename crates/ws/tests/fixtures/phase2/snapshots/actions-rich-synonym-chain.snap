@@ -1,0 +1,9 @@
+exit: 0
+--- stdout
+change  Prefix                                    <ROOT>/home/.config/mise/scripts/x.sh <ROOT>/state/x 'a b' 'it'"'"'s' '<dotfile-targets>'
+--- stderr
+ws: actions.toml: title-shown: group 'unnamed' isn't in [groups]
+ws: actions.toml: alias-hidden: group 'unnamed' isn't in [groups]
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	tasks	ls	--json	NO_COLOR=1

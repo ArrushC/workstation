@@ -7,6 +7,7 @@ pub mod complete;
 pub mod core;
 pub mod dotfiles;
 pub mod forward;
+pub mod palette;
 pub mod pointer;
 pub mod shell;
 pub mod ui;

@@ -21,6 +21,8 @@ on:
       # to what they test. (The first pin merged without this list and broke a test unseen.)
       - 'config*.toml'
       - 'tasks/**'
+      # tests/catalog.rs holds every `doc = "file#heading"` of the catalogue to a heading there.
+      - 'README.md'
       - 'dotfiles/zshrc.tera'
       - 'dotfiles/bashrc.tera'
       - 'dotfiles/local/bin/**'
@@ -46,6 +48,8 @@ on:
       # to what they test. (The first pin merged without this list and broke a test unseen.)
       - 'config*.toml'
       - 'tasks/**'
+      # tests/catalog.rs holds every `doc = "file#heading"` of the catalogue to a heading there.
+      - 'README.md'
       - 'dotfiles/zshrc.tera'
       - 'dotfiles/bashrc.tera'
       - 'dotfiles/local/bin/**'

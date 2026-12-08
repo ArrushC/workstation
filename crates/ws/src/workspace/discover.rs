@@ -273,7 +273,7 @@ fn resolve_loosely(path: &Path) -> PathBuf {
 }
 
 /// `path` with links followed and made absolute, or `None` when it is not there.
-fn resolve(path: &Path) -> Option<PathBuf> {
+pub fn resolve(path: &Path) -> Option<PathBuf> {
     let path = if path.as_os_str().is_empty() {
         Path::new(".")
     } else {

@@ -1,0 +1,99 @@
+exit: 0
+--- stdout
+[
+ {
+  "id": "status",
+  "title": "Dotfile status",
+  "kind": "read",
+  "runs": "mise -C <ROOT>\\home dot status",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "reconcile",
+  "title": "Reconcile dotfiles",
+  "kind": "open",
+  "runs": "ws reconcile",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "edit-one",
+  "title": "Edit a dotfile's source",
+  "kind": "open",
+  "runs": "mise -C <ROOT>\\home dot edit <dotfile-targets>",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "windows-only",
+  "title": "Windows only",
+  "kind": "read",
+  "runs": "mise -C <ROOT>\\home doctor",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "zs",
+  "title": "A zellij session here",
+  "kind": "open",
+  "runs": "zs",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "checkout",
+  "title": "Go to the checkout",
+  "kind": "open",
+  "runs": "cd <ROOT>\\home\\.config\\mise",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "local-config",
+  "title": "Edit this host's overrides",
+  "kind": "open",
+  "runs": "ws-test-editor <ROOT>\\home\\.config\\mise\\config.local.toml",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "readme-ws",
+  "title": "Read: the ws commands",
+  "kind": "open",
+  "runs": "show README.md#ws",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "about",
+  "title": "What this is",
+  "kind": "info",
+  "runs": "",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "task:fmt-all-files",
+  "title": "mise run fmt-all-files",
+  "kind": "change",
+  "runs": "mise -C <ROOT>\\home run fmt-all-files",
+  "source": "mise task (~/.config/mise/config.toml)"
+ },
+ {
+  "id": "task:elsewhere",
+  "title": "mise run elsewhere",
+  "kind": "change",
+  "runs": "mise -C <ROOT>\\home run elsewhere",
+  "source": "mise task (\\opt\\tasks\\elsewhere)"
+ },
+ {
+  "id": "task:no-source",
+  "title": "mise run no-source",
+  "kind": "change",
+  "runs": "mise -C <ROOT>\\home run no-source",
+  "source": "mise task (.)"
+ },
+ {
+  "id": "task:home-itself",
+  "title": "mise run home-itself",
+  "kind": "change",
+  "runs": "mise -C <ROOT>\\home run home-itself",
+  "source": "mise task (~)"
+ }
+]
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>\home	tasks	ls	--json	NO_COLOR=1

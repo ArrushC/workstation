@@ -352,6 +352,375 @@ fn status_good_but_mise_exits_badly(world: &World) {
 /// not Unicode). On Windows they are not run, and are not counted as run there.
 const UNIX_ONLY: &[&str] = &["complete-open-worktree-through-link"];
 
+// --- stage 2.2: the catalogue, mise's tasks, projects -------------------------------------
+
+/// The command is run from `place` (a path under the world's root), not from the checkout.
+fn run_from(world: &World, place: &str) {
+    std::fs::create_dir_all(world.root.join(place)).unwrap();
+    world.write("cwd", place);
+}
+
+/// mise answers `tasks ls --json --local` from one file and `tasks ls --json` from another.
+fn tasks_rules(world: &World, local: &str) {
+    world.write(
+        "fake/mise.rules",
+        &format!("tasks ls --json --local\t{local}\ntasks ls\ttasks.json\t0\n"),
+    );
+}
+
+/// The tool one fixture action requires is on PATH.
+fn tool_present(world: &World) {
+    world.stand_in("ws-test-no-such-tool");
+}
+
+/// Global tasks of every kind the listing treats differently: one an action already runs
+/// (not listed twice), a hidden one, one from a file (not listed on Windows), ones with no
+/// name, a description that is null, sources under the home and elsewhere, and values that
+/// are not text where text is expected.
+fn tasks_of_every_kind(world: &World) {
+    let home = world.home().display().to_string().replace('\\', "\\\\");
+    world.write(
+        "fake/tasks.json",
+        &format!(
+            r#"[
+ {{"name": "python-env", "description": "curated already", "source": "{home}/.config/mise/config.toml"}},
+ {{"name": "lint", "description": "Run every check", "source": "{home}/.config/mise/tasks/lint", "file": "{home}/.config/mise/tasks/lint"}},
+ {{"name": "fmt-all-files", "description": null, "source": "{home}/.config/mise/config.toml", "hide": false, "file": null}},
+ {{"name": "secret", "description": "not shown", "hide": true}},
+ {{"name": "", "description": "no name"}},
+ {{"description": "no name key"}},
+ {{"name": "elsewhere", "description": "", "source": "/opt/tasks/elsewhere"}},
+ {{"name": "no-source", "description": 7}},
+ {{"name": "home-itself", "source": "{home}"}},
+ "not a task",
+ 3
+]
+"#
+        ),
+    );
+}
+
+/// A git project under the home with tasks of its own: a plain one, one whose name has
+/// colons, one mise marks global (the checkout's, seen from here), a hidden one, one with
+/// no description.
+fn project_with_tasks(world: &World) {
+    world.project("home/projects/app");
+    run_from(world, "home/projects/app/src/deep");
+    tasks_rules(world, "local.json\t0");
+    with_tasks(world);
+    let app = world
+        .root
+        .join("home/projects/app")
+        .display()
+        .to_string()
+        .replace('\\', "\\\\");
+    world.write(
+        "fake/local.json",
+        &format!(
+            r#"[
+ {{"name": "build", "description": "compile it", "source": "{app}/mise.toml"}},
+ {{"name": "db:migrate:up", "description": "", "source": "{app}/mise.toml"}},
+ {{"name": "lint", "description": "the checkout's", "global": true}},
+ {{"name": "internal", "hide": true}},
+ {{"name": "test"}}
+]
+"#
+        ),
+    );
+}
+
+/// A directory that is a project only because it holds a mise config; the command is run
+/// two levels below it.
+fn project_by_mise_config(world: &World) {
+    world.write("home/work/tool/mise.toml", "[tasks.x]\nrun = \"true\"\n");
+    run_from(world, "home/work/tool/a/b");
+    tasks_rules(world, "local.json\t0");
+    world.write(
+        "fake/local.json",
+        "[{\"name\": \"x\", \"description\": \"from mise.toml\"}]\n",
+    );
+}
+
+/// A project whose config mise does not trust: mise fails and says so among other lines.
+fn project_untrusted(world: &World) {
+    world.project("home/projects/app");
+    run_from(world, "home/projects/app");
+    tasks_rules(world, "\t1\tlocal.err");
+    world.write(
+        "fake/local.err",
+        "mise WARN  something else first\nmise ERROR Config files in ~/projects/app/mise.toml are not trusted.\nTrust them with `mise trust`.\n",
+    );
+}
+
+/// The project's tasks cannot be listed, and mise's complaint does not mention trust.
+fn project_tasks_fail(world: &World) {
+    world.project("home/projects/app");
+    run_from(world, "home/projects/app");
+    tasks_rules(world, "\t3\tlocal.err");
+    world.write("fake/local.err", "mise ERROR no such file\nmore\n");
+}
+
+/// The same, with nothing on stderr at all.
+fn project_tasks_fail_silently(world: &World) {
+    world.project("home/projects/app");
+    run_from(world, "home/projects/app");
+    tasks_rules(world, "\t1");
+}
+
+/// mise prints something that is not a list of tasks for the project.
+fn project_tasks_unreadable(world: &World) {
+    world.project("home/projects/app");
+    run_from(world, "home/projects/app");
+    tasks_rules(world, "local.json\t0");
+    world.write("fake/local.json", "mise: not json\n");
+}
+
+/// Run from the home itself, and from a directory under it that is no project: neither
+/// has tasks of its own, and mise is not asked for any.
+fn in_the_home(world: &World) {
+    run_from(world, "home");
+    tasks_rules(world, "local.json\t0");
+    world.write("fake/local.json", "[{\"name\": \"never-asked\"}]\n");
+}
+
+fn in_a_plain_directory(world: &World) {
+    run_from(world, "home/notes/2026");
+    tasks_rules(world, "local.json\t0");
+    world.write("fake/local.json", "[{\"name\": \"never-asked\"}]\n");
+}
+
+/// mise is nowhere: not among the world's stand-ins and not on the machine's PATH.
+fn no_mise(world: &World) {
+    world.write("only-world-path", "");
+    for name in ["mise", "mise.exe"] {
+        let _ = std::fs::remove_file(world.root.join("bin").join(name));
+    }
+}
+
+fn no_mise_in_a_project(world: &World) {
+    no_mise(world);
+    world.project("home/projects/app");
+    run_from(world, "home/projects/app");
+}
+
+fn tasks_not_json(world: &World) {
+    world.write("fake/tasks.json", "this is not json\n");
+}
+
+fn tasks_an_object(world: &World) {
+    world.write("fake/tasks.json", "{\"name\": \"lint\", \"tasks\": []}\n");
+}
+
+fn tasks_empty_output(world: &World) {
+    world.write("fake/tasks.json", "");
+}
+
+/// A catalogue whose entries have every fault the loader names without refusing the
+/// entry: a duplicate id, a kind and a shell that are not ones, a group that is not
+/// declared, no runner, two runners, `pick` without `run`.
+fn faulty_entries(world: &World) {
+    world.write(
+        "home/.config/mise/scripts/ws/actions.toml",
+        r#"[groups]
+order = ["main", "other"]
+main = "Main"
+other = "Other things"
+
+[synonyms]
+fix = ["repair"]
+
+[[action]]
+id = "one"
+title = "The first"
+desc = "is fine"
+group = "main"
+kind = "read"
+alias = "one"
+run = ["true"]
+
+[[action]]
+id = "one"
+title = "The same id again"
+group = "main"
+kind = "read"
+alias = "one-again"
+run = ["true"]
+
+[[action]]
+id = "bad-kind"
+title = "A kind that is not one"
+group = "main"
+kind = "destroy"
+alias = "bad-kind"
+run = ["true"]
+
+[[action]]
+id = "bad-shell"
+title = "A shell that is not one"
+group = "main"
+kind = "read"
+shells = ["fish", "zsh"]
+alias = "bad-shell"
+run = ["true"]
+
+[[action]]
+id = "no-group"
+title = "A group nobody declared"
+group = "nowhere"
+kind = "read"
+alias = "no-group"
+run = ["true"]
+
+[[action]]
+id = "default-group"
+title = "No group at all"
+kind = "read"
+alias = "default-group"
+run = ["true"]
+
+[[action]]
+id = "no-runner"
+title = "Nothing to run"
+group = "other"
+kind = "info"
+alias = "no-runner"
+
+[[action]]
+id = "two-runners"
+title = "Two ways to run"
+group = "other"
+kind = "change"
+alias = "two-runners"
+run = ["true"]
+task = "lint"
+insert = "zs"
+
+[[action]]
+id = "pick-alone"
+title = "A picker and nothing to give it to"
+group = "other"
+kind = "open"
+alias = "pick-alone"
+pick = "dotfile-targets"
+ws = ["status"]
+
+[[action]]
+id = "it's"
+title = "An id with a quote in it"
+group = "it's"
+kind = "it's \"so\""
+alias = "quote"
+run = ["true"]
+"#,
+    );
+}
+
+/// A catalogue that uses what the model allows and the fixture does not: an alias longer
+/// than the name column, a description that begins with the alias, one with nothing to
+/// fold, tabs and hyphens to fold at, a group in `order` that has no heading and one with
+/// a heading that is not in `order`, placeholders in every runner, `wsh` set against the
+/// default, a note for two shells, text that is not ASCII.
+fn rich_catalogue(world: &World) {
+    world.write(
+        "home/.config/mise/scripts/ws/actions.toml",
+        r#"[groups]
+order = ["first", "unnamed", "last"]
+first = "First things"
+last = "Last things"
+unlisted = "Never printed"
+
+[synonyms]
+zeta = ["omega"]
+alpha = ["beta", "gamma"]
+beta = ["delta"]
+
+[[action]]
+id = "long-alias"
+title = "Long"
+desc = "its name is wider than the column, so the description starts on the next line and is folded there"
+group = "first"
+kind = "read"
+alias = "ws reconcile --apply --yes"
+run = ["mise", "-C", "{home}", "dot", "status", "--json"]
+
+[[action]]
+id = "alias-prefix"
+title = "Prefix"
+desc = "wsx:   the alias and a colon are dropped from the front; a well-known re-run of non-interactive long-running things -- with dashes --and a/very/long/path/that/cannot/be/broken/anywhere/at/all/so/it/is/cut"
+group = "first"
+kind = "change"
+alias = "wsx"
+keywords = ["alpha", "Prefix"]
+run = ["{repo}/scripts/x.sh", "{state}/x", "a b", "it's", "{arg}"]
+pick = "dotfile-targets"
+
+[[action]]
+id = "no-desc"
+title = "No description"
+group = "first"
+kind = "open"
+alias = "nd"
+cd = "{state}/somewhere else"
+
+[[action]]
+id = "title-shown"
+title = "Shown by its title"
+desc = "has no alias but says wsh\tand a tab"
+group = "unnamed"
+kind = "info"
+wsh = true
+text = ["x"]
+
+[[action]]
+id = "alias-hidden"
+title = "Has an alias and is hidden"
+group = "unnamed"
+kind = "read"
+alias = "hidden"
+wsh = false
+ws = ["status", "--json", "two words"]
+
+[[action]]
+id = "edits"
+title = "Édite un fichier"
+desc = "café: naïve, 日本語 text"
+group = "last"
+kind = "open"
+alias = "édite"
+keywords = ["omega"]
+edit = "{home}//x/./y.toml"
+
+[[action]]
+id = "in-unlisted"
+title = "In a group that is not in order"
+group = "unlisted"
+kind = "read"
+alias = "unlisted"
+doc = "docs/x.md"
+
+[[action]]
+id = "task-plain"
+title = "A task with arguments"
+group = "last"
+kind = "change"
+alias = "tp"
+task = "deploy"
+task_args = ["--to", "{home}/x y"]
+
+[[note]]
+title = "Two shells"
+shells = ["nu", "pwsh"]
+text = ["only there"]
+
+[[note]]
+text = ["a note with no title"]
+
+[[note]]
+title = "No text"
+"#,
+    );
+}
+
 fn real_catalogue(world: &World) {
     std::fs::copy(
         worlds::repo().join("scripts/ws/actions.toml"),
@@ -877,6 +1246,245 @@ const CASES: &[Case] = &[
         snapshot: Snapshot::PerOs,
     },
     // --- the real catalogue: the two sides against each other, no snapshot -----------------
+    // --- stage 2.2: more of the catalogue, tasks and projects ---------------------------------
+    Case {
+        name: "help-faulty-entries",
+        shell: "zsh",
+        args: &["help"],
+        setup: faulty_entries,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "help-rich-zsh",
+        shell: "zsh",
+        args: &["help"],
+        setup: rich_catalogue,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "help-rich-nu",
+        shell: "nu",
+        args: &["help"],
+        setup: rich_catalogue,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "help-rich-pwsh",
+        shell: "pwsh",
+        args: &["help"],
+        setup: rich_catalogue,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "help-rich-no-shell",
+        shell: "",
+        args: &["help"],
+        setup: rich_catalogue,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-nu",
+        shell: "nu",
+        args: &["actions"],
+        setup: nothing,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-bash-json",
+        shell: "bash",
+        args: &["actions", "--json"],
+        setup: nothing,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-no-shell",
+        shell: "",
+        args: &["actions"],
+        setup: nothing,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-flags-ignored",
+        shell: "zsh",
+        args: &["actions", "--nope", "dotfiles", "--json", "--help"],
+        setup: nothing,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-case-insensitive",
+        shell: "zsh",
+        args: &["actions", "DOTFILES", "Reconcile"],
+        setup: nothing,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-tool-present",
+        shell: "zsh",
+        args: &["actions"],
+        setup: tool_present,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-tasks-of-every-kind",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: tasks_of_every_kind,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-tasks-of-every-kind-text",
+        shell: "pwsh",
+        args: &["actions", "task"],
+        setup: tasks_of_every_kind,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-no-mise",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: no_mise,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-no-mise-in-a-project",
+        shell: "zsh",
+        args: &["actions"],
+        setup: no_mise_in_a_project,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "help-no-mise",
+        shell: "zsh",
+        args: &["help"],
+        setup: no_mise,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-tasks-not-json",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: tasks_not_json,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-tasks-an-object",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: tasks_an_object,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-tasks-empty-output",
+        shell: "zsh",
+        args: &["actions"],
+        setup: tasks_empty_output,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-project-tasks",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: project_with_tasks,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-project-tasks-text",
+        shell: "nu",
+        args: &["actions", "project"],
+        setup: project_with_tasks,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-project-by-mise-config",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: project_by_mise_config,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-project-untrusted",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: project_untrusted,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-project-tasks-fail",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: project_tasks_fail,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-project-tasks-fail-silently",
+        shell: "zsh",
+        args: &["actions"],
+        setup: project_tasks_fail_silently,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-project-tasks-unreadable",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: project_tasks_unreadable,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-in-the-home",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: in_the_home,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-in-a-plain-directory",
+        shell: "zsh",
+        args: &["actions", "--json"],
+        setup: in_a_plain_directory,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-faulty-entries",
+        shell: "zsh",
+        args: &["actions"],
+        setup: faulty_entries,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-faulty-entries-json",
+        shell: "pwsh",
+        args: &["actions", "--json"],
+        setup: faulty_entries,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-rich",
+        shell: "zsh",
+        args: &["actions"],
+        setup: rich_catalogue,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-rich-json",
+        shell: "nu",
+        args: &["actions", "--json"],
+        setup: rich_catalogue,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-rich-synonyms",
+        shell: "zsh",
+        args: &["actions", "delta"],
+        setup: rich_catalogue,
+        snapshot: Snapshot::PerOs,
+    },
+    Case {
+        name: "actions-rich-synonym-chain",
+        shell: "zsh",
+        args: &["actions", "gamma"],
+        setup: rich_catalogue,
+        snapshot: Snapshot::PerOs,
+    },
     Case {
         name: "real-help-zsh",
         shell: "zsh",
@@ -965,6 +1573,29 @@ fn without_toml_reason(stderr: &str) -> Result<String, String> {
         return Err(format!("not `ws: <file>: <reason> (ignored)`: {line:?}"));
     }
     Ok(format!("{before}projects.toml: {REASON} (ignored)\n"))
+}
+
+/// The two task listings are asked of mise at the same moment, by both implementations
+/// (two threads in the Python, two in the Rust), so which of the two stand-ins writes its
+/// line in the call record first is not decided by either program and changes from run to
+/// run. Those two lines, and only those, are put in one order (the checkout's listing
+/// first) before anything is compared or recorded. Every other line keeps its place: a
+/// call that is missing, repeated, or made with other arguments is still a difference.
+fn settle_simultaneous_calls(seen: &mut Seen) {
+    let Some(record) = seen.calls.get_mut("mise") else {
+        return;
+    };
+    let is_local = |line: &str| line.starts_with("tasks\tls\t--json\t--local\t");
+    let is_global = |line: &str| line.starts_with("-C\t") && line.contains("\ttasks\tls\t--json\t");
+    let mut lines: Vec<&str> = record.lines().collect();
+    for i in 1..lines.len() {
+        if is_local(lines[i - 1]) && is_global(lines[i]) {
+            lines.swap(i - 1, i);
+            let settled = lines.join("\n") + "\n";
+            *record = settled;
+            return;
+        }
+    }
 }
 
 fn render(seen: &Seen) -> String {
@@ -1103,7 +1734,8 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     let before = pristine.binary_alone(case.shell, &["--version"]).state;
 
     let a = World::build(case.name, "python", &case.setup);
-    let old = a.python(python, case.shell, case.args);
+    let mut old = a.python(python, case.shell, case.args);
+    settle_simultaneous_calls(&mut old);
     if old.err.contains(HANDED_ON) {
         return vec![format!(
             "{}: the Python no longer has this command. Map the case to the Rust test that \
@@ -1119,7 +1751,8 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     // binary forwarding to the real Python, in a world of its own. This holds for the routes
     // that are not command names too (`ws --help`, the palette).
     let probe = World::build(case.name, "probe", &case.setup);
-    let probed = probe.binary_alone(case.shell, case.args);
+    let mut probed = probe.binary_alone(case.shell, case.args);
+    settle_simultaneous_calls(&mut probed);
     let native = !probed.calls.contains_key("python-trap");
     let which = route(case.args);
     if ws::cli::NATIVE.contains(&which) && !native {
@@ -1137,7 +1770,10 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     let new = if native {
         probed
     } else {
-        World::build(case.name, "binary", &case.setup).binary(python, case.shell, case.args)
+        let mut forwarded =
+            World::build(case.name, "binary", &case.setup).binary(python, case.shell, case.args);
+        settle_simultaneous_calls(&mut forwarded);
+        forwarded
     };
     let sides = if native {
         "the Rust"
@@ -1313,6 +1949,39 @@ fn every_case_has_its_snapshot_and_every_snapshot_its_case() {
     }
     let wanted: Vec<String> = wanted.into_iter().collect();
     assert_eq!(kept, wanted);
+}
+
+/// The one reordering the comparison makes is of the two simultaneous task listings, and
+/// of nothing else.
+#[test]
+fn only_the_two_simultaneous_listings_are_put_in_order() {
+    let seen_with = |record: &str| {
+        let world = World::build("settle", "x", &nothing);
+        let mut seen = world.binary_alone("zsh", &["--version"]);
+        seen.calls.insert("mise".to_string(), record.to_string());
+        settle_simultaneous_calls(&mut seen);
+        seen.calls["mise"].clone()
+    };
+    let global = "-C\t/h\ttasks\tls\t--json\tNO_COLOR=1\n";
+    let local = "tasks\tls\t--json\t--local\tNO_COLOR=1\n";
+    assert_eq!(
+        seen_with(&format!("{local}{global}")),
+        format!("{global}{local}")
+    );
+    assert_eq!(
+        seen_with(&format!("{global}{local}")),
+        format!("{global}{local}")
+    );
+    // Anything else is left exactly as recorded: other calls, a missing one, a repeat.
+    for record in [
+        "dot\tstatus\t--json\tNO_COLOR=1\n-C\t/h\tdot\tstatus\n".to_string(),
+        local.to_string(),
+        format!("{local}{local}"),
+        format!("{local}-C\t/h\ttasks\tls\tNO_COLOR=1\n"),
+        format!("{local}-C\t/h\trun\tx\n"),
+    ] {
+        assert_eq!(seen_with(&record), record);
+    }
 }
 
 /// Every command these cases cover is one the binary knows, and none is taken for search
@@ -1629,10 +2298,10 @@ fn which_implementation_answered_can_be_told() {
     assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
     // Forwarded: the trap is what answers, with its own exit status.
     let world = World::build("which", "forwarded", &nothing);
-    let seen = world.binary_alone("zsh", &["help"]);
+    let seen = world.binary_alone("zsh", &["runs", "list"]);
     assert_eq!(seen.code, 97, "{seen:#?}");
     let trap = &seen.calls["python-trap"];
-    assert!(trap.contains("ws.py\thelp"), "{trap}");
+    assert!(trap.contains("ws.py\truns\tlist"), "{trap}");
     // The Python by itself, for a command only the binary has: it hands it on, and with no
     // pointer in a scratch home that is a refusal. It never looks like an answer.
     let world = World::build("which", "ported", &nothing);

@@ -1,0 +1,81 @@
+exit: 0
+--- stdout
+[
+ {
+  "id": "one",
+  "title": "The first",
+  "kind": "read",
+  "runs": "true",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "one",
+  "title": "The same id again",
+  "kind": "read",
+  "runs": "true",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "bad-kind",
+  "title": "A kind that is not one",
+  "kind": "destroy",
+  "runs": "true",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "no-group",
+  "title": "A group nobody declared",
+  "kind": "read",
+  "runs": "true",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "default-group",
+  "title": "No group at all",
+  "kind": "read",
+  "runs": "true",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "no-runner",
+  "title": "Nothing to run",
+  "kind": "info",
+  "runs": "",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "two-runners",
+  "title": "Two ways to run",
+  "kind": "change",
+  "runs": "mise -C <ROOT>\\home run lint",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "pick-alone",
+  "title": "A picker and nothing to give it to",
+  "kind": "open",
+  "runs": "ws status",
+  "source": "scripts/ws/actions.toml"
+ },
+ {
+  "id": "it's",
+  "title": "An id with a quote in it",
+  "kind": "it's \"so\"",
+  "runs": "true",
+  "source": "scripts/ws/actions.toml"
+ }
+]
+--- stderr
+ws: actions.toml: one: duplicate id
+ws: actions.toml: bad-kind: kind 'destroy' is not one of ('read', 'change', 'open', 'info')
+ws: actions.toml: bad-shell: shell 'fish' is not one of ('zsh', 'bash', 'nu', 'pwsh')
+ws: actions.toml: no-group: group 'nowhere' isn't in [groups]
+ws: actions.toml: default-group: group 'tasks' isn't in [groups]
+ws: actions.toml: no-runner: needs exactly one of ('run', 'task', 'ws', 'insert', 'cd', 'edit', 'doc', 'text'), has []
+ws: actions.toml: two-runners: needs exactly one of ('run', 'task', 'ws', 'insert', 'cd', 'edit', 'doc', 'text'), has ['run', 'task', 'insert']
+ws: actions.toml: pick-alone: pick needs run
+ws: actions.toml: it's: kind 'it\'s "so"' is not one of ('read', 'change', 'open', 'info')
+ws: actions.toml: it's: group "it's" isn't in [groups]
+--- hand-back
+--- calls to mise
+-C	<ROOT>\home	tasks	ls	--json	NO_COLOR=1
