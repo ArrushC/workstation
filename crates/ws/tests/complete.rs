@@ -2,7 +2,7 @@
 //! (`tests/phase2.rs`) does not hold: inputs on which the Python stops with a traceback
 //! (each test says which), variables the comparison does not vary, and what must be true of
 //! every answer: no Python is started, nothing is written, the exit status is 0, and stderr
-//! stays empty unless the preferences themselves are unreadable.
+//! is empty except for the one line that says `projects.toml` could not be read.
 
 #[path = "support/worlds.rs"]
 mod worlds;
@@ -107,9 +107,11 @@ fn only_the_two_lookups_start_another_program() {
 }
 
 /// A registry in a shape `ws open` never writes gives no projects from it and nothing on
-/// stderr. The Python stops with a traceback and exit 1 on some of these (`workspaces`
-/// null, a `path` that is a number or null), so they cannot be compared; the shapes it is
-/// known to answer (`workspaces` a list or text, an empty file) are also in `phase2.rs`.
+/// stderr. A deliberate difference, accepted by the owner: on a registry that is a list,
+/// whose `workspaces` is null, whose entries are not objects, whose `path` is a number or
+/// null, or that is a directory, the Python stops with a traceback and exit 1 (observed for
+/// each). The shapes the Python answers (`workspaces` a list or text, an empty file) are
+/// here too and are compared in `phase2.rs`.
 #[test]
 fn a_registry_of_the_wrong_shape_is_no_projects_and_no_error() {
     for (name, registry) in [
@@ -137,6 +139,28 @@ fn a_registry_of_the_wrong_shape_is_no_projects_and_no_error() {
         assert_eq!(lines(&seen), ["alpha"], "{name}");
         assert_eq!(seen.err, "", "{name}");
     }
+    // A directory where the registry or the preferences should be: no projects from the
+    // one and nothing said; the other said and ignored. (The Python: a traceback for both.)
+    let world = World::build("complete", "registry-a-directory", &|world: &World| {
+        world.project("home/projects/alpha");
+        std::fs::create_dir_all(world.root.join("state/workspaces.json")).unwrap();
+    });
+    let seen = complete(&world, &["open", ""]);
+    assert_eq!((lines(&seen), seen.err.as_str()), (vec!["alpha"], ""));
+    let world = World::build("complete", "prefs-a-directory", &|world: &World| {
+        world.project("home/projects/alpha");
+        std::fs::create_dir_all(world.root.join("cfg/projects.toml")).unwrap();
+    });
+    let seen = complete(&world, &["open", ""]);
+    assert_eq!(lines(&seen), ["alpha"]);
+    let line = seen.err.strip_suffix('\n').expect("one line");
+    assert!(
+        !line.contains('\n')
+            && line.starts_with("ws: ")
+            && line.contains("projects.toml: ")
+            && line.ends_with(" (ignored)"),
+        "{line:?}"
+    );
 }
 
 /// Preferences that cannot be read as TOML are said once, by file, and ignored: the
@@ -265,8 +289,10 @@ fn zoxide_is_optional() {
     );
 }
 
-/// A directory whose name is not UTF-8 is offered by the bytes of its name. (The Python
-/// stops with a traceback and exit 1 when it prints such a name.)
+/// A directory whose name is not UTF-8 is offered by the bytes of its name, whatever the
+/// locale. A deliberate difference, accepted by the owner: the Python prints the same
+/// bytes only in the C locales and stops with a traceback (UnicodeEncodeError, exit 1) in
+/// an ordinary UTF-8 one, as observed in both.
 #[cfg(unix)]
 #[test]
 fn a_name_that_is_not_utf8_is_offered_as_its_bytes() {
@@ -296,9 +322,10 @@ fn a_name_that_is_not_utf8_is_offered_as_its_bytes() {
 
 /// TOML 1.1 syntax in the preferences: an inline table over several lines with a trailing
 /// comma. The Rust parser reads it; the Python's `tomllib` is a TOML 1.0 parser, reports
-/// the file and ignores it. This is a difference in what is accepted, not in wording, so
-/// it is NOT covered by the approved wording difference: the test records what the binary
-/// does until the owner decides.
+/// the file and ignores it. A difference in what is accepted, not in wording: approved by
+/// the owner on 2026-12-08 as a narrow, documented difference (no second parser and no
+/// 1.0 validator to reproduce the older grammar). This test holds it: a change of parser
+/// that stopped reading such a file would be a change of behaviour, and shows here.
 #[test]
 fn toml_1_1_syntax_in_the_preferences_is_read() {
     let world = World::build("complete", "toml-1.1", &|world: &World| {

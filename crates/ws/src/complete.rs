@@ -2,8 +2,10 @@
 //! the zsh, bash, Nushell and PowerShell completers. The words are what follows `ws` on the
 //! command line, up to and including the one the cursor is in.
 //!
-//! It answers from what it has and never complains: a completion's stderr would land in the
-//! prompt. A helper that fails (mise, zoxide) means fewer candidates. It is not refused when
+//! It answers from what it has: a completion's stderr would land in the prompt, so a helper
+//! that fails (mise, zoxide) or a registry it cannot use means fewer candidates and nothing
+//! said. The one thing it does say, on stderr and once, is that `projects.toml` could not be
+//! read and was ignored, as `ws open` says it: the file is the person's own. It is not refused when
 //! this binary is older than the checkout's pin, for the same reason, and because it reads
 //! nothing of the checkout and changes nothing.
 

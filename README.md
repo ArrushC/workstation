@@ -521,6 +521,8 @@ startup = { editor = "nvim .", run = "mise run dev" }   # opt-in; pane name = co
 suspended = true                                        # startup commands wait for Enter
 ```
 
+Keep the file to TOML 1.0 syntax (an inline table on one line, no trailing comma): completion reads TOML 1.1 from `ws` 0.1.12 on, but `ws open` and `ws resume` still read it with a 1.0 parser and would report the file and ignore it.
+
 Startup commands come only from this file or `--run`, never from the project, and run only when a session is created. Nothing a project carries is executed by `ws open`. The picker previews each project's branch, worktree, session state, preferences and mise tasks.
 
 On Windows there are no kept shells: `ws open` changes the current Nushell or PowerShell to the project and lists its tasks, and `ws open --tab` opens it in a new WezTerm or Windows Terminal tab. Warp has no tab command, so there it changes directory. Renaming or moving a project changes its session name; `ws open --list` shows the sessions known for each path.
