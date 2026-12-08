@@ -365,22 +365,44 @@ fn a_file_that_is_not_a_catalogue_is_refused_whole() {
             "[groups]\norder = \"a b\"\n",
             "[groups] order must be a list",
         ),
-        ("[groups]\nmain = 3\n", "[groups] main must be a heading"),
         (
             "[action]\nid = \"x\"\n",
             "[[action]] must be a list of tables",
         ),
         ("action = [1, 2]\n", "each [[action]] must be a table"),
-        (
-            "[synonyms]\nfix = \"repair\"\n",
-            "[synonyms] fix must be a list of words",
-        ),
         ("synonyms = []\n", "[synonyms] must be a table"),
         ("note = \"x\"\n", "[[note]] must be a list of tables"),
     ] {
         let why = Catalogue::parse(text).expect_err(text);
         assert!(why.contains(part), "{text:?}: {why}");
     }
+}
+
+/// A synonym or a group heading of the wrong type is named and left out; the catalogue is
+/// still used. (The Python takes a synonym that is text as its letters, and fails on a
+/// heading that is not text when the cheatsheet reaches it.)
+#[test]
+fn a_synonym_or_heading_of_the_wrong_type_is_named_and_left_out() {
+    let catalogue = Catalogue::parse(
+        "[groups]\norder = [\"main\"]\nmain = 3\nother = \"Other\"\n\n[synonyms]\nfix = \"repair\"\nok = [\"fine\"]\n\n[[action]]\nid = \"a\"\ntitle = \"fix it\"\ngroup = \"other\"\ntext = [\"x\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        catalogue.problems,
+        [
+            "groups: `main` must be a heading (text)",
+            "synonyms: `fix` must be a list of words"
+        ]
+    );
+    assert_eq!(
+        catalogue.groups,
+        [("other".to_string(), "Other".to_string())]
+    );
+    assert_eq!(
+        catalogue.synonyms,
+        [("ok".to_string(), vec!["fine".to_string()])]
+    );
+    assert_eq!(catalogue.actions.len(), 1);
 }
 
 fn actions(world: &World, more: &[(&str, &str)]) -> Seen {

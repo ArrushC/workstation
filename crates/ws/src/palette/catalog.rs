@@ -447,8 +447,9 @@ fn python_str(value: &toml::Value) -> String {
 
 impl Catalogue {
     /// Read the catalogue from TOML text. `Err` when the file as a whole cannot be used
-    /// (not TOML, or a top-level table of the wrong shape); what is wrong with single
-    /// entries is collected in `problems`.
+    /// (not TOML, or a top-level table of the wrong shape); what is wrong with a single
+    /// action, synonym or group heading is collected in `problems` and that one is left
+    /// out (an action with a fault the Python also only reports is kept, as it keeps it).
     pub fn parse(text: &str) -> Result<Catalogue, String> {
         let doc: toml::Table = text.parse().map_err(|error: toml::de::Error| {
             let message = error.message();
@@ -467,10 +468,14 @@ impl Catalogue {
                         catalogue.order = strings(heading)
                             .ok_or("[groups] order must be a list of group names")?;
                     } else {
-                        let heading = heading
-                            .as_str()
-                            .ok_or_else(|| format!("[groups] {id} must be a heading (text)"))?;
-                        catalogue.groups.push((id.clone(), heading.to_string()));
+                        match heading.as_str() {
+                            Some(heading) => {
+                                catalogue.groups.push((id.clone(), heading.to_string()))
+                            }
+                            None => catalogue
+                                .problems
+                                .push(format!("groups: `{id}` must be a heading (text)")),
+                        }
                     }
                 }
             }
@@ -481,9 +486,12 @@ impl Catalogue {
             None => {}
             Some(toml::Value::Table(synonyms)) => {
                 for (word, same) in synonyms {
-                    let same = strings(same)
-                        .ok_or_else(|| format!("[synonyms] {word} must be a list of words"))?;
-                    catalogue.synonyms.push((word.clone(), same));
+                    match strings(same) {
+                        Some(same) => catalogue.synonyms.push((word.clone(), same)),
+                        None => catalogue
+                            .problems
+                            .push(format!("synonyms: `{word}` must be a list of words")),
+                    }
                 }
             }
             Some(_) => return Err("[synonyms] must be a table".to_string()),
