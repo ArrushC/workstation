@@ -14,11 +14,20 @@
 //!   one twice. The binary's own lists (`NATIVE`, `FORWARDED`) are checked against what was
 //!   observed, not relied on.
 //! - When the Python no longer has the command, its side says so (`HANDED_ON`) and the case
-//!   fails by name: it is then removed, after its guarantee is mapped to a Rust test.
+//!   fails by name, until the command is named in `RECORDED`. From then on the case is a
+//!   regression test of the Rust alone against the record the Python left: the snapshot
+//!   its last run wrote. `complete` is the first (stage 2.1).
 //!
 //! The Python's output is also held to a snapshot (`fixtures/phase2/snapshots`), so the
 //! behaviour to preserve is on record and a change to it is seen. `WS_BLESS=1` rewrites
-//! the snapshots; a rewritten snapshot is a reviewed change, never a routine one.
+//! the snapshots of the commands the Python still has; a rewritten snapshot is a reviewed
+//! change, never a routine one. The snapshot of a `RECORDED` command is the Python's last
+//! word and `WS_BLESS` leaves it alone: only `WS_BLESS_RECORDED=1` rewrites it, from the
+//! Rust, for a change of behaviour the owner has approved. That rewrite is then the Rust's
+//! own words (the TOML case loses the Python parser's reason), it writes only the
+//! snapshot of the OS it runs on, so the `.windows.snap` files need a run on Windows too
+//! (a temporary CI step that uploads them is how the first ones were recorded), and its
+//! diff is reviewed line by line.
 
 #[path = "support/worlds.rs"]
 mod worlds;
@@ -29,12 +38,12 @@ use worlds::{Content, HANDED_ON, ROOT, Seen, World, differences, python};
 
 /// Where a snapshot is valid. The fixture catalogue filters by OS, so `help` and `actions`
 /// differ between the two, and so does any output that prints a path (separators). The
-/// rest of completion does not. On Windows a `Unix` case is still run and compared between
-/// its two sides; only the snapshot is not consulted there.
+/// rest of completion does not. A `PerOs` case has two snapshots: `<name>.snap` for Unix
+/// and `<name>.windows.snap` for Windows, each the Python's answer on that OS.
 #[derive(Clone, Copy, PartialEq)]
 enum Snapshot {
     Everywhere,
-    Unix,
+    PerOs,
     /// Compared between the two sides only (the real catalogue, which changes often).
     None,
 }
@@ -435,7 +444,7 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: broken_prefs,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-resume-projects",
@@ -477,42 +486,42 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-prefix",
         shell: "zsh",
         args: &["complete", "edit", "~/.zsh"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-diff-targets",
         shell: "nu",
         args: &["complete", "diff", "~/.g"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-flag",
         shell: "zsh",
         args: &["complete", "edit", "--"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-mise-fails",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: mise_fails,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-mise-rubbish",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: mise_prints_rubbish,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-runs",
@@ -667,84 +676,84 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: zoxide_odd_lines,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-worktree-records-empty",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: worktree_records_naming_nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-worktree-dotdot",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: worktree_main_through_dotdot,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-worktree-through-link",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: worktree_relative_through_a_link,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-roots-not-text",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: roots_not_text,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-registry-workspaces-list",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: registry_workspaces_a_list,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-registry-workspaces-text",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: registry_workspaces_text,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-open-registry-empty-file",
         shell: "zsh",
         args: &["complete", "open", ""],
         setup: registry_empty_file,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-files-empty-object",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: status_files_empty_object,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-files-empty-text",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: status_files_empty_text,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-files-an-object",
         shell: "zsh",
         args: &["complete", "edit", ""],
         setup: status_files_an_object,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "complete-edit-mise-exits-badly",
         shell: "zsh",
         args: &["complete", "edit", "~/.z"],
         setup: status_good_but_mise_exits_badly,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     // --- help: the cheatsheet, per shell --------------------------------------------------
     Case {
@@ -752,42 +761,42 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-bash",
         shell: "bash",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-nu",
         shell: "nu",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-pwsh",
         shell: "pwsh",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-no-shell",
         shell: "",
         args: &["help"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "help-extra-words",
         shell: "zsh",
         args: &["help", "reconcile"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "usage-long",
@@ -809,63 +818,63 @@ const CASES: &[Case] = &[
         shell: "zsh",
         args: &["actions"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-json",
         shell: "zsh",
         args: &["actions", "--json"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-json-pwsh",
         shell: "pwsh",
         args: &["actions", "--json"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-words",
         shell: "zsh",
         args: &["actions", "dotfiles"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-synonym",
         shell: "zsh",
         args: &["actions", "--json", "fix"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-two-words",
         shell: "zsh",
         args: &["actions", "python", "rebuild"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-no-match",
         shell: "zsh",
         args: &["actions", "zzzz"],
         setup: nothing,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-with-tasks",
         shell: "zsh",
         args: &["actions", "--json"],
         setup: with_tasks,
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     Case {
         name: "actions-mise-fails",
         shell: "zsh",
         args: &["actions"],
         setup: |w| w.write("fake/mise.rules", "tasks ls\t\t1\n"),
-        snapshot: Snapshot::Unix,
+        snapshot: Snapshot::PerOs,
     },
     // --- the real catalogue: the two sides against each other, no snapshot -----------------
     Case {
@@ -968,10 +977,121 @@ fn render(seen: &Seen) -> String {
     text
 }
 
-fn snapshot_file(name: &str) -> PathBuf {
+fn snapshot_file(case: &Case) -> PathBuf {
+    let suffix = if case.snapshot == Snapshot::PerOs && cfg!(windows) {
+        "windows.snap"
+    } else {
+        "snap"
+    };
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/phase2/snapshots")
-        .join(format!("{name}.snap"))
+        .join(format!("{}.{suffix}", case.name))
+}
+
+/// Commands whose Python is deleted (the plan's step 4), with the release that took them.
+/// Their cases are no longer a comparison of two programs: the binary is run alone and
+/// held to the snapshot the Python wrote before it went. Everything the comparison held
+/// is still held, against that record: stdout, stderr, the exit status, the calls to
+/// mise and zoxide, the hand-back, that no Python is started and that nothing is written.
+///
+/// `complete`: native from 0.1.12; its Python removed after 0.1.12 was pinned, deployed
+/// and accepted (2026-12-08).
+const RECORDED: &[&str] = &["complete"];
+
+/// The stderr section of a rendered run, with the TOML parser's reason replaced.
+fn render_without_toml_reason(rendered: &str) -> Result<String, String> {
+    let (before, rest) = rendered
+        .split_once("--- stderr\n")
+        .ok_or("no stderr section")?;
+    let (stderr, after) = rest
+        .split_once("--- hand-back\n")
+        .ok_or("no hand-back section")?;
+    Ok(format!(
+        "{before}--- stderr\n{}--- hand-back\n{after}",
+        without_toml_reason(stderr)?
+    ))
+}
+
+/// A case of a `RECORDED` command: the Rust alone, against the Python's last answer.
+fn run_recorded(case: &Case) -> Vec<String> {
+    let mut problems = Vec::new();
+    if cfg!(not(unix)) && UNIX_ONLY.contains(&case.name) {
+        return problems;
+    }
+    let pristine = World::build(case.name, "pristine", &case.setup);
+    let before = pristine.binary_alone(case.shell, &["--version"]).state;
+    let world = World::build(case.name, "rust", &case.setup);
+    let seen = world.binary_alone(case.shell, case.args);
+    if seen.calls.contains_key("python-trap") {
+        problems.push(format!(
+            "{}: the binary started a Python for a command it alone has",
+            case.name
+        ));
+    }
+    if seen.state != before {
+        let changed: Vec<&String> = seen
+            .state
+            .iter()
+            .filter(|(path, entry)| before.get(*path) != Some(entry))
+            .map(|(path, _)| path)
+            .chain(before.keys().filter(|path| !seen.state.contains_key(*path)))
+            .collect();
+        problems.push(format!(
+            "{}: the Rust changed state: {changed:?}",
+            case.name
+        ));
+    }
+    assert!(
+        case.snapshot != Snapshot::None,
+        "{}: a recorded case needs the Python's snapshot",
+        case.name
+    );
+    let file = snapshot_file(case);
+    let mut now = render(&seen);
+    if std::env::var_os("WS_BLESS_RECORDED").is_some() {
+        std::fs::write(&file, &now).unwrap();
+        return problems;
+    }
+    let mut kept = match std::fs::read_to_string(&file) {
+        Ok(kept) => kept.replace("\r\n", "\n"),
+        Err(_) => {
+            problems.push(format!(
+                "{}: the Python's record is missing at {}",
+                case.name,
+                file.display()
+            ));
+            return problems;
+        }
+    };
+    // The one approved difference in wording (see `TOML_REASON`): the record has the
+    // Python parser's reason, the Rust its own. Both must have the one line's exact shape.
+    if TOML_REASON.contains(&case.name) {
+        for (who, text) in [("the record", &mut kept), ("the Rust", &mut now)] {
+            match render_without_toml_reason(text) {
+                Ok(masked) => *text = masked,
+                Err(why) => problems.push(format!("{}: {who}'s stderr is {why}", case.name)),
+            }
+        }
+    }
+    if kept != now {
+        let (kept_lines, now_lines): (Vec<&str>, Vec<&str>) =
+            (kept.lines().collect(), now.lines().collect());
+        let first = (0..kept_lines.len().max(now_lines.len()))
+            .find(|i| kept_lines.get(*i) != now_lines.get(*i))
+            .unwrap_or(0);
+        problems.push(format!(
+            "{}: the Rust is not what the Python recorded ({}).\n  first difference at line \
+             {}:\n    recorded: {:?}\n    now:      {:?}\n  The record is the Python's last \
+             answer. A change of behaviour here needs the owner's approval; \
+             WS_BLESS_RECORDED=1 then rewrites it for review.\n--- now, whole\n{now}",
+            case.name,
+            file.display(),
+            first + 1,
+            kept_lines.get(first),
+            now_lines.get(first)
+        ));
+    }
+    problems
 }
 
 fn run(case: &Case, python: &Path) -> Vec<String> {
@@ -1054,13 +1174,8 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
         }
     }
 
-    let wanted = match case.snapshot {
-        Snapshot::Everywhere => true,
-        Snapshot::Unix => cfg!(unix),
-        Snapshot::None => false,
-    };
-    if wanted {
-        let file = snapshot_file(case.name);
+    if case.snapshot != Snapshot::None {
+        let file = snapshot_file(case);
         let now = snapshot_of;
         if std::env::var_os("WS_BLESS").is_some() {
             std::fs::write(&file, &now).unwrap();
@@ -1097,20 +1212,63 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
 }
 
 fn run_all(prefix: &str) {
-    let Some(python) = python() else { return };
+    // A recorded case needs no Python; the others are skipped without one (as before).
+    let python = python();
     let mut problems = Vec::new();
     let mut ran = 0;
     for case in CASES.iter().filter(|case| case.name.starts_with(prefix)) {
-        problems.extend(run(case, &python));
+        if RECORDED.contains(&route(case.args)) {
+            problems.extend(run_recorded(case));
+        } else if let Some(python) = &python {
+            problems.extend(run(case, python));
+        }
         ran += 1;
     }
     assert!(ran > 0, "no case is named {prefix}*");
     assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
 }
 
+/// Completion is the binary's alone (stage 2.1): every case is the Rust against the
+/// record the Python left, and needs no Python to run.
 #[test]
-fn completion_is_as_recorded_and_the_same_through_the_binary() {
+fn completion_is_what_the_python_recorded() {
+    let cases = CASES.iter().filter(|c| c.name.starts_with("complete-"));
+    assert!(cases.clone().count() >= 56);
+    for case in cases {
+        assert!(
+            RECORDED.contains(&route(case.args)),
+            "{}: not a recorded command",
+            case.name
+        );
+    }
     run_all("complete-");
+}
+
+/// A difference from the record is seen. (Not run while the records are being rewritten:
+/// it puts one case's answer against another's record on purpose, and must never be the
+/// one that writes a record.)
+#[test]
+fn a_recorded_case_fails_when_the_rust_differs_from_the_record() {
+    if std::env::var_os("WS_BLESS_RECORDED").is_some() {
+        return;
+    }
+    let case = CASES.iter().find(|c| c.name == "complete-re").unwrap();
+    assert!(run_recorded(case).is_empty());
+    // The same case against another case's record: a different answer is a problem.
+    let other = Case {
+        name: "complete-no-match",
+        shell: case.shell,
+        args: case.args,
+        setup: case.setup,
+        snapshot: case.snapshot,
+    };
+    let problems = run_recorded(&other);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("not what the Python recorded")),
+        "{problems:#?}"
+    );
 }
 
 #[test]
@@ -1144,13 +1302,16 @@ fn every_case_has_its_snapshot_and_every_snapshot_its_case() {
         .filter_map(|name| name.strip_suffix(".snap").map(str::to_string))
         .collect();
     kept.sort();
-    let wanted: Vec<String> = CASES
-        .iter()
-        .filter(|case| case.snapshot != Snapshot::None)
-        .map(|case| case.name.to_string())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    // One snapshot a case, and a second, the Python's answer on Windows, where the answer
+    // differs by OS (unless the case is not run on Windows at all).
+    let mut wanted = std::collections::BTreeSet::new();
+    for case in CASES.iter().filter(|case| case.snapshot != Snapshot::None) {
+        wanted.insert(case.name.to_string());
+        if case.snapshot == Snapshot::PerOs && !UNIX_ONLY.contains(&case.name) {
+            wanted.insert(format!("{}.windows", case.name));
+        }
+    }
+    let wanted: Vec<String> = wanted.into_iter().collect();
     assert_eq!(kept, wanted);
 }
 
@@ -1479,11 +1640,14 @@ fn which_implementation_answered_can_be_told() {
     assert_eq!(seen.code, 127, "{seen:#?}");
     assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
     assert_eq!(seen.out, "");
-    // And for a command it has, it is the Python that answers: no binary is anywhere.
+    // Completion is the binary's too now (its Python was deleted after 0.1.12): the same
+    // refusal, and no candidate printed by the Python.
     let seen = world.python(&python, "zsh", &["complete", "re"]);
-    assert_eq!(
-        (seen.code, seen.out.as_str()),
-        (0, "reconcile\nrecord\nresume\n")
-    );
-    assert!(!seen.err.contains(HANDED_ON));
+    assert_eq!(seen.code, 127, "{seen:#?}");
+    assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
+    assert_eq!(seen.out, "");
+    // And for a command it has, it is the Python that answers: no binary is anywhere.
+    let seen = world.python(&python, "zsh", &["help"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(!seen.out.is_empty() && !seen.err.contains(HANDED_ON));
 }

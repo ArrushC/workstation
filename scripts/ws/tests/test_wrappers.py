@@ -306,9 +306,24 @@ class OldWrappers(Scratch):
         for shell in self.shells():
             with self.subTest(shell):
                 self.calls.unlink(missing_ok=True)
-                p = self.run_old(shell, "ws help | head -n 3; ws complete re")
-                self.assertIn("reconcile", p.stdout, p.stderr)
+                p = self.run_old(shell, "ws help | head -n 3")
+                self.assertIn("workstation commands", p.stdout, p.stderr)
                 self.assertEqual(self.binary_calls(), [], "a forwarded command went to the binary")
+
+    def test_an_old_wrapper_sends_completion_to_the_binary(self) -> None:
+        # Completion is the binary's alone since 0.1.12 was pinned and its Python deleted: a
+        # shell still running ws.py reaches the active binary for it, with the words as given
+        # (an empty last word and a `~` word among them), and gets its answer and its status.
+        for shell in self.shells():
+            with self.subTest(shell):
+                self.calls.unlink(missing_ok=True)
+                p = self.run_old(shell, "ws complete re; echo rc=$?; ws complete open ''; ws complete edit '~/.g'")
+                self.assertEqual(p.stdout.splitlines(), [
+                    "the binary ran: complete re", "rc=0",
+                    "the binary ran: complete open ",
+                    "the binary ran: complete edit ~/.g",
+                ], p.stderr)
+                self.assertEqual(self.binary_calls(), ["complete re|depth=1", "complete open |depth=1", "complete edit ~/.g|depth=1"])
 
     def test_an_old_wrapper_with_no_binary_says_the_command(self) -> None:
         self.pointer.unlink()
@@ -318,9 +333,17 @@ class OldWrappers(Scratch):
                 self.assertEqual(p.stdout.splitlines(), ["rc=127", "rc=127"], p.stderr)
                 self.assertEqual(p.stderr.count("mise -C ~ run update"), 2, p.stderr)
                 self.assertIn(".local/bin/ws is missing", p.stderr)
+        # Completion is a ported command too: with no binary it offers nothing on stdout (a
+        # completer shows nothing), says the same line on stderr and returns 127.
+        for shell in self.shells():
+            with self.subTest(shell, command="complete"):
+                p = self.run_old(shell, "ws complete re; echo rc=$?")
+                self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
+                self.assertIn("ws complete is the ws program's now", p.stderr)
+                self.assertIn("mise -C ~ run update", p.stderr)
         # And a forwarded command still works with no binary at all.
-        p = self.run_old("bash", "ws complete re")
-        self.assertIn("reconcile", p.stdout, p.stderr)
+        p = self.run_old("bash", "ws help | head -n 3")
+        self.assertIn("workstation commands", p.stdout, p.stderr)
 
     def test_an_old_completion_function_still_completes(self) -> None:
         old = Path(__file__).parent / "old_wrappers"
@@ -328,7 +351,28 @@ class OldWrappers(Scratch):
                             f"source '{old}/bash'; source '{old}/bash-completion'; COMP_WORDS=(ws re); COMP_CWORD=1; "
                             "_workstation_complete_ws; printf '%s\\n' \"${COMPREPLY[@]}\""],
                            capture_output=True, text=True, env=self.env)
-        self.assertIn("reconcile", p.stdout.split(), p.stderr)
+        # The old completion function asks ws.py, which hands the words to the active binary:
+        # what the binary prints is what is offered.
+        self.assertEqual(p.stdout.splitlines(), ["the binary ran: complete re"], p.stderr)
+        self.assertEqual(self.binary_calls(), ["complete re|depth=1"])
+        # With no binary the old function offers nothing and prints nothing into the prompt.
+        self.pointer.unlink()
+        p = subprocess.run(["bash", "--norc", "--noprofile", "-c",
+                            f"source '{old}/bash'; source '{old}/bash-completion'; COMP_WORDS=(ws re); COMP_CWORD=1; "
+                            "_workstation_complete_ws; echo \"n=${#COMPREPLY[@]}\""],
+                           capture_output=True, text=True, env=self.env)
+        self.assertEqual(p.stdout.split(), ["n=0"], p.stderr)
+
+    def test_an_old_zsh_completion_function_reaches_the_binary(self) -> None:
+        if not shutil.which("zsh"):
+            self.skipTest("zsh not installed")
+        old = Path(__file__).parent / "old_wrappers"
+        # The old _ws, with a compadd that prints what it is given and the old python-cli.
+        run = (f"source '{old}/zsh'; compadd() {{ shift; print -r -- \"${{(P)1}}\" }}; "
+               f"words=(ws re); CURRENT=2; source '{old}/zsh-completion'")
+        p = subprocess.run(["zsh", "-f", "-c", run], capture_output=True, text=True, env=self.env)
+        self.assertEqual(p.stdout.strip(), "the binary ran: complete re", p.stderr)
+        self.assertEqual(self.binary_calls(), ["complete re|depth=1"])
 
     def test_a_pointer_that_comes_back_to_the_python_is_stopped(self) -> None:
         # Something at the pointer that is not the binary (an old script that runs ws.py): the
@@ -403,13 +447,24 @@ esac''')
                         # Nothing was asked of mise but the command itself: no interpreter.
                         self.assertEqual([c for c in self.calls() if "which" in c], [])
 
-    def test_new_and_old_wrappers_run_a_forwarded_command_in_the_python(self) -> None:
+    def test_new_and_old_wrappers_complete_through_the_binary(self) -> None:
         for shell in ("zsh", "bash") if shutil.which("zsh") else ("bash",):
             for age, source in (("new", self.new(shell)), ("old", self.old(shell))):
                 with self.subTest(shell=shell, wrapper=age):
                     p = self.shell(shell, source, "ws complete re; echo rc=$?")
                     self.assertIn("reconcile", p.stdout.split(), p.stderr)
                     self.assertIn("rc=0", p.stdout.split(), p.stderr)
+
+
+    def test_new_and_old_wrappers_run_a_forwarded_command_in_the_python(self) -> None:
+        # What the binary has not taken over still runs in the Python, through the real
+        # binary and each wrapper: the new one starts the binary, which forwards; the old one
+        # runs ws.py itself.
+        for shell in ("zsh", "bash") if shutil.which("zsh") else ("bash",):
+            for age, source in (("new", self.new(shell)), ("old", self.old(shell))):
+                with self.subTest(shell=shell, wrapper=age):
+                    p = self.shell(shell, source, "ws help | head -n 1; echo rc=$?")
+                    self.assertIn("workstation commands", p.stdout, p.stderr)
 
     def test_a_pointer_older_than_the_checkout_refuses_and_update_still_runs(self) -> None:
         # The checkout pins a newer release than the pointer is: the pointer must not read
