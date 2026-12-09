@@ -1443,9 +1443,20 @@ anything that could change state or start a workload.
 | Phase 1 native: `status --json`, `reconcile --list`, a usage error | 0, nothing to reconcile, 2 | the same | the same |
 | Stage 2.1 native: `complete re` | reconcile, record, resume | the same | the same |
 | Stage 2.2 native: `help`, `actions --json` | exit 0; the same bytes as the Python's | the same | exit 0; the same lines as the Python's |
-| Forwarded: `--help`, `runs list` (Linux), `open --cd` (Windows) | 0 | 0 | 0 |
+| Forwarded: `--help`, `runs list` (Linux), `open --cd` (Windows; **not read-only**, see below) | 0 | 0 | 0 |
 | A pre-9.1 shell function (the fixture): native, `help`, `actions`, `complete` | 0, 0, 0, three names | the same | the same |
 | Recovery | the update that did this is the recovery path, and ran | | |
+
+**Which of these checks only read, and which did not.** Everything in the table reads,
+except two things. The update itself is the deployment (it pulls, installs the pin,
+applies dotfiles and records the baseline). And on Windows the forwarded-command check
+was `ws open --cd <the checkout>`, run with the real profile against the real state, not
+an isolated one: `ws open` stamps the workspace registry, so that check rewrote the
+checkout's own entry in `workspaces.json` with a new `opened` time (as the same check did
+at every earlier acceptance). It was run after the before-and-after comparison of the
+state directory, which is why that comparison (completion, help and actions) shows no
+change. On Linux the forwarded checks were `ws --help` and `ws runs list`, which do not
+write; `ws open` was not run there this time.
 
 On Windows the update's log again has one `mise ERROR … not installed` line before the
 install: the pre-dotfiles hook asking `mise where` for the pin, which it then installs.
@@ -1511,11 +1522,15 @@ tasks a second time as `mise: mise run …` project actions and asked mise for
 `--local` tasks; the Rust listed them once and did not. Run from a project under the
 home, the two agreed. That is the approved difference, as characterised.
 
-A limit of the fixture, stated: its mise stand-in appends each call to one file, and two
-of them started at the same moment can collide on it; one run of the Python in the first
-fixture listed fewer lines than the other four like it, and was not reproduced in three
-further runs. The stand-in, not either program, is the likely cause; it is not
-established.
+**An unresolved observation.** One run of the Python in the first Windows fixture listed
+fewer lines than the others like it (three, and in a second variant four, where five
+were expected and were printed by every other run), and it was not reproduced in three
+further runs. It is recorded as unexplained. A plausible cause is the fixture's own mise
+stand-in, which appended each call to one shared file: two of them started at the same
+moment could collide on it and one fail. That is not established, and no further
+investigation on the host is made. The stand-in is corrected so that recording does not
+depend on concurrent writes to a shared log, and the rule is written down for the
+fixtures of later stages (with the stage 2.2 cleanup).
 
 ### Measurements with the released binaries
 
@@ -1587,6 +1602,6 @@ once take somewhat longer than one. No caching or other optimisation was introdu
 - Endpoint protection was never observed acting on the binary.
 - The system provisioning steps (dnf, `/etc`) were skipped on both Linux hosts, as before.
 - mise's own caches and state were not examined, beyond its trust store on RHEL.
-- The Windows fixture's mise stand-in can collide with itself when started twice at once
-  (above).
+- One run in the Windows fixture is unexplained (above).
+- The Windows forwarded-command check wrote the registry's stamp for the checkout (above).
 
