@@ -1632,8 +1632,9 @@ fn snapshot_file(case: &Case) -> PathBuf {
 /// A case on the real catalogue has no snapshot (the catalogue changes with the tree, and
 /// a record of it would be stale at the next edit): for those what is still held is what
 /// needs no record, that the binary answers alone, exits 0, says nothing on stderr,
-/// prints something, and writes nothing. What the real catalogue must print is held by
-/// `tests/catalog.rs`.
+/// prints the catalogue's own entries, asks mise for nothing (`help`) or once for the
+/// checkout's tasks (`actions`), and writes nothing. What the real catalogue must print
+/// is held by `tests/catalog.rs`.
 const RECORDED: &[&str] = &["complete", "help", "actions"];
 
 /// The stderr section of a rendered run, with the TOML parser's reason replaced.
@@ -1681,15 +1682,39 @@ fn run_recorded(case: &Case) -> Vec<String> {
         ));
     }
     if case.snapshot == Snapshot::None {
-        // The real catalogue: no record to hold it to (see `RECORDED`).
-        if seen.code != 0 || !seen.err.is_empty() || seen.out.is_empty() {
+        // The real catalogue: no record to hold it to (see `RECORDED`). What is held is
+        // what must be so whatever the catalogue says: it is read (an entry every tree
+        // has, `ws reconcile`, is in what is printed), mise is not asked by `help` and is
+        // asked exactly once, for the checkout's tasks, by `actions` (the world's command
+        // is run from the checkout, which is no project).
+        if seen.code != 0 || !seen.err.is_empty() {
             problems.push(format!(
-                "{}: exit {}, {} bytes on stdout, stderr {:?}",
-                case.name,
-                seen.code,
-                seen.out.len(),
-                seen.err
+                "{}: exit {}, stderr {:?}",
+                case.name, seen.code, seen.err
             ));
+        }
+        if !seen.out.contains("reconcile") {
+            problems.push(format!(
+                "{}: the real catalogue's own actions are not in what was printed ({} bytes)",
+                case.name,
+                seen.out.len()
+            ));
+        }
+        let asked: Vec<&str> = seen
+            .calls
+            .get("mise")
+            .map(|record| record.lines().collect())
+            .unwrap_or_default();
+        let as_expected = match route(case.args) {
+            "help" => asked.is_empty(),
+            _ => {
+                asked.len() == 1
+                    && asked[0].contains("\ttasks\tls\t--json\t")
+                    && !asked[0].contains("--local")
+            }
+        };
+        if !as_expected {
+            problems.push(format!("{}: mise was asked: {asked:?}", case.name));
         }
         return problems;
     }

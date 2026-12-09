@@ -133,17 +133,20 @@ class NativeDispatch(Scratch):
         self.assertEqual(self.calls.read_text(), "reconcile --list|1\n")
 
     def test_a_command_python_still_owns_is_not_handed_over(self):
-        # The usage text is still this program's (the palette, `ws open` and the rest too).
+        # `health` is still this program's, and reaches the place where a command is
+        # either handed to the binary or kept (the usage text returns before it, so it
+        # would not show a command being handed over by mistake).
         with self.started_by_the_binary(), redirect_stdout(io.StringIO()) as out:
-            rc = cli.main(["--help"])
+            rc = cli.main(["health", "--help"])
         self.assertEqual(rc, 0)
-        self.assertIn("ws reconcile", out.getvalue())
+        self.assertIn("usage: ws health", out.getvalue())
         self.assertFalse(self.calls.exists())
 
     def test_help_and_actions_are_the_binarys(self):
-        # Their branches are gone and they are in PORTED: with no binary behind this
-        # program they go to the pointer; started by a binary that does not list them
-        # (one older than 0.1.13) they are refused, never served and never sent elsewhere.
+        # Their branches are gone and they are in PORTED. Started by a binary that does not
+        # list them (one older than 0.1.13) they are refused: never served, never sent
+        # elsewhere. (With no binary behind this program they go to the pointer:
+        # test_wrappers.py, through the old shell functions.)
         from contextlib import redirect_stderr
         from wslib import catalog
 
@@ -173,6 +176,8 @@ class NativeDispatch(Scratch):
 
         native = [a for a in catalog.load().actions if a.runner == "ws" and a.ws and a.ws[0] in core.PORTED and not a.pick]
         self.assertTrue(native, "the catalogue has ws actions for native commands")
+        # The cheatsheet entry (`ws help`) is one of them since its Python was deleted.
+        self.assertIn(["help"], [a.ws for a in native])
         with self.started_by_the_binary(), mock.patch.object(palette.ui, "confirm", return_value=True):
             for action in native:
                 self.assertEqual(palette.dispatch(action, yes=True), 5, action.id)

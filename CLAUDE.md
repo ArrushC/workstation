@@ -44,8 +44,8 @@
   - Before and after anything that could affect persistent state, capture enough to compare
     (tree status, the state directory, the registry, the files the command could create).
   - A stand-in that records how it was started must not depend on unsynchronised writes to a
-    shared log: two can be started at the same moment (the two mise listings are). One record a
-    call by an atomic append (`O_APPEND`, as `wsfake` and the shell recorder do) or an exclusive
+    shared log: two can be started at the same moment (the two mise listings are). Each call is
+    recorded by an atomic append (`O_APPEND`, as `wsfake` and the shell recorder do) or an exclusive
     open with retry (`New-ArgvRecorder`), and a test of two at once where it matters.
   - If something unintended runs: stop that testing at once, keep the evidence, report it, and get
     approval before any further state-changing repair.
@@ -344,7 +344,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   Python's `textwrap` held to a record of it (`tests/fixtures/phase2/wrap.json`), and nothing there
   runs an action. The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
-  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: the palette, `open`, `help`,
+  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: the palette, `open`, the usage text (`ws --help`),
   `runs`/`bench`/`resume`/`backup`/`services`/`debug`/`health`. A change that can affect the
   executable (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain and cargo
   config, `ws-release.yml`: `RELEASE_INPUTS`) needs a version bump, a release and its pin. A change

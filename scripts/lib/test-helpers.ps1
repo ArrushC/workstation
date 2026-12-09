@@ -168,6 +168,8 @@ public static class ArgvRecorder {
                     log.Write(record, 0, record.Length);
                 }
                 break;
+            } catch (DirectoryNotFoundException) {
+                return 97;   // a wrong ARGV_RECORDER_DIR is a mistake, not contention: at once
             } catch (IOException) {
                 if (attempt >= 500) { return 98; }
                 System.Threading.Thread.Sleep(10);
