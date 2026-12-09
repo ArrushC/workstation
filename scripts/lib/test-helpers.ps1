@@ -214,9 +214,9 @@ public static class ArgvRecorder {
         }
         if (File.Exists(Path.Combine(dir, me + ".probe"))) {
             string non = Environment.GetEnvironmentVariable("WS_NONINTERACTIVE") ?? "";
-            string i = Kind(-10), o = Kind(-11);
-            string would = (i == "char" && o == "char" && non != "1") ? "would" : "no";
-            Append(Path.Combine(dir, me + ".seen"), "noninteractive=[" + non + "] stdin=" + i + " stdout=" + o + " picker=" + would + " pid=" + System.Diagnostics.Process.GetCurrentProcess().Id + "\n");
+            string kin = Kind(-10), kout = Kind(-11);
+            string would = (kin == "char" && kout == "char" && non != "1") ? "would" : "no";
+            Append(Path.Combine(dir, me + ".seen"), "noninteractive=[" + non + "] stdin=" + kin + " stdout=" + kout + " picker=" + would + " pid=" + System.Diagnostics.Process.GetCurrentProcess().Id + "\n");
         }
         string w = Path.Combine(dir, me + ".sleep");
         if (File.Exists(w)) { System.Threading.Thread.Sleep(int.Parse(File.ReadAllText(w).Trim()) * 1000); }
