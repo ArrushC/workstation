@@ -2152,3 +2152,326 @@ Two things changed for them with this stage, both in how fzf is started: the han
 variables are not passed on to it, and on Windows its preview command is quoted for `cmd`
 (or left out when it cannot be). On Unix the command line it is given is the same, byte
 for byte.
+
+## Stage 2.3 deployed: 0.1.14 on the three hosts (2026-12-09)
+
+#219 merged as `6837cfa` on the owner's approval, after the three corrections and the
+reviewer's confirmation; `ws-v0.1.14` published from that commit (immutable; both assets
+verify against `ws-release.yml` on `refs/heads/main` at `6837cfa`; the Linux archive holds
+`ws` and the Windows zip `ws.exe`, nothing else; the released gate accepts the pin's
+tree); pin #220 merged as `75f031d` (the version in `config.toml`, the two lock entries
+with the release's digests, the generated inventory line), with `production-pin` and the
+cold installs on AlmaLinux 8, AlmaLinux 9 and Windows passing. `main`'s lint, ws-ci,
+ws-compat and disk-budget passed on it. One run of `invariants` on #219 failed on the
+known broken pipe in `scripts/test-mise-install.sh` ("printf: write error: Broken pipe"
+at line 98, then its disk-check case); the next run of the same job passed. The flake is
+left alone, by the owner's instruction.
+
+**The Python's palette, catalogue, `health` branch and usage text are still in the tree.**
+Nothing was restructured or removed.
+
+No key was typed into any shell on any host. On the real hosts every check is a program
+started with arguments, to read. Anything with a terminal, a pick or a question ran in a
+scratch home with stand-ins and was ended by the process that started it.
+
+### Deployment
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Update (the ordinary task) | exit 0 | exit 0 | exit 0 |
+| Pre-apply hook | "nothing to back up" (109 checked) | the same (109) | the same (120) |
+| Baseline hook | updated (1) | updated (1) | updated (1) |
+| Activation | "now names ws 0.1.14" | the same | the same |
+| Active = installed = released (SHA-256) | equal to the release's `ws` | equal | equal to the release's `ws.exe` |
+| `ws check-repo` on the deployed tree (`3a90813`) | can operate | can operate | can operate |
+| Backups before and after; baseline | 3, 3; 109 recorded | 5, 5; 109 | 9, 9; 120 |
+| Local changes | ` M .gitignore`, `?? .ignore`, equal to the independent backup by SHA-256; the incident evidence directory untouched | tree clean | tree clean |
+| Phase 1 native: `status --json`, `reconcile --list`, a usage error | 0, nothing to reconcile, 2 | the same | the same |
+| `complete re`; `help`; `actions --json` | reconcile, record, resume; 0; 83 actions | the same; 0; 87 | the same; 0; 60 |
+| Stage 2.3 native: `ws`, `ws rebuild python`, `ws --help`, `ws health --help`, `ws _preview <dir> 0` and a missing one | each the same bytes as the Python's, exit 0 | the same | the same text (line endings aside), and `ws health` too |
+| Forwarded, with a scratch state directory: `runs list`, `open --list`, `runs --help` | 0, 0, argparse's usage | the same | the same |
+| A pre-9.1 shell function (the fixture): native, `help`, `complete`, palette words, `--help`, `health --help` | all answered | the same | the same |
+| ws's state directory (every file's hash, mode or size, and time) before and after all of the above | the same | the same | the same |
+| Recovery | the update that did this is the recovery path, and ran; the task is still listed | | |
+
+On Windows the update's log again has the `mise ERROR … not installed` line before the
+install: the pre-dotfiles hook asking `mise where` for the pin, which it then installs.
+The forwarded checks used a scratch state directory on every host this time, so nothing
+stamped the workspace registry.
+
+### What the released binary starts
+
+**On the real hosts, reading only** (Linux: `strace -f -e execve` around each command;
+Windows: a PATH of `System32` alone):
+
+| | WSL | RHEL 8.10 | Windows |
+|---|---|---|---|
+| `ws` (the listing), `ws rebuild python` | `ws`, and `mise -C ~ tasks ls --json` once; no Python | the same | answers with neither mise nor Python reachable (46 lines) |
+| `ws _preview <dir> 0` | `ws` and nothing else | the same | answers; nothing else reachable |
+| `ws --help`, `ws health --help` | `ws` and nothing else | the same | answer; nothing else reachable |
+
+**In an isolated fixture, with the released binary** (a scratch home, checkout, state,
+configuration, working directory and temporary directory; stand-ins for mise, fzf, the
+interpreter and the editor that record how they were started; on Linux a pty whose only
+input is the answer at "Run it?", and `strace -f` for every program started; run on WSL
+and on RHEL 8.10 with the same results):
+
+| | Result |
+|---|---|
+| Listing, with nobody at a terminal | `ws` and one `mise … tasks ls --json` |
+| `--help`, `-h`, `health --help`, `_preview` (a file there, and not) | `ws` alone: no mise, no Python, nothing else |
+| A read action picked | started, in order: `mise … tasks ls`, fzf, the preview callback (one `ws _preview <scratch dir> <row number>`, which started nothing), then `mise … dot status`. mise was asked for nothing but the listing until the pick |
+| The picker's own last options | `--no-print-query --no-multi --no-print0` |
+| Cancelled | exit 0; nothing but the listing; nothing handed back |
+| The search printed before the row; two rows printed | exit 1; nothing run; nothing handed back |
+| A change, answered n; a change through a `ws` command, answered n | asked; nothing run |
+| A change, answered y | asked; then run |
+| A `change` on `cd` | refused with the reason, exit 1; not asked; nothing handed back |
+| Targets from a mise that exits 1 after printing valid JSON | "mise could not list the dotfile targets"; one picker opened, not two; no `dot edit` |
+| Targets from a mise that succeeds | the second picker; `dot edit ~/.zshrc` |
+| The terminal closed while the picker is open, a yes already waiting | exit 1; nothing run |
+| `insert`; `cd` | the hand-back file holds `insert<TAB>zs`; `cd<TAB><the checkout>`: the lines the four wrappers read |
+| A forwarded command picked (`runs list`) | the interpreter stand-in started once with `ws.py runs list`, `WS_OUT` and `WS_SHELL` as they were, one hand-off deep |
+| Health: a repair picked, answered n; answered y | asked; nothing run; then run |
+| Scratch directories left behind, after every one of these | none |
+
+On Windows the released `ws.exe` was run in such a fixture without a terminal (recording
+programs for `mise.exe` and `python.exe`): the listing asked mise for the two task
+listings and nothing else; `--help`, `-h`, `health --help`, `health` and `_preview`
+started neither; `runs list` started the interpreter once with `ws.py runs list`; no
+scratch directory was left. What needs a person at a console was not automated there:
+the released binary asks only at a real terminal, and that is the owner's checklist
+below. The same cases run on Windows in CI with the test build (the 87 differential
+cases and `tests/palette.rs`).
+
+**Through the released binary, the isolated suites**: the Python suite and Nushell's
+checks (121 tests, 54 checks, nothing skipped) and the 16 real-fzf tests on a pty,
+which include `ws reconcile`'s two pickers (recording from the list with alt-r and its
+question; Esc out of the action menu and the list with nothing changed): all pass with
+0.1.14 as released. So the changes to how fzf is started did not change reconcile's
+pickers.
+
+### The gate
+
+Released 0.1.14 accepts the deployed tree on the three hosts. In a scratch copy of that
+tree with `"open"` added to `core.PORTED` (the Python declares the command and has given
+it up), released 0.1.14 answers "forwarding target: … this binary forwards `ws open` to
+the tree's Python, which no longer has it (core.PORTED): this tree needs a newer ws",
+exit 1, on WSL, RHEL and Windows. Released 0.1.13, given the same copy pinned at 0.1.13,
+answers "can operate" (WSL and RHEL): the older gate's limit, which no later release
+repairs. A rollback still restores a tree and a binary that worked together.
+
+### Measurements with the released binaries (WSL and RHEL; Windows not obtained)
+
+hyperfine, no shell, 5 warm-ups, 40 runs, mean ± sd, ms. On the real hosts, reading only,
+with ws's state in a scratch directory. "0.1.13" is the released binary as a shell
+reaches it: it asks mise for the interpreter and forwards to the Python. Each pair was
+first checked to print the same bytes and exit alike.
+
+| WSL (14 CPUs) | 0.1.13 forwarding | the Python directly | 0.1.14 | saved against 0.1.13 | times faster |
+|---|---|---|---|---|---|
+| `ws` (the listing) | 239.3 ± 15.5 | 168.2 ± 11.2 | 101.6 ± 7.1 | 137.7 | 2.4 |
+| `ws rebuild python` | 249.4 ± 31.0 | 180.0 ± 14.1 | 97.9 ± 4.4 | 151.5 | 2.5 |
+| `ws` in a project | 278.3 ± 31.2 | 210.2 ± 18.0 | 143.1 ± 12.2 | 135.2 | 1.9 |
+| `ws _preview <dir> 40` | 122.2 ± 7.0 | 60.4 ± 2.4 | 1.0 ± 0.2 | 121.2 | 122 |
+| `ws --help` | 96.8 ± 12.1 | 53.7 ± 16.1 | 0.8 ± 0.1 | 96.0 | 121 |
+| `ws health` after a controlled report | 126.7 ± 2.9 | 55.3 ± 2.1 | 5.7 ± 0.5 | 121.0 | 22 |
+
+| RHEL 8.10 (4 CPUs) | 0.1.13 forwarding | the Python directly | 0.1.14 | saved against 0.1.13 | times faster |
+|---|---|---|---|---|---|
+| `ws` (the listing) | 591.3 ± 28.8 | 480.6 ± 25.8 | 317.4 ± 21.5 | 273.9 | 1.9 |
+| `ws rebuild python` | 610.6 ± 31.3 | 485.4 ± 34.4 | 308.0 ± 25.1 | 302.6 | 2.0 |
+| `ws` in a project | 604.3 ± 33.8 | 472.8 ± 30.5 | 320.6 ± 19.9 | 283.7 | 1.9 |
+| `ws _preview <dir> 40` | 261.0 ± 19.2 | 126.2 ± 11.8 | 3.0 ± 0.4 | 258.0 | 87 |
+| `ws --help` | 203.6 ± 23.7 | 62.9 ± 9.4 | 0.8 ± 0.3 | 202.8 | 255 |
+| `ws health` after a controlled report | 275.1 ± 19.6 | 117.6 ± 13.1 | 19.8 ± 4.9 | 255.3 | 14 |
+
+The health row is an ordinary forwarding measurement this time: a stand-in ahead of mise
+on PATH answers only `mise run health` (twelve rows written at once, exit 1) and hands
+every other call to the real mise, so 0.1.13 finds its interpreter as it always does.
+The three programs print the same twelve rows. (The earlier figure, taken with the
+interpreter supplied, stays where it is, labelled as that.)
+
+The parts:
+
+| | WSL | RHEL 8.10 |
+|---|---|---|
+| The binary starting | 0.3 ± 0.1 | 0.8 ± 0.3 |
+| mise starting | 9.0 ± 0.8 | 24.5 ± 6.5 |
+| mise finding the interpreter (forwarding's first step) | 54.3 ± 1.7 | 120.3 ± 9.8 |
+| The interpreter starting | 19.5 ± 2.1 | 56.0 ± 9.9 |
+| mise listing the checkout's tasks (the palette's one question) | 92.1 ± 2.5 | 285.6 ± 14.7 |
+| mise listing a project's tasks (asked at the same time, in a project) | 93.8 ± 2.3 | 293.4 ± 19.2 |
+| What is left of the native listing: the catalogue, the filters, the lines | about 9 | about 32 |
+| What is left of a native callback: reading the pin and one file | about 0.7 | about 2.2 |
+
+So on both hosts nearly all of the native palette's time is mise listing tasks, which
+this stage did not change and does not cache. What it removed is mise finding the
+interpreter, the interpreter starting and the Python's own work, on every command and
+on every move of the cursor.
+
+**To the picker being drawn.** In a pty, 20 runs, median, ms. This ran in a scratch home
+on each host (a copy of the checkout, scratch state, working directory, temporary
+directory and mise directories; the real mise and fzf by their paths); nothing was typed
+and each run was killed by the timer.
+
+| | WSL: observed | more than fzf alone | RHEL: observed | more than fzf alone |
+|---|---|---|---|---|
+| fzf alone, the same rows and options | 506.5 | | 518.5 | |
+| 0.1.14 | 580.1 | 74 | 729.1 | 211 |
+| the Python directly | 623.0 | 117 | 834.0 | 316 |
+| 0.1.13, the interpreter supplied | 621.8 | 115 | 837.6 | 319 |
+
+**The observed figures are not what a person sees.** fzf asks the terminal for the cursor
+position before it draws and waits about half a second for an answer; this pty gives
+none, so every row carries that wait, fzf alone included. The columns to read are the
+differences, which are the palette's own cost before fzf starts. They are measured in a
+scratch home, where mise lists tasks faster than in the real one (186.5 ms on RHEL
+against 285.6), and 0.1.13 was given its interpreter there (a scratch mise has none to
+find), so its row leaves out the 54 and 120 ms of that step. Actual responsiveness on a
+real terminal was not measured; the checklist below is where it is seen.
+
+**Windows: not measured, and an unintended picker was opened.** See the next section.
+
+### An unintended picker on Windows during the measurement (2026-12-09, 12:42 to 13:03)
+
+What happened. The Windows measurement timed four command lines with
+`scripts/ws-bench.ps1`, each for the binary and, with `-PythonWs`, for the Python started
+directly. For the first case, the palette's listing (`ws` with no words), hyperfine
+started `python ws.py` with its output sent to the null device, as hyperfine does by
+default. On Windows the Python's `isatty()` is true for the null device, so the Python
+took itself to be at a terminal and opened its picker: the real fzf, over the real
+catalogue, in the real Windows home. Nothing was typed into it and nothing could be
+seen. It waited. I found it 21 minutes later, when the measurement had produced only
+its first line.
+
+What ran: `pwsh` (the script), `hyperfine`, one `python.exe … ws.py`, one `fzf.exe`
+with the Python palette's usual arguments. What did not: no key was sent to it by
+anything of mine, no row was accepted, no action ran, no mise command other than the
+task listing the palette makes.
+
+How it was ended: from the controlling side, the Python first (so that nothing could be
+dispatched), then fzf, hyperfine and the script's shells, with `Stop-Process`. Nothing
+was typed.
+
+Checked before and after: the checkout is clean; `workspaces.json` has its time of
+2026-12-08 20:28; no `hyperfine`, `fzf` or `python` process is left.
+
+Left where they are, for the owner's decision (nothing was removed):
+
+- `%USERPROFILE%\wsb-47454219`: the measurement's own directory (a scratch state
+  directory, 80 preview files, hyperfine's first results).
+- `%TEMP%\ws-palette-4avtocvd`: the Python palette's preview files for that picker (the
+  Python was killed, so it did not remove them).
+- Three more `ws-palette-*` directories in `%TEMP%`, dated 09:43, 11:23 and 12:40 the
+  same day. The first two are before any Windows work of this deployment. The third is
+  in the minute my read-only verification ran; none of its commands should have opened
+  a picker (each had its output captured) and it did not wait on anything, so I cannot
+  say that it is mine or that it is not.
+
+The same case on Linux did not do this: `/dev/null` is not a terminal to the Python, and
+the Linux measurements above include the Python's listing. The Rust does not do it on
+Windows either (it asks the console, not the C runtime): the binary's own first case
+completed.
+
+Why this was not foreseen: every earlier Windows measurement timed commands that never
+open a picker (`complete`, `help`, `actions`). The palette is the first command measured
+there whose Python decides for itself whether a person is present.
+
+What I stopped: all Windows measurement. What I propose, for approval before anything
+further is run there:
+
+1. Remove the two directories of mine named above (and the third `ws-palette-*` if the
+   owner does not recognise it).
+2. Change `scripts/ws-bench.ps1` so that a measured program's output goes to a pipe
+   (`hyperfine --output pipe`) and its input is closed, with a test in
+   `scripts/test-ws-bench.ps1` that a program which opens a picker when its output is a
+   terminal does not when timed; and refuse to time a Python command line that is the
+   palette unless `WS_NONINTERACTIVE=1` is set for it.
+3. Then take the Windows measurements with `WS_NONINTERACTIVE=1`, which both programs
+   honour.
+
+First paint on Windows cannot be measured from here at all (there is no console to
+give the picker), with or without that change.
+
+### Native console acceptance: the owner's checklist
+
+For the owner to do by hand; none of it was done on the owner's behalf. Each check is
+in a real terminal. Parts A to D use the real catalogue and run nothing that changes
+anything. Part E uses a scratch catalogue with one action that only prints a line.
+
+**Windows, in PowerShell 7 and again in Nushell**
+
+| | Do | Expect |
+|---|---|---|
+| A | `ws` | The picker opens at once: a header line, a list of actions each beginning `read`, `change`, `open` or `info`, and a preview pane below |
+| B | Type `clip` | The list narrows as you type; the preview shows the row under the cursor: its title, `kind:`, what it `runs:` or `shows:`, and `from:` |
+| C | Press Down and Up a few times | The preview follows the cursor without a visible wait |
+| D | Press Esc | Back at the prompt; nothing printed, nothing run |
+| D2 | `ws git`, move to **git shortcuts** (`info`), press Enter | One line is printed: `gs ga gc gp gl gd gco gbr: git status, add, commit, push, log, diff, checkout, branch`. Nothing else happens |
+| D3 | `ws --help`; `ws health --help` | The usage text, at once; two lines about `ws health` |
+
+Part E, PowerShell 7:
+
+```powershell
+$fx = Join-Path $env:TEMP 'ws-accept'; New-Item -ItemType Directory -Force $fx | Out-Null
+Set-Content "$fx\actions.toml" @'
+[groups]
+order = ["main"]
+main = "Main"
+
+[[action]]
+id = "recorder"
+title = "Acceptance recorder"
+desc = "prints one line; changes nothing"
+group = "main"
+kind = "change"
+run = ["cmd", "/c", "echo", "THE RECORDER RAN"]
+'@
+$env:WS_FORWARD_SCRIPT = "$fx\ws.py"
+ws recorder
+```
+
+The picker shows **Acceptance recorder** (and, below it, this checkout's mise tasks:
+leave those alone). With the cursor on **Acceptance recorder**, press Enter. Expect
+`$ cmd /c echo "THE RECORDER RAN"` and `Run it? [y/N]`. Type `n`, Enter. Expect
+`cancelled: nothing ran`, and no line saying `THE RECORDER RAN`. Then:
+
+```powershell
+Remove-Item Env:WS_FORWARD_SCRIPT; Remove-Item -Recurse $fx
+```
+
+Part E, Nushell: write the same file (or keep the one PowerShell wrote), then
+
+```nu
+$env.WS_FORWARD_SCRIPT = ($env.TEMP | path join 'ws-accept' 'ws.py')
+ws recorder
+# Enter on "Acceptance recorder", then n and Enter: "cancelled: nothing ran"
+hide-env WS_FORWARD_SCRIPT
+```
+
+(`WS_FORWARD_SCRIPT` names a file that need not exist: `ws` reads the catalogue beside
+it. Only that shell is affected, until the variable is removed.)
+
+**Linux (zsh on WSL or RHEL), where useful.** A to D3 as above. For E:
+
+```sh
+fx=$(mktemp -d); printf '[groups]\norder = ["main"]\nmain = "Main"\n\n[[action]]\nid = "recorder"\ntitle = "Acceptance recorder"\ndesc = "prints one line; changes nothing"\ngroup = "main"\nkind = "change"\nrun = ["echo", "THE RECORDER RAN"]\n' > $fx/actions.toml
+WS_FORWARD_SCRIPT=$fx/ws.py ws recorder    # Enter on "Acceptance recorder", then n
+rm -r $fx
+```
+
+Do not, as part of this: answer `y` to a `change` in the real catalogue, pick an `open`
+action that starts a session or an editor, or run `ws health` (it runs the real report).
+
+### Limits
+
+- Windows performance: not measured (above). First paint on Windows: not measurable
+  from here.
+- First paint on Linux: the differences from fzf alone are measured; the absolute time
+  a person waits is not.
+- A person at a console on Windows with the released binary: not exercised by anything
+  automated; it is the checklist.
+- Endpoint protection on the corporate hosts: not observed to interfere with the
+  update, the activation or any check; nothing more than that is claimed.
+- mise's own caches and state: not examined.
