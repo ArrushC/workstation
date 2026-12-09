@@ -125,23 +125,33 @@ fn python_safe(id: &str) -> String {
 
 /// A name that is one file in a directory and cannot be anything else.
 fn plain_name(name: &str) -> bool {
-    // Windows opens a device, not a file, for these names, whatever follows a dot.
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | ':' | '\0') || c.is_control())
+}
+
+/// A name Windows opens a device for, not a file, whatever follows its first dot (and
+/// with spaces before the dot): `CON`, `PRN`, `AUX`, `NUL`, `COM1`…, `LPT1`….
+fn is_device(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
         .unwrap_or_default()
-        .to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.ends_with(|c: char| c.is_ascii_digit()));
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !device
-        && !name
-            .chars()
-            .any(|c| matches!(c, '/' | '\\' | ':' | '\0') || c.is_control())
+        .trim_end_matches(' ')
+        .to_uppercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix).is_some_and(|rest| {
+            let mut rest = rest.chars();
+            matches!(
+                (rest.next(), rest.next()),
+                (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+            )
+        })
+    };
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
 }
 
 /// The file a callback may read, or none.
@@ -153,6 +163,9 @@ fn file_for(directory: &str, id: &str, safe: bool) -> Option<std::path::PathBuf>
     } else {
         return None;
     };
+    if is_device(&name) {
+        return None;
+    }
     let file = Path::new(directory).join(format!("{name}.txt"));
     // A file, itself: not a link to one somewhere else.
     file.symlink_metadata()
@@ -209,18 +222,47 @@ mod tests {
             "a/b",
             "a\\b",
             "/etc/passwd",
-            "nul",
-            "CON",
-            "con.txt",
-            "com1",
-            "LPT9",
-            "aux",
             "C:x",
             "a\0b",
             "a\nb",
         ] {
             assert!(!plain_name(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn a_device_name_is_never_a_preview_file() {
+        for name in [
+            "nul",
+            "CON",
+            "con.txt",
+            "com1",
+            "LPT9",
+            "aux",
+            "NUL .txt",
+            "com\u{b9}",
+            "prn.a.b",
+        ] {
+            assert!(is_device(name), "{name:?}");
+        }
+        for name in [
+            "0",
+            "console",
+            "com",
+            "com10",
+            "null",
+            "a.nul",
+            "lpt",
+            "auxiliary",
+        ] {
+            assert!(!is_device(name), "{name:?}");
+        }
+        // In either form of the callback: the Python's name for an id can be one too.
+        let dir = crate::core::fs::Scratch::new("ws-preview-device-").unwrap();
+        std::fs::write(dir.0.join("con.txt"), "a file, on this system").unwrap();
+        let at = dir.0.to_string_lossy().into_owned();
+        assert!(file_for(&at, "con", false).is_none());
+        assert!(file_for(&at, "con", true).is_none());
     }
 
     #[test]

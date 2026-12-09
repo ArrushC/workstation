@@ -273,8 +273,9 @@ pub fn confirmation(kind: Kind, step: &Step) -> Confirmation {
                 .is_some_and(|word| ASK_THEMSELVES.contains(&word.as_str()));
             // A word that answers the command's own question for the person (`--yes`, a
             // shortening of it, `-y`) leaves nobody asking: then it is asked here.
-            let answered = words[1..]
+            let answered = words
                 .iter()
+                .skip(1)
                 .any(|word| word.starts_with("--y") || word.starts_with("-y"));
             if asks_itself && !answered {
                 Confirmation::TheCommand

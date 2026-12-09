@@ -1727,3 +1727,362 @@ twelve at once and requires twelve lines. `wsfake` and the shell recorder alread
 atomically. The rule is in `CLAUDE.md` with the other rules for interactive and
 process-recording tests.
 
+
+## Stage 2.2 complete (2026-12-09)
+
+The owner approved #218 (the cleanup) and it is merged as `fbbfb6c`. Checked on `main`
+afterwards: the crate declares 0.1.13 and `config.toml` pins 0.1.13; no release input
+differs from `ws-v0.1.13`; the released 0.1.13 `ws check-repo` answers "ws 0.1.13 can
+operate"; `wsdev release-state` with the published list answers `duplicate`; `lint`,
+`ws-ci` and `ws-compat` passed on `fbbfb6c`. The owner accepted that the six
+real-catalogue cases are no longer compared with a live Python; their strengthened Rust
+guarantees and every recorded snapshot stay.
+
+## Stage 2.3: the palette, previews, running a pick and the health picker, native (0.1.14)
+
+Authorised by the owner on 2026-12-09, with requirements for execution safety, preview
+integrity, confirmation, the health picker, transitional dispatch and the compatibility
+gate. The Python (`palette.py`, `catalog.py`, the `health` branch, the usage text) is left
+as it is; nothing is deleted in this stage.
+
+### What was built
+
+| Module | Holds |
+|---|---|
+| `palette/picker.rs` | `ws [words]`: the catalogue's problems on stderr, the listing where there is no terminal or no fzf, the picker with its previews, the pick handed to `dispatch` |
+| `palette/dispatch.rs` | `validate` (an `Action` into a `Plan`, or a `Refusal`), `confirmation` (who asks), `carry_out` for the eight runners, the dotfile-target picker, the shell hand-back |
+| `palette/preview.rs` | the preview text of an action, and `ws _preview <dir> [--safe] <id>` |
+| `palette/docs.rs` | one markdown section, shown through glow, bat, the pager or printed |
+| `palette/health.rs` | `ws health`, `ws health --report`, `--help` |
+| `ui.rs` | `fzf_row` (numbered rows in, a verified row out), `pager`, the preview command line |
+| `cli.rs` | `health` joins `NATIVE`; `ROUTES` names what is served that is not a command (`palette`, `_preview`, `usage`); `FORWARDED` is now `backup`, `bench`, `debug`, `open`, `resume`, `runs`, `services` |
+| `checkrepo.rs` | the gate reads `core.PORTED` (below) |
+
+Reused as they were: the catalogue model and its discovery (stage 2.2), `process::hand_over`
+(a picked program takes the process's place on Unix and is waited for under the Windows job
+rules), `term`, `core::fs`, the fzf wrapper and the editor of phase 1.
+
+The usage route (`ws -h`, `ws --help`) was migrated: with it the binary forwards only named
+subcommands, and an unknown first word can no longer reach a Python palette by falling
+through. The text is the Python's, word for word (the two existing differential cases hold
+it), and it is never refused by the pin guard.
+
+### Execution refuses what listing tolerates
+
+`dispatch::validate` is the only way to a `Plan`, and only a `Plan` is carried out. A
+refusal is a value (`Refusal`), decided from the action's fields; nothing reads a problem
+line or a message to decide. A refusal happens before the target picker, before the
+question, before any process or hand-back: each case below is a test that checks no
+stand-in was started, nothing was handed back and the world (scratch directories
+included) is as it was. The picker shows such an action with `not run: <reason>` in its
+preview.
+
+| Refused | Test (`tests/palette.rs` unless noted) |
+|---|---|
+| an id two actions share (curated twice; the same id for another OS) | `an_id_that_names_two_actions_runs_neither` |
+| a discovered task listed twice; a task under an id a curated action has; a curated id of the form `task:…`/`project:…` | `a_discovered_task_that_collides_or_was_not_named_as_text_is_not_run`, `a_project_task_that_collides_with_a_curated_id_is_not_run`, `the_health_picker_refuses_a_repair_under_a_tasks_id` |
+| a task whose name mise did not give as text (`Origin::Task { named: false }`: shown as `mise run 7`, never run) | the same two |
+| no runner; more than one | `a_malformed_action_is_refused_before_anything_happens` (40 cases) |
+| a kind that is not one of the four | the same |
+| a field the runner does not read (`pick` without `run`, `task_args` without `task` or with `cwd`, `cwd` on other runners) | the same |
+| a picker that is not `dotfile-targets`; `pick` that no word uses; `{arg}` without `pick`; `{arg}` as the program | the same |
+| a `{name}` ws does not fill in; `{home}`, `{repo}`, `{state}` where the host has none | the same, and the unit tests |
+| an empty program name; a control character in any word of `run`, `task_args` or `ws` | the same |
+| a task name that begins `-` or holds a control character | the same |
+| a `cwd` or `cd` that is not an absolute, existing directory | the same |
+| a `ws` action whose first word is not a command (it would have been the palette's search, again) | the same |
+| text for the prompt, or a directory for the hand-back, with a control character (a second hand-back line) | the same |
+| an `edit` target that is relative, holds `..` or is a directory | the same |
+| a `doc` outside the checkout: `..`, an absolute path, a link that leads out, a directory, a missing file | the same, and `a_document_that_leads_outside_the_checkout_through_a_link_is_refused` |
+| a dotfile target that cannot be an argument (begins `-`, control characters): not offered | `a_dotfile_target_is_one_of_those_mise_listed_and_fit_to_be_an_argument` |
+
+Nothing is run through a shell: a program is started with its argument vector. The one
+string a shell reads is fzf's preview command (this program's own path and a scratch
+directory, quoted for that shell; on Windows it is left out when it cannot be quoted for
+`cmd`), and the `insert` mechanism is unchanged. `requires` decides only what is listed:
+a program is started by the operating system or not at all.
+
+`every_action_of_the_shipped_catalogue_may_be_run` holds this tree's `actions.toml` to
+`validate`, for every action whatever its OS.
+
+### What a picker may answer
+
+Rows go to fzf as `<n><TAB><text>`. What fzf prints is acted on only when one line of it
+is, whole, one of the rows that were sent, and only one such line is printed; the answer
+is then that row of this call. An id is never looked up from what a picker printed, and
+no text from it is run (`ui::chosen_row`; `only_the_number_of_a_row_that_was_offered_is_acted_on`,
+18 answers a tampered picker might give; the dotfile-target and health pickers use the
+same function). A person's own `FZF_DEFAULT_OPTS` cannot change what runs: with
+`--print-query` and a search that is another row's number, and with two rows marked, the
+real fzf test acts on the row under the cursor or on nothing
+(`test_a_persons_own_fzf_options_cannot_change_what_is_run`).
+
+### Previews
+
+The Python named a preview file after the action's id with every character outside
+`[A-Za-z0-9._-]` made `_`, so `a b`, `a_b` and `a/b` shared one file (the last written).
+Here a preview is named by its row's number, so no id is part of a path and no two rows
+share one (`two_ids_the_python_gave_one_preview_file_have_one_each`, which also runs the
+Python and records what it shows).
+
+`ws _preview <dir> <name>` reads `<dir>/<name>.txt` only when the name is one plain file
+name (no separator, `.`, `..`, `:`, control character or Windows device name) and the
+file is a file, not a link. `--safe`, the Python palette's form, still maps the id as the
+Python did and reads the file that picker wrote. Everything else prints `(no preview for
+…)`. The Python read whatever the name spelt: `_preview <dir> ../secret` printed a file
+outside the directory (`a_preview_callback_cannot_be_made_to_read_outside_its_directory`
+runs both). A callback reads one file: it loads no catalogue, asks mise nothing and runs
+nothing (the real fzf test moves the cursor three times and mise's tasks are listed once).
+
+The scratch directory is private (0700, created new) and is removed before anything is
+run, after Esc, after Ctrl-C in the picker and after a refusal: every case below compares
+the world before and after, the temporary directory inside it included.
+
+### Who asks before a change
+
+The Python handled `text`, `ws`, `insert`, `cd`, `edit` and `doc` before the code that
+asks; only `run` and `task` were asked about. The rule is now one function
+(`dispatch::confirmation`) over the runner and the kind:
+
+| Runner | A `change` action in the Python | In the Rust |
+|---|---|---|
+| `run`, `task` | the command is printed, ws asks | the same |
+| `ws` naming `apply` or `reconcile` | not asked by the palette; the command asks | the same, unless a word answers the command's question for the person (`--yes`, a shortening, `-y`): then the palette asks |
+| `ws` naming anything else | **not asked by anybody** | **the command is printed, ws asks** |
+| `insert` | put on the prompt or printed; the person presses Enter | the same |
+| `cd`, `edit`, `doc`, `text` | not asked | the same (nothing is changed by ws) |
+
+The one change of behaviour, for the owner's approval: a `change` action that runs a `ws`
+command which does not ask for itself is now asked about. In the shipped catalogue that
+is `wsu-windows` (`ws update`; its Linux twin `wsu-linux`, the same update as a task,
+always asked) and `services` (`ws services`, which starts process-compose). `wsa`
+(`ws apply`) is unchanged: one question, the command's own.
+
+A kind that is not one of the four is refused, so it cannot stand for "not a change". What
+is shown at the question is made from the plan that then runs
+(`what_is_shown_before_a_change_is_what_runs`: the words, the directory and the stand-in's
+record of both).
+
+### The health picker
+
+The report stays the `health` mise task. Kept: `WS_HEALTH_ROWS` names the file it writes;
+`status<TAB>name<TAB>detail` with `bad` and `warn` offered; a row is repaired by the
+first action that names it in `fixes`, and drift that is only dotfiles by the first that
+fixes `dotfiles`; Linux only, with the same line on Windows; `--report` runs the task
+alone; the report's own exit status when nothing is repaired. The row chosen is one of
+those offered (the same verified answer), the repair is validated like any pick and asked
+about when it changes anything
+(`a_health_repair_is_a_row_that_was_offered_and_an_action_that_may_be_run`, with a
+stand-in report; no repair was run on a host).
+
+### Rust against Python
+
+87 cases were added to the differential table (`tests/support/palette_cases.rs`), each
+run by the Python by itself and by the binary in separate worlds, everything observed
+compared, and the Python's answer kept as a snapshot (156 files: one a case, and a
+second for Windows for the 69 whose answer differs by OS. The Windows ones were written by
+the Python on the Windows runner; one, `palette-list-no-match`, first declared the same
+on both, was written from that run's printed answer, and the Windows job holds it to the
+live Python like the rest).
+
+| Group | Cases | Holds |
+|---|---|---|
+| `palette-list-*` | 18 | the lines printed with no terminal or no fzf: shells, words, synonyms, a project, faulty entries |
+| `palette-pick-*` | 40 | the rows offered, the preview of the row chosen (through the real callback), the question, what is run, the hand-back, the exit status: every runner, yes, no, Enter, another word, end of input, a target picked and cancelled, a failing command, a missing program, a forwarded `ws` command, project and checkout tasks, a tampered answer |
+| `preview-*` | 14 | the callback's forms: by number, `--safe`, names with a space and non-ASCII, bytes as they are, nothing there |
+| `health-*` | 15 | rows to repairs with and without a person, no rows, a failed report, `--report`, `--help`, misuse |
+
+A person is stood in for without a terminal: a stand-in picker answers each call from a
+list and records the rows it was given and what the preview command printed for the row
+it chose; what is typed is piped in; only the world's own programs are on PATH. The
+binary is told a person is there by `WS_DEBUG_TTY=1` (debug builds only); the Python by
+three lines that answer `core.interactive` and call its own entry point.
+
+All 87 agree on Linux and on Windows, with these excused, each as narrowly as written in
+`phase2.rs`: one stderr line when a program cannot be started (two cases); the wording of
+the refusal of a tampered answer (one case); the placeholder for fzf's preview argument
+(the program's own path and a scratch directory).
+
+With the real fzf on a terminal (`scripts/ws/tests/test_fzf.py`, 16 tests, 11 of them new):
+a read runs and its status is the command's; a change asks and only yes runs it; a change
+through a `ws` command asks; Esc, Ctrl-C and Ctrl-D run nothing; the preview follows the
+cursor; a malformed action is shown as not run and is not run; text, insert, cd, edit and
+doc; the target picker; no fzf; the health picker. Every one of them works on a scratch
+home, checkout, state, configuration, working directory and temporary directory, with a
+PATH of stand-ins, fzf and the system's directories, and is ended by the test, never by
+typing. The five tests that were there before are held to the same isolation now.
+
+### Deliberate differences (for the owner's approval)
+
+| | The Python | The Rust |
+|---|---|---|
+| A `change` through a `ws` command that does not ask for itself | ran unasked | asked (above) |
+| A malformed or ambiguous action | ran what it could make of it (the first runner; the last of two ids; a placeholder passed as text), or failed with a traceback (an unknown kind stopped the whole picker) | listed, shown as not run, refused with the reason, exit 1 |
+| A curated id beginning `task:` or `project:` | allowed | refused: those are the ids of mise's tasks |
+| What the picker hands back | the action's id, looked up | a row of this call, verified; another answer is refused with other words (exit 1 in both) |
+| Preview files | one per sanitised id; any path read by `_preview` | one per row; one plain file of the directory given |
+| A program that cannot be started | exit 127, nothing said | exit 127, and why on stderr |
+| A task's name | placeholders in it were filled | passed as mise gave it |
+| Placeholders | filled by successive replacement | filled once, left to right; the picked value goes only where the action wrote `{arg}` |
+| What a pick starts | a child that is waited for; a signal became an exit status | on Unix the program takes the process's place, as for the delegated commands |
+| Ctrl-C at "Run it?" | "cancelled: nothing ran", exit 0 | ws ends by the interrupt; nothing ran |
+| An unreadable catalogue, a hand-back file that cannot be written | a traceback | one line, exit 1 |
+| A binary older than the checkout's pin | (the Python had no such guard) | refuses the palette, `_preview` and `health`, as the plan's table says; never the usage text |
+| On Windows, a temporary path with `%`, `!` or `"` | the preview command was passed to `cmd` as it was | the picker opens without previews |
+| The shell fzf runs the preview command with | the person's `$SHELL` | `sh` on Unix, `cmd` on Windows: the one the command is quoted for |
+| A control character in a row's text (a title, a task's description, a health row) | sent to fzf as it was | shown as a space; the colours ws adds itself are kept |
+| `ws health` with a reader that has gone (`ws health \| head`) | exit 0 | the report's own status |
+
+### Transitional dispatch
+
+| Route | A current shell (the pointer) | A shell that runs `ws.py` itself | A 0.1.13 binary with this tree |
+|---|---|---|---|
+| `ws`, `ws <words>` | the binary's palette | the Python's, which is still there | forwarded to the Python |
+| `ws _preview …` | the binary | the Python | forwarded |
+| `ws -h`, `ws --help` | the binary | the Python | forwarded |
+| `ws health …` | the binary | the Python | forwarded |
+| a pick that is a `ws` command | run in this program (`cli::main`): native, or forwarded once with `WS_OUT`, `WS_SHELL` and the hand-off as they were | through `cli.main` | as before |
+
+Checked: both wrappers of both shells, with the real binary, give the same answer word for
+word for eight routes, and the binary starts no Python for any
+(`test_the_palette_usage_health_and_previews_are_served_whichever_wrapper_asks`); words
+that begin with no command (`palette`, `usage`, `frobnicate`) are search words to both and
+are never run or handed on; a `ws` action can name only a command, so a pick cannot
+re-enter the palette; a forwarded pick reaches the Python one hand-off deep with `WS_OUT`
+and `WS_SHELL` (`a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind`);
+started by a binary that lists `health`, the Python hands it back
+(`test_a_binary_that_serves_health_gets_it_back`).
+
+With the released binaries in a scratch home holding this tree (a stand-in mise):
+
+| | 0.1.13 | 0.1.14-dev |
+|---|---|---|
+| `ws`, `ws rebuild python`, `ws zzz-no-such-word`, `ws --help`, `ws -h`, `ws health --help`, `ws health bogus`, `ws _preview <dir> 0`, `--safe 'a b'`, `7` | forwarded to this tree's Python (one interpreter each) | native (no interpreter); the same output and exit status for all ten |
+| `ws runs --help` | forwarded | forwarded |
+| `ws check-repo` on this tree | "ws 0.1.13 can operate" | "ws 0.1.14-dev can operate" |
+
+0.1.12 and 0.1.11 refuse this tree by its pin (exit 1), as before.
+
+The Python's dispatcher is not restructured in this stage: it serves all four routes
+itself until its palette is deleted. The change the plan asks for before that deletion
+(the route named first, `PORTED` extended with `palette`, `_preview` and `usage`) is the
+cleanup's, with its own tests.
+
+### The compatibility gate reads `core.PORTED`
+
+Releases up to 0.1.13 check that each command they forward is named in `cli.py`'s
+`SUBCOMMANDS`. A name stays there after its Python is deleted, so those gates accept a
+tree whose Python has given up a command they still forward. From 0.1.14 the gate also
+reads `core.PORTED` (the one line `scripts/lib/ws-ported.sh` already requires):
+
+- a command this binary forwards that is in `PORTED` is a finding ("… no longer has it:
+  this tree needs a newer ws");
+- a name in `PORTED` that is neither a command this binary runs nor one of its routes
+  (`palette`, `_preview`, `usage`) is a finding;
+- a `PORTED` line it cannot read is a finding;
+- `_preview` is no longer required to appear in `cli.py`, because it is no longer
+  forwarded.
+
+`ws update`, `--version`, `check-repo` and `activate` are not gated, as before.
+
+The blind spot, shown with fixtures and with the released binaries in a scratch
+directory:
+
+| Tree | Gate | Answer |
+|---|---|---|
+| this tree with `"open"` added to `PORTED` | released 0.1.13 | "can operate" (the blind spot) |
+| the same | 0.1.14-dev | "forwarding target: … this binary forwards `ws open` to the tree's Python, which no longer has it", exit 1 |
+| `main` (whose `PORTED` has `help` and `actions`) with its pin written back to 0.1.12 | released 0.1.12 | "can operate", though it forwards both |
+
+and in `tests/checkrepo.rs`: a forwarded command in `PORTED`, an unknown name in
+`PORTED`, an unreadable `PORTED` (two forms), and a tree that has handed over `health`
+and the three routes (accepted).
+
+**This does not repair a released binary.** 0.1.13 and earlier keep the gate they were
+built with. A rollback still restores a pair: the tree and the binary that worked
+together on `main`. With 0.1.14 pinned and the palette's Python deleted later, putting
+the pin back to 0.1.13 needs that deletion reverted first; the 0.1.13 gate will not say
+so. From 0.1.14 on, the gate of the binary a tree is rolled back to does say so, for the
+commands and routes that tree's Python has given up.
+
+### Measurements (WSL scratch home; the real mise and fzf; ms)
+
+Non-interactive, with hyperfine (5 warm-ups, 40 runs, mean ± sd). "0.1.13" is the released
+binary as a shell reaches it: it asks mise for the interpreter and forwards.
+
+| | native (0.1.14-dev) | the Python started directly | 0.1.13 forwarding |
+|---|---|---|---|
+| `ws` (the listing) | 101.9 ± 6.8 | 189.6 ± 18.0 | 301.8 ± 33.9 |
+| `ws rebuild python` | 109.5 ± 6.1 | 188.1 ± 16.6 | 267.7 ± 38.5 |
+| `ws` in a project | 144.2 ± 5.4 | 227.9 ± 16.4 | 263.7 ± 85.3 (interpreter given) |
+| `ws --help` | 0.7 ± 0.1 | 26.2 ± 1.2 | 151.6 ± 65.3 |
+| `ws health --help` | 0.9 ± 0.1 | 61.0 ± 2.1 | 130.3 ± 6.3 |
+| `ws _preview <dir> 40` (fzf calls it at each cursor move) | 1.1 ± 0.3 | 69.1 ± 7.9 | 142.5 ± 20.0 |
+| `ws health`, a stand-in report that writes 12 rows at once | 4.1 ± 0.9 | 79.1 ± 6.9 | 81.4 ± 16.0 (interpreter given) |
+
+The parts: mise listing the checkout's tasks 100.7 ± 4.7 (the palette asks once, and once
+more in a project, both at the same time; a callback asks nothing); the binary starting
+0.8; the pin guard on a callback about 0.3 of its 1.1.
+
+To the picker being drawn, in a pty, 20 runs, median. Nothing is typed and the session is
+killed by the timer. The pty does not answer fzf's query for the cursor position, for
+which fzf waits about half a second in every row of this table alike; the column to read
+is the difference from fzf alone.
+
+| | to first paint | more than fzf alone |
+|---|---|---|
+| fzf alone, the same rows and options | 508.0 | |
+| native | 609.3 | 101 (mise's listing) |
+| the Python started directly | 677.3 | 169 |
+| 0.1.13 forwarding | 744.7 | 237 |
+| native, a mise that answers at once | 516.3 | 8 |
+| the Python, a mise that answers at once | 582.4 | 74 |
+| the health picker after a stand-in report, native | 509.8 | 2 |
+| the same, the Python | 568.6 | 61 |
+
+So the picker's own work is about 8 ms natively against about 74 ms; what is left is
+mise listing tasks (unchanged, and not cached: no caching was added) and fzf. The tables
+were measured before the review's changes and checked again after them, with the same
+method: the listing 110.7 ± 4.3, a callback 1.0 ± 0.2, `ws health` 4.1 ± 0.7, first paint
+615.6 against 507.1 for fzf alone. Measured on WSL only; the three hosts are measured
+with the released binary at deployment, as before.
+
+### Independent review
+
+A reviewer with no part in the change read the Rust beside the Python, ran the suites and
+tried inputs of its own in a scratch world (stand-ins for mise and fzf; the real fzf only
+in its filter mode, without a terminal). It found no way to run an action that was not
+validated, none to act on text a picker printed, and no path a preview callback could be
+made to read outside its directory. Two passes; every finding and what was done:
+
+| Finding | Outcome |
+|---|---|
+| Who asks was decided from the first word alone: `ws reconcile … --yes` as a `change` was asked about by nobody | The command is left to ask only when no word answers for the person (`--y…`, `-y`); test with the real command line |
+| The picker trusted fzf's first line: with `--print-query` in a person's `FZF_DEFAULT_OPTS`, a search that is a row's number ran that row | An answer is one whole row that was sent, and only one (`chosen_row`); unit cases and a real fzf test |
+| `{arg}` was put in by reading the filled words again, so a home whose name holds `{arg}` was rewritten by the pick | A word keeps the places for the picked value apart from its text (`Word`); `{arg}` as the program is refused |
+| The health picker judged a repair's id among curated actions only | A curated id may not begin `task:` or `project:`, so no listing is needed to rule the collision out; test |
+| `ws health \| head` panicked (exit 101) | Health and the editor's line no longer use `println!`; test |
+| A control character in a word could repaint the line shown at the question | Refused in every word of `run`, `task_args` and `ws` |
+| On Windows the preview command was not quoted for `cmd`'s `&`, `\|`, `^`, `%` | Quoted for `cmd`, left out when it cannot be; fzf is given `cmd` (and `sh` on Unix) whatever `$SHELL` is |
+| Two tests would fail on Windows; a third file used `health` as its forwarded command | Corrected (the Windows job passes) |
+| An escape sequence in a row's text that fzf takes out made the row unpickable | A row's own control characters are sent as spaces |
+| The device-name refusal covered only one of the callback's two forms | It is applied to the final file name |
+| Health printed the catalogue's problem lines (the Python's did not); the preview's `runs:` line was a second rendering; two copies of the asking rule; an unused parameter; the hand-off variables reached fzf, the editor and the pager | Each corrected |
+| Tests that could not fail for their stated reason (a comment about `WS_OUT` in the wrapper test; a case named for the wrong refusal; a sentence about `--select-1`) | Reworded or renamed; `WS_OUT`, `WS_SHELL` and the hand-off depth are now recorded for a forwarded pick |
+| Gaps: the shipped catalogue was not held to `validate`; nothing compared the world after a pick that replaces the process | Tests added |
+
+Left as they are, and stated: an option in a person's own fzf settings that accepts a row
+without showing the picker (`--select-1`) still does, as with the Python (the row is one
+that was sent, and a change still asks); a search typed as the exact text of a whole row
+together with options that alter what fzf prints could be taken for that row; `_preview`
+stays behind the pin guard, as the plan's table says, at about 0.3 ms a callback. Not
+checkable by the reviewer: anything on Windows, which is CI's.
+
+### Size
+
+`crates/ws/src`: +2,835 lines in 14 files (five new modules, about 800 of the lines their
+own unit tests). `crates/ws/tests`: +2,589 lines of tests and harness, and 156 snapshot
+files. `scripts/ws/tests`: +510. The stage was kept as one pull request: the picker, the
+previews, the health picker and the gate all stand on `dispatch::validate` and are tested
+through one harness. If it is too large to review as one, the seam is the health picker
+and the gate change, which could be a second release.

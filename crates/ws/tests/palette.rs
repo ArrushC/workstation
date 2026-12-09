@@ -220,7 +220,7 @@ fn a_malformed_action_is_refused_before_anything_happens() {
             "the program itself would be whatever is picked",
         ),
         (
-            "reserved-id-shape",
+            "placeholder-after-a-place",
             "kind = \"read\"\nrun = [\"mise\", \"{repo}{nothing}\"]",
             "{nothing} is not something ws fills in",
         ),

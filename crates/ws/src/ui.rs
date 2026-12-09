@@ -68,12 +68,40 @@ pub fn fzf_row(rows: &[String], how: &Fzf) -> Row {
     let lines: Vec<String> = rows
         .iter()
         .enumerate()
-        .map(|(n, text)| format!("{n}\t{}", text.replace(['\t', '\n', '\r'], " ")))
+        .map(|(n, text)| format!("{n}\t{}", plain_row(text)))
         .collect();
     match fzf_output(&lines, how) {
         None => Row::Nothing,
         Some(printed) => chosen_row(&lines, &printed),
     }
+}
+
+/// A row's text as it is sent: every control character made a space, except the colour
+/// sequences this program writes itself (`ESC [ <digits and ;> m`). What a title, a task's
+/// description or a health row may hold (a tab, a line break, an escape sequence fzf would
+/// take out or act on) can then neither draw on the terminal nor make the row that comes
+/// back differ from the row that was sent.
+fn plain_row(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        if c == '\x1b' && chars.get(at + 1) == Some(&'[') {
+            let body = chars[at + 2..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit() || **c == ';')
+                .count();
+            if chars.get(at + 2 + body) == Some(&'m') {
+                out.extend(&chars[at..at + 3 + body]);
+                at += 3 + body;
+                continue;
+            }
+        }
+        out.push(if c.is_control() { ' ' } else { c });
+        at += 1;
+    }
+    out
 }
 
 /// The row that `printed` (fzf's output) names, among `lines` (what fzf was given).
@@ -181,6 +209,14 @@ fn fzf_output(lines: &[String], how: &Fzf) -> Option<String> {
     for name in crate::forward::HAND_OFF_ENV {
         run.env_remove(name);
     }
+    // fzf hands the preview command to `$SHELL` when that is set. The command is quoted
+    // for one shell: `sh` on Unix, `cmd` (fzf's own choice with no `SHELL`) on Windows. So
+    // that is the shell fzf is given, whatever the person's own is.
+    if cfg!(windows) {
+        run.env_remove("SHELL");
+    } else if Path::new("/bin/sh").exists() {
+        run.env("SHELL", "/bin/sh");
+    }
     let mut child = run
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -197,21 +233,25 @@ fn fzf_output(lines: &[String], how: &Fzf) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// `text` without the colour sequences fzf takes out of a row before it prints it.
+/// `text` without the colour sequences fzf takes out of a row before it prints it: the
+/// ones `plain_row` lets through, `ESC [ <digits and ;> m`.
 fn without_colour(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' && chars.peek() == Some(&'[') {
-            chars.next();
-            for c in chars.by_ref() {
-                if c.is_ascii_alphabetic() {
-                    break;
-                }
+    let mut at = 0;
+    while at < chars.len() {
+        if chars[at] == '\x1b' && chars.get(at + 1) == Some(&'[') {
+            let body = chars[at + 2..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit() || **c == ';')
+                .count();
+            if chars.get(at + 2 + body) == Some(&'m') {
+                at += 3 + body;
+                continue;
             }
-        } else {
-            out.push(c);
         }
+        out.push(chars[at]);
+        at += 1;
     }
     out
 }
@@ -419,6 +459,26 @@ mod tests {
             assert_eq!(row_number(not, 3), None, "{not:?}");
         }
         assert_eq!(row_number("0", 0), None);
+    }
+
+    #[test]
+    fn a_row_is_sent_without_anything_that_could_draw_or_be_taken_out() {
+        assert_eq!(plain_row("a\tb\nc\rd"), "a b c d");
+        // This program's own colours stay; they are what fzf takes out again.
+        let painted = "\x1b[33mchange\x1b[0m title \x1b[2;1mdim\x1b[0m";
+        assert_eq!(plain_row(painted), painted);
+        assert_eq!(without_colour(painted), "change title dim");
+        // Anything else that begins with an escape, or is a control character, is a space.
+        for (text, sent) in [
+            ("a\x1b]8;;http://x\x1b\\b", "a ]8;;http://x \\b"),
+            ("a\x1b[2Kb", "a [2Kb"),
+            ("a\x1b[31", "a [31"),
+            ("ab\x08c", "ab c"),
+            ("a\x07b\x0eb\u{9b}1m", "a b b 1m"),
+        ] {
+            assert_eq!(plain_row(text), sent, "{text:?}");
+            assert_eq!(without_colour(&plain_row(text)), sent, "{text:?}");
+        }
     }
 
     #[test]

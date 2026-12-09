@@ -513,9 +513,11 @@ esac''')
 
     def test_a_persons_own_fzf_options_cannot_change_what_is_run(self) -> None:
         # Options a person may have set for every fzf: the search typed is printed before
-        # the row, several rows may be marked, a single match is taken at once. ws acts only
-        # on a line that is, whole, one of the rows it sent; here the search is "1", which
-        # is also the number of another row (Dotfile status), and Tab marks a second row.
+        # the row, and several rows may be marked. ws acts only on a line that is, whole, one
+        # of the rows it sent; here the search is "1", which is also the number of another
+        # row (Dotfile status), and Tab marks a second row. (An option that accepts a row
+        # without showing the picker, such as --select-1, is the person's own choice of how
+        # their fzf answers: the row is still one that was sent, and a change still asks.)
         os.environ["FZF_DEFAULT_OPTS"] = "--print-query --multi --bind tab:toggle+down"
         t = self.tty()
         t.expect(r"ws> ")

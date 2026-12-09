@@ -433,7 +433,7 @@ pub const CASES: &[Case] = &[
         "zsh",
         ["no-such-word-anywhere"],
         nothing,
-        Everywhere
+        PerOs
     ),
     case!("palette-list-empty-word", "zsh", [""], nothing, PerOs),
     case!(
