@@ -134,6 +134,10 @@ $script:argvRecorder = ''
 # WS_NONINTERACTIVE is not 1), and its process id. It never opens one.
 # `<name>.sleep-from` holding `N S` makes its Nth start and every later one wait S seconds
 # (a program that does not finish, from some start on).
+# `<name>.spawn` holding a program's path makes it start that program (with the one argument
+# `spawned`, its own input, output and environment) and wait for it: a program that hands
+# its work to another, as ws does to its Python. With `<name>.spawn-nowait` too it does not
+# wait: what it started outlives it, holding its output.
 function New-ArgvRecorder {
     param([Parameter(Mandatory)][string]$Path)
     $dir = Split-Path -Parent $Path
@@ -151,6 +155,9 @@ if [ -f "$d/$me.probe" ]; then
   in=$(kind 0); out=$(kind 1); would=no
   [ "$in" = char ] && [ "$out" = char ] && [ "${WS_NONINTERACTIVE-}" != 1 ] && would=would
   printf 'noninteractive=[%s] stdin=%s stdout=%s picker=%s pid=%s\n' "${WS_NONINTERACTIVE-}" "$in" "$out" "$would" "$$" >>"$d/$me.seen"
+fi
+if [ -f "$d/$me.spawn" ]; then
+  if [ -f "$d/$me.spawn-nowait" ]; then "$(cat "$d/$me.spawn")" spawned & else "$(cat "$d/$me.spawn")" spawned; fi
 fi
 [ -f "$d/$me.sleep" ] && sleep "$(cat "$d/$me.sleep")"
 if [ -f "$d/$me.sleep-from" ]; then
@@ -217,6 +224,13 @@ public static class ArgvRecorder {
             string kin = Kind(-10), kout = Kind(-11);
             string would = (kin == "char" && kout == "char" && non != "1") ? "would" : "no";
             Append(Path.Combine(dir, me + ".seen"), "noninteractive=[" + non + "] stdin=" + kin + " stdout=" + kout + " picker=" + would + " pid=" + System.Diagnostics.Process.GetCurrentProcess().Id + "\n");
+        }
+        string sp = Path.Combine(dir, me + ".spawn");
+        if (File.Exists(sp)) {
+            System.Diagnostics.ProcessStartInfo child = new System.Diagnostics.ProcessStartInfo(File.ReadAllText(sp).Trim(), "spawned");
+            child.UseShellExecute = false;
+            System.Diagnostics.Process started = System.Diagnostics.Process.Start(child);
+            if (!File.Exists(Path.Combine(dir, me + ".spawn-nowait"))) { started.WaitForExit(); }
         }
         string w = Path.Combine(dir, me + ".sleep");
         if (File.Exists(w)) { System.Threading.Thread.Sleep(int.Parse(File.ReadAllText(w).Trim()) * 1000); }

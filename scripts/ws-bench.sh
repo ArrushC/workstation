@@ -26,12 +26,16 @@
 # detects one. Every program it starts, for the comparison, the count and the timing alike:
 #   - has WS_NONINTERACTIVE=1 in its own environment (never in the caller's), which ws and
 #     its Python both obey whatever their output is;
-#   - has its input closed and its output on a pipe or a file, never a terminal or the null
-#     device (hyperfine --input null --output pipe; a hyperfine without those is refused);
-#   - runs in a session of its own under a deadline (--deadline, 300 s by default): one that
-#     has not finished by then is recorded (<name>.timeout: the processes of that session),
-#     stopped as a session, never by name, and the run fails.
-# Time only commands that end by themselves; a picker never does.
+#   - has its input closed and its output on a pipe or a file, never a terminal (hyperfine
+#     --input null --output pipe; a hyperfine without those is refused);
+#   - runs in a session of its own under a deadline (--deadline, 300 s by default, for one
+#     start by this script: a whole hyperfine run of a case is one start, so raise it for a
+#     slow case): one that has not finished by then is recorded (<name>.timeout: the
+#     session's processes and the end of what it had written), stopped as a session, never
+#     by name, and the run fails. Interrupting this script stops what it has running too.
+#     (A descendant that makes a session of its own is beyond this: nothing ws starts does.)
+# That holds for the starts that only ask a version or a path as well. Time only commands
+# that end by themselves; a picker never does.
 #
 # The method (hyperfine -N, 5 warm-ups, 40 runs, the output read from a pipe and discarded)
 # is otherwise the one the phase 1 measurements used. scripts/ws-bench-report.py turns the
@@ -78,9 +82,82 @@ ws=${ws:-$HOME/.local/bin/ws}
 hf=${WS_BENCH_HYPERFINE:-$(command -v hyperfine || true)}
 [ -n "$hf" ] || die "hyperfine is not on PATH"
 command -v setsid >/dev/null || die "setsid is needed to supervise what is timed, and is not on PATH"
+work=$(mktemp -d) || die "no temporary directory"
+diag=$work # where a start that did not finish is written down; the --out directory once it exists
+cur=""     # the session this script has running, if any
+failed=0
+
+# Stop a session this script started: its process group, and every process still in the
+# session (one that made a group of its own is in neither otherwise).
+stop_session() { # <leader pid>
+  local pids
+  pids=$(ps -o pid= -g "$1" 2>/dev/null | tr '\n' ' ')
+  kill -TERM -- "-$1" 2>/dev/null
+  # shellcheck disable=SC2086
+  [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
+  sleep 1
+  kill -KILL -- "-$1" 2>/dev/null
+  # shellcheck disable=SC2086
+  [ -z "$pids" ] || kill -KILL $pids 2>/dev/null
+}
+# Interrupted, hung up on or ended from outside: what is running goes with this script.
+# (Each start is in a session of its own, so the terminal's Ctrl-C does not reach it.)
+trap '[ -z "$cur" ] || stop_session "$cur"; rm -rf "$work"; exit 130' INT TERM HUP
+trap 'rm -rf "$work"' EXIT
+
+# Start a program as this script starts every one: told it has nobody to ask, its input
+# closed, its output in files, in a session of its own, and for no longer than the
+# deadline. Past it, the session's processes and the end of what it wrote are written down
+# and the session is stopped.
+supervised() { # <name> <stdout file> <stderr file> <program> [args...]
+  local name=$1 so=$2 se=$3 pid waited=0 rc
+  shift 3
+  WS_NONINTERACTIVE=1 setsid "$@" >"$so" 2>"$se" </dev/null &
+  pid=$!
+  cur=$pid
+  # (jobs -r, not kill -0: once bash has collected the child its number may be another's.)
+  while [ -n "$(jobs -rp)" ]; do
+    if [ "$waited" -ge $((deadline * 10)) ]; then
+      {
+        echo "not finished after $deadline s: $*"
+        ps -o pid=,ppid=,etimes=,args= -g "$pid" 2>/dev/null
+        for f in "$so" "$se"; do
+          [ -f "$f" ] && [ -s "$f" ] && echo "-- the end of what it wrote to $(basename "$f"):" && tail -c 2000 "$f"
+        done
+      } >"$diag/$name.timeout" 2>/dev/null
+      stop_session "$pid"
+      wait "$pid" 2>/dev/null
+      cur=""
+      echo "ws-bench: $name did not finish within $deadline s and was stopped (see $diag/$name.timeout)" >&2
+      return 124
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+  rc=$?
+  cur=""
+  return "$rc"
+}
+# The first line a program answers with (its version, a path), started like every other.
+# The answer is left in $REPLY, not printed: a command substitution would run the start in
+# a subshell, out of reach of the trap above.
+answer() { # <name> <program> [args...]
+  local name=$1
+  shift
+  REPLY=""
+  if supervised "$name" "$work/answer.out" "$work/answer.err" "$@" || [ ! -e "$diag/$name.timeout" ]; then
+    REPLY=$(cat "$work/answer.out" "$work/answer.err" 2>/dev/null | head -1)
+  else
+    failed=1
+    REPLY="(did not answer within $deadline s)"
+  fi
+}
+
 # A hyperfine that cannot close a program's input and read its output from a pipe would
 # give it the null device or the terminal: nothing is timed with one.
-hf_help=$("$hf" --help 2>&1 </dev/null) || true
+supervised hyperfine-help "$work/help" /dev/null "$hf" --help || die "hyperfine did not answer --help: nothing is timed"
+hf_help=$(cat "$work/help")
 case $hf_help in
 *--output*pipe*) ;;
 *) die "this hyperfine cannot send a program's output to a pipe (--output pipe): nothing is timed" ;;
@@ -92,51 +169,37 @@ esac
 mise=$(command -v mise || true)
 py=""
 if [ -n "$pyws" ]; then
-  py=${WS_BENCH_PYTHON:-$([ -n "$mise" ] && "$mise" -C "$HOME" which python3 2>/dev/null || command -v python3 || true)}
+  py=${WS_BENCH_PYTHON:-}
+  if [ -z "$py" ] && [ -n "$mise" ]; then
+    answer which-python "$mise" -C "$HOME" which python3
+    py=$REPLY
+  fi
+  [ -x "$py" ] || py=$(command -v python3 || true)
   [ -n "$py" ] || die "--python-ws given, but no python3 was found (WS_BENCH_PYTHON names one)"
 fi
 mkdir -p "$out" || die "cannot create $out"
 out=$(cd "$out" && pwd) || die "cannot enter $out" # absolute: a child may change directory
-failed=0
+diag=$out
+rm -f "$out/$label@"*.timeout
 # A path as one word of hyperfine's command line, whatever is in it.
 q() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 
-{
-  echo "label: $label"
-  echo "ws: $("$ws" --version 2>&1 | head -1)"
-  [ -z "$mise" ] || echo "mise: $("$mise" --version 2>/dev/null | head -1)"
-  [ -z "$py" ] || echo "python: $("$py" --version 2>&1)"
-  echo "hyperfine: $("$hf" --version 2>&1 | head -1)"
-  echo "kernel: $(uname -sr | sed 's/-.*//')  cpus: $(nproc 2>/dev/null || echo '?')"
-  echo "runs: $runs  warmup: $warmup"
-} >"$out/$label@host.txt"
-
-# Start a program as this script starts every one: told it has nobody to ask, its input
-# closed, its output in files, in a session of its own, and for no longer than the
-# deadline. Past it, the session's processes are written down and the session is stopped.
-supervised() { # <name> <stdout file> <stderr file> <program> [args...]
-  local name=$1 so=$2 se=$3 pid waited=0
-  shift 3
-  WS_NONINTERACTIVE=1 setsid "$@" >"$so" 2>"$se" </dev/null &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$waited" -ge $((deadline * 10)) ]; then
-      {
-        echo "not finished after $deadline s: $*"
-        ps -o pid=,ppid=,etimes=,args= -g "$pid" 2>/dev/null
-      } >"$out/$name.timeout"
-      kill -TERM -- "-$pid" 2>/dev/null
-      sleep 1
-      kill -KILL -- "-$pid" 2>/dev/null
-      wait "$pid" 2>/dev/null
-      echo "ws-bench: $name did not finish within $deadline s and was stopped (see $out/$name.timeout)" >&2
-      return 124
-    fi
-    sleep 0.1
-    waited=$((waited + 1))
-  done
-  wait "$pid"
-}
+answer "$label@host-ws" "$ws" --version
+host="label: $label
+ws: $REPLY"
+if [ -n "$mise" ]; then
+  answer "$label@host-mise" "$mise" --version
+  host="$host
+mise: $REPLY"
+fi
+if [ -n "$py" ]; then
+  answer "$label@host-python" "$py" --version
+  host="$host
+python: $REPLY"
+fi
+answer "$label@host-hyperfine" "$hf" --version
+printf '%s\nhyperfine: %s\nkernel: %s  cpus: %s\nruns: %s  warmup: %s  deadline: %s s\n' "$host" "$REPLY" \
+  "$(uname -sr | sed 's/-.*//')" "$(nproc 2>/dev/null || echo '?')" "$runs" "$warmup" "$deadline" >"$out/$label@host.txt"
 
 time_it() { # <name> <command line>
   supervised "$1" /dev/null "$out/$1.err" "$hf" -N --warmup "$warmup" --runs "$runs" --ignore-failure \
@@ -166,7 +229,7 @@ count() { # <name> <program> [args...]
   local name=$1
   shift
   : >"$out/$name.mise-calls"
-  WS_BENCH_MISE_CALLS="$out/$name.mise-calls" PATH="$shim:$PATH" supervised "$name.count" /dev/null /dev/null "$@" || [ $? -ne 124 ] || failed=1
+  WS_BENCH_MISE_CALLS="$out/$name.mise-calls" PATH="$shim:$PATH" supervised "$name.count" "$work/count.out" "$work/count.err" "$@" || [ ! -e "$out/$name.count.timeout" ] || failed=1
 }
 
 : >"$out/$label@compare.txt"
@@ -178,7 +241,7 @@ for c in "$@"; do
   set -f && set -- $args && set +f
   supervised "$label@$name@ws.compare" "$out/.ws.out" "$out/.ws.err" "$ws" "$@"
   ws_rc=$?
-  if [ "$ws_rc" -eq 124 ] && [ -e "$out/$label@$name@ws.compare.timeout" ]; then
+  if [ -e "$out/$label@$name@ws.compare.timeout" ]; then
     echo "$name: ws did not finish within $deadline s (not timed)" >>"$out/$label@compare.txt"
     failed=1
     continue
@@ -187,7 +250,7 @@ for c in "$@"; do
   if [ -n "$py" ]; then
     supervised "$label@$name@python.compare" "$out/.py.out" "$out/.py.err" "$py" "$pyws" "$@"
     py_rc=$?
-    if [ "$py_rc" -eq 124 ] && [ -e "$out/$label@$name@python.compare.timeout" ]; then
+    if [ -e "$out/$label@$name@python.compare.timeout" ]; then
       echo "$line; python did not finish within $deadline s (not timed)" >>"$out/$label@compare.txt"
       failed=1
       continue

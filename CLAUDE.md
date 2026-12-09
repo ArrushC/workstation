@@ -382,7 +382,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   terminal detection: every program they start, compared, counted or timed, gets `WS_NONINTERACTIVE=1`
   in its own environment, a closed input, its output on a pipe (`hyperfine --input null --output pipe`;
   a hyperfine without them is refused) and a deadline, past which that process tree (never a name)
-  is written down and stopped and the run fails (`test-ws-bench.{sh,ps1}`; `New-ArgvRecorder`'s
+  is written down, with what it had written, and stopped and the run fails; the starts that only ask
+  a version or a path are no exception, a program whose output is still held open by something it
+  started has not finished, and interrupting `ws-bench.sh` stops what it has running (`test-ws-bench.{sh,ps1}`; `New-ArgvRecorder`'s
   `.probe` records what a start would have done). A picker-capable command is measured only in a
   scratch home, checkout, state, configuration, working and temporary directory with scratch mise
   directories, never on a live one.

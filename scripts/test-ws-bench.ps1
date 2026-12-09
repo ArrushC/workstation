@@ -34,6 +34,7 @@ $ext = if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' }
 $ws = New-ArgvRecorder (Join-Path $bin "ws$ext")
 $py = New-ArgvRecorder (Join-Path $bin "py$ext")
 $hf = New-ArgvRecorder (Join-Path $bin "hyperfine$ext")
+$child = New-ArgvRecorder (Join-Path $bin "child$ext")   # what another stand-in may start
 $wsPy = Join-Path $tmp 'ws.py'
 New-TestFile $wsPy '# stands in for scripts/ws/ws.py: the recorder named py is the interpreter'
 $systemPath = if ($env:OS -eq 'Windows_NT') { Join-Path $env:SystemRoot 'System32' } else { '/usr/bin:/bin' }
@@ -41,7 +42,7 @@ $systemPath = if ($env:OS -eq 'Windows_NT') { Join-Path $env:SystemRoot 'System3
 # What a hyperfine that can be used says for --help (the stand-in prints it for every call).
 $hfHelp = "      --output <WHERE>  null, pipe, inherit`n      --input <WHERE>  null`n"
 function Set-Says([string]$Name, [string]$Out = '', [string]$Err = '', [int]$Exit = 0) {
-    foreach ($kind in 'stdout', 'stderr', 'exit', 'calls', 'seen', 'probe', 'sleep-from') { Remove-Item -LiteralPath (Join-Path $rec "$Name.$kind") -ErrorAction SilentlyContinue }
+    foreach ($kind in 'stdout', 'stderr', 'exit', 'calls', 'seen', 'probe', 'sleep-from', 'spawn', 'spawn-nowait') { Remove-Item -LiteralPath (Join-Path $rec "$Name.$kind") -ErrorAction SilentlyContinue }
     if ($Name -eq 'hyperfine' -and -not $Out) { $Out = $hfHelp }
     if ($Out) { [System.IO.File]::WriteAllText((Join-Path $rec "$Name.stdout"), $Out) }
     if ($Err) { [System.IO.File]::WriteAllText((Join-Path $rec "$Name.stderr"), $Err) }
@@ -254,7 +255,7 @@ Test-Case 'a start that does not finish is stopped at the deadline, the run fail
     $r = Invoke-Bench 'static|complete re' -Deadline 3
     $watch.Stop()
     Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
-    Assert ($watch.Elapsed.TotalSeconds -lt 90) "it took $([int]$watch.Elapsed.TotalSeconds) s"
+    Assert ($watch.Elapsed.TotalSeconds -lt 45) "it took $([int]$watch.Elapsed.TotalSeconds) s"
     Assert ($r.Said -match 'did not finish within 3 s and was stopped') "said: $($r.Said)"
     Assert ($r.Said -notmatch 'ws-bench: t written') "it reported success: $($r.Said)"
     $seen = Get-Seen 'hyperfine'
@@ -271,6 +272,67 @@ Test-Case 'a case whose own program does not finish is stopped before anything i
     Assert ($r.Compare.Count -eq 1 -and $r.Compare[0] -match 'ws did not finish within 3 s \(not timed\)$') "compare: $($r.Compare -join ' ; ')"
     Assert (@(Get-Timed).Count -eq 0) 'it was timed anyway'
     Assert (@(Get-Seen 'ws' | Where-Object { Test-Running $_ }).Count -eq 0) 'the program is still running'
+}
+
+Test-Case 'what a started program starts in turn is told the same: a forwarded command''s Python' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Says child; Set-Probe child
+    New-TestFile (Join-Path $rec 'ws.spawn') $child
+    $r = Invoke-Bench 'static|complete re'
+    Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
+    $seen = Get-Seen 'child'
+    Assert ($seen.Count -ge 2) "the program under ws was started $($seen.Count) time(s)"
+    $odd = @($seen | Where-Object { $_ -notmatch '^noninteractive=\[1\] stdin=pipe stdout=pipe picker=no ' })
+    Assert ($odd.Count -eq 0) "it was started otherwise: $($odd -join ' ; ')"
+}
+
+Test-Case 'a stopped start takes what it started with it' {
+    # hyperfine's stand-in starts a program and waits for it; from its third start that
+    # program waits two minutes. Both must be gone at the deadline, not only the first.
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Says child; Set-Probe child, hyperfine
+    New-TestFile (Join-Path $rec 'hyperfine.spawn') $child
+    New-TestFile (Join-Path $rec 'child.sleep-from') '3 120'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $r = Invoke-Bench 'static|complete re' -Deadline 3
+    $watch.Stop()
+    Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
+    Assert ($watch.Elapsed.TotalSeconds -lt 60) "it took $([int]$watch.Elapsed.TotalSeconds) s"
+    Start-Sleep -Milliseconds 500
+    $left = @((Get-Seen 'child') + (Get-Seen 'hyperfine') | Where-Object { Test-Running $_ })
+    Assert ($left.Count -eq 0) "still running: $($left -join ' ; ')"
+    $record = Get-ChildItem -LiteralPath $tmp -Recurse -Filter '*.timeout' | Sort-Object LastWriteTime | Select-Object -Last 1
+    Assert ($record -and (Get-Content -LiteralPath $record.FullName -Raw) -match 'child') "the record does not name what was under it: $($record.FullName)"
+}
+
+Test-Case 'a program that ends while something it started still holds its output has not finished' {
+    # ws's stand-in starts a program that waits two minutes and ends at once itself: its
+    # exit is seen, its output never closes. The deadline covers that too.
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Says child; Set-Probe child
+    New-TestFile (Join-Path $rec 'child.sleep-from') '2 120'       # the start under `ws --version` is quick; the case's waits
+    New-TestFile (Join-Path $rec 'ws.spawn') $child
+    New-TestFile (Join-Path $rec 'ws.spawn-nowait') 'x'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $r = Invoke-Bench 'static|complete re' -Deadline 4
+    $watch.Stop()
+    Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
+    Assert ($watch.Elapsed.TotalSeconds -lt 60) "it took $([int]$watch.Elapsed.TotalSeconds) s"
+    Assert ($r.Compare.Count -eq 1 -and $r.Compare[0] -match 'ws did not finish within 4 s \(not timed\)$') "compare: $($r.Compare -join ' ; ')"
+    if ($env:OS -eq 'Windows_NT') {
+        # Found by its parent's id, which Windows keeps after the parent has ended.
+        Start-Sleep -Milliseconds 500
+        $left = @(Get-Seen 'child' | Where-Object { Test-Running $_ })
+        Assert ($left.Count -eq 0) "what it started is still running: $($left -join ' ; ')"
+    } else {
+        Get-Seen 'child' | ForEach-Object { if ($_ -match 'pid=(\d+)$') { Stop-Process -Id ([int]$Matches[1]) -Force -ErrorAction SilentlyContinue } }
+    }
+}
+
+Test-Case 'a version that is never answered fails the run' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Probe ws
+    New-TestFile (Join-Path $rec 'ws.sleep-from') '1 120'
+    $r = Invoke-Bench 'static|complete re' -Deadline 2
+    Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
+    Assert ($r.Said -notmatch 'ws-bench: t written') "it reported success: $($r.Said)"
+    Assert (@(Get-Seen 'ws' | Where-Object { Test-Running $_ }).Count -eq 0) 'still running'
 }
 
 Test-Case 'the caller''s environment is as it was afterwards' {
@@ -334,11 +396,22 @@ if ($realHyperfine) {
         $r = Invoke-Bench 'static|complete re' -Hyperfine $realHyperfine -Deadline 4
         $watch.Stop()
         Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
-        Assert ($watch.Elapsed.TotalSeconds -lt 120) "it took $([int]$watch.Elapsed.TotalSeconds) s"
+        Assert ($watch.Elapsed.TotalSeconds -lt 60) "it took $([int]$watch.Elapsed.TotalSeconds) s"
         Assert ($r.Said -match 'did not finish within 4 s and was stopped') "said: $($r.Said)"
         Start-Sleep -Milliseconds 500
         $left = @(Get-Seen 'ws' | Where-Object { Test-Running $_ })
         Assert ($left.Count -eq 0) "the timed program is still running: $($left -join ' ; ')"
+    }
+
+    Test-Case 'with the real hyperfine: what a timed program starts in turn is told the same and given the same pipe' {
+        Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says child; Set-Probe child
+        New-TestFile (Join-Path $rec 'ws.spawn') $child
+        $r = Invoke-Bench 'static|complete re' -Hyperfine $realHyperfine
+        Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
+        $seen = Get-Seen 'child'
+        Assert ($seen.Count -ge 5) "the program under ws was started $($seen.Count) time(s)"
+        $odd = @($seen | Where-Object { $_ -notmatch '^noninteractive=\[1\] stdin=(pipe|char|other|null) stdout=pipe picker=no ' })
+        Assert ($odd.Count -eq 0) "it was started otherwise: $($odd -join ' ; ')"
     }
 
     Test-Case 'with the real hyperfine: every start, compared or timed, had the same arguments' {

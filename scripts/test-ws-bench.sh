@@ -11,7 +11,7 @@ set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)" || exit 1
-trap 'rm -rf "$T"' EXIT
+trap '[ -n "${KEEP_T-}" ] || rm -rf "$T"' EXIT
 pass=0
 fail=0
 ok() { pass=$((pass + 1)); }
@@ -34,7 +34,12 @@ cat >"$T/bin/hyperfine" <<'EOS'
 [ "${1-}" = --help ] && exit 0
 tty=no && { [ -t 0 ] || [ -t 1 ]; } && tty=yes
 echo "noninteractive=[${WS_NONINTERACTIVE-}] tty=$tty pid=$$ args=$*" >>"$HYPERFINE_LOG.seen"
-[ -n "${HYPERFINE_STALLS-}" ] && sleep 120
+if [ -n "${HYPERFINE_STALLS-}" ]; then
+  # Waits on a program of its own, as hyperfine waits on what it times.
+  sleep 120 &
+  echo "$!" >"$HYPERFINE_LOG.child"
+  wait
+fi
 while [ $# -gt 1 ]; do
   case $1 in
   --export-json) json=$2 && shift ;;
@@ -47,20 +52,25 @@ printf '{"results":[{"command":"x","summary":{"time_wall_clock":{"unit":"second"
 EOS
 cat >"$T/home/.local/bin/ws" <<'EOS'
 #!/bin/sh
-[ "$1" = --version ] && echo "ws 9.9.9 (test)" && exit 0
 # How it was started, as a program that opens a picker for a person would judge it.
 tty=no && { [ -t 0 ] || [ -t 1 ]; } && tty=yes
 would=no && [ -t 0 ] && [ -t 1 ] && [ "${WS_NONINTERACTIVE-}" != 1 ] && would=would
 echo "noninteractive=[${WS_NONINTERACTIVE-}] tty=$tty picker=$would pid=$$ args=$*" >>"${WS_SEEN:-/dev/null}"
+[ -n "${WS_VERSION_STALLS-}" ] && [ "$1" = --version ] && sleep 120
+[ "$1" = --version ] && echo "ws 9.9.9 (test)" && exit 0
+# What it hands on to (as ws does to its Python) is started the same way.
+[ -z "${WS_SEEN-}" ] || sh -c 'echo "noninteractive=[${WS_NONINTERACTIVE-}] tty=$( { [ -t 0 ] || [ -t 1 ]; } && echo yes || echo no)" >>"$WS_SEEN.under"'
+[ -n "${WS_SAYS_THEN_STALLS-}" ] && [ "$1" = "$WS_SAYS_THEN_STALLS" ] && echo "said before waiting" && sleep 120
 [ -n "${WS_STALLS-}" ] && [ "$1" = "$WS_STALLS" ] && sleep 120
-# From its Nth start on (a program that the comparison finds well and the timing does not).
-[ -n "${WS_STALLS_FROM-}" ] && [ "$(wc -l <"$WS_SEEN")" -ge "$WS_STALLS_FROM" ] && sleep 120
+# From its Nth start with these arguments on (a program that the comparison finds well
+# and the timing does not).
+[ -n "${WS_STALLS_FROM-}" ] && [ "$(grep -c " args=$*\$" "$WS_SEEN")" -ge "$WS_STALLS_FROM" ] && sleep 120
 echo "ws ran: $*"
 mise -C "$HOME" dot status --json >/dev/null
 exit 0
 EOS
-printf '#!/bin/sh\ncase "$*" in *"which python3"*) echo "%s/bin/python3";; --version) echo "2026.12.0 test";; esac\nexit 0\n' "$T" >"$T/bin/mise"
-printf '#!/bin/sh\n[ "$1" = --version ] && echo "Python 3.14.0" && exit 0\n[ "$1" = -c ] && exit 0\nshift\necho "ws ran: $*"\nexit 0\n' >"$T/bin/python3"
+printf '#!/bin/sh\necho "noninteractive=[${WS_NONINTERACTIVE-}] tty=$( { [ -t 0 ] || [ -t 1 ]; } && echo yes || echo no) args=$*" >>"${WS_SEEN:-/dev/null}.mise"\ncase "$*" in *"which python3"*) echo "%s/bin/python3";; --version) echo "2026.12.0 test";; esac\nexit 0\n' "$T" >"$T/bin/mise"
+printf '#!/bin/sh\necho "noninteractive=[${WS_NONINTERACTIVE-}] tty=$( { [ -t 0 ] || [ -t 1 ]; } && echo yes || echo no) args=$*" >>"${WS_SEEN:-/dev/null}.python"\n[ "$1" = --version ] && echo "Python 3.14.0" && exit 0\n[ "$1" = -c ] && exit 0\nshift\necho "ws ran: $*"\nexit 0\n' >"$T/bin/python3"
 printf 'print("the python")\n' >"$T/ws.py"
 chmod +x "$T/bin/"* "$T/home/.local/bin/ws"
 bench() { HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" "$@"; }
@@ -108,7 +118,7 @@ check "...and neither side of that case is timed" [ ! -e "$T/three/c@help@ws.jso
 # A space in a path is one word to hyperfine, and a label with hyphens stays one label.
 mkdir -p "$T/sp ace/home/.local/bin"
 cp "$T/home/.local/bin/ws" "$T/sp ace/home/.local/bin/ws"
-printf '#!/bin/sh\n[ "$1" = --version ] && echo "Python 3.14.0" && exit 0\n[ "$1" = -c ] && exit 0\nshift\necho "ws ran: $*"\nexit 0\n' >"$T/bin/python3"
+printf '#!/bin/sh\necho "noninteractive=[${WS_NONINTERACTIVE-}] tty=$( { [ -t 0 ] || [ -t 1 ]; } && echo yes || echo no) args=$*" >>"${WS_SEEN:-/dev/null}.python"\n[ "$1" = --version ] && echo "Python 3.14.0" && exit 0\n[ "$1" = -c ] && exit 0\nshift\necho "ws ran: $*"\nexit 0\n' >"$T/bin/python3"
 : >"$T/hf.log"
 HOME="$T/sp ace/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" bash "$ROOT/scripts/ws-bench.sh" \
   --label pr-before --out "$T/four" --runs 3 -- 'help|help' >/dev/null 2>&1
@@ -127,18 +137,29 @@ WS_BENCH_HYPERFINE="$T/bin/hyperfine-fails" bench --label x --out "$T/five" --ru
 check "a hyperfine that fails makes the run fail" [ $? -eq 1 ]
 
 # Nothing started can take itself to be at a terminal.
-: >"$T/ws.seen"
-: >"$T/hf.log.seen"
+rm -f "$T"/ws.seen* "$T/hf.log.seen"
 unset WS_NONINTERACTIVE
-bench --label n --out "$T/six" --python-ws "$T/ws.py" --runs 3 -- 'help|help' >/dev/null 2>&1
-check "a run for the checks below succeeds" [ $? -eq 0 ]
-check "the binary was started for the comparison and the count" [ "$(wc -l <"$T/ws.seen")" -ge 2 ]
-check "every start of it was told it has nobody to ask, and had no terminal" [ -z "$(grep -v '^noninteractive=\[1\] tty=no picker=no ' "$T/ws.seen")" ]
-check "hyperfine was started with nobody to ask and no terminal" [ -z "$(grep -v '^noninteractive=\[1\] tty=no ' "$T/hf.log.seen")" ]
-check "hyperfine is told to close the input and read the output from a pipe, every time" \
-  [ "$(grep -c -- '--input null --output pipe' "$T/hf.log.seen")" -eq "$(wc -l <"$T/hf.log.seen")" ]
-check "the caller's environment is not changed" [ -z "${WS_NONINTERACTIVE-}" ]
-check "the script exports nothing of it" [ -z "$(grep -n 'export.*WS_NONINTERACTIVE' "$ROOT/scripts/ws-bench.sh")" ]
+# Under a terminal of its own where there is the means (script(1)): then "no terminal" is
+# something the script did, not something the test's own surroundings happened to give.
+run_six="HOME='$T/home' PATH='$T/bin:/usr/bin:/bin' HYPERFINE_LOG='$T/hf.log' WS_SEEN='$T/ws.seen' bash '$ROOT/scripts/ws-bench.sh' --label n --out '$T/six' --python-ws '$T/ws.py' --runs 3 -- 'help|help'"
+if command -v script >/dev/null && script -qec true /dev/null >/dev/null 2>&1; then
+  script -qec "$run_six" /dev/null >/dev/null 2>&1
+  check "a run on a terminal succeeds" [ $? -eq 0 ]
+else
+  echo "  --  no script(1): the run below has no terminal to keep from its programs"
+  bash -c "$run_six" >/dev/null 2>&1
+  check "a run for the checks below succeeds" [ $? -eq 0 ]
+fi
+all_told() { [ -s "$1" ] && [ -z "$(grep -Ev '^noninteractive=\[1\] tty=no( |$)' "$1")" ]; }
+check "the binary was started for its version, the comparison and the count" [ "$(wc -l <"$T/ws.seen")" -ge 3 ]
+check "every start of the binary, its version included, was told it has nobody to ask and had no terminal" all_told "$T/ws.seen"
+check "...and would not have opened a picker" [ -z "$(grep -v 'picker=no' "$T/ws.seen")" ]
+check "every start of the Python, its version included" all_told "$T/ws.seen.python"
+check "every start of mise (its version, the interpreter's path, what a program asks of it)" all_told "$T/ws.seen.mise"
+check "what a started program starts in turn (a forwarded command's Python)" all_told "$T/ws.seen.under"
+check "every start of hyperfine" all_told "$T/hf.log.seen"
+check "hyperfine is told to close the input and read the output from a pipe, every time it times" \
+  [ "$(grep -c -- '--input null --output pipe' "$T/hf.log.seen")" -eq "$(grep -c -- '--command-name' "$T/hf.log.seen")" ]
 
 out=$(HYPERFINE_OLD=1 bench --label x --out "$T/seven" --runs 3 -- 'help|help' 2>&1)
 check "a hyperfine that cannot give a program a pipe is refused" [ $? -eq 2 ]
@@ -150,7 +171,7 @@ check "...before anything is written" [ ! -e "$T/seven" ]
 start=$SECONDS
 out=$(WS_STALLS=help bench --label s --out "$T/eight" --runs 3 --deadline 2 -- 'help|help' 'other|complete op' 2>&1)
 check "a case that does not finish fails the run" [ $? -eq 1 ]
-check "...within the deadline, not after two minutes" [ $((SECONDS - start)) -lt 60 ]
+check "...within the deadline, not after two minutes" [ $((SECONDS - start)) -lt 25 ]
 check "...and says which" grep -q 's@help@ws.compare did not finish within 2 s and was stopped' <<<"$out"
 check "...in the compare file too" grep -q '^help: ws did not finish within 2 s (not timed)$' "$T/eight/s@compare.txt"
 check "...with the processes it stopped written down" grep -q 'not finished after 2 s' "$T/eight/s@help@ws.compare.timeout"
@@ -161,9 +182,39 @@ check "the program that waited is no longer running" sh -c "[ -n '$stalled' ] &&
 start=$SECONDS
 out=$(HYPERFINE_STALLS=1 bench --label h --out "$T/nine" --runs 3 --deadline 2 -- 'help|help' 2>&1)
 check "a hyperfine that does not finish fails the run" [ $? -eq 1 ]
-check "...within the deadline" [ $((SECONDS - start)) -lt 90 ]
+check "...within the deadline" [ $((SECONDS - start)) -lt 25 ]
 waited=$(sed -n 's/.* pid=\([0-9]*\) args=-N .*/\1/p' "$T/hf.log.seen" | tail -1)
 check "...and it is no longer running" sh -c "[ -n '$waited' ] && ! kill -0 '$waited' 2>/dev/null"
+under=$(cat "$T/hf.log.child" 2>/dev/null)
+check "...nor is the program it was waiting on" sh -c "[ -n '$under' ] && ! kill -0 '$under' 2>/dev/null"
+
+# What a stopped program had written is kept with the record of it.
+out=$(WS_SAYS_THEN_STALLS=help bench --label w --out "$T/twelve" --runs 3 --deadline 2 -- 'help|help' 2>&1)
+check "a program that wrote and then waited fails the run" [ $? -eq 1 ]
+check "...and what it had written is in the record" grep -q 'said before waiting' "$T/twelve/w@help@ws.compare.timeout"
+bench --label w --out "$T/twelve" --runs 3 --deadline 2 -- 'help|help' >/dev/null 2>&1
+check "a later run into the same directory that finishes leaves no record of a stall" [ -z "$(find "$T/twelve" -name 'w@*.timeout')" ]
+
+# A version that is never answered is a failure too, not an empty line.
+start=$SECONDS
+WS_VERSION_STALLS=1 bench --label v --out "$T/thirteen" --runs 3 --deadline 2 -- 'help|help' >/dev/null 2>&1
+check "a version that is never answered fails the run" [ $? -eq 1 ]
+check "...and says so in the host file" grep -q '^ws: (did not answer within 2 s)$' "$T/thirteen/v@host.txt"
+
+# Interrupted from outside (a person's Ctrl-C reaches only this script: what it started is
+# in sessions of its own), it takes what it has running with it.
+: >"$T/ws.seen"
+WS_STALLS=help HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" \
+  bash "$ROOT/scripts/ws-bench.sh" --label i --out "$T/fourteen" --runs 3 --deadline 60 -- 'help|help' >/dev/null 2>&1 &
+bench_pid=$!
+for _ in $(seq 100); do grep -q 'args=help$' "$T/ws.seen" && break || sleep 0.1; done
+stalled=$(sed -n 's/.* pid=\([0-9]*\) args=help$/\1/p' "$T/ws.seen" | head -1)
+check "(the program is waiting)" sh -c "[ -n '$stalled' ] && kill -0 '$stalled' 2>/dev/null"
+kill -TERM "$bench_pid"
+wait "$bench_pid"
+check "an interrupted run ends as interrupted" [ $? -eq 130 ]
+sleep 0.3
+check "...and what it had running is stopped with it" sh -c "[ -n '$stalled' ] && ! kill -0 '$stalled' 2>/dev/null"
 
 # With the real hyperfine, where there is one: the timed starts themselves.
 real=$(PATH="${WS_TEST_REAL_PATH:-$PATH}" command -v hyperfine || true)
@@ -175,7 +226,7 @@ if [ -n "$real" ] && "$real" --help 2>/dev/null | grep -q -- '--output'; then
   check "...each told it has nobody to ask, with no terminal" [ -z "$(grep -v '^noninteractive=\[1\] tty=no picker=no ' "$T/ws.seen")" ]
   : >"$T/ws.seen"
   start=$SECONDS
-  # The comparison (the stand-in's first start) passes; hyperfine's own starts wait.
+  # The comparison (the stand-in's first start with the case's words) passes; hyperfine's own starts of it wait.
   out=$(WS_STALLS_FROM=2 WS_BENCH_HYPERFINE="$real" bench --label t --out "$T/eleven" --runs 3 --warmup 0 --deadline 3 -- 'help|help' 2>&1)
   check "with the real hyperfine, a timed program that does not finish fails the run" [ $? -eq 1 ]
   check "...within the deadline" [ $((SECONDS - start)) -lt 90 ]
