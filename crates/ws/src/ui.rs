@@ -70,7 +70,7 @@ pub fn fzf_row(rows: &[String], how: &Fzf) -> Row {
         .enumerate()
         .map(|(n, text)| format!("{n}\t{}", plain_row(text)))
         .collect();
-    match fzf_output(&lines, how) {
+    match fzf_output(&lines, how, ONE_ROW) {
         None => Row::Nothing,
         Some(printed) => chosen_row(&lines, &printed),
     }
@@ -104,35 +104,38 @@ fn plain_row(text: &str) -> String {
     out
 }
 
-/// The row that `printed` (fzf's output) names, among `lines` (what fzf was given).
+/// What a picker of numbered rows must print: the one row accepted, and nothing else. These
+/// options are given after everything else, the person's own `FZF_DEFAULT_OPTS` included,
+/// so they stand: no line with the search typed, no second row, no NUL for a line end.
+/// Everything else of the person's fzf (keys, colours, layout) is left as it is.
+const ONE_ROW: &[&str] = &["--no-print-query", "--no-multi", "--no-print0"];
+
+/// The row that `printed` (fzf's output) names, among `lines` (what fzf was given). The
+/// output is read as one thing and no part of it is skipped: it must be exactly one line,
+/// and that line must be, whole, the row sent under the number it begins with. An option
+/// that still changes what fzf prints (a key's name before the row, part of a row, another
+/// field) therefore gives an answer that is not a row, which is acted on by nobody.
 fn chosen_row(lines: &[String], printed: &str) -> Row {
-    let sent: Vec<String> = lines.iter().map(|line| without_colour(line)).collect();
-    let said: Vec<&str> = printed
-        .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .filter(|line| !line.is_empty())
-        .collect();
-    let chosen: Vec<usize> = said
-        .iter()
-        .filter_map(|line| {
-            let line = without_colour(line);
-            // Its number first, then the whole row under that number.
-            let n = row_number(line.split('\t').next()?, sent.len())?;
-            (sent[n] == line).then_some(n)
-        })
-        .collect();
-    match (chosen.as_slice(), said.first()) {
-        ([one], _) => Row::Chosen(*one),
-        ([], None) => Row::Nothing,
-        ([], Some(first)) => Row::NotOffered(first.to_string()),
-        _ => Row::NotOffered("more than one row".to_string()),
+    let printed = printed.strip_suffix('\n').unwrap_or(printed);
+    let printed = printed.strip_suffix('\r').unwrap_or(printed);
+    if printed.chars().all(|c| matches!(c, '\n' | '\r')) {
+        return Row::Nothing;
+    }
+    let line = without_colour(printed);
+    let chosen = (!line.contains(['\n', '\r']))
+        .then(|| row_number(line.split('\t').next()?, lines.len()))
+        .flatten()
+        .filter(|n| without_colour(&lines[*n]) == line);
+    match chosen {
+        Some(n) => Row::Chosen(n),
+        None => Row::NotOffered(printed.lines().next().unwrap_or_default().to_string()),
     }
 }
 
 /// Run fzf over `id<TAB>display` lines. Only the id comes back, so nothing the picker shows
 /// is ever executed. `None` when cancelled (Esc, Ctrl-C), nothing matched, or fzf is missing.
 pub fn fzf(lines: &[String], how: &Fzf) -> Option<Pick> {
-    let text = fzf_output(lines, how)?;
+    let text = fzf_output(lines, how, &[])?;
     let mut rows = text.split('\n');
     let key = if how.expect.is_empty() {
         String::new()
@@ -174,7 +177,7 @@ fn preview_line(preview: &[String]) -> Option<String> {
 
 /// What fzf printed for these lines, when a row was accepted. `None` when cancelled,
 /// nothing matched, or fzf is missing or could not be started.
-fn fzf_output(lines: &[String], how: &Fzf) -> Option<String> {
+fn fzf_output(lines: &[String], how: &Fzf, last: &[&str]) -> Option<String> {
     let program = process::which("fzf")?;
     let mut run = Command::new(program);
     run.args(["--ansi", "--delimiter", "\t", "--with-nth", "2.."])
@@ -204,6 +207,8 @@ fn fzf_output(lines: &[String], how: &Fzf) -> Option<String> {
     if !how.query.is_empty() {
         run.args(["--query", how.query]);
     }
+    // Last, so that they stand whatever came before, the person's own settings included.
+    run.args(last);
     // fzf, and what it starts for a preview, are not part of the hand-off between ws and
     // its Python.
     for name in crate::forward::HAND_OFF_ENV {
@@ -482,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picker_answer_is_a_whole_row_that_was_sent_or_it_is_nothing() {
+    fn a_picker_answer_is_one_whole_row_that_was_sent_and_nothing_else() {
         let lines: Vec<String> = [
             "0\t\x1b[32mread  \x1b[0m Status  \x1b[2mevery file\x1b[0m  ",
             "1\tchange Record",
@@ -492,18 +497,32 @@ mod tests {
         .map(|line| line.to_string())
         .collect();
         let row = |printed: &str| chosen_row(&lines, printed);
-        // fzf prints the row without its colours; a stand-in may print it with them.
+        // A legitimate row: fzf prints it without its colours; a stand-in may keep them.
         assert_eq!(row("0\tread   Status  every file  \n"), Row::Chosen(0));
         assert_eq!(row(&format!("{}\n", lines[0])), Row::Chosen(0));
         assert_eq!(row("2\tchange Record\r\n"), Row::Chosen(2));
+        assert_eq!(row("1\tchange Record"), Row::Chosen(1));
+        // Nothing printed: nothing chosen.
         assert_eq!(row(""), Row::Nothing);
-        assert_eq!(row("\n\n"), Row::Nothing);
-        // The search the person typed, printed before the row (`--print-query`): it is not
-        // a row, even when it is a row's number, and the row after it is the answer.
-        assert_eq!(row("1\n0\tread   Status  every file  \n"), Row::Chosen(0));
-        assert_eq!(row("status\n1\tchange Record\n"), Row::Chosen(1));
-        // A number with other text, part of a row, a row changed, two rows: none is acted on.
+        assert_eq!(row("\n"), Row::Nothing);
+        // Anything but exactly one row is no answer, whatever else is in it.
         for not in [
+            // the search typed, printed before the row (`--print-query`)
+            "status\n1\tchange Record\n",
+            "1\n0\tread   Status  every file  \n",
+            // a printed search that is itself a whole row, before a row fzf altered
+            "1\tchange Record\nchange Record\n",
+            "1\tchange Record\nRecord\n",
+            "1\tchange Record\n\n",
+            // an empty first line (a key's name, with `--expect`), then the row
+            "\n1\tchange Record\n",
+            // two rows
+            "1\tchange Record\n2\tchange Record\n",
+            "1\tchange Record\n1\tchange Record\n",
+            // lines after the row
+            "1\tchange Record\nanything\n",
+            "1\tchange Record\n\n\n",
+            // a number alone, a number with other text, part of a row, a row changed
             "1\n",
             "1\tmise destroy\n",
             "1\tchange Record \n",
@@ -511,7 +530,7 @@ mod tests {
             "change Record\n",
             "3\tchange Record\n",
             "01\tchange Record\n",
-            "1\tchange Record\n2\tchange Record\n",
+            "1\tchange Record\0",
         ] {
             assert!(
                 matches!(row(not), Row::NotOffered(_)),

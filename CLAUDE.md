@@ -348,7 +348,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `palette`, `_preview`, `usage`), with their Python left as it is until that release is deployed and
   accepted. `dispatch::validate` is the only way to a `Plan`, and only a `Plan` is run: the catalogue
   model lists a faulty action, it never authorises one. A picker's rows are numbered and only a
-  row's number is read back (`ui::fzf_row`); previews are files named by row number in a scratch
+  row is read back, as fzf's whole output (`ui::fzf_row`, which ends fzf's options with
+  `--no-print-query --no-multi --no-print0`); a `change` is only ever `run`, `task`, `ws` or `insert`,
+  and its question must have been written and flushed for a yes to count (`dispatch::ask`); previews are files named by row number in a scratch
   directory that is dropped before anything is run (`process::hand_over` replaces the process).
   Who asks before a `change` is one function (`dispatch::confirmation`). The gate reads
   `core.PORTED` (one line) from 0.1.14: a tree whose Python has given up a command this binary

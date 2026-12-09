@@ -1235,3 +1235,233 @@ fn the_health_picker_refuses_a_repair_under_a_tasks_id() {
     );
     assert!(seen.calls["fzf (preview of the pick)"].contains("not run: its id begins"));
 }
+
+/// What a picker prints is one row and nothing else. A line with the search typed, a
+/// second row, anything after the row, a row fzf was told to alter: each is no answer.
+/// Nothing runs and nothing is handed back to the shell.
+#[test]
+fn a_picker_that_prints_more_or_other_than_one_row_is_no_answer() {
+    // Row 0 would hand a `cd` back, row 1 a line for the prompt, row 2 would run mise.
+    let actions = action("go", "Go home", "kind = \"open\"\ncd = \"{home}\"")
+        + &action(
+            "put",
+            "Put on the prompt",
+            "kind = \"open\"\ninsert = \"zs\"",
+        )
+        + &action(
+            "run",
+            "Run mise",
+            "kind = \"read\"\nrun = [\"mise\", \"destroy\"]",
+        );
+    for answer in [
+        // `--print-query`: the search, then the row
+        "!print:mise\\n2\\tread   Run mise    ",
+        // the search is itself a whole row, and the row accepted came out altered
+        "!print:0\\topen   Go home    \\nGo home",
+        "!print:2\\tread   Run mise    \\nRun mise",
+        "!print:1\\topen   Put on the prompt    \\n7",
+        // two rows
+        "!print:0\\topen   Go home    \\n2\\tread   Run mise    ",
+        "!print:2\\tread   Run mise    \\n2\\tread   Run mise    ",
+        // lines before or after the row
+        "!print:\\n2\\tread   Run mise    ",
+        "!print:2\\tread   Run mise    \\n",
+        "!print:2\\tread   Run mise    \\nenter",
+    ] {
+        let before = untouched("protocol", &actions, &[answer], "y\n", &nothing);
+        let world_ = world("protocol", &actions, &[answer], "y\n", &nothing);
+        let seen = world_.binary_alone("zsh", &[]);
+        assert_eq!(seen.code, 1, "{answer}: {} {}", seen.out, seen.err);
+        assert!(
+            seen.err
+                .contains("not one of the rows it was given: nothing ran"),
+            "{answer}: {}",
+            seen.err
+        );
+        assert_eq!(seen.out, "", "{answer}");
+        nothing_happened(answer, &world_, &seen, &before);
+    }
+    // The rows as the stand-in was given them, so the answers above are real rows of this
+    // call and not near misses; and one of them alone is an answer.
+    let world_ = world(
+        "protocol-row",
+        &actions,
+        &["!print:1\\topen   Put on the prompt    "],
+        "",
+        &nothing,
+    );
+    let seen = world_.binary_alone("zsh", &[]);
+    assert!(
+        seen.calls["fzf (rows offered)"]
+            .contains("open   Go home    \nopen   Put on the prompt    \nread   Run mise    \n"),
+        "{}",
+        seen.calls["fzf (rows offered)"]
+    );
+    assert_eq!(
+        (seen.code, seen.hand_back.as_str()),
+        (0, "insert\tzs\n"),
+        "{}",
+        seen.err
+    );
+    // Cancelled: nothing, and no complaint.
+    let world_ = world("protocol-cancel", &actions, &["!cancel"], "", &nothing);
+    let seen = world_.binary_alone("zsh", &[]);
+    assert_eq!(
+        (
+            seen.code,
+            seen.out.as_str(),
+            seen.err.as_str(),
+            seen.hand_back.as_str()
+        ),
+        (0, "", "", "")
+    );
+    // And the picker is told to print one row: the three options come last.
+    let asked = seen.calls["fzf"].lines().next().unwrap().to_string();
+    assert!(
+        asked.contains("\t--no-print-query\t--no-multi\t--no-print0\tNO_COLOR="),
+        "{asked}"
+    );
+}
+
+/// The targets offered are mise's own answer, and only a mise that succeeded has answered:
+/// a list printed by one that then failed is not picked from.
+#[test]
+fn targets_from_a_mise_that_failed_are_not_offered() {
+    let actions = action(
+        "edit-one",
+        "Edit a dotfile",
+        "kind = \"open\"\npick = \"dotfile-targets\"\nrun = [\"mise\", \"-C\", \"{home}\", \"dot\", \"edit\", \"{arg}\"]",
+    );
+    let failing = |world: &World| {
+        // Valid JSON, two targets, and exit status 1.
+        world.write(
+            "fake/mise.rules",
+            "dot status --json\tstatus.json\t1\ntasks ls\ttasks.json\t0\n",
+        );
+    };
+    let before = untouched(
+        "targets-fail",
+        &actions,
+        &["Edit a dotfile", ".zshrc"],
+        "y\n",
+        &failing,
+    );
+    let world_ = world(
+        "targets-fail",
+        &actions,
+        &["Edit a dotfile", ".zshrc"],
+        "y\n",
+        &failing,
+    );
+    let seen = world_.binary_alone("zsh", &[]);
+    assert_eq!(
+        (seen.code, seen.out.as_str()),
+        (0, "cancelled: nothing ran\n"),
+        "{}",
+        seen.err
+    );
+    let mise = &seen.calls["mise"];
+    assert!(
+        mise.contains("\tdot\tstatus\t--json\t"),
+        "mise was asked: {mise}"
+    );
+    assert!(!mise.contains("\tdot\tedit\t"), "{mise}");
+    // The second picker was never opened: there was nothing to offer.
+    assert_eq!(
+        seen.calls["fzf"].lines().count(),
+        1,
+        "{}",
+        seen.calls["fzf"]
+    );
+    assert_eq!(seen.state, before.state);
+    // The same list from a mise that succeeds is offered and used.
+    let world_ = world(
+        "targets-ok",
+        &actions,
+        &["Edit a dotfile", ".zshrc"],
+        "",
+        &nothing,
+    );
+    let seen = world_.binary_alone("zsh", &[]);
+    assert!(
+        seen.calls["mise"].contains("\tdot\tedit\t~/.zshrc\t"),
+        "{}",
+        seen.calls["mise"]
+    );
+}
+
+/// At the question for a change, the command and the question go to a terminal that has
+/// gone: nothing was shown, so the yes that is waiting is not a yes, and nothing runs.
+#[test]
+fn a_change_whose_question_cannot_be_shown_does_not_run() {
+    let actions = action(
+        "change",
+        "Change something",
+        "kind = \"change\"\nrun = [\"mise\", \"destroy\"]",
+    ) + &action(
+        "wsu",
+        "Update through ws",
+        "kind = \"change\"\nws = [\"update\"]",
+    );
+    for title in ["Change something", "Update through ws"] {
+        let world_ = world("unshown", &actions, &[title], "y\ny\ny\n", &nothing);
+        let mut command = world_.command("zsh", &[]);
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Nobody reads what it prints; a yes is already typed.
+        drop(child.stdout.take());
+        {
+            use std::io::Write;
+            let _ = child.stdin.take().unwrap().write_all(b"y\ny\ny\n");
+        }
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{title}: {err}");
+        assert!(
+            err.contains("could not be shown and asked about") && err.contains("nothing ran"),
+            "{title}: {err}"
+        );
+        let ran = std::fs::read_to_string(world_.root.join("fake/mise.calls")).unwrap_or_default();
+        let ran: Vec<&str> = ran
+            .lines()
+            .filter(|line| !line.contains("tasks\tls"))
+            .collect();
+        assert_eq!(ran, Vec::<&str>::new(), "{title}");
+    }
+}
+
+/// A `change` on a runner that is never asked about is refused, end to end.
+#[test]
+fn a_change_that_nobody_would_ask_about_is_refused() {
+    for (name, fields, runner) in [
+        ("change-cd", "kind = \"change\"\ncd = \"{home}\"", "cd"),
+        (
+            "change-edit",
+            "kind = \"change\"\nedit = \"{home}/x\"",
+            "edit",
+        ),
+        (
+            "change-doc",
+            "kind = \"change\"\ndoc = \"README.md\"",
+            "doc",
+        ),
+        ("change-text", "kind = \"change\"\ntext = [\"x\"]", "text"),
+        // `kind` left out is `change`: the catalogue's default.
+        ("default-kind-cd", "cd = \"{home}\"", "cd"),
+    ] {
+        let actions = action(name, "The one to pick", fields);
+        refused(
+            name,
+            &actions,
+            "The one to pick",
+            &format!("its kind is `change`, and a `{runner}` action is never asked about"),
+            &|world| {
+                world.stand_in("ws-test-editor");
+            },
+        );
+    }
+}

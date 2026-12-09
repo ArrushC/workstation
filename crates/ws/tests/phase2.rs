@@ -1592,6 +1592,8 @@ const NOT_OFFERED: &[(&str, &str, &str)] = &[(
 /// the binary still forwards: a Python is started, on purpose, for that command alone.
 const FORWARDS_WHAT_WAS_PICKED: &[&str] = &["palette-pick-forwarded-command"];
 
+const ONE_ROW: [&str; 3] = ["--no-print-query", "--no-multi", "--no-print0"];
+
 /// What a stand-in picker was asked: the command it was given for previews names the
 /// program that started it and a scratch directory, which differ between any two runs. That
 /// one argument is replaced; every other argument is compared as it is.
@@ -1607,6 +1609,16 @@ fn settle_picker_calls(seen: &mut Seen) {
                 && at + 1 < fields.len()
             {
                 fields[at + 1] = "<the preview command> {1}";
+            }
+            // The Rust ends a picker of numbered rows with three options that fix what
+            // fzf prints (one row, nothing else): approved with stage 2.3. They are taken
+            // out here, together and only as those three, so that every other argument of
+            // the two programs is compared as it is.
+            if let Some(at) = fields
+                .windows(ONE_ROW.len())
+                .position(|window| window == ONE_ROW)
+            {
+                fields.drain(at..at + ONE_ROW.len());
             }
             fields.join("\t")
         })

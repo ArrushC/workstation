@@ -17,7 +17,7 @@
 //! | `ws` naming `apply` or `reconcile`, with no word that answers yes for the person (`--yes`, `-y`, or a shortening) | that command asks | each has its own review of what would be lost; asking here too would ask twice |
 //! | `ws` naming anything else, or those two with such a word | the command is printed and ws asks | the command runs at once (`ws update`, `ws services`, `ws reconcile --apply x --yes`) |
 //! | `insert` | the person, at their prompt | the text is put on the prompt, or printed; nothing runs until they press Enter |
-//! | `cd`, `edit`, `doc`, `text` | nobody | the shell changes directory, an editor or a viewer opens, or text is printed |
+//! | `cd`, `edit`, `doc`, `text` | (refused: `validate` does not make a plan of a `change` with one of these) | none of them is asked about, so none may claim to change anything; the catalogue has no such action |
 //!
 //! The Python asked only for `run` and `task`: its `ws` branch returned before the question,
 //! so `wsu-windows` (`ws update`) and `services` ran unasked while `wsu-linux` (the same
@@ -158,6 +158,8 @@ pub enum Refusal {
     UnknownKind(String),
     NoRunner,
     SeveralRunners(Vec<&'static str>),
+    /// `change` on a runner that changes nothing ws could ask about first.
+    ChangeNotAskedAbout(&'static str),
     /// A field the action's runner does not use, which would be ignored without a word.
     UnusedField {
         field: &'static str,
@@ -212,6 +214,11 @@ impl std::fmt::Display for Refusal {
                 KINDS.join(", ")
             ),
             Refusal::NoRunner => write!(f, "it has nothing to run"),
+            Refusal::ChangeNotAskedAbout(runner) => write!(
+                f,
+                "its kind is `change`, and a `{runner}` action is never asked about: it is \
+                 `open`, `read` or `info`, or it is a `run`, `task`, `ws` or `insert` action"
+            ),
             Refusal::SeveralRunners(runners) => {
                 write!(
                     f,
@@ -406,6 +413,12 @@ pub fn validate(action: &Action, all: &[Action], places: &Places) -> Result<Plan
         [one] => *one,
         several => return Err(Refusal::SeveralRunners(several.to_vec())),
     };
+    // A `change` is asked about before it happens. These four runners are not asked about
+    // (the shell changes directory, an editor or a viewer opens, text is printed), so an
+    // action that says it changes things cannot be one of them: it would run unasked.
+    if kind == Kind::Change && matches!(runner, "cd" | "edit" | "doc" | "text") {
+        return Err(Refusal::ChangeNotAskedAbout(runner));
+    }
     if let Some(field) = unused_field(action, runner) {
         return Err(Refusal::UnusedField { field, runner });
     }
@@ -685,6 +698,11 @@ fn dotfile_targets() -> Option<Vec<(String, String)>> {
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
+    // A list from a mise that failed is not a list to run anything from, whatever it
+    // printed on the way.
+    if !out.status.success() {
+        return None;
+    }
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let files = doc.get("files")?.as_array()?;
     let text = |file: &serde_json::Value, key: &str| {
@@ -743,18 +761,79 @@ fn pick_target() -> Option<String> {
     }
 }
 
-/// Print the command and ask. `true` to go on.
-fn agreed(shown: &str) -> bool {
-    say(&term::paint(
-        &format!("$ {shown}"),
-        "1",
-        term::color_on_stdout(),
-    ));
-    if ui::confirm("Run it?", false) {
-        return true;
+/// What came of asking.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    Yes,
+    No,
+    /// The command or the question could not be put in front of the person.
+    NotShown(String),
+}
+
+/// Show the command and ask, on `out`, and read the answer with `reply`. A yes is a yes to
+/// what was shown: so unless the command and the question were written and flushed, there
+/// is no question, `reply` is not read and nothing is agreed to. (Other output of this
+/// program is best effort; this is not.) `at_a_terminal`: with nobody to ask, the command
+/// is shown and the answer is no.
+fn ask(
+    shown: &str,
+    out: &mut dyn Write,
+    at_a_terminal: bool,
+    reply: impl FnOnce() -> Option<String>,
+) -> Answer {
+    let failed = |error: std::io::Error| Answer::NotShown(error.to_string());
+    if let Err(error) = writeln!(out, "{shown}").and_then(|()| out.flush()) {
+        return failed(error);
     }
-    say("cancelled: nothing ran");
-    false
+    if !at_a_terminal {
+        return Answer::No;
+    }
+    if let Err(error) = write!(out, "Run it? [y/N] ").and_then(|()| out.flush()) {
+        return failed(error);
+    }
+    match reply() {
+        Some(answer) if answer.trim().to_lowercase().starts_with('y') => Answer::Yes,
+        Some(_) => Answer::No,
+        None => {
+            // The end of input (Ctrl-D): the line is ended for what follows.
+            let _ = writeln!(out);
+            Answer::No
+        }
+    }
+}
+
+/// A line typed at the terminal; `None` at the end of input or when it cannot be read.
+fn typed() -> Option<String> {
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(read) if read > 0 => Some(line),
+        _ => None,
+    }
+}
+
+/// Show the command and ask. `Ok(true)` to go on, `Ok(false)` when the answer was no
+/// (said), `Err` with the exit status when the question could not be asked at all.
+fn agreed(shown: &str) -> Result<bool, ExitCode> {
+    let line = term::paint(&format!("$ {shown}"), "1", term::color_on_stdout());
+    let answer = ask(
+        &line,
+        &mut std::io::stdout().lock(),
+        term::interactive(),
+        typed,
+    );
+    match answer {
+        Answer::Yes => Ok(true),
+        Answer::No => {
+            say("cancelled: nothing ran");
+            Ok(false)
+        }
+        Answer::NotShown(why) => {
+            term::fail(&format!(
+                "the command could not be shown and asked about ({why}): nothing ran"
+            ));
+            Err(ExitCode::FAILURE)
+        }
+    }
 }
 
 /// Validate `action` and carry it out. `all` is everything it was chosen from.
@@ -786,8 +865,12 @@ fn carry_out(plan: &Plan) -> ExitCode {
             super::catalog::write_out(&text)
         }
         Step::Ws(words) => {
-            if plan.confirmation == Confirmation::Here && !agreed(&plan.shown(None)) {
-                return ExitCode::SUCCESS;
+            if plan.confirmation == Confirmation::Here {
+                match agreed(&plan.shown(None)) {
+                    Ok(true) => {}
+                    Ok(false) => return ExitCode::SUCCESS,
+                    Err(code) => return code,
+                }
             }
             let _ = std::io::stdout().flush();
             crate::cli::main(words.iter().map(OsString::from).collect())
@@ -833,8 +916,10 @@ fn carry_out(plan: &Plan) -> ExitCode {
             let argv = plan.argv(&arg);
             let shown = plan.shown(Some(&arg));
             if plan.confirmation == Confirmation::Here {
-                if !agreed(&shown) {
-                    return ExitCode::SUCCESS;
+                match agreed(&shown) {
+                    Ok(true) => {}
+                    Ok(false) => return ExitCode::SUCCESS,
+                    Err(code) => return code,
                 }
             } else {
                 say(&term::paint(&format!("$ {shown}"), "2", color));
@@ -878,7 +963,7 @@ mod tests {
         let mut action = Action {
             id: "t".to_string(),
             title: "t".to_string(),
-            kind: "change".to_string(),
+            kind: "open".to_string(),
             group: "tasks".to_string(),
             ..Action::default()
         };
@@ -939,7 +1024,11 @@ mod tests {
     #[test]
     fn a_well_formed_action_of_each_runner_is_a_plan() {
         let home = places().home;
-        let run = judged(&action(|a| a.run = words(&["prog", "{home}/f", ""]))).unwrap();
+        let run = judged(&action(|a| {
+            a.run = words(&["prog", "{home}/f", ""]);
+            a.kind = "change".to_string();
+        }))
+        .unwrap();
         assert_eq!(run.argv(""), ["prog", &format!("{home}/f"), ""]);
         assert!(matches!(
             run.step,
@@ -1002,9 +1091,12 @@ mod tests {
         assert_eq!(ws("services", "change"), Confirmation::Here);
         // A word that answers the command's own question leaves it to be asked here.
         let with = |rest: &[&str]| {
-            judged(&action(|a| a.ws = words(rest)))
-                .unwrap()
-                .confirmation
+            judged(&action(|a| {
+                a.ws = words(rest);
+                a.kind = "change".to_string();
+            }))
+            .unwrap()
+            .confirmation
         };
         assert_eq!(
             with(&["reconcile", "--apply", "~/.zshrc"]),
@@ -1251,6 +1343,138 @@ mod tests {
                 "{doc:?}: {refusal:?}"
             );
         }
+    }
+
+    /// A `change` is asked about. A runner that is never asked about cannot be one: the
+    /// action would run with nobody asked.
+    #[test]
+    fn a_change_is_never_a_runner_that_nobody_asks_about() {
+        let home = places().home;
+        let of = |runner: &'static str, kind: &str| {
+            judged(&action(|a| {
+                a.kind = kind.to_string();
+                match runner {
+                    "cd" => a.cd = home.clone(),
+                    "edit" => a.edit = format!("{home}/some file"),
+                    "doc" => a.doc = "README.md".to_string(),
+                    "text" => a.text = vec!["x".to_string()],
+                    "insert" => a.insert = "zs".to_string(),
+                    "run" => a.run = vec!["x".to_string()],
+                    "task" => a.task = "t".to_string(),
+                    _ => a.ws = vec!["update".to_string()],
+                }
+            }))
+        };
+        for runner in ["cd", "edit", "doc", "text"] {
+            assert_eq!(
+                of(runner, "change").unwrap_err(),
+                Refusal::ChangeNotAskedAbout(runner)
+            );
+        }
+        // Every plan that is a change has somebody who asks.
+        for runner in ["run", "task", "ws", "insert"] {
+            let plan = of(runner, "change").unwrap();
+            assert_ne!(plan.confirmation, Confirmation::NotNeeded, "{runner}");
+        }
+        // And the other kinds of the four are plans as before.
+        for runner in ["cd", "edit", "text"] {
+            for kind in ["open", "read", "info"] {
+                assert!(of(runner, kind).is_ok(), "{runner} {kind}");
+            }
+        }
+    }
+
+    /// A writer that fails after so many writes (a flush counts as one).
+    struct Failing {
+        left: usize,
+        written: Vec<u8>,
+    }
+
+    impl Write for Failing {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::Error::other("the terminal has gone"));
+            }
+            self.left -= 1;
+            self.written.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.left == 0 {
+                return Err(std::io::Error::other("the terminal has gone"));
+            }
+            self.left -= 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_yes_counts_only_when_the_command_and_the_question_were_shown() {
+        // How many writes and flushes it takes to show both: found, not assumed.
+        let mut whole = Failing {
+            left: usize::MAX,
+            written: Vec::new(),
+        };
+        assert_eq!(
+            ask("$ mise run x", &mut whole, true, || Some("y\n".to_string())),
+            Answer::Yes
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&whole.written),
+            "$ mise run x\nRun it? [y/N] "
+        );
+        let needed = usize::MAX - whole.left;
+        assert!(needed >= 4, "{needed}");
+        // Fail at every point before both are out: never a yes, and the answer (a yes,
+        // waiting to be read) is never read.
+        for allowed in 0..needed {
+            let mut out = Failing {
+                left: allowed,
+                written: Vec::new(),
+            };
+            let read = std::cell::Cell::new(false);
+            let answer = ask("$ mise run x", &mut out, true, || {
+                read.set(true);
+                Some("y\n".to_string())
+            });
+            assert!(
+                matches!(answer, Answer::NotShown(_)),
+                "after {allowed} writes: {answer:?}"
+            );
+            assert!(!read.get(), "after {allowed} writes the answer was read");
+        }
+        // Shown and asked: the answers.
+        let said = |reply: Option<&str>| {
+            let mut out = Failing {
+                left: usize::MAX,
+                written: Vec::new(),
+            };
+            ask("$ x", &mut out, true, || reply.map(str::to_string))
+        };
+        assert_eq!(said(Some("  Yes please\n")), Answer::Yes);
+        for no in [Some("n\n"), Some("\n"), Some("ok\n"), Some(""), None] {
+            assert_eq!(said(no), Answer::No, "{no:?}");
+        }
+        // Nobody to ask: the command is shown, nothing is asked, nothing is read: no.
+        let mut out = Failing {
+            left: usize::MAX,
+            written: Vec::new(),
+        };
+        let answer = ask("$ x", &mut out, false, || {
+            panic!("nobody is there to answer")
+        });
+        assert_eq!(answer, Answer::No);
+        assert_eq!(String::from_utf8_lossy(&out.written), "$ x\n");
+        // And with nobody to ask, a command that could not be shown is still a failure.
+        let mut out = Failing {
+            left: 0,
+            written: Vec::new(),
+        };
+        assert!(matches!(
+            ask("$ x", &mut out, false, || None),
+            Answer::NotShown(_)
+        ));
     }
 
     #[test]

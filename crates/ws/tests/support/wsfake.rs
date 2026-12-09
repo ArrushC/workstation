@@ -22,8 +22,8 @@
 //!
 //! - `!cancel`: exit 130, as Esc does;
 //! - `!none`: exit 1, as when nothing matches;
-//! - `!print:<text>`: print that text (`\t` for a tab) whatever the rows were, as a picker
-//!   that has been tampered with might;
+//! - `!print:<text>`: print that text (`\t` for a tab, `\n` for a line break) whatever the
+//!   rows were, as a picker that has been tampered with, or given other options, might;
 //! - anything else: the first row whose shown part (after the first tab) contains that
 //!   text is printed whole; none is exit 1.
 //!
@@ -168,7 +168,7 @@ fn pick(dir: &std::path::Path, name: &str, answer: &str, nth: usize) -> ExitCode
         _ => {}
     }
     if let Some(text) = answer.strip_prefix("!print:") {
-        println!("{}", text.replace("\\t", "\t"));
+        println!("{}", text.replace("\\t", "\t").replace("\\n", "\n"));
         return ExitCode::SUCCESS;
     }
     let Some(row) = rows.lines().find(|row| shown(row).contains(answer)) else {

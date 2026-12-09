@@ -1850,7 +1850,7 @@ asks; only `run` and `task` were asked about. The rule is now one function
 | `ws` naming `apply` or `reconcile` | not asked by the palette; the command asks | the same, unless a word answers the command's question for the person (`--yes`, a shortening, `-y`): then the palette asks |
 | `ws` naming anything else | **not asked by anybody** | **the command is printed, ws asks** |
 | `insert` | put on the prompt or printed; the person presses Enter | the same |
-| `cd`, `edit`, `doc`, `text` | not asked | the same (nothing is changed by ws) |
+| `cd`, `edit`, `doc`, `text` | not asked | refused as a `change` (below); as `open`, `read` or `info`, not asked, as before |
 
 The one change of behaviour, for the owner's approval: a `change` action that runs a `ws`
 command which does not ask for itself is now asked about. In the shipped catalogue that
@@ -2018,7 +2018,13 @@ binary as a shell reaches it: it asks mise for the interpreter and forwards.
 | `ws --help` | 0.7 ± 0.1 | 26.2 ± 1.2 | 151.6 ± 65.3 |
 | `ws health --help` | 0.9 ± 0.1 | 61.0 ± 2.1 | 130.3 ± 6.3 |
 | `ws _preview <dir> 40` (fzf calls it at each cursor move) | 1.1 ± 0.3 | 69.1 ± 7.9 | 142.5 ± 20.0 |
-| `ws health`, a stand-in report that writes 12 rows at once | 4.1 ± 0.9 | 79.1 ± 6.9 | 81.4 ± 16.0 (interpreter given) |
+| `ws health`, a stand-in report that writes 12 rows at once | 4.1 ± 0.9 | 79.1 ± 6.9 | not measured as a shell reaches it (see below) |
+
+The health row has no figure for ordinary forwarding: the stand-in report stood in for
+mise, so 0.1.13 could not ask mise for the interpreter and was given one (81.4 ± 16.0
+that way, which leaves out the 65 to 80 ms mise takes to find Python and is not
+comparable with the other forwarding figures). The "in a project" forwarding figure was
+taken the same way.
 
 The parts: mise listing the checkout's tasks 100.7 ± 4.7 (the palette asks once, and once
 more in a project, both at the same time; a callback asks nothing); the binary starting
@@ -2086,3 +2092,44 @@ files. `scripts/ws/tests`: +510. The stage was kept as one pull request: the pic
 previews, the health picker and the gate all stand on `dispatch::validate` and are tested
 through one harness. If it is too large to review as one, the seam is the health picker
 and the gate change, which could be a second release.
+
+### The owner's review of #219 (2026-12-09): approvals, and three corrections
+
+Approved by the owner, having read the implementation at `40829d5`: asking before a
+`change` through a `ws` command that does not ask for itself (Windows update and
+`services` among them), and when a word would bypass the command's own question; leaving
+`apply` and `reconcile` their own question with no second one; refusing malformed and
+ambiguous actions; the reserved `task:` and `project:` ids; numbered previews and
+selections; saying why a program could not be started; Ctrl-C at the question ending
+`ws`; the pin guard on `_preview`; a person's own `--select-1`, provided no required
+confirmation can be bypassed (it cannot: the question is asked after the pick, whatever
+accepted the row). One pull request was accepted for this stage; later large stages
+propose a split before the work is accumulated.
+
+Three corrections were required and made, each kept to what it names:
+
+| Required | Made | Held by |
+|---|---|---|
+| **The picker's answer.** `chosen_row` took the one matching row among all output lines and passed over the rest, so a printed search equal to a row, beside a selection fzf had altered, could be taken for the answer | A picker of numbered rows ends its options with `--no-print-query --no-multi --no-print0` (last, so they stand over the person's `FZF_DEFAULT_OPTS`; keys, colours and layout are untouched), and its output is read whole: exactly one line that is, to the letter, the row sent under its number, or it is no answer. No line is skipped. The other fzf users (`ws reconcile`'s pickers) are unchanged | unit cases for a row, nothing, the search before a row, a search that is a whole row beside an altered selection, two rows, lines before and after; `a_picker_that_prints_more_or_other_than_one_row_is_no_answer` (nine outputs from a stand-in: exit 1, nothing run, nothing handed back; one row alone is acted on; cancelling is silent); the real fzf with `--print-query --multi` in the person's options |
+| **Dotfile targets.** The list was read from mise's output whatever its exit status | A mise that fails has listed nothing: no targets, the second picker is not opened, "cancelled: nothing ran" | `targets_from_a_mise_that_failed_are_not_offered` (valid JSON, exit 1) |
+| **The question.** The command was printed by a helper that drops write errors, and the prompt likewise | `dispatch::ask` writes and flushes the command and the question and checks both; if either fails nothing is read, nothing is agreed to and the exit status is 1 ("the command could not be shown and asked about … nothing ran"). Other output stays best effort | a writer that fails after each possible number of writes: never a yes, the waiting answer never read; `a_change_whose_question_cannot_be_shown_does_not_run` (the terminal's reader gone, a yes already typed, for a `run` and for a `ws` action) |
+
+And the confirmation matrix has no silent exemption: a `change` whose runner is `cd`,
+`edit`, `doc` or `text` is refused (`Refusal::ChangeNotAskedAbout`), because none of the
+four is asked about. The shipped catalogue has no such action (its `change` actions are
+`run`, `task`, `ws` and one `insert`), and `every_action_of_the_shipped_catalogue_may_be_run`
+holds that. So every plan that is a `change` has somebody who asks, and the unit test
+says so for each runner.
+
+Two more differences follow and join the table above: the three options the Rust adds to
+fzf for its numbered pickers (taken out, as those three and nothing else, before the two
+programs' fzf arguments are compared), and a `change` on `cd`, `edit`, `doc` or `text`,
+which the Python ran unasked.
+
+**The trust boundary.** These checks hold `ws` to running what the catalogue says, as it
+says it, after asking where it must. They are not a sandbox. `actions.toml` is this
+checkout's own configuration, and the programs on `PATH`, mise's tasks, the editor and
+the person's fzf settings are the person's own environment: an action that names a
+program runs that program with the person's rights. What is guarded is the path from a
+pick to a process (no text from a picker, a preview callback or a report is ever run,
+looked up as a path or taken for consent), not what a trusted catalogue chooses to run.
