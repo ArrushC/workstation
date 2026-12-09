@@ -696,8 +696,10 @@ fn subcommands_in_use(tree: &mut Tree, invocations: &[Invocation]) {
             continue; // `ws --version`, `ws.py --help`: no subcommand to hold to a list
         }
         let rest = &call.args[1..];
-        let native =
-            cli::NATIVE.contains(&command.as_str()) || cli::OWN.contains(&command.as_str());
+        // `_preview` is the one route a tree can name as a word (fzf's callback).
+        let native = cli::NATIVE.contains(&command.as_str())
+            || cli::OWN.contains(&command.as_str())
+            || command == "_preview";
         if !native && !cli::FORWARDED.contains(&command.as_str()) {
             tree.findings.push(finding(
                 CONTRACT,
@@ -793,10 +795,38 @@ fn code_of(source: &str) -> String {
         .join("\n")
 }
 
+/// The names in `core.py`'s `PORTED = frozenset({"a", "b"})`, which is one line: what the
+/// tree's Python no longer has and hands to the ws program. `None` when there is no such
+/// line to read.
+pub fn python_ported(source: &str) -> Option<Vec<String>> {
+    let line = source.lines().find_map(|line| {
+        line.strip_prefix("PORTED = frozenset({")?
+            .strip_suffix("})")
+    })?;
+    line.split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let name = part.strip_prefix('"')?.strip_suffix('"')?;
+            (!name.is_empty() && !name.contains(['"', '\\'])).then(|| name.to_string())
+        })
+        .collect()
+}
+
 /// What this binary hands to the Python must be there: the script, the modules every
-/// command goes through, each forwarded command in the Python's own list, and the dispatch
-/// that hands this binary's commands back. (Whether each forwarded command's own module is
-/// whole is the Python suite's to say, not something read from here.)
+/// command goes through, each forwarded command in the Python's own list **and still the
+/// Python's** (not in `core.PORTED`), and the dispatch that hands this binary's commands
+/// back. And what the tree's Python hands to the ws program (`PORTED`: commands, and the
+/// routes that are not commands) must be something this binary has.
+///
+/// A name in `SUBCOMMANDS` says only that the Python knows the word is a command: it stays
+/// there after the command's Python is deleted, so that the word is never taken for the
+/// palette's search. `PORTED` is what says the Python no longer has it. Releases before
+/// 0.1.14 read only `SUBCOMMANDS`, and so accept a tree whose Python has given up a
+/// command they still forward; this one does not.
+///
+/// (Whether a forwarded command's own module is whole is still the Python suite's to say,
+/// not something read from here.)
 fn forwarding_target(tree: &mut Tree) {
     const CONTRACT: &str = "forwarding target";
     if cli::FORWARDED.is_empty() {
@@ -837,13 +867,7 @@ fn forwarding_target(tree: &mut Tree) {
     };
     let known: BTreeSet<&str> = known.iter().map(String::as_str).collect();
     for command in cli::FORWARDED {
-        // `_preview` is not a subcommand there: it is read before them.
-        let there = if *command == "_preview" {
-            source.contains("\"_preview\"")
-        } else {
-            known.contains(command)
-        };
-        if !there {
+        if !known.contains(command) {
             tree.findings.push(finding(
                 CONTRACT,
                 "scripts/ws/wslib/cli.py",
@@ -851,6 +875,40 @@ fn forwarding_target(tree: &mut Tree) {
                     "this binary forwards `ws {command}`, which the tree's Python does not have"
                 ),
             ));
+        }
+    }
+    let core = code_of(&tree.text("scripts/ws/wslib/core.py").unwrap_or_default());
+    match python_ported(&core) {
+        None => tree.findings.push(finding(
+            CONTRACT,
+            "scripts/ws/wslib/core.py",
+            "has no `PORTED = frozenset({...})` on one line to say which commands the Python \
+             no longer has",
+        )),
+        Some(ported) => {
+            for name in &ported {
+                let name = name.as_str();
+                if cli::FORWARDED.contains(&name) {
+                    tree.findings.push(finding(
+                        CONTRACT,
+                        "scripts/ws/wslib/core.py",
+                        format!(
+                            "this binary forwards `ws {name}` to the tree's Python, which no \
+                             longer has it (core.PORTED): this tree needs a newer ws"
+                        ),
+                    ));
+                } else if !cli::NATIVE.contains(&name) && !cli::ROUTES.contains(&name) {
+                    tree.findings.push(finding(
+                        CONTRACT,
+                        "scripts/ws/wslib/core.py",
+                        format!(
+                            "the tree's Python hands `{name}` to the ws program (core.PORTED), \
+                             and this binary has no such command or route: this tree needs a \
+                             newer ws"
+                        ),
+                    ));
+                }
+            }
         }
     }
     // The Python must hand this binary's own commands back, or a command run from the

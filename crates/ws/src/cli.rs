@@ -24,18 +24,45 @@ pub const NATIVE: &[&str] = &[
     "complete",
     "help",
     "actions",
+    "health",
 ];
+
+/// What this program serves that is not a command name: the palette (no words, or words
+/// that begin with no command), fzf's preview callback, and the usage text. The Python is
+/// told these too (`forward::NATIVE_ENV`), under these names.
+pub const ROUTES: &[&str] = &["palette", "_preview", "usage"];
 
 /// Commands that exist only here; the Python never had them.
 pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
 
 /// The Python's commands this program still hands to it. `check-repo` holds a tree to this
 /// list: each must be in the tree's Python, and anything else a tree runs must be native.
-/// (An unknown first word is the palette's search, which is the Python's too, but nothing a
-/// hook or a task should ever run.)
+/// Nothing else is forwarded: a first word that is no command at all is the palette's
+/// search, which is this program's own.
 pub const FORWARDED: &[&str] = &[
-    "backup", "bench", "debug", "health", "open", "resume", "runs", "services", "_preview",
+    "backup", "bench", "debug", "open", "resume", "runs", "services",
 ];
+
+/// `ws -h`, `ws --help`: the Python's text, word for word.
+const USAGE: &str = "\
+usage: ws [words...]          the palette (search starts with the words)
+       ws reconcile [...]     review dotfiles that differ from the repo (ws reconcile -h)
+       ws open [project]      open a project workspace (ws open -h)
+       ws apply [...]         apply the repo's dotfiles, asking before a local edit is lost (wsa)
+       ws health              run the health report and fix a finding
+       ws help                the cheatsheet (wsh)
+       ws actions [--json]    list every action and what it runs
+       ws edit|diff|status|record [...]   delegate to mise dot (flags pass through)
+       ws update [...]       update this host through its mise task
+       ws runs [...]         record commands, browse output and rerun a previous run
+       ws services [...]     project services through process-compose
+       ws debug [...]        record/replay debugging through rr (Linux)
+       ws bench [...]        benchmarks with Git and host metadata
+       ws resume [...]       recent projects, notes, jobs and failed runs
+       ws backup [...]       configured restic backups and restore checks
+
+Use ws <command> --help for details. Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still work.
+";
 
 pub fn main(args: Vec<OsString>) -> ExitCode {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or("");
@@ -56,9 +83,15 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         // must not interpret it.
         "help" => guarded(None, crate::palette::catalog::help_main),
         "actions" => guarded(None, || crate::palette::catalog::actions_main(&args[1..])),
-        // Everything else is the Python's until it is ported, including search words for the
-        // palette and `--help`.
-        _ => forward::to_python(&args),
+        "health" => guarded(None, || crate::palette::health::main(&args[1..])),
+        // fzf's callback for the row under the cursor: it reads one file a picker wrote.
+        "_preview" => guarded(None, || crate::palette::preview::main(&args[1..])),
+        // The usage text says nothing about the checkout: it is never refused.
+        "-h" | "--help" => crate::palette::catalog::write_out(USAGE),
+        // The Python's, until each is ported.
+        _ if FORWARDED.contains(&first) => forward::to_python(&args),
+        // No words, or words that begin with no command: the palette, searching for them.
+        _ => guarded(None, || crate::palette::picker::main(&args)),
     }
 }
 

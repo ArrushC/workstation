@@ -1,0 +1,1028 @@
+//! Stage 2.3: what the native palette holds that the Python did not, or held differently.
+//! (What the two do alike is `phase2.rs`'s, case by case against the Python.)
+//!
+//! - An action that is malformed or ambiguous is refused before anything happens: every
+//!   refusal here checks that no stand-in was started, nothing was handed back to the
+//!   shell and nothing was written.
+//! - A picker's answer is the number of a row it was given, or it is nothing.
+//! - A preview callback reads one file of the directory it was given.
+//! - Who asks before a `change`.
+//!
+//! Nothing here has a terminal, a real fzf or a real mise: a stand-in picker answers from a
+//! list (`World::person`), and only the world's own programs are on PATH.
+
+#[path = "support/worlds.rs"]
+mod worlds;
+
+use worlds::{Seen, World, python};
+
+const GROUPS: &str = "[groups]\norder = [\"main\"]\nmain = \"Main\"\n\n";
+
+/// A world whose catalogue is `actions` (TOML, after a `[groups]` table), with a person who
+/// picks `picks` and types `typed`.
+fn world(name: &str, actions: &str, picks: &[&str], typed: &str, more: &dyn Fn(&World)) -> World {
+    World::build(name, "rust", &|world| {
+        world.write(
+            "home/.config/mise/scripts/ws/actions.toml",
+            &format!("{GROUPS}{actions}"),
+        );
+        world.person(picks, typed);
+        more(world);
+    })
+}
+
+fn action(id: &str, title: &str, rest: &str) -> String {
+    format!("[[action]]\nid = \"{id}\"\ntitle = \"{title}\"\ngroup = \"main\"\n{rest}\n\n")
+}
+
+/// The calls to mise that are not the listing of tasks (which every palette makes).
+fn mise_ran(seen: &Seen) -> Vec<String> {
+    seen.calls
+        .get("mise")
+        .map(|calls| {
+            calls
+                .lines()
+                .filter(|line| !line.contains("tasks\tls\t--json"))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Nothing happened: no program but the picker (and mise's listing of tasks) was started,
+/// nothing was handed back, and the world is as it was.
+#[track_caller]
+fn nothing_happened(what: &str, world: &World, seen: &Seen, before: &Seen) {
+    assert_eq!(
+        mise_ran(seen),
+        Vec::<String>::new(),
+        "{what}: mise was run\n{seen:#?}"
+    );
+    for (name, calls) in &seen.calls {
+        let allowed = name == "mise" || name.starts_with("fzf");
+        assert!(allowed, "{what}: {name} was started: {calls}");
+    }
+    assert_eq!(seen.hand_back, "", "{what}");
+    assert_eq!(
+        seen.state, before.state,
+        "{what}: something was written or left behind"
+    );
+    let _ = world;
+}
+
+/// The world as it is before the command: the same setup, nothing run but `--version`.
+fn untouched(
+    name: &str,
+    actions: &str,
+    picks: &[&str],
+    typed: &str,
+    more: &dyn Fn(&World),
+) -> Seen {
+    let pristine = World::build(name, "pristine", &|world| {
+        world.write(
+            "home/.config/mise/scripts/ws/actions.toml",
+            &format!("{GROUPS}{actions}"),
+        );
+        world.person(picks, typed);
+        more(world);
+    });
+    pristine.binary_alone("zsh", &["--version"])
+}
+
+/// Pick the action titled `title` from `actions`, answer yes to anything asked, and expect
+/// a refusal that says `why`.
+#[track_caller]
+fn refused(name: &str, actions: &str, title: &str, why: &str, more: &dyn Fn(&World)) -> Seen {
+    let before = untouched(name, actions, &[title], "y\ny\ny\n", more);
+    let world = world(name, actions, &[title], "y\ny\ny\n", more);
+    let seen = world.binary_alone("zsh", &[]);
+    assert_eq!(seen.code, 1, "{name}: {seen:#?}");
+    assert!(
+        seen.err.contains("not run: ") && seen.err.contains(why),
+        "{name}: wanted …{why}… in {:?}",
+        seen.err
+    );
+    assert_eq!(seen.out, "", "{name}");
+    nothing_happened(name, &world, &seen, &before);
+    // The picker showed it as it is: its preview says it would not be run, and why.
+    let preview = seen
+        .calls
+        .get("fzf (preview of the pick)")
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        preview.contains("not run: ") && preview.contains(why),
+        "{name}: the preview does not say so: {preview}"
+    );
+    seen
+}
+
+fn nothing(_: &World) {}
+
+#[test]
+fn a_malformed_action_is_refused_before_anything_happens() {
+    // (name, the action's own fields, what the refusal says)
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "bad-kind",
+            "kind = \"destroy\"\nrun = [\"mise\", \"x\"]",
+            "its kind \"destroy\" is not one of",
+        ),
+        (
+            "kind-case",
+            "kind = \"Change\"\nrun = [\"mise\", \"x\"]",
+            "its kind \"Change\" is not one of",
+        ),
+        ("no-runner", "kind = \"read\"", "it has nothing to run"),
+        (
+            "two-runners",
+            "kind = \"change\"\nrun = [\"mise\", \"x\"]\ninsert = \"zs\"",
+            "more than one thing to run (run, insert)",
+        ),
+        (
+            "pick-without-run",
+            "kind = \"open\"\npick = \"dotfile-targets\"\nws = [\"status\"]",
+            "`pick` means nothing to a `ws` action",
+        ),
+        (
+            "unknown-picker",
+            "kind = \"open\"\npick = \"anything\"\nrun = [\"mise\", \"{arg}\"]",
+            "there is no picker \"anything\"",
+        ),
+        (
+            "pick-unused",
+            "kind = \"open\"\npick = \"dotfile-targets\"\nrun = [\"mise\", \"x\"]",
+            "`pick` asks for something no word of `run` uses",
+        ),
+        (
+            "arg-without-pick",
+            "kind = \"read\"\nrun = [\"mise\", \"{arg}\"]",
+            "{arg} has no `pick`",
+        ),
+        (
+            "unknown-placeholder",
+            "kind = \"read\"\nrun = [\"mise\", \"{user}/x\"]",
+            "{user} is not something ws fills in",
+        ),
+        (
+            "empty-program",
+            "kind = \"read\"\nrun = [\"\", \"mise\"]",
+            "the program's name is empty",
+        ),
+        (
+            "task-args-on-run",
+            "kind = \"read\"\nrun = [\"mise\"]\ntask_args = [\"x\"]",
+            "`task_args` means nothing to a `run` action",
+        ),
+        (
+            "task-option",
+            "kind = \"read\"\ntask = \"--help\"",
+            "begins with `-`",
+        ),
+        (
+            "task-control",
+            "kind = \"read\"\ntask = \"a\\nb\"",
+            "holds a control character",
+        ),
+        (
+            "task-cwd-args",
+            "kind = \"read\"\ntask = \"t\"\ntask_args = [\"x\"]\ncwd = \"/\"",
+            "`task_args` means nothing to a `task (with cwd)` action",
+        ),
+        (
+            "cwd-relative",
+            "kind = \"read\"\nrun = [\"mise\"]\ncwd = \"some/dir\"",
+            "is not an absolute path",
+        ),
+        (
+            "cwd-missing",
+            "kind = \"read\"\nrun = [\"mise\"]\ncwd = \"/no/such/directory/anywhere\"",
+            "is not a directory",
+        ),
+        (
+            "cwd-placeholder",
+            "kind = \"read\"\nrun = [\"mise\"]\ncwd = \"{home}\"",
+            "is not an absolute path",
+        ),
+        (
+            "cwd-on-text",
+            "kind = \"info\"\ntext = [\"x\"]\ncwd = \"/\"",
+            "`cwd` means nothing to a `text` action",
+        ),
+        (
+            "ws-not-a-command",
+            "kind = \"read\"\nws = [\"frobnicate\"]",
+            "`ws frobnicate` is not a ws command",
+        ),
+        (
+            "ws-words",
+            "kind = \"read\"\nws = [\"rebuild\", \"python\"]",
+            "`ws rebuild` is not a ws command",
+        ),
+        (
+            "ws-flag",
+            "kind = \"read\"\nws = [\"--help\"]",
+            "`ws --help` is not a ws command",
+        ),
+        (
+            "ws-preview",
+            "kind = \"read\"\nws = [\"_preview\", \"/\", \"x\"]",
+            "`ws _preview` is not a ws command",
+        ),
+        (
+            "ws-placeholder",
+            "kind = \"read\"\nws = [\"open\", \"{home}\"]",
+            "{home} is not something ws fills in",
+        ),
+        (
+            "insert-two-lines",
+            "kind = \"open\"\ninsert = \"zs\\ncd\\t/\"",
+            "must be one plain line",
+        ),
+        (
+            "insert-escape",
+            "kind = \"open\"\ninsert = \"zs\\u001b[2J\"",
+            "must be one plain line",
+        ),
+        (
+            "cd-missing",
+            "kind = \"open\"\ncd = \"{home}/no such directory\"",
+            "is not a directory",
+        ),
+        (
+            "cd-relative",
+            "kind = \"open\"\ncd = \"projects\"",
+            "is not an absolute path",
+        ),
+        (
+            "cd-arg",
+            "kind = \"open\"\ncd = \"{arg}\"",
+            "{arg} has no `pick`",
+        ),
+        (
+            "edit-relative",
+            "kind = \"open\"\nedit = \"notes.txt\"",
+            "is not an absolute path",
+        ),
+        (
+            "edit-dotdot",
+            "kind = \"open\"\nedit = \"{home}/../outside.txt\"",
+            "leaves the directory it names",
+        ),
+        (
+            "edit-directory",
+            "kind = \"open\"\nedit = \"{home}\"",
+            "is a directory, not a file",
+        ),
+        (
+            "doc-dotdot",
+            "kind = \"open\"\ndoc = \"../outside.md#x\"",
+            "is not the name of a file in the checkout",
+        ),
+        (
+            "doc-inner-dotdot",
+            "kind = \"open\"\ndoc = \"docs/../../outside.md\"",
+            "is not the name of a file in the checkout",
+        ),
+        (
+            "doc-absolute",
+            "kind = \"open\"\ndoc = \"/etc/hostname\"",
+            "is not the name of a file in the checkout",
+        ),
+        (
+            "doc-missing",
+            "kind = \"open\"\ndoc = \"NO-SUCH.md\"",
+            "cannot be read",
+        ),
+        (
+            "doc-directory",
+            "kind = \"open\"\ndoc = \"scripts\"",
+            "is not a file",
+        ),
+    ];
+    for (name, fields, why) in cases {
+        let actions = action(name, "The one to pick", fields)
+            + &action("other", "Another", "kind = \"info\"\ntext = [\"x\"]");
+        refused(name, &actions, "The one to pick", why, &|world| {
+            world.stand_in("ws-test-editor");
+            world.write("home/outside.md", "outside the checkout\n");
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_document_that_leads_outside_the_checkout_through_a_link_is_refused() {
+    let actions = action(
+        "doc-link",
+        "The one to pick",
+        "kind = \"open\"\ndoc = \"linked.md\"",
+    );
+    refused(
+        "doc-link",
+        &actions,
+        "The one to pick",
+        "leads outside the checkout",
+        &|world| {
+            world.write("home/outside.md", "outside the checkout\n");
+            std::os::unix::fs::symlink(
+                world.home().join("outside.md"),
+                world.checkout().join("linked.md"),
+            )
+            .unwrap();
+        },
+    );
+}
+
+#[test]
+fn an_id_that_names_two_actions_runs_neither() {
+    let actions = action(
+        "twin",
+        "The first twin",
+        "kind = \"info\"\ntext = [\"harmless\"]",
+    ) + &action(
+        "twin",
+        "The second twin",
+        "kind = \"read\"\nrun = [\"mise\", \"destroy\"]",
+    );
+    for title in ["The first twin", "The second twin"] {
+        let seen = refused("twins", &actions, title, "2 actions have this id", &nothing);
+        assert!(seen.err.contains("twin: duplicate id"), "{}", seen.err);
+    }
+    // The same id on an action for another OS is still two actions.
+    let other_os = if cfg!(windows) { "linux" } else { "windows" };
+    let actions = action(
+        "twin",
+        "The one for here",
+        "kind = \"read\"\nrun = [\"mise\", \"x\"]",
+    ) + &action(
+        "twin",
+        "The one for elsewhere",
+        &format!("kind = \"read\"\nos = [\"{other_os}\"]\nrun = [\"mise\", \"y\"]"),
+    );
+    refused(
+        "twins-os",
+        &actions,
+        "The one for here",
+        "2 actions have this id",
+        &nothing,
+    );
+}
+
+#[test]
+fn a_discovered_task_that_collides_or_was_not_named_as_text_is_not_run() {
+    let actions = action(
+        "task:lint",
+        "Curated under a task's id",
+        "kind = \"info\"\ntext = [\"x\"]",
+    );
+    let tasks = |world: &World| {
+        world.write(
+            "fake/tasks.json",
+            r#"[{"name": "lint", "description": "collides with a curated id"},
+ {"name": "twice", "description": "listed twice"},
+ {"name": "twice", "description": "listed twice again"},
+ {"name": 7, "description": "a number for a name"},
+ {"name": true, "description": "a flag for a name"},
+ {"name": "-C", "description": "an option for a name"},
+ {"name": "fine", "description": "an ordinary task"}]
+"#,
+        );
+    };
+    refused(
+        "task-collides",
+        &actions,
+        "mise run lint",
+        "2 actions have this id",
+        &tasks,
+    );
+    refused(
+        "task-collides-curated",
+        &actions,
+        "Curated under a task's id",
+        "2 actions have this id",
+        &tasks,
+    );
+    refused(
+        "task-twice",
+        &actions,
+        "listed twice again",
+        "2 actions have this id",
+        &tasks,
+    );
+    // Shown as `mise run 7` and `mise run True`: what mise printed was not a name.
+    refused(
+        "task-number",
+        &actions,
+        "mise run 7",
+        "mise did not give this task's name as text",
+        &tasks,
+    );
+    refused(
+        "task-flag",
+        &actions,
+        "mise run True",
+        "mise did not give this task's name as text",
+        &tasks,
+    );
+    refused(
+        "task-option",
+        &actions,
+        "mise run -C",
+        "begins with `-`",
+        &tasks,
+    );
+    // And one that is as it should be runs, once asked.
+    let world = world("task-fine", &actions, &["mise run fine"], "y\n", &tasks);
+    let seen = world.binary_alone("zsh", &[]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let ran = mise_ran(&seen);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert!(ran[0].ends_with("\trun\tfine\tNO_COLOR="), "{ran:?}");
+}
+
+#[test]
+fn a_project_task_that_collides_with_a_curated_id_is_not_run() {
+    let actions = action(
+        "project:build",
+        "Curated under a project task's id",
+        "kind = \"info\"\ntext = [\"x\"]",
+    );
+    let project = |world: &World| {
+        world.project("home/projects/app");
+        world.write("cwd", "home/projects/app");
+        world.write(
+            "fake/mise.rules",
+            "tasks ls --json --local\tlocal.json\t0\ntasks ls\ttasks.json\t0\n",
+        );
+        world.write(
+            "fake/local.json",
+            "[{\"name\": \"build\"}, {\"name\": [\"x\"]}]\n",
+        );
+    };
+    refused(
+        "project-collides",
+        &actions,
+        "app: mise run build",
+        "2 actions have this id",
+        &project,
+    );
+    refused(
+        "project-unnamed",
+        &actions,
+        "app: mise run [",
+        "mise did not give this task's name as text",
+        &project,
+    );
+}
+
+#[test]
+fn only_the_number_of_a_row_that_was_offered_is_acted_on() {
+    let actions = action(
+        "danger",
+        "Would change things",
+        "kind = \"read\"\nrun = [\"mise\", \"destroy\"]",
+    ) + &action("other", "Another", "kind = \"info\"\ntext = [\"x\"]");
+    for answer in [
+        "!print:danger\\tx",
+        "!print:Would change things",
+        "!print:mise destroy",
+        "!print:2\\tx",
+        "!print:99",
+        "!print:-1",
+        "!print:+0",
+        "!print:00",
+        "!print:0x0",
+        "!print: 0",
+        "!print:0 ",
+        "!print:0;mise destroy",
+        "!print:../0",
+        "!print:٠",
+    ] {
+        let before = untouched("answer", &actions, &[answer], "y\n", &nothing);
+        let world = world("answer", &actions, &[answer], "y\n", &nothing);
+        let seen = world.binary_alone("zsh", &[]);
+        assert_eq!(seen.code, 1, "{answer}: {seen:#?}");
+        assert!(
+            seen.err.contains("not one of the rows it was given"),
+            "{answer}: {}",
+            seen.err
+        );
+        nothing_happened(answer, &world, &seen, &before);
+    }
+    // The number of a row is that row, whatever else the line holds after the tab.
+    let world = world(
+        "answer-row",
+        &actions,
+        &["!print:1\\tmise destroy"],
+        "",
+        &nothing,
+    );
+    let seen = world.binary_alone("zsh", &[]);
+    assert_eq!((seen.code, seen.out.as_str()), (0, "x\n"), "{seen:#?}");
+    assert_eq!(mise_ran(&seen), Vec::<String>::new());
+}
+
+#[test]
+fn a_dotfile_target_is_one_of_those_mise_listed_and_fit_to_be_an_argument() {
+    let actions = action(
+        "edit-one",
+        "Edit a dotfile",
+        "kind = \"open\"\npick = \"dotfile-targets\"\nrun = [\"mise\", \"-C\", \"{home}\", \"dot\", \"edit\", \"{arg}\"]",
+    );
+    let odd_targets = |world: &World| {
+        world.write(
+            "fake/status.json",
+            r#"{"files": [{"target": "~/.zshrc", "mode": "copy", "state": "ok"}, {"target": "--force"}, {"target": "-"}, {"target": "a\nb"}, {"target": ""}, {"target": 3}, "x", {"target": "~/{home}"}]}"#,
+        );
+    };
+    // What cannot be given to a command as it is, is not offered.
+    let world_ = world(
+        "targets",
+        &actions,
+        &["Edit a dotfile", "{home}"],
+        "",
+        &odd_targets,
+    );
+    let seen = world_.binary_alone("zsh", &[]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let offered = &seen.calls["fzf (rows offered)"];
+    assert!(
+        offered.ends_with("-- call 2\n~/.zshrc  copy ok\n~/{home}   \n"),
+        "{offered}"
+    );
+    assert!(
+        seen.err
+            .contains("3 target(s) mise listed cannot be given to a command"),
+        "{}",
+        seen.err
+    );
+    // A picked value is put in as it is: it is not filled in again.
+    let ran = mise_ran(&seen);
+    assert!(
+        ran.iter()
+            .any(|line| line.ends_with("\tdot\tedit\t~/{home}\tNO_COLOR=")),
+        "{ran:?}"
+    );
+    // An answer that is not a row's number picks nothing.
+    for answer in ["!print:--force\\tx", "!print:~/.zshrc", "!print:7"] {
+        let before = untouched(
+            "target-answer",
+            &actions,
+            &["Edit a dotfile", answer],
+            "",
+            &odd_targets,
+        );
+        let world = world(
+            "target-answer",
+            &actions,
+            &["Edit a dotfile", answer],
+            "",
+            &odd_targets,
+        );
+        let seen = world.binary_alone("zsh", &[]);
+        assert_eq!(
+            (seen.code, seen.out.as_str()),
+            (0, "cancelled: nothing ran\n"),
+            "{answer}: {seen:#?}"
+        );
+        assert!(
+            seen.err.contains("not one of the targets it was given"),
+            "{answer}: {}",
+            seen.err
+        );
+        let ran: Vec<String> = mise_ran(&seen)
+            .into_iter()
+            .filter(|line| !line.contains("dot\tstatus"))
+            .collect();
+        assert_eq!(ran, Vec::<String>::new(), "{answer}");
+        assert_eq!(seen.state, before.state, "{answer}");
+    }
+}
+
+/// Who asks before a `change`, for the `ws` runner: the Python's branch for it returned
+/// before the question; here it is asked unless the command asks for itself.
+#[test]
+fn a_change_through_a_ws_command_is_asked_about_unless_the_command_asks_itself() {
+    let actions = action(
+        "wsu",
+        "Update this host",
+        "kind = \"change\"\nws = [\"update\", \"--skip\", \"packages\"]",
+    ) + &action(
+        "wsa",
+        "Apply the dotfiles",
+        "kind = \"change\"\nws = [\"apply\", \"--help\"]",
+    ) + &action(
+        "wss",
+        "Dotfile status",
+        "kind = \"read\"\nws = [\"status\", \"--json\"]",
+    );
+    let update = if cfg!(windows) {
+        "update-windows"
+    } else {
+        "update"
+    };
+    // No: nothing runs.
+    for typed in ["n\n", "\n", ""] {
+        let before = untouched(
+            "ws-change-no",
+            &actions,
+            &["Update this host"],
+            typed,
+            &nothing,
+        );
+        let world = world(
+            "ws-change-no",
+            &actions,
+            &["Update this host"],
+            typed,
+            &nothing,
+        );
+        let seen = world.binary_alone("zsh", &[]);
+        assert_eq!(seen.code, 0, "{seen:#?}");
+        assert!(
+            seen.out
+                .starts_with("$ ws update --skip packages\nRun it? [y/N] "),
+            "{}",
+            seen.out
+        );
+        assert!(
+            seen.out.ends_with("cancelled: nothing ran\n"),
+            "{}",
+            seen.out
+        );
+        nothing_happened("ws-change-no", &world, &seen, &before);
+    }
+    // Yes: the command runs, in this program, with its words as they are.
+    let world_ = world(
+        "ws-change-yes",
+        &actions,
+        &["Update this host"],
+        "y\n",
+        &nothing,
+    );
+    let seen = world_.binary_alone("zsh", &[]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let ran = mise_ran(&seen);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert!(
+        ran[0].ends_with(&format!("\trun\t{update}\t--skip\tpackages\tNO_COLOR=")),
+        "{ran:?}"
+    );
+    assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
+    // `ws apply` asks for itself: the palette does not ask first.
+    let world_ = world(
+        "ws-delegated",
+        &actions,
+        &["Apply the dotfiles"],
+        "",
+        &nothing,
+    );
+    let seen = world_.binary_alone("zsh", &[]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(!seen.out.contains("Run it?"), "{}", seen.out);
+    assert!(
+        seen.out.contains("ws apply"),
+        "the command's own help: {}",
+        seen.out
+    );
+    // A `read` through a ws command is not asked about, and reaches the native command.
+    let world_ = world("ws-read", &actions, &["Dotfile status"], "", &nothing);
+    let seen = world_.binary_alone("zsh", &[]);
+    assert!(!seen.out.contains("Run it?"), "{}", seen.out);
+    let ran = mise_ran(&seen);
+    assert!(
+        ran.iter()
+            .any(|line| line.contains("\tdot\tstatus\t--json")),
+        "{ran:?}"
+    );
+    assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
+}
+
+/// The Python named a preview file after the id with every other character made `_`, so
+/// two ids could share one. Here each row has its own.
+#[test]
+fn two_ids_the_python_gave_one_preview_file_have_one_each() {
+    let actions = action("a b", "With a space", "kind = \"info\"\ntext = [\"space\"]")
+        + &action(
+            "a_b",
+            "With an underscore",
+            "kind = \"info\"\ntext = [\"underscore\"]",
+        )
+        + &action("a/b", "With a slash", "kind = \"info\"\ntext = [\"slash\"]");
+    for (title, id) in [
+        ("With a space", "a b"),
+        ("With an underscore", "a_b"),
+        ("With a slash", "a/b"),
+    ] {
+        let world_ = world("collide", &actions, &[title], "", &nothing);
+        let seen = world_.binary_alone("zsh", &[]);
+        let preview = &seen.calls["fzf (preview of the pick)"];
+        assert!(
+            preview.contains(&format!("\u{1b}[1m{title}\u{1b}[0m")),
+            "{title}: {preview}"
+        );
+        assert!(preview.contains(&format!("({id})")), "{title}: {preview}");
+    }
+    // The Python, for the record of what is being put right: the last of the three written
+    // is what all three show.
+    let Some(python) = python() else { return };
+    let world_ = world("collide-python", &actions, &["With a space"], "", &nothing);
+    let seen = world_.python(&python, "zsh", &[]);
+    let preview = &seen.calls["fzf (preview of the pick)"];
+    assert!(
+        preview.contains("With a slash") && !preview.contains("With a space"),
+        "{preview}"
+    );
+}
+
+/// A callback is given a directory and a name, and reads that directory's file of that
+/// name: never a path the name was made to spell.
+#[test]
+fn a_preview_callback_cannot_be_made_to_read_outside_its_directory() {
+    let files = |world: &World| {
+        world.write("previews/0.txt", "a row\n");
+        world.write("secret.txt", "outside the directory\n");
+        world.write("previews/sub/deep.txt", "below the directory\n");
+    };
+    let world_ = World::build("preview-escape", "rust", &files);
+    let secret = world_.root.join("secret").display().to_string();
+    let mut asked: Vec<Vec<String>> = Vec::new();
+    for id in [
+        "../secret",
+        "sub/deep",
+        "sub\\deep",
+        "..",
+        ".",
+        "",
+        &secret,
+        "0/../../secret",
+    ] {
+        asked.push(vec![
+            "_preview".into(),
+            "../../../previews".into(),
+            id.to_string(),
+        ]);
+    }
+    asked.push(vec![
+        "_preview".into(),
+        "../../..".into(),
+        "--safe".into(),
+        "../secret".into(),
+    ]);
+    for args in &asked {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let seen = world_.binary_alone("zsh", &args);
+        assert_eq!(seen.code, 0, "{args:?}");
+        assert!(
+            seen.out.starts_with("(no preview for "),
+            "{args:?}: {:?}",
+            seen.out
+        );
+        assert!(
+            !seen.out.contains("outside") && !seen.out.contains("below"),
+            "{args:?}"
+        );
+    }
+    // The Python read whatever the name spelt.
+    let Some(python) = python() else { return };
+    let world_ = World::build("preview-escape", "python", &files);
+    let seen = world_.python(
+        &python,
+        "zsh",
+        &["_preview", "../../../previews", "../secret"],
+    );
+    assert_eq!(seen.out, "outside the directory\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_preview_callback_does_not_follow_a_link() {
+    let world_ = World::build("preview-link", "rust", &|world| {
+        world.write("secret.txt", "outside the directory\n");
+        world.write("previews/0.txt", "a row\n");
+        std::os::unix::fs::symlink(
+            world.root.join("secret.txt"),
+            world.root.join("previews/1.txt"),
+        )
+        .unwrap();
+    });
+    let seen = world_.binary_alone("zsh", &["_preview", "../../../previews", "1"]);
+    assert_eq!(seen.out, "(no preview for 1)\n");
+    let seen = world_.binary_alone("zsh", &["_preview", "../../../previews", "0"]);
+    assert_eq!(seen.out, "a row\n");
+}
+
+#[cfg(unix)]
+const REPAIRS: &str = "bad\tpython-env\twpy reports 3.9\nwarn\tbroken repair\tits action is malformed\nbad\tlogin shell\tdotfiles-only drift\n";
+
+#[cfg(unix)]
+fn health_world(name: &str, picks: &[&str], typed: &str) -> (World, Seen) {
+    let actions = action(
+        "rebuild",
+        "Rebuild the Python env",
+        "kind = \"change\"\nfixes = [\"python-env\"]\ntask = \"python-env\"",
+    ) + &action(
+        "broken",
+        "A repair that is malformed",
+        "kind = \"change\"\nfixes = [\"broken repair\"]\nrun = [\"mise\", \"{nothing}\"]",
+    ) + &action(
+        "reconcile",
+        "Reconcile dotfiles",
+        "kind = \"open\"\nfixes = [\"dotfiles\"]\nws = [\"reconcile\", \"--help\"]",
+    );
+    let more = |world: &World| {
+        world.write("fake/rows.tsv", REPAIRS);
+        world.write("fake/mise.copy", "WS_HEALTH_ROWS\trows.tsv\n");
+        world.write(
+            "fake/mise.rules",
+            "run health\t\t3\ntasks ls\ttasks.json\t0\n",
+        );
+    };
+    let before = untouched(name, &actions, picks, typed, &more);
+    (world(name, &actions, picks, typed, &more), before)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_health_repair_is_a_row_that_was_offered_and_an_action_that_may_be_run() {
+    let repairs_run = |seen: &Seen| -> Vec<String> {
+        mise_ran(seen)
+            .into_iter()
+            .filter(|line| !line.contains("\trun\thealth\t"))
+            .collect()
+    };
+    // An answer that is not a row's number repairs nothing.
+    for answer in [
+        "!print:9\\tx",
+        "!print:python-env",
+        "!print:-1",
+        "!print:0 ",
+    ] {
+        let (world, before) = health_world("health-answer", &[answer], "y\n");
+        let seen = world.binary_alone("zsh", &["health"]);
+        assert_eq!(seen.code, 1, "{answer}: {seen:#?}");
+        assert!(
+            seen.err.contains("not one of the rows it was given"),
+            "{answer}: {}",
+            seen.err
+        );
+        assert_eq!(repairs_run(&seen), Vec::<String>::new(), "{answer}");
+        assert_eq!(seen.state, before.state, "{answer}");
+    }
+    // A repair whose action is malformed is not run, and its row says so beforehand.
+    let (world, before) = health_world("health-broken", &["broken repair"], "y\n");
+    let seen = world.binary_alone("zsh", &["health"]);
+    assert_eq!(seen.code, 1, "{seen:#?}");
+    assert!(
+        seen.err
+            .contains("broken: not run: {nothing} is not something ws fills in"),
+        "{}",
+        seen.err
+    );
+    assert_eq!(repairs_run(&seen), Vec::<String>::new());
+    assert_eq!(seen.state, before.state);
+    assert!(seen.calls["fzf (preview of the pick)"].contains("not run: {nothing}"));
+    // A repair that changes things is asked about; refused, nothing runs and the report's
+    // own status is not what is returned (as before: 0, cancelled).
+    let (world, before) = health_world("health-refused", &["python-env"], "n\n");
+    let seen = world.binary_alone("zsh", &["health"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(
+        seen.out.ends_with("cancelled: nothing ran\n"),
+        "{}",
+        seen.out
+    );
+    assert_eq!(repairs_run(&seen), Vec::<String>::new());
+    assert_eq!(seen.state, before.state);
+    // Drift that is only dotfiles is reconcile's, which is this program's own command.
+    let (world, _) = health_world("health-reconcile", &["login shell"], "");
+    let seen = world.binary_alone("zsh", &["health"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(
+        seen.out.contains("ws reconcile"),
+        "reconcile's own help: {}",
+        seen.out
+    );
+    assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
+    // With nobody to ask, the rows are printed and nothing is offered or run.
+    let (world, before) = health_world("health-nobody", &["python-env"], "y\n");
+    let _ = std::fs::remove_file(world.root.join("tty"));
+    let seen = world.binary_alone("zsh", &["health"]);
+    assert_eq!(seen.code, 3, "the report's own status: {seen:#?}");
+    assert!(
+        seen.out
+            .contains("x python-env: -> Rebuild the Python env  wpy reports 3.9\n"),
+        "{}",
+        seen.out
+    );
+    assert!(!seen.calls.contains_key("fzf"), "{seen:#?}");
+    assert_eq!(repairs_run(&seen), Vec::<String>::new());
+    let _ = before;
+}
+
+#[test]
+fn a_hand_back_that_cannot_be_written_is_a_failure_not_a_silence() {
+    let actions = action("go", "Go there", "kind = \"open\"\ncd = \"{home}\"")
+        + &action(
+            "put",
+            "Put it on the prompt",
+            "kind = \"open\"\ninsert = \"zs\"",
+        );
+    for title in ["Go there", "Put it on the prompt"] {
+        let world_ = world("hand-back", &actions, &[title], "", &nothing);
+        // The file the shell named is a directory: nothing can be appended to it.
+        let seen = world_.binary_alone_with(
+            "zsh",
+            &[],
+            &[("WS_OUT", world_.root.join("out").to_str().unwrap())],
+        );
+        assert_eq!(seen.code, 1, "{title}: {seen:#?}");
+        assert!(
+            seen.err.contains("could not tell the shell what to do"),
+            "{title}: {}",
+            seen.err
+        );
+    }
+}
+
+/// A binary older than the checkout's pin must not interpret its catalogue: the palette,
+/// the health picker and the preview callback refuse; the usage text, which says nothing
+/// of the checkout, does not.
+#[test]
+fn an_older_binary_than_the_pin_refuses_the_palette_and_still_prints_the_usage() {
+    let world_ = World::build("pin", "rust", &|world| {
+        world.write(
+            "home/.config/mise/config.toml",
+            "[tools]\n\"github:ArrushC/workstation\" = { version = \"999.0.0\", version_prefix = \"ws-v\" }\n",
+        );
+        world.person(&["Dotfile status"], "y\n");
+        world.write("previews/0.txt", "a row\n");
+    });
+    let release = [("WS_ASSUME_RELEASE", "1")];
+    for args in [
+        &[][..],
+        &["rebuild"],
+        &["health"],
+        &["_preview", "../../../previews", "0"],
+    ] {
+        let seen = world_.binary_alone_with("zsh", args, &release);
+        assert_eq!(seen.code, 1, "{args:?}: {seen:#?}");
+        assert!(
+            seen.err
+                .contains("is older than this checkout's pin 999.0.0"),
+            "{args:?}: {}",
+            seen.err
+        );
+        assert_eq!(seen.out, "", "{args:?}");
+        assert!(seen.calls.is_empty(), "{args:?}: {:?}", seen.calls);
+    }
+    let seen = world_.binary_alone_with("zsh", &["--help"], &release);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(seen.out.starts_with("usage: ws [words...]"), "{}", seen.out);
+}
+
+/// What is shown before a change is the command that then runs: the same words, the same
+/// directory.
+#[test]
+fn what_is_shown_before_a_change_is_what_runs() {
+    let world_ = World::build("shown", "rust", &|world| {
+        let here = world.home().display().to_string().replace('\\', "\\\\");
+        let actions = action(
+            "odd",
+            "Odd words",
+            &format!(
+                "kind = \"change\"\nrun = [\"mise\", \"a b\", \"it's\", \"$(x)\", \"\", \"{{home}}/x y\"]\ncwd = \"{here}\""
+            ),
+        );
+        world.write(
+            "home/.config/mise/scripts/ws/actions.toml",
+            &format!("{GROUPS}{actions}"),
+        );
+        world.person(&["Odd words"], "y\n");
+    });
+    let seen = world_.binary_alone_with("zsh", &[], &[("WSFAKE_RECORD_CWD", "1")]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    if cfg!(unix) {
+        assert!(
+            seen.out.starts_with(
+                "$ cd <ROOT>/home && mise 'a b' 'it'\"'\"'s' '$(x)' '' '<ROOT>/home/x y'\nRun it? [y/N] "
+            ),
+            "{}",
+            seen.out
+        );
+    }
+    let ran = mise_ran(&seen);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    let home = if cfg!(windows) {
+        "<ROOT>\\home"
+    } else {
+        "<ROOT>/home"
+    };
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    assert_eq!(
+        ran[0],
+        format!("a b\tit's\t$(x)\t\t{home}{sep}x y\tNO_COLOR=\tcwd={home}"),
+        "{ran:?}"
+    );
+}

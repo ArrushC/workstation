@@ -310,6 +310,16 @@ After `bootstrap.ps1` and the dotfiles apply, restart WT, then:
   one); without it they are skipped and counted, and `ws-ci.yml` runs them all. A fixture that
   puts the binary at a pointer path writes a script that starts it, never a link to it (a later
   stand-in written through the link overwrites the binary).
+- The palette, its previews, dispatch and `ws health` (native from 0.1.14) without a terminal:
+  `crates/ws/tests/phase2.rs` (`support/palette_cases.rs`: both implementations, case by case) and
+  `tests/palette.rs` (refusals, picker answers, preview paths, who asks). `World::person(picks,
+  typed)` puts a stand-in picker (`wsfake` as `fzf`, answering each call from `fzf.pick`, recording
+  the rows offered and what the preview command printed for the pick) and only the world's own
+  programs on PATH; the binary is told a person is there by `WS_DEBUG_TTY=1` (debug builds only),
+  the Python by three lines that answer `core.interactive` for it. With the real fzf on a pty:
+  `scripts/ws/tests/test_fzf.py` (`Isolated`: scratch home, checkout, state, config, cwd and
+  TMPDIR; PATH is the stand-ins, fzf and `/usr/bin:/bin`; the session is closed by the test,
+  never by typing).
 - Against the real home, read-only: `WS_STATE_DIR=$(mktemp -d) ~/.local/bin/ws reconcile --list`
   (a fresh state dir: every difference reads `?`, nothing is written to the real state).
   `ws actions` lists every action with the exact command; `ws open --list` the workspaces found.

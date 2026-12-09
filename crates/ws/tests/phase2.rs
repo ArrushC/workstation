@@ -32,6 +32,9 @@
 #[path = "support/worlds.rs"]
 mod worlds;
 
+#[path = "support/palette_cases.rs"]
+mod palette_cases;
+
 use std::path::{Path, PathBuf};
 
 use worlds::{Content, HANDED_ON, ROOT, Seen, World, differences, python};
@@ -1529,6 +1532,11 @@ const CASES: &[Case] = &[
     },
 ];
 
+/// Every case: the first stages' table and stage 2.3's.
+fn cases() -> impl Iterator<Item = &'static Case> + Clone {
+    CASES.iter().chain(palette_cases::CASES)
+}
+
 /// The route of a command line, as the plan names them (section 6b).
 fn route(args: &[&str]) -> &'static str {
     match args.first().copied() {
@@ -1554,6 +1562,57 @@ fn route(args: &[&str]) -> &'static str {
 /// status, the candidates printed and everything else observed. What is not: the reason's
 /// text, which must only be there. Nothing else on stderr is excused, in this case or any.
 const TOML_REASON: &[&str] = &["complete-open-broken-prefs"];
+
+/// `COULD_NOT_START`: a program an action names is not there. Both implementations print
+/// the command, start nothing and exit 127. The Python then says nothing; the Rust says
+/// why on stderr, in one line that begins as written here (the rest is the operating
+/// system's reason). Held equal: everything else. Approved with stage 2.3.
+const COULD_NOT_START: &[(&str, &str)] = &[
+    (
+        "palette-pick-absent",
+        "ws: could not start ws-test-no-such-program: ",
+    ),
+    (
+        "palette-pick-edit-absent",
+        "ws: could not start ws-test-editor: ",
+    ),
+];
+
+/// `NOT_OFFERED`: the picker printed something that is not one of its rows (a picker that
+/// has been tampered with). Both implementations run nothing and exit 1. The Python looks
+/// the text up as an action id and says `no action '<text>'`; the Rust reads only a row's
+/// number and says the answer was not one of the rows. Held equal: everything else.
+const NOT_OFFERED: &[(&str, &str, &str)] = &[(
+    "palette-pick-tampered",
+    "ws: no action 'mise -C / dot apply --yes'\n",
+    "ws: the picker answered \"mise -C / dot apply --yes\", which is not one of the rows it was given: nothing ran\n",
+)];
+
+/// Cases where the palette itself is the Rust's and the action picked is a `ws` command
+/// the binary still forwards: a Python is started, on purpose, for that command alone.
+const FORWARDS_WHAT_WAS_PICKED: &[&str] = &["palette-pick-forwarded-command"];
+
+/// What a stand-in picker was asked: the command it was given for previews names the
+/// program that started it and a scratch directory, which differ between any two runs. That
+/// one argument is replaced; every other argument is compared as it is.
+fn settle_picker_calls(seen: &mut Seen) {
+    let Some(record) = seen.calls.get_mut("fzf") else {
+        return;
+    };
+    let settled: Vec<String> = record
+        .lines()
+        .map(|line| {
+            let mut fields: Vec<&str> = line.split('\t').collect();
+            if let Some(at) = fields.iter().position(|field| *field == "--preview")
+                && at + 1 < fields.len()
+            {
+                fields[at + 1] = "<the preview command> {1}";
+            }
+            fields.join("\t")
+        })
+        .collect();
+    *record = settled.join("\n") + "\n";
+}
 const REASON: &str = "<the parser's reason>";
 
 /// `stderr` with the parser's reason replaced, if it is exactly the one line that carries
@@ -1777,6 +1836,7 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     let a = World::build(case.name, "python", &case.setup);
     let mut old = a.python(python, case.shell, case.args);
     settle_simultaneous_calls(&mut old);
+    settle_picker_calls(&mut old);
     if old.err.contains(HANDED_ON) {
         return vec![format!(
             "{}: the Python no longer has this command. Map the case to the Rust test that \
@@ -1794,9 +1854,21 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     let probe = World::build(case.name, "probe", &case.setup);
     let mut probed = probe.binary_alone(case.shell, case.args);
     settle_simultaneous_calls(&mut probed);
+    settle_picker_calls(&mut probed);
+    let forwards_the_pick = FORWARDS_WHAT_WAS_PICKED.contains(&case.name);
     let native = !probed.calls.contains_key("python-trap");
     let which = route(case.args);
-    if ws::cli::NATIVE.contains(&which) && !native {
+    if forwards_the_pick {
+        // The palette is the Rust's; what was picked is a command it forwards. The trap
+        // must have been started for that command and for nothing else.
+        let trap = probed.calls.get("python-trap").cloned().unwrap_or_default();
+        if trap.lines().count() != 1 || !trap.contains("ws.py\truns\tlist") {
+            problems.push(format!(
+                "{}: the binary alone should have started a Python once, for `runs list`: {trap:?}",
+                case.name
+            ));
+        }
+    } else if (ws::cli::NATIVE.contains(&which) || ws::cli::ROUTES.contains(&which)) && !native {
         problems.push(format!(
             "{}: `{which}` is listed as native, but the binary started a Python for it",
             case.name
@@ -1814,10 +1886,13 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
         let mut forwarded =
             World::build(case.name, "binary", &case.setup).binary(python, case.shell, case.args);
         settle_simultaneous_calls(&mut forwarded);
+        settle_picker_calls(&mut forwarded);
         forwarded
     };
     let sides = if native {
         "the Rust"
+    } else if forwards_the_pick {
+        "the Rust (forwarding what was picked)"
     } else {
         "the binary (forwarding)"
     };
@@ -1833,11 +1908,36 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
             }
         }
     }
+    if let Some((_, begins)) = COULD_NOT_START.iter().find(|(name, _)| *name == case.name) {
+        let one_line = new.err.ends_with('\n') && new.err.lines().count() == 1;
+        if !old.err.is_empty() || !new.err.starts_with(begins) || !one_line {
+            problems.push(format!(
+                "{}: stderr should be nothing from the Python and one line beginning {begins:?} \
+                 from the Rust: {:?} and {:?}",
+                case.name, old.err, new.err
+            ));
+        }
+        new.err.clear();
+    }
+    if let Some((_, python_says, rust_says)) =
+        NOT_OFFERED.iter().find(|(name, _, _)| *name == case.name)
+    {
+        if old.err != *python_says || new.err != *rust_says {
+            problems.push(format!(
+                "{}: stderr should be {python_says:?} from the Python and {rust_says:?} from \
+                 the Rust: {:?} and {:?}",
+                case.name, old.err, new.err
+            ));
+        }
+        old.err.clear();
+        new.err.clear();
+    }
     for difference in differences("the Python", &old, sides, &new) {
         problems.push(format!("{}: {difference}", case.name));
     }
 
-    // These three commands read: neither side may leave anything behind.
+    // Neither side may leave anything behind: nothing in the home, the checkout, the state
+    // or the configuration, and no scratch directory (they are made inside the world).
     for (who, seen) in [("the Python", &old), (sides, &new)] {
         if seen.state != before {
             let changed: Vec<&String> = seen
@@ -1893,7 +1993,7 @@ fn run_all(prefix: &str) {
     let python = python();
     let mut problems = Vec::new();
     let mut ran = 0;
-    for case in CASES.iter().filter(|case| case.name.starts_with(prefix)) {
+    for case in cases().filter(|case| case.name.starts_with(prefix)) {
         if RECORDED.contains(&route(case.args)) {
             problems.extend(run_recorded(case));
         } else if let Some(python) = &python {
@@ -1956,14 +2056,53 @@ fn help_is_what_the_python_recorded() {
     run_all("help-");
 }
 
-/// The usage text (`ws --help`, `ws -h`) is still the Python's: these compare the two
-/// programs, the binary forwarding.
+/// The usage text (`ws --help`, `ws -h`) is native from 0.1.14 and still in the Python:
+/// these compare the two programs.
 #[test]
 fn usage_is_as_recorded_and_the_same_through_the_binary() {
     for case in CASES.iter().filter(|c| c.name.starts_with("usage-")) {
         assert!(!RECORDED.contains(&route(case.args)), "{}", case.name);
     }
     run_all("usage-");
+}
+
+/// Stage 2.3. The palette with nobody at a terminal: the same lines from both programs.
+#[test]
+fn the_palette_lists_what_the_python_lists() {
+    assert!(
+        cases()
+            .filter(|c| c.name.starts_with("palette-list-"))
+            .count()
+            >= 18
+    );
+    run_all("palette-list-");
+}
+
+/// A person at the picker: what is offered, the preview of the row chosen, what is asked,
+/// what is run and how it ends, from both programs.
+#[test]
+fn a_pick_does_what_the_python_did() {
+    assert!(
+        cases()
+            .filter(|c| c.name.starts_with("palette-pick-"))
+            .count()
+            >= 40
+    );
+    run_all("palette-pick-");
+}
+
+/// fzf's callback, in the forms the Python's pickers use.
+#[test]
+fn a_preview_callback_prints_what_the_python_printed() {
+    assert!(cases().filter(|c| c.name.starts_with("preview-")).count() >= 14);
+    run_all("preview-");
+}
+
+/// `ws health`: the report's rows mapped to repairs, with and without a person.
+#[test]
+fn the_health_picker_does_what_the_python_did() {
+    assert!(cases().filter(|c| c.name.starts_with("health-")).count() >= 15);
+    run_all("health-");
 }
 
 /// `ws actions` is the binary's alone (stage 2.2).
@@ -2001,7 +2140,7 @@ fn assert_recorded(prefix: &str, at_least: usize) {
 
 #[test]
 fn every_case_has_its_snapshot_and_every_snapshot_its_case() {
-    let mut names: Vec<&str> = CASES.iter().map(|case| case.name).collect();
+    let mut names: Vec<&str> = cases().map(|case| case.name).collect();
     names.sort();
     let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(unique.len(), names.len(), "two cases share a name");
@@ -2015,7 +2154,7 @@ fn every_case_has_its_snapshot_and_every_snapshot_its_case() {
     // One snapshot a case, and a second, the Python's answer on Windows, where the answer
     // differs by OS (unless the case is not run on Windows at all).
     let mut wanted = std::collections::BTreeSet::new();
-    for case in CASES.iter().filter(|case| case.snapshot != Snapshot::None) {
+    for case in cases().filter(|case| case.snapshot != Snapshot::None) {
         wanted.insert(case.name.to_string());
         if case.snapshot == Snapshot::PerOs && !UNIX_ONLY.contains(&case.name) {
             wanted.insert(format!("{}.windows", case.name));
@@ -2062,11 +2201,14 @@ fn only_the_two_simultaneous_listings_are_put_in_order() {
 /// words: the route of each case is its command.
 #[test]
 fn every_case_is_of_a_command_the_binary_knows() {
-    for case in CASES {
+    for case in cases() {
         let which = route(case.args);
-        let expected = match case.args[0] {
-            "-h" | "--help" => "usage",
-            first => first,
+        let expected = match case.args.first().copied() {
+            // The palette: no words, or words that begin with no command.
+            _ if case.name.starts_with("palette-") => "palette",
+            Some("-h" | "--help") => "usage",
+            Some(first) => first,
+            None => unreachable!("{}: no words, and not a palette case", case.name),
         };
         assert_eq!(which, expected, "{}", case.name);
     }

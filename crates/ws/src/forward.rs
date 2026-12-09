@@ -18,7 +18,8 @@ pub const MAX_DEPTH: u32 = 8;
 /// Tells the Python where this program is, for the commands it hands back and for fzf's
 /// preview callbacks.
 pub const SELF_ENV: &str = "WS_SELF";
-/// Tells the Python which commands this binary runs itself (`cli::NATIVE`, comma-separated).
+/// Tells the Python which commands this binary runs itself (`cli::NATIVE`, comma-separated),
+/// and which routes that are not commands (`cli::ROUTES`: the palette, `_preview`, usage).
 /// The Python hands back exactly those and nothing else, so what it hands back is always
 /// something this binary really has, whatever versions the binary and the checkout are: an
 /// older binary beside a newer checkout cannot be sent a command it would only forward again.
@@ -63,7 +64,10 @@ pub fn to_python(args: &[OsString]) -> ExitCode {
         .arg(&script)
         .args(args)
         .env(DEPTH_ENV, (depth + 1).to_string())
-        .env(NATIVE_ENV, crate::cli::NATIVE.join(","));
+        .env(
+            NATIVE_ENV,
+            [crate::cli::NATIVE, crate::cli::ROUTES].concat().join(","),
+        );
     if let Ok(me) = std::env::current_exe() {
         command.env(SELF_ENV, me);
     }

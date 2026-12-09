@@ -1,7 +1,8 @@
 //! The action catalogue: `scripts/ws/actions.toml`'s curated entries, plus the mise tasks
 //! found at run time, filtered to what this OS, this shell and the tools on `PATH` can run.
 //! `ws help` (the cheatsheet) and `ws actions` (the list, as text or JSON) are printed from
-//! it. Nothing here runs an action: that is the palette's, and still the Python's.
+//! it. Nothing here runs an action: that is `dispatch`'s, which holds an action to more than
+//! this model does before it runs one.
 //!
 //! The Python (`wslib/catalog.py`) reads the same file while both exist, so the model, the
 //! order of everything, the filters and the text are its own, kept as they are: actions in
@@ -66,6 +67,23 @@ pub struct Action {
     /// A project's task runs in its project.
     pub cwd: String,
     pub source: String,
+    /// Where the action came from. Not a field of `actions.toml`: set by what made it.
+    pub origin: Origin,
+}
+
+/// Where an action came from, kept so that what runs actions can tell a task mise really
+/// named from one whose name was made into text for the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Origin {
+    /// An entry of `actions.toml`.
+    #[default]
+    Curated,
+    /// One of mise's tasks, the checkout's or a project's. `named`: mise gave its name as
+    /// text. When it did not, the name shown is a conversion for display and is not a task
+    /// mise can be asked to run.
+    Task { named: bool },
+    /// A line about tasks that could not be listed (`project:untrusted`).
+    Notice,
 }
 
 /// The fields an entry in `actions.toml` may have, and what each holds.
@@ -148,7 +166,7 @@ impl Action {
     }
 
     /// The runners this action has set, in `RUNNERS`' order.
-    fn runners(&self) -> Vec<&'static str> {
+    pub(crate) fn runners(&self) -> Vec<&'static str> {
         RUNNERS
             .into_iter()
             .filter(|runner| match *runner {
@@ -301,6 +319,11 @@ fn checkout() -> Option<PathBuf> {
 /// Python's `str.splitlines()` on what a program wrote to stderr, read as Python reads
 /// text (`\r\n` and `\r` are line ends too), then `strip()`ped as a whole first.
 fn python_lines(text: &str) -> Vec<&str> {
+    splitlines(text.trim_matches(super::wrap::is_python_space))
+}
+
+/// Python's `str.splitlines()`: no line for the end of the last one.
+pub(crate) fn splitlines(text: &str) -> Vec<&str> {
     let ends = |c: char| {
         matches!(
             c,
@@ -315,10 +338,6 @@ fn python_lines(text: &str) -> Vec<&str> {
                 | '\u{2029}'
         )
     };
-    let text = text.trim_matches(super::wrap::is_python_space);
-    if text.is_empty() {
-        return Vec::new();
-    }
     let mut lines = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find(ends) {
@@ -331,12 +350,14 @@ fn python_lines(text: &str) -> Vec<&str> {
         };
         rest = &after[skip..];
     }
-    lines.push(rest);
+    if !rest.is_empty() {
+        lines.push(rest);
+    }
     lines
 }
 
 /// A path for display, `~/…` under the home, as the Python's `core.tilde` gives it.
-fn tilde(text: &str) -> String {
+pub(crate) fn tilde(text: &str) -> String {
     let tidy = python_path(text);
     if tidy == "." {
         return tidy;
@@ -440,7 +461,7 @@ pub struct Catalogue {
     /// reported (a duplicate id, no runner or several, a kind or group that is not one,
     /// `pick` without `run`) stays in `actions`, because `ws help` and `ws actions` list
     /// it as the Python lists it. Being in `actions`, and having no problem line, does not
-    /// make an action safe to run: whatever runs actions (the palette, stage 2.3) must
+    /// make an action safe to run: what runs actions (`dispatch::validate`) must
     /// itself refuse, before any side effect, an id that is not unique among curated and
     /// discovered actions, anything but exactly one runner, a kind that is not one of
     /// `KINDS`, and any execution-relevant field it cannot use as given.
@@ -1052,6 +1073,7 @@ impl Catalogue {
         let mut out = Vec::new();
         for task in &global.0 {
             let name = task.get("name").map(python_text).unwrap_or_default();
+            let named = task.get("name").is_some_and(Value::is_string);
             if name.is_empty() || curated.contains(name.as_str()) || truthy(task.get("hide")) {
                 continue;
             }
@@ -1072,6 +1094,7 @@ impl Catalogue {
                 task: name,
                 wsh: false,
                 source: format!("mise task ({})", tilde(&text_or_empty(task, "source"))),
+                origin: Origin::Task { named },
                 ..Action::new()
             });
         }
@@ -1082,6 +1105,7 @@ impl Catalogue {
                 .unwrap_or_default();
             for task in tasks {
                 let name = task.get("name").map(python_text).unwrap_or_default();
+                let named = task.get("name").is_some_and(Value::is_string);
                 if name.is_empty() || truthy(task.get("global")) || truthy(task.get("hide")) {
                     continue;
                 }
@@ -1106,6 +1130,7 @@ impl Catalogue {
                     cwd: python_path(&project.to_string_lossy()),
                     wsh: false,
                     source: format!("project task ({})", tilde(&text_or_empty(task, "source"))),
+                    origin: Origin::Task { named },
                     ..Action::new()
                 });
             }
@@ -1128,6 +1153,7 @@ impl Catalogue {
                             tilde(&project.to_string_lossy())
                         ),
                     ],
+                    origin: Origin::Notice,
                     ..Action::new()
                 });
             }
@@ -1159,9 +1185,9 @@ pub fn current_shell() -> String {
     }
 }
 
-const OS: &str = if cfg!(windows) { "windows" } else { "linux" };
+pub(crate) const OS: &str = if cfg!(windows) { "windows" } else { "linux" };
 
-fn write_out(text: &str) -> ExitCode {
+pub(crate) fn write_out(text: &str) -> ExitCode {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
@@ -1216,13 +1242,7 @@ pub fn actions_main(args: &[std::ffi::OsString]) -> ExitCode {
         eprintln!("ws: {error}");
         return ExitCode::FAILURE;
     }
-    let shell = current_shell();
-    let mut found = catalogue.actions.clone();
-    found.extend(catalogue.discover(std::env::current_dir().ok().as_deref()));
-    let actions: Vec<Action> = found
-        .into_iter()
-        .filter(|action| action.available(OS, &shell))
-        .collect();
+    let actions = catalogue.offered(true);
     let places = Places::here();
     if as_json {
         let document: Vec<Value> = actions
@@ -1240,16 +1260,39 @@ pub fn actions_main(args: &[std::ffi::OsString]) -> ExitCode {
         let text = crate::dotfiles::store::python_json(&Value::Array(document));
         return write_out(&format!("{text}\n"));
     }
-    let mut text = String::new();
-    for action in catalogue.search(&actions, &words) {
-        text.push_str(&format!(
-            "{:<6}  {:<40}  {}\n",
-            action.kind,
-            action.title,
-            action.command_text(&places)
-        ));
+    write_out(&catalogue.listing(&actions, &words, &places))
+}
+
+impl Catalogue {
+    /// What this host can be offered: the curated actions, with mise's tasks when asked
+    /// for, that this OS, this shell and the tools on `PATH` allow. A list for showing; what
+    /// is run from it is `dispatch`'s to judge.
+    pub fn offered(&self, with_discovered: bool) -> Vec<Action> {
+        let shell = current_shell();
+        let mut found = self.actions.clone();
+        if with_discovered {
+            found.extend(self.discover(std::env::current_dir().ok().as_deref()));
+        }
+        found
+            .into_iter()
+            .filter(|action| action.available(OS, &shell))
+            .collect()
     }
-    write_out(&text)
+
+    /// The actions that match the words, one line each: kind, title, what it runs. What
+    /// `ws actions` prints, and the palette where there is no terminal to pick at.
+    pub fn listing(&self, actions: &[Action], words: &[String], places: &Places) -> String {
+        let mut text = String::new();
+        for action in self.search(actions, words) {
+            text.push_str(&format!(
+                "{:<6}  {:<40}  {}\n",
+                action.kind,
+                action.title,
+                action.command_text(places)
+            ));
+        }
+        text
+    }
 }
 
 #[cfg(test)]

@@ -78,6 +78,12 @@ pub struct World {
     pub root: PathBuf,
 }
 
+/// Starts the Python as if a person were at a terminal: see `World::python`.
+const AT_A_TERMINAL: &str = "import sys; sys.path.insert(0, sys.argv[1]); sys.argv[0] = sys.argv[1] + '/ws.py'\n\
+from wslib import core, cli\n\
+core.interactive = lambda: True\n\
+sys.exit(cli.main(sys.argv[2:]))\n";
+
 /// Everything observed of one run.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Seen {
@@ -145,7 +151,7 @@ impl World {
         ));
         let _ = std::fs::remove_dir_all(&root);
         let world = World { root };
-        for dir in ["home", "state", "cfg", "bin", "fake", "out", "local"] {
+        for dir in ["home", "state", "cfg", "bin", "fake", "out", "local", "tmp"] {
             std::fs::create_dir_all(world.root.join(dir)).unwrap();
         }
         // The Python, copied: it finds its catalogue beside itself.
@@ -261,15 +267,18 @@ impl World {
             .env("WS_REPO", self.checkout())
             .env("WS_STATE_DIR", self.root.join("state"))
             .env("WS_CONFIG_DIR", self.root.join("cfg"))
-            .env("WS_OUT", self.root.join("out").join("ws-out"))
             .env("WS_SHELL", shell)
+            // Scratch directories are made inside the world, so one left behind is seen in
+            // the state afterwards.
+            .env("TMPDIR", self.root.join("tmp"))
+            .env("TEMP", self.root.join("tmp"))
+            .env("TMP", self.root.join("tmp"))
             .env("WSFAKE_DIR", self.root.join("fake"))
             // Each call to a stand-in records whether NO_COLOR was set for it. It is not set
             // for the world as a whole (nothing here writes to a terminal, so nothing is
             // coloured anyway): only then does the record show what the implementation
             // itself set for the program it started, and a difference there is seen.
             .env("WSFAKE_RECORD_ENV", "NO_COLOR")
-            .env("WS_NONINTERACTIVE", "1")
             // A fixed editor: what an action "runs" must not depend on which editors the
             // machine running the tests has.
             .env("EDITOR", "ws-test-editor")
@@ -277,6 +286,24 @@ impl World {
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUTF8", "1")
             .stdin(Stdio::null());
+        // The hand-back file, unless a case is of a shell with none (a file `no-ws-out`).
+        if self.root.join("no-ws-out").exists() {
+            command.env_remove("WS_OUT");
+        } else {
+            command.env("WS_OUT", self.root.join("out").join("ws-out"));
+        }
+        // No terminal, unless a case says a person is at one (a file `tty`): then both
+        // implementations are told so without one (`at_a_terminal`), and what the person
+        // types is the file `stdin`.
+        if self.at_a_terminal() {
+            command
+                .env_remove("WS_NONINTERACTIVE")
+                .env("WS_DEBUG_TTY", "1");
+        } else {
+            command
+                .env("WS_NONINTERACTIVE", "1")
+                .env_remove("WS_DEBUG_TTY");
+        }
         for gone in [
             "WS_SELF",
             "WS_NATIVE",
@@ -295,6 +322,10 @@ impl World {
             "VISUAL",
             "SHELL",
             "LD_LIBRARY_PATH",
+            "FZF_DEFAULT_OPTS",
+            "FZF_DEFAULT_OPTS_FILE",
+            "FZF_DEFAULT_COMMAND",
+            "WS_HEALTH_ROWS",
         ] {
             command.env_remove(gone);
         }
@@ -319,9 +350,37 @@ impl World {
             );
         }
         let mut command = Command::new(python);
-        command.arg(self.ws_py()).args(args);
+        if self.at_a_terminal() {
+            // The Python asks the operating system whether it is at a terminal, and a test
+            // has none to give it. So it is started through three lines that answer that
+            // one question for it and then call its own entry point: the implementation is
+            // not touched, and everything after "is a person there?" is its own code.
+            command
+                .args(["-c", AT_A_TERMINAL])
+                .arg(self.ws_py().parent().unwrap());
+        } else {
+            command.arg(self.ws_py());
+        }
+        command.args(args);
         self.env(&mut command, shell);
         self.seen(command)
+    }
+
+    /// Whether this world's case is of a person at a terminal (a file `tty` in the root).
+    pub fn at_a_terminal(&self) -> bool {
+        self.root.join("tty").exists()
+    }
+
+    /// Make this world's case one of a person at a terminal: the picker (a stand-in fzf)
+    /// answers each of its calls as `picks` says, in order, and `typed` is what the person
+    /// types at any question. Only the world's own programs are on PATH, so no real fzf,
+    /// editor, pager or viewer of the machine's can be started.
+    pub fn person(&self, picks: &[&str], typed: &str) {
+        self.write("tty", "");
+        self.write("only-world-path", "");
+        self.write("stdin", typed);
+        self.stand_in("fzf");
+        self.write("fake/fzf.pick", &(picks.join("\n") + "\n"));
     }
 
     /// The binary, forwarding what it has not ported to this world's Python.
@@ -355,7 +414,21 @@ impl World {
     }
 
     fn seen(&self, mut command: Command) -> Seen {
-        let output = command.output().expect("the program starts");
+        let output = match std::fs::read(self.root.join("stdin")) {
+            Ok(typed) => {
+                use std::io::Write;
+                let mut child = command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("the program starts");
+                // It may not read all of it (or any): that is not the test's failure.
+                let _ = child.stdin.take().unwrap().write_all(&typed);
+                child.wait_with_output().expect("the program ends")
+            }
+            Err(_) => command.output().expect("the program starts"),
+        };
         let text = |bytes: &[u8]| self.normalise(&String::from_utf8_lossy(bytes));
         let mut calls = BTreeMap::new();
         let mut state = BTreeMap::new();
@@ -367,11 +440,19 @@ impl World {
             other => format!("{other:?}"),
         };
         for (path, (content, _)) in &state {
-            if let Some(name) = path
-                .strip_prefix("fake/")
-                .and_then(|p| p.strip_suffix(".calls"))
-            {
-                calls.insert(name.to_string(), as_text(content));
+            let Some(file) = path.strip_prefix("fake/") else {
+                continue;
+            };
+            if let Some(name) = file.strip_suffix(".calls") {
+                calls.insert(name.to_string(), self.normalise(&as_text(content)));
+            }
+            // A stand-in picker's own records: the rows it was given, and what the preview
+            // command printed for the row it chose.
+            if let Some(name) = file.strip_suffix(".offered") {
+                calls.insert(format!("{name} (rows offered)"), as_text(content));
+            }
+            if let Some(name) = file.strip_suffix(".preview") {
+                calls.insert(format!("{name} (preview of the pick)"), as_text(content));
             }
         }
         // The stand-ins' own files and the hand-back file are reported on their own.

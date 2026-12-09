@@ -1,0 +1,8 @@
+exit: 0
+--- stdout
+== the report ==
+health: nothing to fix
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	run	health	NO_COLOR=

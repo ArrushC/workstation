@@ -1,0 +1,7 @@
+exit: 0
+--- stdout
+change  Rebuild the Python env                    mise -C <ROOT>/home run python-env --rebuild
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	tasks	ls	--json	NO_COLOR=1

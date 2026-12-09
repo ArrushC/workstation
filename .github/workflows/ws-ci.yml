@@ -99,6 +99,22 @@ jobs:
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
       - run: cargo test --workspace --locked --no-fail-fast
+      # TEMPORARY (stage 2.3, removed before review): record the Python's answers on
+      # Windows for the new cases, as the first ones were recorded.
+      - name: Record the Python's Windows snapshots (temporary)
+        if: always() && runner.os == 'Windows'
+        shell: bash
+        env:
+          WS_BLESS: '1'
+        run: |
+          for t in the_palette_lists_what_the_python_lists a_pick_does_what_the_python_did a_preview_callback_prints_what_the_python_printed the_health_picker_does_what_the_python_did; do
+            cargo test -p ws --locked --test phase2 "$t" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: windows-snapshots
+          path: crates/ws/tests/fixtures/phase2/snapshots/*.windows.snap
       # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
       # binary just built: the Python has no copy of a native command, so the tests that run
       # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the

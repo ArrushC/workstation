@@ -3,6 +3,7 @@
 //!
 //! - appends one line per call to `<name>.calls`: its arguments, tab-separated, then for each
 //!   variable named in `WSFAKE_RECORD_ENV` (comma-separated) `\tNAME=value`;
+//!   and with `WSFAKE_RECORD_CWD` set, `\tcwd=<the directory it was started in>`;
 //! - prints `<name>.stdout` if that file exists;
 //! - exits with the number in `<name>.exit` (any 32-bit status), or 0;
 //! - or, when `<name>.rules` exists, answers by what it was asked: each line is
@@ -10,6 +11,26 @@
 //!   decides the file printed (relative to `WSFAKE_DIR`; empty for none) and the exit status.
 //!   Two more fields may follow: a file whose content goes to stderr, and milliseconds to
 //!   wait before answering (a program that is slow, or that does not answer in time).
+//!
+//! Before it answers, when `<name>.copy` exists: each line is `VARIABLE<TAB>file`, and the
+//! file (in `WSFAKE_DIR`) is copied to the path that variable holds, when it is set. That is
+//! a program that writes a report where it was told to (`WS_HEALTH_ROWS`).
+//!
+//! As a picker (fzf), when `<name>.pick` exists: it reads the rows on its standard input
+//! and answers as the line of `.pick` for this call says (the first line for the first
+//! call, and so on; past the end it is cancelled):
+//!
+//! - `!cancel`: exit 130, as Esc does;
+//! - `!none`: exit 1, as when nothing matches;
+//! - `!print:<text>`: print that text (`\t` for a tab) whatever the rows were, as a picker
+//!   that has been tampered with might;
+//! - anything else: the first row whose shown part (after the first tab) contains that
+//!   text is printed whole; none is exit 1.
+//!
+//! The shown part of every row is appended to `<name>.offered`. When it was given
+//! `--preview <command>`, the command is run for the chosen row as fzf runs it (through
+//! the shell, the row's first field added) and what it prints is appended to
+//! `<name>.preview`.
 //!
 //! `<name>` is its own file name without an extension.
 
@@ -36,13 +57,39 @@ fn main() -> ExitCode {
             line.push_str(&format!("\t{var}={value}"));
         }
     }
+    if std::env::var_os("WSFAKE_RECORD_CWD").is_some() {
+        let here = std::env::current_dir().unwrap_or_default();
+        line.push_str(&format!("\tcwd={}", here.display()));
+    }
     line.push('\n');
+    let record = dir.join(format!("{name}.calls"));
+    // Which call this is: the picker's answers are one per call, in order.
+    let nth = std::fs::read_to_string(&record).map_or(0, |calls| calls.lines().count());
     let calls = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(format!("{name}.calls")));
+        .open(&record);
     if let Ok(mut calls) = calls {
         let _ = calls.write_all(line.as_bytes());
+    }
+
+    if let Ok(copies) = std::fs::read_to_string(dir.join(format!("{name}.copy"))) {
+        for copy in copies.lines() {
+            if let Some((variable, file)) = copy.split_once('\t')
+                && let Some(to) = std::env::var_os(variable)
+            {
+                let _ = std::fs::copy(dir.join(file), to);
+            }
+        }
+    }
+
+    if let Ok(picks) = std::fs::read_to_string(dir.join(format!("{name}.pick"))) {
+        return pick(
+            &dir,
+            &name,
+            picks.lines().nth(nth).unwrap_or("!cancel"),
+            nth,
+        );
     }
 
     if let Ok(rules) = std::fs::read_to_string(dir.join(format!("{name}.rules"))) {
@@ -87,4 +134,93 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(_) => std::process::exit(code),
     }
+}
+
+fn append(file: PathBuf, text: &str) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+    {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
+/// Answer as a picker would: see the module's description.
+fn pick(dir: &std::path::Path, name: &str, answer: &str, nth: usize) -> ExitCode {
+    use std::io::Read;
+    let mut rows = String::new();
+    let _ = std::io::stdin().read_to_string(&mut rows);
+    let shown = |row: &str| {
+        row.split_once('\t')
+            .map_or("", |(_, shown)| shown)
+            .to_string()
+    };
+    let mut offered = format!("-- call {}\n", nth + 1);
+    for row in rows.lines() {
+        offered.push_str(&shown(row));
+        offered.push('\n');
+    }
+    append(dir.join(format!("{name}.offered")), &offered);
+    match answer {
+        "!cancel" => return ExitCode::from(130),
+        "!none" => return ExitCode::from(1),
+        _ => {}
+    }
+    if let Some(text) = answer.strip_prefix("!print:") {
+        println!("{}", text.replace("\\t", "\t"));
+        return ExitCode::SUCCESS;
+    }
+    let Some(row) = rows.lines().find(|row| shown(row).contains(answer)) else {
+        return ExitCode::from(1);
+    };
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(at) = args.iter().position(|arg| arg == "--preview")
+        && let Some(command) = args.get(at + 1)
+    {
+        // fzf's `{1}`: the row's first field, quoted for the shell.
+        let field = row.split('\t').next().unwrap_or_default();
+        let command = command.replace("{1}", &quoted(field));
+        let ran = shell(&command).output();
+        let text = match ran {
+            Ok(out) => format!(
+                "-- call {}\n{}{}",
+                nth + 1,
+                String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+                String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n")
+            ),
+            Err(error) => format!(
+                "-- call {}\n(the preview command did not start: {error})\n",
+                nth + 1
+            ),
+        };
+        append(dir.join(format!("{name}.preview")), &text);
+    }
+    println!("{row}");
+    ExitCode::SUCCESS
+}
+
+#[cfg(unix)]
+fn quoted(field: &str) -> String {
+    format!("'{}'", field.replace('\'', "'\\''"))
+}
+
+#[cfg(unix)]
+fn shell(command: &str) -> std::process::Command {
+    let mut shell = std::process::Command::new("/bin/sh");
+    shell.arg("-c").arg(command);
+    shell
+}
+
+#[cfg(windows)]
+fn quoted(field: &str) -> String {
+    format!("\"{}\"", field.replace('"', "\\\""))
+}
+
+#[cfg(windows)]
+fn shell(command: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut shell = std::process::Command::new("cmd");
+    shell.raw_arg(format!("/S /C \"{command}\""));
+    shell
 }

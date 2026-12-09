@@ -19,6 +19,7 @@ pub struct Pick {
     pub id: String,
 }
 
+#[derive(Default)]
 pub struct Fzf<'a> {
     pub prompt: &'a str,
     pub header: &'a str,
@@ -26,6 +27,53 @@ pub struct Fzf<'a> {
     pub preview: &'a [String],
     pub preview_window: &'a str,
     pub expect: &'a [&'a str],
+    /// What the search starts with.
+    pub query: &'a str,
+}
+
+/// What came back from a picker whose rows are numbered.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Row {
+    /// Cancelled, nothing matched, or no fzf.
+    Nothing,
+    /// The row chosen: one of those offered, by its place among them.
+    Chosen(usize),
+    /// Something that is not the number of a row that was offered. Never acted on.
+    NotOffered(String),
+}
+
+/// The number of a row as this program wrote it: digits only, no sign, no space, no
+/// leading zero, and below `rows`. Anything else is not a row.
+pub fn row_number(text: &str, rows: usize) -> Option<usize> {
+    let plain = !text.is_empty()
+        && text.len() <= 9
+        && text.bytes().all(|b| b.is_ascii_digit())
+        && (text == "0" || !text.starts_with('0'));
+    let n: usize = if plain {
+        text.parse().ok()?
+    } else {
+        return None;
+    };
+    (n < rows).then_some(n)
+}
+
+/// Run fzf over rows of display text, and say which was chosen. Each row goes to fzf as
+/// `<n><TAB><text>` and only its number is read back, so what comes back is one of the rows
+/// offered in this call or it is nothing: no text a picker printed is ever looked up, let
+/// alone run. A tab or a line break in a row's text is shown as a space.
+pub fn fzf_row(rows: &[String], how: &Fzf) -> Row {
+    let lines: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .map(|(n, text)| format!("{n}\t{}", text.replace(['\t', '\n', '\r'], " ")))
+        .collect();
+    match fzf(&lines, how) {
+        None => Row::Nothing,
+        Some(pick) => match row_number(&pick.id, rows.len()) {
+            Some(n) => Row::Chosen(n),
+            None => Row::NotOffered(pick.id),
+        },
+    }
 }
 
 /// Run fzf over `id<TAB>display` lines. Only the id comes back, so nothing the picker shows
@@ -57,6 +105,9 @@ pub fn fzf(lines: &[String], how: &Fzf) -> Option<Pick> {
     }
     if !how.expect.is_empty() {
         run.args(["--expect", &how.expect.join(",")]);
+    }
+    if !how.query.is_empty() {
+        run.args(["--query", how.query]);
     }
     let mut child = run
         .stdin(Stdio::piped())
@@ -230,9 +281,57 @@ pub fn edit(files: &[PathBuf], editor: Option<&str>) -> Option<ExitStatus> {
     }
 }
 
+/// Show long text: through `less -R -F -X` at a terminal that has it, else printed.
+pub fn pager(content: &str) {
+    if term::interactive()
+        && let Some(less) = process::which("less")
+        && let Ok(mut child) = Command::new(less)
+            .args(["-R", "-F", "-X"])
+            .stdin(Stdio::piped())
+            .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            // The reader may leave before the end: that is not a failure.
+            let _ = stdin.write_all(content.as_bytes());
+        }
+        let _ = child.wait();
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(content.as_bytes());
+    let _ = out.flush();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_number_of_a_row_that_was_offered_is_a_row() {
+        assert_eq!(row_number("0", 3), Some(0));
+        assert_eq!(row_number("2", 3), Some(2));
+        for not in [
+            "3",
+            "",
+            "-1",
+            "+1",
+            " 1",
+            "1 ",
+            "01",
+            "1\n",
+            "0x1",
+            "1.0",
+            "one",
+            "9999999999",
+            "\u{0661}",
+            "1;rm -rf x",
+            "../1",
+            "mise -C / dot apply --yes",
+        ] {
+            assert_eq!(row_number(not, 3), None, "{not:?}");
+        }
+        assert_eq!(row_number("0", 0), None);
+    }
 
     #[test]
     fn an_editor_command_is_split_into_words() {

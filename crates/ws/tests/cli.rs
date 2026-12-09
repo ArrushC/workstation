@@ -126,18 +126,38 @@ fn forwarding_passes_arguments_and_exit_code() {
     );
 }
 
+/// From 0.1.14 the palette (no words, or words that begin with no command), the usage
+/// text, `health` and fzf's preview callback are this program's own: the Python is never
+/// started for any of them.
 #[test]
-fn search_words_and_help_go_to_python_too() {
+fn search_words_usage_health_and_previews_never_start_the_python() {
     let s = Scratch::new("words");
     let python = s.fake("python");
-    for args in [&["rebuild", "python"][..], &["--help"], &[]] {
+    std::fs::write(s.dir.join("python.exit"), "97\n").unwrap();
+    for args in [
+        &["--help"][..],
+        &["-h"],
+        &["-h", "more"],
+        &["health", "--help"],
+        &["_preview", "no such directory", "0"],
+    ] {
+        let out = run(s.ws().env("WS_PYTHON", &python).args(args));
+        assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+    }
+    // The palette needs a catalogue, and this scratch has none: it says so itself.
+    for args in [&["rebuild", "python"][..], &[], &[""], &["--version", "x"]] {
+        let out = run(s.ws().env("WS_PYTHON", &python).args(args));
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(
-            run(s.ws().env("WS_PYTHON", &python).args(args))
-                .status
-                .success()
+            text(&out.stderr).contains("actions.toml"),
+            "{args:?}: {}",
+            text(&out.stderr)
         );
     }
-    assert_eq!(s.calls("python").len(), 3);
+    assert_eq!(s.calls("python"), Vec::<String>::new());
+    let usage = run(s.ws().env("WS_PYTHON", &python).arg("--help"));
+    assert!(text(&usage.stdout).starts_with("usage: ws [words...]"));
+    assert!(text(&usage.stdout).ends_with("Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still work.\n"));
 }
 
 #[test]
@@ -148,7 +168,7 @@ fn forwarding_sets_ws_self_and_counts_the_hand_off() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WSFAKE_RECORD_ENV", "WS_SELF,WS_DISPATCH_DEPTH")
-        .arg("health"));
+        .arg("runs"));
     assert!(out.status.success());
     let call = s.calls("python").pop().unwrap();
     let me = std::fs::canonicalize(WS).unwrap();
@@ -168,7 +188,7 @@ fn a_dispatch_chain_deeper_than_eight_is_refused() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WS_DISPATCH_DEPTH", "8")
-        .arg("health"));
+        .arg("runs"));
     assert_eq!(out.status.code(), Some(70));
     assert!(text(&out.stderr).contains("refusing to hand a command over again"));
     assert!(s.calls("python").is_empty());
@@ -182,7 +202,7 @@ fn forwarding_without_python_says_so_and_exits_127() {
         .ws()
         .env_remove("WS_PYTHON")
         .env("PATH", s.dir.join("empty"))
-        .arg("health"));
+        .arg("runs"));
     assert_eq!(out.status.code(), Some(127));
     assert!(
         text(&out.stderr).contains("run mise -C ~ run update"),
@@ -196,7 +216,7 @@ fn forwarding_without_the_script_says_so_and_exits_127() {
     let s = Scratch::new("noscript");
     let python = s.fake("python");
     std::fs::remove_file(s.dir.join("ws.py")).unwrap();
-    let out = run(s.ws().env("WS_PYTHON", &python).arg("health"));
+    let out = run(s.ws().env("WS_PYTHON", &python).arg("runs"));
     assert_eq!(out.status.code(), Some(127));
     assert!(s.calls("python").is_empty());
 }
@@ -211,7 +231,7 @@ fn python_is_found_through_mise_for_the_home_directory() {
         .ws()
         .env_remove("WS_PYTHON")
         .env("PATH", &s.dir)
-        .arg("health"));
+        .arg("runs"));
     assert!(out.status.success(), "{}", text(&out.stderr));
     let name = if cfg!(windows) { "python" } else { "python3" };
     let home = s.dir.join("home");
@@ -232,7 +252,7 @@ fn home_unset_is_an_error_not_a_lookup() {
         .env_remove("WS_FORWARD_SCRIPT")
         .env_remove("HOME")
         .env_remove("USERPROFILE")
-        .arg("health"));
+        .arg("runs"));
     assert_eq!(out.status.code(), Some(2));
     assert!(
         text(&out.stderr).contains("is not set"),
@@ -286,9 +306,9 @@ fn native_commands_are_python_subcommands() {
     }
 }
 
-/// After phase 2's stage 2.1 exactly these are still the Python's: everything else it had
-/// is native.
-/// (The palette, with or without search words, and `_preview` are not subcommands there.)
+/// After phase 2's stage 2.3 exactly these are still the Python's: everything else it had
+/// is native, the palette, `_preview` and the usage text included (`ROUTES`: they are not
+/// subcommands there).
 #[test]
 fn the_forward_list_is_exactly_this() {
     let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
@@ -299,18 +319,14 @@ fn the_forward_list_is_exactly_this() {
         .filter(|name| !native.contains(name.as_str()))
         .collect();
     let want = [
-        "backup", "bench", "debug", "health", "open", "resume", "runs", "services",
+        "backup", "bench", "debug", "open", "resume", "runs", "services",
     ];
     assert_eq!(
         forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
         want
     );
     // And it is the list the binary itself holds a tree to (`check-repo`).
-    let mut held: Vec<&str> = ws::cli::FORWARDED
-        .iter()
-        .copied()
-        .filter(|name| *name != "_preview")
-        .collect();
+    let mut held: Vec<&str> = ws::cli::FORWARDED.to_vec();
     held.sort();
     assert_eq!(held, want);
     assert_eq!(
@@ -326,9 +342,11 @@ fn the_forward_list_is_exactly_this() {
             "reconcile",
             "complete",
             "help",
-            "actions"
+            "actions",
+            "health"
         ]
     );
+    assert_eq!(ws::cli::ROUTES, ["palette", "_preview", "usage"]);
 }
 
 /// The Python hands back only what this binary says it runs itself.
@@ -340,11 +358,14 @@ fn forwarding_names_the_native_commands() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WSFAKE_RECORD_ENV", "WS_NATIVE")
-        .arg("health"));
+        .arg("runs"));
     assert!(out.status.success());
     let call = s.calls("python").pop().unwrap();
     assert!(
-        call.ends_with(&format!("\tWS_NATIVE={}", ws::cli::NATIVE.join(","))),
+        call.ends_with(&format!(
+            "\tWS_NATIVE={},palette,_preview,usage",
+            ws::cli::NATIVE.join(",")
+        )),
         "{call}"
     );
 }

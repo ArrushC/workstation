@@ -1,0 +1,5 @@
+exit: 2
+--- stdout
+--- stderr
+ws: usage: ws health [--report]
+--- hand-back

@@ -1,0 +1,30 @@
+exit: 0
+--- stdout
+== the report ==
+
+$ mise -C <ROOT>/home run python-env --rebuild
+Run it? [y/N] --- stderr
+--- hand-back
+--- calls to fzf
+--ansi	--delimiter			--with-nth	2..	--prompt	fix> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Pick a finding to run its repair (it asks before changing anything). Esc: done	--header-first	--preview	<the preview command> {1}	--preview-window	down,50%,wrap	NO_COLOR=
+--- calls to fzf (preview of the pick)
+-- call 1
+python-env: wpy reports 3.9
+
+[1mRebuild the Python env[0m
+a fresh generation from the lock
+
+kind:    change: writes files or host state; asks before running
+runs:    mise -C <ROOT>/home run python-env --rebuild
+repairs: health rows python-env
+from:    scripts/ws/actions.toml (rebuild)
+[2msearch:  rebuild python reinstall fix[0m
+--- calls to fzf (rows offered)
+-- call 1
+x python-env: -> Rebuild the Python env  wpy reports 3.9
+! not a row we fix: (no repair action: see the row's hint)  see the docs
+! bootstrap state: -> Run the bootstrap  3 steps missing
+x login shell: -> Reconcile dotfiles  dotfiles-only drift: run ws reconcile
+--- calls to mise
+-C	<ROOT>/home	run	health	NO_COLOR=
+-C	<ROOT>/home	run	python-env	--rebuild	NO_COLOR=

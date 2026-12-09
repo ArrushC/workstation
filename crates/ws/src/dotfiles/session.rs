@@ -269,6 +269,7 @@ impl Session<'_> {
                     preview: &self.preview,
                     preview_window: "right,60%,wrap",
                     expect: &expect,
+                    query: "",
                 },
             ) else {
                 return ExitCode::SUCCESS;
@@ -466,6 +467,7 @@ impl Session<'_> {
                         preview: &self.preview,
                         preview_window: "down,70%,wrap",
                         expect: &[],
+                        query: "",
                     },
                 ) else {
                     return;

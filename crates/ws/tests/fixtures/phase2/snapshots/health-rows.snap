@@ -1,0 +1,12 @@
+exit: 3
+--- stdout
+== the report ==
+
+x python-env: -> Rebuild the Python env  wpy reports 3.9
+! not a row we fix: (no repair action: see the row's hint)  see the docs
+! bootstrap state: -> Run the bootstrap  3 steps missing
+x login shell: -> Reconcile dotfiles  dotfiles-only drift: run ws reconcile
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	run	health	NO_COLOR=

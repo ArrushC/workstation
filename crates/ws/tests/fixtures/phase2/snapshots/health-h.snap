@@ -1,0 +1,6 @@
+exit: 0
+--- stdout
+usage: ws health [--report]
+Interactive health findings and repairs; --report runs the mise health task only.
+--- stderr
+--- hand-back

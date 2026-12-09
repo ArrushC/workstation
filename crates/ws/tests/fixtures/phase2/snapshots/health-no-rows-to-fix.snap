@@ -1,0 +1,8 @@
+exit: 3
+--- stdout
+== the report ==
+health: the report failed before listing its rows
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	run	health	NO_COLOR=
