@@ -82,7 +82,7 @@ printf '#!/bin/sh\necho "noninteractive=[${WS_NONINTERACTIVE-}] tty=$( { [ -t 0 
 printf 'print("the python")\n' >"$T/ws.py"
 # ps, which can be made to go on showing one process (a number no process can have) in
 # whatever it is asked about: something that could not be stopped.
-printf '#!/bin/sh\n/usr/bin/ps "$@"\n[ -z "${PS_SHOWS_ONE_LEFT-}" ] || echo "4999999 S"\nexit 0\n' >"$T/bin/ps"
+printf '#!/bin/sh\n[ -z "${PS_FAILS-}" ] || exit 1\n/usr/bin/ps "$@"\n[ -z "${PS_SHOWS_ONE_LEFT-}" ] || echo "4999999 S"\nexit 0\n' >"$T/bin/ps"
 chmod +x "$T/bin/"* "$T/home/.local/bin/ws"
 bench() { HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" "$@"; }
 
@@ -220,10 +220,16 @@ left=$(cat "$T/ws.seen.left" 2>/dev/null)
 check "...what it left is stopped" sh -c "[ -n '$left' ] && ! kill -0 '$left' 2>/dev/null"
 check "...and named in the record" grep -q "^ *$left .*sleep 120" "$T/leaves/l@help@ws.compare.timeout"
 check "...and nothing is started after it" [ "$(tail -1 "$T/ws.seen" | sed 's/.* args=//')" = help ]
+# A ps that cannot list a session would make every session look empty: refused.
+: >"$T/ws.seen"
+out=$(PS_FAILS=1 bench --label p --out "$T/nops" --runs 3 -- 'help|help' 2>&1)
+check "a ps that cannot list a session's processes is refused" [ $? -eq 2 ]
+check "...saying so, before anything is started or written" grep -q "ps cannot list a session's processes" <<<"$out" && [ ! -s "$T/ws.seen" ] && [ ! -e "$T/nops" ]
 # Something that is still there after TERM and KILL: said, not passed over.
 out=$(PS_SHOWS_ONE_LEFT=1 bench --label u --out "$T/unstopped" --runs 3 --deadline 1 -- 'help|help' 2>&1)
 check "a session that cannot be emptied fails the run" [ $? -eq 1 ]
-check "...and it does not say it was stopped" sh -c '! grep -q "was stopped" <<<"$1" && grep -q "NOT ALL OF IT COULD BE STOPPED" <<<"$1"' _ "$out"
+check "...and it does not say it was stopped" [ -z "$(grep 'was stopped' <<<"$out")" ]
+check "...it says that not all of it could be" grep -q "NOT ALL OF IT COULD BE STOPPED" <<<"$out"
 check "...and names what is left" grep -q '^  4999999 S$' <<<"$out"
 start=$SECONDS
 out=$(HYPERFINE_STALLS=1 bench --label h --out "$T/nine" --runs 3 --deadline 2 -- 'help|help' 2>&1)

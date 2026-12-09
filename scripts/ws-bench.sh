@@ -91,6 +91,10 @@ ws=${ws:-$HOME/.local/bin/ws}
 hf=${WS_BENCH_HYPERFINE:-$(command -v hyperfine || true)}
 [ -n "$hf" ] || die "hyperfine is not on PATH"
 command -v setsid >/dev/null || die "setsid is needed to supervise what is timed, and is not on PATH"
+# What is left of a start is read from ps, by session: a ps that cannot list this script's
+# own session would call every session empty, and "stopped" would mean nothing.
+ps -o pid=,stat= -g "$(ps -o sid= -p $$ 2>/dev/null | tr -d ' ')" 2>/dev/null | grep -q '[0-9]' ||
+  die "ps cannot list a session's processes (ps -o pid=,stat= -g <session>): what is timed could not be supervised"
 work=$(mktemp -d) || die "no temporary directory"
 diag=$work # where a start that did not finish is written down; the --out directory once it exists
 cur=""     # the session this script has running, if any
@@ -111,7 +115,7 @@ stop_session() { # <leader pid>; 0 only when nothing of the session is left runn
   # shellcheck disable=SC2086
   [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
   sleep 1
-  pids="$pids$(members "$1")"
+  pids=$(members "$1") # as it is now: a number listed a second ago may be another's
   kill -KILL -- "-$1" 2>/dev/null
   # shellcheck disable=SC2086
   [ -z "$pids" ] || kill -KILL $pids 2>/dev/null

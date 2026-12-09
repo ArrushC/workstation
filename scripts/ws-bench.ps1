@@ -155,6 +155,15 @@ function Stop-Found {
         try { $handle = [System.Diagnostics.Process]::GetProcessById($p.Id) }
         catch [System.ArgumentException] { continue }   # no such process: it has ended
         catch { $unaccounted.Add("$($p.Text) (could not be opened: $($_.Exception.Message))"); continue }
+        # The handle itself, now: everything below goes through it, and while it is held
+        # the id cannot pass to another process.
+        try { $null = $handle.SafeHandle }
+        catch {
+            $why = $_.Exception.Message
+            $handle.Dispose()
+            try { [System.Diagnostics.Process]::GetProcessById($p.Id).Dispose() } catch [System.ArgumentException] { continue } catch { $null = $_ }   # ended meanwhile
+            $unaccounted.Add("$($p.Text) (no handle to it could be had: $why; not signalled)"); continue
+        }
         $same = $null
         try { if ($null -ne $p.Born) { $same = [Math]::Abs(($handle.StartTime - $p.Born).TotalMilliseconds) -le 50 } } catch { $same = $null }
         if ($null -eq $same) {
@@ -166,7 +175,8 @@ function Stop-Found {
         if (-not $same) { $handle.Dispose(); continue }   # another process has the id now
         $held.Add([pscustomobject]@{ Handle = $handle; Text = $p.Text })
     }
-    try { if (-not $Root.HasExited) { $Root.Kill($true) } } catch { $null = $_ }   # judged below by whether it ended
+    # (Kill(), not Kill($true): that would stop descendants by .NET's own walk, unchecked by this one.)
+    try { if (-not $Root.HasExited) { $Root.Kill() } } catch { $null = $_ }   # judged below by whether it ended
     foreach ($h in $held) { try { $h.Handle.Kill() } catch { $null = $_ } }
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     foreach ($h in @([pscustomobject]@{ Handle = $Root; Text = "pid=$($Root.Id) (the start itself)" }) + @($held)) {
@@ -213,6 +223,8 @@ function Start-Supervised {
         if ($ended -and $wrote) {
             return [pscustomobject]@{ Out = $readOut.Result; Err = $readErr.Result; Exit = $process.ExitCode }
         }
+        # From here the run is over, whatever goes wrong below (see Measure-One's catch).
+        $script:overdue = $true
         $why = if ($ended) { 'ended, but something it started still holds its output' } else { 'not finished' }
         $record = @("$why after $Deadline s: $Program $($Arguments -join ' ')")
         $unstopped = [System.Collections.Generic.List[string]]::new()
@@ -231,7 +243,7 @@ function Start-Supervised {
             }
         } catch {
             $unstopped.Add("(stopping it failed: $($_.Exception.Message))")
-            try { if (-not $process.HasExited) { $process.Kill($true) } } catch { $null = $_ }
+            try { if (-not $process.HasExited) { $process.Kill() } } catch { $null = $_ }
         }
         # What it had written, now that nothing should hold the pipes.
         try { if ([System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($readOut, $readErr), 5000)) { $had = "$($readOut.Result)$($readErr.Result)"; if ($had) { $record += @('-- what it had written:', $had) } } } catch { $null = $_ }
@@ -258,6 +270,7 @@ function Start-Supervised {
     } finally { $process.Dispose() }
 }
 
+$script:overdue = $false
 $script:failed = $false   # a hyperfine that failed; a start past its deadline never gets this far
 Get-ChildItem -LiteralPath $Out -File -Filter "$Label@*.timeout" -ErrorAction SilentlyContinue | Remove-Item -Force
 
@@ -301,7 +314,11 @@ function Measure-One {
         $ran = Start-Supervised $hf $arguments $Name
         Set-Content -LiteralPath (Join-Path $Out "$Name.err") -Value "$($ran.Out)$($ran.Err)"
         $code = $ran.Exit
-    } catch { $code = "not started: $($_.Exception.Message)" }
+    } catch {
+        # A start past its deadline ends the run even if reporting it failed.
+        if ($script:overdue) { [Console]::Error.WriteLine("ws-bench: $Name was past its deadline, and reporting that failed: $($_.Exception.Message)"); exit 1 }
+        $code = "not started: $($_.Exception.Message)"
+    }
     if ($code -ne 0) {
         [Console]::Error.WriteLine("ws-bench: hyperfine failed for $Name ($code; see $(Join-Path $Out "$Name.err"))")
         $script:failed = $true
