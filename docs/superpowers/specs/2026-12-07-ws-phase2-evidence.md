@@ -1403,3 +1403,205 @@ can be faster than mise; nothing was done to make mise faster, and nothing is pr
 Not measured: `ws --help` (not migrated in this stage); RHEL 8.10 and Windows, which are
 measured with the released 0.1.13 at deployment, as for 0.1.12.
 
+## The release policy's scheduled-run verification, complete (2026-12-08)
+
+The scheduled `ws-release` run of 2026-12-08 16:56 UTC ran on `685e079`: `main` after the
+repository-only changes #211 to #214 (documents, shell profiles, scripts, and tests under
+`crates/ws/tests`), with 0.1.12 the declared and published version. Its plan said
+`ws 0.1.12: duplicate`, and its build, test, smoke and publish jobs were skipped. That is
+the scheduled workflow observing changes that are not release inputs and leaving
+`release-state` at `duplicate`. The owner accepted it on 2026-12-08 as completing the
+outstanding verification of the refined release policy; no further demonstration is
+required.
+
+## Stage 2.2 deployed: 0.1.13 on the three hosts (2026-12-08)
+
+#215 merged as `f3d8999`; `ws-v0.1.13` published from it (immutable; both assets verify
+against `ws-release.yml` at that commit; the Linux archive holds `ws` and the Windows zip
+`ws.exe`, nothing else; the released binary's gate accepts the pin's tree); pin #216
+merged as `55e6228` (the version in `config.toml`, the two lock entries with the
+release's digests, the generated inventory line). `main`'s lint, ws-ci, ws-compat and
+disk-budget runs passed on it. **The Python's `help` and `actions`, and `catalog.py`, are
+still in the tree**; `ws --help` is still the Python's.
+
+No key was typed into any shell on any host for this: every check below is a program
+started with arguments, on the real hosts only to read, and in isolated fixtures for
+anything that could change state or start a workload.
+
+### Deployment
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Update | exit 0 | exit 0 | exit 0 |
+| Pre-apply hook | "nothing to back up" (109 checked) | the same (109) | the same (120) |
+| Baseline hook | updated (1) | updated (1) | updated (1) |
+| Activation | "now names ws 0.1.13" | the same | the same |
+| Active = installed = released (SHA-256) | equal to the release's `ws` | equal | equal to the release's `ws.exe` |
+| `ws check-repo` | can operate | can operate | can operate |
+| Backups before and after; baseline | 3, 3; 109 recorded | 5, 5; 109 | 9, 9; 120 |
+| Local changes | ` M .gitignore`, `?? .ignore`, equal to the independent backup; the incident evidence directory untouched | tree clean | tree clean |
+| Phase 1 native: `status --json`, `reconcile --list`, a usage error | 0, nothing to reconcile, 2 | the same | the same |
+| Stage 2.1 native: `complete re` | reconcile, record, resume | the same | the same |
+| Stage 2.2 native: `help`, `actions --json` | exit 0; the same bytes as the Python's | the same | exit 0; the same lines as the Python's |
+| Forwarded: `--help`, `runs list` (Linux), `open --cd` (Windows; **not read-only**, see below) | 0 | 0 | 0 |
+| A pre-9.1 shell function (the fixture): native, `help`, `actions`, `complete` | 0, 0, 0, three names | the same | the same |
+| Recovery | the update that did this is the recovery path, and ran | | |
+
+**Which of these checks only read, and which did not.** Everything in the table reads,
+except two things. The update itself is the deployment (it pulls, installs the pin,
+applies dotfiles and records the baseline). And on Windows the forwarded-command check
+was `ws open --cd <the checkout>`, run with the real profile against the real state, not
+an isolated one: `ws open` stamps the workspace registry, so that check rewrote the
+checkout's own entry in `workspaces.json` with a new `opened` time (as the same check did
+at every earlier acceptance). It was run after the before-and-after comparison of the
+state directory, which is why that comparison (completion, help and actions) shows no
+change. On Linux the forwarded checks were `ws --help` and `ws runs list`, which do not
+write; `ws open` was not run there this time.
+
+On Windows the update's log again has one `mise ERROR … not installed` line before the
+install: the pre-dotfiles hook asking `mise where` for the pin, which it then installs.
+
+### Native execution, verified
+
+**On the real hosts, reading only** (Linux: `strace -f -e execve` around each command;
+Windows: a PATH of `System32` alone for `help`):
+
+| | WSL | RHEL 8.10 | Windows |
+|---|---|---|---|
+| `ws help` starts | `ws` and nothing else: no mise, no Python | the same | answers with neither mise nor Python reachable |
+| `ws actions --json` starts | `ws`, and `mise -C ~ tasks ls --json` once (run from the home: no project) | the same | answers; no `python` process afterwards |
+| A `mise run`, a Python or `ws.py` started | none | none | not traced on the real host: see the fixture |
+| ws's state directory (every file's hash, mode and time) before and after completion, help and actions | the same | the same | the same (hash, size, time) |
+
+**In isolated fixtures** (a scratch home, checkout copy, state and PATH):
+
+- *Linux, the released binary, the real mise with scratch data directories, a project
+  whose two tasks would each create a marker file if run.* `ws actions --json` listed
+  `project:build` and `project:test` (as `cd <project> && mise run build`). Programs
+  started: `ws`, then `mise tasks ls --json --local` and `mise -C <home> tasks ls --json`,
+  3.5 ms apart. No `mise run`; no Python; **no marker file**; ws's state directory
+  unchanged; and ws itself opened no file for writing and created, renamed or removed
+  nothing (its own `open`, `mkdir`, `rename` and `unlink` calls traced).
+- *Windows, the released binary, a recording program standing in for mise and another for
+  the interpreter.* mise was started twice, with `-C <home> tasks ls --json` and
+  `tasks ls --json --local`, and with nothing else; the interpreter stand-in was never
+  started; the file count of the scratch home and state was the same before and after.
+  With each stand-in made to wait two seconds, both were answered in 2.2 s: at the same
+  time. `ws help` did not start mise.
+
+What is ws's and what is not: ws writes nothing in any of these. mise, asked to list,
+may keep its own caches and state; that was not examined, and in the benchmark below its
+trust store on RHEL was checked unchanged (the scratch project was trusted by an
+environment variable, not by `mise trust`).
+
+### Windows output: observed
+
+An isolated fixture with `é` in an action's title, alias and command, in a group heading
+and in a mise task's name and description; both programs' stdout read as bytes from a
+pipe (not a terminal). ANSI code page 1252.
+
+| `ws actions` (text) and `ws help`, redirected | The Python (3.14.8, as the binary forwards to it: no `PYTHONUTF8`) | The Rust 0.1.13 |
+|---|---|---|
+| `é` | one byte, `E9` (code page 1252); the output is not valid UTF-8 | two bytes, `C3 A9` (UTF-8) |
+| Line endings | CR LF on every line | LF on every line; no CR at all |
+| The text, each decoded by its own encoding and line endings made alike | identical, for both commands | |
+| A task named `日本`, which the code page cannot hold | `UnicodeEncodeError`, exit 1, after one line | printed, exit 0 |
+| `ws actions --json` | ASCII only in both (`\u00e9`): no encoding difference; line endings as above | |
+
+So what stage 2.2's evidence inferred is now observed for redirected output: the
+forwarded Python writes the ANSI code page and CR LF, the Rust UTF-8 and LF. With
+`PYTHONUTF8=1`, as the test worlds run it, the Python writes UTF-8 (observed), which is
+why the cases could not show this. **Not observed:** output to a console window (nothing
+here writes to one; Python uses the console's Unicode interface there, so a terminal
+would be expected to show both alike, but that is not established).
+
+**The short-name discrepancy, observed on Windows for the first time.** This host's
+`%TEMP%` is spelt with an 8.3 short name. With the fixture's home and checkout given by
+that spelling and the command run from the checkout: the Python listed the checkout's
+tasks a second time as `mise: mise run …` project actions and asked mise for
+`--local` tasks; the Rust listed them once and did not. Run from a project under the
+home, the two agreed. That is the approved difference, as characterised.
+
+**An unresolved observation.** One run of the Python in the first Windows fixture listed
+fewer lines than the others like it (three, and in a second variant four, where five
+were expected and were printed by every other run), and it was not reproduced in three
+further runs. It is recorded as unexplained. A plausible cause is the fixture's own mise
+stand-in, which appended each call to one shared file: two of them started at the same
+moment could collide on it and one fail. That is not established, and no further
+investigation on the host is made. The stand-in is corrected so that recording does not
+depend on concurrent writes to a shared log, and the rule is written down for the
+fixtures of later stages (with the stage 2.2 cleanup).
+
+### Measurements with the released binaries
+
+The released 0.1.12 (forwarding), the Python started directly, the released 0.1.13;
+`scripts/ws-bench.{sh,ps1}`: hyperfine, no shell, 5 warm-ups, 40 runs; stdout, stderr and
+exit status of each pair compared first (identical on Linux; on Windows identical for
+0.1.12 and "same (line endings differ)" for 0.1.13, the approved equivalence, nothing
+else). Milliseconds, mean ± standard deviation. "Saved" and the ratios are against
+forwarding.
+
+**Compare columns within a host, not hosts with each other.** WSL: the scratch home (its
+own catalogue copy, mise data and a trusted three-task project). RHEL and Windows: the
+real home's catalogue and the real mise, read only, with the ws state directory pointed
+at an empty scratch one and a three-task scratch project trusted through
+`MISE_TRUSTED_CONFIG_PATHS` (nothing written to mise's trust store). The catalogues
+differ by host (what is installed decides what is listed: 83, 87 and 60 actions).
+
+WSL:
+
+| Workload | Forwarded 0.1.12 | Python direct | Native 0.1.13 | Saved | against forwarded | against Python |
+|---|---|---|---|---|---|---|
+| `ws help` | 159.6 ± 4.7 | 81.0 ± 4.4 | 3.9 ± 0.4 | 156 | 41 times | 21 times |
+| `ws actions` | 301.8 ± 6.6 | 221.9 ± 6.9 | 131.5 ± 6.0 | 170 | 2.3 times | 1.7 times |
+| `ws actions --json` | 303.5 ± 13.5 | 218.8 ± 6.5 | 135.7 ± 10.7 | 168 | 2.2 times | 1.6 times |
+| `ws actions dotfiles` | 299.5 ± 8.4 | 218.0 ± 10.0 | 134.4 ± 4.4 | 165 | 2.2 times | 1.6 times |
+| `ws actions --json` in a project | 336.7 ± 12.3 | 265.0 ± 11.9 | 168.5 ± 8.8 | 168 | 2.0 times | 1.6 times |
+
+Parts: mise's global listing alone 143.8 ± 9.5, its local listing 137.2 ± 6.6; mise
+finding Python 74.8 ± 4.0; the interpreter starting 23.3 ± 1.6; the binary starting 0.4.
+
+RHEL 8.10 (a shared server):
+
+| Workload | Forwarded 0.1.12 | Python direct | Native 0.1.13 | Saved | against forwarded | against Python |
+|---|---|---|---|---|---|---|
+| `ws help` | 263.2 ± 18.6 | 150.9 ± 17.5 | 10.4 ± 2.8 | 253 | 25 times | 15 times |
+| `ws actions` | 617.0 ± 37.7 | 501.6 ± 41.5 | 328.7 ± 31.1 | 288 | 1.9 times | 1.5 times |
+| `ws actions --json` | 610.3 ± 41.2 | 489.5 ± 44.8 | 318.6 ± 32.1 | 292 | 1.9 times | 1.5 times |
+| `ws actions dotfiles` | 609.5 ± 39.2 | 489.1 ± 39.7 | 334.7 ± 41.1 | 275 | 1.8 times | 1.5 times |
+| `ws actions --json` in a project | 651.1 ± 41.7 | 516.9 ± 39.3 | 355.6 ± 34.5 | 296 | 1.8 times | 1.5 times |
+
+Parts: mise's global listing 308.1 ± 34.9, local 309.6 ± 36.2; mise finding Python 120.8
+± 10.7; the interpreter 50.8 ± 8.3; the binary starting 0.7.
+
+Windows 11:
+
+| Workload | Forwarded 0.1.12 | Python direct | Native 0.1.13 | Saved | against forwarded | against Python |
+|---|---|---|---|---|---|---|
+| `ws help` | 320.8 ± 31.5 | 145.9 ± 13.1 | 45.4 ± 6.0 | 275 | 7.1 times | 3.2 times |
+| `ws actions` | 570.9 ± 25.8 | 390.0 ± 15.6 | 277.0 ± 21.0 | 294 | 2.1 times | 1.4 times |
+| `ws actions --json` | 568.6 ± 29.0 | 388.6 ± 20.2 | 271.7 ± 22.6 | 297 | 2.1 times | 1.4 times |
+| `ws actions dotfiles` | 565.6 ± 36.0 | 377.1 ± 16.4 | 276.3 ± 22.9 | 289 | 2.0 times | 1.4 times |
+| `ws actions --json` in a project | 698.0 ± 23.8 | 486.5 ± 14.8 | 370.0 ± 20.6 | 328 | 1.9 times | 1.3 times |
+
+Parts: mise's global listing 263.6 ± 18.0, local 291.5 ± 15.6; mise starting 91.3 ± 16.8;
+mise finding Python 133.6 ± 12.5; the interpreter 79.8 ± 11.4; **the binary starting 44.6
+± 7.1**. On this host, today, starting any process cost about 45 ms (it was about 17 at
+the stage 2.1 measurement), and that is all of native `ws help`; whether endpoint
+protection is part of it was not measured and is not claimed.
+
+Read plainly, on every host: `ws help` starts no other program and is now the cost of
+starting the binary plus a few milliseconds; `ws actions` is mise's own listing time to
+within the noise; in a project the two listings are started together, and two mises at
+once take somewhat longer than one. No caching or other optimisation was introduced.
+
+### Limits
+
+- No person-at-a-console check and no key presses: by the permanent constraints.
+- Console (terminal) output encoding on Windows was not observed; redirected output was.
+- Endpoint protection was never observed acting on the binary.
+- The system provisioning steps (dnf, `/etc`) were skipped on both Linux hosts, as before.
+- mise's own caches and state were not examined, beyond its trust store on RHEL.
+- One run in the Windows fixture is unexplained (above).
+- The Windows forwarded-command check wrote the registry's stamp for the checkout (above).
+
