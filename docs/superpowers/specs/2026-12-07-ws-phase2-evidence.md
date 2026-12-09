@@ -2338,7 +2338,7 @@ real terminal was not measured; the checklist below is where it is seen.
 
 **Windows** was not measured in this pass: the first case opened a picker on the live
 home (the next section). It was measured afterwards in a scratch home, with the corrected
-script: "Windows, measured in a scratch home", below.
+script: "The Windows measurements, repeated in isolation", below.
 
 ### An unintended picker on Windows during the measurement (2026-12-09, 12:42 to 13:03)
 
@@ -2425,6 +2425,12 @@ work of this deployment. The third is in the minute my read-only verification ra
 of its commands should have opened a picker (each had its output captured) and it waited
 on nothing, so I cannot say that it is mine or that it is not.
 
+**Closed (the owner, 2026-12-09).** The owner accepted the investigation, the cleanup of
+the two directories, the evidence kept and the isolated measurements below, and closed the
+incident: no further host investigation, remediation, rollback or measurement. The three
+other `ws-palette-*` directories remain as they were found, untouched, their origin not
+established; so do the shell histories and every other temporary file.
+
 **Not affected:** Linux (`/dev/null` is not a terminal to the Python there; the Linux
 measurements above include the Python's listing), and the Rust on Windows (it asks the
 console, not the C runtime; the binary's own first case completed).
@@ -2440,13 +2446,14 @@ or a path:
   a started program (the Python a forwarded command reaches) inherits it;
 - has its input closed and its output on a pipe (`hyperfine --input null --output pipe`);
   a hyperfine whose `--help` does not offer both is refused before anything is timed;
-- has a deadline (`--deadline`/`-Deadline`, 300 s, for one start by the script): past it
-  the processes under that start are written down with what it had written
-  (`<name>.timeout`), stopped (Linux: the session it was started in; Windows: the tree,
-  by process id, found by parent so that what an ended program left behind is found too;
-  never by name), and the run fails. A program that has ended while something it started
-  still holds its output has not finished. Interrupting the Linux script stops what it
-  has running.
+- has a deadline (`--deadline`/`-Deadline`, 300 s, for one start by the script). A start
+  past it ends the whole run there, exit 1: the processes under it are written down with
+  what it had written (`<name>.timeout`, or said on standard error where that cannot be
+  written), they are stopped, never by name, and nothing else is started. A program that
+  has ended while something it started still holds its output, or (Linux) is still in
+  its session, has not finished. Interrupting the Linux script stops what it has running.
+  (As first presented at `467af91` a timeout only set a flag and the run went on; see
+  "The final supervision corrections" below.)
 
 The installed hyperfine is 2.0.0 on the three hosts. With the real one, in an isolated
 fixture with a stand-in that only records how it was started:
@@ -2457,8 +2464,8 @@ fixture with a stand-in that only records how it was started:
 | As the scripts now start it | `WS_NONINTERACTIVE=1`, input the null device, output a pipe | `WS_NONINTERACTIVE=1`, output a pipe (the input is still the null device, a character device there: which is why the variable is set and not only the pipe given) |
 | A timed program that never ends | hyperfine and the program stopped at the deadline; the run fails and says which | the same |
 
-The regressions (`scripts/test-ws-bench.sh`, 93 checks; `scripts/test-ws-bench.ps1`, 29
-cases; both in lint or CI, the Windows runner now fetching the hyperfine `mise.lock`
+The regressions (`scripts/test-ws-bench.sh`, 112 checks; `scripts/test-ws-bench.ps1`, 31
+cases, as they stand after the final corrections; both in lint or CI, the Windows runner now fetching the hyperfine `mise.lock`
 names so that the real timed path is tested there and not only on a host):
 
 | Required | Held by |
@@ -2498,9 +2505,86 @@ The third pass, on `467af91`, found the second pass's five follow-ups resolved a
 nothing new that would stop the isolated Windows measurement; CI was green on that commit
 (the Windows job with the real hyperfine, fetched at the locked version and checksum).
 
+**The final supervision corrections** (the owner's inspection of `467af91`, 2026-12-09;
+`10f1b73`, and `b86d3e7` after its review). Two defects, both real:
+
+1. *A timeout did not end the run.* It set a flag (`failed=1`, `$script:failed`) and the
+   script went on to the next version, comparison, count or timed case; and on Linux the
+   callers recognised a timeout by the record file existing. Now the function that
+   supervises a start ends the script itself (`overdue` in the shell script, the timeout
+   branch of `Start-Supervised` in the PowerShell one): stop, keep what can be kept, exit
+   1. That a start is overdue is known from the clock alone. No caller has a timeout
+   branch any more, so there is none to get wrong.
+2. *Completion and termination were asserted, not checked.*
+   - Linux: a start has finished only when its program has ended **and** nothing is left
+     running in its session (`members`, by session, an ended process not yet collected
+     not counted); what a program leaves there is waited for under the same deadline and
+     then treated as a timeout. `stop_session` answers whether the session is empty
+     after TERM and KILL (looked at for up to 3 s), and the message says "every process
+     of its session was stopped" only then; otherwise it names what is left and says it
+     could not be stopped.
+   - Windows: nothing is signalled by a remembered process id. The start itself is
+     stopped through the handle it was started with. Each process found under it is
+     opened, its handle taken and held (so the id cannot pass on meanwhile), and stopped
+     only through that handle, and only if the handle's creation time
+     is the found process's (within 50 ms: one kernel time read two ways); an id that has
+     passed to another process is left alone, and one that cannot be opened or checked
+     is not signalled and is named. Every one is then waited for; "has ended" is said
+     only when all have. The tree is listed a second time after the stop for anything
+     started in between.
+
+| Required | Held by |
+|---|---|
+| No benchmark process starts after a timeout | Linux: after the stalled comparison of the first of two cases, the stalled start is the last start of the binary, the second case is neither compared nor timed, and the stand-in hyperfine is never asked to time a case; the same for a version that is never answered (no host file, no result). PowerShell: `ws` started exactly twice (its version, the stalled comparison), the Python side and hyperfine's timing never started; hyperfine stalled at its first timing is its third and last start; with the real hyperfine, no case is compared after the stalled part |
+| Recognised without the record | the record's name taken by a directory beforehand: the run still ends there with exit 1, the record is printed instead, nothing is started after it (both scripts) |
+| Leader ended, session not (Linux) | a stand-in that ends leaving `sleep 120` in its session, holding none of its output: the run fails within the deadline, says why, names it in the record, and it is stopped |
+| Identity before a signal (Windows) | the script's own `Stop-Found`, given four processes of the test's making: the found one is stopped; a live process that only has the id of one "found" an hour earlier is left running; one that has ended is accounted for; the test's own process is never touched; one with no creation time is not signalled and is reported |
+| `ps` trusted only if it works (Linux) | a `ps` that fails: the script refuses to start (exit 2), nothing started, nothing written |
+| Stopped is not the same as signalled | Linux: with a `ps` that keeps showing one process, the run fails, does not say "stopped", says "NOT ALL OF IT COULD BE STOPPED" and names it. PowerShell: the "could not be checked" entry is returned as unaccounted. A process that survives being killed could not be made in a test on either system; that branch is the same list the tested entries go into |
+
+Run on Linux (112 checks; 31 cases under Linux pwsh with the real hyperfine), on the
+Windows host in a temporary fixture of stand-ins (31 cases, the real hyperfine 2.0.0), and
+in CI.
+
+**Independent review of the final corrections** (the same reviewer, two passes, Linux
+only: it read both scripts, ran both tests and mutated copies; it ran nothing on Windows).
+The first pass, on `10f1b73`, confirmed that no call site can start anything after a
+timeout and that the tests are not vacuous (five mutations, each failing a test: the
+abort turned into a return in either script, the session check removed, the stop always
+"successful", the creation-time comparison dropped), and found:
+
+| Finding | Outcome (`b86d3e7`) |
+|---|---|
+| A `ps` that fails gives an empty list, read as "nothing left": a left-behind process passed, and "stopped" was said without looking | The script refuses to start unless `ps` can list its own session; tested. (Checked once, at the start: a `ps` that begins to fail during a run is not caught.) |
+| `GetProcessById` opens no operating-system handle, so "the handle keeps the id" was more than the code did | The handle is taken (`SafeHandle`) before the creation time is checked; failing that, the process is reported and not signalled |
+| An exception thrown while reporting an overdue start would have been caught by the timing function and the run would have gone on | A flag set first thing in that branch makes that `catch` exit; the reviewer injected a throw on a copy and every timeout case still ended the run. No committed test covers it |
+| `Kill(true)` on the start stops descendants by .NET's own walk, not the checked handles | `Kill()`; descendants are stopped only through checked handles, and the second listing reports any that remain. The Windows host's run of the tests now depends on that walk for every "takes what it started with it" case, and passes |
+| KILL went to process ids listed a second earlier | The session's members are listed again for it |
+| A test used a bash-only construct inside `sh -c` (it failed under dash in CI, which is how it was first seen) | Rewritten |
+
+The second pass found all six fixed and nothing new. Its verdict: the requirements are
+met on Linux by test and mutation; on Windows, that the held handle is the one
+`StartTime`, `Kill` and `WaitForExit` then use rests on reading .NET, not on a run of the
+reviewer's. What was run on Windows is the test suite itself, on the host and the runner.
+
+During its first pass the reviewer ran `pkill -f "sleep 120" -P 1` once on the WSL host to
+clear its own mutants' leftovers: a stop by command-line pattern, which these rules do not
+allow. By its account the process list showed nothing matched; that is its report, not
+something I observed. It was told not to, and in the second pass stopped its leftovers by
+process id after checking each was its own.
+
+What the scripts do not reach, and say so in their headers and in what they print:
+a descendant that has made a session of its own (Linux); a process whose parent was an
+intermediate that has already ended, which Windows' parent ids no longer lead to; and on
+Windows a process left running by a program that has ended and closed its output (the
+session check has no cheap equivalent there). The owner accepted the first two for the
+isolated workloads these scripts are for. Picker-capable commands are measured only in a scratch
+environment, whatever the scripts guarantee.
+
 **The Windows measurements, repeated in isolation** (2026-12-09, after #222 passed its
 regressions, its review and CI; run by the corrected `ws-bench.ps1` at `467af91`, with a
-120 s deadline). Nothing was run against the live Windows home.
+120 s deadline; no start reached it, so the later change to what happens at a deadline
+does not bear on these figures, which were not taken again). Nothing was run against the live Windows home.
 
 The environment, all of it under one new directory that did not exist before and was
 removed afterwards: the home, a copy of the checkout at `3a90813` (`git archive`, so
@@ -2573,23 +2657,30 @@ a line, and puts everything back.
 Do not, as part of this: answer `y` to a `change` in the real catalogue, pick an `open`
 action that starts a session or an editor, or run `ws health` (it runs the real report).
 
-**E: refusing a change, in a fixture.** What the fixture isolates: the catalogue is its
-own file with one action, and mise is not reachable from it (the PATH it sets holds fzf
-and the system directory only), so no task of this checkout or of a project is listed:
-the picker has exactly one row. The action's command is `echo`. The directory is new
-(the script stops if the name exists), the two variables it changes are put back as
-they were, and only the directory it made is removed.
+**E: refusing a change, in a fixture.** Each block makes a directory with a new random
+name (and stops if that name exists), works from a `cwd` directory inside it, and gives
+`ws` a catalogue of one action whose command is `echo`. mise is taken off `PATH` (fzf's
+directory and the system's only), and that is checked, not assumed: the block stops if a
+mise program can still be found, and before any picker opens it asks `ws` for its list
+with `WS_NONINTERACTIVE=1` and stops unless that list is the recorder's row and nothing
+else. So no task of the checkout or of a project and no real action can be offered. The
+variables it sets are put back exactly as they were (unset if they were unset), and the
+only thing removed is the directory it made.
 
-PowerShell 7 (paste as one block; it opens the picker):
+PowerShell 7 (paste as one block; if the checks pass it opens the picker):
 
 ```powershell
 & {
     $fx = Join-Path ([IO.Path]::GetTempPath()) ("ws-accept-" + [guid]::NewGuid().ToString('N'))
     if (Test-Path -LiteralPath $fx) { throw "$fx exists: nothing done" }
-    $null = New-Item -ItemType Directory -Path $fx -ErrorAction Stop
-    $fzf = Split-Path -Parent (mise -C $env:USERPROFILE which fzf).Trim()
-    $oldPath = $env:PATH; $hadForward = Test-Path Env:WS_FORWARD_SCRIPT; $oldForward = $env:WS_FORWARD_SCRIPT
+    $null = New-Item -ItemType Directory -Path $fx -ErrorAction Stop      # new: made here, removed here
+    $names = 'PATH', 'WS_FORWARD_SCRIPT', 'WS_NONINTERACTIVE'
+    $had = @{}; foreach ($n in $names) { $had[$n] = [Environment]::GetEnvironmentVariable($n) }   # $null when unset
+    $here = Get-Location
     try {
+        $null = New-Item -ItemType Directory -Path (Join-Path $fx 'cwd') -ErrorAction Stop
+        $fzf = Split-Path -Parent (mise -C $env:USERPROFILE which fzf).Trim()
+        $exe = Join-Path $env:LOCALAPPDATA 'workstation\bin\ws.exe'
         Set-Content -LiteralPath (Join-Path $fx 'actions.toml') -Value @'
 [groups]
 order = ["main"]
@@ -2603,13 +2694,20 @@ group = "main"
 kind = "change"
 run = ["cmd", "/c", "echo", "THE RECORDER RAN"]
 '@
-        $env:WS_FORWARD_SCRIPT = Join-Path $fx 'ws.py'      # ws reads the catalogue beside this name; the file need not exist
-        $env:PATH = "$fzf;$env:SystemRoot\System32"          # fzf and the system: no mise, so no tasks are listed
+        Set-Location -LiteralPath (Join-Path $fx 'cwd')      # its own working directory: no project here
+        $env:WS_FORWARD_SCRIPT = Join-Path $fx 'ws.py'       # ws reads the catalogue beside this name; the file need not exist
+        $env:PATH = "$fzf;$env:SystemRoot\System32"          # fzf and the system only
+        # Checked, not assumed: mise cannot be found, and what ws would offer is one row.
+        if (Get-Command mise -CommandType Application -ErrorAction SilentlyContinue) { throw 'mise is still reachable: nothing opened' }
+        $env:WS_NONINTERACTIVE = '1'
+        $rows = @(& $exe)                                    # the list, printed: no picker
+        if ($null -eq $had['WS_NONINTERACTIVE']) { Remove-Item Env:WS_NONINTERACTIVE } else { $env:WS_NONINTERACTIVE = $had['WS_NONINTERACTIVE'] }
+        if ($rows.Count -ne 1 -or $rows[0] -notmatch '^change\s+Acceptance recorder\s') { throw "expected the recorder's row alone; nothing opened. Got: $($rows -join ' | ')" }
         ws recorder
     } finally {
-        $env:PATH = $oldPath
-        if ($hadForward) { $env:WS_FORWARD_SCRIPT = $oldForward } else { Remove-Item Env:WS_FORWARD_SCRIPT -ErrorAction SilentlyContinue }
-        Remove-Item -LiteralPath $fx -Recurse
+        Set-Location -LiteralPath $here
+        foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $had[$n]) }   # as they were; unset if they were unset
+        Remove-Item -LiteralPath $fx -Recurse                # only the directory made above
     }
 }
 ```
@@ -2617,7 +2715,9 @@ run = ["cmd", "/c", "echo", "THE RECORDER RAN"]
 Expect one row, **Acceptance recorder**. Press Enter. Expect
 `$ cmd /c echo "THE RECORDER RAN"` and `Run it? [y/N]`. Type `n`, Enter. Expect
 `cancelled: nothing ran`, and no line saying `THE RECORDER RAN`. (Esc at the picker
-instead is also a pass for cancellation; then run it again for the question.)
+instead is also a pass for cancellation; then run it again for the question.) A line
+ending `nothing opened` instead of a picker means a check stopped it: that is a result
+worth telling me, not a failure of yours.
 
 Nushell (paste as one block):
 
@@ -2625,9 +2725,12 @@ Nushell (paste as one block):
 do {
     let fx = ($nu.temp-dir | path join $"ws-accept-(random uuid)")
     if ($fx | path exists) { error make {msg: $"($fx) exists: nothing done"} }
-    mkdir $fx
-    let fzf = (mise -C $env.USERPROFILE which fzf | str trim | path dirname)
-    let catalogue = '[groups]
+    mkdir $fx                                                # new: made here, removed here
+    try {
+        mkdir ($fx | path join cwd)
+        let fzf = (mise -C $env.USERPROFILE which fzf | str trim | path dirname)
+        let exe = ($env.LOCALAPPDATA | path join workstation bin ws.exe)
+        '[groups]
 order = ["main"]
 main = "Main"
 
@@ -2638,32 +2741,47 @@ desc = "prints one line; changes nothing"
 group = "main"
 kind = "change"
 run = ["cmd", "/c", "echo", "THE RECORDER RAN"]
-'
-    $catalogue | save ($fx | path join actions.toml)
-    try {
-        with-env { WS_FORWARD_SCRIPT: ($fx | path join ws.py), Path: [$fzf, ($env.SystemRoot | path join System32)] } { ws recorder }
+' | save ($fx | path join actions.toml)
+        # ws reads the catalogue beside WS_FORWARD_SCRIPT; Path: fzf and the system only.
+        let scratch = { WS_FORWARD_SCRIPT: ($fx | path join ws.py), Path: [$fzf, ($env.SystemRoot | path join System32)] }
+        do {
+            cd ($fx | path join cwd)                         # its own working directory, for this block only
+            with-env $scratch {
+                # Checked, not assumed: mise cannot be found, and what ws would offer is one row.
+                if (which -a mise | where type == external | is-not-empty) { error make {msg: "mise is still reachable: nothing opened"} }
+                let rows = (with-env { WS_NONINTERACTIVE: "1" } { ^$exe | lines })
+                if ($rows | length) != 1 or ($rows.0 !~ '^change\s+Acceptance recorder\s') { error make {msg: $"expected the recorder's row alone; nothing opened. Got: ($rows)"} }
+                ws recorder
+            }
+        }
     } catch {|e| print $e.msg }
-    rm -r $fx
+    rm -r $fx                                                # only the directory made above
 }
 ```
 
-The same expectations. `with-env` changes the two variables for that one command only,
-so there is nothing to restore.
+The same expectations. `with-env` and `cd` inside `do` hold for that block only, so the
+variables and the directory you were in are as they were afterwards.
 
 zsh on Linux:
 
 ```sh
 (
-  fx=$(mktemp -d) || exit 1                        # new, and ours
+  fx=$(mktemp -d) || exit 1                                  # new, and ours
+  mkdir "$fx/cwd" && cd "$fx/cwd" || exit 1                  # its own working directory
   printf '[groups]\norder = ["main"]\nmain = "Main"\n\n[[action]]\nid = "recorder"\ntitle = "Acceptance recorder"\ndesc = "prints one line; changes nothing"\ngroup = "main"\nkind = "change"\nrun = ["echo", "THE RECORDER RAN"]\n' >"$fx/actions.toml"
   fzf=$(dirname "$(mise -C ~ which fzf)")
-  WS_FORWARD_SCRIPT=$fx/ws.py PATH=$fzf:/usr/bin:/bin ws recorder
-  rm -r "$fx"
+  export WS_FORWARD_SCRIPT=$fx/ws.py PATH=$fzf:/usr/bin:/bin # fzf and the system only
+  rows=$(WS_NONINTERACTIVE=1 ~/.local/bin/ws)                # the list, printed: no picker
+  if whence -p mise >/dev/null; then echo "mise is still reachable: nothing opened"
+  elif [ "$(printf '%s\n' "$rows" | grep -c .)" != 1 ] || ! printf '%s' "$rows" | grep -q '^change  *Acceptance recorder '; then echo "expected the recorder's row alone; nothing opened. Got: $rows"
+  else ws recorder; fi
+  cd / && rm -r "$fx"                                        # only the directory made above
 )
 ```
 
 Expect `$ echo 'THE RECORDER RAN'` and the same question. (The subshell keeps the
-variables to itself. The hand-back of a `cd` or an `insert` is not part of this check.)
+variables and the directory change to itself. The hand-back of a `cd` or an `insert` is
+not part of this check.)
 
 ### Limits
 
@@ -2673,8 +2791,14 @@ variables to itself. The hand-back of a `cd` or an `insert` is not part of this 
 - A person at a console on Windows with the released binary: not exercised by anything
   automated; it is the checklist.
 - The incident: that nothing ran is inferred, as set out above, not observed.
-- A descendant of a timed program that makes a session of its own (Linux) is beyond the
-  benchmark script's supervision; nothing `ws` starts does that.
+- The benchmark scripts' supervision does not reach a descendant that makes a session of
+  its own (Linux), one whose parent was an intermediate that has ended (Windows), or one
+  left by a program that closed its output (Windows); they say so. Nothing `ws` starts
+  does the first.
+- The checklist's Windows fixtures (PowerShell 7 and Nushell) were exercised on Linux with
+  stand-ins for `ws` and `mise` (the one-row check, the refusal when mise is reachable,
+  the variables and the directory afterwards); they were not run on Windows. The owner
+  performs them.
 - Endpoint protection on the corporate hosts: not observed to interfere with the update,
   the activation or any check; nothing more than that is claimed.
 - mise's own caches and state: not examined.
