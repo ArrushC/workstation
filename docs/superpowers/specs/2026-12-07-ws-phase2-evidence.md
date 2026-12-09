@@ -2170,9 +2170,14 @@ left alone, by the owner's instruction.
 **The Python's palette, catalogue, `health` branch and usage text are still in the tree.**
 Nothing was restructured or removed.
 
-No key was typed into any shell on any host. On the real hosts every check is a program
-started with arguments, to read. Anything with a terminal, a pick or a question ran in a
-scratch home with stand-ins and was ended by the process that started it.
+No key was typed into any shell on any host. On the real hosts every check was meant to
+be a program started with arguments, to read, and everything with a terminal, a pick or a
+question was meant to run in a scratch home with stand-ins. **One thing did not keep to
+that:** the Windows measurement started the Python palette on the live Windows home, and
+it opened its picker there (below, "An unintended picker on Windows"). Nothing was typed
+into it; it was ended by stopping its processes. Every other interactive session of this
+deployment ran in a scratch home with stand-ins and was ended by the process that
+started it.
 
 ### Deployment
 
@@ -2331,91 +2336,261 @@ against 285.6), and 0.1.13 was given its interpreter there (a scratch mise has n
 find), so its row leaves out the 54 and 120 ms of that step. Actual responsiveness on a
 real terminal was not measured; the checklist below is where it is seen.
 
-**Windows: not measured, and an unintended picker was opened.** See the next section.
+**Windows** was not measured in this pass: the first case opened a picker on the live
+home (the next section). It was measured afterwards in a scratch home, with the corrected
+script: "Windows, measured in a scratch home", below.
 
 ### An unintended picker on Windows during the measurement (2026-12-09, 12:42 to 13:03)
 
-What happened. The Windows measurement timed four command lines with
+**What happened.** The Windows measurement timed four command lines with
 `scripts/ws-bench.ps1`, each for the binary and, with `-PythonWs`, for the Python started
-directly. For the first case, the palette's listing (`ws` with no words), hyperfine
-started `python ws.py` with its output sent to the null device, as hyperfine does by
-default. On Windows the Python's `isatty()` is true for the null device, so the Python
-took itself to be at a terminal and opened its picker: the real fzf, over the real
-catalogue, in the real Windows home. Nothing was typed into it and nothing could be
-seen. It waited. I found it 21 minutes later, when the measurement had produced only
-its first line.
+directly, on the live Windows home. For the first case, the palette's listing (`ws` with
+no words), hyperfine started `python ws.py` with its input and output on the null device,
+which is hyperfine's default. On Windows the C runtime's `isatty()`, and so Python's, is
+true for the null device. The Python took itself to be at a terminal and opened its
+picker: the real fzf, over the real catalogue. Nothing could be seen and nothing was
+typed. I found it 21 minutes later, when the measurement had produced only its first
+line.
 
-What ran: `pwsh` (the script), `hyperfine`, one `python.exe … ws.py`, one `fzf.exe`
-with the Python palette's usual arguments. What did not: no key was sent to it by
-anything of mine, no row was accepted, no action ran, no mise command other than the
-task listing the palette makes.
+**Three weaknesses it shows**, each of mine:
 
-How it was ended: from the controlling side, the Python first (so that nothing could be
-dispatched), then fzf, hyperfine and the script's shells, with `Stop-Process`. Nothing
-was typed.
+1. Reliance on implicit terminal detection: nothing told the timed program that nobody
+   was there; it was left to work that out, and worked it out wrongly.
+2. Insufficient isolation: a command that can open a picker was measured against a live
+   home, when the rule for anything interactive is a scratch one. I had read the rule as
+   being about tests that press keys; a measurement that starts a picker-capable program
+   is under it too.
+3. Insufficient supervision: nothing bounded how long a timed program could run, so a
+   stalled one waited until somebody looked.
 
-Checked before and after: the checkout is clean; `workspaces.json` has its time of
-2026-12-08 20:28; no `hyperfine`, `fzf` or `python` process is left.
+**Verified** (observed directly, at the time or since):
 
-Left where they are, for the owner's decision (nothing was removed):
+- The processes, read from the system before they were stopped: the script's `pwsh`,
+  `hyperfine`, one `python.exe … ws.py` and one `fzf.exe` with the Python palette's
+  arguments, each the child of the one before. (Their command lines are kept: below.)
+- hyperfine's results for the binary's own first case were complete; the Python's first
+  case had not finished a run.
+- No program of mine wrote to that picker's input: the measurement script sends nothing,
+  and hyperfine gave the Python the null device.
+- After the processes were stopped: no `hyperfine`, `fzf` or `python` process remained;
+  the checkout was clean; `workspaces.json` had its time of 2026-12-08 20:28.
+- The Python's preview directory held 60 files, one per action, written at 12:42:08 and
+  not afterwards.
+- The cause reproduces in an isolated fixture with a stand-in that only records: started
+  by the real hyperfine with its defaults on Windows, the stand-in sees a character device
+  on its input and its output and no `WS_NONINTERACTIVE` (`test-ws-bench.ps1`, on the
+  Windows host and on the Windows runner).
 
-- `%USERPROFILE%\wsb-47454219`: the measurement's own directory (a scratch state
-  directory, 80 preview files, hyperfine's first results).
-- `%TEMP%\ws-palette-4avtocvd`: the Python palette's preview files for that picker (the
-  Python was killed, so it did not remove them).
-- Three more `ws-palette-*` directories in `%TEMP%`, dated 09:43, 11:23 and 12:40 the
-  same day. The first two are before any Windows work of this deployment. The third is
-  in the minute my read-only verification ran; none of its commands should have opened
-  a picker (each had its output captured) and it did not wait on anything, so I cannot
-  say that it is mine or that it is not.
+**Inferred, not established:**
 
-The same case on Linux did not do this: `/dev/null` is not a terminal to the Python, and
-the Linux measurements above include the Python's listing. The Rust does not do it on
-Windows either (it asks the console, not the C runtime): the binary's own first case
-completed.
+- That no action ran. It rests on: a pick needs a key, and none was sent; the palette
+  runs nothing before a pick; the registry and the checkout are unchanged; no process
+  other than those four was under the script. A clean checkout and an unchanged registry
+  time do not rule out every side effect: a pick of a read-only action, for one, would
+  leave neither changed.
+- That the picker received no input at all. The console it was attached to was not
+  visible; I did not and cannot observe whether anything reached it. Nothing of mine sent
+  anything.
+- That mise was asked only for the task listing. That is what the Python palette does
+  before it opens the picker, by its code; mise's calls were not recorded on the live home.
 
-Why this was not foreseen: every earlier Windows measurement timed commands that never
-open a picker (`complete`, `help`, `actions`). The palette is the first command measured
-there whose Python decides for itself whether a person is present.
+No wider examination of the host was made, and none of unrelated files.
 
-What I stopped: all Windows measurement. What I propose, for approval before anything
-further is run there:
+**How it was ended.** From the controlling side, with `Stop-Process` by process id: the
+Python first (so that nothing could be dispatched), then fzf, hyperfine and the script's
+shells. Nothing was typed.
 
-1. Remove the two directories of mine named above (and the third `ws-palette-*` if the
-   owner does not recognise it).
-2. Change `scripts/ws-bench.ps1` so that a measured program's output goes to a pipe
-   (`hyperfine --output pipe`) and its input is closed, with a test in
-   `scripts/test-ws-bench.ps1` that a program which opens a picker when its output is a
-   terminal does not when timed; and refuse to time a Python command line that is the
-   palette unless `WS_NONINTERACTIVE=1` is set for it.
-3. Then take the Windows measurements with `WS_NONINTERACTIVE=1`, which both programs
-   honour.
+**Cleanup, on the owner's authorisation (2026-12-09), of two directories only.** Before
+removal each was checked and the checks repeated in the removing script, which stops on
+any difference:
 
-First paint on Windows cannot be measured from here at all (there is no console to
-give the picker), with or without that change.
+| | `%USERPROFILE%\wsb-47454219` | `%TEMP%\ws-palette-4avtocvd` |
+|---|---|---|
+| Resolved location | as named, under the user profile; not a link | as named, under the user's temporary directory; not a link |
+| Provenance | created 12:41:44 by the measurement script (its `wsb-<random>` name, its `out`, `prev` and `state` directories) | created 12:42:08 by the Python palette started at that second (its `ws-palette-<random>` name) |
+| Contents | 96 files in 3 directories: 16 results (`.json`, `.err`, `.txt`) in `out`, 80 preview fixtures in `prev`, an empty `state` | 60 `.txt` previews, named by action id, all written at 12:42:08 |
+| Links, junctions, reparse points | none, in the directory or anything under it | none |
+| A process naming it | none | none |
+
+Kept on the Windows host, in `%USERPROFILE%\ws-incident-evidence-20261209` (a new
+directory in the user's profile): a manifest of every entry of both directories with
+size, times and SHA-256 (161 lines; the manifest's own SHA-256 begins `11454b281f9185fd`),
+the measurement's result files as they stood, and the process list taken before the
+processes were stopped. Then the two directories were removed by their exact names, and
+both were checked to be gone. The checkout was clean afterwards.
+
+**Not removed:** the three other `ws-palette-*` directories in `%TEMP%` (09:43, 11:23 and
+12:40 that day), whose origin is not established. The first two are before any Windows
+work of this deployment. The third is in the minute my read-only verification ran; none
+of its commands should have opened a picker (each had its output captured) and it waited
+on nothing, so I cannot say that it is mine or that it is not.
+
+**Not affected:** Linux (`/dev/null` is not a terminal to the Python there; the Linux
+measurements above include the Python's listing), and the Rust on Windows (it asks the
+console, not the C runtime; the binary's own first case completed).
+
+### The benchmark scripts corrected (repository only, #222)
+
+Neither script relies on how a program detects a terminal any more. Every program they
+start, for the comparison, the count, the timing, and the starts that only ask a version
+or a path:
+
+- has `WS_NONINTERACTIVE=1` in its own environment and never in the caller's; `ws` and
+  its Python both obey it whatever their input and output are, and a program started by
+  a started program (the Python a forwarded command reaches) inherits it;
+- has its input closed and its output on a pipe (`hyperfine --input null --output pipe`);
+  a hyperfine whose `--help` does not offer both is refused before anything is timed;
+- has a deadline (`--deadline`/`-Deadline`, 300 s, for one start by the script): past it
+  the processes under that start are written down with what it had written
+  (`<name>.timeout`), stopped (Linux: the session it was started in; Windows: the tree,
+  by process id, found by parent so that what an ended program left behind is found too;
+  never by name), and the run fails. A program that has ended while something it started
+  still holds its output has not finished. Interrupting the Linux script stops what it
+  has running.
+
+The installed hyperfine is 2.0.0 on the three hosts. With the real one, in an isolated
+fixture with a stand-in that only records how it was started:
+
+| | Linux | Windows (the host, and the runner) |
+|---|---|---|
+| hyperfine's defaults, nothing said about a person (the old conditions) | input and output the null device; not a terminal to anybody | input and output character devices, `WS_NONINTERACTIVE` unset: a program that goes by `isatty()` would open its picker. **Reproduced** |
+| As the scripts now start it | `WS_NONINTERACTIVE=1`, input the null device, output a pipe | `WS_NONINTERACTIVE=1`, output a pipe (the input is still the null device, a character device there: which is why the variable is set and not only the pipe given) |
+| A timed program that never ends | hyperfine and the program stopped at the deadline; the run fails and says which | the same |
+
+The regressions (`scripts/test-ws-bench.sh`, 93 checks; `scripts/test-ws-bench.ps1`, 29
+cases; both in lint or CI, the Windows runner now fetching the hyperfine `mise.lock`
+names so that the real timed path is tested there and not only on a host):
+
+| Required | Held by |
+|---|---|
+| The old conditions reproduce the wrong classification | the real hyperfine with its defaults and the recording stand-in, on Windows |
+| The timed child receives `WS_NONINTERACTIVE=1`, and no interactive path is entered | every start recorded (the version, the comparison, the count, hyperfine's own starts, what a started program starts in turn): each told, none with a terminal, none that would have opened a picker; on Linux the whole run is made on a terminal of its own (`script`), so "no terminal" is the script's doing |
+| A stalled child is stopped within the deadline | a stand-in that waits two minutes, as the comparison's program, as hyperfine itself, as hyperfine's child, and as a program holding an ended program's output: each stopped, with what it started, in seconds; the record names them and keeps what was written |
+| Arguments, comparison and errors as before | the earlier cases, unchanged and passing |
+| The caller's environment is unchanged | the PowerShell script run in the test's own process, with the variable unset and set to `0` beforehand: the same afterwards |
+| An interrupted run stops what it started (Linux) | the script sent TERM while its program waits: exit 130, the program gone |
+
+**Independent review** (three passes, by a reviewer with no part in the change, reading
+both scripts and running them with stand-ins and the real hyperfine on Linux; it did not
+run anything on Windows). Its findings and what was done:
+
+| Finding | Outcome |
+|---|---|
+| Interrupting the Linux script left hyperfine and the timed program running: each start is in a session of its own, which the terminal's Ctrl-C no longer reaches | A trap stops the session that is running; no supervised start is made in a subshell. Confirmed by the reviewer for INT, TERM and HUP, during a comparison and during a real hyperfine run |
+| The Windows deadline did not bound the reads: a program that ended while something it started held its output was waited on for as long as that lasted | The reads are waited for within what is left of the deadline; "ended, but its output is still held" is not finished |
+| Six starts had none of the guarantees (the versions, `hyperfine --help`, mise finding Python) | Every start goes through the same function; the tests record every one. The reviewer's own run on a pty: 31 of 31 told, none with a terminal |
+| On Windows the record was written before the stop, so a record that could not be written skipped the stop | The stop is in a `finally` |
+| A version that was never answered did not fail the run | It does, in both scripts |
+| A stopped program's own output was thrown away | Kept in the record; records of an earlier run are removed at the start of the next |
+| The Linux stop was by process group and the record by session | Both are signalled; a descendant that makes a session of its own is stated as out of reach |
+| The Windows tree walk compared every process with the start's time, not with its own parent's, so a process started by something else under a reused id could have been stopped | A process is a child only if it is no older than the one it was found by |
+| A record made before the output directory exists was deleted with the work directory | It is printed instead |
+| Tests that could not fail (the Linux environment checks; "no terminal" where there was none to begin with; the stop of a tree, tested only with the real hyperfine; the `--input` check) | Removed, or made to fail: the reviewer's mutations (the variable removed, the options removed, only the leader stopped, the trap dropped, the bounded read dropped, one start left unsupervised, the `--input` check removed) each fail a test now |
+
+Left, and stated: on Windows a process left behind by a program that was itself started
+by the timed program and has ended (a great-grandchild of the script, orphaned) is not
+found by the walk: it is missed, not wrongly stopped. A process id reused in the moment
+between the list and the stop could in principle be stopped in error. The Windows paths
+were read by the reviewer, not run; they are run by the tests on the Windows host and on
+the Windows runner.
+
+The third pass, on `467af91`, found the second pass's five follow-ups resolved and
+nothing new that would stop the isolated Windows measurement; CI was green on that commit
+(the Windows job with the real hyperfine, fetched at the locked version and checksum).
+
+**The Windows measurements, repeated in isolation** (2026-12-09, after #222 passed its
+regressions, its review and CI; run by the corrected `ws-bench.ps1` at `467af91`, with a
+120 s deadline). Nothing was run against the live Windows home.
+
+The environment, all of it under one new directory that did not exist before and was
+removed afterwards: the home, a copy of the checkout at `3a90813` (`git archive`, so
+tracked files only, plus `miserc.toml`), a copy of the 0.1.14 binary as the pointer and of
+the 0.1.13 binary, the state and configuration directories, the working and temporary
+directories, and mise's data, cache and state directories. `PATH` held mise, the
+interpreter's directory, `System32` and hyperfine: no fzf was reachable (the script
+refuses to go on if it is), so no picker could have been opened by anything. Every start
+had `WS_NONINTERACTIVE=1`, a closed input and a pipe. The caller's environment was put
+back in a `finally`.
+
+Milliseconds, mean ± standard deviation (hyperfine 2.0.0, Windows 10.0.26200, 14 logical
+processors):
+
+| Case | 0.1.13 (forwards to the Python) | the Python, started directly | 0.1.14 (native) |
+|---|---|---|---|
+| the listing (`ws`, not at a terminal) | 556.8 ± 26.2 | 371.1 ± 12.1 | 313.9 ± 30.5 |
+| the listing, filtered (`ws python`) | 569.0 ± 60.6 | 379.6 ± 19.6 | 289.6 ± 17.2 |
+| the usage text (`ws --help`) | 216.4 ± 10.6 | 45.9 ± 3.5 | 16.8 ± 2.1 |
+| one preview callback (`ws _preview <dir> 40`) | 259.9 ± 11.3 | 90.2 ± 3.7 | 18.2 ± 2.4 |
+
+For scale, in the same environment: `ws --version` 17.9 ± 3.0, the interpreter starting
+34.4 ± 3.0, mise starting 36.0 ± 2.5, mise asked for the interpreter 149.3 ± 6.1, and
+`mise tasks ls --json` about 261 (20 starts timed from PowerShell, not by hyperfine).
+
+Verified: for all four cases the native program and the Python gave the same output,
+standard error and exit status (line endings apart), before anything was timed; no start
+reached its deadline; nothing was written to the scratch state directory and no scratch
+directory of ws's was left in the scratch temporary directory; afterwards the scratch
+directory was gone and no fzf, hyperfine or python process was running.
+
+How this differs from the Linux measurements, and what it does not show:
+
+- **A scratch home, not the deployed one.** The Linux figures are of the deployed hosts.
+  Here mise had an empty data directory: it listed the checkout's 36 tasks but had no tool
+  installed and could not name an interpreter. So the 0.1.13 column includes mise being
+  asked for an interpreter and not finding one (about 150 ms) before `python` is taken
+  from `PATH`; on the live host that question is answered, at a cost not measured here.
+  The middle column, the Python started directly, has none of that and is the fairer
+  comparison of the two implementations.
+- **The listing is mostly mise.** About 260 of the native listing's 314 ms is `mise tasks
+  ls`, which both implementations run; a mise with tools installed may take a different
+  time. The usage text and the preview callback do not start mise and do not depend on
+  the home, so those two rows are the ones that carry over best.
+- **Not measured on Windows:** `ws health` (it reads the host: not run against a scratch
+  home that has nothing installed, and not run against the live one), the first paint of
+  a picker (not required, and it needs a terminal), and anything that opens a picker.
+- **Inferred, not measured:** that the live home's figures have the same order. The
+  ratios for the two mise-free rows (about 2.7 and 5 times against the Python directly,
+  13 and 14 times against 0.1.13 forwarding) are of this environment.
 
 ### Native console acceptance: the owner's checklist
 
-For the owner to do by hand; none of it was done on the owner's behalf. Each check is
-in a real terminal. Parts A to D use the real catalogue and run nothing that changes
-anything. Part E uses a scratch catalogue with one action that only prints a line.
+For the owner to do by hand, in a real terminal; none of it was done on the owner's
+behalf. Parts A to D use the real catalogue and run nothing that changes anything. Part E
+is self-contained: it makes a new scratch directory, offers one action that only prints
+a line, and puts everything back.
 
-**Windows, in PowerShell 7 and again in Nushell**
+**A to D, in PowerShell 7 and again in Nushell on Windows (and in zsh on Linux, where useful)**
 
 | | Do | Expect |
 |---|---|---|
-| A | `ws` | The picker opens at once: a header line, a list of actions each beginning `read`, `change`, `open` or `info`, and a preview pane below |
-| B | Type `clip` | The list narrows as you type; the preview shows the row under the cursor: its title, `kind:`, what it `runs:` or `shows:`, and `from:` |
-| C | Press Down and Up a few times | The preview follows the cursor without a visible wait |
-| D | Press Esc | Back at the prompt; nothing printed, nothing run |
-| D2 | `ws git`, move to **git shortcuts** (`info`), press Enter | One line is printed: `gs ga gc gp gl gd gco gbr: git status, add, commit, push, log, diff, checkout, branch`. Nothing else happens |
+| A | `ws` | The picker opens: a header line, rows beginning `read`, `change`, `open` or `info`, a preview pane below |
+| B | Type `clip` | The list narrows as you type; the preview shows the row under the cursor: title, `kind:`, what it `runs:` or `shows:`, `from:` |
+| C | Down and Up a few times | The preview follows the cursor without a visible wait |
+| D | Esc | Back at the prompt; nothing printed, nothing run |
+| D2 | `ws git`, move to **git shortcuts** (`info`), Enter | One line: `gs ga gc gp gl gd gco gbr: git status, add, commit, push, log, diff, checkout, branch`. Nothing else happens |
 | D3 | `ws --help`; `ws health --help` | The usage text, at once; two lines about `ws health` |
 
-Part E, PowerShell 7:
+Do not, as part of this: answer `y` to a `change` in the real catalogue, pick an `open`
+action that starts a session or an editor, or run `ws health` (it runs the real report).
+
+**E: refusing a change, in a fixture.** What the fixture isolates: the catalogue is its
+own file with one action, and mise is not reachable from it (the PATH it sets holds fzf
+and the system directory only), so no task of this checkout or of a project is listed:
+the picker has exactly one row. The action's command is `echo`. The directory is new
+(the script stops if the name exists), the two variables it changes are put back as
+they were, and only the directory it made is removed.
+
+PowerShell 7 (paste as one block; it opens the picker):
 
 ```powershell
-$fx = Join-Path $env:TEMP 'ws-accept'; New-Item -ItemType Directory -Force $fx | Out-Null
-Set-Content "$fx\actions.toml" @'
+& {
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ws-accept-" + [guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $fx) { throw "$fx exists: nothing done" }
+    $null = New-Item -ItemType Directory -Path $fx -ErrorAction Stop
+    $fzf = Split-Path -Parent (mise -C $env:USERPROFILE which fzf).Trim()
+    $oldPath = $env:PATH; $hadForward = Test-Path Env:WS_FORWARD_SCRIPT; $oldForward = $env:WS_FORWARD_SCRIPT
+    try {
+        Set-Content -LiteralPath (Join-Path $fx 'actions.toml') -Value @'
 [groups]
 order = ["main"]
 main = "Main"
@@ -2428,50 +2603,78 @@ group = "main"
 kind = "change"
 run = ["cmd", "/c", "echo", "THE RECORDER RAN"]
 '@
-$env:WS_FORWARD_SCRIPT = "$fx\ws.py"
-ws recorder
+        $env:WS_FORWARD_SCRIPT = Join-Path $fx 'ws.py'      # ws reads the catalogue beside this name; the file need not exist
+        $env:PATH = "$fzf;$env:SystemRoot\System32"          # fzf and the system: no mise, so no tasks are listed
+        ws recorder
+    } finally {
+        $env:PATH = $oldPath
+        if ($hadForward) { $env:WS_FORWARD_SCRIPT = $oldForward } else { Remove-Item Env:WS_FORWARD_SCRIPT -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $fx -Recurse
+    }
+}
 ```
 
-The picker shows **Acceptance recorder** (and, below it, this checkout's mise tasks:
-leave those alone). With the cursor on **Acceptance recorder**, press Enter. Expect
+Expect one row, **Acceptance recorder**. Press Enter. Expect
 `$ cmd /c echo "THE RECORDER RAN"` and `Run it? [y/N]`. Type `n`, Enter. Expect
-`cancelled: nothing ran`, and no line saying `THE RECORDER RAN`. Then:
+`cancelled: nothing ran`, and no line saying `THE RECORDER RAN`. (Esc at the picker
+instead is also a pass for cancellation; then run it again for the question.)
 
-```powershell
-Remove-Item Env:WS_FORWARD_SCRIPT; Remove-Item -Recurse $fx
-```
-
-Part E, Nushell: write the same file (or keep the one PowerShell wrote), then
+Nushell (paste as one block):
 
 ```nu
-$env.WS_FORWARD_SCRIPT = ($env.TEMP | path join 'ws-accept' 'ws.py')
-ws recorder
-# Enter on "Acceptance recorder", then n and Enter: "cancelled: nothing ran"
-hide-env WS_FORWARD_SCRIPT
+do {
+    let fx = ($nu.temp-dir | path join $"ws-accept-(random uuid)")
+    if ($fx | path exists) { error make {msg: $"($fx) exists: nothing done"} }
+    mkdir $fx
+    let fzf = (mise -C $env.USERPROFILE which fzf | str trim | path dirname)
+    let catalogue = '[groups]
+order = ["main"]
+main = "Main"
+
+[[action]]
+id = "recorder"
+title = "Acceptance recorder"
+desc = "prints one line; changes nothing"
+group = "main"
+kind = "change"
+run = ["cmd", "/c", "echo", "THE RECORDER RAN"]
+'
+    $catalogue | save ($fx | path join actions.toml)
+    try {
+        with-env { WS_FORWARD_SCRIPT: ($fx | path join ws.py), Path: [$fzf, ($env.SystemRoot | path join System32)] } { ws recorder }
+    } catch {|e| print $e.msg }
+    rm -r $fx
+}
 ```
 
-(`WS_FORWARD_SCRIPT` names a file that need not exist: `ws` reads the catalogue beside
-it. Only that shell is affected, until the variable is removed.)
+The same expectations. `with-env` changes the two variables for that one command only,
+so there is nothing to restore.
 
-**Linux (zsh on WSL or RHEL), where useful.** A to D3 as above. For E:
+zsh on Linux:
 
 ```sh
-fx=$(mktemp -d); printf '[groups]\norder = ["main"]\nmain = "Main"\n\n[[action]]\nid = "recorder"\ntitle = "Acceptance recorder"\ndesc = "prints one line; changes nothing"\ngroup = "main"\nkind = "change"\nrun = ["echo", "THE RECORDER RAN"]\n' > $fx/actions.toml
-WS_FORWARD_SCRIPT=$fx/ws.py ws recorder    # Enter on "Acceptance recorder", then n
-rm -r $fx
+(
+  fx=$(mktemp -d) || exit 1                        # new, and ours
+  printf '[groups]\norder = ["main"]\nmain = "Main"\n\n[[action]]\nid = "recorder"\ntitle = "Acceptance recorder"\ndesc = "prints one line; changes nothing"\ngroup = "main"\nkind = "change"\nrun = ["echo", "THE RECORDER RAN"]\n' >"$fx/actions.toml"
+  fzf=$(dirname "$(mise -C ~ which fzf)")
+  WS_FORWARD_SCRIPT=$fx/ws.py PATH=$fzf:/usr/bin:/bin ws recorder
+  rm -r "$fx"
+)
 ```
 
-Do not, as part of this: answer `y` to a `change` in the real catalogue, pick an `open`
-action that starts a session or an editor, or run `ws health` (it runs the real report).
+Expect `$ echo 'THE RECORDER RAN'` and the same question. (The subshell keeps the
+variables to itself. The hand-back of a `cd` or an `insert` is not part of this check.)
 
 ### Limits
 
-- Windows performance: not measured (above). First paint on Windows: not measurable
-  from here.
-- First paint on Linux: the differences from fzf alone are measured; the absolute time
-  a person waits is not.
+- First paint on Windows: not measured, and not required.
+- First paint on Linux: the differences from fzf alone are measured; the absolute time a
+  person waits is not.
 - A person at a console on Windows with the released binary: not exercised by anything
   automated; it is the checklist.
-- Endpoint protection on the corporate hosts: not observed to interfere with the
-  update, the activation or any check; nothing more than that is claimed.
+- The incident: that nothing ran is inferred, as set out above, not observed.
+- A descendant of a timed program that makes a session of its own (Linux) is beyond the
+  benchmark script's supervision; nothing `ws` starts does that.
+- Endpoint protection on the corporate hosts: not observed to interfere with the update,
+  the activation or any check; nothing more than that is claimed.
 - mise's own caches and state: not examined.
