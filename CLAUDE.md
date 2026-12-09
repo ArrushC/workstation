@@ -376,6 +376,16 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   (5.1 and pwsh, CI `windows-http`; `New-ArgvRecorder` in `lib/test-helpers.ps1`),
   `test-config-nu.sh` (`nu --ide-complete`), `test_wrappers.py`. `scripts/test-ws-bench.ps1` holds
   `ws-bench.ps1` to timing the command line it compared.
+- A measurement is held to the interactive-test rules too (2026-12-09: a timed Python palette on
+  Windows was given the null device by hyperfine, took it for a terminal, as Python's `isatty()` does
+  there, and opened its picker on the live home). `ws-bench.sh` and `ws-bench.ps1` never rely on
+  terminal detection: every program they start, compared, counted or timed, gets `WS_NONINTERACTIVE=1`
+  in its own environment, a closed input, its output on a pipe (`hyperfine --input null --output pipe`;
+  a hyperfine without them is refused) and a deadline, past which that process tree (never a name)
+  is written down and stopped and the run fails (`test-ws-bench.{sh,ps1}`; `New-ArgvRecorder`'s
+  `.probe` records what a start would have done). A picker-capable command is measured only in a
+  scratch home, checkout, state, configuration, working and temporary directory with scratch mise
+  directories, never on a live one.
 - Workflow logic lives in ws, not in the four profiles: every shell's `wsa` is one line calling
   `ws apply` (`dotfiles/apply.rs`; `check_ws`). A profile keeps only what a child process can't do:
   change directory, fill the prompt, complete, bind keys. `ws apply` asks only when content

@@ -10,6 +10,12 @@
 #   With a real hyperfine on PATH one more case times the recorder and shows that every
 #   start of it, the comparison's and hyperfine's, had the same arguments. Without one
 #   that case says it was not run.
+#   And what the script does so that nothing it starts can take itself to be at a terminal
+#   (2026-12-09: a timed Python palette did, on Windows, and opened its picker): every
+#   start is told WS_NONINTERACTIVE=1 and given a closed input and a pipe; a start that
+#   does not finish is stopped, with what it started, at the deadline; a hyperfine that
+#   cannot do this is refused; the caller's environment is left as it was. The stand-in
+#   records how it was started and what it would have done; it never opens anything.
 # Nothing outside a temporary directory is written, and no real ws, Python or mise is
 # started: the script is run with a PATH of the system directory only. pwsh only (the
 # script under test requires PowerShell 7); ASCII only.
@@ -32,8 +38,11 @@ $wsPy = Join-Path $tmp 'ws.py'
 New-TestFile $wsPy '# stands in for scripts/ws/ws.py: the recorder named py is the interpreter'
 $systemPath = if ($env:OS -eq 'Windows_NT') { Join-Path $env:SystemRoot 'System32' } else { '/usr/bin:/bin' }
 
+# What a hyperfine that can be used says for --help (the stand-in prints it for every call).
+$hfHelp = "      --output <WHERE>  null, pipe, inherit`n      --input <WHERE>  null`n"
 function Set-Says([string]$Name, [string]$Out = '', [string]$Err = '', [int]$Exit = 0) {
-    foreach ($kind in 'stdout', 'stderr', 'exit', 'calls') { Remove-Item -LiteralPath (Join-Path $rec "$Name.$kind") -ErrorAction SilentlyContinue }
+    foreach ($kind in 'stdout', 'stderr', 'exit', 'calls', 'seen', 'probe', 'sleep-from') { Remove-Item -LiteralPath (Join-Path $rec "$Name.$kind") -ErrorAction SilentlyContinue }
+    if ($Name -eq 'hyperfine' -and -not $Out) { $Out = $hfHelp }
     if ($Out) { [System.IO.File]::WriteAllText((Join-Path $rec "$Name.stdout"), $Out) }
     if ($Err) { [System.IO.File]::WriteAllText((Join-Path $rec "$Name.stderr"), $Err) }
     if ($Exit) { [System.IO.File]::WriteAllText((Join-Path $rec "$Name.exit"), "$Exit") }
@@ -43,7 +52,7 @@ function Get-Calls([string]$Name) {
     @(if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Encoding UTF8 })
 }
 # Run the script on $Cases. Returns its exit status, what it wrote, and the compare file.
-function Invoke-Bench([string[]]$Cases, [string]$Hyperfine = $hf) {
+function Invoke-Bench([string[]]$Cases, [string]$Hyperfine = $hf, [int]$Deadline = 120) {
     $out = Join-Path $tmp ("out-" + [guid]::NewGuid().ToString('N').Substring(0, 6))
     $keep = @{ PATH = $env:PATH; H = $env:WS_BENCH_HYPERFINE; P = $env:WS_BENCH_PYTHON; R = $env:ARGV_RECORDER_DIR }
     try {
@@ -55,7 +64,7 @@ function Invoke-Bench([string[]]$Cases, [string]$Hyperfine = $hf) {
         # or a case made here, single-quoted.
         $list = ($Cases | ForEach-Object { "'$_'" }) -join ', '
         # A script that throws ends a `pwsh -File` run with status 1; the same is kept here.
-        $command = "try { & '$script' -Label t -Out '$out' -Ws '$ws' -PythonWs '$wsPy' -Runs 2 -Warmup 1 -Case $list; exit `$LASTEXITCODE } catch { [Console]::Error.WriteLine(`"`$_`"); exit 1 }"
+        $command = "try { & '$script' -Label t -Out '$out' -Ws '$ws' -PythonWs '$wsPy' -Runs 2 -Warmup 1 -Deadline $Deadline -Case $list; exit `$LASTEXITCODE } catch { [Console]::Error.WriteLine(`"`$_`"); exit 1 }"
         $said = @(& $shell -NoProfile -Command $command 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
     } finally {
@@ -195,7 +204,142 @@ Test-Case 'the recorder loses no call when many are started at the same moment' 
     Assert (@($started | Where-Object { $_.ExitCode -ne 0 }).Count -eq 0) 'a recorder failed'
 }
 
+function Get-Seen([string]$Name) {
+    $file = Join-Path $rec "$Name.seen"
+    @(if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Encoding UTF8 })
+}
+function Set-Probe([string[]]$Names) { foreach ($n in $Names) { New-TestFile (Join-Path $rec "$n.probe") 'x' } }
+function Test-Running([string]$SeenLine) {
+    if ($SeenLine -notmatch 'pid=(\d+)$') { return $false }
+    [bool](Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue)
+}
+
+Test-Case 'every start for the comparison is told it has nobody to ask, with its input closed and its output on a pipe' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Probe ws, py, hyperfine
+    $r = Invoke-Bench 'static|complete re'
+    Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
+    foreach ($name in 'ws', 'py', 'hyperfine') {
+        $seen = Get-Seen $name
+        Assert ($seen.Count -ge 2) "$name was started $($seen.Count) time(s)"
+        $odd = @($seen | Where-Object { $_ -notmatch '^noninteractive=\[1\] stdin=pipe stdout=pipe picker=no ' })
+        Assert ($odd.Count -eq 0) "$name was started otherwise: $($odd -join ' ; ')"
+    }
+}
+
+Test-Case 'hyperfine is told to close the input and read the output from a pipe, for every case and part' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine
+    $r = Invoke-Bench 'static|complete re'
+    $timing = @(Get-Calls 'hyperfine' | Where-Object { $_ -match '\[--command-name\]' })
+    Assert ($timing.Count -ge 3) "hyperfine was started to time $($timing.Count) thing(s)"
+    $odd = @($timing | Where-Object { $_ -notmatch '\[--input\]\[null\]\[--output\]\[pipe\]' })
+    Assert ($odd.Count -eq 0) "without them: $($odd -join ' ; ')"
+}
+
+Test-Case 'a hyperfine that cannot give a program a pipe is refused, and nothing is timed' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine "      --shell <SHELL>`n"
+    $r = Invoke-Bench 'static|complete re'
+    Assert ($r.Exit -ne 0) "exit $($r.Exit): $($r.Said)"
+    Assert ($r.Said -match 'cannot send a program''s output to a pipe') "said: $($r.Said)"
+    Assert (@(Get-Calls 'hyperfine' | Where-Object { $_ -match '\[--command-name\]' }).Count -eq 0) 'something was timed'
+    Assert (@(Get-Calls 'ws' | Where-Object { $_ -ne '[--version]' }).Count -eq 0) 'a case was started'
+}
+
+Test-Case 'a start that does not finish is stopped at the deadline, the run fails and says which' {
+    # The stand-in for hyperfine answers --help and --version, then waits two minutes at
+    # its third start (the first thing timed).
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Probe hyperfine
+    New-TestFile (Join-Path $rec 'hyperfine.sleep-from') '3 120'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $r = Invoke-Bench 'static|complete re' -Deadline 3
+    $watch.Stop()
+    Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
+    Assert ($watch.Elapsed.TotalSeconds -lt 90) "it took $([int]$watch.Elapsed.TotalSeconds) s"
+    Assert ($r.Said -match 'did not finish within 3 s and was stopped') "said: $($r.Said)"
+    Assert ($r.Said -notmatch 'ws-bench: t written') "it reported success: $($r.Said)"
+    $seen = Get-Seen 'hyperfine'
+    Assert ($seen.Count -ge 3) "hyperfine was started $($seen.Count) time(s)"
+    $left = @($seen | Where-Object { Test-Running $_ })
+    Assert ($left.Count -eq 0) "still running: $($left -join ' ; ')"
+}
+
+Test-Case 'a case whose own program does not finish is stopped before anything is timed' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Probe ws
+    New-TestFile (Join-Path $rec 'ws.sleep-from') '2 120'     # --version answers; the case waits
+    $r = Invoke-Bench 'static|complete re' -Deadline 3
+    Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
+    Assert ($r.Compare.Count -eq 1 -and $r.Compare[0] -match 'ws did not finish within 3 s \(not timed\)$') "compare: $($r.Compare -join ' ; ')"
+    Assert (@(Get-Timed).Count -eq 0) 'it was timed anyway'
+    Assert (@(Get-Seen 'ws' | Where-Object { Test-Running $_ }).Count -eq 0) 'the program is still running'
+}
+
+Test-Case 'the caller''s environment is as it was afterwards' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine
+    $out = Join-Path $tmp 'out-inprocess'
+    $keep = @{ PATH = $env:PATH; H = $env:WS_BENCH_HYPERFINE; P = $env:WS_BENCH_PYTHON; R = $env:ARGV_RECORDER_DIR; N = $env:WS_NONINTERACTIVE }
+    try {
+        $env:PATH = $systemPath; $env:WS_BENCH_HYPERFINE = $hf; $env:WS_BENCH_PYTHON = $py; $env:ARGV_RECORDER_DIR = $rec
+        foreach ($before in $null, '0') {
+            if ($null -eq $before) { Remove-Item Env:WS_NONINTERACTIVE -ErrorAction SilentlyContinue } else { $env:WS_NONINTERACTIVE = $before }
+            $null = & $script -Label t -Out $out -Ws $ws -PythonWs $wsPy -Runs 2 -Warmup 1 -Case 'static|complete re'
+            Assert ($env:WS_NONINTERACTIVE -ceq $before) "WS_NONINTERACTIVE was '$before' and is '$($env:WS_NONINTERACTIVE)'"
+        }
+    } finally {
+        $env:PATH = $keep.PATH; $env:WS_BENCH_HYPERFINE = $keep.H; $env:WS_BENCH_PYTHON = $keep.P; $env:ARGV_RECORDER_DIR = $keep.R
+        if ($null -eq $keep.N) { Remove-Item Env:WS_NONINTERACTIVE -ErrorAction SilentlyContinue } else { $env:WS_NONINTERACTIVE = $keep.N }
+    }
+}
+
 if ($realHyperfine) {
+    Test-Case 'with the real hyperfine, as this script once ran it: on Windows the program is given the null device and takes it for a terminal' {
+        # The conditions of 2026-12-09, with a stand-in that only records what it would do:
+        # hyperfine's own defaults, and nothing said about a person.
+        Set-Says ws "one`n"; Set-Probe ws
+        $keep = @{ R = $env:ARGV_RECORDER_DIR; N = $env:WS_NONINTERACTIVE }
+        try {
+            $env:ARGV_RECORDER_DIR = $rec; Remove-Item Env:WS_NONINTERACTIVE -ErrorAction SilentlyContinue
+            $null = & $realHyperfine -N --warmup 0 --runs 2 "`"$ws`" complete re" 2>&1
+        } finally {
+            $env:ARGV_RECORDER_DIR = $keep.R
+            if ($null -ne $keep.N) { $env:WS_NONINTERACTIVE = $keep.N }
+        }
+        $seen = Get-Seen 'ws'
+        Assert ($seen.Count -ge 2) "started $($seen.Count) time(s)"
+        if ($env:OS -eq 'Windows_NT') {
+            $would = @($seen | Where-Object { $_ -match '^noninteractive=\[\] stdin=char stdout=char picker=would ' })
+            Assert ($would.Count -eq $seen.Count) "not reproduced: $($seen -join ' ; ')"
+        } else {
+            # Elsewhere the null device is not a terminal to anybody: nothing to reproduce.
+            Assert (@($seen | Where-Object { $_ -match 'picker=would' }).Count -eq 0) "unexpected: $($seen -join ' ; ')"
+        }
+    }
+
+    Test-Case 'with the real hyperfine, as the script runs it now: every timed start is told it has nobody to ask and is given a pipe' {
+        Set-Says ws "one`n"; Set-Says py "one`n"; Set-Probe ws, py
+        $r = Invoke-Bench 'static|complete re' -Hyperfine $realHyperfine
+        Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
+        foreach ($name in 'ws', 'py') {
+            $seen = Get-Seen $name
+            # --version, the comparison, then hyperfine's warm-up and two runs.
+            Assert ($seen.Count -ge 5) "$name was started $($seen.Count) time(s)"
+            $odd = @($seen | Where-Object { $_ -notmatch '^noninteractive=\[1\] stdin=(pipe|char|other|null) stdout=pipe picker=no ' })
+            Assert ($odd.Count -eq 0) "$name was started otherwise: $($odd -join ' ; ')"
+        }
+    }
+
+    Test-Case 'with the real hyperfine: a timed program that does not finish is stopped with hyperfine at the deadline' {
+        Set-Says ws "one`n"; Set-Says py "one`n"; Set-Probe ws
+        New-TestFile (Join-Path $rec 'ws.sleep-from') '3 120'    # --version, the comparison, then the first timed start waits
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-Bench 'static|complete re' -Hyperfine $realHyperfine -Deadline 4
+        $watch.Stop()
+        Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
+        Assert ($watch.Elapsed.TotalSeconds -lt 120) "it took $([int]$watch.Elapsed.TotalSeconds) s"
+        Assert ($r.Said -match 'did not finish within 4 s and was stopped') "said: $($r.Said)"
+        Start-Sleep -Milliseconds 500
+        $left = @(Get-Seen 'ws' | Where-Object { Test-Running $_ })
+        Assert ($left.Count -eq 0) "the timed program is still running: $($left -join ' ; ')"
+    }
+
     Test-Case 'with the real hyperfine: every start, compared or timed, had the same arguments' {
         Set-Says ws "~/.gitconfig`n"; Set-Says py "~/.gitconfig`r`n"
         $r = Invoke-Bench 'targets|complete edit ~/.' -Hyperfine $realHyperfine

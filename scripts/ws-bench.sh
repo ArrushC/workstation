@@ -2,7 +2,7 @@
 # ws-bench.sh: time ws commands the same way every time (phase 2 plan, section 9).
 #
 #   scripts/ws-bench.sh --label <name> --out <dir> [--ws <binary>] [--python-ws <ws.py>]
-#                       [--runs N] [--warmup N] -- 'case-name|ws arguments' ...
+#                       [--runs N] [--warmup N] [--deadline SECONDS] -- 'case-name|ws arguments' ...
 #
 # For each case it measures, with hyperfine and no shell in between:
 #   <label>@<case>@ws       the binary, as a shell's ws function starts it
@@ -21,11 +21,24 @@
 # arguments are plain words (no quotes, globs or backslashes), so that what is checked and
 # what is timed are the same command line.
 #
-# The method (hyperfine -N, 5 warm-ups, 40 runs, output discarded) is the one the phase 1
-# measurements used. scripts/ws-bench-report.py turns the results into a table.
+# Nothing it starts may take itself to be at a terminal (2026-12-09: a timed Python palette
+# on Windows did, and opened its picker on a live home). It does not rely on how a program
+# detects one. Every program it starts, for the comparison, the count and the timing alike:
+#   - has WS_NONINTERACTIVE=1 in its own environment (never in the caller's), which ws and
+#     its Python both obey whatever their output is;
+#   - has its input closed and its output on a pipe or a file, never a terminal or the null
+#     device (hyperfine --input null --output pipe; a hyperfine without those is refused);
+#   - runs in a session of its own under a deadline (--deadline, 300 s by default): one that
+#     has not finished by then is recorded (<name>.timeout: the processes of that session),
+#     stopped as a session, never by name, and the run fails.
+# Time only commands that end by themselves; a picker never does.
+#
+# The method (hyperfine -N, 5 warm-ups, 40 runs, the output read from a pipe and discarded)
+# is otherwise the one the phase 1 measurements used. scripts/ws-bench-report.py turns the
+# results into a table.
 set -u
 
-label="" out="" ws="" pyws="" runs=40 warmup=5
+label="" out="" ws="" pyws="" runs=40 warmup=5 deadline=300
 while [ $# -gt 0 ]; do
   case $1 in
   --label) label=${2-} && shift 2 ;;
@@ -34,6 +47,7 @@ while [ $# -gt 0 ]; do
   --python-ws) pyws=${2-} && shift 2 ;;
   --runs) runs=${2-} && shift 2 ;;
   --warmup) warmup=${2-} && shift 2 ;;
+  --deadline) deadline=${2-} && shift 2 ;;
   --)
     shift
     break
@@ -53,6 +67,7 @@ die() {
 [ $# -gt 0 ] || die "no cases: give them after --, each as 'name|ws arguments'"
 [[ "$runs" =~ ^[0-9]+$ ]] && [ "$runs" -ge 2 ] || die "--runs must be a number, at least 2"
 [[ "$warmup" =~ ^[0-9]+$ ]] || die "--warmup must be a number"
+[[ "$deadline" =~ ^[0-9]+$ ]] && [ "$deadline" -ge 1 ] || die "--deadline must be a number of seconds, at least 1"
 for c in "$@"; do
   [[ "$c" =~ ^[A-Za-z0-9._-]+\|[A-Za-z0-9\ ._~/=:+,-]*$ ]] ||
     die "not a case ('name|ws arguments', the arguments plain words): $c"
@@ -62,6 +77,18 @@ ws=${ws:-$HOME/.local/bin/ws}
 [ -z "$pyws" ] || [ -f "$pyws" ] || die "no ws.py at $pyws"
 hf=${WS_BENCH_HYPERFINE:-$(command -v hyperfine || true)}
 [ -n "$hf" ] || die "hyperfine is not on PATH"
+command -v setsid >/dev/null || die "setsid is needed to supervise what is timed, and is not on PATH"
+# A hyperfine that cannot close a program's input and read its output from a pipe would
+# give it the null device or the terminal: nothing is timed with one.
+hf_help=$("$hf" --help 2>&1 </dev/null) || true
+case $hf_help in
+*--output*pipe*) ;;
+*) die "this hyperfine cannot send a program's output to a pipe (--output pipe): nothing is timed" ;;
+esac
+case $hf_help in
+*--input*) ;;
+*) die "this hyperfine cannot close a program's input (--input null): nothing is timed" ;;
+esac
 mise=$(command -v mise || true)
 py=""
 if [ -n "$pyws" ]; then
@@ -84,9 +111,36 @@ q() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
   echo "runs: $runs  warmup: $warmup"
 } >"$out/$label@host.txt"
 
+# Start a program as this script starts every one: told it has nobody to ask, its input
+# closed, its output in files, in a session of its own, and for no longer than the
+# deadline. Past it, the session's processes are written down and the session is stopped.
+supervised() { # <name> <stdout file> <stderr file> <program> [args...]
+  local name=$1 so=$2 se=$3 pid waited=0
+  shift 3
+  WS_NONINTERACTIVE=1 setsid "$@" >"$so" 2>"$se" </dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge $((deadline * 10)) ]; then
+      {
+        echo "not finished after $deadline s: $*"
+        ps -o pid=,ppid=,etimes=,args= -g "$pid" 2>/dev/null
+      } >"$out/$name.timeout"
+      kill -TERM -- "-$pid" 2>/dev/null
+      sleep 1
+      kill -KILL -- "-$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      echo "ws-bench: $name did not finish within $deadline s and was stopped (see $out/$name.timeout)" >&2
+      return 124
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+}
+
 time_it() { # <name> <command line>
-  "$hf" -N --warmup "$warmup" --runs "$runs" --ignore-failure --export-json "$out/$1.json" \
-    --command-name "$1" "$2" >/dev/null 2>"$out/$1.err" || {
+  supervised "$1" /dev/null "$out/$1.err" "$hf" -N --warmup "$warmup" --runs "$runs" --ignore-failure \
+    --input null --output pipe --export-json "$out/$1.json" --command-name "$1" "$2" || {
     echo "ws-bench: hyperfine failed for $1 (see $out/$1.err)" >&2
     failed=1
   }
@@ -112,7 +166,7 @@ count() { # <name> <program> [args...]
   local name=$1
   shift
   : >"$out/$name.mise-calls"
-  WS_BENCH_MISE_CALLS="$out/$name.mise-calls" PATH="$shim:$PATH" "$@" >/dev/null 2>&1 </dev/null
+  WS_BENCH_MISE_CALLS="$out/$name.mise-calls" PATH="$shim:$PATH" supervised "$name.count" /dev/null /dev/null "$@" || [ $? -ne 124 ] || failed=1
 }
 
 : >"$out/$label@compare.txt"
@@ -122,12 +176,22 @@ for c in "$@"; do
   # The arguments are words, as a shell would split them: these are ws subcommands and flags.
   # shellcheck disable=SC2086
   set -f && set -- $args && set +f
-  "$ws" "$@" >"$out/.ws.out" 2>"$out/.ws.err" </dev/null
+  supervised "$label@$name@ws.compare" "$out/.ws.out" "$out/.ws.err" "$ws" "$@"
   ws_rc=$?
+  if [ "$ws_rc" -eq 124 ] && [ -e "$out/$label@$name@ws.compare.timeout" ]; then
+    echo "$name: ws did not finish within $deadline s (not timed)" >>"$out/$label@compare.txt"
+    failed=1
+    continue
+  fi
   line="$name: ws exit=$ws_rc bytes=$(wc -c <"$out/.ws.out" | tr -d ' ')"
   if [ -n "$py" ]; then
-    "$py" "$pyws" "$@" >"$out/.py.out" 2>"$out/.py.err" </dev/null
+    supervised "$label@$name@python.compare" "$out/.py.out" "$out/.py.err" "$py" "$pyws" "$@"
     py_rc=$?
+    if [ "$py_rc" -eq 124 ] && [ -e "$out/$label@$name@python.compare.timeout" ]; then
+      echo "$line; python did not finish within $deadline s (not timed)" >>"$out/$label@compare.txt"
+      failed=1
+      continue
+    fi
     same=DIFFERENT
     [ "$ws_rc" -eq "$py_rc" ] && cmp -s "$out/.ws.out" "$out/.py.out" && cmp -s "$out/.ws.err" "$out/.py.err" && same=same
     line="$line; python exit=$py_rc bytes=$(wc -c <"$out/.py.out" | tr -d ' '); output and status: $same"

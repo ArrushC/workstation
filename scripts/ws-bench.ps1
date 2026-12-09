@@ -4,7 +4,7 @@
     Time ws commands on Windows the way scripts/ws-bench.sh does on Linux.
 .DESCRIPTION
     ws-bench.ps1 -Label <name> -Out <dir> [-Ws <ws.exe>] [-PythonWs <ws.py>] [-Runs N]
-                 [-Warmup N] -Case 'case-name|ws arguments', ...
+                 [-Warmup N] [-Deadline SECONDS] -Case 'case-name|ws arguments', ...
 
     For each case, with hyperfine and no shell in between:
       <label>@<case>@ws       the binary, as the profile's ws function starts it
@@ -27,6 +27,20 @@
     not timed, and the run fails: two sides that differ are not one workload. A hyperfine
     that fails or cannot be started fails the run too. scripts/ws-bench-report.py reads
     the results. (The count of mise starts that the Linux script takes is not taken here.)
+
+    Nothing it starts may take itself to be at a terminal. On 2026-12-09 a timed Python
+    palette did: hyperfine gave it the null device, which Python's isatty() calls a
+    terminal on Windows, and it opened its picker on a live home. So this script does not
+    rely on how a program detects a terminal. Every program it starts, for the comparison
+    and for the timing alike:
+      - has WS_NONINTERACTIVE=1 in its own environment (never in the caller's), which ws
+        and its Python both obey whatever their output is;
+      - has its input closed and its output on a pipe, never a console or the null device
+        (hyperfine --input null --output pipe; a hyperfine without those is refused);
+      - is waited for no longer than -Deadline seconds (300 by default): one that has not
+        finished is written down with the processes under it (<name>.timeout), stopped
+        with them (that tree, never by name), and the run fails.
+    Time only commands that end by themselves; a picker never does.
 #>
 [CmdletBinding()]
 param(
@@ -36,6 +50,7 @@ param(
     [string]$PythonWs = '',
     [ValidateRange(2, 1000)][int]$Runs = 30,
     [ValidateRange(0, 100)][int]$Warmup = 5,
+    [ValidateRange(1, 86400)][int]$Deadline = 300,
     [Parameter(Mandatory)][string[]]$Case
 )
 $ErrorActionPreference = 'Stop'
@@ -55,48 +70,33 @@ Assert-PlainPath $Ws
 Assert-PlainPath $PythonWs
 if (-not (Test-Path -LiteralPath $Ws -PathType Leaf)) { throw "no ws binary at $Ws (-Ws names one)" }
 if ($PythonWs -and -not (Test-Path -LiteralPath $PythonWs -PathType Leaf)) { throw "no ws.py at $PythonWs" }
-$hf = if ($env:WS_BENCH_HYPERFINE) { $env:WS_BENCH_HYPERFINE } else { (Get-Command hyperfine -ErrorAction SilentlyContinue).Source }
+$hf = if ($env:WS_BENCH_HYPERFINE) { $env:WS_BENCH_HYPERFINE } else { Get-Command hyperfine -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source }
 if (-not $hf) { throw 'hyperfine is not on PATH' }
 if (-not (Get-Command $hf -CommandType Application -ErrorAction SilentlyContinue)) { throw "hyperfine cannot be started: $hf" }
-$mise = (Get-Command mise.exe -ErrorAction SilentlyContinue).Source
-$py = ''
-if ($PythonWs) {
-    $py = if ($env:WS_BENCH_PYTHON) { $env:WS_BENCH_PYTHON } elseif ($mise) { (& $mise -C $env:USERPROFILE which python).Trim() } else { (Get-Command python.exe).Source }
-    if (-not $py) { throw '-PythonWs given, but no Python was found (WS_BENCH_PYTHON names one)' }
-    Assert-PlainPath $py
-}
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
-$hostLines = @(
-    "label: $Label"
-    "ws: $(& $Ws --version | Select-Object -First 1)"
-    if ($mise) { "mise: $(& $mise --version | Select-Object -First 1)" }
-    if ($py) { "python: $(& $py --version)" }
-    "hyperfine: $(& $hf --version | Select-Object -First 1)"
-    "pwsh: $($PSVersionTable.PSVersion)  cpus: $([Environment]::ProcessorCount)"
-    "runs: $Runs  warmup: $Warmup"
-)
-Set-Content -LiteralPath (Join-Path $Out "$Label@host.txt") -Value $hostLines
-
-$script:failed = $false
-function Measure-One {
-    param([string]$Name, [string]$CommandLine)
-    $global:LASTEXITCODE = 0
-    try {
-        & $hf -N --warmup $Warmup --runs $Runs --ignore-failure --export-json (Join-Path $Out "$Name.json") `
-            --command-name $Name $CommandLine *> (Join-Path $Out "$Name.err")
-        $code = $LASTEXITCODE
-    } catch { $code = "not started: $($_.Exception.Message)" }
-    if ($code -ne 0) {
-        [Console]::Error.WriteLine("ws-bench: hyperfine failed for $Name ($code; see $(Join-Path $Out "$Name.err"))")
-        $script:failed = $true
+# The processes under one process, as text, for the record of a case that did not finish.
+function Get-ProcessTree([int]$Id) {
+    if ($env:OS -eq 'Windows_NT') {
+        $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $todo = [System.Collections.Generic.Queue[int]]::new(); $todo.Enqueue($Id)
+        while ($todo.Count) {
+            $one = $todo.Dequeue()
+            foreach ($p in $all | Where-Object { $_.ProcessId -eq $one }) { $lines.Add("pid=$($p.ProcessId) parent=$($p.ParentProcessId) $($p.Name): $($p.CommandLine)") }
+            foreach ($p in $all | Where-Object { $_.ParentProcessId -eq $one -and $_.ProcessId -ne $one }) { $todo.Enqueue([int]$p.ProcessId) }
+        }
+        return $lines
     }
+    return @(& ps -e -o pid=,ppid=,args= 2>$null)
 }
 
-# Start a program with exactly these arguments, nothing between: stdout, stderr (as
-# UTF-8 text, bytes otherwise untouched) and the exit status.
-function Invoke-Plain {
-    param([string]$Program, [string[]]$Arguments)
+# Start a program as this script starts every one: with exactly these arguments, told it
+# has nobody to ask (WS_NONINTERACTIVE=1, in its environment only), its input closed and
+# its output on pipes, and waited for no longer than the deadline. Past it, the process
+# and everything under it is written down and stopped: that tree and nothing else.
+function Start-Supervised {
+    param([string]$Program, [string[]]$Arguments, [string]$Name)
     $start = [System.Diagnostics.ProcessStartInfo]::new($Program)
     foreach ($a in $Arguments) { $start.ArgumentList.Add($a) }
     $start.UseShellExecute = $false
@@ -106,14 +106,69 @@ function Invoke-Plain {
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
     $start.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
+    $start.Environment['WS_NONINTERACTIVE'] = '1'
     $process = [System.Diagnostics.Process]::Start($start)
     try {
         $process.StandardInput.Close()
-        $err = $process.StandardError.ReadToEndAsync()
-        $out = $process.StandardOutput.ReadToEnd()
+        # (Not $out and $err: PowerShell's names ignore case, and $Out is the directory.)
+        $readErr = $process.StandardError.ReadToEndAsync()
+        $readOut = $process.StandardOutput.ReadToEndAsync()
+        if (-not $process.WaitForExit($Deadline * 1000)) {
+            $tree = @("not finished after $Deadline s: $Program $($Arguments -join ' ')") + @(Get-ProcessTree $process.Id)
+            Set-Content -LiteralPath (Join-Path $Out "$Name.timeout") -Value $tree
+            try { $process.Kill($true) } catch { [Console]::Error.WriteLine("ws-bench: could not stop $Name ($($_.Exception.Message))") }
+            $null = $process.WaitForExit(10000)
+            [Console]::Error.WriteLine("ws-bench: $Name did not finish within $Deadline s and was stopped (see $(Join-Path $Out "$Name.timeout"))")
+            return [pscustomobject]@{ Out = ''; Err = ''; Exit = $null; TimedOut = $true }
+        }
         $process.WaitForExit()
-        [pscustomobject]@{ Out = $out; Err = $err.Result; Exit = $process.ExitCode }
+        [pscustomobject]@{ Out = $readOut.Result; Err = $readErr.Result; Exit = $process.ExitCode; TimedOut = $false }
     } finally { $process.Dispose() }
+}
+
+# A hyperfine that cannot close a program's input and read its output from a pipe would
+# give it the null device or the console: nothing is timed with one.
+$hfHelp = (Start-Supervised $hf @('--help') "$Label@hyperfine-help").Out
+if ($hfHelp -notmatch '(?s)--output.*pipe') { throw "this hyperfine cannot send a program's output to a pipe (--output pipe): nothing is timed" }
+if ($hfHelp -notmatch '--input') { throw "this hyperfine cannot close a program's input (--input null): nothing is timed" }
+
+$mise = Get-Command mise.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+$py = ''
+if ($PythonWs) {
+    $py = if ($env:WS_BENCH_PYTHON) { $env:WS_BENCH_PYTHON } elseif ($mise) { (& $mise -C $env:USERPROFILE which python).Trim() } else { (Get-Command python.exe).Source }
+    if (-not $py) { throw '-PythonWs given, but no Python was found (WS_BENCH_PYTHON names one)' }
+    Assert-PlainPath $py
+}
+
+function First-Line([string]$Program, [string[]]$Arguments) {
+    $ran = Start-Supervised $Program $Arguments "$Label@host"
+    (("$($ran.Out)$($ran.Err)" -split "`r?`n") | Where-Object { $_ } | Select-Object -First 1)
+}
+$hostLines = @(
+    "label: $Label"
+    "ws: $(First-Line $Ws @('--version'))"
+    if ($mise) { "mise: $(First-Line $mise @('--version'))" }
+    if ($py) { "python: $(First-Line $py @('--version'))" }
+    "hyperfine: $(First-Line $hf @('--version'))"
+    "pwsh: $($PSVersionTable.PSVersion)  cpus: $([Environment]::ProcessorCount)"
+    "runs: $Runs  warmup: $Warmup  deadline: $Deadline s"
+)
+Set-Content -LiteralPath (Join-Path $Out "$Label@host.txt") -Value $hostLines
+
+$script:failed = $false
+function Measure-One {
+    param([string]$Name, [string]$CommandLine)
+    $arguments = @('-N', '--warmup', "$Warmup", '--runs', "$Runs", '--ignore-failure', '--input', 'null', '--output', 'pipe',
+        '--export-json', (Join-Path $Out "$Name.json"), '--command-name', $Name, $CommandLine)
+    try {
+        $ran = Start-Supervised $hf $arguments $Name
+        Set-Content -LiteralPath (Join-Path $Out "$Name.err") -Value "$($ran.Out)$($ran.Err)"
+        $code = if ($ran.TimedOut) { "not finished within $Deadline s" } else { $ran.Exit }
+    } catch { $code = "not started: $($_.Exception.Message)" }
+    if ($code -ne 0) {
+        [Console]::Error.WriteLine("ws-bench: hyperfine failed for $Name ($code; see $(Join-Path $Out "$Name.err"))")
+        $script:failed = $true
+    }
 }
 
 Measure-One "$Label@part@ws-starts" "`"$Ws`" --version"
@@ -130,10 +185,20 @@ $different = $false
 foreach ($c in $Case) {
     $name, $arguments = $c -split '\|', 2
     $words = @($arguments -split ' ' | Where-Object { $_ -ne '' })
-    $wsRun = Invoke-Plain $Ws $words
+    $wsRun = Start-Supervised $Ws $words "$Label@$name@ws.compare"
+    if ($wsRun.TimedOut) {
+        Add-Content -LiteralPath $compare -Value "${name}: ws did not finish within $Deadline s (not timed)"
+        $script:failed = $true
+        continue
+    }
     $line = "${name}: ws exit=$($wsRun.Exit) chars=$($wsRun.Out.Length)"
     if ($py) {
-        $pyRun = Invoke-Plain $py (@($PythonWs) + $words)
+        $pyRun = Start-Supervised $py (@($PythonWs) + $words) "$Label@$name@python.compare"
+        if ($pyRun.TimedOut) {
+            Add-Content -LiteralPath $compare -Value "$line; python did not finish within $Deadline s (not timed)"
+            $script:failed = $true
+            continue
+        }
         $exact = $wsRun.Out -ceq $pyRun.Out -and $wsRun.Err -ceq $pyRun.Err
         $text = ($wsRun.Out -replace "`r`n", "`n") -ceq ($pyRun.Out -replace "`r`n", "`n") -and
             ($wsRun.Err -replace "`r`n", "`n") -ceq ($pyRun.Err -replace "`r`n", "`n")
