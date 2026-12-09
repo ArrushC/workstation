@@ -1626,8 +1626,16 @@ fn snapshot_file(case: &Case) -> PathBuf {
 /// mise and zoxide, the hand-back, that no Python is started and that nothing is written.
 ///
 /// `complete`: native from 0.1.12; its Python removed after 0.1.12 was pinned, deployed
-/// and accepted (2026-12-08).
-const RECORDED: &[&str] = &["complete"];
+/// and accepted (2026-12-08). `help`, `actions`: native from 0.1.13; their Python removed
+/// after 0.1.13 was pinned, deployed and accepted (2026-12-09).
+///
+/// A case on the real catalogue has no snapshot (the catalogue changes with the tree, and
+/// a record of it would be stale at the next edit): for those what is still held is what
+/// needs no record, that the binary answers alone, exits 0, says nothing on stderr,
+/// prints the catalogue's own entries, asks mise for nothing (`help`) or once for the
+/// checkout's tasks (`actions`), and writes nothing. What the real catalogue must print
+/// is held by `tests/catalog.rs`.
+const RECORDED: &[&str] = &["complete", "help", "actions"];
 
 /// The stderr section of a rendered run, with the TOML parser's reason replaced.
 fn render_without_toml_reason(rendered: &str) -> Result<String, String> {
@@ -1652,7 +1660,8 @@ fn run_recorded(case: &Case) -> Vec<String> {
     let pristine = World::build(case.name, "pristine", &case.setup);
     let before = pristine.binary_alone(case.shell, &["--version"]).state;
     let world = World::build(case.name, "rust", &case.setup);
-    let seen = world.binary_alone(case.shell, case.args);
+    let mut seen = world.binary_alone(case.shell, case.args);
+    settle_simultaneous_calls(&mut seen);
     if seen.calls.contains_key("python-trap") {
         problems.push(format!(
             "{}: the binary started a Python for a command it alone has",
@@ -1672,11 +1681,43 @@ fn run_recorded(case: &Case) -> Vec<String> {
             case.name
         ));
     }
-    assert!(
-        case.snapshot != Snapshot::None,
-        "{}: a recorded case needs the Python's snapshot",
-        case.name
-    );
+    if case.snapshot == Snapshot::None {
+        // The real catalogue: no record to hold it to (see `RECORDED`). What is held is
+        // what must be so whatever the catalogue says: it is read (an entry every tree
+        // has, `ws reconcile`, is in what is printed), mise is not asked by `help` and is
+        // asked exactly once, for the checkout's tasks, by `actions` (the world's command
+        // is run from the checkout, which is no project).
+        if seen.code != 0 || !seen.err.is_empty() {
+            problems.push(format!(
+                "{}: exit {}, stderr {:?}",
+                case.name, seen.code, seen.err
+            ));
+        }
+        if !seen.out.contains("reconcile") {
+            problems.push(format!(
+                "{}: the real catalogue's own actions are not in what was printed ({} bytes)",
+                case.name,
+                seen.out.len()
+            ));
+        }
+        let asked: Vec<&str> = seen
+            .calls
+            .get("mise")
+            .map(|record| record.lines().collect())
+            .unwrap_or_default();
+        let as_expected = match route(case.args) {
+            "help" => asked.is_empty(),
+            _ => {
+                asked.len() == 1
+                    && asked[0].contains("\ttasks\tls\t--json\t")
+                    && !asked[0].contains("--local")
+            }
+        };
+        if !as_expected {
+            problems.push(format!("{}: mise was asked: {asked:?}", case.name));
+        }
+        return problems;
+    }
     let file = snapshot_file(case);
     let mut now = render(&seen);
     if std::env::var_os("WS_BLESS_RECORDED").is_some() {
@@ -1907,20 +1948,53 @@ fn a_recorded_case_fails_when_the_rust_differs_from_the_record() {
     );
 }
 
+/// `ws help` is the binary's alone (stage 2.2): each case is the Rust against the record
+/// the Python left.
 #[test]
-fn help_and_usage_are_as_recorded_and_the_same_through_the_binary() {
+fn help_is_what_the_python_recorded() {
+    assert_recorded("help-", 12);
     run_all("help-");
+}
+
+/// The usage text (`ws --help`, `ws -h`) is still the Python's: these compare the two
+/// programs, the binary forwarding.
+#[test]
+fn usage_is_as_recorded_and_the_same_through_the_binary() {
+    for case in CASES.iter().filter(|c| c.name.starts_with("usage-")) {
+        assert!(!RECORDED.contains(&route(case.args)), "{}", case.name);
+    }
     run_all("usage-");
 }
 
+/// `ws actions` is the binary's alone (stage 2.2).
 #[test]
-fn actions_are_as_recorded_and_the_same_through_the_binary() {
+fn actions_are_what_the_python_recorded() {
+    assert_recorded("actions", 37);
     run_all("actions");
 }
 
+/// The real catalogue through the binary alone: no record (see `RECORDED`).
 #[test]
-fn the_real_catalogue_reads_the_same_through_the_binary() {
+fn the_real_catalogue_is_answered_by_the_binary_alone() {
+    assert_recorded("real-", 6);
     run_all("real-");
+}
+
+/// Every case of that prefix is of a command the Python no longer has, and there are as
+/// many as there were when its Python was deleted: none has been dropped.
+fn assert_recorded(prefix: &str, at_least: usize) {
+    let cases: Vec<&Case> = CASES
+        .iter()
+        .filter(|c| c.name.starts_with(prefix))
+        .collect();
+    assert!(cases.len() >= at_least, "{prefix}: {} cases", cases.len());
+    for case in cases {
+        assert!(
+            RECORDED.contains(&route(case.args)),
+            "{}: not a recorded command",
+            case.name
+        );
+    }
 }
 
 // --- the cases themselves ------------------------------------------------------------------
@@ -2315,8 +2389,19 @@ fn which_implementation_answered_can_be_told() {
     assert_eq!(seen.code, 127, "{seen:#?}");
     assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
     assert_eq!(seen.out, "");
-    // And for a command it has, it is the Python that answers: no binary is anywhere.
-    let seen = world.python(&python, "zsh", &["help"]);
+    // `help` and `actions` went the same way after 0.1.13.
+    for args in [&["help"][..], &["actions", "--json"]] {
+        let seen = world.python(&python, "zsh", args);
+        assert_eq!(
+            (seen.code, seen.out.as_str()),
+            (127, ""),
+            "{args:?}: {seen:#?}"
+        );
+        assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
+    }
+    // And for what it still has (the usage text), it is the Python that answers: no binary
+    // is anywhere.
+    let seen = world.python(&python, "zsh", &["--help"]);
     assert_eq!(seen.code, 0, "{seen:#?}");
-    assert!(!seen.out.is_empty() && !seen.err.contains(HANDED_ON));
+    assert!(seen.out.starts_with("usage: ws") && !seen.err.contains(HANDED_ON));
 }

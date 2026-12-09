@@ -203,8 +203,9 @@ def self_argv(*args: str) -> list[str]:
 # the binary (stage 9.1) still runs ws.py directly, and its ported commands must reach the
 # binary all the same. Every name here is in cli.rs's NATIVE (scripts/lib/ws-ported.sh): a
 # command joins this list when its Python is deleted, after the binary that has it is
-# pinned and deployed (`complete`: 0.1.12).
-PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete"})
+# pinned and deployed (`complete`: 0.1.12; `help`, `actions`: 0.1.13).
+# (One line: scripts/lib/ws-ported.sh reads it as text.)
+PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions"})
 # What puts this host's ws binary back, or brings it up to date.
 UPDATE = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
 # One more hand-off than any real chain has (the palette, a native command, fzf's preview).

@@ -16,7 +16,7 @@ REPO = WS.parent.parent
 sys.path.insert(0, str(WS))
 
 # How a test runs ws as a program. Normally this interpreter and ws.py, which serve what the
-# ws binary (crates/ws) forwards: the palette, open, help, completion and the rest. With
+# ws binary (crates/ws) forwards: the palette, open, the usage text and the rest. With
 # WS_BIN set, the same black-box tests run through that binary instead: what it has ported
 # it answers itself, the rest it hands back to this Python and this ws.py.
 WS_BIN = os.environ.get("WS_BIN")

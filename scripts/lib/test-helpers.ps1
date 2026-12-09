@@ -116,7 +116,11 @@ function Complete-Test([string]$Label) {
 # shell script), so that what it records is the argument list a program receives, after
 # whatever the caller's shell did to the command line. Copies of it under other names
 # play other programs. With ARGV_RECORDER_DIR set to a directory, the program <name>:
-#   - appends one line per start to <name>.calls: each argument as [argument]
+#   - appends one line per start to <name>.calls: each argument as [argument]. Two copies
+#     started at the same moment both get their line in: the file is opened for the append
+#     with no sharing and the open is retried for up to five seconds (a stand-in that
+#     simply appended could lose a call, or fail, when two ran at once), and on Unix the
+#     shell's `>>` is a single atomic append
 #   - writes the bytes of <name>.stdout to stdout and of <name>.stderr to stderr, if there
 #   - waits the seconds in <name>.sleep first, if there (a program that does not answer)
 #   - exits with the number in <name>.exit, or 0
@@ -156,7 +160,21 @@ public static class ArgvRecorder {
         if (string.IsNullOrEmpty(dir)) { return 99; }
         StringBuilder line = new StringBuilder();
         foreach (string a in args) { line.Append("[").Append(a).Append("]"); }
-        File.AppendAllText(Path.Combine(dir, me + ".calls"), line.ToString() + "\n", new UTF8Encoding(false));
+        byte[] record = new UTF8Encoding(false).GetBytes(line.ToString() + "\n");
+        string calls = Path.Combine(dir, me + ".calls");
+        for (int attempt = 0; ; attempt++) {
+            try {
+                using (FileStream log = new FileStream(calls, FileMode.Append, FileAccess.Write, FileShare.None)) {
+                    log.Write(record, 0, record.Length);
+                }
+                break;
+            } catch (DirectoryNotFoundException) {
+                return 97;   // a wrong ARGV_RECORDER_DIR is a mistake, not contention: at once
+            } catch (IOException) {
+                if (attempt >= 500) { return 98; }
+                System.Threading.Thread.Sleep(10);
+            }
+        }
         string w = Path.Combine(dir, me + ".sleep");
         if (File.Exists(w)) { System.Threading.Thread.Sleep(int.Parse(File.ReadAllText(w).Trim()) * 1000); }
         string o = Path.Combine(dir, me + ".stdout");

@@ -133,10 +133,32 @@ class NativeDispatch(Scratch):
         self.assertEqual(self.calls.read_text(), "reconcile --list|1\n")
 
     def test_a_command_python_still_owns_is_not_handed_over(self):
+        # `health` is still this program's, and reaches the place where a command is
+        # either handed to the binary or kept (the usage text returns before it, so it
+        # would not show a command being handed over by mistake).
         with self.started_by_the_binary(), redirect_stdout(io.StringIO()) as out:
-            rc = cli.main(["help"])
+            rc = cli.main(["health", "--help"])
         self.assertEqual(rc, 0)
-        self.assertIn("workstation commands", out.getvalue())
+        self.assertIn("usage: ws health", out.getvalue())
+        self.assertFalse(self.calls.exists())
+
+    def test_help_and_actions_are_the_binarys(self):
+        # Their branches are gone and they are in PORTED. Started by a binary that does not
+        # list them (one older than 0.1.13) they are refused: never served, never sent
+        # elsewhere. (With no binary behind this program they go to the pointer:
+        # test_wrappers.py, through the old shell functions.)
+        from contextlib import redirect_stderr
+        from wslib import catalog
+
+        self.assertFalse(hasattr(catalog, "help_text"))
+        for command in ("help", "actions"):
+            self.assertIn(command, core.PORTED)
+            self.assertIn(command, cli.SUBCOMMANDS)
+            with mock.patch.multiple(core, BINARY="/old/ws", BINARY_NATIVE=frozenset({"status"})), \
+                    redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()) as out:
+                rc = cli.main([command])
+            self.assertEqual((rc, out.getvalue()), (127, ""), command)
+            self.assertIn("too old to have it", err.getvalue())
         self.assertFalse(self.calls.exists())
 
     def test_a_palette_ws_action_for_a_native_command_reaches_the_binary(self):
@@ -154,6 +176,8 @@ class NativeDispatch(Scratch):
 
         native = [a for a in catalog.load().actions if a.runner == "ws" and a.ws and a.ws[0] in core.PORTED and not a.pick]
         self.assertTrue(native, "the catalogue has ws actions for native commands")
+        # The cheatsheet entry (`ws help`) is one of them since its Python was deleted.
+        self.assertIn(["help"], [a.ws for a in native])
         with self.started_by_the_binary(), mock.patch.object(palette.ui, "confirm", return_value=True):
             for action in native:
                 self.assertEqual(palette.dispatch(action, yes=True), 5, action.id)
@@ -346,7 +370,7 @@ class PowerShell(Scratch):
         # This PC's active ws, where the profile looks for it: the ws binary when the suite has
         # one (WS_BIN; helpers.py tells it which Python and ws.py to forward to), else a
         # stand-in that hands every command to this tree's ws.py, which is enough for what the
-        # Python serves (help; completion needs the binary). mise is asked for no interpreter: a `which` would
+        # Python serves (the usage text, open; completion and help need the binary). mise is asked for no interpreter: a `which` would
         # be answered with nothing.
         self.local = self.root / "local app data"
         self.pointer = self.local / "workstation/bin/ws.exe"

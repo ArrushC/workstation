@@ -154,8 +154,9 @@ if [ -n "$WSPY" ]; then
   # The active copy, where config.nu looks for it. With WS_BIN, a script that starts that
   # binary (never a link to it: nothing here may write through to the binary), telling it
   # which Python and ws.py to forward to. Without, a stand-in that hands every command to
-  # this tree's ws.py: enough for what the Python serves (help, open), and the checks of
-  # what only the binary has (the dotfile commands, completion) are skipped and counted.
+  # this tree's ws.py: enough for what the Python serves (open), and the checks of what
+  # only the binary has (the dotfile commands, completion, the cheatsheet) are skipped and
+  # counted.
   mkdir -p "$LOCALAPPDATA/workstation/bin"
   # Either way it first records the arguments it was started with, each as [argument], when
   # WS_ARGS names a file: what Nushell's completion hands it is checked below.
@@ -169,9 +170,13 @@ if [ -n "$WSPY" ]; then
   : >"$LOG"
 
   echo "-- ws* commands"
-  run_nu 'wsh'
-  check "wsh prints the catalogue for Nushell (its per-machine override dir)" has 'nushell\autoload'
-  check "...and no other shell's" bash -c '[[ "$1" != *".zshrc.local"* ]]' _ "$OUT"
+  # `ws help` is the binary's alone since 0.1.13 (its Python was deleted): the stand-in
+  # for what the Python serves cannot print the cheatsheet, so these two need WS_BIN.
+  if [ -n "${WS_BIN:-}" ]; then
+    run_nu 'wsh'
+    check "wsh prints the catalogue for Nushell (its per-machine override dir)" has 'nushell\autoload'
+    check "...and no other shell's" bash -c '[[ "$1" != *".zshrc.local"* ]]' _ "$OUT"
+  fi
   run_nu "ws open --cd '$T/proj dir'; pwd"
   check "ws open --cd changes Nushell's directory (def --env)" has "$T/proj dir"
   # Completion is answered by the binary alone (its Python was deleted after 0.1.12): the
@@ -261,7 +266,7 @@ if [ -n "$WSPY" ]; then
     check "...and ws removes its WS_OUT file even then" cmp -s "$T/ws-out.before" "$T/ws-out.after"
     mv "$T/status.h.json" "$T/status.json"
   else
-    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands and the 6 of what completion offers are skipped; CI's ws-ci job runs them)"
+    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands, the 6 of what completion offers and the 2 of the cheatsheet are skipped; CI's ws-ci job runs them)"
   fi
   check "none of it asked mise for an interpreter (the copy is started by its path)" bash -c '! grep -q "which python" "$1"' _ "$LOG"
   check "the wrapper names the copy by its path" grep -qF '$env.LOCALAPPDATA | path join workstation bin ws.exe' "$ROOT/dotfiles/windows/AppData/Roaming/nushell/config.nu.tera"

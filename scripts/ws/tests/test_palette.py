@@ -76,17 +76,6 @@ class Catalogue(unittest.TestCase):
         self.assertFalse(wsu["fzf-shell"].available("linux", "nu"))
         self.assertFalse(Action(id="x", title="x", requires=["no-such-command-ws"], text=["x"]).available("linux", "zsh"))
 
-    def test_help_per_shell(self) -> None:
-        nu = catalog.help_text(self.cat, "windows", "nu")
-        self.assertIn("nushell\\autoload", nu)
-        self.assertIn("ws update", nu)
-        self.assertNotIn("zs [name]", nu)  # zellij is Linux-only
-        bash = catalog.help_text(self.cat, "linux", "bash")
-        self.assertIn("~/.bashrc.local", bash)
-        self.assertNotIn("~/.zshrc.local", bash)
-        for alias in ("ws edit", "ws diff", "ws apply", "ws record", "ws status", "ws update", "ws help", "ws reconcile", "ws open [project]"):
-            self.assertRegex(bash, rf"(?m)^  {re.escape(alias)}\s", alias)
-
 
 class Dispatch(Scratch):
     def action(self, **kw: object) -> Action:
@@ -193,7 +182,9 @@ class Cli(Scratch):
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertIn("PRE-APPLY CHECK FAILED: the check couldn't run", p.stderr)
 
+    @needs_binary
     def test_help_matches_catalogue(self) -> None:
+        # `ws help` is the binary's: through it, the real catalogue's cheatsheet for Nushell.
         p = self.run_ws("help", env={"WS_SHELL": "nu"})
         self.assertEqual(p.returncode, 0)
         self.assertIn("ws reconcile", p.stdout)

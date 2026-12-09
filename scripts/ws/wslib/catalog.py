@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import textwrap
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -222,37 +221,3 @@ def current_shell() -> str:
         return "nu"
     sh = Path(os.environ.get("SHELL", "")).name
     return sh if sh in SHELLS else ""
-
-
-def _strs(v: object) -> list[str]:
-    return [str(x) for x in v] if isinstance(v, list) else []
-
-
-def help_text(cat: Catalogue, os_name: str = core.OS, shell: str | None = None, width: int = 78) -> str:
-    shell = current_shell() if shell is None else shell
-    out = ["workstation commands. Each acts on this host's own checkout (~/.config/mise),",
-           "whatever the current directory. `ws` searches all of them, and runs the one you pick.", ""]
-    for g in cat.order:
-        rows = [a for a in cat.actions if a.group == g and a.wsh and a.available(os_name, shell)]
-        if not rows:
-            continue
-        out.append(cat.groups.get(g, g) + ":")
-        for a in rows:
-            alias = a.alias or a.title
-            desc = a.desc[len(alias) + 1:].lstrip() if a.desc.startswith(alias + ":") else a.desc
-            body = textwrap.wrap(desc, width - 26) or [""]
-            if len(alias) > 22:
-                out.append(f"  {alias}")
-                out.extend(f"  {'':22}  {b}" for b in body)
-            else:
-                out.append(f"  {alias:<22}  {body[0]}")
-                out.extend(f"  {'':22}  {b}" for b in body[1:])
-        out.append("")
-    for n in cat.notes:
-        n_os, n_sh = _strs(n.get("os")), _strs(n.get("shells"))
-        if (n_os and os_name not in n_os) or (n_sh and shell and shell not in n_sh):
-            continue
-        out.append(f"{n.get('title')}:")
-        out.extend(f"  {t}" for t in _strs(n.get("text")))
-        out.append("")
-    return "\n".join(out).rstrip("\n") + "\n"
