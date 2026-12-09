@@ -82,7 +82,7 @@ def _line(a: Action, cat: Catalogue) -> str:
 
 def search(cat: Catalogue, acts: list[Action], words: list[str]) -> list[Action]:
     """The actions whose title, description or search words contain every word (what the
-    palette's fzf matches on, as a plain filter for `ws actions <words>`)."""
+    palette's fzf matches on, as a plain filter when there is no terminal to pick at)."""
     low = [w.lower() for w in words]
     out = []
     for a in acts:
@@ -191,16 +191,15 @@ def dispatch(a: Action, *, yes: bool = False) -> int:
     return core.run(argv, cwd=a.cwd or None, capture=False).returncode
 
 
-def main(query: list[str], *, list_only: bool = False, as_json: bool = False) -> int:
+def main(query: list[str]) -> int:
     cat = load()
     for p in cat.problems:
         print(f"ws: actions.toml: {p}", file=sys.stderr)
     acts = actions(cat)
-    if list_only or as_json or not core.interactive() or not core.which("fzf"):
-        if as_json:
-            print(json.dumps([{"id": a.id, "title": a.title, "kind": a.kind, "runs": command_text(a),
-                               "source": a.source} for a in acts], indent=1))
-            return 0
+    if not core.interactive() or not core.which("fzf"):
+        # With no terminal to pick at, or no fzf: what would have been offered, as lines.
+        # (`ws actions`, which printed these lines and their JSON on request, is the ws
+        # binary's since 0.1.13.)
         for a in search(cat, acts, query):
             print(f"{a.kind:<6}  {a.title:<40}  {command_text(a)}")
         return 0

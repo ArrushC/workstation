@@ -43,6 +43,10 @@
     kill the process), never by typing `clear`, `exit` or anything else into a buffer of unknown content.
   - Before and after anything that could affect persistent state, capture enough to compare
     (tree status, the state directory, the registry, the files the command could create).
+  - A stand-in that records how it was started must not depend on unsynchronised writes to a
+    shared log: two can be started at the same moment (the two mise listings are). One record a
+    call by an atomic append (`O_APPEND`, as `wsfake` and the shell recorder do) or an exclusive
+    open with retry (`New-ArgvRecorder`), and a test of two at once where it matters.
   - If something unintended runs: stop that testing at once, keep the evidence, report it, and get
     approval before any further state-changing repair.
   - Ordinary authorised deployment and narrow read-only host verification remain allowed.
@@ -334,7 +338,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `ws open` and `ws resume`). Its differential cases are now the Rust against the Python's recorded
   answers (`tests/phase2.rs` `RECORDED`; `WS_BLESS` leaves those snapshots alone). The catalogue
   (`palette/catalog.rs`: the action model, `actions.toml`, mise's tasks, `ws help`, `ws actions`) is
-  native from 0.1.13 with its Python left in place until that release is deployed and accepted; tables
+  native from 0.1.13; the Python's `help` and `actions` branches and `help_text` are deleted
+  (`PORTED`), while `catalog.py` and the palette's listing stay for the Python palette until stage 2.3; tables
   are read in the file's order (`toml`'s `preserve_order`), descriptions are folded by a port of
   Python's `textwrap` held to a record of it (`tests/fixtures/phase2/wrap.json`), and nothing there
   runs an action. The binary reads TOML 1.1 and the Python 1.0: what we ship for

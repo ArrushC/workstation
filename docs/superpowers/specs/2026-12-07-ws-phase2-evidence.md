@@ -1605,3 +1605,99 @@ once take somewhat longer than one. No caching or other optimisation was introdu
 - One run in the Windows fixture is unexplained (above).
 - The Windows forwarded-command check wrote the registry's stamp for the checkout (above).
 
+## Stage 2.2 accepted; the Python's `help` and `actions` removed (repository only)
+
+**Acceptance (the owner, 2026-12-09).** Stage 2.2 is formally accepted: the native
+catalogue, help and actions, the deployment of 0.1.13 on the three hosts, the
+measurements and the verification of native execution; with the observed UTF-8 and LF
+output on Windows, names outside the legacy code page, and the short-path correction.
+The remaining limits (console encoding on Windows, mise's own state, endpoint protection,
+the skipped system provisioning) are accepted, and no further live-host investigation is
+made.
+
+**What this change is.** Step 4 of "how a command moves" for `help` and `actions`. No
+release input is touched; `main` goes on declaring and pinning 0.1.13; no new release.
+`ws --help` (the usage text) is not migrated and not touched.
+
+A correction to earlier sections: the help and actions cases number **55**, not 54 (16 of
+`help`, 39 of `actions`; six of them on the real catalogue). The earlier count was one
+short; no case was added or dropped since.
+
+### What was removed, and what was kept on purpose
+
+| | |
+|---|---|
+| Removed: the dispatcher's `help` and `actions` branches (`cli.py`) | the binary serves both |
+| Removed: `catalog.help_text`, its helper `_strs` and the `textwrap` import | their only user outside tests was the `help` branch; the Python palette does not print the cheatsheet |
+| Removed: `palette.main`'s `list_only` and `as_json` parameters and its JSON output | their only caller was the `actions` branch |
+| Added: `"help"` and `"actions"` in `core.PORTED` | a shell still running `ws.py` reaches the active binary for both |
+| Kept: `catalog.py` itself: `Action`, `Catalogue`, `load`, `discover`, `fill`, `current_shell`, `project_dir`, `search_words` | the Python palette, its preview and its dispatch use all of it until stage 2.3 |
+| Kept: `palette.search`, `command_text`, and the palette's plain listing when there is no terminal or no fzf | that is the palette's own non-interactive answer (`ws <words>` in a pipe), still the Python's |
+| Kept: `COMPLETED` and `SUBCOMMANDS` with `help` and `actions` in them; the usage text that names them | the released gate reads the tuples; a name in them is a command, not search words; `ws --help` is still the Python's |
+
+### Dependency audit
+
+| Reference | Kind | Outcome |
+|---|---|---|
+| `cli._main`: `if cmd == "help"`, `if cmd == "actions"` | direct | removed |
+| `catalog.help_text` | users: the `help` branch; `test_palette.test_help_per_shell` | removed with its test (mapped below) |
+| `catalog._strs`, `import textwrap` | used only by `help_text` | removed |
+| `palette.main(list_only=…, as_json=…)` | used only by the `actions` branch | parameters removed; the listing itself stays for the palette |
+| `import json` in `palette.py` | also used by the dotfile-target picker | kept |
+| `catalog.load`, `discover`, `Action`, `current_shell`, `fill` | `palette.py` (actions, preview, dispatch, health), `test_palette`, `test_commands` | kept |
+| Dynamic dispatch (`getattr`, `import_module`, by name) | none reaches the removed code: `import_module` serves `runs`, `bench`, `resume`, `backup` only | nothing to do |
+| The four shells' `wsh` and `ws help` | start the active binary by path | unaffected |
+| The catalogue's own actions that run `ws help` or `ws actions` | none exists (`rg` over `actions.toml`: no `ws = ["help"…]` or `["actions"…]`); a `ws` action goes through `core.native` or the dispatcher either way | nothing to do |
+| `tests/test_commands.py`: `cli.main(["help"])` as "a command the Python still owns" | direct, in a test | now `--help`, which it does still own; a new test holds that `help` and `actions` are refused when the calling binary does not list them |
+| Old-wrapper tests using `ws help` as "a forwarded command" | in tests | now `ws --help`; new tests send `help` and `actions` through the old functions to the binary |
+| `scripts/test-config-nu.sh`: `wsh` through the Python stand-in | in a test | the two checks of the cheatsheet need the binary (run in `ws-ci`, nothing skipped there) |
+
+### Coverage: where each removed comparison went
+
+| Was | Is |
+|---|---|
+| 49 help and actions cases with a snapshot, Rust against live Python | the same 49, by name, the Rust alone against the record the Python left: the Unix snapshot, and the Windows one for the 34 cases whose answer differs by OS. Held as before: stdout, stderr, exit status, the calls to mise (arguments, `NO_COLOR`, how many), the hand-back, no Python started, nothing written |
+| 6 cases on the real catalogue (no snapshot by design: it changes with the tree), Rust against live Python | the same 6, the Rust alone: answered without a Python, exit 0, nothing on stderr, something printed, nothing written. **What is given up:** nothing now compares the real catalogue's output with a Python's. What the real catalogue must be and print is held by `tests/catalog.rs` (it loads clean, is ASCII, its tasks, docs and health rows exist, search finds what is meant, the cheatsheet per OS and shell) |
+| The order of the two simultaneous mise listings | the same narrow rule, applied to the Rust's record before it is compared with the snapshot (which was written under it) |
+| 2 usage cases (`--help`, `-h`) | unchanged: still two programs compared, the binary forwarding; a test holds that they are not recorded cases |
+| `test_palette.test_help_per_shell` (Python) | `the_cheatsheet_is_per_os_and_shell` (`tests/catalog.rs`), written at stage 2.2 from it |
+| `test_palette.test_help_matches_catalogue` (Python, through the CLI) | kept; it runs `ws help` through the binary (needs it) |
+| The other Python catalogue tests (`test_loads_clean`, `test_ascii_only`, `test_tasks_exist`, `test_docs_exist`, `test_fixes_name_health_rows`, `test_search_by_intent`, `test_os_and_shell_filters`, `test_discovered_tasks`) | **kept as they are**: they test `catalog.py`, which the Python palette still uses. Their Rust twins exist beside them |
+| The 56 completion cases and their 18 Windows snapshots | untouched, still pass |
+| The textwrap corpus (13,338 foldings) and its provenance | untouched |
+| "The Python alone says it no longer has this command" | `which_implementation_answered_can_be_told`, now for `help` and `actions` as well |
+
+No snapshot was rewritten or regenerated by this change: the 68 files recorded at stage
+2.2 are byte for byte what the Python wrote.
+
+### Compatibility
+
+| Check | Result |
+|---|---|
+| The released 0.1.13 `ws check-repo` on this tree | "ws 0.1.13 can operate" |
+| `scripts/lib/ws-ported.sh` | `PORTED` ⊆ `NATIVE`; every name in `SUBCOMMANDS`: passes |
+| Both suites through the released 0.1.13, nothing skipped | pass (107 tests, 54 checks) |
+| Lint's runs without the binary | pass, with the binary-only checks skipped and counted (13 tests; the 19 Nushell checks) |
+| A pre-9.1 zsh and bash function: `ws help`, `ws actions --json 'two words'` | each reaches the active binary once, arguments as given, and returns its answer and status |
+| The same with no binary at the pointer | nothing on stdout, 127, "… is the ws program's now … mise -C ~ run update puts it back", for both commands in both shells |
+| `ws.py` started by a binary that does not list them (older than 0.1.13) | refused, 127, "too old to have it", nothing printed, nothing sent on (no recursion: the Python does not hand a command to a pointer on a calling binary's behalf) |
+| What the Python still serves, through old and new functions and the real binary | `ws --help` prints the usage text |
+| The Python palette | its tests pass unchanged (dispatch by kind, the confirmation, cancel, only listed ids, discovered tasks, the health picker), and the picker tests on a terminal with the real fzf in `ws-ci` |
+
+**Rollback needs the earlier tree.** With this tree and a pin, or an active binary, below
+0.1.13, `ws help` and `ws actions` are not available: that binary forwards them to a
+Python that no longer has them and is told it is too old (127). A rollback of the pin
+below 0.1.13 therefore goes with the tree from before this change (and below 0.1.12,
+with the tree from before the completion cleanup). The same holds for a host that pulls
+this tree before it has activated 0.1.13; the update that pulls it is what activates the
+pin, and the three hosts are on 0.1.13.
+
+### Recording stand-ins
+
+The owner asked that the fixtures of later stages not depend on unsafe concurrent writes
+to a shared log. `New-ArgvRecorder`'s Windows program now takes the log for its one line
+with an exclusive open, retried, so two started together both record; a test starts
+twelve at once and requires twelve lines. `wsfake` and the shell recorder already append
+atomically. The rule is in `CLAUDE.md` with the other rules for interactive and
+process-recording tests.
+

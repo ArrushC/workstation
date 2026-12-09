@@ -178,6 +178,23 @@ Test-Case 'a hyperfine that is not there fails the run' {
     Assert ($r.Said -notmatch 'ws-bench: t written') "it reported success: $($r.Said)"
 }
 
+Test-Case 'the recorder loses no call when many are started at the same moment' {
+    # Two mise listings are started together by ws; a stand-in that recorded by a plain
+    # append to one file could lose a line or fail. Twelve at once, each must be there.
+    Set-Says ws
+    $keep = $env:ARGV_RECORDER_DIR
+    try {
+        $env:ARGV_RECORDER_DIR = $rec
+        $quiet = if ($env:OS -eq 'Windows_NT') { @{ WindowStyle = 'Hidden' } } else { @{} }
+        $started = 1..12 | ForEach-Object { Start-Process -FilePath $ws -ArgumentList "call-$_" -PassThru @quiet }
+        $started | ForEach-Object { $_.WaitForExit() }
+    } finally { $env:ARGV_RECORDER_DIR = $keep }
+    $calls = @(Get-Calls 'ws' | Sort-Object)
+    $want = @(1..12 | ForEach-Object { "[call-$_]" } | Sort-Object)
+    Assert (($calls -join ',') -ceq ($want -join ',')) "recorded: $($calls -join ' ')"
+    Assert (@($started | Where-Object { $_.ExitCode -ne 0 }).Count -eq 0) 'a recorder failed'
+}
+
 if ($realHyperfine) {
     Test-Case 'with the real hyperfine: every start, compared or timed, had the same arguments' {
         Set-Says ws "~/.gitconfig`n"; Set-Says py "~/.gitconfig`r`n"

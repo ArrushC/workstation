@@ -8,9 +8,9 @@ import sys
 # The subcommands, in the order completion offered them when this program answered it. The
 # two tuples keep their names and shape: the ws binary's gate (`ws check-repo`, in every
 # release that forwards anything) reads SUBCOMMANDS, `*COMPLETED` included, to see that this
-# program knows each command it is handed. Completion itself is the binary's
-# (crates/ws/src/complete.rs); `complete` stays here so that it is a command, not the
-# palette's search words, and core.PORTED sends it on.
+# program knows each command it is handed. Completion, `help` and `actions` are the
+# binary's (crates/ws/src/complete.rs, palette/catalog.rs); their names stay here so that
+# each is a command, not the palette's search words, and core.PORTED sends it on.
 COMPLETED = ("reconcile", "open", "apply", "help", "health", "actions", "edit", "diff", "status",
              "record", "update", "runs", "services", "debug", "bench", "resume", "backup")
 SUBCOMMANDS = (*COMPLETED, "baseline", "complete")
@@ -106,11 +106,6 @@ def _main(argv: list[str]) -> int:
         from .workspace import main as open_main
 
         return open_main(_open_parser().parse_args(rest))
-    if cmd == "help":
-        from .catalog import help_text, load
-
-        sys.stdout.write(help_text(load()))
-        return 0
     if cmd == "health":
         from .palette import health
 
@@ -122,10 +117,6 @@ def _main(argv: list[str]) -> int:
                 return core.die("usage: ws health [--report]", 2)
             return core.mise("run", "health", capture=False).returncode
         return health()
-    if cmd == "actions":
-        from .palette import main as palette
-
-        return palette([a for a in rest if not a.startswith("--")], list_only=True, as_json="--json" in rest)
     from .palette import main as palette
 
     return palette(rest)

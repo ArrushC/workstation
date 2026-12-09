@@ -306,9 +306,22 @@ class OldWrappers(Scratch):
         for shell in self.shells():
             with self.subTest(shell):
                 self.calls.unlink(missing_ok=True)
-                p = self.run_old(shell, "ws help | head -n 3")
-                self.assertIn("workstation commands", p.stdout, p.stderr)
+                p = self.run_old(shell, "ws --help | head -n 3")
+                self.assertIn("usage: ws", p.stdout, p.stderr)
                 self.assertEqual(self.binary_calls(), [], "a forwarded command went to the binary")
+
+    def test_an_old_wrapper_sends_help_and_actions_to_the_binary(self) -> None:
+        # The binary's since 0.1.13, their Python deleted: a shell still running ws.py
+        # reaches the active binary, with its arguments and its exit status.
+        for shell in self.shells():
+            with self.subTest(shell):
+                self.calls.unlink(missing_ok=True)
+                p = self.run_old(shell, "ws help; echo rc=$?; ws actions --json 'two words'")
+                self.assertEqual(p.stdout.splitlines(), [
+                    "the binary ran: help", "rc=0",
+                    "the binary ran: actions --json two words",
+                ], p.stderr)
+                self.assertEqual(self.binary_calls(), ["help|depth=1", "actions --json two words|depth=1"])
 
     def test_an_old_wrapper_sends_completion_to_the_binary(self) -> None:
         # Completion is the binary's alone since 0.1.12 was pinned and its Python deleted: a
@@ -341,9 +354,16 @@ class OldWrappers(Scratch):
                 self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
                 self.assertIn("ws complete is the ws program's now", p.stderr)
                 self.assertIn("mise -C ~ run update", p.stderr)
+        for shell in self.shells():
+            for command in ("help", "actions --json"):
+                with self.subTest(shell, command=command):
+                    p = self.run_old(shell, f"ws {command}; echo rc=$?")
+                    self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
+                    self.assertIn("is the ws program's now", p.stderr)
+                    self.assertIn("mise -C ~ run update", p.stderr)
         # And a forwarded command still works with no binary at all.
-        p = self.run_old("bash", "ws help | head -n 3")
-        self.assertIn("workstation commands", p.stdout, p.stderr)
+        p = self.run_old("bash", "ws --help | head -n 3")
+        self.assertIn("usage: ws", p.stdout, p.stderr)
 
     def test_an_old_completion_function_still_completes(self) -> None:
         old = Path(__file__).parent / "old_wrappers"
@@ -463,8 +483,8 @@ esac''')
         for shell in ("zsh", "bash") if shutil.which("zsh") else ("bash",):
             for age, source in (("new", self.new(shell)), ("old", self.old(shell))):
                 with self.subTest(shell=shell, wrapper=age):
-                    p = self.shell(shell, source, "ws help | head -n 1; echo rc=$?")
-                    self.assertIn("workstation commands", p.stdout, p.stderr)
+                    p = self.shell(shell, source, "ws --help | head -n 1; echo rc=$?")
+                    self.assertIn("usage: ws", p.stdout, p.stderr)
 
     def test_a_pointer_older_than_the_checkout_refuses_and_update_still_runs(self) -> None:
         # The checkout pins a newer release than the pointer is: the pointer must not read

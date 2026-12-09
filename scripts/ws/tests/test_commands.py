@@ -133,10 +133,29 @@ class NativeDispatch(Scratch):
         self.assertEqual(self.calls.read_text(), "reconcile --list|1\n")
 
     def test_a_command_python_still_owns_is_not_handed_over(self):
+        # The usage text is still this program's (the palette, `ws open` and the rest too).
         with self.started_by_the_binary(), redirect_stdout(io.StringIO()) as out:
-            rc = cli.main(["help"])
+            rc = cli.main(["--help"])
         self.assertEqual(rc, 0)
-        self.assertIn("workstation commands", out.getvalue())
+        self.assertIn("ws reconcile", out.getvalue())
+        self.assertFalse(self.calls.exists())
+
+    def test_help_and_actions_are_the_binarys(self):
+        # Their branches are gone and they are in PORTED: with no binary behind this
+        # program they go to the pointer; started by a binary that does not list them
+        # (one older than 0.1.13) they are refused, never served and never sent elsewhere.
+        from contextlib import redirect_stderr
+        from wslib import catalog
+
+        self.assertFalse(hasattr(catalog, "help_text"))
+        for command in ("help", "actions"):
+            self.assertIn(command, core.PORTED)
+            self.assertIn(command, cli.SUBCOMMANDS)
+            with mock.patch.multiple(core, BINARY="/old/ws", BINARY_NATIVE=frozenset({"status"})), \
+                    redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()) as out:
+                rc = cli.main([command])
+            self.assertEqual((rc, out.getvalue()), (127, ""), command)
+            self.assertIn("too old to have it", err.getvalue())
         self.assertFalse(self.calls.exists())
 
     def test_a_palette_ws_action_for_a_native_command_reaches_the_binary(self):
@@ -346,7 +365,7 @@ class PowerShell(Scratch):
         # This PC's active ws, where the profile looks for it: the ws binary when the suite has
         # one (WS_BIN; helpers.py tells it which Python and ws.py to forward to), else a
         # stand-in that hands every command to this tree's ws.py, which is enough for what the
-        # Python serves (help; completion needs the binary). mise is asked for no interpreter: a `which` would
+        # Python serves (the usage text, open; completion and help need the binary). mise is asked for no interpreter: a `which` would
         # be answered with nothing.
         self.local = self.root / "local app data"
         self.pointer = self.local / "workstation/bin/ws.exe"
