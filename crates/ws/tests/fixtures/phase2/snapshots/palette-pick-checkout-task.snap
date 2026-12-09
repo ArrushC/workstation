@@ -1,0 +1,31 @@
+exit: 0
+--- stdout
+$ mise -C <ROOT>/home run lint
+Run it? [y/N] --- stderr
+--- hand-back
+--- calls to fzf
+--ansi	--delimiter			--with-nth	2..	--prompt	ws> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Search by what you want to do (python, rebuild, ssh, clipboard, update, dotfiles...).  Enter: run  Esc: cancel	--header-first	--preview	<the preview command> {1}	--preview-window	down,40%,wrap	NO_COLOR=
+--- calls to fzf (preview of the pick)
+-- call 1
+[1mmise run lint[0m
+Run every check
+
+kind:    change: writes files or host state; asks before running
+runs:    mise -C <ROOT>/home run lint
+from:    mise task (tasks/lint)
+[2msearch:  task mise lint[0m
+--- calls to fzf (rows offered)
+-- call 1
+read   Dotfile status  every managed file and its state  dotfiles list rc drift
+open   Reconcile dotfiles  review each file that differs  dotfiles rc drift
+change Rebuild the Python env  a fresh generation from the lock  rebuild python reinstall fix
+open   Edit a dotfile's source    
+open   A zellij session here  a shell function, put on the prompt  
+open   Go to the checkout    
+open   Edit this host's overrides    
+open   Read: the ws commands    
+info   What this is    
+change mise run lint  Run every check  task mise lint
+--- calls to mise
+-C	<ROOT>/home	tasks	ls	--json	NO_COLOR=1
+-C	<ROOT>/home	run	lint	NO_COLOR=

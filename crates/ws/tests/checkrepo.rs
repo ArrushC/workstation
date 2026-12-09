@@ -85,7 +85,7 @@ impl Tree {
         );
         tree.write(
             "scripts/ws/wslib/core.py",
-            "BINARY = None\nBINARY_NATIVE = ()\n",
+            "BINARY = None\nBINARY_NATIVE = ()\n# What this Python no longer has.\nPORTED = frozenset({\"edit\", \"diff\", \"complete\", \"help\", \"actions\"})\n",
         );
         tree.write(
             "scripts/ws/wslib/baseline.py",
@@ -610,16 +610,60 @@ fn each_broken_contract_is_named() {
         (
             "forwarding target",
             false,
-            |t| t.replace("scripts/ws/wslib/cli.py", "\"health\", ", ""),
+            |t| t.replace("scripts/ws/wslib/cli.py", "\"runs\", ", ""),
             "scripts/ws/wslib/cli.py",
-            "forwards `ws health`",
+            "forwards `ws runs`",
+        ),
+        // The blind spot of every release before 0.1.14: the name is still declared (so
+        // that it is a command and not search words), but the Python has given the command
+        // up. A binary that still forwards it cannot operate this tree.
+        (
+            "forwarding target",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/wslib/core.py",
+                    "\"actions\"})",
+                    "\"actions\", \"open\"})",
+                )
+            },
+            "scripts/ws/wslib/core.py",
+            "forwards `ws open` to the tree's Python, which no longer has it",
+        ),
+        // A route or command the tree's Python hands over that this binary has never had.
+        (
+            "forwarding target",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/wslib/core.py",
+                    "\"actions\"})",
+                    "\"actions\", \"teleport\"})",
+                )
+            },
+            "scripts/ws/wslib/core.py",
+            "hands `teleport` to the ws program",
+        ),
+        // The list the check reads must be readable: spread over lines, it is not.
+        (
+            "forwarding target",
+            false,
+            |t| {
+                t.replace(
+                    "scripts/ws/wslib/core.py",
+                    "PORTED = frozenset({\"edit\", ",
+                    "PORTED = frozenset({\n    \"edit\", ",
+                )
+            },
+            "scripts/ws/wslib/core.py",
+            "has no `PORTED = frozenset({...})` on one line",
         ),
         (
             "forwarding target",
             false,
-            |t| t.replace("scripts/ws/wslib/cli.py", "\"_preview\"", "\"_show\""),
-            "scripts/ws/wslib/cli.py",
-            "forwards `ws _preview`",
+            |t| t.replace("scripts/ws/wslib/core.py", "PORTED = ", "# PORTED = "),
+            "scripts/ws/wslib/core.py",
+            "has no `PORTED = frozenset({...})` on one line",
         ),
         (
             "forwarding target",
@@ -2728,4 +2772,53 @@ fn activate_leaves_a_foreign_copy_alone_and_finishes_an_interrupted_one() {
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert_eq!(listing(&host.bin()), ["ws.exe"]);
     assert_eq!(pointed(&host, &exes), 1);
+}
+
+/// What the tree's Python hands to the ws program may be commands this binary runs and the
+/// routes it serves that are not commands (the palette, `_preview`, the usage text).
+#[test]
+fn a_tree_whose_python_has_handed_over_the_routes_this_binary_serves_passes() {
+    let tree = Tree::transitional("routes");
+    tree.replace(
+        "scripts/ws/wslib/core.py",
+        "\"actions\"})",
+        "\"actions\", \"health\", \"palette\", \"_preview\", \"usage\"})",
+    );
+    assert_eq!(findings(&tree), []);
+    // A tree may run the preview callback by name; it is this binary's own.
+    let tree = Tree::native("routes-native");
+    tree.write("tasks/show", "#!/bin/sh\nws _preview \"$1\" 0\n");
+    assert_eq!(findings(&tree), []);
+}
+
+#[test]
+fn the_ported_list_is_read_from_its_one_line() {
+    use ws::checkrepo::python_ported;
+    assert_eq!(
+        python_ported("X = 1\nPORTED = frozenset({\"edit\", \"_preview\"})\nY = 2\n"),
+        Some(vec!["edit".to_string(), "_preview".to_string()])
+    );
+    assert_eq!(python_ported("PORTED = frozenset({})\n"), Some(vec![]));
+    for unreadable in [
+        "",
+        "PORTED = frozenset({\n    \"edit\"})\n",
+        "PORTED = frozenset({edit})\n",
+        "PORTED = frozenset({\"edit\", other})\n",
+        "PORTED = frozenset(NAMES)\n",
+        "    PORTED = frozenset({\"edit\"})\n",
+    ] {
+        assert_eq!(python_ported(unreadable), None, "{unreadable:?}");
+    }
+    // The real one, in this tree.
+    let core =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/core.py");
+    let ported = python_ported(&std::fs::read_to_string(core).unwrap()).unwrap();
+    assert!(ported.iter().any(|name| name == "reconcile"), "{ported:?}");
+    for name in &ported {
+        assert!(
+            ws::cli::NATIVE.contains(&name.as_str()) || ws::cli::ROUTES.contains(&name.as_str()),
+            "{name} is handed to the ws program and it has no such command"
+        );
+        assert!(!ws::cli::FORWARDED.contains(&name.as_str()), "{name}");
+    }
 }

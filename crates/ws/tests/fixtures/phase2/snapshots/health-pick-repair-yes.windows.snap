@@ -1,0 +1,5 @@
+exit: 0
+--- stdout
+The health report is Linux-only. On Windows: mise doctor, wss, mise bootstrap status --missing.
+--- stderr
+--- hand-back

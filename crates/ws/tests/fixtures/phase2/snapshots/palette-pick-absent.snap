@@ -1,0 +1,38 @@
+exit: 127
+--- stdout
+$ ws-test-no-such-program x
+--- stderr
+--- hand-back
+--- calls to fzf
+--ansi	--delimiter			--with-nth	2..	--prompt	ws> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Search by what you want to do (python, rebuild, ssh, clipboard, update, dotfiles...).  Enter: run  Esc: cancel	--header-first	--preview	<the preview command> {1}	--preview-window	down,40%,wrap	NO_COLOR=
+--- calls to fzf (preview of the pick)
+-- call 1
+[1mA program that is not there[0m
+
+
+kind:    read: changes nothing
+runs:    ws-test-no-such-program x
+from:    scripts/ws/actions.toml (absent)
+--- calls to fzf (rows offered)
+-- call 1
+info   What this is  two lines of text  
+read   Dotfile status  every managed file and its state  dotfiles list rc drift
+change Record local edits  copy what changed under the home into the repo  dotfiles rc drift
+change Rebuild the Python env  a fresh generation from the lock  rebuild python reinstall fix
+open   Edit a dotfile's source    
+open   A session here  a shell function, put on the prompt  
+change Run the bootstrap  the whole of it, from the prompt  
+open   Go to the checkout    
+open   Edit this host's overrides    
+open   Read: the ws commands    
+open   Read: all of it    
+open   Read: a heading that is not there    
+read   List recorded runs    
+open   Reconcile dotfiles  review each file that differs  dotfiles rc drift
+read   A command that fails    
+read   A program that is not there    
+info   An id with a space    
+info   An id with an underscore    
+info   An id that is no file name    
+--- calls to mise
+-C	<ROOT>/home	tasks	ls	--json	NO_COLOR=1

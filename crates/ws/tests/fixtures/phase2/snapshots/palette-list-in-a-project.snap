@@ -1,0 +1,20 @@
+exit: 0
+--- stdout
+read    Dotfile status                            mise -C <ROOT>/home dot status
+open    Reconcile dotfiles                        ws reconcile
+change  Rebuild the Python env                    mise -C <ROOT>/home run python-env --rebuild
+open    Edit a dotfile's source                   mise -C <ROOT>/home dot edit '<dotfile-targets>'
+open    A zellij session here                     zs
+open    Go to the checkout                        cd <ROOT>/home/.config/mise
+open    Edit this host's overrides                ws-test-editor <ROOT>/home/.config/mise/config.local.toml
+open    Read: the ws commands                     show README.md#ws
+info    What this is                              
+change  mise run lint                             mise -C <ROOT>/home run lint
+change  app: mise run build                       cd <ROOT>/home/projects/app && mise run build
+change  app: mise run db:migrate:up               cd <ROOT>/home/projects/app && mise run db:migrate:up
+change  app: mise run test                        cd <ROOT>/home/projects/app && mise run test
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	tasks	ls	--json	NO_COLOR=1
+tasks	ls	--json	--local	NO_COLOR=1

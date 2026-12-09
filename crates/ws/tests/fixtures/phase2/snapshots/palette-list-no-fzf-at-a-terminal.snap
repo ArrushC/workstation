@@ -1,0 +1,10 @@
+exit: 0
+--- stdout
+read    Dotfile status                            mise -C <ROOT>/home dot status
+change  Record local edits                        mise -C <ROOT>/home dot add --changed 'two words' 'it'"'"'s'
+open    Edit a dotfile's source                   mise -C <ROOT>/home dot edit '<dotfile-targets>'
+open    Reconcile dotfiles                        ws reconcile
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>/home	tasks	ls	--json	NO_COLOR=1

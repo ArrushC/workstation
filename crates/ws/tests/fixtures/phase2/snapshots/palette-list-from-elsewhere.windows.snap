@@ -1,0 +1,8 @@
+exit: 0
+--- stdout
+info    What this is                              
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>\home	tasks	ls	--json	NO_COLOR=1
+tasks	ls	--json	--local	NO_COLOR=1

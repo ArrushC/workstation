@@ -816,29 +816,7 @@ pub(crate) fn report_backup(set: &BackupSet) {
     }
 }
 
-/// A private scratch directory, removed when dropped.
-pub(crate) struct Scratch(pub PathBuf);
-
-impl Scratch {
-    pub(crate) fn new(prefix: &str) -> std::io::Result<Scratch> {
-        let base = std::env::temp_dir();
-        for n in 0..1000u32 {
-            let dir = base.join(format!("{prefix}{}-{n}", std::process::id()));
-            match fs::make_private(&dir) {
-                Ok(()) => return Ok(Scratch(dir)),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(std::io::Error::other("no free scratch directory name"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub(crate) use crate::core::fs::Scratch;
 
 /// Open the merge result in the editor until no conflict markers are left, and return the
 /// plan for what the person saved. `None`: aborted, nothing to write.

@@ -431,6 +431,17 @@ is recorded.
 - Then step 4: delete `palette.py` and `catalog.py`; the palette words, `health`, `actions`,
   `help` and `_preview` are native.
 
+*As built (0.1.14, 2026-12-09; evidence, "Stage 2.3"):* the usage route moved with the
+rest, so the binary forwards only named subcommands. Rows are numbered and a picker's
+answer is a verified row of that call, not an id. Previews are files named by row number;
+`_preview` reads one plain file of the directory it is given. Who asks before a `change`
+is one rule over runner and kind, and a `change` through a `ws` command that does not ask
+for itself is asked about (the Python did not ask). A curated id may not begin `task:` or
+`project:`. The gate reads `core.PORTED` from this release: a tree whose Python has given
+up a command the checking binary forwards, or hands over a route it lacks, is refused.
+The Python dispatcher's restructuring around routes (section 6b) is still to do, before
+step 4, as written there.
+
 ### 2.4 `ws open` (release)
 
 - Resolve a project; sessions under herdr-core and zellij; layout injection; startup

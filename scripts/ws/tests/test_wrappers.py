@@ -483,8 +483,56 @@ esac''')
         for shell in ("zsh", "bash") if shutil.which("zsh") else ("bash",):
             for age, source in (("new", self.new(shell)), ("old", self.old(shell))):
                 with self.subTest(shell=shell, wrapper=age):
-                    p = self.shell(shell, source, "ws health --help | head -n 1; echo rc=$?")
-                    self.assertIn("usage: ws health", p.stdout, p.stderr)
+                    p = self.shell(shell, source, "ws runs --help | head -n 1; echo rc=$?")
+                    self.assertIn("usage: ws runs", p.stdout, p.stderr)
+
+    def test_the_palette_usage_health_and_previews_are_served_whichever_wrapper_asks(self) -> None:
+        # Stage 2.3's routes (plan, section 6b), while both implementations exist. Through
+        # the new wrapper the binary answers each itself and starts no Python; through an old
+        # one ws.py answers, as it still can. The answers are the same, word for word.
+        # (That WS_OUT and WS_SHELL reach what a pick runs needs a terminal: crates/ws/tests
+        # phase2.rs's palette-pick cases and palette.rs hold it.)
+        trap = self.fake("python-trap", f'echo "started: $*" >>"{self.root}/python.calls"; exit 97')
+        previews = self.root / "previews"
+        self.write(previews / "0.txt", "the first row\n")
+        self.write(previews / "a_b.txt", "the python's own file\n")
+        routes = {
+            "usage": "ws --help",
+            "usage (short)": "ws -h",
+            "health": "ws health --help",
+            "palette (words)": "ws rebuild python",
+            "palette (no words)": "ws",
+            "_preview": f"ws _preview '{previews}' 0",
+            "_preview (the python's form)": f"ws _preview '{previews}' --safe 'a b'",
+            "_preview (nothing there)": f"ws _preview '{previews}' 7",
+        }
+        for shell in ("zsh", "bash") if shutil.which("zsh") else ("bash",):
+            for route, command in routes.items():
+                with self.subTest(shell=shell, route=route):
+                    answers = {}
+                    for age, source in (("new", self.new(shell)), ("old", self.old(shell))):
+                        # The only interpreter the binary could start records being started
+                        # and fails; the old wrapper finds its own, through mise, as it did.
+                        env = {"WS_PYTHON": str(trap)} if age == "new" else {}
+                        p = self.shell(shell, source, f"{command}; echo rc=$?", **env)
+                        self.assertEqual(p.stdout.splitlines()[-1], "rc=0", p.stderr)
+                        self.assertEqual(p.stderr, "")
+                        answers[age] = p.stdout
+                    self.assertFalse((self.root / "python.calls").exists(), "the binary started a Python")
+                    self.assertEqual(answers["new"], answers["old"])
+                    self.assertGreater(len(answers["new"].splitlines()), 1)
+
+    def test_an_unknown_first_word_is_the_palettes_search_never_a_command(self) -> None:
+        # Words that begin with no command are search words for both implementations: none is
+        # run, forwarded or handed on as a command (`palette`, `usage` and `_preview` are the
+        # names the binary gives its routes when it tells the Python what it serves).
+        for word in ("palette", "usage", "frobnicate", "Health"):
+            for age, source in (("new", self.new("bash")), ("old", self.old("bash"))):
+                with self.subTest(word=word, wrapper=age):
+                    self.log.unlink(missing_ok=True)
+                    p = self.shell("bash", source, f"ws {word} zzz-no-such-word; echo rc=$?")
+                    self.assertEqual((p.stdout, p.stderr), ("rc=0\n", ""))
+                    self.assertEqual([c for c in self.calls() if "tasks ls" not in c and "which" not in c], [])
 
     def test_a_pointer_older_than_the_checkout_refuses_and_update_still_runs(self) -> None:
         # The checkout pins a newer release than the pointer is: the pointer must not read

@@ -142,6 +142,26 @@ class NativeDispatch(Scratch):
         self.assertIn("usage: ws health", out.getvalue())
         self.assertFalse(self.calls.exists())
 
+    def test_a_binary_that_serves_health_gets_it_back(self):
+        # From 0.1.14 the binary runs `health` itself and says so, with the names of the
+        # three routes it serves that are not commands. Started by such a binary, this
+        # program hands `health` back; started by an older one (the test above) it serves it.
+        routes = ("palette", "_preview", "usage")
+        with self.started_by_the_binary(native=(*core.PORTED, "health", *routes)):
+            rc = cli.main(["health", "--report"])
+        self.assertEqual(rc, 5)
+        self.assertEqual(self.calls.read_text(), "health --report|2\n")
+        # The route names are not commands: as words they are the palette's search, here as
+        # in the binary, and are never handed over.
+        self.calls.unlink()
+        self.fake("mise", "echo '[]'")
+        for word in routes:
+            self.assertNotIn(word, cli.SUBCOMMANDS)
+        with self.started_by_the_binary(native=(*core.PORTED, "health", *routes)), redirect_stdout(io.StringIO()) as out:
+            rc = cli.main(["palette", "zzz-no-such-word"])
+        self.assertEqual((rc, out.getvalue()), (0, ""))
+        self.assertFalse(self.calls.exists())
+
     def test_help_and_actions_are_the_binarys(self):
         # Their branches are gone and they are in PORTED. Started by a binary that does not
         # list them (one older than 0.1.13) they are refused: never served, never sent

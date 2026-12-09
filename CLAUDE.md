@@ -67,7 +67,7 @@ Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
 `%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
-`scripts/ws/` (Python 3.11+ stdlib on mise's Python: palette, `ws open`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13); `actions.toml` is the one catalogue (palette and `wsh`).
+`scripts/ws/` (Python 3.11+ stdlib on mise's Python: `ws open`, `runs`, `bench`, `resume`, `backup`, `services`, `debug`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14); `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -339,13 +339,26 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   answers (`tests/phase2.rs` `RECORDED`; `WS_BLESS` leaves those snapshots alone). The catalogue
   (`palette/catalog.rs`: the action model, `actions.toml`, mise's tasks, `ws help`, `ws actions`) is
   native from 0.1.13; the Python's `help` and `actions` branches and `help_text` are deleted
-  (`PORTED`), while `catalog.py` and the palette's listing stay for the Python palette until stage 2.3; tables
+  (`PORTED`), while `catalog.py` and `palette.py` stay until 0.1.14 is deployed and accepted; tables
   are read in the file's order (`toml`'s `preserve_order`), descriptions are folded by a port of
   Python's `textwrap` held to a record of it (`tests/fixtures/phase2/wrap.json`), and nothing there
-  runs an action. The binary reads TOML 1.1 and the Python 1.0: what we ship for
+  runs an action. The palette (`palette/picker.rs`), fzf's preview callback (`preview.rs`), running
+  a pick (`dispatch.rs`), the docs viewer (`docs.rs`), `ws health` (`health.rs`) and the usage text are
+  native from 0.1.14 (`cli.rs` `NATIVE` has `health`; `ROUTES` names the three that are not commands:
+  `palette`, `_preview`, `usage`), with their Python left as it is until that release is deployed and
+  accepted. `dispatch::validate` is the only way to a `Plan`, and only a `Plan` is run: the catalogue
+  model lists a faulty action, it never authorises one. A picker's rows are numbered and only a
+  row is read back, as fzf's whole output (`ui::fzf_row`, which ends fzf's options with
+  `--no-print-query --no-multi --no-print0`); a `change` is only ever `run`, `task`, `ws` or `insert`,
+  and its question must have been written and flushed for a yes to count (`dispatch::ask`); previews are files named by row number in a scratch
+  directory that is dropped before anything is run (`process::hand_over` replaces the process).
+  Who asks before a `change` is one function (`dispatch::confirmation`). The gate reads
+  `core.PORTED` (one line) from 0.1.14: a tree whose Python has given up a command this binary
+  still forwards, or hands over a route it does not have, is refused (`checkrepo::forwarding_target`);
+  releases before it read only `SUBCOMMANDS`. The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
-  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: the palette, `open`, the usage text (`ws --help`),
-  `runs`/`bench`/`resume`/`backup`/`services`/`debug`/`health`. A change that can affect the
+  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: `open`,
+  `runs`/`bench`/`resume`/`backup`/`services`/`debug`. A change that can affect the
   executable (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain and cargo
   config, `ws-release.yml`: `RELEASE_INPUTS`) needs a version bump, a release and its pin. A change
   only under `crates/ws/tests` needs none. A `#[cfg(test)]` module in `src` counts as `src`. What
