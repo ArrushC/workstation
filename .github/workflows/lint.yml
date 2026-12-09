@@ -284,11 +284,29 @@ jobs:
         if: always()
         shell: pwsh
         run: ./scripts/test-ws-completion.ps1
-      # The Windows benchmark script compares what it times (the runner has no hyperfine:
-      # the case that needs the real one says so and is run on a host).
+      # The Windows benchmark script compares what it times, and nothing it times can take
+      # itself to be at a terminal. That last is a matter of what the real hyperfine gives a
+      # program on Windows (2026-12-09), so the real one is fetched: the release mise.lock
+      # names, held to the checksum there. With WS_BENCH_TEST_NEEDS_HYPERFINE the cases
+      # that need it fail when it is missing instead of saying they were not run.
+      - name: Fetch the locked hyperfine for the ws-bench test
+        if: always()
+        shell: pwsh
+        run: |
+          $lock = Get-Content -Raw mise.lock
+          if ($lock -notmatch '(?s)\[tools\.hyperfine\."platforms\.windows-x64"\]\s*checksum = "sha256:([0-9a-f]{64})"\s*url = "([^"]+)"') { throw 'no hyperfine entry for Windows in mise.lock' }
+          $sum = $Matches[1]; $url = $Matches[2]
+          $zip = Join-Path $env:RUNNER_TEMP 'hyperfine.zip'; $dir = Join-Path $env:RUNNER_TEMP 'hyperfine'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower() -ne $sum) { throw 'hyperfine: the download is not what mise.lock names' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $exe = Get-ChildItem -LiteralPath $dir -Recurse -Filter hyperfine.exe | Select-Object -First 1
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $exe.DirectoryName
       - name: Test ws-bench.ps1
         if: always()
         shell: pwsh
+        env:
+          WS_BENCH_TEST_NEEDS_HYPERFINE: '1'
         run: ./scripts/test-ws-bench.ps1
       # Downloads today's nightly: a red step with no change here means WezTerm renamed or
       # dropped something wezterm.lua uses, which the next wsu would install.

@@ -126,6 +126,18 @@ function Complete-Test([string]$Label) {
 #   - exits with the number in <name>.exit, or 0
 # <name> is its own file name without the extension. Returns $Path.
 $script:argvRecorder = ''
+# With a file `<name>.probe` beside its records it also appends to `<name>.seen` how it was
+# started, as a program that opens a picker for a person would judge it: the value of
+# WS_NONINTERACTIVE, what its input and output are (`char`: a terminal, and on Windows the
+# null device too, which is what the C runtime's and Python's isatty() answer yes to),
+# whether it would have opened a picker (`picker=would`: both are `char` and
+# WS_NONINTERACTIVE is not 1), and its process id. It never opens one.
+# `<name>.sleep-from` holding `N S` makes its Nth start and every later one wait S seconds
+# (a program that does not finish, from some start on).
+# `<name>.spawn` holding a program's path makes it start that program (with the one argument
+# `spawned`, its own input, output and environment) and wait for it: a program that hands
+# its work to another, as ws does to its Python. With `<name>.spawn-nowait` too it does not
+# wait: what it started outlives it, holding its output.
 function New-ArgvRecorder {
     param([Parameter(Mandatory)][string]$Path)
     $dir = Split-Path -Parent $Path
@@ -138,7 +150,20 @@ d=${ARGV_RECORDER_DIR:?}
 line=''
 for a in "$@"; do line="$line[$a]"; done
 printf '%s\n' "$line" >>"$d/$me.calls"
+if [ -f "$d/$me.probe" ]; then
+  kind() { if [ -t "$1" ]; then echo char; elif [ "$(readlink "/proc/$$/fd/$1" 2>/dev/null)" = /dev/null ]; then echo null; elif [ -p "/proc/$$/fd/$1" ]; then echo pipe; else echo other; fi; }
+  in=$(kind 0); out=$(kind 1); would=no
+  [ "$in" = char ] && [ "$out" = char ] && [ "${WS_NONINTERACTIVE-}" != 1 ] && would=would
+  printf 'noninteractive=[%s] stdin=%s stdout=%s picker=%s pid=%s\n' "${WS_NONINTERACTIVE-}" "$in" "$out" "$would" "$$" >>"$d/$me.seen"
+fi
+if [ -f "$d/$me.spawn" ]; then
+  if [ -f "$d/$me.spawn-nowait" ]; then "$(cat "$d/$me.spawn")" spawned & else "$(cat "$d/$me.spawn")" spawned; fi
+fi
 [ -f "$d/$me.sleep" ] && sleep "$(cat "$d/$me.sleep")"
+if [ -f "$d/$me.sleep-from" ]; then
+  read -r from secs <"$d/$me.sleep-from"
+  [ "$(wc -l <"$d/$me.calls")" -ge "$from" ] && sleep "$secs"
+fi
 [ -f "$d/$me.stdout" ] && cat "$d/$me.stdout"
 [ -f "$d/$me.stderr" ] && cat "$d/$me.stderr" >&2
 [ -f "$d/$me.exit" ] && exit "$(cat "$d/$me.exit")"
@@ -153,7 +178,26 @@ exit 0
 using System;
 using System.IO;
 using System.Text;
+using System.Runtime.InteropServices;
 public static class ArgvRecorder {
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll")] static extern uint GetFileType(IntPtr handle);
+    // What the C runtime's isatty() goes by, which is what Python's does: a character
+    // device. The null device is one.
+    static string Kind(int which) {
+        uint t = GetFileType(GetStdHandle(which));
+        return t == 2 ? "char" : t == 3 ? "pipe" : t == 1 ? "disk" : "other";
+    }
+    static void Append(string file, string text) {
+        byte[] record = new UTF8Encoding(false).GetBytes(text);
+        for (int attempt = 0; ; attempt++) {
+            try {
+                using (FileStream log = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.None)) { log.Write(record, 0, record.Length); }
+                return;
+            } catch (DirectoryNotFoundException) { throw; }
+            catch (IOException) { if (attempt >= 500) { throw; } System.Threading.Thread.Sleep(10); }
+        }
+    }
     public static int Main(string[] args) {
         string me = Path.GetFileNameWithoutExtension(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName);
         string dir = Environment.GetEnvironmentVariable("ARGV_RECORDER_DIR");
@@ -175,8 +219,26 @@ public static class ArgvRecorder {
                 System.Threading.Thread.Sleep(10);
             }
         }
+        if (File.Exists(Path.Combine(dir, me + ".probe"))) {
+            string non = Environment.GetEnvironmentVariable("WS_NONINTERACTIVE") ?? "";
+            string kin = Kind(-10), kout = Kind(-11);
+            string would = (kin == "char" && kout == "char" && non != "1") ? "would" : "no";
+            Append(Path.Combine(dir, me + ".seen"), "noninteractive=[" + non + "] stdin=" + kin + " stdout=" + kout + " picker=" + would + " pid=" + System.Diagnostics.Process.GetCurrentProcess().Id + "\n");
+        }
+        string sp = Path.Combine(dir, me + ".spawn");
+        if (File.Exists(sp)) {
+            System.Diagnostics.ProcessStartInfo child = new System.Diagnostics.ProcessStartInfo(File.ReadAllText(sp).Trim(), "spawned");
+            child.UseShellExecute = false;
+            System.Diagnostics.Process started = System.Diagnostics.Process.Start(child);
+            if (!File.Exists(Path.Combine(dir, me + ".spawn-nowait"))) { started.WaitForExit(); }
+        }
         string w = Path.Combine(dir, me + ".sleep");
         if (File.Exists(w)) { System.Threading.Thread.Sleep(int.Parse(File.ReadAllText(w).Trim()) * 1000); }
+        string wf = Path.Combine(dir, me + ".sleep-from");
+        if (File.Exists(wf)) {
+            string[] parts = File.ReadAllText(wf).Trim().Split(' ');
+            if (File.ReadAllLines(calls).Length >= int.Parse(parts[0])) { System.Threading.Thread.Sleep(int.Parse(parts[1]) * 1000); }
+        }
         string o = Path.Combine(dir, me + ".stdout");
         if (File.Exists(o)) { byte[] b = File.ReadAllBytes(o); Stream s = Console.OpenStandardOutput(); s.Write(b, 0, b.Length); s.Flush(); }
         string e = Path.Combine(dir, me + ".stderr");
