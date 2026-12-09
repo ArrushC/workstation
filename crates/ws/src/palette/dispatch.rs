@@ -14,8 +14,8 @@
 //! | Runner | A `change` action | Why |
 //! |---|---|---|
 //! | `run`, `task` | the command is printed and ws asks | nothing else stands between the pick and the process |
-//! | `ws` naming `apply` or `reconcile` | that command asks | each has its own review of what would be lost; asking here too would ask twice |
-//! | `ws` naming anything else | the command is printed and ws asks | the command runs at once (`ws update`, `ws services`) |
+//! | `ws` naming `apply` or `reconcile`, with no word that answers yes for the person (`--yes`, `-y`, or a shortening) | that command asks | each has its own review of what would be lost; asking here too would ask twice |
+//! | `ws` naming anything else, or those two with such a word | the command is printed and ws asks | the command runs at once (`ws update`, `ws services`, `ws reconcile --apply x --yes`) |
 //! | `insert` | the person, at their prompt | the text is put on the prompt, or printed; nothing runs until they press Enter |
 //! | `cd`, `edit`, `doc`, `text` | nobody | the shell changes directory, an editor or a viewer opens, or text is printed |
 //!
@@ -28,7 +28,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use super::catalog::{Action, KINDS, Origin, Places, current_shell};
+use super::catalog::{Action, KINDS, Origin, Places, current_shell, python_path, say};
 use crate::core::{process, term};
 use crate::ui::{self, Fzf, Row};
 
@@ -78,13 +78,52 @@ pub enum Step {
     Edit(PathBuf),
     /// Show this file of the checkout, or one section of it.
     Doc(Doc),
-    /// Start this program. `words` still hold `{arg}` when `pick` is set; everything else
-    /// is filled in.
+    /// Start this program. Each word is filled in but for where the picked value goes.
     Process {
-        words: Vec<String>,
+        words: Vec<Word>,
         cwd: Option<PathBuf>,
         pick: bool,
     },
+}
+
+/// One word of a command: its text, and the places in it where the picked value goes. The
+/// value is put in those places only: text that came from a directory's name or from the
+/// action is never read again for `{arg}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Word(Vec<Part>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Part {
+    Text(String),
+    Arg,
+}
+
+impl Word {
+    fn literal(text: &str) -> Word {
+        Word(vec![Part::Text(text.to_string())])
+    }
+
+    fn has_arg(&self) -> bool {
+        self.0.contains(&Part::Arg)
+    }
+
+    /// The word, the picked value put in.
+    fn with(&self, arg: &str) -> String {
+        self.0
+            .iter()
+            .map(|part| match part {
+                Part::Text(text) => text.as_str(),
+                Part::Arg => arg,
+            })
+            .collect()
+    }
+
+    /// Whether any of its own text (not what will be picked) satisfies `test`.
+    fn text_has(&self, test: impl Fn(char) -> bool) -> bool {
+        self.0
+            .iter()
+            .any(|part| matches!(part, Part::Text(text) if text.chars().any(&test)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +133,8 @@ pub struct Doc {
     /// Its name as the action wrote it.
     pub name: String,
     pub heading: String,
+    /// The whole of what the action wrote: `name#heading`.
+    pub spec: String,
 }
 
 /// An action that may be carried out. Made only by `validate`.
@@ -110,6 +151,8 @@ pub struct Plan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     NoId,
+    /// A curated action under an id of the form mise's tasks are listed under.
+    ReservedId,
     /// The id names this many actions among the curated and the discovered together.
     AmbiguousId(usize),
     UnknownKind(String),
@@ -153,6 +196,10 @@ impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refusal::NoId => write!(f, "it has no id"),
+            Refusal::ReservedId => write!(
+                f,
+                "its id begins `task:` or `project:`, which are the ids of mise's own tasks"
+            ),
             Refusal::AmbiguousId(count) => {
                 write!(
                     f,
@@ -221,10 +268,15 @@ pub fn confirmation(kind: Kind, step: &Step) -> Confirmation {
         Step::Insert(_) => Confirmation::AtThePrompt,
         Step::Process { .. } if kind == Kind::Change => Confirmation::Here,
         Step::Ws(words) if kind == Kind::Change => {
-            if words
+            let asks_itself = words
                 .first()
-                .is_some_and(|word| ASK_THEMSELVES.contains(&word.as_str()))
-            {
+                .is_some_and(|word| ASK_THEMSELVES.contains(&word.as_str()));
+            // A word that answers the command's own question for the person (`--yes`, a
+            // shortening of it, `-y`) leaves nobody asking: then it is asked here.
+            let answered = words[1..]
+                .iter()
+                .any(|word| word.starts_with("--y") || word.starts_with("-y"));
+            if asks_itself && !answered {
                 Confirmation::TheCommand
             } else {
                 Confirmation::Here
@@ -258,18 +310,18 @@ fn placeholders(word: &str) -> Vec<(std::ops::Range<usize>, &str)> {
 }
 
 /// `word` with its placeholders filled in, each once and from the left: what a directory's
-/// own name holds is never read as another placeholder. `{arg}` is filled when `arg` is
-/// given and otherwise left for later (`arg_allowed`), or refused.
-fn fill(
-    word: &str,
-    places: &Places,
-    arg: Option<&str>,
-    arg_allowed: bool,
-) -> Result<String, Refusal> {
-    let mut out = String::new();
+/// own name holds is never read as another placeholder. `{arg}` becomes the place where the
+/// picked value goes (`arg_allowed`), or is refused.
+fn fill(word: &str, places: &Places, arg_allowed: bool) -> Result<Word, Refusal> {
+    let mut parts = Vec::new();
     let mut at = 0;
+    let text = |parts: &mut Vec<Part>, text: &str| {
+        if !text.is_empty() {
+            parts.push(Part::Text(text.to_string()));
+        }
+    };
     for (range, name) in placeholders(word) {
-        out.push_str(&word[at..range.start]);
+        text(&mut parts, &word[at..range.start]);
         let place = |value: &str, name: &'static str| {
             if value.is_empty() {
                 Err(Refusal::NoPlace(name))
@@ -277,19 +329,18 @@ fn fill(
                 Ok(value.to_string())
             }
         };
-        let value = match name {
-            "home" => place(&places.home, "home")?,
-            "repo" => place(&places.repo, "repo")?,
-            "state" => place(&places.state, "state")?,
+        match name {
+            "home" => text(&mut parts, &place(&places.home, "home")?),
+            "repo" => text(&mut parts, &place(&places.repo, "repo")?),
+            "state" => text(&mut parts, &place(&places.state, "state")?),
             "arg" if !arg_allowed => return Err(Refusal::ArgWithoutPick),
-            "arg" => arg.map_or(word[range.clone()].to_string(), str::to_string),
+            "arg" => parts.push(Part::Arg),
             other => return Err(Refusal::UnknownPlaceholder(other.to_string())),
-        };
-        out.push_str(&value);
+        }
         at = range.end;
     }
-    out.push_str(&word[at..]);
-    Ok(out)
+    text(&mut parts, &word[at..]);
+    Ok(Word(parts))
 }
 
 fn has_control(text: &str) -> bool {
@@ -337,6 +388,13 @@ pub fn validate(action: &Action, all: &[Action], places: &Places) -> Result<Plan
     if action.id.is_empty() {
         return Err(Refusal::NoId);
     }
+    // mise's tasks are listed under `task:<name>` and `project:<name>`. A curated action
+    // may not take such an id: then no listing of tasks, made or not, can collide with one.
+    if action.origin == Origin::Curated
+        && (action.id.starts_with("task:") || action.id.starts_with("project:"))
+    {
+        return Err(Refusal::ReservedId);
+    }
     let same = all.iter().filter(|other| other.id == action.id).count();
     if same != 1 {
         return Err(Refusal::AmbiguousId(same));
@@ -370,19 +428,22 @@ pub fn validate(action: &Action, all: &[Action], places: &Places) -> Result<Plan
                 if let Some((_, name)) = placeholders(word).first() {
                     return Err(Refusal::UnknownPlaceholder(name.to_string()));
                 }
-                if word.contains('\0') {
-                    return Err(Refusal::BadWord("a word holds a NUL".to_string()));
+                if has_control(word) {
+                    return Err(Refusal::BadWord(
+                        "a word holds a control character".to_string(),
+                    ));
                 }
             }
             Step::Ws(action.ws.clone())
         }
         "cd" => {
-            let target = fill(&action.cd, places, None, false)?;
+            let target = fill(&action.cd, places, false)?.with("");
             directory(&target)?;
             Step::Cd(target)
         }
         "edit" => {
-            let target = fill(&action.edit, places, None, false)?;
+            // As the Python names a file: `//`, `/./` and a trailing separator tidied.
+            let target = python_path(&fill(&action.edit, places, false)?.with(""));
             let bad = |why: &str| Refusal::BadFile {
                 path: target.clone(),
                 why: why.to_string(),
@@ -460,19 +521,28 @@ pub fn validate(action: &Action, all: &[Action], places: &Places) -> Result<Plan
                 // The task's own name is a name, not a pattern: it is passed as mise gave it.
                 let literal = runner == "task" && n == base.len() - action.task_args.len() - 1;
                 let filled = if literal {
-                    word.clone()
+                    Word::literal(word)
                 } else {
-                    fill(word, places, None, picks)?
+                    fill(word, places, picks)?
                 };
-                if filled.contains('\0') {
-                    return Err(Refusal::BadWord("a word holds a NUL".to_string()));
+                // What is shown at the question is these words: none may be able to
+                // repaint the line it is shown on, and none can hold a NUL.
+                if filled.text_has(char::is_control) {
+                    return Err(Refusal::BadWord(
+                        "a word holds a control character".to_string(),
+                    ));
                 }
                 words.push(filled);
             }
-            if words[0].is_empty() {
+            if words[0].has_arg() {
+                return Err(Refusal::BadWord(
+                    "the program itself would be whatever is picked".to_string(),
+                ));
+            }
+            if words[0].with("").is_empty() {
                 return Err(Refusal::BadWord("the program's name is empty".to_string()));
             }
-            if picks && !words.iter().any(|word| has_arg(word)) {
+            if picks && !words.iter().any(Word::has_arg) {
                 return Err(Refusal::PickNotUsed);
             }
             let cwd = if action.cwd.is_empty() {
@@ -493,10 +563,6 @@ pub fn validate(action: &Action, all: &[Action], places: &Places) -> Result<Plan
         confirmation: confirmation(kind, &step),
         step,
     })
-}
-
-fn has_arg(word: &str) -> bool {
-    placeholders(word).iter().any(|(_, name)| *name == "arg")
 }
 
 /// `name#heading`, a file of the checkout: named by a path that stays inside it, and really
@@ -537,34 +603,17 @@ fn document(spec: &str, places: &Places) -> Result<Doc, Refusal> {
         file,
         name: name.to_string(),
         heading: heading.to_string(),
+        spec: spec.to_string(),
     })
 }
 
 impl Plan {
     /// The program and arguments of a `Process` step, the picked value put in.
     fn argv(&self, arg: &str) -> Vec<String> {
-        let Step::Process { words, pick, .. } = &self.step else {
-            return Vec::new();
-        };
-        if !pick {
-            return words.clone();
+        match &self.step {
+            Step::Process { words, .. } => words.iter().map(|word| word.with(arg)).collect(),
+            _ => Vec::new(),
         }
-        words
-            .iter()
-            .map(|word| {
-                let mut out = String::new();
-                let mut at = 0;
-                for (range, name) in placeholders(word) {
-                    if name == "arg" {
-                        out.push_str(&word[at..range.start]);
-                        out.push_str(arg);
-                        at = range.end;
-                    }
-                }
-                out.push_str(&word[at..]);
-                out
-            })
-            .collect()
     }
 
     /// What will be done, as a person would type it: the words and the directory are the
@@ -593,16 +642,10 @@ impl Plan {
             Step::Edit(file) => {
                 process::shell_join(&ui::editor_argv(std::slice::from_ref(file), None))
             }
-            Step::Doc(doc) => format!("show {}", doc.name),
+            Step::Doc(doc) => format!("show {}", doc.spec),
             Step::Text(_) => String::new(),
         }
     }
-}
-
-fn say(text: &str) {
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{text}");
-    let _ = out.flush();
 }
 
 /// Ask the calling shell's `ws` function to do what a child process cannot: `cd`, or put a
@@ -630,7 +673,11 @@ fn usable_target(target: &str) -> bool {
 fn dotfile_targets() -> Option<Vec<(String, String)>> {
     let argv = process::mise_argv(["dot", "status", "--json"]).ok()?;
     let (program, rest) = argv.split_first()?;
-    let out = Command::new(program)
+    let mut command = Command::new(program);
+    for name in crate::forward::HAND_OFF_ENV {
+        command.env_remove(name);
+    }
+    let out = command
         .args(rest)
         .env("NO_COLOR", "1")
         .stdin(std::process::Stdio::null())
@@ -709,13 +756,11 @@ fn agreed(shown: &str) -> bool {
     false
 }
 
-/// Validate `action` and carry it out. `all` is everything it was chosen from. `asked`: the
-/// person has already agreed to this very action (nothing passes it today; a `change` is
-/// asked about here).
-pub fn run(action: &Action, all: &[Action], asked: bool) -> ExitCode {
+/// Validate `action` and carry it out. `all` is everything it was chosen from.
+pub fn run(action: &Action, all: &[Action]) -> ExitCode {
     let places = Places::here();
     match validate(action, all, &places) {
-        Ok(plan) => carry_out(&plan, asked),
+        Ok(plan) => carry_out(&plan),
         Err(refusal) => {
             term::fail(&format!("{}: not run: {refusal}", shown_id(&action.id)));
             ExitCode::FAILURE
@@ -731,7 +776,7 @@ fn shown_id(id: &str) -> String {
     }
 }
 
-fn carry_out(plan: &Plan, asked: bool) -> ExitCode {
+fn carry_out(plan: &Plan) -> ExitCode {
     let color = term::color_on_stdout();
     match &plan.step {
         Step::Text(lines) => {
@@ -740,7 +785,7 @@ fn carry_out(plan: &Plan, asked: bool) -> ExitCode {
             super::catalog::write_out(&text)
         }
         Step::Ws(words) => {
-            if plan.confirmation == Confirmation::Here && !asked && !agreed(&plan.shown(None)) {
+            if plan.confirmation == Confirmation::Here && !agreed(&plan.shown(None)) {
                 return ExitCode::SUCCESS;
             }
             let _ = std::io::stdout().flush();
@@ -786,8 +831,8 @@ fn carry_out(plan: &Plan, asked: bool) -> ExitCode {
             };
             let argv = plan.argv(&arg);
             let shown = plan.shown(Some(&arg));
-            if plan.kind == Kind::Change {
-                if !asked && !agreed(&shown) {
+            if plan.confirmation == Confirmation::Here {
+                if !agreed(&shown) {
                     return ExitCode::SUCCESS;
                 }
             } else {
@@ -873,26 +918,36 @@ mod tests {
             repo: "/r".to_string(),
             state: "/s".to_string(),
         };
-        assert_eq!(
-            fill("{home}/x", &places, None, false).unwrap(),
-            "/h/{repo}/x"
-        );
-        assert_eq!(fill("{repo}{state}", &places, None, false).unwrap(), "/r/s");
-        assert_eq!(fill("a {arg} b", &places, None, true).unwrap(), "a {arg} b");
+        let filled = |word: &str, arg: &str| fill(word, &places, true).unwrap().with(arg);
+        assert_eq!(filled("{home}/x", ""), "/h/{repo}/x");
+        assert_eq!(filled("{repo}{state}", ""), "/r/s");
+        assert_eq!(filled("a {arg} b", "X"), "a X b");
+        // The picked value goes where the action wrote {arg}, and nowhere else: not into a
+        // directory whose own name holds those five characters, and it is not read again.
+        let odd = Places {
+            home: "/h{arg}".to_string(),
+            repo: "/r".to_string(),
+            state: "/s".to_string(),
+        };
+        let word = fill("{home}/{arg}", &odd, true).unwrap();
+        assert_eq!(word.with("~/.zshrc"), "/h{arg}/~/.zshrc");
+        assert_eq!(word.with("{home}{arg}"), "/h{arg}/{home}{arg}");
+        assert!(!fill("{home}", &odd, true).unwrap().has_arg());
     }
 
     #[test]
     fn a_well_formed_action_of_each_runner_is_a_plan() {
         let home = places().home;
         let run = judged(&action(|a| a.run = words(&["prog", "{home}/f", ""]))).unwrap();
-        assert_eq!(
+        assert_eq!(run.argv(""), ["prog", &format!("{home}/f"), ""]);
+        assert!(matches!(
             run.step,
             Step::Process {
-                words: vec!["prog".to_string(), format!("{home}/f"), String::new()],
                 cwd: None,
-                pick: false
+                pick: false,
+                ..
             }
-        );
+        ));
         assert_eq!(run.confirmation, Confirmation::Here);
         let task = judged(&action(|a| {
             a.task = "build {home}".to_string();
@@ -944,6 +999,26 @@ mod tests {
         assert_eq!(ws("reconcile", "change"), Confirmation::TheCommand);
         assert_eq!(ws("update", "change"), Confirmation::Here);
         assert_eq!(ws("services", "change"), Confirmation::Here);
+        // A word that answers the command's own question leaves it to be asked here.
+        let with = |rest: &[&str]| {
+            judged(&action(|a| a.ws = words(rest)))
+                .unwrap()
+                .confirmation
+        };
+        assert_eq!(
+            with(&["reconcile", "--apply", "~/.zshrc"]),
+            Confirmation::TheCommand
+        );
+        for answered in [
+            &["reconcile", "--apply", "~/.zshrc", "--yes"][..],
+            &["reconcile", "--yes", "--list"],
+            &["reconcile", "--y"],
+            &["reconcile", "--ye"],
+            &["apply", "-y"],
+            &["apply", "--yes"],
+        ] {
+            assert_eq!(with(answered), Confirmation::Here, "{answered:?}");
+        }
         assert_eq!(ws("update", "read"), Confirmation::NotNeeded);
         assert_eq!(ws("open", "open"), Confirmation::NotNeeded);
         let run = |kind: &str| {
@@ -1018,6 +1093,49 @@ mod tests {
             refused(|a| a.run = vec![String::new(), "x".to_string()]),
             Refusal::BadWord(_)
         ));
+        // The program is never what is picked, and no word may repaint the line it is
+        // shown on.
+        assert!(matches!(
+            refused(|a| {
+                a.run = vec!["{arg}".to_string(), "x".to_string()];
+                a.pick = "dotfile-targets".to_string();
+            }),
+            Refusal::BadWord(_)
+        ));
+        for word in ["a\rb", "a\x1b[2Kb", "a\nb", "a\tb"] {
+            let bad = action(|a| a.run = vec!["x".to_string(), word.to_string()]);
+            assert!(
+                matches!(judged(&bad).unwrap_err(), Refusal::BadWord(_)),
+                "{word:?}"
+            );
+            let bad = action(|a| a.ws = vec!["open".to_string(), word.to_string()]);
+            assert!(
+                matches!(judged(&bad).unwrap_err(), Refusal::BadWord(_)),
+                "{word:?}"
+            );
+            let bad = action(|a| {
+                a.task = "t".to_string();
+                a.task_args = vec![word.to_string()];
+            });
+            assert!(
+                matches!(judged(&bad).unwrap_err(), Refusal::BadWord(_)),
+                "{word:?}"
+            );
+        }
+        // A curated action may not take the id of one of mise's tasks.
+        for id in ["task:lint", "project:build", "task:", "project:x:y"] {
+            let bad = action(|a| {
+                a.id = id.to_string();
+                a.text = vec!["x".to_string()];
+            });
+            assert_eq!(judged(&bad).unwrap_err(), Refusal::ReservedId, "{id}");
+            let discovered = action(|a| {
+                a.id = id.to_string();
+                a.task = "t".to_string();
+                a.origin = Origin::Task { named: true };
+            });
+            assert!(judged(&discovered).is_ok(), "{id}");
+        }
         assert!(matches!(
             refused(|a| a.run = vec!["x".to_string(), "a\0b".to_string()]),
             Refusal::BadWord(_)
@@ -1196,10 +1314,14 @@ mod tests {
         );
         // A picked value is put in as it is: braces in it are not read again.
         assert_eq!(picked.argv("{home}"), ["mise", "dot", "edit", "{home}"]);
-        assert_eq!(picked.shown(None), "mise dot edit '<dotfile-targets>'");
-        if cfg!(unix) {
-            assert_eq!(picked.shown(Some("~/.z shrc")), "mise dot edit '~/.z shrc'");
-        }
+        assert_eq!(
+            picked.shown(None),
+            process::shell_join(&["mise", "dot", "edit", "<dotfile-targets>"])
+        );
+        assert_eq!(
+            picked.shown(Some("~/.z shrc")),
+            process::shell_join(&["mise", "dot", "edit", "~/.z shrc"])
+        );
         let dir = places().home;
         let there = judged(&action(|a| {
             a.task = "build".to_string();

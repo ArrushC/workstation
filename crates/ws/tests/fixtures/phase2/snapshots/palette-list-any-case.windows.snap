@@ -1,0 +1,7 @@
+exit: 0
+--- stdout
+read    Dotfile status                            mise -C <ROOT>\home dot status
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>\home	tasks	ls	--json	NO_COLOR=1

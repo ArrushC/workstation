@@ -24,12 +24,12 @@ use super::dispatch::{self, INSERT_SHELLS};
 use crate::core::term;
 
 /// What the picker shows for one action: what it is, what it runs and where it comes from.
-/// `not_run` is why `dispatch` would refuse it, when it would.
+/// `judged` is the plan `dispatch` would carry out, or why it would refuse.
 pub fn text(
     action: &Action,
     catalogue: &Catalogue,
     places: &Places,
-    not_run: Option<&str>,
+    judged: &Result<dispatch::Plan, String>,
 ) -> String {
     let tag = match action.kind.as_str() {
         "read" => "read: changes nothing".to_string(),
@@ -44,7 +44,7 @@ pub fn text(
         String::new(),
         format!("kind:    {tag}"),
     ];
-    if let Some(why) = not_run {
+    if let Err(why) = judged {
         lines.push(format!("not run: {why}"));
     }
     match action.runner() {
@@ -64,7 +64,15 @@ pub fn text(
             lines.extend(action.text.iter().map(|line| format!("  {line}")));
         }
         "" => {}
-        _ => lines.push(format!("runs:    {}", action.command_text(places))),
+        // What would be run, from the plan that would run it; for an action that would be
+        // refused, what its fields say.
+        _ => lines.push(format!(
+            "runs:    {}",
+            match judged {
+                Ok(plan) => plan.shown(None),
+                Err(_) => action.command_text(places),
+            }
+        )),
     }
     if !action.pick.is_empty() {
         lines.push(format!(
@@ -98,10 +106,8 @@ pub fn text(
 /// The preview of an action as the picker is about to offer it, with why it would not be
 /// run when it would not.
 pub fn of(action: &Action, all: &[Action], catalogue: &Catalogue, places: &Places) -> String {
-    let refusal = dispatch::validate(action, all, places)
-        .err()
-        .map(|why| why.to_string());
-    text(action, catalogue, places, refusal.as_deref())
+    let judged = dispatch::validate(action, all, places).map_err(|why| why.to_string());
+    text(action, catalogue, places, &judged)
 }
 
 /// The Python palette's file name for an id.
@@ -119,9 +125,20 @@ fn python_safe(id: &str) -> String {
 
 /// A name that is one file in a directory and cannot be anything else.
 fn plain_name(name: &str) -> bool {
+    // Windows opens a device, not a file, for these names, whatever follows a dot.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.ends_with(|c: char| c.is_ascii_digit()));
     !name.is_empty()
         && name != "."
         && name != ".."
+        && !device
         && !name
             .chars()
             .any(|c| matches!(c, '/' | '\\' | ':' | '\0') || c.is_control())
@@ -192,6 +209,12 @@ mod tests {
             "a/b",
             "a\\b",
             "/etc/passwd",
+            "nul",
+            "CON",
+            "con.txt",
+            "com1",
+            "LPT9",
+            "aux",
             "C:x",
             "a\0b",
             "a\nb",

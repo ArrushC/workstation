@@ -1,0 +1,25 @@
+exit: 0
+--- stdout
+info    What this is                              
+read    Dotfile status                            mise -C <ROOT>\home dot status
+change  Record local edits                        mise -C <ROOT>\home dot add --changed "two words" it's
+change  Rebuild the Python env                    mise -C <ROOT>\home run python-env --rebuild
+open    Edit a dotfile's source                   mise -C <ROOT>\home dot edit <dotfile-targets>
+open    A session here                            zs
+change  Run the bootstrap                         ~/.config/mise/bootstrap.sh
+open    Go to the checkout                        cd <ROOT>\home\.config\mise
+open    Edit this host's overrides                ws-test-editor <ROOT>\home\.config\mise\config.local.toml
+open    Read: the ws commands                     show README.md#ws
+open    Read: all of it                           show README.md
+open    Read: a heading that is not there         show README.md#No such heading
+read    List recorded runs                        ws runs list
+open    Reconcile dotfiles                        ws reconcile
+read    A command that fails                      mise -C <ROOT>\home doctor
+read    A program that is not there               ws-test-no-such-program x
+info    An id with a space                        
+info    An id with an underscore                  
+info    An id that is no file name                
+--- stderr
+--- hand-back
+--- calls to mise
+-C	<ROOT>\home	tasks	ls	--json	NO_COLOR=1

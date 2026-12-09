@@ -1585,7 +1585,7 @@ const COULD_NOT_START: &[(&str, &str)] = &[
 const NOT_OFFERED: &[(&str, &str, &str)] = &[(
     "palette-pick-tampered",
     "ws: no action 'mise -C / dot apply --yes'\n",
-    "ws: the picker answered \"mise -C / dot apply --yes\", which is not one of the rows it was given: nothing ran\n",
+    "ws: the picker answered \"mise -C / dot apply --yes x\", which is not one of the rows it was given: nothing ran\n",
 )];
 
 /// Cases where the palette itself is the Rust's and the action picked is a `ws` command

@@ -392,6 +392,19 @@ impl World {
         self.seen(command)
     }
 
+    /// The binary's command line in this world, not yet started: for a test that must start
+    /// it in a way `binary_alone` does not (a reader of its output that goes away). The
+    /// interpreter it could start is the trap.
+    pub fn command(&self, shell: &str, args: &[&str]) -> Command {
+        let trap = self.stand_in("python-trap");
+        self.write("fake/python-trap.exit", "97\n");
+        let mut command = Command::new(WS);
+        command.args(args);
+        self.env(&mut command, shell);
+        command.env("WS_PYTHON", trap);
+        command
+    }
+
     /// The binary with no Python it could use: the interpreter it would start is a
     /// stand-in that records the call and exits 97. A command the binary runs itself never
     /// starts it (`python-trap` has no calls afterwards); one it forwards does.

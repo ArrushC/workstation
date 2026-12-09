@@ -1187,6 +1187,16 @@ pub fn current_shell() -> String {
 
 pub(crate) const OS: &str = if cfg!(windows) { "windows" } else { "linux" };
 
+/// One line on standard output, at once. A reader that has gone is not this program's
+/// failure and must not end it: what was to be done is still done, and the exit status is
+/// still the one that says how it went.
+pub(crate) fn say(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{text}");
+    let _ = out.flush();
+}
+
 pub(crate) fn write_out(text: &str) -> ExitCode {
     use std::io::Write;
     let mut out = std::io::stdout().lock();

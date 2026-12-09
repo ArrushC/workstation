@@ -58,27 +58,95 @@ pub fn row_number(text: &str, rows: usize) -> Option<usize> {
 }
 
 /// Run fzf over rows of display text, and say which was chosen. Each row goes to fzf as
-/// `<n><TAB><text>` and only its number is read back, so what comes back is one of the rows
-/// offered in this call or it is nothing: no text a picker printed is ever looked up, let
-/// alone run. A tab or a line break in a row's text is shown as a space.
+/// `<n><TAB><text>`, and what comes back is acted on only when it is, whole and to the
+/// letter, one of the rows that were sent, and only one: then that row's number is the
+/// answer. So what comes back is one of the rows offered in this call or it is nothing: no
+/// text a picker printed is ever looked up, let alone run, whatever options the person's
+/// own fzf settings add (a line with the search typed, several rows at once, part of a
+/// row). A tab or a line break in a row's text is shown as a space.
 pub fn fzf_row(rows: &[String], how: &Fzf) -> Row {
     let lines: Vec<String> = rows
         .iter()
         .enumerate()
         .map(|(n, text)| format!("{n}\t{}", text.replace(['\t', '\n', '\r'], " ")))
         .collect();
-    match fzf(&lines, how) {
+    match fzf_output(&lines, how) {
         None => Row::Nothing,
-        Some(pick) => match row_number(&pick.id, rows.len()) {
-            Some(n) => Row::Chosen(n),
-            None => Row::NotOffered(pick.id),
-        },
+        Some(printed) => chosen_row(&lines, &printed),
+    }
+}
+
+/// The row that `printed` (fzf's output) names, among `lines` (what fzf was given).
+fn chosen_row(lines: &[String], printed: &str) -> Row {
+    let sent: Vec<String> = lines.iter().map(|line| without_colour(line)).collect();
+    let said: Vec<&str> = printed
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .filter(|line| !line.is_empty())
+        .collect();
+    let chosen: Vec<usize> = said
+        .iter()
+        .filter_map(|line| {
+            let line = without_colour(line);
+            // Its number first, then the whole row under that number.
+            let n = row_number(line.split('\t').next()?, sent.len())?;
+            (sent[n] == line).then_some(n)
+        })
+        .collect();
+    match (chosen.as_slice(), said.first()) {
+        ([one], _) => Row::Chosen(*one),
+        ([], None) => Row::Nothing,
+        ([], Some(first)) => Row::NotOffered(first.to_string()),
+        _ => Row::NotOffered("more than one row".to_string()),
     }
 }
 
 /// Run fzf over `id<TAB>display` lines. Only the id comes back, so nothing the picker shows
 /// is ever executed. `None` when cancelled (Esc, Ctrl-C), nothing matched, or fzf is missing.
 pub fn fzf(lines: &[String], how: &Fzf) -> Option<Pick> {
+    let text = fzf_output(lines, how)?;
+    let mut rows = text.split('\n');
+    let key = if how.expect.is_empty() {
+        String::new()
+    } else {
+        rows.next().unwrap_or_default().to_string()
+    };
+    let id = rows
+        .find(|row| !row.is_empty())?
+        .split('\t')
+        .next()?
+        .to_string();
+    Some(Pick { key, id })
+}
+
+/// The command line fzf is given for previews: this program and its arguments, then fzf's
+/// own `{1}` (the row's first field, which fzf quotes). fzf hands it to a shell, the one
+/// string here that a shell reads, so every argument is quoted for that shell or there is
+/// no preview at all: on Windows the shell is `cmd`, where `%`, `!`, `"` and a line break
+/// cannot be made plain inside a quoted argument.
+fn preview_line(preview: &[String]) -> Option<String> {
+    if cfg!(windows) {
+        let mut line = String::new();
+        for arg in preview {
+            if arg
+                .chars()
+                .any(|c| matches!(c, '%' | '!' | '"') || c.is_control())
+            {
+                return None;
+            }
+            // Quoted, `&`, `|`, `<`, `>`, `^`, `(`, `)` and spaces are plain text to cmd; a
+            // backslash before the closing quote is doubled for the program's own parsing.
+            let closing = arg.chars().rev().take_while(|c| *c == '\\').count();
+            line.push_str(&format!("\"{arg}{}\" ", "\\".repeat(closing)));
+        }
+        return Some(format!("{line}{{1}}"));
+    }
+    Some(format!("{} {{1}}", process::shell_join(preview)))
+}
+
+/// What fzf printed for these lines, when a row was accepted. `None` when cancelled,
+/// nothing matched, or fzf is missing or could not be started.
+fn fzf_output(lines: &[String], how: &Fzf) -> Option<String> {
     let program = process::which("fzf")?;
     let mut run = Command::new(program);
     run.args(["--ansi", "--delimiter", "\t", "--with-nth", "2.."])
@@ -96,18 +164,22 @@ pub fn fzf(lines: &[String], how: &Fzf) -> Option<Pick> {
     if !how.header.is_empty() {
         run.args(["--header", how.header, "--header-first"]);
     }
-    if !how.preview.is_empty() {
-        run.args([
-            "--preview",
-            &format!("{} {{1}}", process::shell_join(how.preview)),
-        ])
-        .args(["--preview-window", how.preview_window]);
+    if !how.preview.is_empty()
+        && let Some(line) = preview_line(how.preview)
+    {
+        run.args(["--preview", &line])
+            .args(["--preview-window", how.preview_window]);
     }
     if !how.expect.is_empty() {
         run.args(["--expect", &how.expect.join(",")]);
     }
     if !how.query.is_empty() {
         run.args(["--query", how.query]);
+    }
+    // fzf, and what it starts for a preview, are not part of the hand-off between ws and
+    // its Python.
+    for name in crate::forward::HAND_OFF_ENV {
+        run.env_remove(name);
     }
     let mut child = run
         .stdin(Stdio::piped())
@@ -122,19 +194,26 @@ pub fn fzf(lines: &[String], how: &Fzf) -> Option<Pick> {
     if !out.status.success() {
         return None; // 1: no match, 130: cancelled
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut rows = text.split('\n');
-    let key = if how.expect.is_empty() {
-        String::new()
-    } else {
-        rows.next().unwrap_or_default().to_string()
-    };
-    let id = rows
-        .find(|row| !row.is_empty())?
-        .split('\t')
-        .next()?
-        .to_string();
-    Some(Pick { key, id })
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `text` without the colour sequences fzf takes out of a row before it prints it.
+fn without_colour(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// A line typed at the terminal, trimmed and in lower case; `None` at the end of input or
@@ -263,16 +342,22 @@ pub fn editor_argv(files: &[PathBuf], editor: Option<&str>) -> Vec<String> {
 /// Open the files in the editor and wait for it. `None` when it could not be started.
 pub fn edit(files: &[PathBuf], editor: Option<&str>) -> Option<ExitStatus> {
     let argv = editor_argv(files, editor);
-    println!(
-        "{}",
-        term::paint(
+    {
+        // A reader of the output that has gone does not stop the editor from opening.
+        let mut out = std::io::stdout().lock();
+        let line = term::paint(
             &format!("$ {}", process::shell_join(&argv)),
             "2",
-            term::color_on_stdout()
-        )
-    );
-    let _ = std::io::stdout().flush();
-    match Command::new(&argv[0]).args(&argv[1..]).status() {
+            term::color_on_stdout(),
+        );
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    }
+    let mut command = Command::new(&argv[0]);
+    for name in crate::forward::HAND_OFF_ENV {
+        command.env_remove(name);
+    }
+    match command.args(&argv[1..]).status() {
         Ok(status) => Some(status),
         Err(error) => {
             eprintln!("ws: could not start {}: {error}", argv[0]);
@@ -286,6 +371,9 @@ pub fn pager(content: &str) {
     if term::interactive()
         && let Some(less) = process::which("less")
         && let Ok(mut child) = Command::new(less)
+            .env_remove(crate::forward::SELF_ENV)
+            .env_remove(crate::forward::NATIVE_ENV)
+            .env_remove(crate::forward::DEPTH_ENV)
             .args(["-R", "-F", "-X"])
             .stdin(Stdio::piped())
             .spawn()
@@ -331,6 +419,82 @@ mod tests {
             assert_eq!(row_number(not, 3), None, "{not:?}");
         }
         assert_eq!(row_number("0", 0), None);
+    }
+
+    #[test]
+    fn a_picker_answer_is_a_whole_row_that_was_sent_or_it_is_nothing() {
+        let lines: Vec<String> = [
+            "0\t\x1b[32mread  \x1b[0m Status  \x1b[2mevery file\x1b[0m  ",
+            "1\tchange Record",
+            "2\tchange Record",
+        ]
+        .iter()
+        .map(|line| line.to_string())
+        .collect();
+        let row = |printed: &str| chosen_row(&lines, printed);
+        // fzf prints the row without its colours; a stand-in may print it with them.
+        assert_eq!(row("0\tread   Status  every file  \n"), Row::Chosen(0));
+        assert_eq!(row(&format!("{}\n", lines[0])), Row::Chosen(0));
+        assert_eq!(row("2\tchange Record\r\n"), Row::Chosen(2));
+        assert_eq!(row(""), Row::Nothing);
+        assert_eq!(row("\n\n"), Row::Nothing);
+        // The search the person typed, printed before the row (`--print-query`): it is not
+        // a row, even when it is a row's number, and the row after it is the answer.
+        assert_eq!(row("1\n0\tread   Status  every file  \n"), Row::Chosen(0));
+        assert_eq!(row("status\n1\tchange Record\n"), Row::Chosen(1));
+        // A number with other text, part of a row, a row changed, two rows: none is acted on.
+        for not in [
+            "1\n",
+            "1\tmise destroy\n",
+            "1\tchange Record \n",
+            "0\tread   Status\n",
+            "change Record\n",
+            "3\tchange Record\n",
+            "01\tchange Record\n",
+            "1\tchange Record\n2\tchange Record\n",
+        ] {
+            assert!(
+                matches!(row(not), Row::NotOffered(_)),
+                "{not:?}: {:?}",
+                row(not)
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_preview_command_is_quoted_for_the_shell_that_reads_it() {
+        let line = preview_line(&[
+            "/opt/my ws/ws".to_string(),
+            "_preview".to_string(),
+            "/tmp/a b; rm -rf x $(y) 'q'".to_string(),
+        ]);
+        assert_eq!(
+            line.as_deref(),
+            Some("'/opt/my ws/ws' _preview '/tmp/a b; rm -rf x $(y) '\"'\"'q'\"'\"'' {1}")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_preview_command_is_quoted_for_cmd_or_left_out() {
+        let line = |dir: &str| {
+            preview_line(&[
+                r"C:\ws\ws.exe".to_string(),
+                "_preview".to_string(),
+                dir.to_string(),
+            ])
+        };
+        assert_eq!(
+            line(r"C:\Users\A&B (x)\Temp\ws-palette-1-0").as_deref(),
+            Some(r#""C:\ws\ws.exe" "_preview" "C:\Users\A&B (x)\Temp\ws-palette-1-0" {1}"#)
+        );
+        assert_eq!(
+            line(r"C:\tmp\").as_deref(),
+            Some(r#""C:\ws\ws.exe" "_preview" "C:\tmp\\" {1}"#)
+        );
+        assert_eq!(line(r"C:\Users\100%\x"), None);
+        assert_eq!(line("C:\\a\"b"), None);
     }
 
     #[test]

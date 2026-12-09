@@ -130,9 +130,13 @@ pub fn main(words: &[OsString]) -> ExitCode {
     };
     match chosen {
         Row::Nothing => ExitCode::SUCCESS,
-        Row::Chosen(n) => dispatch::run(&offered[n], &all, false),
+        Row::Chosen(n) => dispatch::run(&offered[n], &all),
         Row::NotOffered(what) => {
-            let shown: String = what.chars().filter(|c| !c.is_control()).take(80).collect();
+            let shown: String = what
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .take(80)
+                .collect();
             term::fail(&format!(
                 "the picker answered {shown:?}, which is not one of the rows it was given: nothing ran"
             ));

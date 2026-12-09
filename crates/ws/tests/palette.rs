@@ -197,7 +197,32 @@ fn a_malformed_action_is_refused_before_anything_happens() {
         (
             "cwd-missing",
             "kind = \"read\"\nrun = [\"mise\"]\ncwd = \"/no/such/directory/anywhere\"",
-            "is not a directory",
+            // `/x` is a path from the root only on Unix.
+            if cfg!(windows) {
+                "is not an absolute path"
+            } else {
+                "is not a directory"
+            },
+        ),
+        (
+            "cd-control",
+            "kind = \"open\"\ncd = \"{home}/a\\nb\"",
+            "holds a control character",
+        ),
+        (
+            "run-control",
+            "kind = \"change\"\nrun = [\"mise\", \"x\\r$ harmless\"]",
+            "a word holds a control character",
+        ),
+        (
+            "program-picked",
+            "kind = \"open\"\npick = \"dotfile-targets\"\nrun = [\"{arg}\", \"x\"]",
+            "the program itself would be whatever is picked",
+        ),
+        (
+            "reserved-id-shape",
+            "kind = \"read\"\nrun = [\"mise\", \"{repo}{nothing}\"]",
+            "{nothing} is not something ws fills in",
         ),
         (
             "cwd-placeholder",
@@ -400,7 +425,7 @@ fn a_discovered_task_that_collides_or_was_not_named_as_text_is_not_run() {
         "task-collides-curated",
         &actions,
         "Curated under a task's id",
-        "2 actions have this id",
+        "its id begins `task:` or `project:`",
         &tasks,
     );
     refused(
@@ -448,6 +473,8 @@ fn a_project_task_that_collides_with_a_curated_id_is_not_run() {
         "Curated under a project task's id",
         "kind = \"info\"\ntext = [\"x\"]",
     );
+    // (The curated one is refused for its id alone: the unit tests hold that. Here, that
+    // the task listed under the same id is not run in its place.)
     let project = |world: &World| {
         world.project("home/projects/app");
         world.write("cwd", "home/projects/app");
@@ -485,6 +512,10 @@ fn only_the_number_of_a_row_that_was_offered_is_acted_on() {
     ) + &action("other", "Another", "kind = \"info\"\ntext = [\"x\"]");
     for answer in [
         "!print:danger\\tx",
+        "!print:0",
+        "!print:0\\t",
+        "!print:0\\tmise destroy",
+        "!print:1\\tAnother",
         "!print:Would change things",
         "!print:mise destroy",
         "!print:2\\tx",
@@ -510,17 +541,6 @@ fn only_the_number_of_a_row_that_was_offered_is_acted_on() {
         );
         nothing_happened(answer, &world, &seen, &before);
     }
-    // The number of a row is that row, whatever else the line holds after the tab.
-    let world = world(
-        "answer-row",
-        &actions,
-        &["!print:1\\tmise destroy"],
-        "",
-        &nothing,
-    );
-    let seen = world.binary_alone("zsh", &[]);
-    assert_eq!((seen.code, seen.out.as_str()), (0, "x\n"), "{seen:#?}");
-    assert_eq!(mise_ran(&seen), Vec::<String>::new());
 }
 
 #[test]
@@ -1019,10 +1039,199 @@ fn what_is_shown_before_a_change_is_what_runs() {
     } else {
         "<ROOT>/home"
     };
-    let sep = if cfg!(windows) { "\\" } else { "/" };
+    // A word of `run` is filled in and passed as it is: the `/` the action wrote stays.
     assert_eq!(
         ran[0],
-        format!("a b\tit's\t$(x)\t\t{home}{sep}x y\tNO_COLOR=\tcwd={home}"),
+        format!("a b\tit's\t$(x)\t\t{home}/x y\tNO_COLOR=\tcwd={home}"),
         "{ran:?}"
     );
+}
+
+/// A `change` through `ws reconcile` or `ws apply` is left to the command only while the
+/// command will ask: a word that answers its question for the person is asked about here.
+#[test]
+fn a_ws_command_told_to_answer_yes_for_the_person_is_asked_about_here() {
+    let actions = action(
+        "sure",
+        "Reconcile without asking",
+        "kind = \"change\"\nws = [\"reconcile\", \"--yes\", \"--help\"]",
+    ) + &action(
+        "plain",
+        "Reconcile and ask",
+        "kind = \"change\"\nws = [\"reconcile\", \"--help\"]",
+    );
+    let before = untouched(
+        "ws-yes",
+        &actions,
+        &["Reconcile without asking"],
+        "n\n",
+        &nothing,
+    );
+    let world_ = world(
+        "ws-yes",
+        &actions,
+        &["Reconcile without asking"],
+        "n\n",
+        &nothing,
+    );
+    let seen = world_.binary_alone("zsh", &[]);
+    assert_eq!(
+        seen.out,
+        "$ ws reconcile --yes --help\nRun it? [y/N] cancelled: nothing ran\n"
+    );
+    nothing_happened("ws-yes", &world_, &seen, &before);
+    let world_ = world("ws-ask", &actions, &["Reconcile and ask"], "n\n", &nothing);
+    let seen = world_.binary_alone("zsh", &[]);
+    assert!(!seen.out.contains("Run it?"), "{}", seen.out);
+    assert!(seen.out.contains("usage: ws reconcile"), "{}", seen.out);
+}
+
+/// A `ws` action whose command the binary still forwards reaches the Python with the
+/// shell's hand-back file and shell name as they were, one hand-off deep, and the palette's
+/// scratch directory is gone before it starts.
+#[test]
+fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
+    let actions = action(
+        "runs",
+        "List recorded runs",
+        "kind = \"read\"\nws = [\"runs\", \"list\"]",
+    );
+    let before = untouched("forwarded", &actions, &["List recorded runs"], "", &nothing);
+    let world_ = world("forwarded", &actions, &["List recorded runs"], "", &nothing);
+    let seen = world_.binary_alone_with(
+        "nu",
+        &[],
+        &[(
+            "WSFAKE_RECORD_ENV",
+            "WS_OUT,WS_SHELL,WS_DISPATCH_DEPTH,WS_NATIVE",
+        )],
+    );
+    assert_eq!(seen.code, 97, "the trap's own status: {}", seen.err);
+    let trap = &seen.calls["python-trap"];
+    assert_eq!(trap.lines().count(), 1, "{trap}");
+    assert!(trap.contains("ws.py\truns\tlist\t"), "{trap}");
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    assert!(
+        trap.contains(&format!("\tWS_OUT=<ROOT>{sep}out{sep}ws-out\t")),
+        "{trap}"
+    );
+    assert!(
+        trap.contains("\tWS_SHELL=nu\tWS_DISPATCH_DEPTH=1\t"),
+        "{trap}"
+    );
+    assert!(
+        trap.trim_end().ends_with(",health,palette,_preview,usage"),
+        "{trap}"
+    );
+    assert_eq!(seen.state, before.state, "a scratch directory was left");
+}
+
+/// What a pick starts takes this process's place (Unix), so the palette's scratch
+/// directory must already be gone: after each of these, the world is as it was.
+#[test]
+fn nothing_is_left_behind_when_a_pick_runs_a_program() {
+    let actions = action(
+        "read",
+        "Read something",
+        "kind = \"read\"\nrun = [\"mise\", \"doctor\"]",
+    ) + &action(
+        "change",
+        "Change something",
+        "kind = \"change\"\ntask = \"fonts\"",
+    ) + &action(
+        "native",
+        "A native command",
+        "kind = \"read\"\nws = [\"status\", \"--json\"]",
+    );
+    for (title, typed) in [
+        ("Read something", ""),
+        ("Change something", "y\n"),
+        ("A native command", ""),
+    ] {
+        let before = untouched("left", &actions, &[title], typed, &nothing);
+        let world_ = world("left", &actions, &[title], typed, &nothing);
+        let seen = world_.binary_alone("zsh", &[]);
+        assert_eq!(seen.code, 0, "{title}: {}", seen.err);
+        assert_eq!(mise_ran(&seen).len(), 1, "{title}");
+        assert_eq!(
+            seen.state, before.state,
+            "{title}: something was left behind"
+        );
+    }
+}
+
+/// The catalogue this tree ships: every action in it, whichever OS or shell it is for, is
+/// one `dispatch` would run. (A faulty entry would be listed, shown as not run and refused.)
+#[test]
+fn every_action_of_the_shipped_catalogue_may_be_run() {
+    use ws::palette::catalog::{Catalogue, Places};
+    use ws::palette::dispatch::validate;
+    let repo = worlds::repo().canonicalize().unwrap();
+    let text = std::fs::read_to_string(repo.join("scripts/ws/actions.toml")).unwrap();
+    let catalogue = Catalogue::parse(&text).unwrap();
+    assert_eq!(catalogue.problems, Vec::<String>::new());
+    let scratch = World::build("shipped", "rust", &nothing);
+    let places = Places {
+        home: scratch.home().display().to_string(),
+        repo: repo.display().to_string(),
+        state: scratch.root.join("state").display().to_string(),
+    };
+    assert!(catalogue.actions.len() > 60);
+    for action in &catalogue.actions {
+        if let Err(why) = validate(action, &catalogue.actions, &places) {
+            panic!("{}: not run: {why}", action.id);
+        }
+    }
+}
+
+/// `ws health | head`: a reader that goes away does not make the command fail differently.
+#[cfg(unix)]
+#[test]
+fn health_with_a_reader_that_has_gone_ends_with_the_reports_status() {
+    let (world_, _) = health_world("health-pipe", &["python-env"], "");
+    let _ = std::fs::remove_file(world_.root.join("tty"));
+    let mut command = world_.command("zsh", &["health"]);
+    // The report (a stand-in) prints nothing; ws then prints its rows to a pipe nobody reads.
+    let mut child = command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}
+
+/// A curated repair under an id of the form mise's tasks have is refused by the health
+/// picker as by the palette, which never lists tasks to compare it with.
+#[cfg(unix)]
+#[test]
+fn the_health_picker_refuses_a_repair_under_a_tasks_id() {
+    let actions = action(
+        "task:lint",
+        "A repair under a task's id",
+        "kind = \"read\"\nfixes = [\"python-env\"]\nrun = [\"mise\", \"curated-repair-ran\"]",
+    );
+    let more = |world: &World| {
+        world.write("fake/rows.tsv", "bad\tpython-env\twpy reports 3.9\n");
+        world.write("fake/mise.copy", "WS_HEALTH_ROWS\trows.tsv\n");
+        world.write("fake/tasks.json", "[{\"name\": \"lint\"}]\n");
+    };
+    let world_ = world("health-reserved", &actions, &["python-env"], "y\n", &more);
+    let seen = world_.binary_alone("zsh", &["health"]);
+    assert_eq!(seen.code, 1, "{}", seen.out);
+    assert!(
+        seen.err
+            .contains("task:lint: not run: its id begins `task:` or `project:`"),
+        "{}",
+        seen.err
+    );
+    assert!(
+        !seen.calls["mise"].contains("curated-repair-ran"),
+        "{}",
+        seen.calls["mise"]
+    );
+    assert!(seen.calls["fzf (preview of the pick)"].contains("not run: its id begins"));
 }

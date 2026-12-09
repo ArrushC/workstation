@@ -489,8 +489,9 @@ esac''')
     def test_the_palette_usage_health_and_previews_are_served_whichever_wrapper_asks(self) -> None:
         # Stage 2.3's routes (plan, section 6b), while both implementations exist. Through
         # the new wrapper the binary answers each itself and starts no Python; through an old
-        # one ws.py answers, as it still can. The answers are the same, word for word, and
-        # WS_OUT and WS_SHELL reach whichever answers.
+        # one ws.py answers, as it still can. The answers are the same, word for word.
+        # (That WS_OUT and WS_SHELL reach what a pick runs needs a terminal: crates/ws/tests
+        # phase2.rs's palette-pick cases and palette.rs hold it.)
         trap = self.fake("python-trap", f'echo "started: $*" >>"{self.root}/python.calls"; exit 97')
         previews = self.root / "previews"
         self.write(previews / "0.txt", "the first row\n")

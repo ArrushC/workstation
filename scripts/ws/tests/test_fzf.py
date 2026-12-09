@@ -511,6 +511,44 @@ esac''')
         self.assertEqual(t.wait(), 0)
         self.assertNotIn("dot edit", self.ran())
 
+    def test_a_persons_own_fzf_options_cannot_change_what_is_run(self) -> None:
+        # Options a person may have set for every fzf: the search typed is printed before
+        # the row, several rows may be marked, a single match is taken at once. ws acts only
+        # on a line that is, whole, one of the rows it sent; here the search is "1", which
+        # is also the number of another row (Dotfile status), and Tab marks a second row.
+        os.environ["FZF_DEFAULT_OPTS"] = "--print-query --multi --bind tab:toggle+down"
+        t = self.tty()
+        t.expect(r"ws> ")
+        t.send(b"1")
+        t.send(b"\x15")                       # ctrl-u: the search is emptied again, "1" was typed
+        t.send(b"local edits")
+        t.expect(r"from:\s+scripts/ws/actions\.toml \(record\)")
+        t.send(b"\r")
+        t.expect(r"\$ mise -C .* dot add --changed 'two words'[\s\S]*Run it\? \[y/N\]")
+        t.send(b"n\r")
+        t.expect(r"cancelled: nothing ran")
+        self.assertEqual(t.wait(), 0)
+        # A search that is exactly another row's number: the row under the cursor is what
+        # is asked about, not row 1.
+        self.write(self.repo / "scripts/ws/actions.toml", CATALOGUE.replace('title = "Record local edits"', 'title = "Record local edits 1"'))
+        t = self.tty()
+        t.expect(r"ws> ")
+        t.send(b"1")
+        t.expect(r"from:\s+scripts/ws/actions\.toml \(record\)")
+        t.send(b"\r")
+        t.expect(r"\$ mise -C .* dot add --changed[\s\S]*Run it\? \[y/N\]")
+        t.send(b"n\r")
+        self.assertEqual(t.wait(), 0)
+        # Two rows marked: more than one row is not an answer, and nothing runs.
+        t = self.tty()
+        t.expect(r"from:\s+scripts/ws/actions\.toml \(about\)")
+        t.send(b"\t")
+        t.send(b"\t")
+        t.send(b"\r")
+        t.expect(r"not one of the rows it was given: nothing ran")
+        self.assertEqual(t.wait(), 1)
+        self.assertEqual([line for line in self.ran().splitlines() if "tasks ls" not in line], [])
+
     def test_no_fzf_or_no_terminal_lists_instead(self) -> None:
         listed = subprocess.run([*WS_CMD, "local", "edits"], capture_output=True, text=True, cwd=self.cwd)
         self.assertEqual((listed.returncode, listed.stderr), (0, ""))

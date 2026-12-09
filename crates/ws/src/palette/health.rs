@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use super::catalog::{Action, Places, splitlines};
+use super::catalog::{Action, Catalogue, Places, say, splitlines};
 use super::{dispatch, picker, preview};
 use crate::core::fs::Scratch;
 use crate::core::{process, term};
@@ -72,9 +72,9 @@ pub fn main(args: &[OsString]) -> ExitCode {
     match args {
         [] => {}
         [one] if one == "--help" || one == "-h" => {
-            println!(
+            say(&format!(
                 "{USAGE}\nInteractive health findings and repairs; --report runs the mise health task only."
-            );
+            ));
             return ExitCode::SUCCESS;
         }
         [one] if one == "--report" => {
@@ -89,8 +89,8 @@ pub fn main(args: &[OsString]) -> ExitCode {
         }
     }
     if cfg!(windows) {
-        println!(
-            "The health report is Linux-only. On Windows: mise doctor, wss, mise bootstrap status --missing."
+        say(
+            "The health report is Linux-only. On Windows: mise doctor, wss, mise bootstrap status --missing.",
         );
         return ExitCode::SUCCESS;
     }
@@ -119,20 +119,22 @@ pub fn main(args: &[OsString]) -> ExitCode {
     };
     let findings = findings(&rows);
     if findings.is_empty() {
-        println!(
-            "{}",
-            if status == ExitCode::SUCCESS {
-                "health: nothing to fix"
-            } else {
-                "health: the report failed before listing its rows"
-            }
-        );
+        say(if status == ExitCode::SUCCESS {
+            "health: nothing to fix"
+        } else {
+            "health: the report failed before listing its rows"
+        });
         return status;
     }
 
-    let catalogue = match picker::catalogue() {
+    // What is wrong with the catalogue's entries is the palette's to say, as before: here a
+    // faulty repair is shown as not run, and refused if picked.
+    let catalogue = match Catalogue::load() {
         Ok(catalogue) => catalogue,
-        Err(code) => return code,
+        Err(why) => {
+            eprintln!("ws: {why}");
+            return ExitCode::FAILURE;
+        }
     };
     let actions = catalogue.offered(false);
     let repairs: Vec<Option<&Action>> = findings
@@ -160,10 +162,10 @@ pub fn main(args: &[OsString]) -> ExitCode {
             )
         })
         .collect();
-    println!();
+    say("");
     if !term::interactive() || process::which("fzf").is_none() {
         for row in &rows {
-            println!("{row}");
+            say(row);
         }
         return status;
     }
@@ -202,14 +204,18 @@ pub fn main(args: &[OsString]) -> ExitCode {
     match chosen {
         Row::Nothing => status,
         Row::Chosen(n) => match repairs[n] {
-            Some(fix) => dispatch::run(fix, &catalogue.actions, false),
+            Some(fix) => dispatch::run(fix, &catalogue.actions),
             None => {
-                println!("{}: {}", findings[n].name, findings[n].detail);
+                say(&format!("{}: {}", findings[n].name, findings[n].detail));
                 status
             }
         },
         Row::NotOffered(what) => {
-            let shown: String = what.chars().filter(|c| !c.is_control()).take(80).collect();
+            let shown: String = what
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .take(80)
+                .collect();
             term::fail(&format!(
                 "the picker answered {shown:?}, which is not one of the rows it was given: nothing ran"
             ));
