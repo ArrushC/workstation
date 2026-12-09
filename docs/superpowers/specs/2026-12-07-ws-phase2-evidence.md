@@ -2133,3 +2133,22 @@ the person's fzf settings are the person's own environment: an action that names
 program runs that program with the person's rights. What is guarded is the path from a
 pick to a process (no text from a picker, a preview callback or a report is ever run,
 looked up as a path or taken for consent), not what a trusted catalogue chooses to run.
+
+**The reviewer's third pass** (at `e5b25b7`) confirmed each correction resolved, by
+reading and by running: with `--print-query --multi --print0` in `FZF_DEFAULT_OPTS`, in
+`FZF_DEFAULT_OPTS_FILE` and in both, the real fzf prints exactly the one row once the
+three options follow; twenty rows holding escape sequences of other kinds each came back
+as one matching line; a mise that exits 1, is killed by a signal or is not there gives no
+targets and no `dot edit` (ws now says that mise could not list them); a `change` with its
+output on a full device and a yes waiting prints "could not be shown and asked about",
+exits 1 and runs nothing; no runner and kind give a `change` plan that nobody asks about.
+Still the person's own, and stated: an fzf setting that accepts a row without showing the
+picker, or that binds Enter to print something else (acted on only if it is exactly a
+row that was sent); `--expect` in `FZF_DEFAULT_OPTS` makes every pick a refusal, which
+fails safe.
+
+`ws reconcile`'s pickers use the same `ui::fzf` as before for what they pass and read.
+Two things changed for them with this stage, both in how fzf is started: the hand-off
+variables are not passed on to it, and on Windows its preview command is quoted for `cmd`
+(or left out when it cannot be). On Unix the command line it is given is the same, byte
+for byte.

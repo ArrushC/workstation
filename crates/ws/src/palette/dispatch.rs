@@ -701,6 +701,7 @@ fn dotfile_targets() -> Option<Vec<(String, String)>> {
     // A list from a mise that failed is not a list to run anything from, whatever it
     // printed on the way.
     if !out.status.success() {
+        term::warn("mise could not list the dotfile targets, so there is none to pick");
         return None;
     }
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;

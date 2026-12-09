@@ -1360,6 +1360,11 @@ fn targets_from_a_mise_that_failed_are_not_offered() {
         "{}",
         seen.err
     );
+    assert!(
+        seen.err.contains("mise could not list the dotfile targets"),
+        "{}",
+        seen.err
+    );
     let mise = &seen.calls["mise"];
     assert!(
         mise.contains("\tdot\tstatus\t--json\t"),
