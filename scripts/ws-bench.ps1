@@ -140,16 +140,16 @@ if ($PythonWs) {
     Assert-PlainPath $py
 }
 
-function First-Line([string]$Program, [string[]]$Arguments) {
+function Get-FirstLine([string]$Program, [string[]]$Arguments) {
     $ran = Start-Supervised $Program $Arguments "$Label@host"
     (("$($ran.Out)$($ran.Err)" -split "`r?`n") | Where-Object { $_ } | Select-Object -First 1)
 }
 $hostLines = @(
     "label: $Label"
-    "ws: $(First-Line $Ws @('--version'))"
-    if ($mise) { "mise: $(First-Line $mise @('--version'))" }
-    if ($py) { "python: $(First-Line $py @('--version'))" }
-    "hyperfine: $(First-Line $hf @('--version'))"
+    "ws: $(Get-FirstLine $Ws @('--version'))"
+    if ($mise) { "mise: $(Get-FirstLine $mise @('--version'))" }
+    if ($py) { "python: $(Get-FirstLine $py @('--version'))" }
+    "hyperfine: $(Get-FirstLine $hf @('--version'))"
     "pwsh: $($PSVersionTable.PSVersion)  cpus: $([Environment]::ProcessorCount)"
     "runs: $Runs  warmup: $Warmup  deadline: $Deadline s"
 )

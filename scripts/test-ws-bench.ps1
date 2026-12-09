@@ -229,6 +229,7 @@ Test-Case 'every start for the comparison is told it has nobody to ask, with its
 Test-Case 'hyperfine is told to close the input and read the output from a pipe, for every case and part' {
     Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine
     $r = Invoke-Bench 'static|complete re'
+    Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
     $timing = @(Get-Calls 'hyperfine' | Where-Object { $_ -match '\[--command-name\]' })
     Assert ($timing.Count -ge 3) "hyperfine was started to time $($timing.Count) thing(s)"
     $odd = @($timing | Where-Object { $_ -notmatch '\[--input\]\[null\]\[--output\]\[pipe\]' })
@@ -351,6 +352,8 @@ if ($realHyperfine) {
         $pyAsked = @(Get-Calls 'py' | Where-Object { $_ -notin '[--version]', '[-c][pass]' })
         Assert ($pyAsked.Count -ge 4 -and @($pyAsked | Sort-Object -Unique).Count -eq 1 -and $pyAsked[0] -ceq "[$wsPy][complete][edit][~/.]") "the Python was given: $(($pyAsked | Sort-Object -Unique) -join ' ; ')"
     }
+} elseif ($env:WS_BENCH_TEST_NEEDS_HYPERFINE) {
+    Test-Case 'the real hyperfine is here, as this run was told it must be' { Assert $false 'no hyperfine on PATH' }
 } else {
     Write-Host '  --    with the real hyperfine: not run (no hyperfine on PATH); the stand-in cases above hold the command line'
 }
