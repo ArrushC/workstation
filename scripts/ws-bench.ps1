@@ -81,25 +81,36 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
 # One process and everything started under it, found by parent, the oldest first: on
 # Windows a child keeps its parent's id after the parent has ended, so what a program left
-# behind is still found. (A child older than its "parent" is another process that was given
-# the same id later, and is left out.)
+# behind is still found. A process is taken for a child only when it was created no earlier
+# than the one whose id it names as its parent: an id is given to another process once its
+# owner has ended, and a process older than its "parent" is somebody else's.
 function Get-ProcessTree([int]$Id, [datetime]$Since) {
     $found = [System.Collections.Generic.List[object]]::new()
     if ($env:OS -eq 'Windows_NT') {
         $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-        $todo = [System.Collections.Generic.Queue[int]]::new(); $todo.Enqueue($Id)
+        $todo = [System.Collections.Generic.Queue[object]]::new()
+        $todo.Enqueue([pscustomobject]@{ Id = $Id; Born = $Since })
         $seen = [System.Collections.Generic.HashSet[int]]::new()
         while ($todo.Count) {
             $one = $todo.Dequeue()
-            if (-not $seen.Add($one)) { continue }
-            foreach ($p in $all | Where-Object { $_.ProcessId -eq $one -and $_.CreationDate -ge $Since.AddSeconds(-2) }) {
-                $found.Add([pscustomobject]@{ Id = [int]$p.ProcessId; Text = "pid=$($p.ProcessId) parent=$($p.ParentProcessId) $($p.Name): $($p.CommandLine)" })
+            if (-not $seen.Add($one.Id)) { continue }
+            $self = $all | Where-Object { $_.ProcessId -eq $one.Id } | Select-Object -First 1
+            # The start itself is this script's own (its handle keeps the id from being
+            # given away); anything else must be no older than the parent it was found by.
+            $born = $one.Born
+            if ($self) {
+                if ($one.Id -ne $Id -and $self.CreationDate -lt $one.Born) { continue }
+                if ($one.Id -ne $Id) { $born = $self.CreationDate }
+                $found.Add([pscustomobject]@{ Id = [int]$self.ProcessId; Text = "pid=$($self.ProcessId) parent=$($self.ParentProcessId) $($self.Name): $($self.CommandLine)" })
             }
-            foreach ($p in $all | Where-Object { $_.ParentProcessId -eq $one -and $_.ProcessId -ne $one -and $_.CreationDate -ge $Since.AddSeconds(-2) }) { $todo.Enqueue([int]$p.ProcessId) }
+            foreach ($p in $all | Where-Object { $_.ParentProcessId -eq $one.Id -and $_.ProcessId -ne $one.Id -and $_.CreationDate -ge $born }) {
+                $todo.Enqueue([pscustomobject]@{ Id = [int]$p.ProcessId; Born = $born })
+            }
         }
         return $found
     }
-    # Elsewhere (the tests' own runs): by parent too, from ps.
+    # Elsewhere (the tests' own runs on Linux; this script is Windows's): by parent, from
+    # ps. What an ended program left behind has another parent there and is not found.
     $rows = @(& ps -e -o pid=,ppid=,args= 2>$null | ForEach-Object { if ($_ -match '^\s*(\d+)\s+(\d+)\s+(.*)$') { [pscustomobject]@{ Id = [int]$Matches[1]; Parent = [int]$Matches[2]; Text = $_.Trim() } } })
     $todo = [System.Collections.Generic.Queue[int]]::new(); $todo.Enqueue($Id)
     while ($todo.Count) {
@@ -138,7 +149,9 @@ function Start-Supervised {
         $ended = $process.WaitForExit($Deadline * 1000)
         # Its output is part of it: something it started may hold the pipe after it ends.
         $left = [Math]::Max(0, $Deadline * 1000 - [int]$clock.ElapsedMilliseconds)
-        $wrote = $ended -and [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($readOut, $readErr), $left)
+        # (A read that failed is a program that did not finish writing, not an error of ours.)
+        $wrote = $false
+        try { $wrote = $ended -and [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($readOut, $readErr), $left) } catch { $wrote = $false }
         if ($ended -and $wrote) {
             return [pscustomobject]@{ Out = $readOut.Result; Err = $readErr.Result; Exit = $process.ExitCode; TimedOut = $false }
         }
@@ -160,7 +173,7 @@ function Start-Supervised {
         }
         # What it had written, now that nothing holds the pipes.
         $had = ''
-        if ([System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($readOut, $readErr), 5000)) { $had = "$($readOut.Result)$($readErr.Result)" }
+        try { if ([System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($readOut, $readErr), 5000)) { $had = "$($readOut.Result)$($readErr.Result)" } } catch { $had = '' }
         if ($had) { try { Add-Content -LiteralPath (Join-Path $Out "$Name.timeout") -Value @('-- what it had written:', $had) } catch { $null = $_ } }
         [Console]::Error.WriteLine("ws-bench: $Name did not finish within $Deadline s and was stopped (see $(Join-Path $Out "$Name.timeout"))")
         return [pscustomobject]@{ Out = ''; Err = $had; Exit = $null; TimedOut = $true }

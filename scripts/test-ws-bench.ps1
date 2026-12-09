@@ -246,6 +246,14 @@ Test-Case 'a hyperfine that cannot give a program a pipe is refused, and nothing
     Assert (@(Get-Calls 'ws' | Where-Object { $_ -ne '[--version]' }).Count -eq 0) 'a case was started'
 }
 
+Test-Case 'a hyperfine that cannot close a program''s input is refused too' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine "      --output <WHERE>  null, pipe, inherit`n"
+    $r = Invoke-Bench 'static|complete re'
+    Assert ($r.Exit -ne 0) "exit $($r.Exit): $($r.Said)"
+    Assert ($r.Said -match 'cannot close a program''s input') "said: $($r.Said)"
+    Assert (@(Get-Calls 'hyperfine' | Where-Object { $_ -match '\[--command-name\]' }).Count -eq 0) 'something was timed'
+}
+
 Test-Case 'a start that does not finish is stopped at the deadline, the run fails and says which' {
     # The stand-in for hyperfine answers --help and --version, then waits two minutes at
     # its third start (the first thing timed).

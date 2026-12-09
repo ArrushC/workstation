@@ -30,6 +30,8 @@ mkdir -p "$T/bin" "$T/home/.local/bin"
 cat >"$T/bin/hyperfine" <<'EOS'
 #!/usr/bin/env bash
 [ "${1-}" = --version ] && echo "hyperfine 2.0.0" && exit 0
+[ "${1-}" = --help ] && [ -n "${HYPERFINE_STALLS_AT_HELP-}" ] && sleep 120
+[ "${1-}" = --help ] && [ "${HYPERFINE_OLD-}" = no-input ] && echo "  --output <WHERE>  null, pipe, inherit" && exit 0
 [ "${1-}" = --help ] && [ -z "${HYPERFINE_OLD-}" ] && echo "  --output <WHERE>  null, pipe, inherit" && echo "  --input <WHERE>  null" && exit 0
 [ "${1-}" = --help ] && exit 0
 tty=no && { [ -t 0 ] || [ -t 1 ]; } && tty=yes
@@ -165,6 +167,13 @@ out=$(HYPERFINE_OLD=1 bench --label x --out "$T/seven" --runs 3 -- 'help|help' 2
 check "a hyperfine that cannot give a program a pipe is refused" [ $? -eq 2 ]
 check "...and it says so" grep -q "cannot send a program's output to a pipe" <<<"$out"
 check "...before anything is written" [ ! -e "$T/seven" ]
+out=$(HYPERFINE_OLD=no-input bench --label x --out "$T/seven" --runs 3 -- 'help|help' 2>&1)
+check "a hyperfine that cannot close a program's input is refused" [ $? -eq 2 ]
+check "...and it says so" grep -q "cannot close a program's input" <<<"$out"
+start=$SECONDS
+out=$(HYPERFINE_STALLS_AT_HELP=1 bench --label x --out "$T/seven" --runs 3 --deadline 2 -- 'help|help' 2>&1)
+check "a hyperfine that never answers --help is stopped and nothing is timed" [ $? -eq 2 ] && [ $((SECONDS - start)) -lt 25 ]
+check "...and what it had running is said, there being nowhere yet to keep it" grep -q 'not finished after 2 s' <<<"$out"
 
 # A program that does not finish (it waits, as a picker would): stopped at the deadline.
 : >"$T/ws.seen"

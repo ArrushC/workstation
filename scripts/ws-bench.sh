@@ -128,15 +128,21 @@ supervised() { # <name> <stdout file> <stderr file> <program> [args...]
       stop_session "$pid"
       wait "$pid" 2>/dev/null
       cur=""
-      echo "ws-bench: $name did not finish within $deadline s and was stopped (see $diag/$name.timeout)" >&2
+      if [ "$diag" = "$work" ]; then
+        # Before the --out directory exists the record has nowhere to stay: it is said.
+        echo "ws-bench: $name did not finish within $deadline s and was stopped:" >&2
+        sed 's/^/  /' "$diag/$name.timeout" >&2
+      else
+        echo "ws-bench: $name did not finish within $deadline s and was stopped (see $diag/$name.timeout)" >&2
+      fi
       return 124
     fi
     sleep 0.1
     waited=$((waited + 1))
   done
+  cur="" # it has ended: its number is no longer this script's to signal
   wait "$pid"
   rc=$?
-  cur=""
   return "$rc"
 }
 # The first line a program answers with (its version, a path), started like every other.
