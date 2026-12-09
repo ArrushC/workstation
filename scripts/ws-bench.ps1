@@ -41,10 +41,25 @@
         this script: a whole hyperfine run of a case is one start, so raise it for a slow
         case), its output included: a program that has ended while something it started
         still holds its output open has not finished. One that has not finished is written
-        down with the processes under it and what it had written (<name>.timeout), those
-        processes are stopped (that tree, by process id, never by name), and the run fails.
+        down with the processes found under it and what it had written (<name>.timeout),
+        those processes are stopped, and THE WHOLE RUN ENDS THERE, exit 1: nothing more is
+        started, whether or not the record could be written.
     That holds for the starts that only ask a version or a path as well. Time only
     commands that end by themselves; a picker never does.
+
+    How processes are stopped, and what is not claimed. The program itself is stopped
+    through the handle it was started with. Anything found under it (by parent id, never
+    by name) is opened first and stopped only through that handle, and only if the process
+    behind the handle was created when the one that was found was: an id that has passed to
+    another process is left alone. Stopping is then checked: "stopped" is said only when
+    every one of them has ended; one that could not be opened, checked or ended is named
+    and the run says so. Not reached, and not claimed: a process whose parent was itself
+    started by the program and has already ended is not found by parent id, so it is not
+    seen and not stopped; and a program that ends, closes its output and leaves something
+    running is taken to have finished. Run anything that could open a picker only in a
+    scratch environment (home, checkout, pointer, state, configuration, working and
+    temporary directories, tools' data), never against a live home: these are safeguards,
+    not a licence.
 #>
 [CmdletBinding()]
 param(
@@ -101,7 +116,7 @@ function Get-ProcessTree([int]$Id, [datetime]$Since) {
             if ($self) {
                 if ($one.Id -ne $Id -and $self.CreationDate -lt $one.Born) { continue }
                 if ($one.Id -ne $Id) { $born = $self.CreationDate }
-                $found.Add([pscustomobject]@{ Id = [int]$self.ProcessId; Text = "pid=$($self.ProcessId) parent=$($self.ParentProcessId) $($self.Name): $($self.CommandLine)" })
+                $found.Add([pscustomobject]@{ Id = [int]$self.ProcessId; Born = [datetime]$self.CreationDate; Text = "pid=$($self.ProcessId) parent=$($self.ParentProcessId) $($self.Name): $($self.CommandLine)" })
             }
             foreach ($p in $all | Where-Object { $_.ParentProcessId -eq $one.Id -and $_.ProcessId -ne $one.Id -and $_.CreationDate -ge $born }) {
                 $todo.Enqueue([pscustomobject]@{ Id = [int]$p.ProcessId; Born = $born })
@@ -111,21 +126,64 @@ function Get-ProcessTree([int]$Id, [datetime]$Since) {
     }
     # Elsewhere (the tests' own runs on Linux; this script is Windows's): by parent, from
     # ps. What an ended program left behind has another parent there and is not found.
-    $rows = @(& ps -e -o pid=,ppid=,args= 2>$null | ForEach-Object { if ($_ -match '^\s*(\d+)\s+(\d+)\s+(.*)$') { [pscustomobject]@{ Id = [int]$Matches[1]; Parent = [int]$Matches[2]; Text = $_.Trim() } } })
+    $rows = @(& ps -e -o pid=,ppid=,args= 2>$null | ForEach-Object { if ($_ -match '^\s*(\d+)\s+(\d+)\s+(.*)$') { [pscustomobject]@{ Id = [int]$Matches[1]; Parent = [int]$Matches[2]; Born = $null; Text = $_.Trim() } } })
     $todo = [System.Collections.Generic.Queue[int]]::new(); $todo.Enqueue($Id)
     while ($todo.Count) {
         $one = $todo.Dequeue()
-        foreach ($r in $rows | Where-Object { $_.Id -eq $one }) { $found.Add($r) }
+        foreach ($r in $rows | Where-Object { $_.Id -eq $one }) {
+            try { $seenNow = [System.Diagnostics.Process]::GetProcessById($r.Id); $r.Born = $seenNow.StartTime; $seenNow.Dispose() } catch { continue }   # gone already
+            $found.Add($r)
+        }
         foreach ($r in $rows | Where-Object { $_.Parent -eq $one -and $_.Id -ne $one }) { $todo.Enqueue($r.Id) }
     }
     return $found
 }
 
+# Stop a start and what was found under it, and say what could not be accounted for (an
+# empty answer: every one of them has ended). The start is stopped through the handle it
+# was started with. Each other one is opened, and stopped through that handle only if the
+# process behind it was created when the found one was (within 50 ms: the two clocks are
+# the same clock read two ways): a handle keeps its id from passing on, so what is stopped
+# is what was checked. An id nothing has any more has ended; an id another process has now
+# means the found one has ended, and that other process is not touched.
+function Stop-Found {
+    param([System.Diagnostics.Process]$Root, [object[]]$Tree, [int]$WaitMs = 10000)
+    $unaccounted = [System.Collections.Generic.List[string]]::new()
+    $held = [System.Collections.Generic.List[object]]::new()
+    foreach ($p in $Tree | Where-Object { $_.Id -ne $PID -and $_.Id -ne $Root.Id }) {
+        $handle = $null
+        try { $handle = [System.Diagnostics.Process]::GetProcessById($p.Id) }
+        catch [System.ArgumentException] { continue }   # no such process: it has ended
+        catch { $unaccounted.Add("$($p.Text) (could not be opened: $($_.Exception.Message))"); continue }
+        $same = $null
+        try { if ($null -ne $p.Born) { $same = [Math]::Abs(($handle.StartTime - $p.Born).TotalMilliseconds) -le 50 } } catch { $same = $null }
+        if ($null -eq $same) {
+            $gone = $false
+            try { $gone = $handle.HasExited } catch { $gone = $false }
+            if (-not $gone) { $unaccounted.Add("$($p.Text) (it could not be checked to be the process that was found; not signalled)") }
+            $handle.Dispose(); continue
+        }
+        if (-not $same) { $handle.Dispose(); continue }   # another process has the id now
+        $held.Add([pscustomobject]@{ Handle = $handle; Text = $p.Text })
+    }
+    try { if (-not $Root.HasExited) { $Root.Kill($true) } } catch { $null = $_ }   # judged below by whether it ended
+    foreach ($h in $held) { try { $h.Handle.Kill() } catch { $null = $_ } }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    foreach ($h in @([pscustomobject]@{ Handle = $Root; Text = "pid=$($Root.Id) (the start itself)" }) + @($held)) {
+        $ended = $false
+        try { $ended = $h.Handle.WaitForExit([Math]::Max(0, $WaitMs - [int]$clock.ElapsedMilliseconds)) } catch { $ended = $false }
+        if (-not $ended) { $unaccounted.Add("$($h.Text) (still running after being stopped)") }
+    }
+    foreach ($h in $held) { $h.Handle.Dispose() }
+    return , $unaccounted
+}
+
 # Start a program as this script starts every one: with exactly these arguments, told it
 # has nobody to ask (WS_NONINTERACTIVE=1, in its environment only), its input closed and
 # its output on pipes, and given no longer than the deadline to end and to finish writing.
-# Past it, the process and everything under it is written down, with what it had written,
-# and stopped: those processes, by their ids, and nothing else.
+# Past it the run is over: the process and what is found under it are written down (where
+# that can be done) with what it had written, they are stopped, and the script exits 1.
+# That it is overdue is known from the clock; nothing depends on the record.
 function Start-Supervised {
     param([string]$Program, [string[]]$Arguments, [string]$Name)
     $start = [System.Diagnostics.ProcessStartInfo]::new($Program)
@@ -153,40 +211,59 @@ function Start-Supervised {
         $wrote = $false
         try { $wrote = $ended -and [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($readOut, $readErr), $left) } catch { $wrote = $false }
         if ($ended -and $wrote) {
-            return [pscustomobject]@{ Out = $readOut.Result; Err = $readErr.Result; Exit = $process.ExitCode; TimedOut = $false }
+            return [pscustomobject]@{ Out = $readOut.Result; Err = $readErr.Result; Exit = $process.ExitCode }
         }
-        $tree = @()
+        $why = if ($ended) { 'ended, but something it started still holds its output' } else { 'not finished' }
+        $record = @("$why after $Deadline s: $Program $($Arguments -join ' ')")
+        $unstopped = [System.Collections.Generic.List[string]]::new()
         try {
-            $tree = @(Get-ProcessTree $process.Id $began)
-            $why = if ($ended) { 'ended, but something it started still holds its output' } else { 'not finished' }
-            Set-Content -LiteralPath (Join-Path $Out "$Name.timeout") -Value (@("$why after $Deadline s: $Program $($Arguments -join ' ')") + @($tree | ForEach-Object Text))
-        } catch {
-            [Console]::Error.WriteLine("ws-bench: could not write down what $Name had running ($($_.Exception.Message))")
-        } finally {
-            # Whatever happened to the record: stop them. The program and its tree, then
-            # any of them found by parent that the first did not reach.
-            try { if (-not $process.HasExited) { $process.Kill($true) } } catch { [Console]::Error.WriteLine("ws-bench: could not stop $Name ($($_.Exception.Message))") }
-            foreach ($p in $tree | Where-Object { $_.Id -ne $PID }) {
-                try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { $null = $_ }   # already gone
+            $tree = @()
+            try { $tree = @(Get-ProcessTree $process.Id $began) } catch { $unstopped.Add("(the processes under it could not be listed: $($_.Exception.Message))") }
+            $record += @($tree | ForEach-Object Text)
+            # Twice: what was started between the list and the stop is found the second time.
+            foreach ($round in 1, 2) {
+                $failedToStop = Stop-Found $process $tree
+                $tree = @()
+                try { $tree = @(Get-ProcessTree $process.Id $began | Where-Object { $_.Id -ne $process.Id }) } catch { $null = $_ }
+                if ($round -eq 2 -or $tree.Count -eq 0) { foreach ($f in $failedToStop) { $unstopped.Add($f) } }
+                if ($tree.Count -eq 0) { break }
+                if ($round -eq 2) { foreach ($t in $tree) { $unstopped.Add("$($t.Text) (found under it after the stop)") } }
             }
-            $null = $process.WaitForExit(10000)
+        } catch {
+            $unstopped.Add("(stopping it failed: $($_.Exception.Message))")
+            try { if (-not $process.HasExited) { $process.Kill($true) } } catch { $null = $_ }
         }
-        # What it had written, now that nothing holds the pipes.
-        $had = ''
-        try { if ([System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($readOut, $readErr), 5000)) { $had = "$($readOut.Result)$($readErr.Result)" } } catch { $had = '' }
-        if ($had) { try { Add-Content -LiteralPath (Join-Path $Out "$Name.timeout") -Value @('-- what it had written:', $had) } catch { $null = $_ } }
-        [Console]::Error.WriteLine("ws-bench: $Name did not finish within $Deadline s and was stopped (see $(Join-Path $Out "$Name.timeout"))")
-        return [pscustomobject]@{ Out = ''; Err = $had; Exit = $null; TimedOut = $true }
+        # What it had written, now that nothing should hold the pipes.
+        try { if ([System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($readOut, $readErr), 5000)) { $had = "$($readOut.Result)$($readErr.Result)"; if ($had) { $record += @('-- what it had written:', $had) } } } catch { $null = $_ }
+        if ($unstopped.Count) { $record += @('-- NOT ACCOUNTED FOR after the stop:') + @($unstopped) }
+        $file = Join-Path $Out "$Name.timeout"
+        $kept = $false
+        try { Set-Content -LiteralPath $file -Value $record -ErrorAction Stop; $kept = $true } catch { $kept = $false }
+        if ($kept) { [Console]::Error.WriteLine("ws-bench: ${Name}: $why within $Deadline s (see $file)") }
+        else {
+            [Console]::Error.WriteLine("ws-bench: ${Name}: $why within $Deadline s (the record could not be written; it is:)")
+            foreach ($line in $record) { [Console]::Error.WriteLine("  $line") }
+        }
+        $compareFile = Join-Path $Out "$Label@compare.txt"
+        if (Test-Path -LiteralPath $compareFile) { try { Add-Content -LiteralPath $compareFile -Value "$($Name -replace "^$([regex]::Escape($Label))@", ''): $why within $Deadline s; the run ended there" } catch { $null = $_ } }
+        if ($unstopped.Count -eq 0) {
+            [Console]::Error.WriteLine('ws-bench: it and every process found under it have ended. The run ends here: nothing else is started.')
+        } else {
+            [Console]::Error.WriteLine('ws-bench: NOT ALL OF IT COULD BE STOPPED OR ACCOUNTED FOR (look for these yourself):')
+            foreach ($line in $unstopped) { [Console]::Error.WriteLine("  $line") }
+            [Console]::Error.WriteLine('ws-bench: the run ends here: nothing else is started.')
+        }
+        [Console]::Error.WriteLine('ws-bench: (a process whose parent it started and has ended is not found by this)')
+        exit 1
     } finally { $process.Dispose() }
 }
 
-$script:failed = $false
-Get-ChildItem -LiteralPath $Out -Filter "$Label@*.timeout" -ErrorAction SilentlyContinue | Remove-Item -Force
+$script:failed = $false   # a hyperfine that failed; a start past its deadline never gets this far
+Get-ChildItem -LiteralPath $Out -File -Filter "$Label@*.timeout" -ErrorAction SilentlyContinue | Remove-Item -Force
 
 # A hyperfine that cannot close a program's input and read its output from a pipe would
 # give it the null device or the console: nothing is timed with one.
 $asked = Start-Supervised $hf @('--help') "$Label@hyperfine-help"
-if ($asked.TimedOut) { throw 'hyperfine did not answer --help: nothing is timed' }
 $hfHelp = $asked.Out
 if ($hfHelp -notmatch '(?s)--output.*pipe') { throw "this hyperfine cannot send a program's output to a pipe (--output pipe): nothing is timed" }
 if ($hfHelp -notmatch '--input') { throw "this hyperfine cannot close a program's input (--input null): nothing is timed" }
@@ -203,7 +280,6 @@ if ($PythonWs) {
 
 function Get-FirstLine([string]$Program, [string[]]$Arguments) {
     $ran = Start-Supervised $Program $Arguments "$Label@host-$([System.IO.Path]::GetFileNameWithoutExtension($Program))"
-    if ($ran.TimedOut) { $script:failed = $true; return "(did not answer within $Deadline s)" }
     (("$($ran.Out)$($ran.Err)" -split "`r?`n") | Where-Object { $_ } | Select-Object -First 1)
 }
 $hostLines = @(
@@ -224,7 +300,7 @@ function Measure-One {
     try {
         $ran = Start-Supervised $hf $arguments $Name
         Set-Content -LiteralPath (Join-Path $Out "$Name.err") -Value "$($ran.Out)$($ran.Err)"
-        $code = if ($ran.TimedOut) { "not finished within $Deadline s" } else { $ran.Exit }
+        $code = $ran.Exit
     } catch { $code = "not started: $($_.Exception.Message)" }
     if ($code -ne 0) {
         [Console]::Error.WriteLine("ws-bench: hyperfine failed for $Name ($code; see $(Join-Path $Out "$Name.err"))")
@@ -247,19 +323,9 @@ foreach ($c in $Case) {
     $name, $arguments = $c -split '\|', 2
     $words = @($arguments -split ' ' | Where-Object { $_ -ne '' })
     $wsRun = Start-Supervised $Ws $words "$Label@$name@ws.compare"
-    if ($wsRun.TimedOut) {
-        Add-Content -LiteralPath $compare -Value "${name}: ws did not finish within $Deadline s (not timed)"
-        $script:failed = $true
-        continue
-    }
     $line = "${name}: ws exit=$($wsRun.Exit) chars=$($wsRun.Out.Length)"
     if ($py) {
         $pyRun = Start-Supervised $py (@($PythonWs) + $words) "$Label@$name@python.compare"
-        if ($pyRun.TimedOut) {
-            Add-Content -LiteralPath $compare -Value "$line; python did not finish within $Deadline s (not timed)"
-            $script:failed = $true
-            continue
-        }
         $exact = $wsRun.Out -ceq $pyRun.Out -and $wsRun.Err -ceq $pyRun.Err
         $text = ($wsRun.Out -replace "`r`n", "`n") -ceq ($pyRun.Out -replace "`r`n", "`n") -and
             ($wsRun.Err -replace "`r`n", "`n") -ceq ($pyRun.Err -replace "`r`n", "`n")

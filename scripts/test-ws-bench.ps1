@@ -53,8 +53,9 @@ function Get-Calls([string]$Name) {
     @(if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Encoding UTF8 })
 }
 # Run the script on $Cases. Returns its exit status, what it wrote, and the compare file.
-function Invoke-Bench([string[]]$Cases, [string]$Hyperfine = $hf, [int]$Deadline = 120) {
+function Invoke-Bench([string[]]$Cases, [string]$Hyperfine = $hf, [int]$Deadline = 120, [scriptblock]$Before = $null) {
     $out = Join-Path $tmp ("out-" + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    if ($Before) { & $Before $out }
     $keep = @{ PATH = $env:PATH; H = $env:WS_BENCH_HYPERFINE; P = $env:WS_BENCH_PYTHON; R = $env:ARGV_RECORDER_DIR }
     try {
         $env:PATH = $systemPath
@@ -264,22 +265,74 @@ Test-Case 'a start that does not finish is stopped at the deadline, the run fail
     $watch.Stop()
     Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
     Assert ($watch.Elapsed.TotalSeconds -lt 45) "it took $([int]$watch.Elapsed.TotalSeconds) s"
-    Assert ($r.Said -match 'did not finish within 3 s and was stopped') "said: $($r.Said)"
+    Assert ($r.Said -match 't@part@ws-starts: not finished within 3 s') "said: $($r.Said)"
+    Assert ($r.Said -match 'every process found under it have ended') "it did not say the stop was checked: $($r.Said)"
     Assert ($r.Said -notmatch 'ws-bench: t written') "it reported success: $($r.Said)"
     $seen = Get-Seen 'hyperfine'
-    Assert ($seen.Count -ge 3) "hyperfine was started $($seen.Count) time(s)"
+    # --help, --version, the first thing timed: and the run ends there.
+    Assert ($seen.Count -eq 3) "hyperfine was started $($seen.Count) time(s), not 3: something was started after the one that did not finish"
+    Assert (@(Get-Calls 'ws').Count -eq 1) "ws was started $(@(Get-Calls 'ws').Count) time(s): the comparison ran after the run should have ended"
     $left = @($seen | Where-Object { Test-Running $_ })
     Assert ($left.Count -eq 0) "still running: $($left -join ' ; ')"
 }
 
-Test-Case 'a case whose own program does not finish is stopped before anything is timed' {
+Test-Case 'a case whose own program does not finish ends the run: nothing is started after it' {
     Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Probe ws
-    New-TestFile (Join-Path $rec 'ws.sleep-from') '2 120'     # --version answers; the case waits
-    $r = Invoke-Bench 'static|complete re' -Deadline 3
+    New-TestFile (Join-Path $rec 'ws.sleep-from') '2 120'     # --version answers; the first case waits
+    $r = Invoke-Bench 'static|complete re', 'second|complete op' -Deadline 3
     Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
-    Assert ($r.Compare.Count -eq 1 -and $r.Compare[0] -match 'ws did not finish within 3 s \(not timed\)$') "compare: $($r.Compare -join ' ; ')"
-    Assert (@(Get-Timed).Count -eq 0) 'it was timed anyway'
+    Assert ($r.Compare.Count -eq 1 -and $r.Compare[0] -match '^static@ws\.compare: not finished within 3 s; the run ended there$') "compare: $($r.Compare -join ' ; ')"
+    Assert (@(Get-Timed).Count -eq 0) 'something was timed anyway'
+    $calls = @(Get-Calls 'ws')
+    Assert ($calls.Count -eq 2 -and $calls[1] -eq '[complete][re]') "ws was started after the start that did not finish: $($calls -join ' ; ')"
+    Assert (@(Get-Calls 'py' | Where-Object { $_ -match 'complete' }).Count -eq 0) 'the Python side was started after it'
     Assert (@(Get-Seen 'ws' | Where-Object { Test-Running $_ }).Count -eq 0) 'the program is still running'
+}
+
+Test-Case 'the run ends at the deadline whether or not the record of it could be written' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine; Set-Probe ws
+    New-TestFile (Join-Path $rec 'ws.sleep-from') '2 120'
+    # The record's name is taken by a directory in the directory the run will write to.
+    $r = Invoke-Bench 'static|complete re', 'second|complete op' -Deadline 3 -Before { param($out) New-Item -ItemType Directory -Force -Path (Join-Path $out 't@static@ws.compare.timeout') | Out-Null }
+    Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
+    Assert ($r.Said -match 'the record could not be written') "said: $($r.Said)"
+    Assert ($r.Said -match '(?m)^  not finished after 3 s') "the record was not said instead: $($r.Said)"
+    Assert (@(Get-Calls 'ws').Count -eq 2) "ws was started $(@(Get-Calls 'ws').Count) time(s): something ran after the deadline"
+    Assert (@(Get-Timed).Count -eq 0) 'something was timed anyway'
+    Assert (@(Get-Seen 'ws' | Where-Object { Test-Running $_ }).Count -eq 0) 'the program is still running'
+}
+
+Test-Case 'a found process is stopped only through a handle to the same process, and the stop is checked' {
+    # The script's own function, taken from its text (the script cannot be loaded without
+    # running it), given "found" processes of this test's making.
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
+    $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stop-Found' }, $false) | Select-Object -First 1
+    Assert ($null -ne $fn) 'ws-bench.ps1 has no Stop-Found'
+    . ([scriptblock]::Create($fn.Extent.Text))
+    Set-Says ws; New-TestFile (Join-Path $rec 'ws.sleep-from') '1 120'
+    $start = { $i = [System.Diagnostics.ProcessStartInfo]::new($ws); $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true; $i.Environment['ARGV_RECORDER_DIR'] = $rec; [System.Diagnostics.Process]::Start($i) }
+    $root = & $start; $same = & $start; $other = & $start; $ended = & $start
+    try {
+        $ended.Kill(); $null = $ended.WaitForExit(5000)
+        $tree = @(
+            [pscustomobject]@{ Id = $same.Id; Born = $same.StartTime; Text = 'the same process' }
+            # This id, as found an hour ago: the process that has it now is another one.
+            [pscustomobject]@{ Id = $other.Id; Born = $other.StartTime.AddHours(-1); Text = 'an id that has passed on' }
+            [pscustomobject]@{ Id = $ended.Id; Born = $ended.StartTime; Text = 'one that has ended' }
+            [pscustomobject]@{ Id = $PID; Born = (Get-Process -Id $PID).StartTime; Text = 'this test' }
+        )
+        $left = Stop-Found $root $tree
+        Assert ($left.Count -eq 0) "not accounted for: $($left -join ' ; ')"
+        Assert ($root.HasExited) 'the start itself was not stopped'
+        Assert ($same.HasExited) 'the process that was found was not stopped'
+        Assert (-not $other.HasExited) 'a process that only has the id of one that was found was stopped'
+        # One whose identity cannot be checked is not signalled, and is said.
+        $left = Stop-Found $root @([pscustomobject]@{ Id = $other.Id; Born = $null; Text = 'no creation time' })
+        Assert (-not $other.HasExited) 'a process that could not be checked was stopped'
+        Assert ($left.Count -eq 1 -and $left[0] -match 'could not be checked') "it was not said: $($left -join ' ; ')"
+    } finally {
+        foreach ($p in $root, $same, $other, $ended) { try { if (-not $p.HasExited) { $p.Kill() } } catch { $null = $_ }; $p.Dispose() }
+    }
 }
 
 Test-Case 'what a started program starts in turn is told the same: a forwarded command''s Python' {
@@ -323,7 +376,7 @@ Test-Case 'a program that ends while something it started still holds its output
     $watch.Stop()
     Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
     Assert ($watch.Elapsed.TotalSeconds -lt 60) "it took $([int]$watch.Elapsed.TotalSeconds) s"
-    Assert ($r.Compare.Count -eq 1 -and $r.Compare[0] -match 'ws did not finish within 4 s \(not timed\)$') "compare: $($r.Compare -join ' ; ')"
+    Assert ($r.Compare.Count -eq 1 -and $r.Compare[0] -match '^static@ws\.compare: ended, but something it started still holds its output within 4 s; the run ended there$') "compare: $($r.Compare -join ' ; ')"
     if ($env:OS -eq 'Windows_NT') {
         # Found by its parent's id, which Windows keeps after the parent has ended.
         Start-Sleep -Milliseconds 500
@@ -341,6 +394,8 @@ Test-Case 'a version that is never answered fails the run' {
     Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
     Assert ($r.Said -notmatch 'ws-bench: t written') "it reported success: $($r.Said)"
     Assert (@(Get-Seen 'ws' | Where-Object { Test-Running $_ }).Count -eq 0) 'still running'
+    Assert (@(Get-Calls 'ws').Count -eq 1) 'ws was started again after its version was never answered'
+    Assert (@(Get-Calls 'hyperfine' | Where-Object { $_ -match '--runs' }).Count -eq 0) 'something was timed after it'
 }
 
 Test-Case 'the caller''s environment is as it was afterwards' {
@@ -405,7 +460,9 @@ if ($realHyperfine) {
         $watch.Stop()
         Assert ($r.Exit -eq 1) "exit $($r.Exit): $($r.Said)"
         Assert ($watch.Elapsed.TotalSeconds -lt 60) "it took $([int]$watch.Elapsed.TotalSeconds) s"
-        Assert ($r.Said -match 'did not finish within 4 s and was stopped') "said: $($r.Said)"
+        Assert ($r.Said -match 't@part@ws-starts: not finished within 4 s') "said: $($r.Said)"
+        Assert ($r.Said -match 'every process found under it have ended') "it did not say the stop was checked: $($r.Said)"
+        Assert (@(Get-Calls 'ws' | Where-Object { $_ -match 'complete' }).Count -eq 0) 'a case was compared after the run should have ended'
         Start-Sleep -Milliseconds 500
         $left = @(Get-Seen 'ws' | Where-Object { Test-Running $_ })
         Assert ($left.Count -eq 0) "the timed program is still running: $($left -join ' ; ')"

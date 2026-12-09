@@ -30,12 +30,21 @@
 #     --input null --output pipe; a hyperfine without those is refused);
 #   - runs in a session of its own under a deadline (--deadline, 300 s by default, for one
 #     start by this script: a whole hyperfine run of a case is one start, so raise it for a
-#     slow case): one that has not finished by then is recorded (<name>.timeout: the
-#     session's processes and the end of what it had written), stopped as a session, never
-#     by name, and the run fails. Interrupting this script stops what it has running too.
-#     (A descendant that makes a session of its own is beyond this: nothing ws starts does.)
+#     slow case). A start has finished when its program has ended and nothing is left in
+#     its session. One that has not finished by the deadline is recorded (<name>.timeout:
+#     the session's processes and the end of what it had written), its session is stopped
+#     (those processes, never a name) and THE WHOLE RUN ENDS THERE, exit 1: nothing more is
+#     started, whether or not the record could be written. The session is then looked at
+#     again: "stopped" is said only when nothing is left in it, and what is left is named
+#     when something is. Interrupting this script stops what it has running too.
 # That holds for the starts that only ask a version or a path as well. Time only commands
 # that end by themselves; a picker never does.
+#
+# What this does not reach, and so does not claim: a descendant that makes a session of its
+# own (setsid, a daemon) is in none of the above: it is not seen, not waited for and not
+# stopped. Nothing ws starts does that. Run anything that could open a picker only in a
+# scratch environment (home, checkout, state, configuration, working directory, tools'
+# data), never against a live home: these are safeguards, not a licence.
 #
 # The method (hyperfine -N, 5 warm-ups, 40 runs, the output read from a pipe and discarded)
 # is otherwise the one the phase 1 measurements used. scripts/ws-bench-report.py turns the
@@ -87,28 +96,43 @@ diag=$work # where a start that did not finish is written down; the --out direct
 cur=""     # the session this script has running, if any
 failed=0
 
+# The processes in a session this script started that are still running (an ended one not
+# yet collected by its parent is not running).
+members() { # <leader pid>
+  ps -o pid=,stat= -g "$1" 2>/dev/null | awk '$2 !~ /^Z/ { printf "%s ", $1 }'
+}
 # Stop a session this script started: its process group, and every process still in the
-# session (one that made a group of its own is in neither otherwise).
-stop_session() { # <leader pid>
-  local pids
-  pids=$(ps -o pid= -g "$1" 2>/dev/null | tr '\n' ' ')
+# session (one that made a group of its own is in neither otherwise). Signalling is an
+# attempt: the answer is whether anything is left afterwards, looked for up to 3 s.
+stop_session() { # <leader pid>; 0 only when nothing of the session is left running
+  local pids n=0
+  pids=$(members "$1")
   kill -TERM -- "-$1" 2>/dev/null
   # shellcheck disable=SC2086
   [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
   sleep 1
+  pids="$pids$(members "$1")"
   kill -KILL -- "-$1" 2>/dev/null
   # shellcheck disable=SC2086
   [ -z "$pids" ] || kill -KILL $pids 2>/dev/null
+  while [ -n "$(members "$1")" ]; do
+    [ "$n" -lt 30 ] || return 1
+    sleep 0.1
+    n=$((n + 1))
+  done
+  return 0
 }
+# What a run leaves in --out besides its results.
+tidy() { [ -z "${out-}" ] || rm -rf "$out/.shim" "$out/.ws.out" "$out/.ws.err" "$out/.py.out" "$out/.py.err"; }
 # Interrupted, hung up on or ended from outside: what is running goes with this script.
 # (Each start is in a session of its own, so the terminal's Ctrl-C does not reach it.)
-trap '[ -z "$cur" ] || stop_session "$cur"; rm -rf "$work"; exit 130' INT TERM HUP
+trap '[ -z "$cur" ] || stop_session "$cur" || echo "ws-bench: interrupted, and not all of what was running could be stopped: $(members "$cur")" >&2; rm -rf "$work"; exit 130' INT TERM HUP
 trap 'rm -rf "$work"' EXIT
 
 # Start a program as this script starts every one: told it has nobody to ask, its input
 # closed, its output in files, in a session of its own, and for no longer than the
-# deadline. Past it, the session's processes and the end of what it wrote are written down
-# and the session is stopped.
+# deadline to end and to leave nothing running in that session. Past it the run is over:
+# see overdue.
 supervised() { # <name> <stdout file> <stderr file> <program> [args...]
   local name=$1 so=$2 se=$3 pid waited=0 rc
   shift 3
@@ -117,52 +141,78 @@ supervised() { # <name> <stdout file> <stderr file> <program> [args...]
   cur=$pid
   # (jobs -r, not kill -0: once bash has collected the child its number may be another's.)
   while [ -n "$(jobs -rp)" ]; do
-    if [ "$waited" -ge $((deadline * 10)) ]; then
-      {
-        echo "not finished after $deadline s: $*"
-        ps -o pid=,ppid=,etimes=,args= -g "$pid" 2>/dev/null
-        for f in "$so" "$se"; do
-          [ -f "$f" ] && [ -s "$f" ] && echo "-- the end of what it wrote to $(basename "$f"):" && tail -c 2000 "$f"
-        done
-      } >"$diag/$name.timeout" 2>/dev/null
-      stop_session "$pid"
-      wait "$pid" 2>/dev/null
-      cur=""
-      if [ "$diag" = "$work" ]; then
-        # Before the --out directory exists the record has nowhere to stay: it is said.
-        echo "ws-bench: $name did not finish within $deadline s and was stopped:" >&2
-        sed 's/^/  /' "$diag/$name.timeout" >&2
-      else
-        echo "ws-bench: $name did not finish within $deadline s and was stopped (see $diag/$name.timeout)" >&2
-      fi
-      return 124
-    fi
+    [ "$waited" -lt $((deadline * 10)) ] || overdue "$name" "$pid" "$so" "$se" "not finished" "$@"
     sleep 0.1
     waited=$((waited + 1))
   done
-  cur="" # it has ended: its number is no longer this script's to signal
   wait "$pid"
   rc=$?
+  # The program ending is not the start ending: what it left in its session is part of it.
+  # (The session keeps the number while anything is in it, so it is still this start's.)
+  while [ -n "$(members "$pid")" ]; do
+    [ "$waited" -lt $((deadline * 10)) ] || overdue "$name" "$pid" "$so" "$se" "ended, but left processes running in its session" "$@"
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  cur="" # nothing of it is left: its number is no longer this script's to signal
   return "$rc"
+}
+# A start that passed its deadline ends the run, here: what the session has running and the
+# end of what it wrote are written down where that can be done, the session is stopped, and
+# the script exits 1 so that nothing else is started. That it is overdue is known from the
+# clock alone; the record is for a person and nothing depends on it having been written.
+overdue() { # <name> <leader pid> <stdout file> <stderr file> <why> <program> [args...]
+  local name=$1 pid=$2 so=$3 se=$4 why=$5 f record left
+  shift 5
+  record=$({
+    echo "$why after $deadline s: $*"
+    ps -o pid=,ppid=,stat=,etimes=,args= -g "$pid" 2>/dev/null
+    for f in "$so" "$se"; do
+      [ -f "$f" ] && [ -s "$f" ] && echo "-- the end of what it wrote to $(basename "$f"):" && tail -c 2000 "$f"
+    done
+  } 2>/dev/null)
+  if stop_session "$pid"; then
+    left=""
+  else
+    left=$(ps -o pid=,ppid=,stat=,args= -g "$pid" 2>/dev/null)
+    record="$record
+-- STILL RUNNING after TERM and KILL:
+$left"
+  fi
+  wait "$pid" 2>/dev/null
+  cur=""
+  if [ "$diag" != "$work" ] && printf '%s\n' "$record" >"$diag/$name.timeout" 2>/dev/null; then
+    echo "ws-bench: $name: $why within $deadline s (see $diag/$name.timeout)" >&2
+  else
+    # No --out directory yet, or the record could not be written there: it is said.
+    echo "ws-bench: $name: $why within $deadline s:" >&2
+    printf '%s\n' "$record" | sed 's/^/  /' >&2
+  fi
+  [ ! -e "$diag/$label@compare.txt" ] || echo "${name#"$label@"}: $why within $deadline s; the run ended there" >>"$diag/$label@compare.txt" 2>/dev/null
+  if [ -z "$left" ]; then
+    echo "ws-bench: every process of its session was stopped. The run ends here: nothing else is started." >&2
+  else
+    echo "ws-bench: NOT ALL OF IT COULD BE STOPPED; still running (stop them yourself):" >&2
+    printf '%s\n' "$left" | sed 's/^/  /' >&2
+    echo "ws-bench: the run ends here: nothing else is started." >&2
+  fi
+  echo "ws-bench: (a process that had made a session of its own is not seen by this)" >&2
+  tidy
+  exit 1
 }
 # The first line a program answers with (its version, a path), started like every other.
 # The answer is left in $REPLY, not printed: a command substitution would run the start in
-# a subshell, out of reach of the trap above.
+# a subshell, out of reach of the trap above (and of overdue's exit).
 answer() { # <name> <program> [args...]
   local name=$1
   shift
-  REPLY=""
-  if supervised "$name" "$work/answer.out" "$work/answer.err" "$@" || [ ! -e "$diag/$name.timeout" ]; then
-    REPLY=$(cat "$work/answer.out" "$work/answer.err" 2>/dev/null | head -1)
-  else
-    failed=1
-    REPLY="(did not answer within $deadline s)"
-  fi
+  supervised "$name" "$work/answer.out" "$work/answer.err" "$@"
+  REPLY=$(cat "$work/answer.out" "$work/answer.err" 2>/dev/null | head -1)
 }
 
 # A hyperfine that cannot close a program's input and read its output from a pipe would
 # give it the null device or the terminal: nothing is timed with one.
-supervised hyperfine-help "$work/help" /dev/null "$hf" --help || die "hyperfine did not answer --help: nothing is timed"
+supervised hyperfine-help "$work/help" /dev/null "$hf" --help || die "hyperfine --help failed: nothing is timed"
 hf_help=$(cat "$work/help")
 case $hf_help in
 *--output*pipe*) ;;
@@ -235,7 +285,7 @@ count() { # <name> <program> [args...]
   local name=$1
   shift
   : >"$out/$name.mise-calls"
-  WS_BENCH_MISE_CALLS="$out/$name.mise-calls" PATH="$shim:$PATH" supervised "$name.count" "$work/count.out" "$work/count.err" "$@" || [ ! -e "$out/$name.count.timeout" ] || failed=1
+  WS_BENCH_MISE_CALLS="$out/$name.mise-calls" PATH="$shim:$PATH" supervised "$name.count" "$work/count.out" "$work/count.err" "$@" || true
 }
 
 : >"$out/$label@compare.txt"
@@ -247,20 +297,10 @@ for c in "$@"; do
   set -f && set -- $args && set +f
   supervised "$label@$name@ws.compare" "$out/.ws.out" "$out/.ws.err" "$ws" "$@"
   ws_rc=$?
-  if [ -e "$out/$label@$name@ws.compare.timeout" ]; then
-    echo "$name: ws did not finish within $deadline s (not timed)" >>"$out/$label@compare.txt"
-    failed=1
-    continue
-  fi
   line="$name: ws exit=$ws_rc bytes=$(wc -c <"$out/.ws.out" | tr -d ' ')"
   if [ -n "$py" ]; then
     supervised "$label@$name@python.compare" "$out/.py.out" "$out/.py.err" "$py" "$pyws" "$@"
     py_rc=$?
-    if [ -e "$out/$label@$name@python.compare.timeout" ]; then
-      echo "$line; python did not finish within $deadline s (not timed)" >>"$out/$label@compare.txt"
-      failed=1
-      continue
-    fi
     same=DIFFERENT
     [ "$ws_rc" -eq "$py_rc" ] && cmp -s "$out/.ws.out" "$out/.py.out" && cmp -s "$out/.ws.err" "$out/.py.err" && same=same
     line="$line; python exit=$py_rc bytes=$(wc -c <"$out/.py.out" | tr -d ' '); output and status: $same"
@@ -277,7 +317,7 @@ for c in "$@"; do
     count "$label@$name@python" "$py" "$pyws" "$@"
   fi
 done
-rm -rf "$shim" "$out/.ws.out" "$out/.ws.err" "$out/.py.out" "$out/.py.err"
+tidy
 if grep -q DIFFERENT "$out/$label@compare.txt"; then
   echo "ws-bench: a case's two sides differ (see $out/$label@compare.txt): it was not timed" >&2
   exit 1

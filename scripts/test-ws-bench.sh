@@ -4,7 +4,10 @@
 # sides printing different things are reported and fail the run, and the table; and that
 # nothing it starts can take itself to be at a terminal: every start is told
 # WS_NONINTERACTIVE=1 and has no terminal, a start that does not finish is stopped with
-# what it started at the deadline, and a hyperfine that cannot give a pipe is refused.
+# what it started at the deadline and nothing is started after it (whether or not the
+# record of it could be written), a program that ends and leaves something running in its
+# session has not finished, "stopped" is said only when nothing is left, and a hyperfine
+# that cannot give a pipe is refused.
 # The stand-ins record how they were started; none opens anything. Nothing outside a
 # temporary directory is touched.
 set -u
@@ -64,6 +67,9 @@ echo "noninteractive=[${WS_NONINTERACTIVE-}] tty=$tty picker=$would pid=$$ args=
 [ -z "${WS_SEEN-}" ] || sh -c 'echo "noninteractive=[${WS_NONINTERACTIVE-}] tty=$( { [ -t 0 ] || [ -t 1 ]; } && echo yes || echo no)" >>"$WS_SEEN.under"'
 [ -n "${WS_SAYS_THEN_STALLS-}" ] && [ "$1" = "$WS_SAYS_THEN_STALLS" ] && echo "said before waiting" && sleep 120
 [ -n "${WS_STALLS-}" ] && [ "$1" = "$WS_STALLS" ] && sleep 120
+# Ends, leaving something running in its session that holds none of its output.
+[ -n "${WS_LEAVES-}" ] && [ "$1" = "$WS_LEAVES" ] && { sleep 120 >/dev/null 2>&1 &
+  echo "$!" >"$WS_SEEN.left"; }
 # From its Nth start with these arguments on (a program that the comparison finds well
 # and the timing does not).
 [ -n "${WS_STALLS_FROM-}" ] && [ "$(grep -c " args=$*\$" "$WS_SEEN")" -ge "$WS_STALLS_FROM" ] && sleep 120
@@ -74,6 +80,9 @@ EOS
 printf '#!/bin/sh\necho "noninteractive=[${WS_NONINTERACTIVE-}] tty=$( { [ -t 0 ] || [ -t 1 ]; } && echo yes || echo no) args=$*" >>"${WS_SEEN:-/dev/null}.mise"\ncase "$*" in *"which python3"*) echo "%s/bin/python3";; --version) echo "2026.12.0 test";; esac\nexit 0\n' "$T" >"$T/bin/mise"
 printf '#!/bin/sh\necho "noninteractive=[${WS_NONINTERACTIVE-}] tty=$( { [ -t 0 ] || [ -t 1 ]; } && echo yes || echo no) args=$*" >>"${WS_SEEN:-/dev/null}.python"\n[ "$1" = --version ] && echo "Python 3.14.0" && exit 0\n[ "$1" = -c ] && exit 0\nshift\necho "ws ran: $*"\nexit 0\n' >"$T/bin/python3"
 printf 'print("the python")\n' >"$T/ws.py"
+# ps, which can be made to go on showing one process (a number no process can have) in
+# whatever it is asked about: something that could not be stopped.
+printf '#!/bin/sh\n/usr/bin/ps "$@"\n[ -z "${PS_SHOWS_ONE_LEFT-}" ] || echo "4999999 S"\nexit 0\n' >"$T/bin/ps"
 chmod +x "$T/bin/"* "$T/home/.local/bin/ws"
 bench() { HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" "$@"; }
 
@@ -172,8 +181,9 @@ check "a hyperfine that cannot close a program's input is refused" [ $? -eq 2 ]
 check "...and it says so" grep -q "cannot close a program's input" <<<"$out"
 start=$SECONDS
 out=$(HYPERFINE_STALLS_AT_HELP=1 bench --label x --out "$T/seven" --runs 3 --deadline 2 -- 'help|help' 2>&1)
-check "a hyperfine that never answers --help is stopped and nothing is timed" [ $? -eq 2 ] && [ $((SECONDS - start)) -lt 25 ]
+check "a hyperfine that never answers --help is stopped and the run ends" [ $? -eq 1 ] && [ $((SECONDS - start)) -lt 25 ]
 check "...and what it had running is said, there being nowhere yet to keep it" grep -q 'not finished after 2 s' <<<"$out"
+check "...and nothing was written" [ ! -e "$T/seven" ]
 
 # A program that does not finish (it waits, as a picker would): stopped at the deadline.
 : >"$T/ws.seen"
@@ -181,13 +191,40 @@ start=$SECONDS
 out=$(WS_STALLS=help bench --label s --out "$T/eight" --runs 3 --deadline 2 -- 'help|help' 'other|complete op' 2>&1)
 check "a case that does not finish fails the run" [ $? -eq 1 ]
 check "...within the deadline, not after two minutes" [ $((SECONDS - start)) -lt 25 ]
-check "...and says which" grep -q 's@help@ws.compare did not finish within 2 s and was stopped' <<<"$out"
-check "...in the compare file too" grep -q '^help: ws did not finish within 2 s (not timed)$' "$T/eight/s@compare.txt"
+check "...and says which" grep -q 's@help@ws.compare: not finished within 2 s' <<<"$out"
+check "...and that it was stopped, having looked" grep -q 'every process of its session was stopped' <<<"$out"
+check "...in the compare file too" grep -q '^help@ws.compare: not finished within 2 s; the run ended there$' "$T/eight/s@compare.txt"
 check "...with the processes it stopped written down" grep -q 'not finished after 2 s' "$T/eight/s@help@ws.compare.timeout"
 check "...and it was not timed" [ ! -e "$T/eight/s@help@ws.json" ]
-check "...while the case after it was" [ -s "$T/eight/s@other@ws.json" ]
+check "the run ended there: the case after it was neither compared nor timed" [ ! -e "$T/eight/s@other@ws.json" ] && ! grep -q '^other' "$T/eight/s@compare.txt"
+check "...the start that waited is the last start of the binary" [ "$(tail -1 "$T/ws.seen" | sed 's/.* args=//')" = help ]
+check "...and nothing it leaves in the directory is left" [ -z "$(find "$T/eight" -name '.*' -mindepth 1)" ]
 stalled=$(sed -n 's/.* pid=\([0-9]*\) args=help$/\1/p' "$T/ws.seen" | head -1)
 check "the program that waited is no longer running" sh -c "[ -n '$stalled' ] && ! kill -0 '$stalled' 2>/dev/null"
+# The run ends at the deadline whether or not the record could be written (here its name
+# is taken by a directory).
+: >"$T/ws.seen"
+: >"$T/hf.log"
+mkdir -p "$T/norecord/s@help@ws.compare.timeout"
+out=$(WS_STALLS=help bench --label s --out "$T/norecord" --runs 3 --deadline 2 -- 'help|help' 'other|complete op' 2>&1)
+check "a start whose record cannot be written still fails the run" [ $? -eq 1 ]
+check "...the record is said instead" grep -q '^  not finished after 2 s' <<<"$out"
+check "...and nothing is started after it" [ "$(tail -1 "$T/ws.seen" | sed 's/.* args=//')" = help ] && ! grep -q '@help@ws|\|@other@' "$T/hf.log"
+# A program that ends and leaves something running in its session has not finished.
+: >"$T/ws.seen"
+start=$SECONDS
+out=$(WS_LEAVES=help bench --label l --out "$T/leaves" --runs 3 --deadline 2 -- 'help|help' 'other|complete op' 2>&1)
+check "a program that ends leaving a process in its session fails the run" [ $? -eq 1 ] && [ $((SECONDS - start)) -lt 25 ]
+check "...and says that is why" grep -q 'l@help@ws.compare: ended, but left processes running in its session within 2 s' <<<"$out"
+left=$(cat "$T/ws.seen.left" 2>/dev/null)
+check "...what it left is stopped" sh -c "[ -n '$left' ] && ! kill -0 '$left' 2>/dev/null"
+check "...and named in the record" grep -q "^ *$left .*sleep 120" "$T/leaves/l@help@ws.compare.timeout"
+check "...and nothing is started after it" [ "$(tail -1 "$T/ws.seen" | sed 's/.* args=//')" = help ]
+# Something that is still there after TERM and KILL: said, not passed over.
+out=$(PS_SHOWS_ONE_LEFT=1 bench --label u --out "$T/unstopped" --runs 3 --deadline 1 -- 'help|help' 2>&1)
+check "a session that cannot be emptied fails the run" [ $? -eq 1 ]
+check "...and it does not say it was stopped" sh -c '! grep -q "was stopped" <<<"$1" && grep -q "NOT ALL OF IT COULD BE STOPPED" <<<"$1"' _ "$out"
+check "...and names what is left" grep -q '^  4999999 S$' <<<"$out"
 start=$SECONDS
 out=$(HYPERFINE_STALLS=1 bench --label h --out "$T/nine" --runs 3 --deadline 2 -- 'help|help' 2>&1)
 check "a hyperfine that does not finish fails the run" [ $? -eq 1 ]
@@ -208,7 +245,8 @@ check "a later run into the same directory that finishes leaves no record of a s
 start=$SECONDS
 WS_VERSION_STALLS=1 bench --label v --out "$T/thirteen" --runs 3 --deadline 2 -- 'help|help' >/dev/null 2>&1
 check "a version that is never answered fails the run" [ $? -eq 1 ]
-check "...and says so in the host file" grep -q '^ws: (did not answer within 2 s)$' "$T/thirteen/v@host.txt"
+check "...there, before anything is timed" [ ! -e "$T/thirteen/v@host.txt" ] && [ -z "$(find "$T/thirteen" -name '*.json')" ]
+check "...with the record of it" grep -q 'not finished after 2 s' "$T/thirteen/v@host-ws.timeout"
 
 # Interrupted from outside (a person's Ctrl-C reaches only this script: what it started is
 # in sessions of its own), it takes what it has running with it.
@@ -240,7 +278,7 @@ if [ -n "$real" ] && "$real" --help 2>/dev/null | grep -q -- '--output'; then
   check "with the real hyperfine, a timed program that does not finish fails the run" [ $? -eq 1 ]
   check "...within the deadline" [ $((SECONDS - start)) -lt 90 ]
   check "...after the comparison had passed" grep -q '^help: ws exit=0' "$T/eleven/t@compare.txt"
-  check "...and says it was hyperfine's run that was stopped" grep -q 't@help@ws did not finish within 3 s and was stopped' <<<"$out"
+  check "...and says it was hyperfine's run that was stopped" grep -q 't@help@ws: not finished within 3 s' <<<"$out"
   check "...with hyperfine and the program under it written down" grep -q 'ws help' "$T/eleven/t@help@ws.timeout"
   sleep 1
   left=0
