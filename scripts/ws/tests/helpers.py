@@ -15,11 +15,10 @@ WS = Path(__file__).resolve().parent.parent
 REPO = WS.parent.parent
 sys.path.insert(0, str(WS))
 
-# How a test runs ws as a program. Normally this interpreter and ws.py, which serve what the
-# ws binary (crates/ws) forwards (open, runs and the rest) and, until their Python is
-# deleted, what it has just taken over (the palette, health, the usage text). With WS_BIN
-# set, the same black-box tests run through that binary instead: what it has ported it
-# answers itself, the rest it hands back to this Python and this ws.py.
+# How a test runs ws as a program. Normally this interpreter and ws.py, which serve only
+# what the ws binary (crates/ws) forwards (open, runs and the rest). With WS_BIN set, the
+# same black-box tests run through that binary instead: what it has ported it answers
+# itself, the rest it hands back to this Python and this ws.py.
 WS_BIN = os.environ.get("WS_BIN")
 if WS_BIN:
     WS_CMD = [WS_BIN]
@@ -27,9 +26,10 @@ if WS_BIN:
     os.environ.setdefault("WS_FORWARD_SCRIPT", str(WS / "ws.py"))
 else:
     WS_CMD = [sys.executable, str(WS / "ws.py")]
-# ws.py has no copy of the commands the binary owns (edit, diff, status, record, update,
-# baseline, apply, reconcile): run by itself it sends them to this host's active ws, which
-# a scratch home does not have. A test that runs one of them as a program needs the binary.
+# ws.py has no copy of what the binary owns (the dotfile commands, completion, help,
+# actions, health, the palette, its previews and the usage text): run by itself it sends
+# them to this host's active ws, which a scratch home does not have. A test that runs one of
+# them as a program needs the binary.
 needs_binary = unittest.skipUnless(WS_BIN, "needs the ws binary (WS_BIN)")
 
 

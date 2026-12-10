@@ -9,8 +9,13 @@
 # as it is; its Python is deleted only after that binary is pinned. So the two lists need
 # not be equal, but:
 #
-# - every PORTED command is NATIVE (or ws.py would send it to a binary that has no such
-#   command of its own);
+# - every PORTED name is NATIVE, or one of the binary's ROUTES (what it serves that is not
+#   a command name: the palette, `_preview`, the usage text), or ws.py would send it to a
+#   binary that has no such thing of its own;
+# - every route is PORTED: cli.py has no branch for a route (they are not command names),
+#   so one that is not handed to the binary would be served by nobody;
+# - no route is one of cli.py's SUBCOMMANDS: a route's name is a search word like any other
+#   (`ws palette` searches for "palette"), and as a subcommand it would stop being one;
 # - every NATIVE command that is not PORTED still has its branch in cli.py (or nothing
 #   would serve it for a shell running ws.py, or for an older binary that forwards it), and
 #   where that branch loads a module named after the command, the module is there;
@@ -19,9 +24,8 @@
 #
 # This is a necessary condition, read from text. It does not show that a branch's code
 # works: a deletion is justified by the deployed pin, the dependency audit and the suites
-# (phase 2 plan, section 6a). The three routes that are not command names (`_preview`, the
-# palette, `--help`) are not expressed here yet; the change that restructures the
-# dispatcher around routes (plan, section 6b) extends this rule with them.
+# (phase 2 plan, section 6a). That each route reaches the binary, with its arguments, is
+# held by the Python suite (test_commands.py, test_wrappers.py).
 #
 # Prints one line per problem and exits 1; nothing and 0 when the lists agree.
 set -u
@@ -37,14 +41,29 @@ ported=$(sed -n 's/^PORTED = frozenset({\(.*\)})$/\1/p' "$core" | tr -d '" ' | t
 # COMPLETED and SUBCOMMANDS, each `NAME = ( … )` over one or more lines, taken together.
 subcommands=$(sed -n '/^\(COMPLETED\|SUBCOMMANDS\) = (/,/)$/p' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort -u)
 native=$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' "$rust" | grep -vE '^\s*//' | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort)
+# `pub const ROUTES: &[&str] = &[ ... ];`, on one line or several (a binary before 0.1.14
+# has none). A declaration that is there and gives no name is a failure, not "no routes".
+routes_text=$(awk '/^pub const ROUTES: &\[&str\] = &\[/ { on = 1 } on { print } on && /\];/ { exit }' "$rust" | sed 's|//.*||')
+routes=$(grep -oE '"[A-Za-z0-9_-]+"' <<<"$routes_text" | tr -d '"' | sort)
+# cli.py's own list of them, `ROUTES = ( ... )` on one line.
+py_routes=$(sed -n 's/^ROUTES = (\(.*\))$/\1/p' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort)
 [ -n "$ported" ] || bad "$core: no \`PORTED = frozenset({...})\` on one line"
 [ -n "$native" ] || bad "$rust: no \`pub const NATIVE: &[&str] = &[ ... ];\`"
+[ -z "$routes_text" ] || [ -n "$routes" ] || bad "$rust: \`pub const ROUTES\` is declared and no name could be read from it"
+[ "$routes" = "$py_routes" ] || bad "cli.rs ROUTES ($(tr '\n' ' ' <<<"$routes")) and cli.py ROUTES ($(tr '\n' ' ' <<<"$py_routes")) are not the same names"
 [ "$problems" -eq 0 ] || exit 1
 
 while IFS= read -r name; do
-  grep -qxF -- "$name" <<<"$native" ||
-    bad "PORTED names \`$name\`, which is not in cli.rs NATIVE: a shell still running ws.py would send it to a binary that does not have it"
+  grep -qxF -- "$name" <<<"$native" || grep -qxF -- "$name" <<<"$routes" ||
+    bad "PORTED names \`$name\`, which is not in cli.rs NATIVE or ROUTES: a shell still running ws.py would send it to a binary that does not have it"
 done <<<"$ported"
+while IFS= read -r name; do
+  [ -n "$name" ] || continue
+  grep -qxF -- "$name" <<<"$ported" ||
+    bad "\`$name\` is one of the binary's ROUTES and is not in PORTED: cli.py has no branch for a route, so nothing would serve it"
+  ! grep -qxF -- "$name" <<<"$subcommands" ||
+    bad "\`$name\` is one of the binary's ROUTES and one of cli.py's SUBCOMMANDS: as a command name it would no longer be a search word"
+done <<<"$routes"
 
 # The dispatcher's branches: `if cmd == "name":` and `if cmd in ("a", "b"):`.
 served=$(grep -E '^\s*(el)?if cmd (== "|in \()' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort -u)

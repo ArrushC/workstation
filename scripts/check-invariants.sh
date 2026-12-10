@@ -2823,10 +2823,11 @@ PY
     bad "config.toml pins ws ${pin:-nothing}, and the shells' ws starts the binary: it must pin 0.1.9 or later first (the Windows forwarder)"
     errs=$((errs + 1))
   fi
-  # The bridge for shells opened before the switch: ws.py takes every ported command to the
-  # binary. Its list (PORTED) is what the Python no longer has, the binary's (NATIVE) what it
-  # runs itself: every ported command is native, and a native command that is not ported yet
-  # is still served by cli.py (scripts/lib/ws-ported.sh; scripts/test-ws-ported.sh).
+  # The bridge for shells opened before the switch: ws.py takes everything ported to the
+  # binary. Its list (PORTED) is what the Python no longer has, the binary's (NATIVE, and
+  # ROUTES for what is not a command name) what it serves itself: every ported name is the
+  # binary's, a native command that is not ported yet is still served by cli.py, and no
+  # route is a command name (scripts/lib/ws-ported.sh; scripts/test-ws-ported.sh).
   local line
   while IFS= read -r line; do
     [ -n "$line" ] || continue

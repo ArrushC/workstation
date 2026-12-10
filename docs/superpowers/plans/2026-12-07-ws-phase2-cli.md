@@ -248,7 +248,9 @@ does it hand a ported command to the binary. So when the palette's Python is del
 adding names to `PORTED` is not enough: four routes do not pass through a command name.
 
 **Routes.** Before any route that is not a command name is ported (so before stage 2.3's
-deletion, as a repository-only change to `cli.py` with its own tests and its own review),
+deletion, as a repository-only change to `cli.py` with its own tests and its own review;
+as built, the owner authorised the restructuring and the deletion as one repository-only
+pull request, reviewed together, 2026-12-10),
 the dispatcher is restructured to name the route of an invocation first, before it does
 anything else, and to make every later decision on the route. Stage 2.0 does not touch the
 dispatcher. The routes:
@@ -441,6 +443,14 @@ for itself is asked about (the Python did not ask). A curated id may not begin `
 up a command the checking binary forwards, or hands over a route it lacks, is refused.
 The Python dispatcher's restructuring around routes (section 6b) is still to do, before
 step 4, as written there.
+
+*Step 4, as built (2026-12-10, repository only; evidence, "Stage 2.3 cleanup"):* done
+together with the restructuring, in one change, after the owner accepted 0.1.14 on the
+three hosts. `cli.route` names the route first; `PORTED` has `health`, `palette`,
+`_preview` and `usage`; `palette.py`, `catalog.py`, the `health` branch and the usage text
+are deleted, with four helpers only they used. The 87 cases are recorded cases against the
+Python's 156 snapshots. Each cell of section 6b's table is a test (`test_commands.py`
+in-process, `test_wrappers.py` through the old wrapper fixtures).
 
 ### 2.4 `ws open` (release)
 

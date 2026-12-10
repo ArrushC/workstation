@@ -159,6 +159,7 @@ class Isolated(Scratch):
 @unittest.skipUnless(FZF, "fzf not installed")
 class Pickers(Isolated):
 
+    @needs_binary
     def test_palette_asks_before_a_change(self) -> None:
         self.fake_mise(log=self.log)
         t = self.tty("rebuild", "python")
@@ -178,6 +179,7 @@ class Pickers(Isolated):
         self.assertEqual(t.wait(), 0)
         self.assertIn(f"-C {self.home} run python-env --rebuild", self.log.read_text())
 
+    @needs_binary
     def test_palette_escape(self) -> None:
         self.fake_mise(log=self.log)
         t = self.tty()

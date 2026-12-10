@@ -339,14 +339,26 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   answers (`tests/phase2.rs` `RECORDED`; `WS_BLESS` leaves those snapshots alone). The catalogue
   (`palette/catalog.rs`: the action model, `actions.toml`, mise's tasks, `ws help`, `ws actions`) is
   native from 0.1.13; the Python's `help` and `actions` branches and `help_text` are deleted
-  (`PORTED`), while `catalog.py` and `palette.py` stay until 0.1.14 is deployed and accepted; tables
+  (`PORTED`); tables
   are read in the file's order (`toml`'s `preserve_order`), descriptions are folded by a port of
   Python's `textwrap` held to a record of it (`tests/fixtures/phase2/wrap.json`), and nothing there
   runs an action. The palette (`palette/picker.rs`), fzf's preview callback (`preview.rs`), running
   a pick (`dispatch.rs`), the docs viewer (`docs.rs`), `ws health` (`health.rs`) and the usage text are
   native from 0.1.14 (`cli.rs` `NATIVE` has `health`; `ROUTES` names the three that are not commands:
-  `palette`, `_preview`, `usage`), with their Python left as it is until that release is deployed and
-  accepted. `dispatch::validate` is the only way to a `Plan`, and only a `Plan` is run: the catalogue
+  `palette`, `_preview`, `usage`), and their Python (`palette.py`, `catalog.py`, the `health` branch,
+  the usage text) is deleted (after 0.1.14 was deployed and accepted, 2026-12-10): `PORTED` has
+  `health` and the three route names, and their 87 differential cases are `RECORDED` against the
+  Python's 156 snapshots (`none_of_stage_2_3s_cases_or_records_has_been_dropped`). What is left of
+  `cli.py` names an invocation's route first (`cli.route`: no words or a first word that is no
+  subcommand is `palette`, `_preview`, `-h`/`--help` is `usage`, else the subcommand) and decides
+  everything on it: a route the starting binary lists (`WS_NATIVE`) goes back to it; one in `PORTED`
+  that the starting binary does not list is refused with 127 (that binary is too old: never sent to
+  the pointer on its behalf, never looped); with no binary behind it, `PORTED` goes to the pointer,
+  and 127 naming the update when there is none. The arguments go on unchanged. No name is added to
+  or removed from `SUBCOMMANDS` while `ws.py` exists, and no route name is ever in it
+  (`scripts/lib/ws-ported.sh`). Rolling back the binary needs the checkout rolled back with it: an
+  older release forwards the palette to Python that is gone, and its gate (which reads only
+  `SUBCOMMANDS`) does not see that. `dispatch::validate` is the only way to a `Plan`, and only a `Plan` is run: the catalogue
   model lists a faulty action, it never authorises one. A picker's rows are numbered and only a
   row is read back, as fzf's whole output (`ui::fzf_row`, which ends fzf's options with
   `--no-print-query --no-multi --no-print0`); a `change` is only ever `run`, `task`, `ws` or `insert`,
