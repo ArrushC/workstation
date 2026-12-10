@@ -256,7 +256,7 @@ def native(argv: list[str], said: str) -> int:
                 status = child.wait()
                 break
             except KeyboardInterrupt:
-                # Only where the interrupt could not be held (below): the wait goes on.
+                # Reached where the interrupt could not be held (below): the wait goes on.
                 continue
     finally:
         _release_interrupt(held)
@@ -296,8 +296,12 @@ def _hold_interrupt() -> object:
 
     What is still open, and small: an interrupt before this is called (Python starting up)
     ends this program before any binary is started, with 130; one after the status is in
-    hand and the handler is back, before this program has exited, ends it with 130 where
-    the binary's own status would have been returned. A hang-up or a termination signal to
+    hand and the handler is back, before this program has exited, ends it (with 130, or
+    by the signal itself if it lands while the message is printed: a shell says 130 either
+    way) where the binary's own status would have been returned. A program that started
+    this one with the system's default for the interrupt (not Python's handler: `ws.py`
+    never is) used to be ended by it at once, and now waits for the binary like any other.
+    A hang-up or a termination signal to
     this program alone ends it and leaves the binary running, as it always did."""
     try:
         previous = signal.getsignal(signal.SIGINT)
