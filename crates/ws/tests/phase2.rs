@@ -1592,10 +1592,22 @@ const TOML_REASON: &[&str] = &["complete-open-broken-prefs"];
 /// as often. Held: that there are exactly this many lines, each of the one shape, and
 /// everything else. Excused: the parser's wording, in each.
 /// (On Windows nothing holds workspaces, so the second reading is never made: once.)
-const TOML_REASON_REPEATED: &[(&str, usize)] = &[(
-    "open-ro-list-broken-prefs",
-    if cfg!(windows) { 1 } else { 2 },
-)];
+const TOML_REASON_REPEATED: &[(&str, usize)] = &[
+    (
+        "open-ro-list-broken-prefs",
+        if cfg!(windows) { 1 } else { 2 },
+    ),
+    (
+        "open-ro-list-prefs-with-bom",
+        if cfg!(windows) { 1 } else { 2 },
+    ),
+    // A preview reads it for the project, for what holds workspaces, and for which are
+    // live: three times.
+    (
+        "open-ro-preview-prefs-with-bom",
+        if cfg!(windows) { 1 } else { 3 },
+    ),
+];
 
 /// `stderr` as `count` lines of the one shape, the reason replaced in each.
 fn without_toml_reasons(stderr: &str, count: usize) -> Result<String, String> {

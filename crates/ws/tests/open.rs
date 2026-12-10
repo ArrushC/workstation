@@ -578,6 +578,12 @@ fn shapes(world: &World) {
             ),
         );
     }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        world.root.join("nowhere/at all"),
+        world.root.join("home/dangling"),
+    )
+    .unwrap();
     world.stand_in("hc");
     world.write("fake/hc.stdout", "{\"terminals\": []}\n");
 }
@@ -635,6 +641,11 @@ fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
     .collect();
     if cfg!(unix) {
         paths.push(world.root.join("home/through/linked-project"));
+        // A link that leads nowhere is followed all the same, as the Python follows it:
+        // the name is of where it points, and of what is asked for beyond it.
+        for path in ["home/dangling", "home/dangling/x", "home/dangling/.."] {
+            paths.push(world.root.join(path));
+        }
     }
     let asked: Vec<String> = paths
         .iter()
@@ -721,6 +732,15 @@ fn a_path_that_is_not_utf8_is_named_from_its_own_bytes() {
     let seen = world.binary_alone("zsh", &["open", "--list"]);
     assert_eq!(seen.code, 0, "{seen:#?}");
     assert!(seen.out.contains(&ours), "{}", seen.out);
+    // The path and the label are written as the filesystem has them, byte for byte.
+    for form in ["--list", "--names"] {
+        let out = world.command("zsh", &["open", form]).output().unwrap();
+        assert!(
+            out.stdout.windows(odd.len()).any(|w| w == odd.as_bytes()),
+            "{form}: {:?}",
+            out.stdout
+        );
+    }
 }
 
 // --- argument resolution -------------------------------------------------------------------

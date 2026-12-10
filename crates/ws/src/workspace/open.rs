@@ -159,14 +159,10 @@ fn listing(names: bool) -> Result<Vec<u8>, String> {
             out.push(b'\n');
         } else {
             let state = sessions::state_words(sessions::state_of(&live, &named.session));
-            out.extend_from_slice(
-                format!(
-                    "{state:<30} {:<32} {}\n",
-                    named.session,
-                    discover::tilde(&named.project.path)
-                )
-                .as_bytes(),
-            );
+            // (The path as the filesystem has it, as the label is in `--names`.)
+            out.extend_from_slice(format!("{state:<30} {:<32} ", named.session).as_bytes());
+            out.extend_from_slice(&discover::tilde_bytes(&named.project.path));
+            out.push(b'\n');
         }
     }
     Ok(out)
@@ -343,10 +339,11 @@ fn preview(given: &str) -> Result<Vec<u8>, String> {
     };
     let editor = match prefs.get("editor") {
         value if toml_truthy(value) => value.map(python_str).unwrap_or_default(),
-        _ => std::env::var("EDITOR")
-            .ok()
+        _ => std::env::var_os("EDITOR")
             .filter(|editor| !editor.is_empty())
-            .unwrap_or_else(|| "default".to_string()),
+            .map_or("default".to_string(), |editor| {
+                editor.to_string_lossy().into_owned()
+            }),
     };
     lines.push(format!("held by: {held}   editor: {editor}"));
     if mux == Mux::Zellij {

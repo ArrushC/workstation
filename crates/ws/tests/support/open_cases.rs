@@ -177,6 +177,13 @@ fn broken_prefs(world: &World) {
     world.write("cfg/projects.toml", "roots = [\n");
 }
 
+/// `projects.toml` begins with a byte order mark: not TOML to the Python, which says so
+/// and ignores the file (its `mux` with it).
+fn prefs_with_a_byte_order_mark(world: &World) {
+    with_both(world);
+    world.write("cfg/projects.toml", "\u{feff}mux = \"zellij\"\n");
+}
+
 fn registry_not_json(world: &World) {
     workspaces(world);
     world.write("state/workspaces.json", "{ not json\n");
@@ -420,6 +427,16 @@ pub const CASES: &[Case] = &[
         hc_terminals_not_a_list
     ),
     case!("open-ro-list-broken-prefs", ["--list"], broken_prefs),
+    case!(
+        "open-ro-list-prefs-with-bom",
+        ["--list"],
+        prefs_with_a_byte_order_mark
+    ),
+    case!(
+        "open-ro-preview-prefs-with-bom",
+        ["--preview", "../../projects/alpha"],
+        prefs_with_a_byte_order_mark
+    ),
     case!(
         "open-ro-list-registry-not-json",
         ["--list"],

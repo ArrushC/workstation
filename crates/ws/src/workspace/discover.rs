@@ -104,7 +104,14 @@ pub fn load_prefs() -> toml::Table {
     };
     let parsed = String::from_utf8(text)
         .map_err(|_| "not UTF-8".to_string())
-        .and_then(|text| toml::from_str::<toml::Table>(&text).map_err(|e| reason(&e)));
+        .and_then(|text| {
+            // A byte order mark is not TOML to the Python, which ignores the whole file for
+            // it; this must not read preferences that `ws open` then does not have.
+            if text.starts_with('\u{feff}') {
+                return Err("begins with a byte order mark (at byte 0)".to_string());
+            }
+            toml::from_str::<toml::Table>(&text).map_err(|e| reason(&e))
+        });
     match parsed {
         Ok(table) => table,
         Err(why) => {
@@ -132,6 +139,28 @@ pub fn tilde(path: &Path) -> String {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
         Ok(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
         Err(_) => path.display().to_string(),
+    }
+}
+
+/// `tilde`, as the bytes of the path itself: a name that is not UTF-8 is written as it is.
+pub fn tilde_bytes(path: &Path) -> Vec<u8> {
+    let whole = || path.as_os_str().as_encoded_bytes().to_vec();
+    let Ok(home) = paths::home() else {
+        return whole();
+    };
+    match path.strip_prefix(&home) {
+        Ok(rest) if rest.as_os_str().is_empty() => b"~".to_vec(),
+        Ok(rest) => {
+            let mut out = b"~/".to_vec();
+            out.extend(
+                rest.as_os_str()
+                    .as_encoded_bytes()
+                    .iter()
+                    .map(|byte| if *byte == b'\\' { b'/' } else { *byte }),
+            );
+            out
+        }
+        Err(_) => whole(),
     }
 }
 
@@ -273,11 +302,33 @@ pub fn output_within(mut command: Command, limit: Duration) -> Option<String> {
 /// `path` resolved as far as it exists, the rest kept as written (`.` dropped, `..`
 /// stepping back): what Python's `Path.resolve()` gives for a path that is not all there.
 pub fn resolve_loosely(path: &Path) -> PathBuf {
+    resolve_loosely_within(path, 40)
+}
+
+/// `resolve_loosely`, following no more than `links` links that lead nowhere.
+fn resolve_loosely_within(path: &Path, links: u32) -> PathBuf {
     // The longest leading part that is there, resolved; then what follows it, as written.
     let parts: Vec<Component> = path.components().collect();
     for kept in (1..=parts.len()).rev() {
         let leading: PathBuf = parts[..kept].iter().collect();
         let Some(mut out) = resolve(&leading) else {
+            // A link whose target is not there is still followed (Python follows it): the
+            // path goes on from where the link points, with what came after it.
+            if links > 0
+                && leading
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                && let Ok(target) = std::fs::read_link(&leading)
+            {
+                let mut onward = match leading.parent() {
+                    Some(parent) if !target.is_absolute() => parent.join(target),
+                    _ => target,
+                };
+                for part in &parts[kept..] {
+                    onward.push(part);
+                }
+                return resolve_loosely_within(&onward, links - 1);
+            }
             continue;
         };
         for part in &parts[kept..] {
