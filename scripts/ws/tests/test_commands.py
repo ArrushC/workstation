@@ -321,8 +321,11 @@ exit 9
         for argv in (["status"], [], ["health"]):
             for f in (started, finished):
                 f.unlink(missing_ok=True)
+            # (A test run started in the background has the interrupt ignored, and what is
+            # ignored stays ignored in every program started from it: put back for this one.)
             p = subprocess.Popen([sys.executable, str(REPO / "scripts/ws/ws.py"), *argv], env=env, start_new_session=True,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                 preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
             try:
                 deadline = time.monotonic() + 30
                 while not started.exists() and time.monotonic() < deadline:
