@@ -73,7 +73,7 @@ The full, always-current inventory of what's installed (with versions) is below.
 <!-- regenerated on config*.toml edits by .claude/hooks/sync-tool-memory.sh; run `wsa` to deploy -->
 
 ### Tools for both OSes (config.toml; Windows-only entries carry os)
-- `workstation` 0.1.14
+- `workstation` 0.1.15
 - `starship` 1.27.0
 - `process-compose` 1.124.0
 - `restic` 0.20.0
