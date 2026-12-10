@@ -408,7 +408,7 @@ fn a_preview_asks_its_questions_and_starts_nothing_else() {
         let mise = &seen.calls["mise"];
         assert_eq!(mise.lines().count(), 1, "{mise:?}");
         assert!(
-            mise.starts_with(
+            mise.replace('\\', "/").starts_with(
                 "tasks\tls\t--local\t--json\tNO_COLOR=1\tcwd=<ROOT>/home/projects/main"
             ),
             "{mise:?}"
@@ -820,7 +820,8 @@ fn a_word_resolves_to_what_the_python_resolves_it_to() {
                 .trim()
                 .replace(worlds::ROOT, &world.root.display().to_string());
             let real = if let Some(rest) = path.strip_prefix("~/") {
-                world.home().join(rest)
+                // (Part by part: the listing writes `/` on every system.)
+                rest.split('/').fold(world.home(), |at, part| at.join(part))
             } else {
                 PathBuf::from(&path)
             };
