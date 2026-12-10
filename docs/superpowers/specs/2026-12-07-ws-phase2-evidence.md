@@ -3124,8 +3124,8 @@ changed.
 
 ### Differential and regression results
 
-84 differential cases (`tests/support/open_cases.rs`), the Python alone in one world and
-the binary in another: 24 of `--list`, 6 of `--names`, 30 of `--preview`, 24 of forms
+86 differential cases (`tests/support/open_cases.rs`), the Python alone in one world and
+the binary in another: 25 of `--list`, 6 of `--names`, 31 of `--preview`, 24 of forms
 that must be forwarded. Compared in each: stdout, stderr, the exit status, every call to
 a stand-in with its arguments and `NO_COLOR`, the shell hand-back (none), and the whole
 world afterwards against a pristine one (nothing written). All agree on Linux and on
@@ -3150,7 +3150,7 @@ preferences keyed by `~/…` and by an absolute path; an editor from the prefere
 quoting); a project's tasks, more than twenty, hidden and global ones left out, a trust
 failure, another failure, output that is not JSON or not a list, no mise at all; colour.
 
-`tests/open.rs` (13 tests) holds what two worlds cannot: the parser and the boundary
+`tests/open.rs` (14 tests) holds what two worlds cannot: the parser and the boundary
 (above); identity; `resolve` against the Python's over 22 words; **the actual callback**:
 a Python picker (forwarded `ws open`, a person present, a stand-in fzf) asks the program
 that started it for the preview of the row chosen, which is this binary's native preview,
@@ -3165,7 +3165,7 @@ health and usage records; the Rust suite (17 test binaries) on Linux; the Python
 (111, none skipped) and Nushell's (54) through the new binary; the Python's own workspace
 tests, which are not touched.
 
-**No snapshots yet.** The 84 cases compare the two programs live and keep no record of
+**No snapshots yet.** The 86 cases compare the two programs live and keep no record of
 the Python's answers (`Snapshot::None`): a session name's digits differ by operating
 system and by directory, so a record needs a run on Windows too. They are to be taken
 with 2.4b's, before the Python's `open` is removed (2.4c).
