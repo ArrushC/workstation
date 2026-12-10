@@ -48,20 +48,80 @@ class Commands(Scratch):
                 self.assertEqual(code, 0)
 
 
-DELETED = ("apply", "reconcile", "baseline", "dotfiles", "diffs", "commands")
+DELETED = ("apply", "reconcile", "baseline", "dotfiles", "diffs", "commands", "palette", "catalog")
+# What the binary of each release listed as its own when it started this program (WS_NATIVE).
+COMMANDS_0_1_13 = ("edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions")
+LISTED_0_1_14 = (*COMMANDS_0_1_13, "health", "palette", "_preview", "usage")
+# Every kind of invocation, with the route it must take (phase 2 plan, section 6b). The
+# words are chosen to be awkward: a search word that is a route's name, a search word that
+# is a command's name in another case, a command after a search word, an empty word, spaces.
+INVOCATIONS = (
+    ([], "palette"),
+    (["rebuild", "python"], "palette"),
+    (["two words", "", "x"], "palette"),
+    (["palette"], "palette"),
+    (["usage", "--help"], "palette"),
+    (["Health"], "palette"),
+    (["frobnicate", "health", "--report"], "palette"),
+    (["--version"], "palette"),
+    (["-x"], "palette"),
+    (["_preview"], "_preview"),
+    (["_preview", "/a dir/p", "17"], "_preview"),
+    (["_preview", "/a dir/p", "--safe", "a b"], "_preview"),
+    (["-h"], "usage"),
+    (["--help"], "usage"),
+    (["--help", "health"], "usage"),
+    (["health"], "health"),
+    (["health", "--report"], "health"),
+    (["health", "--help"], "health"),
+    (["update", "--yes"], "update"),
+    (["status", "--json"], "status"),
+    (["help", "two words"], "help"),
+    (["complete", "open", ""], "complete"),
+)
+STILL_PYTHON = ("backup", "bench", "debug", "open", "resume", "runs", "services")
 
 
 class NativeDispatch(Scratch):
-    """Commands the ws binary owns (cli.rs NATIVE) reach it through cli.main and nowhere
-    else, and nothing that remains here could run one itself."""
+    """What the ws binary owns (its commands, cli.rs NATIVE, and the three routes that are
+    not commands, ROUTES) reaches it through cli.main and nowhere else, whoever started
+    this program, and nothing that remains here could serve any of it."""
 
     def setUp(self) -> None:
         super().setUp()
         self.calls = self.state / "binary.calls"
-        self.binary = str(self.fake("ws-binary", f'printf "%s|%s\\n" "$*" "$WS_DISPATCH_DEPTH" >> "{self.calls}"; exit 5'))
+        # One JSON line a start: the arguments as received (so their boundaries show), the
+        # hand-off count, and what the shell's wrapper passed down.
+        recorder = self.write(self.root / "recorder.py", (
+            "import json, os, sys\n"
+            f"open(r'{self.calls}', 'a').write(json.dumps({{'argv': sys.argv[1:], 'depth': os.environ.get('WS_DISPATCH_DEPTH'), "
+            "'out': os.environ.get('WS_OUT'), 'shell': os.environ.get('WS_SHELL'), 'self': os.environ.get('WS_SELF'), "
+            "'native': os.environ.get('WS_NATIVE')}) + '\\n')\n"
+            "sys.exit(int(os.environ.get('RECORDER_EXIT', '5')))\n"))
+        self.binary = str(self.fake("ws-binary", f'exec "{sys.executable}" "{recorder}" "$@"'))
 
-    def started_by_the_binary(self, native=tuple(sorted(core.PORTED)), depth: int = 1):
+    def started_by_the_binary(self, native=LISTED_0_1_14, depth: int = 1):
         return mock.patch.multiple(core, BINARY=self.binary, BINARY_NATIVE=frozenset(native), DEPTH=depth)
+
+    def started_by_nothing(self):
+        return mock.patch.multiple(core, BINARY=None, BINARY_NATIVE=frozenset(), DEPTH=0, IS_WINDOWS=False)
+
+    def a_pointer(self) -> None:
+        pointer = self.home / ".local/bin/ws"
+        self.write(pointer, f'#!/bin/sh\nRECORDER_EXIT=6 exec "{self.binary}" "$@"\n', 0o755)
+
+    def seen(self) -> list[dict]:
+        return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
+
+    def quietly(self, argv: list[str]) -> tuple[int, str, str]:
+        from contextlib import redirect_stderr
+
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+            try:
+                rc = cli.main(list(argv))
+            except SystemExit as error:  # argparse's --help
+                rc = error.code
+        return rc, out.getvalue(), err.getvalue()
 
     def test_nothing_that_remains_needs_what_is_deleted(self):
         # Every Python file that stays, parsed: no import of a deleted module anywhere in it
@@ -73,7 +133,7 @@ class NativeDispatch(Scratch):
         for name in DELETED:
             self.assertFalse((ws / "wslib" / f"{name}.py").exists(), name)
         files = [ws / "ws.py", *sorted((ws / "wslib").glob("*.py")), *sorted((ws / "tests").glob("*.py"))]
-        self.assertGreater(len(files), 20)
+        self.assertGreater(len(files), 18)
         for file in files:
             for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
                 where = f"{file.relative_to(REPO)}:{getattr(node, 'lineno', 0)}"
@@ -91,138 +151,178 @@ class NativeDispatch(Scratch):
                 elif isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in ("import_module", "__import__"):
                     # One dynamic import, and the names it is given are these four.
                     self.assertEqual(file.name, "cli.py", where)
+                elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ("ui", "core"):
+                    # Nothing that stays calls a helper that went with the palette.
+                    self.assertNotIn((node.value.id, node.attr), (("ui", "confirm"), ("ui", "pager"), ("core", "shell_name"), ("core", "mise")), where)
         source = (ws / "wslib/cli.py").read_text(encoding="utf-8")
         self.assertEqual(source.count("import_module("), 1)
         self.assertIn('if cmd in ("runs", "bench", "resume", "backup"):\n        from importlib import import_module', source)
+        # The four modules that one dynamic import can name are there.
+        for name in ("runs", "bench", "resume", "backup"):
+            self.assertTrue((ws / "wslib" / f"{name}.py").is_file(), name)
 
-    def test_every_native_command_is_dispatched_only_by_the_choke_point(self):
-        # Each of them, whatever follows it, goes to the binary from cli.main.
-        for cmd in sorted(core.PORTED):
-            with self.started_by_the_binary():
-                rc = cli.main([cmd, "--anything", "two words"])
-            self.assertEqual(rc, 5, cmd)
-            self.assertEqual(self.calls.read_text().splitlines()[-1], f"{cmd} --anything two words|2")
-        self.assertEqual(len(self.calls.read_text().splitlines()), len(core.PORTED))
-        # And each is one the binary has (cli.rs NATIVE); the binary may have more, still
-        # served here until its release is pinned (scripts/lib/ws-ported.sh).
+    def test_the_lists_say_who_serves_what(self):
+        # PORTED is what this program no longer has: every name in it is the binary's (a
+        # command in cli.rs NATIVE or a route in ROUTES), the routes are the binary's three
+        # by the same names, no route is a command name (it would stop being a search word),
+        # and every command is either the binary's or one this program still serves.
         rust = (REPO / "crates/ws/src/cli.rs").read_text(encoding="utf-8")
-        native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
-        self.assertLessEqual(set(core.PORTED), set(re.findall(r'"([^"]+)"', native.group(1))))
+        listed = lambda name: tuple(re.findall(r'"([^"]+)"', re.search(rf"pub const {name}: &\[&str\] = &\[(.*?)\];", rust, re.S).group(1)))  # noqa: E731
+        native, routes, forwarded = listed("NATIVE"), listed("ROUTES"), listed("FORWARDED")
+        self.assertEqual(cli.ROUTES, routes)
+        self.assertEqual(set(core.PORTED), set(native) | set(routes))
+        self.assertEqual(set(LISTED_0_1_14), set(native) | set(routes))
+        self.assertFalse(set(cli.ROUTES) & set(cli.SUBCOMMANDS))
+        self.assertEqual(set(cli.SUBCOMMANDS), set(native) | set(forwarded))
+        self.assertEqual(tuple(sorted(forwarded)), STILL_PYTHON)
+        self.assertFalse(set(STILL_PYTHON) & set(core.PORTED))
+        # The usage text and the palette's own words are not in this program any more.
+        self.assertFalse(hasattr(cli, "USAGE"))
 
-    def test_a_native_command_goes_to_the_binary_when_the_binary_started_python(self):
-        with self.started_by_the_binary(native=("status", "update")):
-            rc = cli.main(["status", "--json"])
-        self.assertEqual(rc, 5)
-        self.assertEqual(self.calls.read_text(), "status --json|2\n")
+    def test_the_route_of_every_kind_of_invocation(self):
+        for argv, want in INVOCATIONS:
+            self.assertEqual(cli.route(list(argv)), want, argv)
+        for command in cli.SUBCOMMANDS:
+            self.assertEqual(cli.route([command, "anything"]), command)
+        # Decided by the first word alone, exactly as written: no prefix, no other case.
+        for word in ("health ", "HEALTH", "heal", "-help", "--Help", "_previews", " _preview", "open\n"):
+            self.assertEqual(cli.route([word]), "palette", repr(word))
 
-    def test_started_directly_a_native_command_goes_to_the_pointer(self):
-        # No binary started this program (a shell opened before the wrappers switched): the
-        # command goes to this host's active ws, and with none there it says how to get one.
-        from contextlib import redirect_stderr
+    def test_started_by_a_binary_that_lists_it_everything_ported_goes_back_to_it_as_it_came(self):
+        # 0.1.14 and later: the routes and health are in what the binary listed. Each
+        # invocation is handed back once, with exactly its arguments (none, an empty one and
+        # one with spaces included), one hand-off counted, the binary's own exit status
+        # returned, and the shell's hand-back file and name still in the environment.
+        os.environ["WS_OUT"] = str(self.root / "hand back")
+        os.environ["WS_SHELL"] = "nu"
+        for argv, want in INVOCATIONS:
+            self.calls.unlink(missing_ok=True)
+            with self.started_by_the_binary():
+                rc, out, err = self.quietly(argv)
+            self.assertEqual((rc, out, err), (5, "", ""), argv)
+            self.assertEqual(self.seen(), [{"argv": list(argv), "depth": "2", "out": str(self.root / "hand back"),
+                                            "shell": "nu", "self": None, "native": None}], want)
+        for command in sorted(set(core.PORTED) - set(cli.ROUTES)):
+            self.calls.unlink(missing_ok=True)
+            with self.started_by_the_binary():
+                self.assertEqual(self.quietly([command, "--anything", "two words"])[0], 5, command)
+            self.assertEqual([c["argv"] for c in self.seen()], [[command, "--anything", "two words"]])
 
-        with mock.patch.multiple(core, BINARY=None, BINARY_NATIVE=frozenset()), redirect_stderr(io.StringIO()) as err:
-            rc = cli.main(["status"])
-        self.assertEqual(rc, 127)
-        self.assertIn("is the ws program's now", err.getvalue())
-        self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", err.getvalue().replace("\\", "/"))
-        pointer = self.home / ".local/bin/ws"
-        self.write(pointer, f'#!/bin/sh\nprintf "%s|%s\\n" "$*" "$WS_DISPATCH_DEPTH" >>"{self.calls}"\nexit 6\n', 0o755)
-        with mock.patch.multiple(core, BINARY=None, BINARY_NATIVE=frozenset(), IS_WINDOWS=False):
-            rc = cli.main(["reconcile", "--list"])
-        self.assertEqual(rc, 6)
-        self.assertEqual(self.calls.read_text(), "reconcile --list|1\n")
-
-    def test_a_command_python_still_owns_is_not_handed_over(self):
-        # `health` is still this program's, and reaches the place where a command is
-        # either handed to the binary or kept (the usage text returns before it, so it
-        # would not show a command being handed over by mistake).
-        with self.started_by_the_binary(), redirect_stdout(io.StringIO()) as out:
-            rc = cli.main(["health", "--help"])
-        self.assertEqual(rc, 0)
-        self.assertIn("usage: ws health", out.getvalue())
-        self.assertFalse(self.calls.exists())
-
-    def test_a_binary_that_serves_health_gets_it_back(self):
-        # From 0.1.14 the binary runs `health` itself and says so, with the names of the
-        # three routes it serves that are not commands. Started by such a binary, this
-        # program hands `health` back; started by an older one (the test above) it serves it.
-        routes = ("palette", "_preview", "usage")
-        with self.started_by_the_binary(native=(*core.PORTED, "health", *routes)):
-            rc = cli.main(["health", "--report"])
-        self.assertEqual(rc, 5)
-        self.assertEqual(self.calls.read_text(), "health --report|2\n")
-        # The route names are not commands: as words they are the palette's search, here as
-        # in the binary, and are never handed over.
+    def test_started_by_a_binary_too_old_for_a_route_it_is_refused_and_goes_nowhere(self):
+        # 0.1.13 forwards the palette, the previews, the usage text and health here, and
+        # lists none of them. This program no longer has them: sending one back would only
+        # bring it here again (a loop), and it is not given to the pointer on that binary's
+        # behalf. It stops: 127, nothing on stdout, the update named, nothing started. A
+        # pointer is there, to show that it is not used.
+        self.a_pointer()
+        for argv, want in INVOCATIONS:
+            if want in COMMANDS_0_1_13:
+                continue
+            with self.started_by_the_binary(native=COMMANDS_0_1_13):
+                rc, out, err = self.quietly(argv)
+            self.assertEqual((rc, out), (127, ""), argv)
+            self.assertIn(f"is the ws program's now, and the one that started this ({self.binary}) is too old to have it: "
+                          "mise -C ~ run update brings it up to date", err)
+            self.assertEqual(err.count("\n"), 1, err)
+        self.assertEqual(self.seen(), [])
+        # What it says names the route as a person would ask for it.
+        with self.started_by_the_binary(native=COMMANDS_0_1_13):
+            said = {want: self.quietly(argv)[2].split(" is the ws program's now")[0] for argv, want in
+                    (([], "palette"), (["_preview", "d", "1"], "_preview"), (["-h"], "usage"), (["health"], "health"))}
+        self.assertEqual(said, {"palette": "ws: the ws palette (ws [words])", "_preview": "ws: ws _preview",
+                                "usage": "ws: ws --help", "health": "ws: ws health"})
+        # The way out is still open to that binary: `update` is its own and goes back to it.
+        with self.started_by_the_binary(native=COMMANDS_0_1_13):
+            self.assertEqual(self.quietly(["update"])[0], 5)
+        self.assertEqual([c["argv"] for c in self.seen()], [["update"]])
+        # A binary older still (one that listed only `update`) is told the same about a command.
         self.calls.unlink()
-        self.fake("mise", "echo '[]'")
-        for word in routes:
-            self.assertNotIn(word, cli.SUBCOMMANDS)
-        with self.started_by_the_binary(native=(*core.PORTED, "health", *routes)), redirect_stdout(io.StringIO()) as out:
-            rc = cli.main(["palette", "zzz-no-such-word"])
-        self.assertEqual((rc, out.getvalue()), (0, ""))
-        self.assertFalse(self.calls.exists())
+        for command in ("status", "help", "actions", "complete"):
+            with self.started_by_the_binary(native=("update",)):
+                rc, out, err = self.quietly([command])
+            self.assertEqual((rc, out), (127, ""), command)
+            self.assertIn(f"ws {command} is the ws program's now, and the one that started this ({self.binary}) is too old to have it", err)
+        self.assertEqual(self.seen(), [])
 
-    def test_help_and_actions_are_the_binarys(self):
-        # Their branches are gone and they are in PORTED. Started by a binary that does not
-        # list them (one older than 0.1.13) they are refused: never served, never sent
-        # elsewhere. (With no binary behind this program they go to the pointer:
-        # test_wrappers.py, through the old shell functions.)
-        from contextlib import redirect_stderr
-        from wslib import catalog
+    def test_started_by_no_binary_everything_ported_goes_to_the_pointer_as_it_came(self):
+        # A shell opened before the wrappers switched runs ws.py itself. Every route this
+        # program no longer has goes to this host's active ws: the same arguments, the first
+        # hand-off, its exit status, and the wrapper's WS_OUT and WS_SHELL with it.
+        self.a_pointer()
+        os.environ["WS_OUT"] = str(self.root / "hand back")
+        os.environ["WS_SHELL"] = "bash"
+        for argv, want in INVOCATIONS:
+            self.calls.unlink(missing_ok=True)
+            with self.started_by_nothing():
+                rc, out, err = self.quietly(argv)
+            self.assertEqual((rc, out, err), (6, "", ""), argv)
+            self.assertEqual(self.seen(), [{"argv": list(argv), "depth": "1", "out": str(self.root / "hand back"),
+                                            "shell": "bash", "self": None, "native": None}], want)
 
-        self.assertFalse(hasattr(catalog, "help_text"))
-        for command in ("help", "actions"):
-            self.assertIn(command, core.PORTED)
-            self.assertIn(command, cli.SUBCOMMANDS)
-            with mock.patch.multiple(core, BINARY="/old/ws", BINARY_NATIVE=frozenset({"status"})), \
-                    redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()) as out:
-                rc = cli.main([command])
-            self.assertEqual((rc, out.getvalue()), (127, ""), command)
-            self.assertIn("too old to have it", err.getvalue())
-        self.assertFalse(self.calls.exists())
+    def test_started_by_no_binary_and_with_no_pointer_it_says_how_to_get_one(self):
+        for argv, want in INVOCATIONS:
+            with self.started_by_nothing():
+                rc, out, err = self.quietly(argv)
+            self.assertEqual((rc, out), (127, ""), argv)
+            self.assertIn("is the ws program's now, and ", err)
+            self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", err.replace("\\", "/"))
+            self.assertEqual(err.count("\n"), 1, err)
+        self.assertEqual(self.seen(), [])
+        with self.started_by_nothing():
+            self.assertTrue(self.quietly([])[2].startswith("ws: the ws palette (ws [words]) is the ws program's now"))
+            self.assertTrue(self.quietly(["--help"])[2].startswith("ws: ws --help is the ws program's now"))
+            self.assertTrue(self.quietly(["update"])[2].startswith("ws: ws update is the ws program's now"))
+        # A pointer that cannot be started is the same answer.
+        self.write(self.home / ".local/bin/ws", "not a program\n", 0o644)
+        with self.started_by_nothing():
+            rc, _, err = self.quietly(["health"])
+        self.assertEqual(rc, 127)
+        self.assertIn("mise -C ~ run update puts it back", err)
 
-    def test_a_palette_ws_action_for_a_native_command_reaches_the_binary(self):
-        from wslib import palette
-        from wslib.catalog import Action
+    def test_a_route_that_keeps_coming_back_is_stopped(self):
+        # Something that is not the binary answering as one: at eight hand-offs it stops.
+        for argv in ([], ["--help"], ["_preview", "d", "1"], ["health"], ["status"]):
+            with self.started_by_the_binary(depth=8):
+                rc, _, err = self.quietly(argv)
+            self.assertEqual(rc, 70, argv)
+            self.assertIn("this is a bug in ws", err)
+        self.assertEqual(self.seen(), [])
 
-        action = Action(id="t", title="t", kind="read", ws=["status", "--json"])
+    def test_what_the_binary_forwards_is_still_served_here_whoever_asks(self):
+        # The seven commands this program still has are never handed over: started by the
+        # current binary, by an older one, or by nothing, with a pointer present.
+        self.a_pointer()
+        for how in (self.started_by_the_binary, lambda: self.started_by_the_binary(native=COMMANDS_0_1_13), self.started_by_nothing):
+            for command in STILL_PYTHON:
+                with how(), mock.patch.object(core, "run", side_effect=AssertionError("help ran a command")):
+                    rc, out, _ = self.quietly([command, "--help"])
+                self.assertEqual(rc, 0, command)
+                self.assertIn(f"ws {command}", out)
+        self.assertEqual(self.seen(), [])
+        # Its own picker callbacks name the program that started this one, which forwards
+        # the command here again (`open --preview`, `runs show`).
         with self.started_by_the_binary():
-            rc = palette.dispatch(action)
-        self.assertEqual(rc, 5)
-        self.assertEqual(self.calls.read_text(), "status --json|2\n")
+            self.assertEqual(core.self_argv("open", "--preview", "x"), [self.binary, "open", "--preview", "x"])
 
-    def test_every_catalogue_ws_action_for_a_native_command_reaches_the_binary(self):
-        from wslib import catalog, palette
+    def test_health_and_the_usage_text_are_not_served_here(self):
+        # Their Python is gone: no branch answers `health --help`, `health --report` or
+        # `--help` from this program, whoever started it (it once printed them itself).
+        for argv in (["health", "--help"], ["health", "--report"], ["health", "nonsense"], ["--help"], ["-h"]):
+            with self.started_by_the_binary(native=COMMANDS_0_1_13):
+                rc, out, _ = self.quietly(argv)
+            self.assertEqual((rc, out), (127, ""), argv)
+        self.fake("mise", f'echo "mise $*" >>"{self.calls}"')
+        with self.started_by_the_binary():
+            self.assertEqual(self.quietly(["health", "--report"])[0], 5)
+        self.assertEqual([c["argv"] for c in self.seen()], [["health", "--report"]])   # and no mise
 
-        native = [a for a in catalog.load().actions if a.runner == "ws" and a.ws and a.ws[0] in core.PORTED and not a.pick]
-        self.assertTrue(native, "the catalogue has ws actions for native commands")
-        # The cheatsheet entry (`ws help`) is one of them since its Python was deleted.
-        self.assertIn(["help"], [a.ws for a in native])
-        with self.started_by_the_binary(), mock.patch.object(palette.ui, "confirm", return_value=True):
-            for action in native:
-                self.assertEqual(palette.dispatch(action, yes=True), 5, action.id)
-        self.assertEqual(len(self.calls.read_text().splitlines()), len(native))
-
-    def test_an_older_binary_is_not_sent_what_it_does_not_run(self):
-        # The checkout is newer than the binary that started this program: the binary named
-        # only `update` as its own. `status` must not go back to it (it would only forward it
-        # here again), and there is no copy of it here: it stops, with the way to a newer ws.
-        from contextlib import redirect_stderr
-
-        with self.started_by_the_binary(native=("update",)), redirect_stderr(io.StringIO()) as err:
-            rc = cli.main(["status"])
-        self.assertEqual(rc, 127)
-        self.assertIn(f"ws status is the ws program's now, and the one that started this ({self.binary}) is too old to have it", err.getvalue())
-        self.assertIn("mise -C ~ run update", err.getvalue())
-        self.assertFalse(self.calls.exists())
-
-    def test_a_native_command_with_no_binary_says_what_to_run(self):
-        from contextlib import redirect_stderr
-
-        with mock.patch.object(core, "BINARY", None), redirect_stderr(io.StringIO()) as err:
-            rc = core.native(["status"])
-        self.assertEqual(rc, 127)
-        self.assertIn("mise -C ~ run update", err.getvalue())
+    def test_a_command_name_nobody_serves_is_a_bug_not_a_search(self):
+        # If a name were ever left in SUBCOMMANDS with no branch and out of PORTED, it must
+        # not fall through to anything: it stops.
+        with mock.patch.object(core, "PORTED", frozenset(core.PORTED - {"health"})), self.started_by_nothing():
+            rc, out, err = self.quietly(["health"])
+        self.assertEqual((rc, out), (70, ""))
+        self.assertIn("this is a bug in ws", err)
 
     def test_preview_callbacks_reenter_the_binary(self):
         with mock.patch.object(core, "BINARY", "/x/ws"):
@@ -237,6 +337,35 @@ class NativeDispatch(Scratch):
         env = dict(os.environ, WS_SELF="/x/ws", WS_DISPATCH_DEPTH="2", WS_NATIVE="status,update")
         out = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/ws")], env=env, capture_output=True, text=True)
         self.assertEqual(out.stdout.strip(), "/x/ws 2 ['status', 'update'] False False False", out.stderr)
+
+
+class ThroughTheBinary(Scratch):
+    """Two checks of the binary as a program that lived beside the Python palette's tests
+    (test_palette.py, class Cli) and are not about the palette."""
+
+    def run_ws(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([*WS_CMD, *args], capture_output=True,
+                              text=True, env=dict(os.environ, **(env or {})))
+
+    @needs_binary
+    def test_hooks_never_fail(self) -> None:
+        # No mise on PATH at all: the post-apply hook says so and exits 0, so a bootstrap
+        # carries on. The pre-apply hook fails closed (design 5.4): a check that can't run
+        # stops the apply.
+        p = self.run_ws("baseline", "record", env={"PATH": str(self.bin)})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("not recorded", p.stderr)
+        self.fake("mise", "echo 'not json'")
+        p = self.run_ws("baseline", "snapshot")
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("PRE-APPLY CHECK FAILED: the check couldn't run", p.stderr)
+
+    @needs_binary
+    def test_help_matches_catalogue(self) -> None:
+        # `ws help` is the binary's: through it, the real catalogue's cheatsheet for Nushell.
+        p = self.run_ws("help", env={"WS_SHELL": "nu"})
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("ws reconcile", p.stdout)
 
 
 class Journal(Scratch):

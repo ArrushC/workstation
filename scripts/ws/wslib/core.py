@@ -101,10 +101,6 @@ def mise_argv(*args: str) -> list[str]:
     return ["mise", "-C", str(home()), *args]
 
 
-def mise(*args: str, capture: bool = True) -> subprocess.CompletedProcess[str]:
-    return run(mise_argv(*args), capture=capture, env={"NO_COLOR": "1"} if capture else None)
-
-
 def read_bytes(path: Path) -> bytes | None:
     try:
         return path.read_bytes()
@@ -181,7 +177,8 @@ def shell_join(argv: list[str]) -> str:
 # environment at start-up, so an editor, a multiplexer or a shell this program starts does
 # not inherit them: a ws.py run from there later was not started by that binary.
 BINARY = os.environ.pop("WS_SELF", None) or None
-# The commands that binary runs itself, as it listed them when it started this program.
+# What that binary serves itself, as it listed it when it started this program: its
+# commands, and from 0.1.14 the routes that are not commands (palette, _preview, usage).
 BINARY_NATIVE = frozenset(c for c in os.environ.pop("WS_NATIVE", "").split(",") if c)
 try:
     DEPTH = int(os.environ.pop("WS_DISPATCH_DEPTH", "0") or 0)
@@ -197,15 +194,17 @@ def self_argv(*args: str) -> list[str]:
     return [sys.executable, str(WS_PY), *args]
 
 
-# The commands the ws binary owns: this package has no copy of any of them. When the binary
-# started this program it says which are its own itself (BINARY_NATIVE, whatever its
-# version). This list is for the other case: a shell opened before the wrappers switched to
-# the binary (stage 9.1) still runs ws.py directly, and its ported commands must reach the
-# binary all the same. Every name here is in cli.rs's NATIVE (scripts/lib/ws-ported.sh): a
-# command joins this list when its Python is deleted, after the binary that has it is
-# pinned and deployed (`complete`: 0.1.12; `help`, `actions`: 0.1.13).
-# (One line: scripts/lib/ws-ported.sh reads it as text.)
-PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions"})
+# What the ws binary owns and this package has no copy of: commands, and the three routes
+# that are not command names (cli.ROUTES). When the binary started this program it says
+# which are its own itself (BINARY_NATIVE, whatever its version). This list is for the two
+# other cases: a shell opened before the wrappers switched to the binary (stage 9.1) still
+# runs ws.py directly, and what is here must reach the binary all the same; and a binary
+# too old to have one of these, which is told so. Every name here is in cli.rs's NATIVE or
+# ROUTES (scripts/lib/ws-ported.sh): a name joins this list when its Python is deleted,
+# after the binary that has it is pinned and deployed (`complete`: 0.1.12; `help`,
+# `actions`: 0.1.13; `health` and the routes `palette`, `_preview`, `usage`: 0.1.14).
+# (One line: scripts/lib/ws-ported.sh and the binary's own check-repo read it as text.)
+PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions", "health", "palette", "_preview", "usage"})
 # What puts this host's ws binary back, or brings it up to date.
 UPDATE = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
 # One more hand-off than any real chain has (the palette, a native command, fzf's preview).
@@ -220,18 +219,21 @@ def pointer() -> Path:
     return Path.home() / ".local" / "bin" / "ws"
 
 
-def native(argv: list[str]) -> int:
-    """Run a command the ws binary owns there, and return its exit status: in the binary that
-    started this program, or, when none did (a shell still running ws.py itself), in this
-    host's active one. The one way Python reaches a ported command; cli.main is the only
-    caller. There is nothing to fall back to: the Python has no copy of them."""
+def native(argv: list[str], said: str) -> int:
+    """Run what the ws binary owns there, with exactly these arguments (none, for the bare
+    palette), and return its exit status: in the binary that started this program, or, when
+    none did (a shell still running ws.py itself), in this host's active one. `said` names
+    it to a person. The one way Python reaches anything ported; cli.main is the only
+    caller. There is nothing to fall back to: the Python has no copy of it. The environment
+    goes on as it is (WS_OUT and WS_SHELL with it), so what the binary hands back to the
+    shell reaches the wrapper that started this program."""
     if DEPTH >= MAX_DEPTH:
         return die(f"refusing to hand a command over again ({DEPTH} hand-offs already): this is a bug in ws", 70)
     binary = BINARY
     if not binary:
         where = pointer()
         if not where.is_file():
-            return die(f"ws {argv[0]} is the ws program's now, and {where} is missing: {UPDATE} puts it back", 127)
+            return die(f"{said} is the ws program's now, and {where} is missing: {UPDATE} puts it back", 127)
         binary = str(where)
     env = dict(os.environ)
     env["WS_DISPATCH_DEPTH"] = str(DEPTH + 1)
@@ -251,11 +253,6 @@ def emit(kind: str, value: str) -> bool:
     with open(out, "a", encoding="utf-8") as fh:
         fh.write(f"{kind}\t{value}\n")
     return True
-
-
-def shell_name() -> str:
-    """The shell whose `ws` wrapper started us: zsh, bash, nu or pwsh (WS_SHELL)."""
-    return os.environ.get("WS_SHELL", "")
 
 
 def die(msg: str, code: int = 1) -> int:

@@ -442,6 +442,14 @@ up a command the checking binary forwards, or hands over a route it lacks, is re
 The Python dispatcher's restructuring around routes (section 6b) is still to do, before
 step 4, as written there.
 
+*Step 4, as built (2026-12-10, repository only; evidence, "Stage 2.3 cleanup"):* done
+together with the restructuring, in one change, after the owner accepted 0.1.14 on the
+three hosts. `cli.route` names the route first; `PORTED` has `health`, `palette`,
+`_preview` and `usage`; `palette.py`, `catalog.py`, the `health` branch and the usage text
+are deleted, with four helpers only they used. The 87 cases are recorded cases against the
+Python's 156 snapshots. Each cell of section 6b's table is a test (`test_commands.py`
+in-process, `test_wrappers.py` through the old wrapper fixtures).
+
 ### 2.4 `ws open` (release)
 
 - Resolve a project; sessions under herdr-core and zellij; layout injection; startup

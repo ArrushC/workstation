@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""ws: the workstation command palette, dotfile reconciliation and project workspaces.
+"""ws.py: what is left of ws's Python while the ws binary (crates/ws) takes it over.
 
-Run by the `ws` wrapper in each shell (zshrc.tera, bashrc.tera, config.nu.tera and the
-PowerShell profile) and by the dotfiles-baseline/-snapshot hook tasks. The logic lives in
-wslib/; the curated actions in actions.toml. `ws help` lists everything.
+The binary is `ws`: every shell's wrapper starts it, and it forwards here only the commands
+it has not ported (open, runs, bench, resume, backup, services, debug). The palette, the
+previews, health, the usage text, help, actions, completion and the dotfile commands are
+the binary's; run by itself (a shell opened before the wrappers switched), this program
+hands those to the host's active binary (wslib/cli.py, wslib/core.py).
 
 This file stays parseable by the oldest system python3 a host has (EL8's 3.6), so a hook
 that reaches it before mise's Python is installed gets a message instead of a SyntaxError.

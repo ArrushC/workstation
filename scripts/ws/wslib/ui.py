@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,18 +52,6 @@ def fzf(lines: list[str], *, prompt: str, header: str = "", preview: list[str] |
     return Pick(key, ids) if ids else None
 
 
-def confirm(question: str, default: bool = False) -> bool:
-    if not core.interactive():
-        return False
-    hint = "[Y/n]" if default else "[y/N]"
-    try:
-        reply = input(f"{question} {hint} ").strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return False
-    return default if not reply else reply.startswith("y")
-
-
 def choose(question: str, options: list[tuple[str, str]], default: str = "") -> str:
     """A one-letter menu for terminals without fzf: options are (key, label)."""
     if not core.interactive():
@@ -106,11 +93,3 @@ def edit(files: list[Path], editor: str | None = None) -> int:
     argv = editor_argv(files, editor)
     print(core.paint(f"$ {core.shell_join(argv)}", "dim"))
     return core.run(argv, capture=False).returncode
-
-
-def pager(content: str) -> None:
-    """Show long text: less -R where it exists, else print it."""
-    if core.interactive() and core.which("less"):
-        subprocess.run(["less", "-R", "-F", "-X"], input=content, text=True, encoding="utf-8")
-    else:
-        sys.stdout.write(content)

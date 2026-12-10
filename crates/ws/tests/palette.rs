@@ -14,7 +14,7 @@
 #[path = "support/worlds.rs"]
 mod worlds;
 
-use worlds::{Seen, World, python};
+use worlds::{Seen, World};
 
 const GROUPS: &str = "[groups]\norder = [\"main\"]\nmain = \"Main\"\n\n";
 
@@ -744,16 +744,10 @@ fn two_ids_the_python_gave_one_preview_file_have_one_each() {
         );
         assert!(preview.contains(&format!("({id})")), "{title}: {preview}");
     }
-    // The Python, for the record of what is being put right: the last of the three written
-    // is what all three show.
-    let Some(python) = python() else { return };
-    let world_ = world("collide-python", &actions, &["With a space"], "", &nothing);
-    let seen = world_.python(&python, "zsh", &[]);
-    let preview = &seen.calls["fzf (preview of the pick)"];
-    assert!(
-        preview.contains("With a slash") && !preview.contains("With a space"),
-        "{preview}"
-    );
+    // What this put right: the Python named a preview file after the id with every other
+    // character made `_`, so all three wrote one file and the last written ("With a slash")
+    // is what all three showed. That was asserted here against the Python itself until its
+    // palette was removed (stage 2.3 cleanup, 2026-12-10); it cannot be run any more.
 }
 
 /// A callback is given a directory and a name, and reads that directory's file of that
@@ -804,15 +798,9 @@ fn a_preview_callback_cannot_be_made_to_read_outside_its_directory() {
             "{args:?}"
         );
     }
-    // The Python read whatever the name spelt.
-    let Some(python) = python() else { return };
-    let world_ = World::build("preview-escape", "python", &files);
-    let seen = world_.python(
-        &python,
-        "zsh",
-        &["_preview", "../../../previews", "../secret"],
-    );
-    assert_eq!(seen.out, "outside the directory\n");
+    // What this put right: the Python read whatever the name spelt (`_preview <dir>
+    // ../secret` printed "outside the directory"). That was asserted here against the
+    // Python itself until its palette was removed (stage 2.3 cleanup, 2026-12-10).
 }
 
 #[cfg(unix)]

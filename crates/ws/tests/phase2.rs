@@ -1532,6 +1532,13 @@ const CASES: &[Case] = &[
     },
 ];
 
+/// How many cases stage 2.3 added and compared with the Python while it existed
+/// (`palette_cases::CASES`), and how many snapshots the Python wrote for them; the usage
+/// text's cases are older and are held with them (`none_of_stage_2_3s_cases_or_records_has_been_dropped`).
+const STAGE_2_3_CASES: usize = 87;
+const STAGE_2_3_RECORDS: usize = 156;
+const USAGE_CASES: usize = 2;
+
 /// Every case: the first stages' table and stage 2.3's.
 fn cases() -> impl Iterator<Item = &'static Case> + Clone {
     CASES.iter().chain(palette_cases::CASES)
@@ -1706,7 +1713,19 @@ fn snapshot_file(case: &Case) -> PathBuf {
 /// prints the catalogue's own entries, asks mise for nothing (`help`) or once for the
 /// checkout's tasks (`actions`), and writes nothing. What the real catalogue must print
 /// is held by `tests/catalog.rs`.
-const RECORDED: &[&str] = &["complete", "help", "actions"];
+///
+/// `health` and the routes that are not command names, `palette`, `_preview` and `usage`:
+/// native from 0.1.14; their Python (`palette.py`, `catalog.py`, the dispatcher's `health`
+/// branch and usage text) removed after 0.1.14 was pinned, deployed and accepted
+/// (2026-12-10). Their 87 cases keep the 156 snapshots the Python wrote. Where a person is
+/// needed the stand-in picker and the typed answers are the same as they were for the
+/// Python. The differences from the Python that the owner approved are still excused, and
+/// only those, each checked for its exact shape before it is excused (`COULD_NOT_START`,
+/// `NOT_OFFERED`, the three picker options of `settle_picker_calls`). One case still
+/// starts a Python on purpose: see `FORWARDS_WHAT_WAS_PICKED`.
+const RECORDED: &[&str] = &[
+    "complete", "help", "actions", "health", "palette", "_preview", "usage",
+];
 
 /// The stderr section of a rendered run, with the TOML parser's reason replaced.
 fn render_without_toml_reason(rendered: &str) -> Result<String, String> {
@@ -1733,11 +1752,59 @@ fn run_recorded(case: &Case) -> Vec<String> {
     let world = World::build(case.name, "rust", &case.setup);
     let mut seen = world.binary_alone(case.shell, case.args);
     settle_simultaneous_calls(&mut seen);
-    if seen.calls.contains_key("python-trap") {
+    settle_picker_calls(&mut seen);
+    if FORWARDS_WHAT_WAS_PICKED.contains(&case.name) {
+        // The palette is the Rust's; what was picked is a command the binary forwards. With
+        // only the trap to start, it must have started it once, for that command alone.
+        let trap = seen.calls.get("python-trap").cloned().unwrap_or_default();
+        if trap.lines().count() != 1 || !trap.contains("ws.py\truns\tlist") {
+            problems.push(format!(
+                "{}: the binary alone should have started a Python once, for `runs list`: {trap:?}",
+                case.name
+            ));
+        }
+        // What the record holds is that command's own answer, which is still the Python's
+        // to give: the same run with the real interpreter to forward to. Without one on
+        // this machine that half cannot be run (the lint job's and CI's runs have one).
+        let Some(python) = python() else {
+            eprintln!(
+                "{}: no Python 3.11+ to forward `runs list` to: only the hand-over was checked",
+                case.name
+            );
+            return problems;
+        };
+        seen = World::build(case.name, "forwarding", &case.setup)
+            .binary(&python, case.shell, case.args);
+        settle_simultaneous_calls(&mut seen);
+        settle_picker_calls(&mut seen);
+    } else if seen.calls.contains_key("python-trap") {
         problems.push(format!(
             "{}: the binary started a Python for a command it alone has",
             case.name
         ));
+    }
+    // The approved differences in wording, each held to its exact shape and then put as
+    // the record has it, so that everything else is still compared whole.
+    if let Some((_, begins)) = COULD_NOT_START.iter().find(|(name, _)| *name == case.name) {
+        let one_line = seen.err.ends_with('\n') && seen.err.lines().count() == 1;
+        if !seen.err.starts_with(begins) || !one_line {
+            problems.push(format!(
+                "{}: stderr should be one line beginning {begins:?} (the Python said nothing): {:?}",
+                case.name, seen.err
+            ));
+        }
+        seen.err.clear();
+    }
+    if let Some((_, python_said, rust_says)) =
+        NOT_OFFERED.iter().find(|(name, _, _)| *name == case.name)
+    {
+        if seen.err != *rust_says {
+            problems.push(format!(
+                "{}: stderr should be {rust_says:?}: {:?}",
+                case.name, seen.err
+            ));
+        }
+        seen.err = python_said.to_string();
     }
     if seen.state != before {
         let changed: Vec<&String> = seen
@@ -2068,53 +2135,83 @@ fn help_is_what_the_python_recorded() {
     run_all("help-");
 }
 
-/// The usage text (`ws --help`, `ws -h`) is native from 0.1.14 and still in the Python:
-/// these compare the two programs.
+/// The usage text (`ws --help`, `ws -h`) is the binary's alone (0.1.14; its Python removed
+/// with stage 2.3's): the Rust against what the Python printed.
 #[test]
 fn usage_is_as_recorded_and_the_same_through_the_binary() {
-    for case in CASES.iter().filter(|c| c.name.starts_with("usage-")) {
-        assert!(!RECORDED.contains(&route(case.args)), "{}", case.name);
-    }
+    assert_recorded("usage-", USAGE_CASES);
     run_all("usage-");
 }
 
-/// Stage 2.3. The palette with nobody at a terminal: the same lines from both programs.
+/// Stage 2.3, the binary's alone since its Python was removed: every case below is the
+/// Rust against the Python's last answer. The palette with nobody at a terminal: the lines
+/// the Python listed.
 #[test]
 fn the_palette_lists_what_the_python_lists() {
-    assert!(
-        cases()
-            .filter(|c| c.name.starts_with("palette-list-"))
-            .count()
-            >= 18
-    );
+    assert_recorded("palette-list-", 18);
     run_all("palette-list-");
 }
 
 /// A person at the picker: what is offered, the preview of the row chosen, what is asked,
-/// what is run and how it ends, from both programs.
+/// what is run and how it ends, as the Python did it.
 #[test]
 fn a_pick_does_what_the_python_did() {
-    assert!(
-        cases()
-            .filter(|c| c.name.starts_with("palette-pick-"))
-            .count()
-            >= 40
-    );
+    assert_recorded("palette-pick-", 40);
     run_all("palette-pick-");
 }
 
 /// fzf's callback, in the forms the Python's pickers use.
 #[test]
 fn a_preview_callback_prints_what_the_python_printed() {
-    assert!(cases().filter(|c| c.name.starts_with("preview-")).count() >= 14);
+    assert_recorded("preview-", 14);
     run_all("preview-");
 }
 
 /// `ws health`: the report's rows mapped to repairs, with and without a person.
 #[test]
 fn the_health_picker_does_what_the_python_did() {
-    assert!(cases().filter(|c| c.name.starts_with("health-")).count() >= 15);
+    assert_recorded("health-", 15);
     run_all("health-");
+}
+
+/// Stage 2.3's cases and the Python's records of them are all still here: as many cases
+/// as were compared with the Python while it existed, each with the snapshot (or the two,
+/// one an operating system) it wrote, and each run by one of the tests above.
+#[test]
+fn none_of_stage_2_3s_cases_or_records_has_been_dropped() {
+    let routes = ["palette", "_preview", "health"];
+    let ours: Vec<&Case> = palette_cases::CASES.iter().collect();
+    assert_eq!(ours.len(), STAGE_2_3_CASES);
+    for case in &ours {
+        assert!(routes.contains(&route(case.args)), "{}", case.name);
+    }
+    // Nothing of those routes is anywhere else, but for the usage text's two older cases.
+    let elsewhere: Vec<&str> = CASES
+        .iter()
+        .filter(|case| routes.contains(&route(case.args)) || route(case.args) == "usage")
+        .map(|case| case.name)
+        .collect();
+    assert_eq!(elsewhere.len(), USAGE_CASES, "{elsewhere:?}");
+    assert!(elsewhere.iter().all(|name| name.starts_with("usage-")));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/snapshots");
+    let mut records = 0;
+    for case in &ours {
+        assert!(case.snapshot != Snapshot::None, "{}: no record", case.name);
+        let mut files = vec![format!("{}.snap", case.name)];
+        if case.snapshot == Snapshot::PerOs && !UNIX_ONLY.contains(&case.name) {
+            files.push(format!("{}.windows.snap", case.name));
+        }
+        for file in files {
+            assert!(dir.join(&file).is_file(), "{file} is missing");
+            records += 1;
+        }
+        let run_by = ["palette-list-", "palette-pick-", "preview-", "health-"]
+            .iter()
+            .filter(|prefix| case.name.starts_with(**prefix))
+            .count();
+        assert_eq!(run_by, 1, "{}: run by {run_by} of the tests", case.name);
+    }
+    assert_eq!(records, STAGE_2_3_RECORDS);
 }
 
 /// `ws actions` is the binary's alone (stage 2.2).
@@ -2134,10 +2231,7 @@ fn the_real_catalogue_is_answered_by_the_binary_alone() {
 /// Every case of that prefix is of a command the Python no longer has, and there are as
 /// many as there were when its Python was deleted: none has been dropped.
 fn assert_recorded(prefix: &str, at_least: usize) {
-    let cases: Vec<&Case> = CASES
-        .iter()
-        .filter(|c| c.name.starts_with(prefix))
-        .collect();
+    let cases: Vec<&Case> = cases().filter(|c| c.name.starts_with(prefix)).collect();
     assert!(cases.len() >= at_least, "{prefix}: {} cases", cases.len());
     for case in cases {
         assert!(
@@ -2553,9 +2647,28 @@ fn which_implementation_answered_can_be_told() {
         );
         assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
     }
-    // And for what it still has (the usage text), it is the Python that answers: no binary
-    // is anywhere.
-    let seen = world.python(&python, "zsh", &["--help"]);
+    // Stage 2.3's went after 0.1.14: `health`, and the routes that are not command names
+    // (the palette with and without words, the usage text, the preview callback).
+    for args in [
+        &["health"][..],
+        &["health", "--report"],
+        &[],
+        &["rebuild", "python"],
+        &["--help"],
+        &["-h"],
+        &["_preview", "nowhere", "0"],
+    ] {
+        let seen = world.python(&python, "zsh", args);
+        assert_eq!(
+            (seen.code, seen.out.as_str()),
+            (127, ""),
+            "{args:?}: {seen:#?}"
+        );
+        assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
+    }
+    // And for what it still has (a command the binary forwards), it is the Python that
+    // answers: no binary is anywhere.
+    let seen = world.python(&python, "zsh", &["runs", "--help"]);
     assert_eq!(seen.code, 0, "{seen:#?}");
-    assert!(seen.out.starts_with("usage: ws") && !seen.err.contains(HANDED_ON));
+    assert!(seen.out.starts_with("usage: ws runs") && !seen.err.contains(HANDED_ON));
 }
