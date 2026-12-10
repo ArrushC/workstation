@@ -3310,7 +3310,7 @@ in the Rust. The text rule matches `ntpath.realpath` for every form asked and th
 rows are right against its source; no other `\` conversion remains for display; the
 harness guard is sound and no test reaches `open` or `resume` unguarded (the palette
 fixtures run only `status`, `reconcile` and `runs list`). Found, and what was done
-(`c84af25`):
+(`a53d18b`):
 
 | Finding | Outcome |
 |---|---|
@@ -3334,6 +3334,25 @@ system resolves a real share, a mapped or `subst` drive or a DFS path to the sam
 for both programs. No share was used, and none of the Windows-only code was run outside
 CI's Windows build and tests, which use drive paths only. If 2.4b is to open workspaces
 on shares, that is to be observed on a real one first.
+
+### Found on the way, and not changed: a lost status in the Python bridge
+
+While committing these corrections the repository's lint failed twice on a test that is
+on `main` and that this stage does not touch
+(`test_an_interrupt_is_left_to_the_binary_and_its_status_is_returned`, from #223). Run
+alone and repeated it fails about one time in six here: `ws.py` returns 0 where the
+binary was ended by the interrupt (130 expected). The cause, from reading: `core.native`
+waits for the binary and carries on waiting when the interrupt reaches Python too; if
+that interrupt arrives in the instant after the system has handed the child's status to
+Python and before Python has stored it, the status is lost, and the second wait finds no
+child and reports 0. So an interrupted command through a shell that still runs `ws.py`
+can, rarely, be reported as having succeeded. It is in the transitional bridge only (the
+binary's own path does not have it). The owner's instruction stands that the bridge's
+interrupt handling is not to be changed further, and this stage must leave `scripts/ws`
+alone, so nothing was changed: it is reported, with the remedy that would close it
+(taking the interrupt with a handler that does nothing for the length of the wait, so
+that the wait is never broken off), for the owner to decide. Until then that test can
+fail a lint or CI run now and then; it passed on every CI run of this pull request.
 
 ### Limits
 
