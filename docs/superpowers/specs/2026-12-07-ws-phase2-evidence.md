@@ -2977,9 +2977,41 @@ forced to 0, the hand-off variables leaked).
 | README and memory still described the Python as having the usage text and health | Corrected |
 | `ws --version` and the like from an old shell with no pointer were called "the ws palette" | Named by their first word |
 | Not every shipped `ws` action is executed against the binary's dispatch | Stated in the table above as coverage that is partly lost |
+| (found by the owner's question, not the review) a binary ended by a signal was reported as Python's negative number | 128 plus the signal; tested for TERM, KILL, HUP and an unhandled interrupt |
 
-The fixes were made after the review and were not reviewed again; they are covered by the
-tests named, the suites and CI.
+**The second, targeted review** (the owner's requirement before the merge; a reviewer
+with no part in the change, at `986d954`, on a copy in a scratch home, each mutation in a
+session of its own watched every 0.2 s with a ceiling of 60 processes or 90 seconds; the
+depth-count mutation was not run by it). It covered only the corrections made after the
+first review. No defect that must be fixed.
+
+| Asked | Found |
+|---|---|
+| `core.native`'s lifecycle and interrupts | A binary that handles the interrupt is waited for and its status returned; one that ignores it keeps this program waiting through repeated interrupts, as a shell would; this program never ends the binary. One window remains, under a millisecond and present before: an interrupt while the binary is being started ends this program with 130 and leaves the binary running |
+| Exit statuses and signals | 0, 1, 3, 130, 255 come back as they are; ended by TERM, KILL, HUP: 143, 137, 129 (it had been Python's negative number, which a shell sees as 256 less the signal). An unhandled interrupt is 130 because the binary was ended by it, with nothing printed by this program. On Windows (read only) a status is unsigned and passes through unchanged |
+| `WS_SELF` and `WS_NATIVE` | `WS_NATIVE` alone, or an empty `WS_SELF`, is ignored; a `WS_SELF` that cannot be started is 127 and never falls back to the pointer; neither variable reaches the binary or anything a forwarded command starts |
+| The loop tests' own bound | Independent: the stand-in counts its own starts in a file whose path is written into it, and refuses the thirteenth (it also stops if the file cannot be written); the session kill is of the test's own child |
+| The older-pointer chain | Genuine: old shell function, `ws.py`, the old pointer, `ws.py`, the refusal; exactly one start of the pointer; a second hand-off or a loop fails it (shown by removing the refusal) |
+| `ws-ported.sh` | The rules are right and tested |
+
+Six mutations run by it under those limits, each caught; none reached a ceiling and none
+left a process. It raised three gaps, closed afterwards in tests and the check script
+only (no production code): the PowerShell-profile fixture's stand-in also came back into
+`ws.py` with no bound of its own (it has the same counter now); `ws-ported.sh` read
+`ROUTES` only on one line and never compared it with `cli.py`'s (it reads it over several
+lines, fails on one it cannot read, and holds the two lists equal: 23 cases); the second
+half of the interrupt test could not tell the binary's 130 from this program's own (it
+asserts that nothing was printed). Noted and left: the sub-millisecond window above; a
+negative `WS_DISPATCH_DEPTH` is accepted (present before); a TERM or HUP to this program
+alone leaves the binary running (as before). Those three closures were not reviewed again.
+
+**Containment of the test of a hand-off that goes round.** The first review's mutation
+(the count not kept) ran unbounded because the test relied on the safeguard it tests.
+Checked afterwards by me, with the limits set up before the safeguard was disabled and
+only in a scratch copy: the two loop tests in a session of their own, watched, with the
+same ceilings. With the count broken they failed by the stand-in's own bound in 3
+seconds, at most 4 processes in the session at once, none left. From here on a mutation
+that disables a safeguard is run only so, and a reviewer's brief says so.
 
 ### Limits
 

@@ -41,10 +41,16 @@ ported=$(sed -n 's/^PORTED = frozenset({\(.*\)})$/\1/p' "$core" | tr -d '" ' | t
 # COMPLETED and SUBCOMMANDS, each `NAME = ( … )` over one or more lines, taken together.
 subcommands=$(sed -n '/^\(COMPLETED\|SUBCOMMANDS\) = (/,/)$/p' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort -u)
 native=$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' "$rust" | grep -vE '^\s*//' | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort)
-# `pub const ROUTES: &[&str] = &[ ... ];` on one line; a binary before 0.1.14 has none.
-routes=$(sed -n 's/^pub const ROUTES: &\[&str\] = &\[\(.*\)\];$/\1/p' "$rust" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort)
+# `pub const ROUTES: &[&str] = &[ ... ];`, on one line or several (a binary before 0.1.14
+# has none). A declaration that is there and gives no name is a failure, not "no routes".
+routes_text=$(awk '/^pub const ROUTES: &\[&str\] = &\[/ { on = 1 } on { print } on && /\];/ { exit }' "$rust" | sed 's|//.*||')
+routes=$(grep -oE '"[A-Za-z0-9_-]+"' <<<"$routes_text" | tr -d '"' | sort)
+# cli.py's own list of them, `ROUTES = ( ... )` on one line.
+py_routes=$(sed -n 's/^ROUTES = (\(.*\))$/\1/p' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort)
 [ -n "$ported" ] || bad "$core: no \`PORTED = frozenset({...})\` on one line"
 [ -n "$native" ] || bad "$rust: no \`pub const NATIVE: &[&str] = &[ ... ];\`"
+[ -z "$routes_text" ] || [ -n "$routes" ] || bad "$rust: \`pub const ROUTES\` is declared and no name could be read from it"
+[ "$routes" = "$py_routes" ] || bad "cli.rs ROUTES ($(tr '\n' ' ' <<<"$routes")) and cli.py ROUTES ($(tr '\n' ' ' <<<"$py_routes")) are not the same names"
 [ "$problems" -eq 0 ] || exit 1
 
 while IFS= read -r name; do

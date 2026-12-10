@@ -350,20 +350,23 @@ exec sleep 30
 """, 0o755)
         started.unlink(missing_ok=True)
         p = subprocess.Popen([sys.executable, str(REPO / "scripts/ws/ws.py"), "status"], env=env, start_new_session=True,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         try:
             deadline = time.monotonic() + 30
             while not started.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
+            self.assertTrue(started.exists(), "the pointer was never started")
             time.sleep(0.2)
             os.killpg(p.pid, signal.SIGINT)
-            rc = p.wait(timeout=30)
+            out, err = p.communicate(timeout=30)
         finally:
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
-        self.assertEqual(rc, 130)
+                p.communicate()
+        # 130 because the binary was ended by the interrupt, and not because this program
+        # gave up on it: that would print a line of its own (cli.main's own interrupt).
+        self.assertEqual((p.returncode, out, err), (130, "", ""))
 
     @unittest.skipIf(os.name == "nt", "signals")
     def test_a_binary_ended_by_a_signal_is_reported_as_a_shell_reports_it(self):
@@ -631,7 +634,11 @@ class PowerShell(Scratch):
             # at this path, and through a link that would overwrite the binary itself.
             self.write(self.pointer, f'#!/bin/sh\nexec "{WS_BIN}" "$@"\n', 0o755)
         else:
-            self.write(self.pointer, f'#!/bin/sh\nWS_SELF="$0" WS_NATIVE="" exec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"\n', 0o755)
+            # It comes back into ws.py, so it has a bound of its own: its thirteenth start
+            # in one test is refused, whatever the code under test does.
+            starts = self.root / "pointer.starts"
+            self.write(self.pointer, f'#!/bin/sh\necho x >>"{starts}"\n[ "$(wc -l <"{starts}")" -le 12 ] || exit 99\n'
+                                     f'WS_SELF="$0" WS_NATIVE="" exec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"\n', 0o755)
         self.fake("mise", f'''case " $* " in
   *" which "*) echo "mise which was asked" >>"{self.root}/mise.which"; exit 1 ;;
   *" dot status --json "*) echo '{{"files":[{{"target":"~/.zshrc","mode":"copy","state":"differs"}}]}}' ;;
