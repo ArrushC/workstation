@@ -385,7 +385,12 @@ fn a_preview_asks_its_questions_and_starts_nothing_else() {
             &[("WS_MUX", mux)],
         );
         assert_eq!(seen.code, 0, "{seen:#?}");
-        let mut started = vec![mux, "mise"];
+        // (Nothing holds workspaces on Windows: there it asks mise alone.)
+        let mut started = if cfg!(windows) {
+            vec!["mise"]
+        } else {
+            vec![mux, "mise"]
+        };
         started.sort();
         assert_eq!(
             seen.calls.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -393,11 +398,13 @@ fn a_preview_asks_its_questions_and_starts_nothing_else() {
             "{mux}: {:#?}",
             seen.calls
         );
-        let asked = &seen.calls[mux];
-        assert!(
-            asked.lines().count() == 1 && asked.starts_with(question),
-            "{asked:?}"
-        );
+        if cfg!(unix) {
+            let asked = &seen.calls[mux];
+            assert!(
+                asked.lines().count() == 1 && asked.starts_with(question),
+                "{asked:?}"
+            );
+        }
         let mise = &seen.calls["mise"];
         assert_eq!(mise.lines().count(), 1, "{mise:?}");
         assert!(
@@ -412,7 +419,7 @@ fn a_preview_asks_its_questions_and_starts_nothing_else() {
             "{}",
             seen.out
         );
-        if mux == "zellij" {
+        if mux == "zellij" && cfg!(unix) {
             assert!(
                 seen.out.contains("  editor: nvim .\n  run: cargo run\n"),
                 "{}",
@@ -427,7 +434,11 @@ fn a_preview_asks_its_questions_and_starts_nothing_else() {
     assert_eq!(seen.code, 0, "{seen:#?}");
     assert_eq!(
         seen.calls.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["hc", "zoxide"]
+        if cfg!(windows) {
+            vec!["zoxide"]
+        } else {
+            vec!["hc", "zoxide"]
+        }
     );
     assert!(
         seen.calls["zoxide"].starts_with("query\t--list\t--score\t"),
@@ -589,7 +600,10 @@ fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
             (0, &theirs.out, &theirs.err),
             "{form}"
         );
-        assert!(theirs.out.lines().count() >= 10, "{}", theirs.out);
+        // (Nine everywhere, and on Unix the one reached through a link. The directory
+        // whose name begins with a dot is not found by looking under a root, here or by
+        // the Python: it is asked about by path below.)
+        assert!(theirs.out.lines().count() >= 9, "{}", theirs.out);
         assert_eq!(ours.state, before, "{form}: something was written");
     }
     // And each name, asked of the Python's own function for each path: the label it is
@@ -795,7 +809,7 @@ fn a_word_resolves_to_what_the_python_resolves_it_to() {
             Named { project, session }
         })
         .collect();
-    assert!(projects.len() >= 10);
+    assert!(projects.len() >= 9);
     let home = world.home();
     let expand = |word: &str| match word.strip_prefix("~/") {
         Some(rest) => home.join(rest),
@@ -1026,12 +1040,31 @@ fn malformed_input_is_answered_and_not_a_crash() {
         &[("WS_MUX", "zellij")],
     );
     assert_eq!(seen.code, 0, "{seen:#?}");
-    assert!(
-        seen.out
-            .contains("  editor: (not a command line: No closing quotation)\n  run: cargo run\n"),
-        "{}",
-        seen.out
+    // (zellij's startup panes: shown only where zellij can hold a workspace, so not on
+    // Windows.)
+    if cfg!(unix) {
+        assert!(
+            seen.out.contains(
+                "  editor: (not a command line: No closing quotation)\n  run: cargo run\n"
+            ),
+            "{}",
+            seen.out
+        );
+    }
+
+    // A preview of a directory that is not there: named, with no tasks. (On Windows the
+    // Python stops with a traceback here: mise cannot be started in such a directory, and
+    // there that is an error it does not catch. On Unix the two agree, which the
+    // differential case `open-ro-preview-not-there` holds.)
+    let world = World::build("open-odd", "nowhere", &a_project_with_everything);
+    let seen = world.binary_alone_with(
+        "zsh",
+        &["open", "--preview", "../../nowhere/at all"],
+        &[("WS_MUX", "none")],
     );
+    assert_eq!((seen.code, seen.err.as_str()), (0, ""), "{seen:#?}");
+    assert!(seen.out.contains("\nsession: at-all-"), "{}", seen.out);
+    assert!(!seen.out.contains("mise tasks"), "{}", seen.out);
 }
 
 // --- a startup command's words --------------------------------------------------------------

@@ -356,7 +356,17 @@ fn status_good_but_mise_exits_badly(world: &World) {
 
 /// Cases whose fixture needs something only Unix has (a symbolic link, a file name that is
 /// not Unicode). On Windows they are not run, and are not counted as run there.
-const UNIX_ONLY: &[&str] = &["complete-open-worktree-through-link"];
+///
+/// `open-ro-preview-not-there`: a preview of a directory that does not exist. On Unix the
+/// Python lists no tasks for it (mise cannot be started there, which it takes as a
+/// failure); on Windows starting mise in a directory that is not there raises an error
+/// the Python does not catch, and it stops with a traceback. The Rust answers alike on
+/// both. So there is nothing of the Python's to compare with on Windows; what the Rust
+/// prints there is held by `tests/open.rs`.
+const UNIX_ONLY: &[&str] = &[
+    "complete-open-worktree-through-link",
+    "open-ro-preview-not-there",
+];
 
 // --- stage 2.2: the catalogue, mise's tasks, projects -------------------------------------
 
@@ -1581,7 +1591,11 @@ const TOML_REASON: &[&str] = &["complete-open-broken-prefs"];
 /// says what is wrong with it each time; the Rust reads it at the same places and says it
 /// as often. Held: that there are exactly this many lines, each of the one shape, and
 /// everything else. Excused: the parser's wording, in each.
-const TOML_REASON_REPEATED: &[(&str, usize)] = &[("open-ro-list-broken-prefs", 2)];
+/// (On Windows nothing holds workspaces, so the second reading is never made: once.)
+const TOML_REASON_REPEATED: &[(&str, usize)] = &[(
+    "open-ro-list-broken-prefs",
+    if cfg!(windows) { 1 } else { 2 },
+)];
 
 /// `stderr` as `count` lines of the one shape, the reason replaced in each.
 fn without_toml_reasons(stderr: &str, count: usize) -> Result<String, String> {
