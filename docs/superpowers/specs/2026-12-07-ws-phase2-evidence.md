@@ -2814,7 +2814,13 @@ timing or further observation of it is recorded here.
 The owner then authorised, as one separate repository-only pull request (#223), the
 removal of the Python's palette, catalogue, preview, health and usage implementations and
 the restructuring of the Python dispatcher around routes (plan, section 6b). It is
-presented for the owner's merge decision; it is not merged by me.
+presented for the owner's merge decision.
+
+**Closed (the owner, 2026-12-10).** The owner accepted the cleanup's architecture, audit,
+coverage mapping (the stated reductions and the old PowerShell and Nushell wrapper limits
+included), routes and release-policy results, required the second, targeted review recorded
+below, and approved the merge once it passed with CI green. Stage 2.3 is complete with
+the merge of #223.
 
 ### Dependency audit
 
