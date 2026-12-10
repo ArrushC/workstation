@@ -3375,3 +3375,198 @@ fail a lint or CI run now and then; it passed on every CI run of this pull reque
 - No snapshots of the Python's answers yet (above).
 - `open::resolve`'s own wrapper and relative words: not exercised (above).
 - A terminal: colour is held with `WS_COLOR`, not on a pty.
+
+## Stage 2.4a deployed: 0.1.15 on the three hosts (2026-12-10)
+
+The owner approved the pin (#225, merged as `6ad8272`) and the deployment. `main`'s runs
+on that commit passed: lint, ws-ci, ws-compat and disk-budget (ws-ci's Windows jobs were
+re-run three times for the known `mise-action` failure, "Unable to locate executable
+file: unzip"; nothing of ours).
+
+Every check below on a real host is the ordinary update or reads only. Nothing was typed
+into a shell, no real `hc` or zellij was asked anything, and every `open` that was run
+ran in a scratch world of stand-ins (the released binary, a copy of the checkout, scratch
+home, state, configuration, working and temporary directories, and a PATH of stand-ins
+and named system tools only).
+
+### Deployment
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Update | `mise run update`, exit 0 on the second start (below) | `mise run update`, exit 0 | `mise run update-windows`, exit 0 on the second start (below) |
+| Pre-apply backup hook | "nothing to back up" (109 checked) | the same (109) | the same (120) |
+| Baseline hook | baselines updated | baselines updated | baselines updated |
+| Activation | "now names ws 0.1.15" | the same | the same |
+| Tree after | `6ad8272`; ` M .gitignore`, `?? .ignore` as before, both equal to the backup's hashes | `6ad8272`, clean | `6ad8272`, clean |
+| Backup sets before, after | 3, 3 | 5, 5 | 9, 9 |
+| Active = installed = released (SHA-256) | yes | yes | yes |
+| `ws check-repo` on the live tree | can operate | can operate | can operate |
+| `ws status --json` | 0; 109 managed files match | 0; 109 match | 0; 120 recorded |
+| The update task (the way back) | present | present | present |
+
+Two starts did not finish, and both were completed by the same ordinary update with one
+thing changed in that process only. Both are disclosed because neither is how a person
+would normally have run it.
+
+- **WSL.** The first `mise run update` stopped at the pull, exit 128: "cannot pull with
+  rebase: You have unstaged changes". This account's git configuration sets
+  `pull.rebase`, and the live checkout carries the two local changes that are to be
+  preserved. Nothing had changed. The update was run again with that one setting off for
+  that process (`GIT_CONFIG_COUNT=1`, `pull.rebase=false`); no stash, no reset, nothing
+  discarded. It fast-forwarded and finished; the local changes are byte for byte what the
+  backup of 2026-12-06 holds.
+- **Windows.** The first `mise run update-windows` ended with 1 in `tool-env-win`:
+  "Python was not found". The update had been started from WSL, and in that PowerShell's
+  PATH the Windows Store's `python.exe` alias stood before mise's Python. By then the
+  checkout was already fast-forwarded and the two dotfile hooks had run; activation had
+  not. The same update was run again in a PowerShell whose own PATH lacked that one
+  directory (`...\Microsoft\WindowsApps`), exit 0, activation included. No setting of the
+  machine or the account was changed. The fragility is real and is not corrected here
+  (Findings, below).
+
+Kept as they were, looked at after the deployment: the WSL local changes and their
+backup, both incident evidence directories, the three `ws-palette-*` directories of
+unknown origin in the Windows `%TEMP%`, `/tmp/ws-test-a9csojp8`, the zsh history (its
+hash unchanged across the update), and #164 (open).
+
+### Read-only checks on the hosts
+
+No `open` in any of these. Lines of output are counts, not content.
+
+| | WSL | RHEL | Windows |
+|---|---|---|---|
+| `ws complete re` | reconcile, record, resume | the same | (completion: in the fixture, below) |
+| `ws help` | 129 lines | 137 | 107 |
+| `ws actions` | 83 | 87 | 61 |
+| `ws --help`, `ws health --help` | 0, 0 | 0, 0 | 0, 0 (17 and 2 lines) |
+| A usage error | 2 | 2 | 2 |
+| Listing, `--help`, `health --help`, `_preview` start Python | no (`strace`, no `execve` of one) | no | not traced |
+| `runs list` (forwarded), with a scratch state directory | 0 | 0 | not run |
+| A shell function from before stage 9.1 (fixture) | answers | answers | not run |
+| The state directory's fingerprint before and after | the same | the same | the same |
+
+### Stage 2.4a compatibility, in isolation, with the released binary
+
+One script per OS family builds the world, and stops before starting anything unless the
+world is closed (the same conditions as `World::refuse_unless_isolated`). WSL and RHEL
+gave the same results; Windows is the third column where it differs.
+
+| What was asked | Result |
+|---|---|
+| The three native forms, six invocations (`--list`; `--names`; `--preview` of a project and of its linked worktree; `--list alpha --cd --tab --run dev`, where the listing wins; the abbreviations `--prev <a non-ASCII path> --li`). Windows: five, without the worktree and `--run` | exit 0; bytes and status equal to the Python's run by itself in the same world |
+| They start no Python | the interpreter named to the binary (`WS_PYTHON`) was a trap that records its start and exits 97: never started, on any host |
+| Session names | equal to the Python's own (`workspace.describe`) for every project of the fixture: on Linux five, a name with a space, a non-ASCII name, a nested one and a linked worktree among them; on Windows three |
+| Nine other forms (`open`; `open alpha --cd`; `--prefs`; `--help`; `--tab 'beta tools'`; `--list -- x`; `open -`; `--prefs --list`; `--preview` with no project) | each reached the trap (exit 97) with the words unchanged, in order |
+| The Python picker's preview callback | Linux: the Python's `open` picker, on a pty owned by the script and with a stand-in fzf, was given `--preview <the released ws> open --preview {1}`; what that command printed for the row equals the native preview byte for byte. No key was typed; the session was ended by the script. Windows: not automated (it needs a console; below) |
+| Registry and state | the fixture's registry bytes and modification time, and its state directory, unchanged by all the native forms; no hand-back file written |
+| What was started | the `hc` stand-in was asked `ls --json` only; zoxide `query --list --score` only; mise `tasks ls --local --json` only; no editor, no attach, no `run`, no task |
+| Completion and catalogue, as accepted | `complete open ''`, `complete re`, `complete open --l`, `ws actions`, `ws help`: as before |
+| Real forwarding, among stand-ins | `open --help` 0; an unknown project 1; `--prefs` started the editor stand-in on the fixture's file; `open '<a project>'` went through the Python to the `hc` stand-in (Linux: `ls`, `run`, `send`, `attach`; Windows: the `cd` hand-back) and wrote the fixture's registry, and no other |
+| The real registries | unchanged on all three hosts |
+
+### Performance on the three hosts
+
+Released 0.1.14 (which forwards all of `open`), the Python by itself, and released 0.1.15,
+in the same scratch world on each host: stand-ins for `hc`, `zoxide`, `mise` and `fzf`
+(Windows: no `hc` or zoxide stand-in, as the Python finds neither there; a recorder for
+mise). hyperfine 2.0.0, 30 runs after warm-up, each start with a closed input, a pipe and
+a deadline; outputs compared equal before anything was timed; no timeout; nothing
+written. Milliseconds, mean ± standard deviation. zellij took no part.
+
+**With the interpreter named to the binary (`WS_PYTHON`, the pinned 3.14.8).** This
+leaves out what finding an interpreter costs.
+
+| Host | Form | 0.1.14 forwarding | Python by itself | 0.1.15 | Saved | Faster by |
+|---|---|---|---|---|---|---|
+| WSL, 14 CPUs | `--list` | 52.9 ± 4.3 | 50.2 ± 5.8 | 12.8 ± 0.3 | 40.1 | 4.1× |
+| | `--names` | 48.9 ± 4.8 | 51.5 ± 12.1 | 12.6 ± 0.3 | 36.3 | 3.9× |
+| | `--preview` | 46.8 ± 3.5 | 53.3 ± 9.5 | 12.2 ± 0.3 | 34.6 | 3.8× |
+| RHEL 8.10, 4 CPUs | `--list` | 124.5 ± 14.1 | 125.1 ± 14.8 | 22.0 ± 6.0 | 102.5 | 5.7× |
+| | `--names` | 123.8 ± 14.1 | 119.4 ± 19.5 | 26.2 ± 5.4 | 97.6 | 4.7× |
+| | `--preview` | 115.2 ± 16.4 | 136.1 ± 14.3 | 23.0 ± 4.1 | 92.2 | 5.0× |
+| Windows, 14 CPUs | `--list` | 124.9 ± 7.0 | 101.0 ± 4.7 | 27.1 ± 2.4 | 97.8 | 4.6× |
+| | `--names` | 122.7 ± 11.1 | 104.1 ± 22.6 | 27.6 ± 3.7 | 95.1 | 4.4× |
+| | `--preview` | 155.2 ± 6.5 | 143.6 ± 7.4 | 65.3 ± 4.3 | 89.9 | 2.4× |
+
+"Saved" and "faster by" compare 0.1.14's forwarding with 0.1.15. Where the Python by
+itself measures slower than the forwarding that contains it, the two are within each
+other's spread: the difference is noise, not a result.
+
+**Ordinary interpreter resolution** (no `WS_PYTHON`: the binary asks mise for
+`python3`, as a person's shell gets it; the one real program in the run, asked a
+read-only question). Linux only.
+
+| Host | Form | 0.1.14 forwarding | 0.1.15 | Saved | Faster by |
+|---|---|---|---|---|---|
+| WSL | `--list` | 123.1 ± 3.4 | 12.8 ± 0.3 | 110.3 | 9.6× |
+| | `--names` | 119.6 ± 3.8 | 12.6 ± 0.3 | 107.0 | 9.5× |
+| | `--preview` | 118.6 ± 4.9 | 12.2 ± 0.3 | 106.4 | 9.7× |
+| RHEL 8.10 | `--list` | 284.7 ± 25.3 | 22.0 ± 6.0 | 262.7 | 12.9× |
+| | `--names` | 274.0 ± 22.3 | 26.2 ± 5.4 | 247.8 | 10.5× |
+| | `--preview` | 268.1 ± 34.7 | 23.0 ± 4.1 | 245.1 | 11.7× |
+
+**Not measured: ordinary resolution on Windows.** It could not be done equivalently and
+safely in the time: there the question goes to the real mise of the live home, and the
+run was started from WSL with a PATH that is not a person's (the same condition that
+stopped the first update). The Windows figures are the named-interpreter ones only.
+
+**Parts.**
+
+| | WSL | RHEL | Windows |
+|---|---|---|---|
+| The binary starts (`--version`) | 0.3 ± 0.1 | 1.1 ± 1.2 | 17.2 ± 2.6 |
+| Python starts | 8.2 ± 0.5 | 22.9 ± 6.8 | 35.6 ± 5.3 |
+| mise finds the interpreter | 60.4 ± 10.4 | 121.9 ± 9.5 | not measured |
+| 0.1.15 with no mux tool on the PATH: `--list`, `--names`, `--preview` | 7.0 ± 0.2, 6.9 ± 0.1, 6.3 ± 0.1 | 16.2 ± 4.6, 14.0 ± 3.6, 12.8 ± 2.6 | (none there in any run) |
+
+So on Linux about half of what 0.1.15 still spends is the question to the mux (a
+stand-in's start here; the real `hc`'s cost was not measured and will differ), and the
+rest is git and the files. On Windows most of `--preview`'s 65 ms is the one mise start
+for the project's tasks (the stand-in is a script started through an interpreter there).
+Not measured, as instructed: `open --cd`, the picker's first paint, any real session.
+
+### The Windows path boundary
+
+The owner accepted the UNC prefix correction and its limits for 2.4a. No network share,
+mapped drive or DFS path was touched for this section or any other. What 2.4b must have
+before it writes a registry entry or starts a session, to be proposed with its plan and
+not built here: an explicit boundary of paths for which a Python-equal identity has been
+established, and for a path outside it a refusal (or a forwarding the owner approves),
+never a silently different identity. The identity format does not change.
+
+### The bridge's lost status
+
+Presented separately as #226 (repository only, `scripts/ws` and its tests): the cause was
+confirmed by making the moment happen (a real interrupt delivered as the system handed
+over the child's status: `native()` returned 0 for a child that exited 3), the interrupt
+is now held by a handler that does nothing for the length of the start and the wait, and
+the existing test went from 44 passes in 60 to 60 in 60 in contained repetition. It is
+not part of the pin or of this deployment and its merge is the owner's.
+
+### Findings, not changed
+
+- **Which Python a forwarded command runs under on Linux.** The binary asks mise for
+  `python3`. On both Linux hosts that names the Python bundled with pwndbg (3.13.11),
+  not the pinned 3.14.8 (`mise which python` names that). Forwarded commands have
+  therefore been running under 3.13 there; every one of them passed its checks, and the
+  suites pass under both. It predates this stage. It matters for 2.4b only as long as
+  anything is forwarded.
+- **`tool-env-win` asks for a bare `python`.** With the Windows Store alias ahead of
+  mise's Python on the PATH (as in a PowerShell started from WSL) it fails; in a person's
+  own console it has not. A fix would name mise's Python by path.
+- **CI.** The Windows `mise-action` "unzip" failure recurred (three re-runs on `main`).
+
+### Limits
+
+- Windows: the picker's preview callback was not automated (a console is the owner's);
+  no `strace` equivalent was used, so "starts no Python" rests there on the trap and on
+  the Rust suite in CI; ordinary interpreter resolution was not timed.
+- The compatibility fixtures are small (a handful of projects each). The breadth is the
+  88 differential cases and the reviewer's 27,060 command lines and 3,640 paths before
+  release; these runs show the released, deployed binary agreeing on the hosts.
+- The real `hc` and zellij were never asked: what 0.1.15 does with a real core's answer
+  on a host is first seen when a person runs it.
+- Still to come with 2.4b and before the Python changes: its output snapshots for the
+  `open` cases; the execution-relevant gaps listed under 2.4a's deliberate differences.
+- Not begun: stage 2.4b, any Python cleanup, any registry write or session start by the
+  binary. `open` is still `FORWARDED`.
