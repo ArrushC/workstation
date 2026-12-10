@@ -6,6 +6,7 @@ import datetime as _dt
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -239,25 +240,83 @@ def native(argv: list[str], said: str) -> int:
         binary = str(where)
     env = dict(os.environ)
     env["WS_DISPATCH_DEPTH"] = str(DEPTH + 1)
-    try:
-        child = subprocess.Popen([binary, *argv], env=env)
-    except OSError as e:
-        return die(f"could not start {binary}: {e}. {UPDATE} puts it back", 127)
     # Ctrl-C goes to the binary as well as to this program (one terminal, one process
     # group). What it does about it is its own business (a picker closes, an apply stops
     # where it is safe to): this program only waits for it and returns its status, and
-    # never ends it for having been interrupted itself.
-    while True:
+    # never ends it for having been interrupted itself. So from before the binary is
+    # started until its status is in hand, an interrupt does nothing here (`_hold_interrupt`).
+    held = _hold_interrupt()
+    try:
         try:
-            status = child.wait()
-            break
-        except KeyboardInterrupt:
-            continue
+            child = subprocess.Popen([binary, *argv], env=env)
+        except OSError as e:
+            return die(f"could not start {binary}: {e}. {UPDATE} puts it back", 127)
+        while True:
+            try:
+                status = child.wait()
+                break
+            except KeyboardInterrupt:
+                # Reached where the interrupt could not be held (below): the wait goes on.
+                continue
+    finally:
+        _release_interrupt(held)
     # An exit code is passed on as it is. A binary ended by a signal has none: Python gives
     # the signal's number negated, which as an exit status would be 256 less it (254 for an
     # interrupt). It is reported as a shell reports it, and as the binary reports its own
     # children (core/process.rs): 128 plus the signal's number.
     return 128 - status if status < 0 else status
+
+
+_NOT_HELD = object()
+
+
+def _nothing(signum: int, frame: object) -> None:
+    """An interrupt, taken and left: see `_hold_interrupt`."""
+
+
+def _hold_interrupt() -> object:
+    """For as long as the binary is waited for, an interrupt to this program does nothing,
+    and what handled it before is returned to be put back.
+
+    Why not simply catch KeyboardInterrupt round the wait and wait again: Python raises it
+    wherever the interrupt finds the program, and that can be the instant after the system
+    has handed over the binary's exit status and before `subprocess` has stored it. The
+    status is then gone (the binary has been reaped), the next wait finds no child, and
+    `subprocess` reports 0: a command stopped by Ctrl-C came back as a success. With the
+    interrupt taken by a handler that raises nothing, the wait is never broken off (a
+    system call cut short by the signal is restarted by Python itself, PEP 475).
+
+    Nothing changes for the binary: a handler in this process is not inherited across exec
+    (the binary starts with the default, or with "ignored" if this program was started
+    that way, exactly as before). Where the interrupt is ignored already there is nothing
+    to hold and nothing is touched. It cannot be held from a thread that is not the main
+    one, or put back when what handled it was not set from Python: there the wait is
+    protected as it was, by catching the exception, with the same small chance of losing a
+    status at that one instant.
+
+    What is still open, and small: an interrupt before this is called (Python starting up)
+    ends this program before any binary is started, with 130; one after the status is in
+    hand and the handler is back, before this program has exited, ends it (with 130, or
+    by the signal itself if it lands while the message is printed: a shell says 130 either
+    way) where the binary's own status would have been returned. A program that started
+    this one with the system's default for the interrupt (not Python's handler: `ws.py`
+    never is) used to be ended by it at once, and now waits for the binary like any other.
+    A hang-up or a termination signal to
+    this program alone ends it and leaves the binary running, as it always did."""
+    try:
+        previous = signal.getsignal(signal.SIGINT)
+        if previous is None or previous is signal.SIG_IGN:
+            return _NOT_HELD
+        signal.signal(signal.SIGINT, _nothing)
+        return previous
+    except ValueError:  # not the main thread
+        return _NOT_HELD
+
+
+def _release_interrupt(held: object) -> None:
+    """Put back what handled an interrupt before `_hold_interrupt`."""
+    if held is not _NOT_HELD:
+        signal.signal(signal.SIGINT, held)  # type: ignore[arg-type]
 
 
 def emit(kind: str, value: str) -> bool:
