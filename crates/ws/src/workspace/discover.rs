@@ -137,8 +137,19 @@ pub fn tilde(path: &Path) -> String {
     };
     match path.strip_prefix(&home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Ok(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+        Ok(rest) => format!("~/{}", as_posix(&rest.to_string_lossy())),
         Err(_) => path.display().to_string(),
+    }
+}
+
+/// The part of a path below the home with `/` between its parts, as Python's `as_posix`
+/// writes it: on Windows `\` separates and becomes `/`; on Unix `\` is a character of a
+/// name like any other and stays.
+pub(crate) fn as_posix(below: &str) -> String {
+    if cfg!(windows) {
+        below.replace('\\', "/")
+    } else {
+        below.to_string()
     }
 }
 
@@ -152,12 +163,14 @@ pub fn tilde_bytes(path: &Path) -> Vec<u8> {
         Ok(rest) if rest.as_os_str().is_empty() => b"~".to_vec(),
         Ok(rest) => {
             let mut out = b"~/".to_vec();
-            out.extend(
-                rest.as_os_str()
-                    .as_encoded_bytes()
-                    .iter()
-                    .map(|byte| if *byte == b'\\' { b'/' } else { *byte }),
-            );
+            // (`\` separates on Windows only: see `as_posix`.)
+            out.extend(rest.as_os_str().as_encoded_bytes().iter().map(|byte| {
+                if cfg!(windows) && *byte == b'\\' {
+                    b'/'
+                } else {
+                    *byte
+                }
+            }));
             out
         }
         Err(_) => whole(),
@@ -452,14 +465,49 @@ pub fn resolve(path: &Path) -> Option<PathBuf> {
         path
     };
     let real = path.canonicalize().ok()?;
-    // Windows gives a resolved path its `\\?\` form; a path is compared and shown without.
+    // Windows gives a resolved path its extended form (`\\?\C:\…`, `\\?\UNC\server\…`). A
+    // path is compared, shown and hashed in the form Python's `realpath` gives it.
     #[cfg(windows)]
-    if let Some(plain) = real.to_str().and_then(|text| text.strip_prefix(r"\\?\"))
-        && !plain.starts_with("UNC\\")
-    {
-        return Some(PathBuf::from(plain));
+    if let (Some(resolved), Some(asked)) = (real.to_str(), path.to_str()) {
+        let plain = plain_windows_path(resolved, asked);
+        // As Python does: the plain form is used only when it names the same file (a path
+        // too long, or one only the extended form can name, keeps the extended form).
+        if plain != resolved
+            && Path::new(&plain)
+                .canonicalize()
+                .is_ok_and(|again| again == real)
+        {
+            return Some(PathBuf::from(plain));
+        }
     }
     Some(real)
+}
+
+/// The form Python's `os.path.realpath` gives a path Windows has resolved: the system
+/// answers in its extended form, and Python takes the prefix off again unless the path was
+/// asked for with it. `\\?\C:\x` is `C:\x`, and `\\?\UNC\server\share\x` is the ordinary
+/// `\\server\share\x`; a path asked for as `\\?\…` stays as the system gave it. A session
+/// name's digits are made from this text, so it must be the Python's: the same share must
+/// not be two workspaces. (Text only: nothing is looked up, so it is the same on every
+/// system and needs no share to test.)
+pub fn plain_windows_path(resolved: &str, asked: &str) -> String {
+    const EXTENDED: &str = r"\\?\";
+    const EXTENDED_UNC: &str = r"\\?\UNC\";
+    // (Python looks at the path as asked with `/` already made `\`.)
+    if asked.replace('/', "\\").starts_with(EXTENDED) {
+        return resolved.to_string();
+    }
+    if let Some(rest) = resolved.strip_prefix(EXTENDED_UNC) {
+        return format!(r"\\{rest}");
+    }
+    match resolved.strip_prefix(EXTENDED) {
+        // A drive letter: `\\?\C:\…`. Anything else in the extended form (a volume by its
+        // GUID) can only be named that way, and stays.
+        Some(rest) if rest.chars().nth(1) == Some(':') && rest.chars().nth(2) == Some('\\') => {
+            rest.to_string()
+        }
+        _ => resolved.to_string(),
+    }
 }
 
 /// The worktree containing `path`: the nearest directory, from it upwards, holding `.git`
@@ -699,4 +747,90 @@ pub fn labels(prefs: &toml::Table) -> Vec<OsString> {
     labels.sort();
     labels.dedup();
     labels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The form a resolved Windows path is used in, against what CPython 3.14's
+    /// `ntpath.realpath` does with the same two texts (read from its source: the prefix is
+    /// kept when the path was asked for with it; `\\?\UNC\` becomes `\\`; `\\?\X:\` loses
+    /// the prefix; any other extended path, a volume by its GUID, is left). No share or
+    /// drive is touched: it is text.
+    #[test]
+    fn a_resolved_windows_path_is_put_as_python_puts_it() {
+        for (resolved, asked, want) in [
+            // An ordinary drive path.
+            (
+                r"\\?\C:\Users\me\proj",
+                r"C:\Users\me\proj",
+                r"C:\Users\me\proj",
+            ),
+            (r"\\?\C:\Users\me\proj", r"proj", r"C:\Users\me\proj"),
+            (r"\\?\C:\", r"C:\", r"C:\"),
+            // An ordinary UNC path: the same share is one path, however it was resolved.
+            (
+                r"\\?\UNC\server\share\proj",
+                r"\\server\share\proj",
+                r"\\server\share\proj",
+            ),
+            (
+                r"\\?\UNC\server\share\proj",
+                r"//server/share/proj",
+                r"\\server\share\proj",
+            ),
+            (r"\\?\UNC\server\share", r"Z:\", r"\\server\share"),
+            // Asked for in the extended form: kept as the system gave it, drive or share.
+            (
+                r"\\?\C:\Users\me\proj",
+                r"\\?\C:\Users\me\proj",
+                r"\\?\C:\Users\me\proj",
+            ),
+            (
+                r"\\?\UNC\server\share\proj",
+                r"\\?\UNC\server\share\proj",
+                r"\\?\UNC\server\share\proj",
+            ),
+            (
+                r"\\?\UNC\server\share\proj",
+                r"//?/UNC/server/share/proj",
+                r"\\?\UNC\server\share\proj",
+            ),
+            // A volume by its GUID has no other name.
+            (
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\proj",
+                r"D:\proj",
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\proj",
+            ),
+            // Not in the extended form at all: as it is.
+            (r"C:\Users\me", r"C:\Users\me", r"C:\Users\me"),
+            (
+                r"\\server\share\x",
+                r"\\server\share\x",
+                r"\\server\share\x",
+            ),
+            // `UNC` as an ordinary directory name on a drive is not a share.
+            (r"\\?\C:\UNC\x", r"C:\UNC\x", r"C:\UNC\x"),
+        ] {
+            assert_eq!(
+                plain_windows_path(resolved, asked),
+                want,
+                "{resolved} asked as {asked}"
+            );
+        }
+    }
+
+    /// Below the home a path is written with `/` between its parts. On Unix a `\` is a
+    /// character of a name and is kept; on Windows it is the separator.
+    #[test]
+    fn a_backslash_is_a_separator_on_windows_only() {
+        let below = r"projects\back\slash";
+        if cfg!(windows) {
+            assert_eq!(as_posix(below), "projects/back/slash");
+        } else {
+            assert_eq!(as_posix(below), below);
+            assert_eq!(as_posix(r"a/b\c"), r"a/b\c");
+        }
+    }
 }

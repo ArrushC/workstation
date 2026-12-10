@@ -363,9 +363,14 @@ fn status_good_but_mise_exits_badly(world: &World) {
 /// the Python does not catch, and it stops with a traceback. The Rust answers alike on
 /// both. So there is nothing of the Python's to compare with on Windows; what the Rust
 /// prints there is held by `tests/open.rs`.
+///
+/// The two `…-backslash-in-a-name` cases: a `\` in a directory's name, which only Unix
+/// allows.
 const UNIX_ONLY: &[&str] = &[
     "complete-open-worktree-through-link",
     "open-ro-preview-not-there",
+    "open-ro-list-backslash-in-a-name",
+    "open-ro-names-backslash-in-a-name",
 ];
 
 // --- stage 2.2: the catalogue, mise's tasks, projects -------------------------------------

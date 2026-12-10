@@ -238,6 +238,14 @@ fn alike(world: &World) {
     );
 }
 
+/// A project under the home whose name has a `\` in it: on Unix that is a character of
+/// the name, and it is listed as it is (`~/projects/back\slash`), never as `back/slash`.
+fn a_name_with_a_backslash(world: &World) {
+    isolated(world);
+    world.project("home/projects/back\\slash");
+    world.project("home/projects/plain");
+}
+
 // --- previews ------------------------------------------------------------------------------
 
 fn preview_world(world: &World) {
@@ -465,7 +473,17 @@ pub const CASES: &[Case] = &[
         with_hc
     ),
     case!("open-ro-list-twice", ["--list", "--list"], with_hc),
+    case!(
+        "open-ro-list-backslash-in-a-name",
+        ["--list"],
+        a_name_with_a_backslash
+    ),
     // --- --names --------------------------------------------------------------------------
+    case!(
+        "open-ro-names-backslash-in-a-name",
+        ["--names"],
+        a_name_with_a_backslash
+    ),
     case!("open-ro-names", ["--names"], with_hc),
     case!("open-ro-names-and-list", ["--list", "--names"], with_hc),
     case!("open-ro-names-shortened", ["--n"], workspaces),

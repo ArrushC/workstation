@@ -96,6 +96,25 @@ done
 bench --label x --out "$T/o" --ws "$T/absent" -- 'a|help' >/dev/null 2>&1
 check "refuses a binary that is not there" [ $? -eq 2 ]
 
+# A workspace command is timed only among stand-ins: refused before anything is started.
+: >"$T/ws.seen"
+out=$(bench --label x --out "$T/ws-case" --runs 3 -- 'list|open --list' 2>&1)
+check "a workspace case with no stand-ins named is refused" [ $? -eq 2 ]
+check "...saying so" grep -q "is a workspace command: it is timed only among stand-ins" <<<"$out"
+mkdir -p "$T/standins" "$T/elsewhere"
+printf '#!/bin/sh\nexit 0\n' >"$T/elsewhere/hc"
+chmod +x "$T/elsewhere/hc"
+out=$(HOME="$T/home" PATH="$T/bin:$T/elsewhere:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" \
+  --label x --out "$T/ws-case" --runs 3 --stand-ins "$T/standins" -- 'r|resume --list' 2>&1)
+check "a workspace case with a tool outside the stand-ins is refused" [ $? -eq 2 ]
+check "...naming the tool and where it is" grep -q "hc on PATH is $T/elsewhere/hc, not a stand-in" <<<"$out"
+check "...and nothing was started or written" [ ! -s "$T/ws.seen" ] && [ ! -e "$T/ws-case" ] && [ ! -e "$T/hf.log" ]
+# Among stand-ins (mise and hyperfine's stand-ins here are in the one directory) it runs.
+out=$(HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" \
+  --label x --out "$T/ws-case" --runs 3 --stand-ins "$T/bin" -- 'list|open --list' 2>&1)
+check "a workspace case among stand-ins is timed" [ $? -eq 0 ]
+rm -f "$T/hf.log"
+
 # One side only: the binary, the parts, and how often mise was started.
 out=$(bench --label before --out "$T/one" --runs 3 --warmup 0 -- 'help|help' 'complete-op|complete op' 2>&1)
 check "a run with the binary alone succeeds" [ $? -eq 0 ]

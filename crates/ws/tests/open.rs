@@ -344,6 +344,110 @@ fn the_three_forms_are_answered_without_a_python_and_write_nothing() {
     }
 }
 
+// --- a workspace command starts only where nothing of the machine's can be reached ---------
+
+/// The harness itself refuses to start a workspace command from a world that is not
+/// closed off, before anything is started: a fixture that forgets to keep the machine's
+/// `PATH` out, or that points the home, the sockets directory or `PATH` back at the
+/// machine, does not run. (On 2026-12-10 two runs of this stage's first cases did reach
+/// the machine's herdr-core, read-only, through exactly such a fixture.) Nothing here
+/// starts anything: each attempt must end in the refusal, with no stand-in called and no
+/// interpreter started.
+#[test]
+fn a_workspace_command_is_not_started_from_a_world_that_is_not_closed_off() {
+    let refused = |name: &str, setup: &dyn Fn(&World), args: &[&str]| {
+        let world = World::build("open-guard", name, setup);
+        let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            world.binary_alone("zsh", args)
+        }));
+        let why = match attempt {
+            Ok(seen) => panic!("{name}: it was started: {seen:#?}"),
+            Err(why) => why.downcast_ref::<String>().cloned().unwrap_or_default(),
+        };
+        assert!(
+            why.starts_with("refused: a workspace command"),
+            "{name}: {why}"
+        );
+        let started: Vec<_> = std::fs::read_dir(world.root.join("fake"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".calls"))
+            .collect();
+        assert!(
+            started.is_empty(),
+            "{name}: something was started: {started:?}"
+        );
+        why
+    };
+    // The fixture forgot: the machine's PATH is still there.
+    let why = refused(
+        "forgot",
+        &|world| world.project("home/projects/a"),
+        &["open", "--list"],
+    );
+    assert!(why.contains("PATH holds "), "{why}");
+    // Closed off, and then opened again by the fixture's own environment.
+    for (name, line, says) in [
+        ("path", "PATH=/usr/bin", "PATH holds /usr/bin"),
+        ("home", "HOME=/nonexistent/home", "HOME is "),
+        (
+            "sockets",
+            "XDG_RUNTIME_DIR=/run/user/0",
+            "XDG_RUNTIME_DIR is ",
+        ),
+        (
+            "state",
+            "WS_STATE_DIR=/nonexistent/state",
+            "WS_STATE_DIR is ",
+        ),
+        (
+            "zoxide",
+            "_ZO_DATA_DIR=/nonexistent/zoxide",
+            "_ZO_DATA_DIR is ",
+        ),
+    ] {
+        let why = refused(
+            name,
+            &|world| {
+                isolated(world);
+                world.write("env", &format!("{line}\n"));
+            },
+            &["open", "--names"],
+        );
+        assert!(why.contains(says), "{name}: {why}");
+    }
+    // Every form of the command, a forwarded one included, and the Python asked directly.
+    for args in [
+        &["open"][..],
+        &["open", "alpha", "--cd"],
+        &["open", "--preview", "x"],
+        &["resume", "--list"],
+    ] {
+        refused("forms", &|world| world.project("home/projects/a"), args);
+    }
+    let Some(python) = python() else { return };
+    let world = World::build("open-guard", "python", &|world| {
+        world.project("home/projects/a")
+    });
+    for attempt in [
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            world.python(&python, "zsh", &["open", "--list"])
+        })),
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            world.python_code(&python, "print(1)", &[])
+        })),
+    ] {
+        assert!(
+            attempt.is_err(),
+            "the Python was started from a world that is not closed off"
+        );
+    }
+    // And a command that is no workspace command is not held to this: the harness's other
+    // cases keep the machine's PATH where they need it.
+    let world = World::build("open-guard", "other", &|_| {});
+    assert_eq!(world.binary_alone("zsh", &["--version"]).code, 0);
+}
+
 // --- what a listing and a preview ask, and that they start nothing else --------------------
 
 fn a_project_with_everything(world: &World) {

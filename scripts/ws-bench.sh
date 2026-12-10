@@ -2,7 +2,8 @@
 # ws-bench.sh: time ws commands the same way every time (phase 2 plan, section 9).
 #
 #   scripts/ws-bench.sh --label <name> --out <dir> [--ws <binary>] [--python-ws <ws.py>]
-#                       [--runs N] [--warmup N] [--deadline SECONDS] -- 'case-name|ws arguments' ...
+#                       [--runs N] [--warmup N] [--deadline SECONDS] [--stand-ins DIR]
+#                       -- 'case-name|ws arguments' ...
 #
 # For each case it measures, with hyperfine and no shell in between:
 #   <label>@<case>@ws       the binary, as a shell's ws function starts it
@@ -46,12 +47,18 @@
 # scratch environment (home, checkout, state, configuration, working directory, tools'
 # data), never against a live home: these are safeguards, not a licence.
 #
+# A workspace command (`open`, `resume`) looks for what holds workspaces and asks it, zoxide
+# and mise things. A case of one is timed only among stand-ins: --stand-ins names their
+# directory, and hc, zellij, zoxide, mise and fzf must each be found there or nowhere. This
+# is checked on the PATH the cases would run with, before anything is started; the machine's
+# own herdr-core, zoxide or mise must never be what a measurement asks.
+#
 # The method (hyperfine -N, 5 warm-ups, 40 runs, the output read from a pipe and discarded)
 # is otherwise the one the phase 1 measurements used. scripts/ws-bench-report.py turns the
 # results into a table.
 set -u
 
-label="" out="" ws="" pyws="" runs=40 warmup=5 deadline=300
+label="" out="" ws="" pyws="" runs=40 warmup=5 deadline=300 standins=""
 while [ $# -gt 0 ]; do
   case $1 in
   --label) label=${2-} && shift 2 ;;
@@ -61,6 +68,7 @@ while [ $# -gt 0 ]; do
   --runs) runs=${2-} && shift 2 ;;
   --warmup) warmup=${2-} && shift 2 ;;
   --deadline) deadline=${2-} && shift 2 ;;
+  --stand-ins) standins=${2-} && shift 2 ;;
   --)
     shift
     break
@@ -85,6 +93,22 @@ for c in "$@"; do
   [[ "$c" =~ ^[A-Za-z0-9._-]+\|[A-Za-z0-9\ ._~/=:+,-]*$ ]] ||
     die "not a case ('name|ws arguments', the arguments plain words): $c"
 done
+workspace_case=""
+for c in "$@"; do
+  args=${c#*|}
+  case ${args%% *} in open | resume) workspace_case=${c%%|*} ;; esac
+done
+if [ -n "$workspace_case" ]; then
+  [ -n "$standins" ] && [ -d "$standins" ] ||
+    die "case $workspace_case is a workspace command: it is timed only among stand-ins (--stand-ins <their directory>)"
+  standins=$(cd "$standins" && pwd -P) || die "cannot enter --stand-ins"
+  for tool in hc zellij zoxide mise fzf; do
+    found=$(command -v "$tool" 2>/dev/null || true)
+    [ -n "$found" ] || continue
+    [ "$(cd "$(dirname "$found")" 2>/dev/null && pwd -P)" = "$standins" ] ||
+      die "case $workspace_case is a workspace command, and $tool on PATH is $found, not a stand-in in $standins: nothing is timed"
+  done
+fi
 ws=${ws:-$HOME/.local/bin/ws}
 [ -x "$ws" ] || die "no ws binary at $ws (--ws names one)"
 [ -z "$pyws" ] || [ -f "$pyws" ] || die "no ws.py at $pyws"

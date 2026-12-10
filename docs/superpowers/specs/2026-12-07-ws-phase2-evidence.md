@@ -3038,16 +3038,28 @@ publish `ws-v0.1.15` (`release-state` on the branch is `publish`).
 
 ### An incident of mine while testing, stated first
 
-My first two runs of the new differential cases (before any commit) built their test
-worlds with the machine's own `PATH` visible. Both implementations look for `hc` to see
-what holds workspaces, found this host's real herdr-core client, and ran `hc ls --json`
-against it, some tens of times. That is a read-only listing: no key was sent, nothing
-was created, attached or written, and I have no sign of any effect; but it is a use of the
-real core by a test, which the rules forbid. I stopped, did not investigate the core, and
-changed the fixtures: every `open` world now holds only its own stand-ins on `PATH`
-(`open_cases::isolated`), and the harness refuses to start an `open` case whose world is
-not so. Nothing else of the machine's (zoxide, mise, zellij) was reached differently: the
-worlds already had stand-ins for those ahead on `PATH`.
+**What was observed.** My first two runs of the new differential cases (before any
+commit) built their test worlds with the machine's own `PATH` visible. Both
+implementations look for `hc` to see what holds workspaces; with no stand-in for it they
+found this host's real herdr-core client and started it as `hc ls --json`, once or more
+for each case and side: some tens of starts in all. I know this from the cases' own
+output (they reported "a herdr-core shell" where the fixture had none) and from `PATH`;
+I did not record the commands' output or count them.
+
+**What that command is.** A listing: it asks the core for its terminals and prints them.
+The tests sent no key, and no test started `hc run`, `hc attach`, `hc send` or anything
+else of herdr-core's.
+
+**What is inferred, not observed.** That nothing in the core or its state changed. I did
+not look at the core, its sockets, its log or its state before or after, so I have no
+observation either way; whether a listing has any side effect of its own in herdr-core
+(a connection logged, a core started where none was running) I do not know.
+
+**What was done.** I stopped running those cases and changed the fixtures and then the
+harness (below, "The final corrections"). No query of the host, no investigation and no
+remediation was made, and the owner has since said none is authorised or required
+(2026-12-10). zoxide and mise were not reached differently in those runs: the worlds
+already had stand-ins for both ahead on `PATH`.
 
 ### The partial-routing contract
 
@@ -3186,7 +3198,7 @@ with 2.4b's, before the Python's `open` is removed (2.4c).
 None of these is input a tool of ours produces. The first is the one a person could meet,
 and only between updating a checkout and updating its binary.
 
-### Performance
+### Performance (development benchmarks: stand-ins, and an interpreter named to the binary)
 
 In one scratch directory (home, checkout copy, state, configuration, working and
 temporary directories), `PATH` holding stand-ins for `hc`, `zoxide` and `mise` (shell
@@ -3211,9 +3223,10 @@ do not:
   stand-in answers in under 1: the wait for an external program is polled. With the real
   herdr-core that query costs what the core takes; it was not measured (by design).
 - zoxide and mise are stand-ins too: the figures are of `ws`, not of those tools.
-- Forwarding looks free here (48.6 against 48.1) because the interpreter was named
-  (`WS_PYTHON`). On a host the binary asks mise for it first, which the earlier
-  measurements put at 100 ms and more: the gain on a host is larger than this table's.
+- Forwarding costs almost nothing here (48.6 against 48.1) because the interpreter was
+  named to the binary (`WS_PYTHON`). A host's binary asks mise for it first; that step is
+  not in these figures, and no figure for a deployed host is claimed or implied by them.
+  What 0.1.15 does on the hosts is to be measured there, if wanted, after it is deployed.
 - Not measured, by instruction: `open --cd`, the picker's first paint.
 
 ### Independent review
@@ -3268,12 +3281,38 @@ directory that has been deleted a relative path would be walked from `/` where t
 stops, which no caller reaches today (each joins the working directory itself). What it
 did not do: run the Rust, or anything on Windows.
 
+### The final corrections (the owner's review of `d484783`, 2026-12-10)
+
+The owner accepted the architecture, the model, the parser, the read-only
+implementation, the coverage and the measurements in principle, approved the deliberate
+differences for read-only discovery and display (not as executable configuration in
+2.4b), accepted the snapshots being taken with 2.4b's before the Python changes, and
+required these, narrowly:
+
+| | Was | Now |
+|---|---|---|
+| A Windows share's identity | `discover::resolve` took the `\\?\` prefix off a drive path and left a share in its extended form (`\\?\UNC\server\share\…`). Python's `realpath` gives an ordinary share path back as `\\server\share\…`: the two would have named one share's project differently | The rule is CPython 3.14's `ntpath.realpath`, read from its source: the prefix is taken off unless the path was asked for with it; `\\?\UNC\` becomes `\\`; `\\?\X:\` loses the prefix; any other extended path (a volume by its GUID) stays; and, as Python does, the plain form is used only when it resolves to the same file. The text rule is a function of its own (`plain_windows_path`) tested on every system with no share touched: 13 pairs, ordinary and explicitly extended, drive and share |
+| The boundary, stated | | **Supported and the same as the Python:** drive paths and ordinary share paths, asked for plainly. **Kept as the system gives them, as the Python keeps them:** a path asked for in the extended form, and a volume GUID path. **Not established:** that Windows resolves a given share to the same text for both programs was not observed on a real share (none was used, by instruction); both ask the same system call, and the rule applied to its answer is now the same. A path that is not Unicode is refused by name |
+| A `\` in a Unix name | `tilde` and `tilde_bytes` (and the catalogue's own `tilde`) turned every `\` below the home into `/` | Only on Windows, where it separates; on Unix it is a character of the name, as Python's `as_posix` leaves it. Two differential cases list a project named `back\slash` under the home (Unix), and a unit test |
+| Isolation of workspace tests | each fixture wrote a marker, and one harness path checked for it | The harness's one function that starts a program (`World::seen`, and `command` for a test that starts one itself) refuses, before anything is started, a workspace command (`open`, `resume`, or Python asked about the workspace module) unless the environment the program would really be given is closed off: every directory on `PATH` inside the world (so `hc`, `zellij`, `zoxide`, `mise`, `fzf` are stand-ins or nothing), the working directory, home, state, configuration, temporary and sockets (`XDG_RUNTIME_DIR`) directories inside it, and no session name, terminal id or tool data directory inherited from whoever runs the tests. It is computed after the world's defaults, the case's own `env` file and a test's added variables. Every world now also gets its own `XDG_RUNTIME_DIR` |
+| That the guard works | | A test builds fixtures that are wrong on purpose (the marker forgotten; `PATH`, the home, the sockets directory, the state directory or zoxide's data pointed back at the machine) and asks for `open --list`, `--names`, `--preview`, opening, the picker, `resume`, the Python's `open` and the Python asked directly: each is refused with no stand-in called and no interpreter started. No real `hc` is run to show it |
+| Benchmarks | nothing stopped a workspace case being timed against the machine's tools | `ws-bench.sh` and `ws-bench.ps1` refuse a case of `open` or `resume` unless `--stand-ins`/`-StandIns` names a directory and each of `hc`, `zellij`, `zoxide`, `mise`, `fzf` found on `PATH` is in it; before anything is started; tested in both |
+
+The dotfile commands' own `tilde` (`dotfiles/model.rs`) joins the parts of a path and
+never had the fault. Word completion (`ws complete open …`) is not a workspace command in
+the harness's sense: it asks only zoxide, through the world's stand-in, and its existing
+tests are as they were.
+
+@@REVIEW4@@
+
 ### Limits
 
 - Windows: CI only (the Rust suite with these cases and tests). Nothing was run on the
   Windows host or on RHEL, and nothing is deployed: 0.1.15 does not exist yet.
-- herdr-core and zellij are stand-ins throughout. zellij is installed nowhere. What the
-  real `hc ls --json` prints was read from the Python's parser of it, not from the core.
+- herdr-core and zellij are stand-ins in every run from the first commit on. They were
+  not in my first two local runs, which reached the real `hc` (the incident above); no
+  result reported here comes from those runs. zellij is installed nowhere. What the real
+  `hc ls --json` prints was read from the Python's parser of it, not from the core.
 - No snapshots of the Python's answers yet (above).
 - `open::resolve`'s own wrapper and relative words: not exercised (above).
 - A terminal: colour is held with `WS_COLOR`, not on a pty.

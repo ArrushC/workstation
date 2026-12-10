@@ -367,7 +367,7 @@ pub(crate) fn tilde(text: &str) -> String {
         .unwrap_or_default();
     match Path::new(&tidy).strip_prefix(&home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Ok(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+        Ok(rest) => format!("~/{}", discover::as_posix(&rest.to_string_lossy())),
         Err(_) => tidy,
     }
 }

@@ -174,6 +174,19 @@ Test-Case 'a path hyperfine would read as another path is refused before anythin
     Assert (@(Get-Timed).Count -eq 0) 'something was timed'
 }
 
+Test-Case 'a workspace command is timed only among stand-ins: refused before anything is started' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine
+    foreach ($case in 'list|open --list', 'r|resume --list', 'p|open --preview x') {
+        $r = Invoke-Bench $case
+        Assert ($r.Exit -ne 0) "$case was run: exit $($r.Exit)"
+        Assert ($r.Said -match 'is a workspace command: it is timed only among stand-ins') "said: $($r.Said)"
+        Assert (@(Get-Calls 'ws').Count -eq 0 -and @(Get-Calls 'hyperfine').Count -eq 0) "${case}: something was started"
+    }
+    # A word that only contains the name is no workspace command.
+    $r = Invoke-Bench 'static|complete open'
+    Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
+}
+
 Test-Case 'a hyperfine that fails fails the run and is named' {
     Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine -Exit 3
     $r = Invoke-Bench 'static|complete re'
