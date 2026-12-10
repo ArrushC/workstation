@@ -35,6 +35,9 @@ mod worlds;
 #[path = "support/palette_cases.rs"]
 mod palette_cases;
 
+#[path = "support/open_cases.rs"]
+mod open_cases;
+
 use std::path::{Path, PathBuf};
 
 use worlds::{Content, HANDED_ON, ROOT, Seen, World, differences, python};
@@ -1541,7 +1544,10 @@ const USAGE_CASES: usize = 2;
 
 /// Every case: the first stages' table and stage 2.3's.
 fn cases() -> impl Iterator<Item = &'static Case> + Clone {
-    CASES.iter().chain(palette_cases::CASES)
+    CASES
+        .iter()
+        .chain(palette_cases::CASES)
+        .chain(open_cases::CASES)
 }
 
 /// The route of a command line, as the plan names them (section 6b).
@@ -1569,6 +1575,22 @@ fn route(args: &[&str]) -> &'static str {
 /// status, the candidates printed and everything else observed. What is not: the reason's
 /// text, which must only be there. Nothing else on stderr is excused, in this case or any.
 const TOML_REASON: &[&str] = &["complete-open-broken-prefs"];
+
+/// The same allowance where `ws open` says the line more than once: the Python reads
+/// `projects.toml` once for the projects and once more to see what holds workspaces, and
+/// says what is wrong with it each time; the Rust reads it at the same places and says it
+/// as often. Held: that there are exactly this many lines, each of the one shape, and
+/// everything else. Excused: the parser's wording, in each.
+const TOML_REASON_REPEATED: &[(&str, usize)] = &[("open-ro-list-broken-prefs", 2)];
+
+/// `stderr` as `count` lines of the one shape, the reason replaced in each.
+fn without_toml_reasons(stderr: &str, count: usize) -> Result<String, String> {
+    let lines: Vec<&str> = stderr.split_inclusive('\n').collect();
+    if lines.len() != count {
+        return Err(format!("not exactly {count} lines: {stderr:?}"));
+    }
+    lines.into_iter().map(without_toml_reason).collect()
+}
 
 /// `COULD_NOT_START`: a program an action names is not there. Both implementations print
 /// the command, start nothing and exit 127. The Python then says nothing; the Rust says
@@ -1600,6 +1622,68 @@ const NOT_OFFERED: &[(&str, &str, &str)] = &[(
 const FORWARDS_WHAT_WAS_PICKED: &[&str] = &["palette-pick-forwarded-command"];
 
 const ONE_ROW: [&str; 3] = ["--no-print-query", "--no-multi", "--no-print0"];
+
+/// A session name ends `-` and six hexadecimal digits of a hash of the project's resolved
+/// path. The two sides of a case run in two directories, so for one project those six
+/// digits differ between them, and only they do: each such ending is replaced with
+/// `-<digits>` in what `ws open` printed and in what it asked of other programs. That the
+/// digits are the right ones is not held here (it cannot be, across two paths) but where
+/// both implementations name the same path: `tests/open.rs`.
+fn settle_session_digits(seen: &mut Seen) {
+    fn settle(text: &str) -> String {
+        let bytes = text.as_bytes();
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        while at < bytes.len() {
+            let is_digits = bytes[at] == b'-'
+                && at + 7 <= bytes.len()
+                && bytes[at + 1..at + 7]
+                    .iter()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+                && bytes
+                    .get(at + 7)
+                    .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-' && *b != b'_');
+            if is_digits {
+                out.push_str("-<digits>");
+                at += 7;
+            } else {
+                // (Whole characters: `at` is only ever advanced past ASCII or a character.)
+                let c = text[at..].chars().next().unwrap();
+                out.push(c);
+                at += c.len_utf8();
+            }
+        }
+        out
+    }
+    seen.out = settle(&seen.out);
+    seen.err = settle(&seen.err);
+    for record in seen.calls.values_mut() {
+        *record = settle(record);
+    }
+    // A fixture's registry is keyed by session names: the same file in two worlds differs
+    // in those digits before anything is run. Settled in what is compared, never on disk.
+    settle_state_digits(&mut seen.state);
+}
+
+fn settle_state_digits(state: &mut std::collections::BTreeMap<String, (Content, u32)>) {
+    let mut probe = Seen {
+        code: 0,
+        out: String::new(),
+        err: String::new(),
+        calls: Default::default(),
+        hand_back: String::new(),
+        state: Default::default(),
+    };
+    for (content, _) in state.values_mut() {
+        if let Content::File(bytes) = content
+            && let Ok(text) = std::str::from_utf8(bytes)
+        {
+            probe.out = text.to_string();
+            settle_session_digits(&mut probe);
+            *bytes = std::mem::take(&mut probe.out).into_bytes();
+        }
+    }
+}
 
 /// What a stand-in picker was asked: the command it was given for previews names the
 /// program that started it and a scratch directory, which differ between any two runs. That
@@ -1909,13 +1993,29 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     if cfg!(not(unix)) && UNIX_ONLY.contains(&case.name) {
         return problems;
     }
+    let of_open = route(case.args) == "open";
     let pristine = World::build(case.name, "pristine", &case.setup);
-    let before = pristine.binary_alone(case.shell, &["--version"]).state;
+    let mut before = pristine.binary_alone(case.shell, &["--version"]).state;
+    if of_open {
+        settle_state_digits(&mut before);
+    }
 
     let a = World::build(case.name, "python", &case.setup);
+    if of_open {
+        // Before anything is started: an `open` case reaches only its own stand-ins. The
+        // machine's herdr-core, zellij, zoxide and mise must not be findable from it.
+        assert!(
+            a.root.join("only-world-path").exists(),
+            "{}: an `open` case must keep the machine's PATH out (open_cases::isolated)",
+            case.name
+        );
+    }
     let mut old = a.python(python, case.shell, case.args);
     settle_simultaneous_calls(&mut old);
     settle_picker_calls(&mut old);
+    if of_open {
+        settle_session_digits(&mut old);
+    }
     if old.err.contains(HANDED_ON) {
         return vec![format!(
             "{}: the Python no longer has this command. Map the case to the Rust test that \
@@ -1934,6 +2034,9 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     let mut probed = probe.binary_alone(case.shell, case.args);
     settle_simultaneous_calls(&mut probed);
     settle_picker_calls(&mut probed);
+    if of_open {
+        settle_session_digits(&mut probed);
+    }
     let forwards_the_pick = FORWARDS_WHAT_WAS_PICKED.contains(&case.name);
     let native = !probed.calls.contains_key("python-trap");
     let which = route(case.args);
@@ -1953,7 +2056,35 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
             case.name
         ));
     }
-    if ws::cli::FORWARDED.contains(&which) && native {
+    if of_open {
+        // Stage 2.4a: `open` is the Python's command, and three forms of it that only read
+        // are answered by the binary. Which a case is, is written in its name, and what
+        // was observed is held to that: a form answered natively that should have been
+        // forwarded (or the reverse) is a failure here whatever the binary's own
+        // classification says.
+        let must_be_native = case.name.starts_with("open-ro-");
+        assert!(
+            must_be_native || case.name.starts_with("open-fwd-"),
+            "{}: an `open` case is named open-ro-… or open-fwd-…",
+            case.name
+        );
+        if native != must_be_native {
+            problems.push(format!(
+                "{}: this form of `open` must be {}, and the binary {}",
+                case.name,
+                if must_be_native {
+                    "answered by the binary alone"
+                } else {
+                    "forwarded to the Python"
+                },
+                if native {
+                    "answered without a Python"
+                } else {
+                    "started a Python for it"
+                }
+            ));
+        }
+    } else if ws::cli::FORWARDED.contains(&which) && native {
         problems.push(format!(
             "{}: `{which}` is listed as forwarded, but the binary answered without a Python",
             case.name
@@ -1966,6 +2097,9 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
             World::build(case.name, "binary", &case.setup).binary(python, case.shell, case.args);
         settle_simultaneous_calls(&mut forwarded);
         settle_picker_calls(&mut forwarded);
+        if of_open {
+            settle_session_digits(&mut forwarded);
+        }
         forwarded
     };
     let sides = if native {
@@ -1982,6 +2116,17 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     if native && TOML_REASON.contains(&case.name) {
         for (who, seen) in [("the Python", &mut old), (sides, &mut new)] {
             match without_toml_reason(&seen.err) {
+                Ok(masked) => seen.err = masked,
+                Err(why) => problems.push(format!("{}: {who}'s stderr is {why}", case.name)),
+            }
+        }
+    }
+    if let Some((_, count)) = TOML_REASON_REPEATED
+        .iter()
+        .find(|(name, _)| native && *name == case.name)
+    {
+        for (who, seen) in [("the Python", &mut old), (sides, &mut new)] {
+            match without_toml_reasons(&seen.err, *count) {
                 Ok(masked) => seen.err = masked,
                 Err(why) => problems.push(format!("{}: {who}'s stderr is {why}", case.name)),
             }
@@ -2212,6 +2357,49 @@ fn none_of_stage_2_3s_cases_or_records_has_been_dropped() {
         assert_eq!(run_by, 1, "{}: run by {run_by} of the tests", case.name);
     }
     assert_eq!(records, STAGE_2_3_RECORDS);
+}
+
+/// Stage 2.4a. The three forms of `ws open` that only read, answered by the binary alone:
+/// what the Python prints, asks of other programs and exits with, case by case.
+#[test]
+fn open_lists_what_the_python_lists() {
+    assert!(
+        cases()
+            .filter(|c| c.name.starts_with("open-ro-list"))
+            .count()
+            >= 24
+    );
+    run_all("open-ro-list");
+}
+
+#[test]
+fn open_names_what_the_python_names() {
+    assert!(
+        cases()
+            .filter(|c| c.name.starts_with("open-ro-names"))
+            .count()
+            >= 6
+    );
+    run_all("open-ro-names");
+}
+
+#[test]
+fn open_previews_what_the_python_previews() {
+    assert!(
+        cases()
+            .filter(|c| c.name.starts_with("open-ro-preview"))
+            .count()
+            >= 30
+    );
+    run_all("open-ro-preview");
+}
+
+/// The forms of `ws open` that are still the Python's: forwarded, and what comes back is
+/// the Python's own answer.
+#[test]
+fn open_forwards_what_it_does_not_read() {
+    assert!(cases().filter(|c| c.name.starts_with("open-fwd-")).count() >= 20);
+    run_all("open-fwd-");
 }
 
 /// `ws actions` is the binary's alone (stage 2.2).

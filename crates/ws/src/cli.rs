@@ -88,6 +88,14 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         "_preview" => guarded(None, || crate::palette::preview::main(&args[1..])),
         // The usage text says nothing about the checkout: it is never refused.
         "-h" | "--help" => crate::palette::catalog::write_out(USAGE),
+        // Stage 2.4a: three forms of `open` only read (`--list`, `--names`, `--preview
+        // <project>`) and are answered here, held to the pin like everything that reads
+        // this host's workspace data. `open` is still the Python's command (`FORWARDED`):
+        // every other form, and any command line `workspace::args` is not sure of, goes to
+        // it below with its words unchanged.
+        "open" if crate::workspace::args::read_only(&args[1..]).is_some() => guarded(None, || {
+            crate::workspace::open::main(&args[1..]).unwrap_or(ExitCode::from(70))
+        }),
         // The Python's, until each is ported.
         _ if FORWARDED.contains(&first) => forward::to_python(&args),
         // No words, or words that begin with no command: the palette, searching for them.

@@ -329,6 +329,16 @@ impl World {
         ] {
             command.env_remove(gone);
         }
+        // What a case sets for both sides (a file `env`: `NAME=value` a line, `<ROOT>` in a
+        // value being this world's own path): after everything above, so a case can name
+        // what holds workspaces (`WS_MUX`), the terminal it is in, or an editor.
+        if let Ok(lines) = std::fs::read_to_string(self.root.join("env")) {
+            for line in lines.lines() {
+                if let Some((name, value)) = line.split_once('=') {
+                    command.env(name, value.replace(ROOT, &self.root.display().to_string()));
+                }
+            }
+        }
     }
 
     /// The Python implementation, started as itself: the interpreter and this world's
@@ -369,6 +379,20 @@ impl World {
     /// Whether this world's case is of a person at a terminal (a file `tty` in the root).
     pub fn at_a_terminal(&self) -> bool {
         self.root.join("tty").exists()
+    }
+
+    /// A piece of Python run in this world, with this world's environment and its copy of
+    /// `wslib` importable (`sys.argv[1]` is the directory holding it): for asking the
+    /// Python's own functions something no command prints. Read-only uses only.
+    pub fn python_code(&self, python: &Path, code: &str, args: &[&str]) -> Seen {
+        let mut command = Command::new(python);
+        command
+            .arg("-c")
+            .arg(code)
+            .arg(self.ws_py().parent().unwrap())
+            .args(args);
+        self.env(&mut command, "zsh");
+        self.seen(command)
     }
 
     /// Make this world's case one of a person at a terminal: the picker (a stand-in fzf)
