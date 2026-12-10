@@ -229,8 +229,13 @@ class NativeDispatch(Scratch):
         with self.started_by_the_binary(native=COMMANDS_0_1_13):
             said = {want: self.quietly(argv)[2].split(" is the ws program's now")[0] for argv, want in
                     (([], "palette"), (["_preview", "d", "1"], "_preview"), (["-h"], "usage"), (["health"], "health"))}
-        self.assertEqual(said, {"palette": "ws: the ws palette (ws [words])", "_preview": "ws: ws _preview",
+        self.assertEqual(said, {"palette": "ws: the ws palette", "_preview": "ws: ws _preview",
                                 "usage": "ws: ws --help", "health": "ws: ws health"})
+        # Words are named by the first of them: a search, or a command only the binary has.
+        with self.started_by_the_binary(native=COMMANDS_0_1_13):
+            for argv, begins in ((["rebuild", "python"], "ws: ws rebuild is"), (["--version"], "ws: ws --version is"),
+                                 (["", "x"], "ws: the ws palette is")):
+                self.assertTrue(self.quietly(argv)[2].startswith(begins), argv)
         # The way out is still open to that binary: `update` is its own and goes back to it.
         with self.started_by_the_binary(native=COMMANDS_0_1_13):
             self.assertEqual(self.quietly(["update"])[0], 5)
@@ -269,7 +274,7 @@ class NativeDispatch(Scratch):
             self.assertEqual(err.count("\n"), 1, err)
         self.assertEqual(self.seen(), [])
         with self.started_by_nothing():
-            self.assertTrue(self.quietly([])[2].startswith("ws: the ws palette (ws [words]) is the ws program's now"))
+            self.assertTrue(self.quietly([])[2].startswith("ws: the ws palette is the ws program's now"))
             self.assertTrue(self.quietly(["--help"])[2].startswith("ws: ws --help is the ws program's now"))
             self.assertTrue(self.quietly(["update"])[2].startswith("ws: ws update is the ws program's now"))
         # A pointer that cannot be started is the same answer.
@@ -278,6 +283,62 @@ class NativeDispatch(Scratch):
             rc, _, err = self.quietly(["health"])
         self.assertEqual(rc, 127)
         self.assertIn("mise -C ~ run update puts it back", err)
+
+    def test_what_a_binary_listed_is_believed_only_when_a_binary_started_this(self):
+        # WS_NATIVE without WS_SELF (a stray variable in a shell): nobody started this
+        # program, so nothing is "the binary's own" on that variable's word, and a command
+        # this program has is still served here. Both are taken out of the environment.
+        code = ("import os, sys; sys.path.insert(0, sys.argv[1]); from wslib import core; "
+                "print(core.BINARY, sorted(core.BINARY_NATIVE), 'WS_NATIVE' in os.environ)")
+        env = {k: v for k, v in os.environ.items() if k != "WS_SELF"}
+        out = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/ws")], env=dict(env, WS_NATIVE="open,runs"),
+                             capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "None [] False", out.stderr)
+        p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "runs", "--help"], env=dict(env, WS_NATIVE="open,runs"),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("usage: ws runs", p.stdout)
+
+    @unittest.skipIf(os.name == "nt", "signals to a process group")
+    def test_an_interrupt_is_left_to_the_binary_and_its_status_is_returned(self):
+        # Ctrl-C reaches this program and the binary it handed a command to alike. The
+        # binary decides what that means; this program waits for it and passes on its
+        # status. Here the "binary" takes a moment over the interrupt and then exits 3.
+        # The session is this test's own (start_new_session): the signal goes to that
+        # group and to nothing else.
+        import signal
+        import time
+
+        started, finished = self.root / "started", self.root / "finished"
+        pointer = self.home / ".local/bin/ws"
+        self.write(pointer, f"""#!/bin/sh
+trap 'sleep 0.6; echo done >"{finished}"; exit 3' INT
+echo "$$" >"{started}"
+i=0; while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+exit 9
+""", 0o755)
+        env = {k: v for k, v in os.environ.items() if k not in ("WS_SELF", "WS_NATIVE")}
+        for argv in (["status"], [], ["health"]):
+            for f in (started, finished):
+                f.unlink(missing_ok=True)
+            p = subprocess.Popen([sys.executable, str(REPO / "scripts/ws/ws.py"), *argv], env=env, start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            try:
+                deadline = time.monotonic() + 30
+                while not started.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(started.exists(), "the pointer was never started")
+                time.sleep(0.2)
+                os.killpg(p.pid, signal.SIGINT)   # the group this test made, by its own id
+                rc = p.wait(timeout=30)
+            finally:
+                if p.poll() is None:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait()
+            said = p.stderr.read()
+            p.stderr.close()
+            self.assertEqual(rc, 3, (argv, said))
+            self.assertTrue(finished.exists(), f"{argv}: the binary was ended before it had finished")
 
     def test_a_route_that_keeps_coming_back_is_stopped(self):
         # Something that is not the binary answering as one: at eight hand-offs it stops.

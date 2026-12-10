@@ -179,7 +179,9 @@ def shell_join(argv: list[str]) -> str:
 BINARY = os.environ.pop("WS_SELF", None) or None
 # What that binary serves itself, as it listed it when it started this program: its
 # commands, and from 0.1.14 the routes that are not commands (palette, _preview, usage).
-BINARY_NATIVE = frozenset(c for c in os.environ.pop("WS_NATIVE", "").split(",") if c)
+# (Taken out of the environment whoever set it; believed only when a binary started this.)
+_listed = os.environ.pop("WS_NATIVE", "")
+BINARY_NATIVE = frozenset(c for c in _listed.split(",") if c) if BINARY else frozenset()
 try:
     DEPTH = int(os.environ.pop("WS_DISPATCH_DEPTH", "0") or 0)
 except ValueError:
@@ -238,9 +240,18 @@ def native(argv: list[str], said: str) -> int:
     env = dict(os.environ)
     env["WS_DISPATCH_DEPTH"] = str(DEPTH + 1)
     try:
-        return subprocess.run([binary, *argv], env=env, check=False).returncode
+        child = subprocess.Popen([binary, *argv], env=env)
     except OSError as e:
         return die(f"could not start {binary}: {e}. {UPDATE} puts it back", 127)
+    # Ctrl-C goes to the binary as well as to this program (one terminal, one process
+    # group). What it does about it is its own business (a picker closes, an apply stops
+    # where it is safe to): this program only waits for it and returns its status, and
+    # never ends it for having been interrupted itself.
+    while True:
+        try:
+            return child.wait()
+        except KeyboardInterrupt:
+            continue
 
 
 def emit(kind: str, value: str) -> bool:

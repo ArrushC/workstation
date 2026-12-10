@@ -12,6 +12,8 @@
 # - every PORTED name is NATIVE, or one of the binary's ROUTES (what it serves that is not
 #   a command name: the palette, `_preview`, the usage text), or ws.py would send it to a
 #   binary that has no such thing of its own;
+# - every route is PORTED: cli.py has no branch for a route (they are not command names),
+#   so one that is not handed to the binary would be served by nobody;
 # - no route is one of cli.py's SUBCOMMANDS: a route's name is a search word like any other
 #   (`ws palette` searches for "palette"), and as a subcommand it would stop being one;
 # - every NATIVE command that is not PORTED still has its branch in cli.py (or nothing
@@ -22,9 +24,8 @@
 #
 # This is a necessary condition, read from text. It does not show that a branch's code
 # works: a deletion is justified by the deployed pin, the dependency audit and the suites
-# (phase 2 plan, section 6a). A route is served by cli.py's `route()`, not by a branch on a
-# command name, so "has its branch" is not asked of the routes: that each one reaches the
-# binary is held by the Python suite (test_commands.py, test_wrappers.py).
+# (phase 2 plan, section 6a). That each route reaches the binary, with its arguments, is
+# held by the Python suite (test_commands.py, test_wrappers.py).
 #
 # Prints one line per problem and exits 1; nothing and 0 when the lists agree.
 set -u
@@ -52,6 +53,8 @@ while IFS= read -r name; do
 done <<<"$ported"
 while IFS= read -r name; do
   [ -n "$name" ] || continue
+  grep -qxF -- "$name" <<<"$ported" ||
+    bad "\`$name\` is one of the binary's ROUTES and is not in PORTED: cli.py has no branch for a route, so nothing would serve it"
   ! grep -qxF -- "$name" <<<"$subcommands" ||
     bad "\`$name\` is one of the binary's ROUTES and one of cli.py's SUBCOMMANDS: as a command name it would no longer be a search word"
 done <<<"$routes"

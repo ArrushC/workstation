@@ -17,6 +17,7 @@ import pty
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import unittest
@@ -413,7 +414,7 @@ class OldWrappers(Scratch):
                     self.assertIn("mise -C ~ run update", p.stderr)
         # The routes that are not commands, and health: the same line, 127, nothing printed.
         for shell in self.shells():
-            for command, said in (("", "the ws palette (ws [words])"), ("rebuild python", "the ws palette (ws [words])"),
+            for command, said in (("", "the ws palette"), ("rebuild python", "ws rebuild"),
                                   ("--help", "ws --help"), ("_preview /d 1", "ws _preview"), ("health", "ws health"),
                                   ("health --report", "ws health")):
                 with self.subTest(shell, command=command):
@@ -458,14 +459,49 @@ class OldWrappers(Scratch):
     def test_a_pointer_that_comes_back_to_the_python_is_stopped(self) -> None:
         # Something at the pointer that is not the binary (an old script that runs ws.py): the
         # hand-off is counted, and it stops instead of going round for ever.
-        self.pointer.write_text(f'#!/bin/sh\necho round >>"{self.calls}"\nexec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"\n')
+        # The stand-in has a bound of its own (it refuses its thirteenth start), so that a
+        # hand-off count that stopped counting ends as a failed test and not as a chain of
+        # processes with no end; and the chain is a session of this test's making, ended as
+        # one if it outlives the wait.
+        self.pointer.write_text(f'''#!/bin/sh
+echo round >>"{self.calls}"
+[ "$(wc -l <"{self.calls}")" -le 12 ] || exit 99
+exec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"
+''')
         for argv in (["status"], [], ["--help"], ["health"]):
             with self.subTest(argv=argv):
                 self.forget()
-                p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), *argv], capture_output=True, text=True, env=self.env, timeout=120)
-                self.assertEqual(p.returncode, 70, p.stderr)
-                self.assertIn("this is a bug in ws", p.stderr)
+                p = subprocess.Popen([sys.executable, str(REPO / "scripts/ws/ws.py"), *argv], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, env=self.env, start_new_session=True)
+                try:
+                    _, err = p.communicate(timeout=120)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)   # this test's own session, by its id
+                    _, err = p.communicate()
+                    self.fail(f"the chain did not end: {err}")
+                self.assertEqual(p.returncode, 70, err)
+                self.assertIn("this is a bug in ws", err)
                 self.assertEqual(len(self.binary_calls()), 8)
+
+    def test_an_older_binary_at_the_pointer_is_told_so_and_nothing_goes_round(self) -> None:
+        # The whole chain of the plan's last row, from a shell that runs ws.py itself: ws.py
+        # hands the palette to the pointer; the pointer is a binary too old to have it, which
+        # forwards it to ws.py with itself as the caller and its own list; ws.py refuses.
+        # One start of the pointer, 127, the update named, and nothing printed.
+        listed = "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions"
+        self.pointer.write_text(f'''#!/bin/sh
+echo "$*|depth=$WS_DISPATCH_DEPTH" >>"{self.calls}"
+[ "$(wc -l <"{self.calls}")" -le 12 ] || exit 99
+WS_SELF="$0" WS_NATIVE="{listed}" exec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"
+''')
+        for shell in self.shells():
+            for command, argv in (("ws", ""), ("ws rebuild python", "rebuild python"), ("ws --help", "--help"), ("ws health", "health")):
+                with self.subTest(shell, command=command):
+                    self.forget()
+                    p = self.run_old(shell, f"{command}; echo rc=$?")
+                    self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
+                    self.assertIn(f"and the one that started this ({self.pointer}) is too old to have it: mise -C ~ run update brings it up to date", p.stderr)
+                    self.assertEqual(self.binary_calls(), [f"{argv}|depth=1"])
 
     def test_the_binary_that_started_the_python_gets_only_what_it_listed(self) -> None:
         # Started by a binary: what it listed goes back to it; what it did not list (an older

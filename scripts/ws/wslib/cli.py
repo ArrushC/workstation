@@ -41,8 +41,15 @@ def _open_parser() -> argparse.ArgumentParser:
 # that begin with no command), fzf's preview callback ("_preview"), and `-h`/`--help`.
 # None of these is ever in SUBCOMMANDS: as a first word each is the palette's search.
 ROUTES = ("palette", "_preview", "usage")
-# How a route is named to a person.
-_SAID = {"palette": "the ws palette (ws [words])", "_preview": "ws _preview", "usage": "ws --help"}
+
+
+def _said(cmd: str, argv: list[str]) -> str:
+    """A route as a person asked for it."""
+    if cmd == "palette":
+        # Words that begin with no command of this program's: the palette's search, or one
+        # of the binary's own commands (`ws --version`, `ws activate`).
+        return f"ws {argv[0]}" if argv and argv[0].strip() else "the ws palette"
+    return {"_preview": "ws _preview", "usage": "ws --help"}.get(cmd, f"ws {cmd}")
 
 
 def route(argv: list[str]) -> str:
@@ -81,7 +88,7 @@ def _main(argv: list[str]) -> int:
     from . import core
 
     cmd = route(argv)
-    said = _SAID.get(cmd, f"ws {cmd}")
+    said = _said(cmd, argv)
     # Who serves the route. Every dispatch in this program ends here, so this is the one
     # place anything the ws binary owns (crates/ws) is handed to it: this program has no
     # copy of any of it. The arguments go on exactly as they came, the palette's search

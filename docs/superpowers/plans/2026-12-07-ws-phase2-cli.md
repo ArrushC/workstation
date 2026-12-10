@@ -248,7 +248,9 @@ does it hand a ported command to the binary. So when the palette's Python is del
 adding names to `PORTED` is not enough: four routes do not pass through a command name.
 
 **Routes.** Before any route that is not a command name is ported (so before stage 2.3's
-deletion, as a repository-only change to `cli.py` with its own tests and its own review),
+deletion, as a repository-only change to `cli.py` with its own tests and its own review;
+as built, the owner authorised the restructuring and the deletion as one repository-only
+pull request, reviewed together, 2026-12-10),
 the dispatcher is restructured to name the route of an invocation first, before it does
 anything else, and to make every later decision on the route. Stage 2.0 does not touch the
 dispatcher. The routes:

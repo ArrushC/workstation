@@ -2802,3 +2802,190 @@ not part of this check.)
 - Endpoint protection on the corporate hosts: not observed to interfere with the update,
   the activation or any check; nothing more than that is claimed.
 - mise's own caches and state: not examined.
+
+## Stage 2.3 accepted; its Python removed (repository only, 2026-12-10)
+
+**Acceptance, as the owner reported it (2026-12-10).** The owner formally accepted stage
+2.3 and reports having personally performed all fourteen native Windows console
+acceptance checks in PowerShell 7 and Nushell, all passing, the isolated confirmation
+refusal fixtures included. Nothing of that was done or observed by me, and no output,
+timing or further observation of it is recorded here.
+
+The owner then authorised, as one separate repository-only pull request (#223), the
+removal of the Python's palette, catalogue, preview, health and usage implementations and
+the restructuring of the Python dispatcher around routes (plan, section 6b). It is
+presented for the owner's merge decision; it is not merged by me.
+
+### Dependency audit
+
+What was looked for: any import, call, execution or naming of `wslib.palette`,
+`wslib.catalog`, their files, or what only they used, anywhere that remains.
+
+| Where | How | Result |
+|---|---|---|
+| `scripts/ws/ws.py`, `scripts/ws/wslib/*.py`, `scripts/ws/tests/*.py` | every file parsed (`test_nothing_that_remains_needs_what_is_deleted`): imports at any depth, `import_module`/`__import__`, and calls of the four removed helpers | none; the one dynamic import is `cli.py`'s, of `runs`, `bench`, `resume`, `backup`, whose files are there |
+| the seven forwarded commands' modules (`workspace`, `runs`, `resume`, `backup`, `bench`, `workflows`, with `history`, `ui`, `core`) | read: `from . import` lines | none imports either module (the one mention, in `workspace.py`, is a word in a help text) |
+| shell wrappers and rc templates (`dotfiles/**`), `tasks/**`, `scripts/*.sh`, `scripts/lib/**`, `.github/workflows/**`, `.claude/**` | text search | none (one test-scope fixture named `test_palette.py` as a sample path: changed) |
+| `crates/ws/tests/**` (including the Python snippet in `support/worlds.rs`) | text search and the suite | two tests in `palette.rs` ran the Python's palette to show a defect it had: those lines are removed (below); the snippet imports `core` and `cli` only |
+| `crates/ws/src/**` | not changed (a release input): comments there that name the two files are left as they are | n/a |
+
+The independent reviewer repeated the search over the same places and found nothing.
+
+### Removed and retained
+
+Removed:
+
+| | Lines | What it was |
+|---|---|---|
+| `scripts/ws/wslib/palette.py` | 286 | the picker, previews, dispatch of a pick, the health picker, the docs viewer |
+| `scripts/ws/wslib/catalog.py` | 223 | `actions.toml` into a model, filters, discovered tasks |
+| in `cli.py` | | the `_preview` branch, the usage text, the `health` branch (`--help`, `--report`, the picker), the palette fall-through |
+| in `ui.py` | 21 | `confirm` and `pager`: only the palette called them |
+| in `core.py` | | `mise()` (only `health --report` and the palette called it) and `shell_name()` (only the catalogue) |
+| `scripts/ws/tests/test_palette.py` | 194 | 15 tests of the above (mapped below); its two tests of other things moved, unchanged, to `test_commands.py` (`ThroughTheBinary`) |
+
+Retained, because a forwarded command needs it: `ui.fzf`, `ui.choose`, `ui.edit`,
+`ui.editor_argv` (`open`, `runs`, `resume`, `backup`); everything else in `core.py`
+(`emit`, `self_argv`, `interactive`, `shell_join` and the rest: `workspace` and `runs` use
+them); `cli._open_parser` (`resume` uses it); `SUBCOMMANDS` and `COMPLETED` exactly as
+they were. No helper had to be extracted from the removed modules: nothing that remains
+used anything defined in them. `ui.choose`, `core.stamp` and `core.read_bytes` had no
+caller before this change either and are left alone (not this change's to remove).
+
+### The dispatcher, by route
+
+`cli.route` names the route from the first word alone, before anything else: no words, or
+a first word that is not exactly a subcommand, is `palette`; `_preview`; `-h`/`--help` is
+`usage`; otherwise the subcommand. `core.PORTED` gains `health`, `palette`, `_preview`,
+`usage`. Then one rule:
+
+| This program was started by | The route | What happens |
+|---|---|---|
+| a binary that lists it (`WS_NATIVE`) | any | back to that binary, the arguments as they came |
+| a binary that does not list it | in `PORTED` | refused: 127, "… is the ws program's now, and the one that started this (…) is too old to have it: mise -C ~ run update brings it up to date" |
+| a binary that does not list it | a command this program has | served here |
+| no binary (a shell from before the wrappers switched) | in `PORTED` | this host's pointer; none there: 127, "… is missing: mise -C ~ run update puts it back" |
+| no binary | a command this program has | served here |
+
+Each requirement, and the test that holds it (Python suite: 110 tests; in-process in
+`test_commands.py`, through the unedited old zsh and bash wrapper fixtures in
+`test_wrappers.py`):
+
+| Required | Held by |
+|---|---|
+| Empty arguments and search words; named subcommands; `_preview`; `-h`/`--help`; `health`, `health --report` | `INVOCATIONS` (22 command lines, with the route each must take), run through every caller situation below |
+| Pre-9.1 shell functions reach the active binary for migrated routes | `test_an_old_wrapper_sends_the_palette_the_usage_text_previews_and_health_to_the_binary` (13 command lines a shell, zsh and bash) |
+| Search words cannot become subcommands | `test_the_route_of_every_kind_of_invocation` (a route's name, another case, a prefix, a trailing space or newline, `-help`), and `ws-ported.sh`: no route name is in `SUBCOMMANDS` |
+| An older calling binary fails and does not loop | `test_started_by_a_binary_too_old_for_a_route_it_is_refused_and_goes_nowhere`; the whole chain from an old shell through an old pointer, `test_an_older_binary_at_the_pointer_is_told_so_and_nothing_goes_round` (one start of the pointer, 127); and the released 0.1.13 itself, below |
+| A missing active binary gives the established line and 127 | `test_started_by_no_binary_and_with_no_pointer_it_says_how_to_get_one`; through the old wrappers in `test_an_old_wrapper_with_no_binary_says_the_command` |
+| The forwarded commands still reach their Python | `test_what_the_binary_forwards_is_still_served_here_whoever_asks` (seven commands, three callers); `test_an_old_wrapper_runs_a_forwarded_command_in_python` (all seven) |
+| Surviving Python picker callbacks | `core.self_argv` names the starting binary, which forwards `open`/`runs` again (same test; `test_preview_callbacks_reenter_the_binary`) |
+| `WS_OUT` and `WS_SHELL` survive | recorded by the stand-in binary in both "as it came" tests; a `cd` handed back through the old wrapper changes the shell's directory |
+| Argument boundaries and exit statuses | the stand-in records the argument list as received (an empty word and one with spaces among them) and its status is what comes back (5, 6, 9, 4) |
+| The update path stays open | `update` goes back to a binary that lists it even when that binary is too old for the route; from an old shell it reaches the pointer; a pointer older than the pin still runs `ws update` (`RealBinary`, existing) |
+| A hand-off that goes round is stopped | at eight, exit 70, for a command and for each route; the stand-in now refuses its thirteenth start, so a broken count fails the test and cannot leave a chain running |
+
+The released binaries on the tree, in a scratch home (non-interactive, no fzf reachable):
+0.1.14 answers `--help`, `health --help`, the listing and `_preview` itself and forwards
+all seven commands to the Python, which answers each. 0.1.13 as the caller: the palette
+(with and without words), `--help`, `health` and `_preview` each end 127 with the line
+above and nothing else started; `runs --help` and `open --help` still answer; `--version`
+answers.
+
+### Regression coverage
+
+The 87 cases stage 2.3 added (`support/palette_cases.rs`: 18 listing, 40 pick, 14 preview,
+15 health) and the usage text's two are now recorded cases: the Rust alone, against the
+snapshots the Python wrote (156 and 2), with stdout, stderr, the exit status, the
+hand-back, every call to a stand-in, "no Python was started" and "nothing was written"
+compared as before. No snapshot file was changed, added or removed, and none was
+regenerated. `none_of_stage_2_3s_cases_or_records_has_been_dropped` fails if a case or a
+snapshot goes. The differences from the Python approved with stage 2.3 are the same three,
+each checked for its exact shape before it is excused: the "could not start" line (two
+cases), the tampered picker's wording (one), and the three options that fix what fzf
+prints. One case (`palette-pick-forwarded-command`) still starts a Python on purpose, for
+the forwarded command that was picked. The 56 completion and 55 help and actions cases,
+the `textwrap` record and its provenance, and the gate's fixtures are untouched.
+
+Each removed or replaced Python test:
+
+| Removed | Guarantee | Held now by |
+|---|---|---|
+| `Catalogue` (7 tests) | the real catalogue loads clean, is ASCII, names tasks, documents and health rows that exist; search by intent; OS, shell and tool filters | `catalog.rs`: `the_real_catalogue_loads_clean`, `the_real_catalogue_is_ascii`, `every_task_an_action_runs_exists`, `every_doc_an_action_shows_exists`, `every_row_an_action_repairs_is_a_health_row`, `searching_by_intent_finds_the_action`, `os_shell_and_tool_filters` |
+| `test_change_needs_confirmation` | a change nobody said yes to does not run | recorded `palette-pick-change-no`, `-enter`, `-other-word`, `-end-of-input`; `palette.rs` `a_change_whose_question_cannot_be_shown_does_not_run`, `a_change_that_nobody_would_ask_about_is_refused` |
+| `test_argv_is_passed_as_is` | words are not split again; placeholders filled | `palette.rs` `what_is_shown_before_a_change_is_what_runs`; `catalog.rs` `placeholders_are_filled_in_every_word`; recorded `palette-pick-change-yes` |
+| `test_insert_and_cd_go_to_the_shell` | the hand-back lines; PowerShell is told what to run | recorded `palette-pick-insert-{zsh,bash,nu,pwsh,no-shell,no-file,change}`, `palette-pick-cd`, `-cd-no-file`; `a_hand_back_that_cannot_be_written_is_a_failure_not_a_silence` |
+| `test_cancel_runs_nothing` | Esc runs nothing, exit 0 | recorded `palette-pick-cancelled`; real fzf: `test_escape_and_ctrl_c_run_nothing` |
+| `test_only_listed_ids_run` | what a tampered picker prints is not run | recorded `palette-pick-tampered`, `-tampered-empty`; `only_the_number_of_a_row_that_was_offered_is_acted_on`, `a_picker_that_prints_more_or_other_than_one_row_is_no_answer` |
+| `test_pick_runs_its_action` | a pick runs its action | recorded `palette-pick-read`, `-change-yes`, `-task-yes` |
+| `test_discovered_tasks` | tasks found, with what each runs | `catalog.rs` `discovered_tasks_are_listed_with_what_they_run`; recorded `palette-list-in-a-project`, `palette-pick-project-task`, `-checkout-task` |
+| `test_health_rows_map_to_repairs` | rows map to repairs | recorded `health-rows` and the `health-pick-*` cases; `a_health_repair_is_a_row_that_was_offered_and_an_action_that_may_be_run` |
+| the hand-off tests in `test_commands.py` (8) | ported commands reach the binary, or the pointer, or are refused | the route tests above, each stronger than what it replaces (every route, every caller) |
+| `test_a_palette_ws_action_for_a_native_command_reaches_the_binary`, `test_every_catalogue_ws_action_…` | a `ws` action picked from the palette runs in the binary | **in part**: `palette.rs` runs fixture `ws` actions (`ws-read`, the `ws-change-*` cases, the forwarded one); `every_action_of_the_shipped_catalogue_may_be_run` validates every shipped action; the gate's "subcommands in use" contract holds that every `ws` command the shipped catalogue names is one the binary has. **Not asserted any more:** that each shipped `ws` action, one by one, is executed. The Python needed that because a pick crossed from one program to another; in the binary a pick is one in-process dispatch |
+
+What is lost, stated: the two places in `palette.rs` that ran the Python to show the
+defect the Rust put right (three ids sharing one preview file; a preview name read as a
+path) cannot run; the Rust's own assertions there stay, and a comment says what the
+Python did. And the last row above.
+
+### Release policy
+
+| | |
+|---|---|
+| Declaration and pin | 0.1.14 and 0.1.14 |
+| Release inputs changed | none (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain and cargo configuration, `ws-release.yml`: empty diff against `main`) |
+| Released 0.1.14 on the tree | `check-repo`: can operate it (run locally, and by the `pinned-binary` jobs on EL8, EL9 and Windows) |
+| `release-state` | `duplicate`, computed as the release workflow computes it |
+| A release | none made, none needed |
+| Suites, Linux | lint (all invariant checks); the Rust suite; the Python suite and Nushell's through the released 0.1.14 with nothing skipped (110 tests, 0 skipped; 54 passed) |
+| Suites, Windows | CI: the Rust suite (the recorded cases against the `.windows.snap` records), `windows-http`, `pinned-binary-windows` |
+
+**Rollback is of a pair.** After this change an older binary cannot serve the palette, the
+usage text, the previews or `health` on this tree, and a newer gate does not repair an
+older release: 0.1.13's own gate reads only `SUBCOMMANDS` and accepts the cleaned tree.
+Rehearsed in a scratch clone (nothing pushed, no host touched):
+
+| | 0.1.13's gate | `ws`, `ws --help`, `ws health --help` through 0.1.13 | `ws runs --help` |
+|---|---|---|---|
+| The pin alone reverted (the wrong way) | accepts | 127 each, with the line naming the update: loud, and no loop | answers |
+| This change reverted first, then the pin (#220) | accepts | answer, from the restored Python; the tree is `main` as it was (`c7d1e02`) apart from the pin | answers |
+
+So: to go back to 0.1.13, revert this pull request's commit first, then the pin. (A
+complete return to what was tested with 0.1.13 also reverts #219, whose tests are written
+for 0.1.14; the suites were not rerun through 0.1.13 here.)
+
+### Independent review
+
+One reviewer with no part in the change, working on copies in a scratch home and under
+the owner's operational rules stated in its brief (stop only what it started, by recorded
+process id; nothing by name or pattern; nothing interactive). It ran the Python suites,
+`test-ws-ported.sh`, the dispatcher's edge cases and eleven mutations, and read the Rust.
+It ran no cargo and nothing on Windows. No defect that must be fixed; every mutation was
+caught (the refusal dropped, case-insensitive commands, `_preview` taken for the palette,
+a route out of `PORTED`, empty arguments dropped, the hand-off count not kept, `-help`
+taken for usage, `WS_OUT` dropped, the too-old case sent to the pointer, the status
+forced to 0, the hand-off variables leaked).
+
+| Finding | Outcome |
+|---|---|
+| The test of a hand-off that goes round had no bound of its own: under the mutation that stops the count, the chain did not end (the reviewer saw over 2,100 `ws.py` processes in its scratch copy, and reports none left) | The stand-in refuses its thirteenth start and the chain runs in a session the test ends as one. Checked afterwards on this host: no `ws.py` process running |
+| Ctrl-C at an old shell ended the binary this program had handed a command to (present before this change; now it would have reached the palette and `health` too) | `core.native` waits for the binary through an interrupt and returns its status; tested with a stand-in that finishes after the signal |
+| `ws-ported.sh` did not see a route missing from `PORTED` | It does; tested |
+| `WS_NATIVE` was believed without `WS_SELF` (present before) | Believed only when a binary started this program; tested |
+| The plan's 6b asks for the restructuring as a change of its own; this does both | The plan says so where it asks, with the owner's authorisation of one pull request |
+| The "older binary at the pointer" cell was tested only in halves | Tested whole |
+| README and memory still described the Python as having the usage text and health | Corrected |
+| `ws --version` and the like from an old shell with no pointer were called "the ws palette" | Named by their first word |
+| Not every shipped `ws` action is executed against the binary's dispatch | Stated in the table above as coverage that is partly lost |
+
+The fixes were made after the review and were not reviewed again; they are covered by the
+tests named, the suites and CI.
+
+### Limits
+
+- Windows: only CI ran this tree (the Rust suite with the Windows records, the gate, the
+  PowerShell and HTTP jobs). Nothing was run on the Windows host or on RHEL for this
+  change, by design: it is repository-only and no host check was needed.
+- The Python suite's route tests through the old wrappers are zsh and bash; the old
+  Nushell and PowerShell functions are fixtures that are checked to exist, not run here.
+- The interrupt test is Unix-only.
