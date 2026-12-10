@@ -113,6 +113,10 @@ mkdir -p "$T/standins-first" && cp "$T/bin/mise" "$T/standins-first/hc"
 out=$(HOME="$T/home" PATH="$T/standins-first:$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" \
   --label x --out "$T/ws-case" --runs 3 --stand-ins "$T/standins-first" -- 'list|open --list' 2>&1)
 check "a tool behind the stand-ins on PATH is refused too" [ $? -eq 2 ] && grep -q "mise on PATH is $T/bin/mise" <<<"$out"
+mkdir -p "$T/here" && cp "$T/bin/mise" "$T/here/hc"
+out=$(cd "$T/here" && HOME="$T/home" PATH="$T/standins-first:$T/bin-no-mise:/usr/bin:/bin:" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" \
+  --label x --out "$T/ws-case" --runs 3 --stand-ins "$T/standins-first" -- 'list|open --list' 2>&1)
+check "...and one in the current directory, when PATH ends with an empty entry" [ $? -eq 2 ] && grep -q "hc on PATH is ./hc" <<<"$out"
 mkdir -p "$T/standins" "$T/elsewhere"
 printf '#!/bin/sh\nexit 0\n' >"$T/elsewhere/hc"
 chmod +x "$T/elsewhere/hc"

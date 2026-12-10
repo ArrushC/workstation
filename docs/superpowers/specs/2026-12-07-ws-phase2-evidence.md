@@ -3322,6 +3322,16 @@ fixtures run only `status`, `reconcile` and `runs list`). Found, and what was do
 | The `--names` backslash case does not exercise the change (a label is not put through `tilde`) | Kept as the record of what `--names` prints; the `--list` case is the one that would have failed |
 | The refusal test's "no `.calls` file" shows no stand-in ran; that nothing else ran is by construction (the refusal is before the start) | So stated |
 
+The same reviewer then read `a53d18b`: accepted, with one more gap closed afterwards in
+the script and its test only (an empty entry at the end of `PATH`, which is the current
+directory, was not looked at). Its notes: the 260 rule moves a difference from the
+Python (where long paths are enabled it strips the prefix) and does not remove it, counts
+characters where Windows counts UTF-16 units, and has no unit test because it lives in
+Windows-only code; the PowerShell comparison of directories is by text, so another
+spelling of the stand-ins' directory is refused (closed) and two directories differing
+only in case would pass (open, on a case-sensitive file system only). It could not check
+any PowerShell or Windows behaviour by running it.
+
 **The supported boundary for Windows paths, after this.** The same text as the Python,
 by rule and by its source: a drive path and an ordinary share path under 260 characters,
 asked for plainly or relative to an ordinary current directory. Kept in the extended form

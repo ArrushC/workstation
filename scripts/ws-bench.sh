@@ -110,7 +110,9 @@ if [ -n "$workspace_case" ]; then
   standins=$(cd "$standins" && pwd -P) || die "cannot enter --stand-ins"
   # Every directory on PATH, not only the first that has the tool: nothing of the
   # machine's may be reachable behind a stand-in either.
-  IFS=: read -r -a path_dirs <<<"$PATH"
+  # (With a `:` added: `read` drops one empty entry at the end, and an empty entry is the
+  # current directory.)
+  IFS=: read -r -a path_dirs <<<"$PATH:"
   for tool in hc zellij zoxide mise fzf; do
     for dir in "${path_dirs[@]}"; do
       [ -n "$dir" ] || dir=.
