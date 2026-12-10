@@ -3245,15 +3245,28 @@ file as nothing), the listing's bytes (identical to before for every UTF-8 path)
 editor, the test guards for Windows, and that leaving the one case out on Windows is
 justified by the Python's code. Found:
 
-| Finding | Outcome (`@@FINAL@@`) |
+| Finding | Outcome (`c47cdf0`) |
 |---|---|
-| Following a link that leads nowhere was not yet Python's `realpath`: after a part that is not there, the rest was kept as text, so a later link was not followed (`missing/../dir` where `dir` is a link), and a loop of links ended where a count ran out and not where Python ends it | On Unix the function is now Python's own walk, part by part, with a record of the links being followed in place of a count. A test compares it with `os.path.realpath` over 46 paths through 19 links (leading somewhere, nowhere, to each other, round in two- and three-link circles and to themselves, parts missing before and after, `..` back over a link): identical. Windows keeps the system's resolution of what is there, with a link that leads nowhere followed |
+| Following a link that leads nowhere was not yet Python's `realpath`: after a part that is not there, the rest was kept as text, so a later link was not followed (`missing/../dir` where `dir` is a link), and a loop of links ended where a count ran out and not where Python ends it | On Unix the function is now Python's own walk, part by part, with a record of the links being followed in place of a count. A test compares it with `os.path.realpath` over 50 paths through 21 links (leading somewhere, nowhere, to each other, round in two- and three-link circles and to themselves, parts missing before and after, `..` back over a link): identical. Windows keeps the system's resolution of what is there, with a link that leads nowhere followed |
 | Two thresholds in tests were lowered for Windows on Linux too | Per system again |
 
 The walk was written after that review. It is covered by the test just named, the
 identity tests and CI, and was then read by the same reviewer: see the last entry below.
 
-@@REVIEW3@@
+**The confirmation of the final change** (`c47cdf0`, the same reviewer): the walk read
+line by line against CPython 3.14.8's `posixpath.realpath`, and a byte-level model of it
+compared with `os.path.realpath` over 3,640 paths through more than 90 links (the cases
+it had reported, a link met again after it was resolved, a loop entered with parts
+remaining, `..` at the root, targets with doubled or trailing slashes, an absolute target
+with `..`, names that are not UTF-8, a directory that cannot be searched, a name too
+long): none differ. No change for a layout without links. It read the Windows path for
+what would not compile and found nothing; only a build proves that, and CI's Windows
+build of this commit does. Its notes: four more rows for the test (two added; a row with
+a link after a loop is left out because Pythons before 3.13 answer it differently and the
+test takes any from 3.11; a non-UTF-8 name is in the identity test); and with a working
+directory that has been deleted a relative path would be walked from `/` where the Python
+stops, which no caller reaches today (each joins the working directory itself). What it
+did not do: run the Rust, or anything on Windows.
 
 ### Limits
 

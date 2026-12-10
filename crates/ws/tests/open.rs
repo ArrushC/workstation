@@ -781,6 +781,11 @@ fn a_path_is_resolved_as_pythons_realpath_resolves_it() {
         ("chain0", "chain1"),
         ("chain1", "chain2"),
         ("chain2", "real/sub"),
+        ("untidy", "real//sub/"),
+        (
+            "abs-up",
+            root.join("real/sub/../../other").to_str().unwrap(),
+        ),
     ] {
         symlink(target, root.join(link)).unwrap();
     }
@@ -831,6 +836,10 @@ fn a_path_is_resolved_as_pythons_realpath_resolves_it() {
         "dir/../dir/../real",
         "../links/dir",
         "real/sub/../../other/../dir/sub",
+        "untidy",
+        "untidy/deep",
+        "abs-up",
+        "abs-up/../dir/sub",
     ]
     .iter()
     .map(|path| root.join(path).display().to_string())
