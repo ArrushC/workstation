@@ -299,13 +299,112 @@ pub fn output_within(mut command: Command, limit: Duration) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// `path` resolved as far as it exists, the rest kept as written (`.` dropped, `..`
-/// stepping back): what Python's `Path.resolve()` gives for a path that is not all there.
+/// `path` with every link followed and `.` and `..` taken out, whether or not all of it
+/// is there: what Python's `os.path.realpath` gives (not strict), which is what the
+/// Python makes a session name and a per-project preference from. A relative path is
+/// taken from the current directory.
+///
+/// On Unix this is Python's own walk, part by part: a part that is a link is replaced by
+/// where it points (a link that leads nowhere included), a part that is not there is
+/// kept as written and the walk goes on, and a link met again while it is still being
+/// followed (a loop) is kept as it is. On Windows the longest leading part that is there
+/// is resolved by the system (which also gives a short name its long one) and the rest is
+/// kept as written, with a link that leads nowhere followed.
 pub fn resolve_loosely(path: &Path) -> PathBuf {
-    resolve_loosely_within(path, 40)
+    let absolute;
+    let path = if path.is_absolute() {
+        path
+    } else {
+        absolute = std::env::current_dir().unwrap_or_default().join(path);
+        &absolute
+    };
+    #[cfg(unix)]
+    {
+        walk(path)
+    }
+    #[cfg(not(unix))]
+    {
+        resolve_loosely_within(path, 40)
+    }
 }
 
-/// `resolve_loosely`, following no more than `links` links that lead nowhere.
+/// Python's `posixpath.realpath`, not strict, for an absolute path.
+#[cfg(unix)]
+fn walk(path: &Path) -> PathBuf {
+    use std::collections::HashMap;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    // What is still to be walked, the next part last. `Done(link)` marks the end of what
+    // a link pointed to: what the walk has reached by then is where that link leads.
+    enum Next {
+        Part(Vec<u8>),
+        Done(PathBuf),
+    }
+    let parts = |bytes: &[u8]| -> Vec<Next> {
+        bytes
+            .split(|byte| *byte == b'/')
+            .rev()
+            .map(|part| Next::Part(part.to_vec()))
+            .collect()
+    };
+    let mut rest = parts(path.as_os_str().as_bytes());
+    let mut at = PathBuf::from("/");
+    // Each link met: where it leads once that is known, `None` while it is being followed.
+    let mut seen: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    while let Some(next) = rest.pop() {
+        let name = match next {
+            Next::Done(link) => {
+                seen.insert(link, Some(at.clone()));
+                continue;
+            }
+            Next::Part(name) => name,
+        };
+        if name.is_empty() || name == b"." {
+            continue;
+        }
+        if name == b".." {
+            at.pop();
+            continue;
+        }
+        let here = at.join(OsString::from_vec(name));
+        let is_link = here
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+        if !is_link {
+            // Not a link, or not there: kept, and the walk goes on.
+            at = here;
+            continue;
+        }
+        match seen.get(&here) {
+            Some(Some(leads_to)) => {
+                at = leads_to.clone();
+                continue;
+            }
+            // Met again while still being followed: a loop. It stays as it is.
+            Some(None) => {
+                at = here;
+                continue;
+            }
+            None => {}
+        }
+        let Ok(target) = std::fs::read_link(&here) else {
+            at = here;
+            continue;
+        };
+        if target.is_absolute() {
+            at = PathBuf::from("/");
+        }
+        seen.insert(here.clone(), None);
+        rest.push(Next::Done(here));
+        rest.extend(parts(target.as_os_str().as_bytes()));
+    }
+    at
+}
+
+/// `resolve_loosely` where the system resolves what is there: following no more than
+/// `links` links that lead nowhere.
+#[cfg(not(unix))]
 fn resolve_loosely_within(path: &Path, links: u32) -> PathBuf {
     // The longest leading part that is there, resolved; then what follows it, as written.
     let parts: Vec<Component> = path.components().collect();

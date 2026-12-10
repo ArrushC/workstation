@@ -609,7 +609,11 @@ fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
         // (Nine everywhere, and on Unix the one reached through a link. The directory
         // whose name begins with a dot is not found by looking under a root, here or by
         // the Python: it is asked about by path below.)
-        assert!(theirs.out.lines().count() >= 9, "{}", theirs.out);
+        assert!(
+            theirs.out.lines().count() >= if cfg!(unix) { 10 } else { 9 },
+            "{}",
+            theirs.out
+        );
         assert_eq!(ours.state, before, "{form}: something was written");
     }
     // And each name, asked of the Python's own function for each path: the label it is
@@ -743,6 +747,114 @@ fn a_path_that_is_not_utf8_is_named_from_its_own_bytes() {
     }
 }
 
+/// The path a session name's digits are made from is the one Python's `os.path.realpath`
+/// gives, whatever links are on the way: links that lead somewhere, nowhere, to each
+/// other, round in a circle; parts that are not there before and after them; `..` that
+/// climbs back over a link.
+#[cfg(unix)]
+#[test]
+fn a_path_is_resolved_as_pythons_realpath_resolves_it() {
+    use std::os::unix::fs::symlink;
+    let Some(python) = python() else { return };
+    let world = World::build("open-realpath", "both", &isolated);
+    let root = world.root.join("links");
+    std::fs::create_dir_all(root.join("real/sub/deep")).unwrap();
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    std::fs::write(root.join("real/file"), "").unwrap();
+    for (link, target) in [
+        ("dir", "real"),
+        ("abs", root.join("real/sub").to_str().unwrap()),
+        ("dangling", "missing/target"),
+        ("dangling-abs", root.join("nowhere").to_str().unwrap()),
+        ("to-dangling", "dangling"),
+        ("dotdot", "missing/../dir"),
+        ("up", "real/sub/.."),
+        ("a", "b"),
+        ("b", "a"),
+        ("self", "self"),
+        ("c1", "c2"),
+        ("c2", "c3"),
+        ("c3", "c1"),
+        ("into-loop", "a/x"),
+        ("to-file", "real/file"),
+        ("real/sub/back", "../../other"),
+        ("chain0", "chain1"),
+        ("chain1", "chain2"),
+        ("chain2", "real/sub"),
+    ] {
+        symlink(target, root.join(link)).unwrap();
+    }
+    let asked: Vec<String> = [
+        "real",
+        "real/sub/deep",
+        "dir",
+        "dir/sub",
+        "dir/sub/deep/..",
+        "dir/missing/x",
+        "abs",
+        "abs/deep",
+        "dangling",
+        "dangling/x",
+        "dangling/..",
+        "dangling/./y/",
+        "dangling-abs/x",
+        "to-dangling",
+        "to-dangling/z",
+        "dotdot",
+        "dotdot/sub",
+        "up",
+        "up/sub",
+        "a",
+        "b",
+        "a/x",
+        "self",
+        "self/x",
+        "c1",
+        "c2",
+        "c3",
+        "c1/..",
+        "into-loop",
+        "into-loop/y",
+        "to-file",
+        "to-file/x",
+        "real/sub/back",
+        "real/sub/back/..",
+        "dir/sub/back/x",
+        "chain0",
+        "chain0/deep",
+        "chain0/../file",
+        "nothing",
+        "nothing/../dir/sub",
+        "nothing/../../links/dir",
+        "missing/a/../b",
+        "dir//sub/./deep",
+        "dir/../dir/../real",
+        "../links/dir",
+        "real/sub/../../other/../dir/sub",
+    ]
+    .iter()
+    .map(|path| root.join(path).display().to_string())
+    .collect();
+    let code =
+        "import os, sys, json\nprint(json.dumps([os.path.realpath(p) for p in sys.argv[2:]]))\n";
+    let words: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let theirs = world.python_code(&python, code, &words);
+    assert_eq!(theirs.code, 0, "{theirs:#?}");
+    let theirs: Vec<String> = serde_json::from_str(&theirs.out).unwrap();
+    assert_eq!(theirs.len(), asked.len());
+    for (path, theirs) in asked.iter().zip(&theirs) {
+        let ours = world.normalise(
+            &discover::resolve_loosely(Path::new(path))
+                .display()
+                .to_string(),
+        );
+        assert_eq!(&ours, theirs, "{path}");
+    }
+    // The table is of different answers, not of one: links were followed and loops kept.
+    let distinct: std::collections::BTreeSet<&String> = theirs.iter().collect();
+    assert!(distinct.len() > 25, "{distinct:?}");
+}
+
 // --- argument resolution -------------------------------------------------------------------
 
 /// A word resolved by the Rust and by the Python's `resolve`, over the same projects: an
@@ -830,7 +942,7 @@ fn a_word_resolves_to_what_the_python_resolves_it_to() {
             Named { project, session }
         })
         .collect();
-    assert!(projects.len() >= 9);
+    assert!(projects.len() >= if cfg!(unix) { 10 } else { 9 });
     let home = world.home();
     let expand = |word: &str| match word.strip_prefix("~/") {
         Some(rest) => home.join(rest),
