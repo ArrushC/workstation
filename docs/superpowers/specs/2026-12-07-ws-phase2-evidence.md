@@ -3600,3 +3600,18 @@ check of the picker's preview callback moves into stage 2.4b's manual acceptance
 release, deployment or repetition of the measurements is needed. Stage 2.4a is complete
 on the merge of #226 and this document's pull request; the checks of `main` after those
 merges are recorded with the stage 2.4b plan.
+
+### Stage 2.4a closed: `main` after the merges (2026-12-10)
+
+The owner approved #226 and then #227; merged as `c6edb3d` and `11bd58c`.
+
+| Checked | Result |
+|---|---|
+| `main` declares and pins | `crates/ws/Cargo.toml` 0.1.15; `config.toml` 0.1.15 |
+| The released 0.1.15's gate on `main` (`11bd58c`, a copy) | "ws 0.1.15 can operate", exit 0 |
+| Release inputs changed since the pin (`6ad8272`) | none: the four files changed are `scripts/ws/wslib/core.py`, its test, this document and the project memory |
+| `wsdev release-state` against the 19 published versions | `duplicate` |
+| CI on `main` | lint and ws-compat on `11bd58c`, and lint, ws-ci and ws-compat on `c6edb3d`: success |
+| The seven forwarded commands (`open`, `runs`, `bench`, `resume`, `backup`, `services`, `debug`), `--help` of each through the released binary in a scratch world | exit 0 each; no stand-in started, nothing written |
+
+Stage 2.4a is complete. Stage 2.4b is prepared as a plan only (plan, "2.4b: the plan").
