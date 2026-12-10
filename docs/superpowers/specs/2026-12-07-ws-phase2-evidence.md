@@ -3505,6 +3505,13 @@ read-only question). Linux only.
 | | `--names` | 274.0 ± 22.3 | 26.2 ± 5.4 | 247.8 | 10.5× |
 | | `--preview` | 268.1 ± 34.7 | 23.0 ± 4.1 | 245.1 | 11.7× |
 
+The two Linux tables do not differ by the lookup alone. Under ordinary resolution mise
+names pwndbg's bundled Python 3.13.11 (Findings, below), and the named interpreter is the
+pinned 3.14.8: the forwarded command ran under a different Python version, started
+through a different launcher, in each. The difference between them (about 70 ms on WSL,
+160 ms on RHEL) is therefore the lookup (60 and 122 ms, measured by itself, Parts) and
+whatever the two interpreters differ by in start and run, which was not separated.
+
 **Not measured: ordinary resolution on Windows.** It could not be done equivalently and
 safely in the time: there the question goes to the real mise of the live home, and the
 run was started from WSL with a PATH that is not a person's (the same condition that
@@ -3545,6 +3552,18 @@ not part of the pin or of this deployment and its merge is the owner's.
 
 ### Findings, not changed
 
+The owner's disposition (2026-12-10): each is recorded for the phase it belongs to and is
+not to be fixed as an unrelated change inside stage 2.4b. The two process-local
+deployment workarounds are accepted as that, and are never to become account or machine
+settings.
+
+| Finding | Belongs to |
+|---|---|
+| Linux's interpreter resolution selects pwndbg's bundled Python, not the pinned one | Phase 2.7, which removes the dependency altogether |
+| `tool-env-win` asks for a bare `python` | Phase 3 |
+| `pull.rebase` against preserved local changes stops the update's pull | Phase 4, the native update |
+| The Windows `unzip` failure in CI | a CI infrastructure issue of its own |
+
 - **Which Python a forwarded command runs under on Linux.** The binary asks mise for
   `python3`. On both Linux hosts that names the Python bundled with pwndbg (3.13.11),
   not the pinned 3.14.8 (`mise which python` names that). Forwarded commands have
@@ -3570,3 +3589,14 @@ not part of the pin or of this deployment and its merge is the owner's.
   `open` cases; the execution-relevant gaps listed under 2.4a's deliberate differences.
 - Not begun: stage 2.4b, any Python cleanup, any registry write or session start by the
   binary. `open` is still `FORWARDED`.
+
+### Accepted (the owner, 2026-12-10)
+
+The deployment, the compatibility verification and the cross-platform measurements of
+0.1.15 are formally accepted, and the bridge correction (#226) with its documented
+remaining windows, its untested fallback and its Windows coverage limit; no further
+change to the transitional interrupt handling is to be pursued. The Windows console
+check of the picker's preview callback moves into stage 2.4b's manual acceptance. No new
+release, deployment or repetition of the measurements is needed. Stage 2.4a is complete
+on the merge of #226 and this document's pull request; the checks of `main` after those
+merges are recorded with the stage 2.4b plan.
