@@ -385,6 +385,93 @@ exec sleep 30
         with self.started_by_nothing():
             self.assertEqual(self.quietly(["health"])[0], 143)
 
+    # What `core.native` does about an interrupt, asked of it in a process of its own (the
+    # handlers it sets are that process's, never this test run's), which has 60 s.
+    INTERRUPT_PROBE = """
+import json, os, signal, sys, threading
+sys.path.insert(0, sys.argv[1])
+from wslib import core
+how, before = sys.argv[2], {"default": signal.default_int_handler, "ignored": signal.SIG_IGN}[sys.argv[3]]
+signal.signal(signal.SIGINT, before)
+real, reaped = os.waitpid, []
+def waitpid(pid, flags):
+    got = real(pid, flags)
+    if got[0] == pid and not reaped:
+        # The child's status has just been handed over and nothing has stored it yet:
+        # the interrupt arrives now, and Python runs its handler before the next line.
+        reaped.append(os.waitstatus_to_exitcode(got[1]))
+        os.kill(os.getpid(), signal.SIGINT)
+        for _ in range(1000):
+            pass
+    return got
+if how == "boundary":
+    os.waitpid = waitpid
+answer = {}
+def ask():
+    try:
+        answer["rc"] = core.native(["status"], "ws status")
+    except BaseException as error:
+        answer["raised"] = type(error).__name__
+if how == "thread":
+    t = threading.Thread(target=ask)
+    t.start()
+    t.join()
+else:
+    ask()
+answer["reaped"] = reaped
+answer["put back"] = signal.getsignal(signal.SIGINT) is before
+print(json.dumps(answer))
+"""
+
+    def interrupt_probe(self, how: str, before: str = "default") -> dict:
+        env = {k: v for k, v in os.environ.items() if k not in ("WS_SELF", "WS_NATIVE")}
+        p = subprocess.run([sys.executable, "-c", self.INTERRUPT_PROBE, str(REPO / "scripts/ws"), how, before],
+                           env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout.splitlines()[-1])
+
+    @unittest.skipIf(os.name == "nt", "signals")
+    def test_an_interrupt_at_the_moment_the_binary_is_reaped_does_not_lose_its_status(self):
+        # The failure this was written for: the interrupt found this program between the
+        # system handing over the binary's status and subprocess storing it. Caught and
+        # waited for again, the status was gone and 0 came back: a stopped command read as
+        # a success. Here that moment is made, not hoped for: a real SIGINT is delivered
+        # to the process as soon as the real waitpid has returned the child's status.
+        pointer = self.home / ".local/bin/ws"
+        for how, want in (("exit 3", 3), ("exit 0", 0), ("exit 130", 130), ("kill -INT $$", 130), ("kill -TERM $$", 143)):
+            self.write(pointer, f"#!/bin/sh\n{how}\n", 0o755)
+            got = self.interrupt_probe("boundary")
+            self.assertEqual(got.get("rc"), want, (how, got))
+            # The moment was really made (the status seen there is Python's: negative for a signal).
+            self.assertEqual(got["reaped"], [want if want < 128 or how.startswith("exit") else 128 - want], (how, got))
+            self.assertTrue(got["put back"], (how, got))
+
+    @unittest.skipIf(os.name == "nt", "signals")
+    def test_holding_the_interrupt_changes_nothing_for_the_binary_or_after_it(self):
+        # What the binary starts with is what it always started with: the default where
+        # this program had Python's handler (a handler is not inherited), "ignored" where
+        # this program was started that way. And what handled the interrupt here before is
+        # what handles it after, the binary started or not.
+        pointer = self.home / ".local/bin/ws"
+        told = self.root / "disposition"
+        self.write(pointer, f"""#!/bin/sh
+exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str(signal.getsignal(signal.SIGINT) == signal.SIG_IGN))' "{told}"
+""", 0o755)
+        for before, ignored in (("default", "False"), ("ignored", "True")):
+            told.unlink(missing_ok=True)
+            got = self.interrupt_probe("plain", before)
+            self.assertEqual((got.get("rc"), got["put back"]), (0, True), (before, got))
+            self.assertEqual(told.read_text(), ignored, before)
+        # A pointer that cannot be started: 127 as before, and the handler is back.
+        self.write(pointer, "#!/no/such/interpreter\n", 0o755)
+        got = self.interrupt_probe("plain")
+        self.assertEqual((got.get("rc"), got["put back"]), (127, True), got)
+        # Not the main thread (a handler cannot be set from one): the status still comes
+        # back and nothing was touched.
+        self.write(pointer, "#!/bin/sh\nexit 3\n", 0o755)
+        got = self.interrupt_probe("thread")
+        self.assertEqual((got.get("rc"), got["put back"]), (3, True), got)
+
     def test_a_route_that_keeps_coming_back_is_stopped(self):
         # Something that is not the binary answering as one: at eight hand-offs it stops.
         for argv in ([], ["--help"], ["_preview", "d", "1"], ["health"], ["status"]):
