@@ -99,10 +99,19 @@ foreach ($c in $Case) {
         throw "case $caseName is a workspace command: it is timed only among stand-ins (-StandIns <their directory>)"
     }
     $among = (Resolve-Path -LiteralPath $StandIns).ProviderPath.TrimEnd('\', '/')
-    foreach ($tool in 'hc', 'zellij', 'zoxide', 'mise', 'fzf') {
-        foreach ($found in @(Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)) {
-            if ((Split-Path -Parent $found).TrimEnd('\', '/') -ne $among) {
-                throw "case $caseName is a workspace command, and $tool on PATH is $found, not a stand-in in ${among}: nothing is timed"
+    # Every directory on PATH, and the name with every extension a program can have: ws
+    # looks for <tool> and <tool>.exe, its Python by PATHEXT, and nothing of the machine's
+    # may be reachable behind a stand-in either.
+    $extensions = @('') + @(($env:PATHEXT -split ';') | Where-Object { $_ }) + @('.exe') | Select-Object -Unique
+    foreach ($dir in ($env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ })) {
+        $where = try { (Resolve-Path -LiteralPath $dir -ErrorAction Stop).ProviderPath.TrimEnd('\', '/') } catch { continue }
+        if ($where -eq $among) { continue }
+        foreach ($tool in 'hc', 'zellij', 'zoxide', 'mise', 'fzf') {
+            foreach ($extension in $extensions) {
+                $found = Join-Path $where "$tool$extension"
+                if (Test-Path -LiteralPath $found -PathType Leaf) {
+                    throw "case $caseName is a workspace command, and $tool on PATH is $found, not a stand-in in ${among}: nothing is timed"
+                }
             }
         }
     }

@@ -116,13 +116,16 @@ fn forwarding_passes_arguments_and_exit_code() {
     let out = run(s
         .ws()
         .env("WS_PYTHON", &python)
-        .args(["open", "my project", "--tab"]));
+        // (A command this binary only forwards, and no workspace command: `open` and
+        // `resume` are started by tests only from a world closed off from the machine,
+        // `tests/support/worlds.rs`.)
+        .args(["runs", "my project", "--tab"]));
     assert_eq!(out.status.code(), Some(7));
     assert_eq!(text(&out.stdout), "from python\n");
     let script = s.dir.join("ws.py");
     assert_eq!(
         s.calls("python"),
-        [format!("{}\topen\tmy project\t--tab", script.display())]
+        [format!("{}\truns\tmy project\t--tab", script.display())]
     );
 }
 

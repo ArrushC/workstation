@@ -95,18 +95,29 @@ for c in "$@"; do
 done
 workspace_case=""
 for c in "$@"; do
-  args=${c#*|}
-  case ${args%% *} in open | resume) workspace_case=${c%%|*} ;; esac
+  # The first word as the case will be run with it: split as the run splits it below.
+  first=$(
+    set -f
+    # shellcheck disable=SC2086
+    set -- ${c#*|}
+    printf '%s' "${1-}"
+  )
+  case $first in open | resume) workspace_case=${c%%|*} ;; esac
 done
 if [ -n "$workspace_case" ]; then
   [ -n "$standins" ] && [ -d "$standins" ] ||
     die "case $workspace_case is a workspace command: it is timed only among stand-ins (--stand-ins <their directory>)"
   standins=$(cd "$standins" && pwd -P) || die "cannot enter --stand-ins"
+  # Every directory on PATH, not only the first that has the tool: nothing of the
+  # machine's may be reachable behind a stand-in either.
+  IFS=: read -r -a path_dirs <<<"$PATH"
   for tool in hc zellij zoxide mise fzf; do
-    found=$(command -v "$tool" 2>/dev/null || true)
-    [ -n "$found" ] || continue
-    [ "$(cd "$(dirname "$found")" 2>/dev/null && pwd -P)" = "$standins" ] ||
-      die "case $workspace_case is a workspace command, and $tool on PATH is $found, not a stand-in in $standins: nothing is timed"
+    for dir in "${path_dirs[@]}"; do
+      [ -n "$dir" ] || dir=.
+      [ -e "$dir/$tool" ] || continue
+      [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$standins" ] ||
+        die "case $workspace_case is a workspace command, and $tool on PATH is $dir/$tool, not a stand-in in $standins: nothing is timed"
+    done
   done
 fi
 ws=${ws:-$HOME/.local/bin/ws}

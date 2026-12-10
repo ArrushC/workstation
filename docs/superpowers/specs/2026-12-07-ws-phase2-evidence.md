@@ -3303,7 +3303,37 @@ never had the fault. Word completion (`ws complete open …`) is not a workspace
 the harness's sense: it asks only zoxide, through the world's stand-in, and its existing
 tests are as they were.
 
-@@REVIEW4@@
+**The targeted review of these corrections** (`c84af25`; a reviewer with no part in them,
+on a copy, running only the Python's text functions and the Python's own listing under
+full isolation: no `cargo`, no `ws`, no `hc` in any form). No defect that must be fixed
+in the Rust. The text rule matches `ntpath.realpath` for every form asked and the 13
+rows are right against its source; no other `\` conversion remains for display; the
+harness guard is sound and no test reaches `open` or `resume` unguarded (the palette
+fixtures run only `status`, `reconcile` and `runs list`). Found, and what was done
+(`c84af25`):
+
+| Finding | Outcome |
+|---|---|
+| `ws-bench.sh` looked for `open` before the first space, and runs the case split on any blank: `'x| open --list'` or a tab was not seen as a workspace case | The first word is taken by the same split the run uses; tested with a leading space, a tab, and two spaces |
+| The bench checks looked at the first match of each tool on `PATH` only; `ws-bench.ps1` by `Get-Command`, which follows `PATHEXT` where `ws` itself looks for `<tool>` and `<tool>.exe` | Every directory on `PATH` is looked at, for the name and (PowerShell) every program extension: a tool of the machine's behind a stand-in is refused too; tested |
+| One older test (`cli.rs`, forwarding passes arguments) started `ws open "my project" --tab` with the machine's `PATH`: harmless while that form is forwarded to a stand-in interpreter, and not once `open` is native | It forwards `runs` instead |
+| A Windows path of 260 characters or more: Python strips the prefix only if the plain form can be opened, which depends on the long-path setting; Rust's own opening of it may succeed where Python's fails | Such a path keeps its extended form outright. Stated as outside what is held equal: see the boundary below |
+| The guard's "inside" was textual (`<world>/../x` passed); it did not look at `TEMP`, `TMP`; three variables that name a terminal or zellij's configuration were inherited | No `..`; `TEMP` and `TMP` held; `WEZTERM_PANE`, `WT_SESSION`, `ZELLIJ_CONFIG_DIR` removed for every world |
+| The `--names` backslash case does not exercise the change (a label is not put through `tilde`) | Kept as the record of what `--names` prints; the `--list` case is the one that would have failed |
+| The refusal test's "no `.calls` file" shows no stand-in ran; that nothing else ran is by construction (the refusal is before the start) | So stated |
+
+**The supported boundary for Windows paths, after this.** The same text as the Python,
+by rule and by its source: a drive path and an ordinary share path under 260 characters,
+asked for plainly or relative to an ordinary current directory. Kept in the extended form
+(as the Python keeps them where it does): a path asked for with `\\?\`, a volume GUID
+path, a path of 260 characters or more (the Python may strip that one where long paths
+are enabled: not held equal). Different and rare: `nul` (Python names the device; this
+names a file of that name); a relative path when the current directory is itself in the
+extended form; a path that is not Unicode (refused). **Not established at all:** that the
+system resolves a real share, a mapped or `subst` drive or a DFS path to the same text
+for both programs. No share was used, and none of the Windows-only code was run outside
+CI's Windows build and tests, which use drive paths only. If 2.4b is to open workspaces
+on shares, that is to be observed on a real one first.
 
 ### Limits
 

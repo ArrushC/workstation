@@ -322,7 +322,12 @@ impl World {
             "XDG_CACHE_HOME",
             "HC_SESSION",
             "ZELLIJ_SOCKET_DIR",
+            "ZELLIJ_CONFIG_DIR",
             "_ZO_DATA_DIR",
+            // What terminal the tests happen to be run from must not decide what a case
+            // does (a new tab is asked of these).
+            "WEZTERM_PANE",
+            "WT_SESSION",
             "PROJECT_ROOT",
             "HC_TERMINAL_ID",
             "ZELLIJ",
@@ -466,8 +471,9 @@ impl World {
     /// workspaces and asks it, zoxide and mise things (`ws open`, `ws resume`, or a piece
     /// of Python asking the workspace module, which `python_code` marks).
     fn of_a_workspace(command: &Command) -> bool {
-        // (`ws complete open …` completes the word: it asks zoxide, through this world's
-        // stand-in, and never what holds workspaces. It is not a workspace command.)
+        // (`ws complete open …` completes the word. It starts one program, `zoxide query
+        // --list --score`, which every world has a stand-in for ahead of anything else on
+        // `PATH`, and never asks what holds workspaces. It is not a workspace command.)
         let first: Vec<_> = command.get_args().take(4).collect();
         (first.iter().any(|arg| *arg == "open" || *arg == "resume")
             && !first.iter().any(|arg| *arg == "complete"))
@@ -507,7 +513,13 @@ impl World {
             Some(value) => value.clone(),
             None => std::env::var_os(name),
         };
-        let inside = |path: &Path| path.starts_with(&self.root);
+        // Inside the world as written: no `..` to climb back out with.
+        let inside = |path: &Path| {
+            path.starts_with(&self.root)
+                && !path
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+        };
         let mut wrong = Vec::new();
         let path = effective("PATH").unwrap_or_default();
         for dir in std::env::split_paths(&path) {
@@ -537,6 +549,8 @@ impl World {
             "WS_STATE_DIR",
             "WS_CONFIG_DIR",
             "TMPDIR",
+            "TEMP",
+            "TMP",
             "XDG_RUNTIME_DIR",
         ] {
             match effective(name) {
