@@ -3027,3 +3027,351 @@ that disables a safeguard is run only so, and a reviewer's brief says so.
 - The Python suite's route tests through the old wrappers are zsh and bash; the old
   Nushell and PowerShell functions are fixtures that are checked to exist, not run here.
 - The interrupt test is Unix-only.
+
+## Stage 2.4a: the read-only workspace model, and native `open --list`, `--names`, `--preview` (0.1.15)
+
+Stage 2.3 was closed by the owner on 2026-12-10 (#223 merged as `ebf8a27`). The owner
+then approved the split of stage 2.4 (plan, 2.4), the one exception it needs, and the
+implementation of 2.4a only. This is 2.4a, as pull request #224, for the owner's separate
+merge decision: nothing is merged, released, pinned or deployed by me. Merging it would
+publish `ws-v0.1.15` (`release-state` on the branch is `publish`).
+
+### An incident of mine while testing, stated first
+
+**What was observed.** My first two runs of the new differential cases (before any
+commit) built their test worlds with the machine's own `PATH` visible. Both
+implementations look for `hc` to see what holds workspaces; with no stand-in for it they
+found this host's real herdr-core client and started it as `hc ls --json`, once or more
+for each case and side: some tens of starts in all. I know this from the cases' own
+output (they reported "a herdr-core shell" where the fixture had none) and from `PATH`;
+I did not record the commands' output or count them.
+
+**What that command is.** A listing: it asks the core for its terminals and prints them.
+The tests sent no key, and no test started `hc run`, `hc attach`, `hc send` or anything
+else of herdr-core's.
+
+**What is inferred, not observed.** That nothing in the core or its state changed. I did
+not look at the core, its sockets, its log or its state before or after, so I have no
+observation either way; whether a listing has any side effect of its own in herdr-core
+(a connection logged, a core started where none was running) I do not know.
+
+**What was done.** I stopped running those cases and changed the fixtures and then the
+harness (below, "The final corrections"). No query of the host, no investigation and no
+remediation was made, and the owner has since said none is authorised or required
+(2026-12-10). zoxide and mise were not reached differently in those runs: the worlds
+already had stand-ins for both ahead on `PATH`.
+
+### The partial-routing contract
+
+`open` is still the Python's command: it is in `FORWARDED`, and not in `NATIVE`, not in
+what the binary tells the Python it serves (`WS_NATIVE`), not in `core.PORTED`. The gate,
+`SUBCOMMANDS` and the recovery paths are untouched, and `scripts/ws` is not changed by
+this stage at all. The binary reads the words after `open` with a parser of its own
+(`workspace/args.rs`) and answers the command itself only when all of this holds:
+
+1. every word is Unicode, and the command line is one the parser reads: long options
+   whole or shortened to a prefix that names exactly one option; a value for `--layout`,
+   `--editor`, `--run` as the next word (not beginning with `-`) or after `=`; at most
+   one project, anywhere;
+2. `--prefs` is not among the options (the Python's first branch);
+3. and then, in the Python's order: `--preview` with a project (a preview); else
+   `--names` (the labels); else `--list` (the listing).
+
+Everything else is forwarded with its words unchanged, and the Python parses it itself:
+opening a project or the picker, `--prefs` in any combination, `--preview` with no
+project, the help (`-h`, `--help` and its prefixes), any usage error, `--` anywhere
+(argparse's rules for it are its own: `p --list --` is an error and `--list p --` is
+not), any word beginning with a single `-` (`-`, `-1`, `-x`), an unknown or ambiguous
+option (`--l`, `--pre`), `=` after an option that takes no value, a value that is missing
+or begins with `-`, a second project.
+
+How it is held:
+
+| | |
+|---|---|
+| The parser against the Python's | A record of the Python's own parser (`_open_parser`, Python 3.14.8) over 20,477 command lines: every sequence of up to three of 27 awkward words, and 55 longer ones (`tests/fixtures/phase2/open_args.json`, written by `tests/support/open_args.py`, never by the Rust). Wherever the Rust reads a line it reads exactly the Python's values; it reads none the Python refuses or answers with the help; it classifies as read-only only what the Python would answer as such. In the record: 2,902 lines read, 1,133 of the 1,873 the Python answers as a read-only form answered natively (the record is made of awkward words; the others are forwarded) |
+| The boundary by name | 45 command lines with the form each must be, or none (`what_is_read_and_what_is_not`) |
+| Forwarded means forwarded, unchanged | 30 command lines that are not one of the three (among them every form that would write: `--prefs`, opening, `--cd`, `--tab`, `--run`, the picker), each run where the only interpreter is a trap that records its arguments and exits: started once, with exactly the words given, the binary itself asking nothing and writing nothing |
+| Native means no Python | every `open-ro-…` case is observed to start no interpreter and every `open-fwd-…` case to start one: by the case's name, not by the binary's own classification |
+| The reviewer's own run | 27,060 random command lines of one to seven words over about 125 words, the binary with a trap against the Python's parser and precedence: none answered natively that the Python treats as an error, the help, `--prefs` or an open; about 24,900 forwarded lines byte-identical to what was given |
+
+The three forms are held to the pin (`guarded`): a binary older than the release the
+checkout pins refuses them (exit 1, "is older than this checkout's pin") and still
+forwards the rest.
+
+### The shared model
+
+One model of a project, the one stage 2.1 made (`workspace/discover.rs`), extended:
+
+| | |
+|---|---|
+| `Project` | gains `branch` (from `HEAD`: the branch, or ten characters of a detached commit), `sources` (how it was found) and `score` (zoxide's highest) |
+| `discover` | keeps the order things were found in (zoxide, the roots, the registry, linked worktrees by name) where it was ordered by path. Completion takes `labels()`, which sorts: its 56 recorded cases pass unchanged, as do the catalogue's and the palette's records |
+| the registry | read (`registry()`), in the file's order; never written, repaired or normalised here |
+| `resolve_loosely` | follows a link whose target is not there, as Python's `realpath` does (a review finding, below) |
+| new, beside it | `identity` (the session name), `sessions` (what holds workspaces, which are live), `args`, `open` (ordering, the listing, the preview, per-project preferences, startup commands as words, a project's own tasks, argument resolution), `shlex` |
+| reused | `catalog`'s `run_within` (the Python's `core.run`: a time limit, exit 127 for a program that is not there), `python_text`, `truthy`, `splitlines`, the tasks limit; `process::which`, `shell_join`; `term`; `sha2`, `toml`, `serde_json` as they were. No dependency added |
+| not reused, on purpose | the catalogue's task listing: it asks `mise tasks ls --json --local` and names its failures; the preview asks `mise tasks ls --local --json` in the project, shows only a line that mentions trust, and lists at most twenty. The Python's two differ so, and both are kept |
+
+`open::resolve` (a word to a project) is part of the model and is tested, but nothing the
+binary does in 2.4a calls it: it is 2.4b's.
+
+### Session identity
+
+A session name is `<label>-<six hex digits>`: the label with every run outside
+`A-Za-z0-9._-` made one `-`, stripped of `-` and `.` at its ends, `project` when nothing
+is left, cut to 24; the digits the first six of the SHA-256 of the resolved path, as the
+operating system's own bytes on Unix and as UTF-8 on Windows. herdr-core's form: lower
+case, runs outside `a-z0-9_-` one `-`, stripped of `-`, cut to 32. The registry's keys
+and `resume`'s note files (`notes/<session>.txt`) are that name; no format or schema is
+changed.
+
+| Held | By |
+|---|---|
+| The Python and the Rust give the same paths the same names | one world, read by both in turn (and unchanged afterwards): the whole `--list` and `--names` output identical; then each of 12 paths (15 on Unix) asked of the Python's own `describe(...).session` and `hc_name`: label, name, herdr-core's name, branch |
+| The shapes | a space, a name that is not ASCII, a name that is all dots and dashes at its ends, a label longer than 24, upper case, two directories of one name, a detached `HEAD`, a linked worktree whose name differs from its main one (`main-main-fix`) and one whose name is the same (`main`), a path inside a project that does not exist, a path that does not exist at all; on Unix a project reached through a symbolic link, and a link that leads nowhere (alone, with a component after it, with `..` after it) |
+| A name that is not UTF-8 (Unix) | the digits are of the path's own bytes, which is what the Python hashes; checked against the Python's function and against a SHA-256 taken in the test |
+| Windows | the same test in CI on Windows (paths with `\`, the runner's short temporary name resolved). Not tested there: junctions, a path that is not Unicode (refused by name: "is not a Unicode path: it has no session name"; the Python stops with an encoding error) |
+| The reviewer's own run | 209 comparisons over 22 discovered projects and 81 preview targets: identical but for the link that leads nowhere, since corrected |
+
+### Differential and regression results
+
+86 differential cases (`tests/support/open_cases.rs`), the Python alone in one world and
+the binary in another: 25 of `--list`, 6 of `--names`, 31 of `--preview`, 24 of forms
+that must be forwarded. Compared in each: stdout, stderr, the exit status, every call to
+a stand-in with its arguments and `NO_COLOR`, the shell hand-back (none), and the whole
+world afterwards against a pristine one (nothing written). All agree on Linux and on
+Windows, with these allowances and no others:
+
+- the six digits of a session name are settled (`-<digits>`) because the two sides run
+  in two directories; the label before them is compared, and the digits are held by the
+  identity test above;
+- the TOML parser's wording for an unreadable `projects.toml`, as approved at stage 2.1;
+  the line itself, and how many times it is said (twice by a listing, three times by a
+  preview, once on Windows: the Python reads the file at each of those places), are held;
+- one case is not run on Windows (`open-ro-preview-not-there`: there the Python stops
+  with a traceback; what the Rust prints is held by a test of its own).
+
+What the cases cover: no holder, herdr-core, zellij, both; `WS_MUX` over the
+preferences, a preferred holder that is not installed, a preference that names neither;
+running, current (`HC_TERMINAL_ID`), exited and absent sessions; the registry's
+newest-first order, entries with no time, a registry that is not JSON; zoxide's scores
+and a tie; two directories of one name; a linked worktree; a detached `HEAD`; per-project
+preferences keyed by `~/…` and by an absolute path; an editor from the preferences, from
+`EDITOR`, and neither; layouts; startup commands as text and as a list (shown, with
+quoting); a project's tasks, more than twenty, hidden and global ones left out, a trust
+failure, another failure, output that is not JSON or not a list, no mise at all; colour.
+
+`tests/open.rs` (14 tests) holds what two worlds cannot: the parser and the boundary
+(above); identity; `resolve` against the Python's over 22 words; **the actual callback**:
+a Python picker (forwarded `ws open`, a person present, a stand-in fzf) asks the program
+that started it for the preview of the row chosen, which is this binary's native preview,
+and what that prints is what the Python prints for the same row when it is alone; that a
+preview asks exactly `hc ls --json` or `zellij list-sessions --no-formatting` and `mise
+tasks ls --local --json` (in the project, `NO_COLOR=1`) and starts nothing else, with a
+project whose startup commands and task would be seen to run; the time limits; the pin;
+and malformed input.
+
+Unchanged and passing: the 56 completion, 55 help and actions and 89 palette, preview,
+health and usage records; the Rust suite (17 test binaries) on Linux; the Python suite
+(111, none skipped) and Nushell's (54) through the new binary; the Python's own workspace
+tests, which are not touched.
+
+**No snapshots yet.** The 86 cases compare the two programs live and keep no record of
+the Python's answers (`Snapshot::None`): a session name's digits differ by operating
+system and by directory, so a record needs a run on Windows too. They are to be taken
+with 2.4b's, before the Python's `open` is removed (2.4c).
+
+### Deliberate behavioural differences
+
+| | The Python | The Rust (0.1.15) |
+|---|---|---|
+| A binary older than the pin | the three forms were forwarded and answered | refused, as everything native that reads this host's data is |
+| `projects.toml` that is TOML 1.1 only | ignored whole, with a line | read (approved at stage 2.1; what we ship for that file stays 1.0) |
+| The wording of what is wrong with `projects.toml` | tomllib's | the Rust parser's (approved at stage 2.1) |
+| Input no tool writes, where the Python stops with a traceback: herdr-core's `terminals` not a list, or mise's answer `null` or a number; a registry whose root or `workspaces` is not a table, or an entry or its `path` or `opened` not of the expected kind; `HEAD` or `projects.toml` not UTF-8; a startup command with a quote never closed; a directory that is a file | exit 1, a traceback | answered: no live workspaces, no tasks, "never opened", no branch, a line saying the file is not UTF-8, `(not a command line: No closing quotation)` beside the pane. Fixed by tests so that each is a decision |
+| A value that is not text shown as text (an `editor`, `layout`, task name or description that is a list, a table or a date) | Python's spelling (`['a', 'b']`) | JSON's or TOML's (`["a","b"]`) |
+| A label or path that is not UTF-8 in `--list` and `--names` | stops (it cannot print it) under UTF-8 output | written as the filesystem has it |
+| A zoxide score written `1_0` or in non-ASCII digits; a line split at a vertical tab | read | not read as a score (as since stage 2.1) |
+| mise's answer holding `NaN` or a lone surrogate | lists, or stops | no tasks |
+
+None of these is input a tool of ours produces. The first is the one a person could meet,
+and only between updating a checkout and updating its binary.
+
+### Performance (development benchmarks: stand-ins, and an interpreter named to the binary)
+
+In one scratch directory (home, checkout copy, state, configuration, working and
+temporary directories), `PATH` holding stand-ins for `hc`, `zoxide` and `mise` (shell
+scripts that print fixed answers), the interpreter and the system's directories: no real
+herdr-core, zoxide, mise or fzf. 30 projects, a registry, four zoxide lines, eight tasks.
+Every start by `scripts/ws-bench.sh` (told non-interactive, closed input, a pipe, a
+deadline, its own session); outputs compared byte for byte before timing (the same
+directory, so the session names are equal too); nothing written, no deadline reached.
+WSL, hyperfine 2.0.0, 30 runs, milliseconds, mean ± deviation. Measured at `5ac93fe`
+(the later corrections do not change these workloads and it was not repeated).
+
+| | released 0.1.14, forwarding | the Python directly | 0.1.15 native | native, nothing that holds workspaces |
+|---|---|---|---|---|
+| `open --list` | 48.6 ± 2.1 | 48.1 ± 2.1 | 12.5 ± 0.2 | 7.1 ± 0.3 |
+| `open --names` | 47.1 ± 1.1 | 46.8 ± 2.7 | 12.6 ± 0.4 | 7.0 ± 0.2 |
+| `open --preview <project>` | 44.4 ± 1.4 | 43.5 ± 1.1 | 11.7 ± 0.2 | 6.4 ± 0.2 |
+
+For scale there: the binary starting 0.5, the interpreter 8.2. What the columns say and
+do not:
+
+- The session query costs the native forms about 5 ms (12.5 against 7.1) although the
+  stand-in answers in under 1: the wait for an external program is polled. With the real
+  herdr-core that query costs what the core takes; it was not measured (by design).
+- zoxide and mise are stand-ins too: the figures are of `ws`, not of those tools.
+- Forwarding costs almost nothing here (48.6 against 48.1) because the interpreter was
+  named to the binary (`WS_PYTHON`). A host's binary asks mise for it first; that step is
+  not in these figures, and no figure for a deployed host is claimed or implied by them.
+  What 0.1.15 does on the hosts is to be measured there, if wanted, after it is deployed.
+- Not measured, by instruction: `open --cd`, the picker's first paint.
+
+### Independent review
+
+A reviewer with no part in the change, on a copy in a scratch home with only its own
+stand-ins on `PATH` (it checked that no `hc`, `zellij`, `zoxide`, `mise` or `fzf`
+resolved elsewhere), loops in a watched session. It reviewed `5ac93fe`; it ran no
+`cargo`. Its counts: 27,060 routing lines (0 misrouted); 209 identity comparisons; 223
+listings; 903 previews; 112 runs with the tree hashed before and after (0 changes; the
+stand-ins saw only the four questions; a startup command and a task that would have
+left a file were shown and not run).
+
+| Finding | Outcome |
+|---|---|
+| A path through a link that leads nowhere got other digits than the Python's (`resolve_loosely` kept the link's own path; Python follows it). Reach: a preview and the per-project preferences; a listing cannot show it | Followed, to a depth of 40; in the identity table, alone and with components after it |
+| `projects.toml` beginning with a byte order mark was read by the Rust and ignored whole by the Python, so `roots` and `mux` differed between a native listing and the forwarded open | Said and ignored, as the Python does; two differential cases |
+| The same for TOML 1.1 syntax | Approved at stage 2.1; listed above |
+| `--list` wrote a path that is not UTF-8 lossily where `--names` wrote the label's bytes | The path's own bytes in both |
+| `EDITOR` that is not Unicode was shown as `default` | Shown |
+| The resolve test builds the Rust's project list from the binary's own listing, sorts candidates before comparing, has no relative word, and `open::resolve` itself (which asks the real zoxide) has no caller and no test | Left, and stated: the test process cannot change directory or `PATH` safely, so the home and zoxide are handed in; relative words and the real wrapper are 2.4b's, where the binary calls it and the differential cases reach it |
+| Malformed input not fixed by a test | Added to the table of differences above |
+| The digits are held only by the identity test | So stated above |
+
+**The targeted second review**, of the corrections only (`5ac93fe..01f2b31`), by another
+reviewer under the same rules; it ran no `cargo` and no `ws`, and checked the link
+handling with a model of it against `os.path.realpath` over about 390 paths. Confirmed:
+the byte order mark (tomllib rejects one before valid TOML and alone, and reads an empty
+file as nothing), the listing's bytes (identical to before for every UTF-8 path), the
+editor, the test guards for Windows, and that leaving the one case out on Windows is
+justified by the Python's code. Found:
+
+| Finding | Outcome (`c47cdf0`) |
+|---|---|
+| Following a link that leads nowhere was not yet Python's `realpath`: after a part that is not there, the rest was kept as text, so a later link was not followed (`missing/../dir` where `dir` is a link), and a loop of links ended where a count ran out and not where Python ends it | On Unix the function is now Python's own walk, part by part, with a record of the links being followed in place of a count. A test compares it with `os.path.realpath` over 50 paths through 21 links (leading somewhere, nowhere, to each other, round in two- and three-link circles and to themselves, parts missing before and after, `..` back over a link): identical. Windows keeps the system's resolution of what is there, with a link that leads nowhere followed |
+| Two thresholds in tests were lowered for Windows on Linux too | Per system again |
+
+The walk was written after that review. It is covered by the test just named, the
+identity tests and CI, and was then read by the same reviewer: see the last entry below.
+
+**The confirmation of the final change** (`c47cdf0`, the same reviewer): the walk read
+line by line against CPython 3.14.8's `posixpath.realpath`, and a byte-level model of it
+compared with `os.path.realpath` over 3,640 paths through more than 90 links (the cases
+it had reported, a link met again after it was resolved, a loop entered with parts
+remaining, `..` at the root, targets with doubled or trailing slashes, an absolute target
+with `..`, names that are not UTF-8, a directory that cannot be searched, a name too
+long): none differ. No change for a layout without links. It read the Windows path for
+what would not compile and found nothing; only a build proves that, and CI's Windows
+build of this commit does. Its notes: four more rows for the test (two added; a row with
+a link after a loop is left out because Pythons before 3.13 answer it differently and the
+test takes any from 3.11; a non-UTF-8 name is in the identity test); and with a working
+directory that has been deleted a relative path would be walked from `/` where the Python
+stops, which no caller reaches today (each joins the working directory itself). What it
+did not do: run the Rust, or anything on Windows.
+
+### The final corrections (the owner's review of `d484783`, 2026-12-10)
+
+The owner accepted the architecture, the model, the parser, the read-only
+implementation, the coverage and the measurements in principle, approved the deliberate
+differences for read-only discovery and display (not as executable configuration in
+2.4b), accepted the snapshots being taken with 2.4b's before the Python changes, and
+required these, narrowly:
+
+| | Was | Now |
+|---|---|---|
+| A Windows share's identity | `discover::resolve` took the `\\?\` prefix off a drive path and left a share in its extended form (`\\?\UNC\server\share\…`). Python's `realpath` gives an ordinary share path back as `\\server\share\…`: the two would have named one share's project differently | The rule is CPython 3.14's `ntpath.realpath`, read from its source: the prefix is taken off unless the path was asked for with it; `\\?\UNC\` becomes `\\`; `\\?\X:\` loses the prefix; any other extended path (a volume by its GUID) stays; and, as Python does, the plain form is used only when it resolves to the same file. The text rule is a function of its own (`plain_windows_path`) tested on every system with no share touched: 13 pairs, ordinary and explicitly extended, drive and share |
+| The boundary, stated | | **Supported and the same as the Python:** drive paths and ordinary share paths, asked for plainly. **Kept as the system gives them, as the Python keeps them:** a path asked for in the extended form, and a volume GUID path. **Not established:** that Windows resolves a given share to the same text for both programs was not observed on a real share (none was used, by instruction); both ask the same system call, and the rule applied to its answer is now the same. A path that is not Unicode is refused by name |
+| A `\` in a Unix name | `tilde` and `tilde_bytes` (and the catalogue's own `tilde`) turned every `\` below the home into `/` | Only on Windows, where it separates; on Unix it is a character of the name, as Python's `as_posix` leaves it. Two differential cases list a project named `back\slash` under the home (Unix), and a unit test |
+| Isolation of workspace tests | each fixture wrote a marker, and one harness path checked for it | The harness's one function that starts a program (`World::seen`, and `command` for a test that starts one itself) refuses, before anything is started, a workspace command (`open`, `resume`, or Python asked about the workspace module) unless the environment the program would really be given is closed off: every directory on `PATH` inside the world (so `hc`, `zellij`, `zoxide`, `mise`, `fzf` are stand-ins or nothing), the working directory, home, state, configuration, temporary and sockets (`XDG_RUNTIME_DIR`) directories inside it, and no session name, terminal id or tool data directory inherited from whoever runs the tests. It is computed after the world's defaults, the case's own `env` file and a test's added variables. Every world now also gets its own `XDG_RUNTIME_DIR` |
+| That the guard works | | A test builds fixtures that are wrong on purpose (the marker forgotten; `PATH`, the home, the sockets directory, the state directory or zoxide's data pointed back at the machine) and asks for `open --list`, `--names`, `--preview`, opening, the picker, `resume`, the Python's `open` and the Python asked directly: each is refused with no stand-in called and no interpreter started. No real `hc` is run to show it |
+| Benchmarks | nothing stopped a workspace case being timed against the machine's tools | `ws-bench.sh` and `ws-bench.ps1` refuse a case of `open` or `resume` unless `--stand-ins`/`-StandIns` names a directory and each of `hc`, `zellij`, `zoxide`, `mise`, `fzf` found on `PATH` is in it; before anything is started; tested in both |
+
+The dotfile commands' own `tilde` (`dotfiles/model.rs`) joins the parts of a path and
+never had the fault. Word completion (`ws complete open …`) is not a workspace command in
+the harness's sense: it asks only zoxide, through the world's stand-in, and its existing
+tests are as they were.
+
+**The targeted review of these corrections** (`c84af25`; a reviewer with no part in them,
+on a copy, running only the Python's text functions and the Python's own listing under
+full isolation: no `cargo`, no `ws`, no `hc` in any form). No defect that must be fixed
+in the Rust. The text rule matches `ntpath.realpath` for every form asked and the 13
+rows are right against its source; no other `\` conversion remains for display; the
+harness guard is sound and no test reaches `open` or `resume` unguarded (the palette
+fixtures run only `status`, `reconcile` and `runs list`). Found, and what was done
+(`a53d18b`):
+
+| Finding | Outcome |
+|---|---|
+| `ws-bench.sh` looked for `open` before the first space, and runs the case split on any blank: `'x| open --list'` or a tab was not seen as a workspace case | The first word is taken by the same split the run uses; tested with a leading space, a tab, and two spaces |
+| The bench checks looked at the first match of each tool on `PATH` only; `ws-bench.ps1` by `Get-Command`, which follows `PATHEXT` where `ws` itself looks for `<tool>` and `<tool>.exe` | Every directory on `PATH` is looked at, for the name and (PowerShell) every program extension: a tool of the machine's behind a stand-in is refused too; tested |
+| One older test (`cli.rs`, forwarding passes arguments) started `ws open "my project" --tab` with the machine's `PATH`: harmless while that form is forwarded to a stand-in interpreter, and not once `open` is native | It forwards `runs` instead |
+| A Windows path of 260 characters or more: Python strips the prefix only if the plain form can be opened, which depends on the long-path setting; Rust's own opening of it may succeed where Python's fails | Such a path keeps its extended form outright. Stated as outside what is held equal: see the boundary below |
+| The guard's "inside" was textual (`<world>/../x` passed); it did not look at `TEMP`, `TMP`; three variables that name a terminal or zellij's configuration were inherited | No `..`; `TEMP` and `TMP` held; `WEZTERM_PANE`, `WT_SESSION`, `ZELLIJ_CONFIG_DIR` removed for every world |
+| The `--names` backslash case does not exercise the change (a label is not put through `tilde`) | Kept as the record of what `--names` prints; the `--list` case is the one that would have failed |
+| The refusal test's "no `.calls` file" shows no stand-in ran; that nothing else ran is by construction (the refusal is before the start) | So stated |
+
+The same reviewer then read `a53d18b`: accepted, with one more gap closed afterwards in
+the script and its test only (an empty entry at the end of `PATH`, which is the current
+directory, was not looked at). Its notes: the 260 rule moves a difference from the
+Python (where long paths are enabled it strips the prefix) and does not remove it, counts
+characters where Windows counts UTF-16 units, and has no unit test because it lives in
+Windows-only code; the PowerShell comparison of directories is by text, so another
+spelling of the stand-ins' directory is refused (closed) and two directories differing
+only in case would pass (open, on a case-sensitive file system only). It could not check
+any PowerShell or Windows behaviour by running it.
+
+**The supported boundary for Windows paths, after this.** The same text as the Python,
+by rule and by its source: a drive path and an ordinary share path under 260 characters,
+asked for plainly or relative to an ordinary current directory. Kept in the extended form
+(as the Python keeps them where it does): a path asked for with `\\?\`, a volume GUID
+path, a path of 260 characters or more (the Python may strip that one where long paths
+are enabled: not held equal). Different and rare: `nul` (Python names the device; this
+names a file of that name); a relative path when the current directory is itself in the
+extended form; a path that is not Unicode (refused). **Not established at all:** that the
+system resolves a real share, a mapped or `subst` drive or a DFS path to the same text
+for both programs. No share was used, and none of the Windows-only code was run outside
+CI's Windows build and tests, which use drive paths only. If 2.4b is to open workspaces
+on shares, that is to be observed on a real one first.
+
+### Found on the way, and not changed: a lost status in the Python bridge
+
+While committing these corrections the repository's lint failed twice on a test that is
+on `main` and that this stage does not touch
+(`test_an_interrupt_is_left_to_the_binary_and_its_status_is_returned`, from #223). Run
+alone and repeated it fails about one time in six here: `ws.py` returns 0 where the
+binary was ended by the interrupt (130 expected). The cause, from reading: `core.native`
+waits for the binary and carries on waiting when the interrupt reaches Python too; if
+that interrupt arrives in the instant after the system has handed the child's status to
+Python and before Python has stored it, the status is lost, and the second wait finds no
+child and reports 0. So an interrupted command through a shell that still runs `ws.py`
+can, rarely, be reported as having succeeded. It is in the transitional bridge only (the
+binary's own path does not have it). The owner's instruction stands that the bridge's
+interrupt handling is not to be changed further, and this stage must leave `scripts/ws`
+alone, so nothing was changed: it is reported, with the remedy that would close it
+(taking the interrupt with a handler that does nothing for the length of the wait, so
+that the wait is never broken off), for the owner to decide. Until then that test can
+fail a lint or CI run now and then; it passed on every CI run of this pull request.
+
+### Limits
+
+- Windows: CI only (the Rust suite with these cases and tests). Nothing was run on the
+  Windows host or on RHEL, and nothing is deployed: 0.1.15 does not exist yet.
+- herdr-core and zellij are stand-ins in every run from the first commit on. They were
+  not in my first two local runs, which reached the real `hc` (the incident above); no
+  result reported here comes from those runs. zellij is installed nowhere. What the real
+  `hc ls --json` prints was read from the Python's parser of it, not from the core.
+- No snapshots of the Python's answers yet (above).
+- `open::resolve`'s own wrapper and relative words: not exercised (above).
+- A terminal: colour is held with `WS_COLOR`, not on a pty.

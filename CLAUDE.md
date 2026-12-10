@@ -370,7 +370,26 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   releases before it read only `SUBCOMMANDS`. The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
   (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: `open`,
-  `runs`/`bench`/`resume`/`backup`/`services`/`debug`. A change that can affect the
+  `runs`/`bench`/`resume`/`backup`/`services`/`debug`. Stage 2.4a (0.1.15) is the one approved
+  exception to "native or forwarded, never both": `open` stays `FORWARDED` (never in `NATIVE`,
+  `WS_NATIVE` or `PORTED`), and the binary answers three forms of it that only read, `--list`,
+  `--names` and `--preview <project>` (`workspace/args.rs` reads the command line as the Python's
+  argparse does, in its precedence: `--prefs`, `--preview`, `--list`/`--names`, opening; anything it
+  is not sure of, `--`, a one-dash word and the help among them, is forwarded unchanged: held to a
+  record of the Python's parser, `tests/fixtures/phase2/open_args.json`, written by
+  `tests/support/open_args.py` and never by the Rust). The workspace model is one
+  (`workspace/discover.rs`: completion sorts its labels, `open` keeps the order found); a session
+  name (`workspace/identity.rs`) is a contract with the registry's keys, herdr-core's names and
+  `resume`'s note files and is the Python's byte for byte; nothing under `workspace/` writes. An
+  workspace command (`open`, `resume`) is started by a test only from a world closed off from the
+  machine: `World::refuse_unless_isolated` (`tests/support/worlds.rs`, called by the one function
+  that starts anything) checks the environment the program would really get (every `PATH`
+  directory, the working directory, home, state, config, temp and `XDG_RUNTIME_DIR` inside the
+  world; no session variable inherited) and panics before the start; never weaken it or mark a
+  workspace test as exempt. `ws-bench.{sh,ps1}` refuse an `open`/`resume` case unless
+  `--stand-ins`/`-StandIns` names where `hc`, `zellij`, `zoxide`, `mise` and `fzf` come from. A
+  resolved Windows path is put as Python's `realpath` puts it (`discover::plain_windows_path`);
+  `\` below the home becomes `/` on Windows only (`discover::as_posix`). A change that can affect the
   executable (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain and cargo
   config, `ws-release.yml`: `RELEASE_INPUTS`) needs a version bump, a release and its pin. A change
   only under `crates/ws/tests` needs none. A `#[cfg(test)]` module in `src` counts as `src`. What

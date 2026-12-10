@@ -26,7 +26,7 @@ pub const SHELLS: [&str; 4] = ["zsh", "bash", "nu", "pwsh"];
 /// mise is given this long to list its tasks; then it is stopped.
 const TASKS_LIMIT: Duration = Duration::from_secs(20);
 
-fn tasks_limit() -> Duration {
+pub(crate) fn tasks_limit() -> Duration {
     // Debug builds only (the tests' builds): a shorter limit, so that a stand-in that does
     // not answer can be outwaited in a test. A released binary always waits the 20 seconds.
     #[cfg(debug_assertions)]
@@ -367,7 +367,7 @@ pub(crate) fn tilde(text: &str) -> String {
         .unwrap_or_default();
     match Path::new(&tidy).strip_prefix(&home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Ok(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+        Ok(rest) => format!("~/{}", discover::as_posix(&rest.to_string_lossy())),
         Err(_) => tidy,
     }
 }
@@ -852,16 +852,16 @@ fn read_action(entry: &toml::Table, problems: &mut Vec<String>) -> Option<Action
 }
 
 /// What a program printed and how it ended, when it was given a limit.
-struct Ran {
-    code: i32,
-    out: String,
-    err: String,
+pub(crate) struct Ran {
+    pub(crate) code: i32,
+    pub(crate) out: String,
+    pub(crate) err: String,
 }
 
 /// Run `command` for at most `limit`, its stdin closed. A program that is not there is
 /// exit 127 with the reason, one that outlasts the limit is stopped and is exit 124: the
 /// Python's `core.run`, whose words these are.
-fn run_within(mut command: Command, program: &str, limit: Duration) -> Ran {
+pub(crate) fn run_within(mut command: Command, program: &str, limit: Duration) -> Ran {
     let spawned = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -985,7 +985,7 @@ fn mise_tasks(local_in: Option<&Path>) -> (Vec<Map<String, Value>>, String) {
 /// A JSON value as Python's `str()` writes it, for a task's name, description and source.
 /// For display. A task whose name was not text is listed under what this makes of it; that
 /// is not a name mise was given, and whatever runs tasks must not run it on this say-so.
-fn python_text(value: &Value) -> String {
+pub(crate) fn python_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Null => "None".to_string(),
@@ -996,7 +996,7 @@ fn python_text(value: &Value) -> String {
 }
 
 /// Python's truth of a JSON value: false for null, false, zero, and anything empty.
-fn truthy(value: Option<&Value>) -> bool {
+pub(crate) fn truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,

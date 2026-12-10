@@ -6,9 +6,11 @@
 //! preferences and the registry are read, and zoxide is asked.
 //!
 //! A project is a directory. Its identity is its resolved path; what a person sees and
-//! types is its label.
+//! types is its label. This is the one model of a project: completion takes the labels
+//! from it (sorted), and `ws open` the order things were found in, the branch, how each
+//! was found and zoxide's score (`workspace::open`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -32,12 +34,20 @@ const MARKERS: &[&str] = &[
 /// How long zoxide is waited for before discovery goes on without it.
 const ZOXIDE_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     /// The resolved directory.
     pub path: PathBuf,
     /// The main worktree, when this is one of its linked worktrees.
     pub main: Option<PathBuf>,
+    /// The branch `HEAD` names, or the first ten characters of what it holds when it is
+    /// detached; nothing when it could not be read.
+    pub branch: String,
+    /// How it was found: `zoxide`, `root`, `opened`, `worktree`, and `workstation` for this
+    /// checkout itself.
+    pub sources: BTreeSet<&'static str>,
+    /// The highest score zoxide gave a directory inside it; 0 when zoxide did not name it.
+    pub score: f64,
 }
 
 /// The last component of a path as text is made from it: a name, `..` where the path ends
@@ -51,6 +61,11 @@ fn name(path: &Path) -> OsString {
 }
 
 impl Project {
+    /// Whether this is a linked worktree of another.
+    pub fn linked(&self) -> bool {
+        self.main.as_ref().is_some_and(|main| main != &self.path)
+    }
+
     /// A linked worktree is named after its main one too, unless they share a name:
     /// `ws` and its worktree `fix` is `ws-fix`. A name is kept as the filesystem has it,
     /// bytes that are not UTF-8 included.
@@ -89,7 +104,14 @@ pub fn load_prefs() -> toml::Table {
     };
     let parsed = String::from_utf8(text)
         .map_err(|_| "not UTF-8".to_string())
-        .and_then(|text| toml::from_str::<toml::Table>(&text).map_err(|e| reason(&e)));
+        .and_then(|text| {
+            // A byte order mark is not TOML to the Python, which ignores the whole file for
+            // it; this must not read preferences that `ws open` then does not have.
+            if text.starts_with('\u{feff}') {
+                return Err("begins with a byte order mark (at byte 0)".to_string());
+            }
+            toml::from_str::<toml::Table>(&text).map_err(|e| reason(&e))
+        });
     match parsed {
         Ok(table) => table,
         Err(why) => {
@@ -115,13 +137,48 @@ pub fn tilde(path: &Path) -> String {
     };
     match path.strip_prefix(&home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Ok(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+        Ok(rest) => format!("~/{}", as_posix(&rest.to_string_lossy())),
         Err(_) => path.display().to_string(),
     }
 }
 
+/// The part of a path below the home with `/` between its parts, as Python's `as_posix`
+/// writes it: on Windows `\` separates and becomes `/`; on Unix `\` is a character of a
+/// name like any other and stays.
+pub(crate) fn as_posix(below: &str) -> String {
+    if cfg!(windows) {
+        below.replace('\\', "/")
+    } else {
+        below.to_string()
+    }
+}
+
+/// `tilde`, as the bytes of the path itself: a name that is not UTF-8 is written as it is.
+pub fn tilde_bytes(path: &Path) -> Vec<u8> {
+    let whole = || path.as_os_str().as_encoded_bytes().to_vec();
+    let Ok(home) = paths::home() else {
+        return whole();
+    };
+    match path.strip_prefix(&home) {
+        Ok(rest) if rest.as_os_str().is_empty() => b"~".to_vec(),
+        Ok(rest) => {
+            let mut out = b"~/".to_vec();
+            // (`\` separates on Windows only: see `as_posix`.)
+            out.extend(rest.as_os_str().as_encoded_bytes().iter().map(|byte| {
+                if cfg!(windows) && *byte == b'\\' {
+                    b'/'
+                } else {
+                    *byte
+                }
+            }));
+            out
+        }
+        Err(_) => whole(),
+    }
+}
+
 /// mise's `~/x` spelling as a real path.
-fn expand(target: &str) -> PathBuf {
+pub fn expand(target: &str) -> PathBuf {
     let home = || paths::home().unwrap_or_default();
     if target == "~" {
         return home();
@@ -158,23 +215,30 @@ fn roots(prefs: &toml::Table) -> Vec<PathBuf> {
     }
 }
 
-/// The directories `ws open` has opened before. A registry that is missing, is not JSON or
-/// is not the shape `ws open` writes gives none; it is never an error here.
-fn registry_paths() -> Vec<PathBuf> {
+/// The registry `ws open` keeps (`workspaces.json`): its `workspaces` table, session name
+/// to what was recorded, in the file's order. A registry that is missing, is not JSON or is
+/// not the shape `ws open` writes gives none; it is never an error here, and it is only
+/// ever read here: nothing in this module writes, repairs or rewrites it.
+pub fn registry() -> serde_json::Map<String, serde_json::Value> {
     let Ok(file) = paths::state_dir().map(|dir| dir.join("workspaces.json")) else {
-        return Vec::new();
+        return serde_json::Map::new();
     };
     let Ok(text) = std::fs::read_to_string(file) else {
-        return Vec::new();
+        return serde_json::Map::new();
     };
-    let Ok(serde_json::Value::Object(doc)) = serde_json::from_str::<serde_json::Value>(&text)
+    let Ok(serde_json::Value::Object(mut doc)) = serde_json::from_str::<serde_json::Value>(&text)
     else {
-        return Vec::new();
+        return serde_json::Map::new();
     };
-    let Some(serde_json::Value::Object(workspaces)) = doc.get("workspaces") else {
-        return Vec::new();
-    };
-    workspaces
+    match doc.remove("workspaces") {
+        Some(serde_json::Value::Object(workspaces)) => workspaces,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// The directories `ws open` has opened before.
+fn registry_paths() -> Vec<PathBuf> {
+    registry()
         .values()
         .filter_map(|entry| entry.as_object())
         // An entry with no path names the current directory, as an empty path does (the
@@ -189,7 +253,7 @@ fn registry_paths() -> Vec<PathBuf> {
 
 /// The directories zoxide remembers (`zoxide query --list --score`: a score, a space, a
 /// path). No zoxide, a zoxide that fails or one that takes too long gives none.
-fn zoxide_dirs() -> Vec<PathBuf> {
+fn zoxide_dirs() -> Vec<(f64, PathBuf)> {
     let Some(zoxide) = process::which("zoxide") else {
         return Vec::new();
     };
@@ -204,8 +268,8 @@ fn zoxide_dirs() -> Vec<PathBuf> {
             // path is everywhere here).
             let line = line.trim();
             let (score, path) = line.split_once(' ').unwrap_or((line, ""));
-            score.parse::<f64>().ok()?;
-            Some(PathBuf::from(path.trim()))
+            let score = score.parse::<f64>().ok()?;
+            Some((score, PathBuf::from(path.trim())))
         })
         .collect()
 }
@@ -248,14 +312,135 @@ pub fn output_within(mut command: Command, limit: Duration) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// `path` resolved as far as it exists, the rest kept as written (`.` dropped, `..`
-/// stepping back): what Python's `Path.resolve()` gives for a path that is not all there.
-fn resolve_loosely(path: &Path) -> PathBuf {
+/// `path` with every link followed and `.` and `..` taken out, whether or not all of it
+/// is there: what Python's `os.path.realpath` gives (not strict), which is what the
+/// Python makes a session name and a per-project preference from. A relative path is
+/// taken from the current directory.
+///
+/// On Unix this is Python's own walk, part by part: a part that is a link is replaced by
+/// where it points (a link that leads nowhere included), a part that is not there is
+/// kept as written and the walk goes on, and a link met again while it is still being
+/// followed (a loop) is kept as it is. On Windows the longest leading part that is there
+/// is resolved by the system (which also gives a short name its long one) and the rest is
+/// kept as written, with a link that leads nowhere followed.
+pub fn resolve_loosely(path: &Path) -> PathBuf {
+    let absolute;
+    let path = if path.is_absolute() {
+        path
+    } else {
+        absolute = std::env::current_dir().unwrap_or_default().join(path);
+        &absolute
+    };
+    #[cfg(unix)]
+    {
+        walk(path)
+    }
+    #[cfg(not(unix))]
+    {
+        resolve_loosely_within(path, 40)
+    }
+}
+
+/// Python's `posixpath.realpath`, not strict, for an absolute path.
+#[cfg(unix)]
+fn walk(path: &Path) -> PathBuf {
+    use std::collections::HashMap;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    // What is still to be walked, the next part last. `Done(link)` marks the end of what
+    // a link pointed to: what the walk has reached by then is where that link leads.
+    enum Next {
+        Part(Vec<u8>),
+        Done(PathBuf),
+    }
+    let parts = |bytes: &[u8]| -> Vec<Next> {
+        bytes
+            .split(|byte| *byte == b'/')
+            .rev()
+            .map(|part| Next::Part(part.to_vec()))
+            .collect()
+    };
+    let mut rest = parts(path.as_os_str().as_bytes());
+    let mut at = PathBuf::from("/");
+    // Each link met: where it leads once that is known, `None` while it is being followed.
+    let mut seen: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    while let Some(next) = rest.pop() {
+        let name = match next {
+            Next::Done(link) => {
+                seen.insert(link, Some(at.clone()));
+                continue;
+            }
+            Next::Part(name) => name,
+        };
+        if name.is_empty() || name == b"." {
+            continue;
+        }
+        if name == b".." {
+            at.pop();
+            continue;
+        }
+        let here = at.join(OsString::from_vec(name));
+        let is_link = here
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+        if !is_link {
+            // Not a link, or not there: kept, and the walk goes on.
+            at = here;
+            continue;
+        }
+        match seen.get(&here) {
+            Some(Some(leads_to)) => {
+                at = leads_to.clone();
+                continue;
+            }
+            // Met again while still being followed: a loop. It stays as it is.
+            Some(None) => {
+                at = here;
+                continue;
+            }
+            None => {}
+        }
+        let Ok(target) = std::fs::read_link(&here) else {
+            at = here;
+            continue;
+        };
+        if target.is_absolute() {
+            at = PathBuf::from("/");
+        }
+        seen.insert(here.clone(), None);
+        rest.push(Next::Done(here));
+        rest.extend(parts(target.as_os_str().as_bytes()));
+    }
+    at
+}
+
+/// `resolve_loosely` where the system resolves what is there: following no more than
+/// `links` links that lead nowhere.
+#[cfg(not(unix))]
+fn resolve_loosely_within(path: &Path, links: u32) -> PathBuf {
     // The longest leading part that is there, resolved; then what follows it, as written.
     let parts: Vec<Component> = path.components().collect();
     for kept in (1..=parts.len()).rev() {
         let leading: PathBuf = parts[..kept].iter().collect();
         let Some(mut out) = resolve(&leading) else {
+            // A link whose target is not there is still followed (Python follows it): the
+            // path goes on from where the link points, with what came after it.
+            if links > 0
+                && leading
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                && let Ok(target) = std::fs::read_link(&leading)
+            {
+                let mut onward = match leading.parent() {
+                    Some(parent) if !target.is_absolute() => parent.join(target),
+                    _ => target,
+                };
+                for part in &parts[kept..] {
+                    onward.push(part);
+                }
+                return resolve_loosely_within(&onward, links - 1);
+            }
             continue;
         };
         for part in &parts[kept..] {
@@ -280,14 +465,52 @@ pub fn resolve(path: &Path) -> Option<PathBuf> {
         path
     };
     let real = path.canonicalize().ok()?;
-    // Windows gives a resolved path its `\\?\` form; a path is compared and shown without.
+    // Windows gives a resolved path its extended form (`\\?\C:\…`, `\\?\UNC\server\…`). A
+    // path is compared, shown and hashed in the form Python's `realpath` gives it.
     #[cfg(windows)]
-    if let Some(plain) = real.to_str().and_then(|text| text.strip_prefix(r"\\?\"))
-        && !plain.starts_with("UNC\\")
-    {
-        return Some(PathBuf::from(plain));
+    if let (Some(resolved), Some(asked)) = (real.to_str(), path.to_str()) {
+        let plain = plain_windows_path(resolved, asked);
+        // As Python does: the plain form is used only when it names the same file. A path
+        // of 260 characters or more keeps the extended form outright: whether the plain
+        // form can be opened then depends on the system's long-path setting and on the
+        // program asking, so it is not a form the two programs can be held to agree on.
+        if plain != resolved
+            && plain.chars().count() < 260
+            && Path::new(&plain)
+                .canonicalize()
+                .is_ok_and(|again| again == real)
+        {
+            return Some(PathBuf::from(plain));
+        }
     }
     Some(real)
+}
+
+/// The form Python's `os.path.realpath` gives a path Windows has resolved: the system
+/// answers in its extended form, and Python takes the prefix off again unless the path was
+/// asked for with it. `\\?\C:\x` is `C:\x`, and `\\?\UNC\server\share\x` is the ordinary
+/// `\\server\share\x`; a path asked for as `\\?\…` stays as the system gave it. A session
+/// name's digits are made from this text, so it must be the Python's: the same share must
+/// not be two workspaces. (Text only: nothing is looked up, so it is the same on every
+/// system and needs no share to test.)
+pub fn plain_windows_path(resolved: &str, asked: &str) -> String {
+    const EXTENDED: &str = r"\\?\";
+    const EXTENDED_UNC: &str = r"\\?\UNC\";
+    // (Python looks at the path as asked with `/` already made `\`.)
+    if asked.replace('/', "\\").starts_with(EXTENDED) {
+        return resolved.to_string();
+    }
+    if let Some(rest) = resolved.strip_prefix(EXTENDED_UNC) {
+        return format!(r"\\{rest}");
+    }
+    match resolved.strip_prefix(EXTENDED) {
+        // A drive letter: `\\?\C:\…`. Anything else in the extended form (a volume by its
+        // GUID) can only be named that way, and stays.
+        Some(rest) if rest.chars().nth(1) == Some(':') && rest.chars().nth(2) == Some('\\') => {
+            rest.to_string()
+        }
+        _ => resolved.to_string(),
+    }
 }
 
 /// The worktree containing `path`: the nearest directory, from it upwards, holding `.git`
@@ -299,9 +522,28 @@ pub fn toplevel(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// `toplevel` for a path that need not be there: resolved as far as it exists, then the
+/// nearest directory upwards holding `.git` (what the Python's `toplevel` does for any
+/// path it is given; `ws open --preview` is given one by a person or a picker).
+pub fn toplevel_of_any(path: &Path) -> Option<PathBuf> {
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    let real = if path.is_absolute() {
+        resolve_loosely(path)
+    } else {
+        resolve_loosely(&std::env::current_dir().ok()?.join(path))
+    };
+    real.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
 /// The project a remembered directory belongs to: its worktree, else itself when it holds a
 /// project marker.
-fn project_root(dir: &Path) -> Option<PathBuf> {
+pub fn project_root(dir: &Path) -> Option<PathBuf> {
     if let Some(top) = toplevel(dir) {
         return Some(top);
     }
@@ -329,14 +571,36 @@ fn gitdir(top: &Path) -> Option<PathBuf> {
 
 /// A worktree as a project: read from the git files themselves, no git process. A linked
 /// worktree's git directory is `<main>/.git/worktrees/<name>`.
-fn describe(top: PathBuf) -> Project {
-    let main = gitdir(&top).and_then(|dir| {
+pub fn describe(top: PathBuf) -> Project {
+    let dir = gitdir(&top);
+    let main = dir.as_ref().and_then(|dir| {
         let worktrees = dir.parent()?;
         let dot = worktrees.parent()?;
         (worktrees.file_name()? == "worktrees" && dot.file_name()? == ".git")
             .then(|| dot.parent().map(Path::to_path_buf))?
     });
-    Project { path: top, main }
+    // `HEAD` is `ref: refs/heads/<branch>`, or a commit when detached (its first ten
+    // characters are shown). One that cannot be read, or is not text, gives no branch.
+    let branch = dir
+        .and_then(|dir| std::fs::read_to_string(dir.join("HEAD")).ok())
+        .map(|head| {
+            let head = head.trim_matches(crate::palette::wrap::is_python_space);
+            if head.starts_with("ref:") {
+                head.strip_prefix("ref: refs/heads/")
+                    .unwrap_or(head)
+                    .to_string()
+            } else {
+                head.chars().take(10).collect()
+            }
+        })
+        .unwrap_or_default();
+    Project {
+        path: top,
+        main,
+        branch,
+        sources: BTreeSet::new(),
+        score: 0.0,
+    }
 }
 
 /// The linked worktrees of a main worktree: each `<top>/.git/worktrees/<name>/gitdir`
@@ -345,10 +609,14 @@ fn linked_worktrees(top: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(top.join(".git").join("worktrees")) else {
         return Vec::new();
     };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let text = std::fs::read_to_string(entry.path().join("gitdir")).ok()?;
+    // In the order of their names: it is the order they are found in, which `ws open`
+    // keeps for projects nothing else tells apart.
+    let mut records: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    records.sort();
+    records
+        .into_iter()
+        .filter_map(|record| {
+            let text = std::fs::read_to_string(record.join("gitdir")).ok()?;
             // The directory holding the `.git` file named. A record that names no
             // directory (empty, or a bare name) names the current one.
             let worktree = match Path::new(text.trim()).parent() {
@@ -379,20 +647,18 @@ fn children(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Every project found, each once, keyed and ordered by its resolved path. Never the home
-/// directory or a filesystem root.
+/// Every project found, each once (by its resolved path), in the order it was first found:
+/// what zoxide remembers, then the roots, then what was opened before, then the linked
+/// worktrees of those. Never the home directory or a filesystem root. (Completion sorts
+/// the labels, so the order here is `ws open`'s alone: it is what breaks a tie there.)
 pub fn discover(prefs: &toml::Table) -> Vec<Project> {
-    let home = paths::home().ok().and_then(|home| resolve(&home));
-    let mut found: BTreeMap<PathBuf, Project> = BTreeMap::new();
-    let add = |path: &Path, found: &mut BTreeMap<PathBuf, Project>| {
-        let Some(real) = resolve(path) else { return };
-        if Some(&real) == home.as_ref() || real.parent().is_none() || !real.is_dir() {
-            return;
-        }
-        found.entry(real.clone()).or_insert_with(|| describe(real));
+    let mut found = Found {
+        home: paths::home().ok().and_then(|home| resolve(&home)),
+        list: Vec::new(),
+        at: BTreeMap::new(),
     };
 
-    for dir in zoxide_dirs() {
+    for (score, dir) in zoxide_dirs() {
         let dir = if dir.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
@@ -401,7 +667,7 @@ pub fn discover(prefs: &toml::Table) -> Vec<Project> {
         if dir.is_dir()
             && let Some(top) = project_root(&dir)
         {
-            add(&top, &mut found);
+            found.add(&top, "zoxide", score);
         }
     }
     for root in roots(prefs) {
@@ -410,11 +676,11 @@ pub fn discover(prefs: &toml::Table) -> Vec<Project> {
         }
         for child in children(&root) {
             if child.join(".git").exists() {
-                add(&child, &mut found);
+                found.add(&child, "root", 0.0);
             } else {
                 for grand in children(&child) {
                     if grand.join(".git").exists() {
-                        add(&grand, &mut found);
+                        found.add(&grand, "root", 0.0);
                     }
                 }
             }
@@ -427,20 +693,55 @@ pub fn discover(prefs: &toml::Table) -> Vec<Project> {
             path
         };
         if path.is_dir() {
-            add(&path, &mut found);
+            found.add(&path, "opened", 0.0);
         }
     }
     let mains: Vec<PathBuf> = found
-        .keys()
+        .list
+        .iter()
+        .map(|project| project.path.clone())
         .filter(|path| path.join(".git").is_dir())
-        .cloned()
         .collect();
     for main in mains {
         for worktree in linked_worktrees(&main) {
-            add(&worktree, &mut found);
+            found.add(&worktree, "worktree", 0.0);
         }
     }
-    found.into_values().collect()
+    if let Some(repo) = paths::repo().ok().and_then(|repo| resolve(&repo))
+        && let Some(index) = found.at.get(&repo)
+    {
+        found.list[*index].sources.insert("workstation");
+    }
+    found.list
+}
+
+/// What discovery has found so far: each project once, in the order it was first found.
+struct Found {
+    home: Option<PathBuf>,
+    list: Vec<Project>,
+    at: BTreeMap<PathBuf, usize>,
+}
+
+impl Found {
+    fn add(&mut self, path: &Path, source: &'static str, score: f64) {
+        let Some(real) = resolve(path) else { return };
+        if Some(&real) == self.home.as_ref() || real.parent().is_none() || !real.is_dir() {
+            return;
+        }
+        let index = match self.at.get(&real) {
+            Some(index) => *index,
+            None => {
+                self.at.insert(real.clone(), self.list.len());
+                self.list.push(describe(real));
+                self.list.len() - 1
+            }
+        };
+        self.list[index].sources.insert(source);
+        // (Python's `max(a, b)`: the first of the two unless the second is greater.)
+        if score > self.list[index].score {
+            self.list[index].score = score;
+        }
+    }
 }
 
 /// The labels of every project, each once, sorted: what `ws open <Tab>` offers.
@@ -449,4 +750,90 @@ pub fn labels(prefs: &toml::Table) -> Vec<OsString> {
     labels.sort();
     labels.dedup();
     labels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The form a resolved Windows path is used in, against what CPython 3.14's
+    /// `ntpath.realpath` does with the same two texts (read from its source: the prefix is
+    /// kept when the path was asked for with it; `\\?\UNC\` becomes `\\`; `\\?\X:\` loses
+    /// the prefix; any other extended path, a volume by its GUID, is left). No share or
+    /// drive is touched: it is text.
+    #[test]
+    fn a_resolved_windows_path_is_put_as_python_puts_it() {
+        for (resolved, asked, want) in [
+            // An ordinary drive path.
+            (
+                r"\\?\C:\Users\me\proj",
+                r"C:\Users\me\proj",
+                r"C:\Users\me\proj",
+            ),
+            (r"\\?\C:\Users\me\proj", r"proj", r"C:\Users\me\proj"),
+            (r"\\?\C:\", r"C:\", r"C:\"),
+            // An ordinary UNC path: the same share is one path, however it was resolved.
+            (
+                r"\\?\UNC\server\share\proj",
+                r"\\server\share\proj",
+                r"\\server\share\proj",
+            ),
+            (
+                r"\\?\UNC\server\share\proj",
+                r"//server/share/proj",
+                r"\\server\share\proj",
+            ),
+            (r"\\?\UNC\server\share", r"Z:\", r"\\server\share"),
+            // Asked for in the extended form: kept as the system gave it, drive or share.
+            (
+                r"\\?\C:\Users\me\proj",
+                r"\\?\C:\Users\me\proj",
+                r"\\?\C:\Users\me\proj",
+            ),
+            (
+                r"\\?\UNC\server\share\proj",
+                r"\\?\UNC\server\share\proj",
+                r"\\?\UNC\server\share\proj",
+            ),
+            (
+                r"\\?\UNC\server\share\proj",
+                r"//?/UNC/server/share/proj",
+                r"\\?\UNC\server\share\proj",
+            ),
+            // A volume by its GUID has no other name.
+            (
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\proj",
+                r"D:\proj",
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\proj",
+            ),
+            // Not in the extended form at all: as it is.
+            (r"C:\Users\me", r"C:\Users\me", r"C:\Users\me"),
+            (
+                r"\\server\share\x",
+                r"\\server\share\x",
+                r"\\server\share\x",
+            ),
+            // `UNC` as an ordinary directory name on a drive is not a share.
+            (r"\\?\C:\UNC\x", r"C:\UNC\x", r"C:\UNC\x"),
+        ] {
+            assert_eq!(
+                plain_windows_path(resolved, asked),
+                want,
+                "{resolved} asked as {asked}"
+            );
+        }
+    }
+
+    /// Below the home a path is written with `/` between its parts. On Unix a `\` is a
+    /// character of a name and is kept; on Windows it is the separator.
+    #[test]
+    fn a_backslash_is_a_separator_on_windows_only() {
+        let below = r"projects\back\slash";
+        if cfg!(windows) {
+            assert_eq!(as_posix(below), "projects/back/slash");
+        } else {
+            assert_eq!(as_posix(below), below);
+            assert_eq!(as_posix(r"a/b\c"), r"a/b\c");
+        }
+    }
 }

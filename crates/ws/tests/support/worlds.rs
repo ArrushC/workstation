@@ -273,6 +273,9 @@ impl World {
             .env("TMPDIR", self.root.join("tmp"))
             .env("TEMP", self.root.join("tmp"))
             .env("TMP", self.root.join("tmp"))
+            // Where a session holder keeps its sockets: this world's own, never the
+            // person's (herdr-core finds its core there).
+            .env("XDG_RUNTIME_DIR", self.root.join("run"))
             .env("WSFAKE_DIR", self.root.join("fake"))
             // Each call to a stand-in records whether NO_COLOR was set for it. It is not set
             // for the world as a whole (nothing here writes to a terminal, so nothing is
@@ -315,6 +318,16 @@ impl World {
             "NO_COLOR",
             "XDG_STATE_HOME",
             "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "HC_SESSION",
+            "ZELLIJ_SOCKET_DIR",
+            "ZELLIJ_CONFIG_DIR",
+            "_ZO_DATA_DIR",
+            // What terminal the tests happen to be run from must not decide what a case
+            // does (a new tab is asked of these).
+            "WEZTERM_PANE",
+            "WT_SESSION",
             "PROJECT_ROOT",
             "HC_TERMINAL_ID",
             "ZELLIJ",
@@ -328,6 +341,16 @@ impl World {
             "WS_HEALTH_ROWS",
         ] {
             command.env_remove(gone);
+        }
+        // What a case sets for both sides (a file `env`: `NAME=value` a line, `<ROOT>` in a
+        // value being this world's own path): after everything above, so a case can name
+        // what holds workspaces (`WS_MUX`), the terminal it is in, or an editor.
+        if let Ok(lines) = std::fs::read_to_string(self.root.join("env")) {
+            for line in lines.lines() {
+                if let Some((name, value)) = line.split_once('=') {
+                    command.env(name, value.replace(ROOT, &self.root.display().to_string()));
+                }
+            }
         }
     }
 
@@ -371,6 +394,21 @@ impl World {
         self.root.join("tty").exists()
     }
 
+    /// A piece of Python run in this world, with this world's environment and its copy of
+    /// `wslib` importable (`sys.argv[1]` is the directory holding it): for asking the
+    /// Python's own functions something no command prints. Read-only uses only.
+    pub fn python_code(&self, python: &Path, code: &str, args: &[&str]) -> Seen {
+        let mut command = Command::new(python);
+        command
+            .arg("-c")
+            .arg(code)
+            .arg(self.ws_py().parent().unwrap())
+            .args(args);
+        self.env(&mut command, "zsh");
+        command.env("WS_TEST_WORKSPACE", "1");
+        self.seen(command)
+    }
+
     /// Make this world's case one of a person at a terminal: the picker (a stand-in fzf)
     /// answers each of its calls as `picks` says, in order, and `typed` is what the person
     /// types at any question. Only the world's own programs are on PATH, so no real fzf,
@@ -402,6 +440,9 @@ impl World {
         command.args(args);
         self.env(&mut command, shell);
         command.env("WS_PYTHON", trap);
+        // (A test that starts this itself adds to it first, then asks again:
+        // `refuse_unless_isolated`.)
+        self.refuse_unless_isolated(&command);
         command
     }
 
@@ -426,7 +467,134 @@ impl World {
         self.seen(command)
     }
 
+    /// Whether a command line is of a workspace command: one that looks for what holds
+    /// workspaces and asks it, zoxide and mise things (`ws open`, `ws resume`, or a piece
+    /// of Python asking the workspace module, which `python_code` marks).
+    fn of_a_workspace(command: &Command) -> bool {
+        // (`ws complete open …` completes the word. It starts one program, `zoxide query
+        // --list --score`, which every world has a stand-in for ahead of anything else on
+        // `PATH`, and never asks what holds workspaces. It is not a workspace command.)
+        let first: Vec<_> = command.get_args().take(4).collect();
+        (first.iter().any(|arg| *arg == "open" || *arg == "resume")
+            && !first.iter().any(|arg| *arg == "complete"))
+            || command
+                .get_envs()
+                .any(|(name, value)| name == "WS_TEST_WORKSPACE" && value.is_some())
+    }
+
+    /// Refuse to start a workspace command from a world that could reach anything of the
+    /// machine's. This is checked here, for every start, on the environment the program
+    /// would really be given (after the world's defaults, a case's `env` file and any
+    /// variables a test added), so that isolation is not something each fixture has to
+    /// remember: a fixture that forgets it does not run. It panics before anything is
+    /// started.
+    ///
+    /// Held: every directory on `PATH` is inside the world, so `hc`, `zellij`, `zoxide`,
+    /// `mise` and `fzf` are this world's stand-ins or nothing; the working directory, the
+    /// home, the state, configuration and temporary directories and where a session
+    /// holder keeps its sockets are inside the world; and nothing that names a real
+    /// session or a tool's own data is inherited from whoever runs the tests.
+    pub fn refuse_unless_isolated(&self, command: &Command) {
+        if !Self::of_a_workspace(command) {
+            return;
+        }
+        let set: BTreeMap<String, Option<std::ffi::OsString>> = command
+            .get_envs()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.map(|v| v.to_os_string()),
+                )
+            })
+            .collect();
+        // What the program would see: what was set for it, else (unless removed) what
+        // this process has.
+        let effective = |name: &str| match set.get(name) {
+            Some(value) => value.clone(),
+            None => std::env::var_os(name),
+        };
+        // Inside the world as written: no `..` to climb back out with.
+        let inside = |path: &Path| {
+            path.starts_with(&self.root)
+                && !path
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+        };
+        let mut wrong = Vec::new();
+        let path = effective("PATH").unwrap_or_default();
+        for dir in std::env::split_paths(&path) {
+            if !inside(&dir) {
+                wrong.push(format!("PATH holds {}", dir.display()));
+            }
+        }
+        for tool in ["hc", "zellij", "zoxide", "mise", "fzf"] {
+            for dir in std::env::split_paths(&path) {
+                for name in [tool.to_string(), format!("{tool}.exe")] {
+                    let found = dir.join(name);
+                    if found.is_file() && !inside(&found) {
+                        wrong.push(format!("{tool} would be {}", found.display()));
+                    }
+                }
+            }
+        }
+        match command.get_current_dir() {
+            Some(dir) if inside(dir) => {}
+            other => wrong.push(format!("the working directory is {other:?}")),
+        }
+        for name in [
+            "HOME",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "WS_REPO",
+            "WS_STATE_DIR",
+            "WS_CONFIG_DIR",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "XDG_RUNTIME_DIR",
+        ] {
+            match effective(name) {
+                Some(value) if inside(Path::new(&value)) => {}
+                other => wrong.push(format!("{name} is {other:?}")),
+            }
+        }
+        for name in [
+            "XDG_STATE_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "ZELLIJ_SOCKET_DIR",
+            "_ZO_DATA_DIR",
+        ] {
+            if let Some(value) = effective(name)
+                && !inside(Path::new(&value))
+            {
+                wrong.push(format!("{name} is {value:?}"));
+            }
+        }
+        // A real session's name or terminal: only ever what a fixture set, never inherited.
+        for name in [
+            "HC_SESSION",
+            "HC_TERMINAL_ID",
+            "ZELLIJ",
+            "ZELLIJ_SESSION_NAME",
+            "WS_MUX",
+        ] {
+            if !set.contains_key(name) && std::env::var_os(name).is_some() {
+                wrong.push(format!("{name} is inherited from the machine"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "refused: a workspace command is started only from a world that reaches nothing \
+             of the machine's (write the file `only-world-path` in the fixture, and keep its \
+             `env` inside the world): {}",
+            wrong.join("; ")
+        );
+    }
+
     fn seen(&self, mut command: Command) -> Seen {
+        self.refuse_unless_isolated(&command);
         let output = match std::fs::read(self.root.join("stdin")) {
             Ok(typed) => {
                 use std::io::Write;

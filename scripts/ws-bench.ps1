@@ -4,7 +4,7 @@
     Time ws commands on Windows the way scripts/ws-bench.sh does on Linux.
 .DESCRIPTION
     ws-bench.ps1 -Label <name> -Out <dir> [-Ws <ws.exe>] [-PythonWs <ws.py>] [-Runs N]
-                 [-Warmup N] [-Deadline SECONDS] -Case 'case-name|ws arguments', ...
+                 [-Warmup N] [-Deadline SECONDS] [-StandIns DIR] -Case 'case-name|ws arguments', ...
 
     For each case, with hyperfine and no shell in between:
       <label>@<case>@ws       the binary, as the profile's ws function starts it
@@ -47,6 +47,11 @@
     That holds for the starts that only ask a version or a path as well. Time only
     commands that end by themselves; a picker never does.
 
+    A workspace command (open, resume) looks for what holds workspaces and asks it,
+    zoxide and mise things. A case of one is timed only among stand-ins: -StandIns names
+    their directory, and hc, zellij, zoxide, mise and fzf must each be found there or
+    nowhere, on the PATH the cases would run with. Checked before anything is started.
+
     How processes are stopped, and what is not claimed. The program itself is stopped
     through the handle it was started with. Anything found under it (by parent id, never
     by name) is opened first and stopped only through that handle, and only if the process
@@ -70,6 +75,7 @@ param(
     [ValidateRange(2, 1000)][int]$Runs = 30,
     [ValidateRange(0, 100)][int]$Warmup = 5,
     [ValidateRange(1, 86400)][int]$Deadline = 300,
+    [string]$StandIns = '',
     [Parameter(Mandatory)][string[]]$Case
 )
 $ErrorActionPreference = 'Stop'
@@ -83,6 +89,31 @@ foreach ($c in $Case) {
 function Assert-PlainPath([string]$path) {
     if ($path -and ($path.Contains('\\') -or $path.Contains('"') -or $path.Contains('`') -or $path.Contains('$'))) {
         throw "a path with \\, a quote, a backtick or `$ cannot be handed to hyperfine unchanged: $path"
+    }
+}
+foreach ($c in $Case) {
+    $first = (($c -split '\|', 2)[1] -split ' ' | Where-Object { $_ -ne '' } | Select-Object -First 1)
+    if ($first -notin 'open', 'resume') { continue }
+    $caseName = ($c -split '\|', 2)[0]
+    if (-not $StandIns -or -not (Test-Path -LiteralPath $StandIns -PathType Container)) {
+        throw "case $caseName is a workspace command: it is timed only among stand-ins (-StandIns <their directory>)"
+    }
+    $among = (Resolve-Path -LiteralPath $StandIns).ProviderPath.TrimEnd('\', '/')
+    # Every directory on PATH, and the name with every extension a program can have: ws
+    # looks for <tool> and <tool>.exe, its Python by PATHEXT, and nothing of the machine's
+    # may be reachable behind a stand-in either.
+    $extensions = @('') + @(($env:PATHEXT -split ';') | Where-Object { $_ }) + @('.exe') | Select-Object -Unique
+    foreach ($dir in ($env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ })) {
+        $where = try { (Resolve-Path -LiteralPath $dir -ErrorAction Stop).ProviderPath.TrimEnd('\', '/') } catch { continue }
+        if ($where -eq $among) { continue }
+        foreach ($tool in 'hc', 'zellij', 'zoxide', 'mise', 'fzf') {
+            foreach ($extension in $extensions) {
+                $found = Join-Path $where "$tool$extension"
+                if (Test-Path -LiteralPath $found -PathType Leaf) {
+                    throw "case $caseName is a workspace command, and $tool on PATH is $found, not a stand-in in ${among}: nothing is timed"
+                }
+            }
+        }
     }
 }
 Assert-PlainPath $Ws

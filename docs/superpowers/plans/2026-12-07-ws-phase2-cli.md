@@ -454,6 +454,45 @@ in-process, `test_wrappers.py` through the old wrapper fixtures).
 
 ### 2.4 `ws open` (release)
 
+*Decided by the owner, 2026-12-10, before any of it was written.* The stage is three
+changes, each presented for a merge decision of its own:
+
+| | What | Release | Rolled back by |
+|---|---|---|---|
+| 2.4a | The read-only workspace model (identity, sessions, ordering, argument resolution, on the discovery of stage 2.1) and native `open --list`, `--names`, `--preview <project>` | 0.1.15 | reverting the pin: the Python is untouched |
+| 2.4b | The rest of `open`: the registry write, herdr-core and zellij sessions, layouts, the directory and tab fallback, the picker, `--prefs`; `open` becomes native | 0.1.16 | reverting the pin: the Python still has `open` |
+| 2.4c | Repository only, after 0.1.16 is deployed and accepted: the Python's `open` branch removed, `resume`'s two calls into it sent through the binary, `workspace.py` cut down to what `resume` and `workflows` use | none | reverting it first, then the pin |
+
+**The exception approved for 2.4a.** Until now a command was the binary's or the Python's,
+never both (section 6b). For 2.4a alone the binary answers three *forms* of a command
+that is still the Python's:
+
+- `open` stays in `FORWARDED`. It is not added to `NATIVE`, to what the binary tells the
+  Python it serves (`WS_NATIVE`), or to `core.PORTED`. So the Python never hands `open`
+  back, whatever form it is: no loop is possible, and a shell that runs `ws.py` itself is
+  served by the Python as before. The gate and the recovery paths are as they were.
+- The binary reads the command line with a parser of its own (`workspace::args`), in the
+  Python's order of precedence (`--prefs`, then `--preview`, then `--list` or `--names`,
+  then opening), and answers only a preview of a named project, the names, or the list.
+  It is not a search for three flags: the options are read as the Python's parser reads
+  them (shortened, with `=`, mixed with a project and with options a listing ignores).
+- Whatever that parser is not sure of is forwarded with its words unchanged, and the
+  Python parses it itself: the help, a usage error, `--` anywhere, a word beginning with
+  one `-` (`-`, `-1`, `-x`), an unknown or ambiguous option, `=` after an option that takes
+  no value, a value that is missing or begins with `-`, a second project, a word that is
+  not Unicode. Forwarding a form that could have been answered is always right; answering
+  a form that should have been forwarded never is.
+- No form that edits the preferences, changes directory, writes the registry, creates a
+  session or opens a terminal is answered natively.
+- The three forms are held to the pin like everything that reads this host's data: a
+  binary older than the checkout's pin refuses them and still forwards the rest.
+
+2.4a writes nothing: not the registry (which it does not repair, migrate or normalise),
+not the preferences, not a session. 2.4b is not begun before 2.4a is released, pinned,
+deployed and accepted.
+
+*As first written:*
+
 - Resolve a project; sessions under herdr-core and zellij; layout injection; startup
   commands from `projects.toml` and `--run` only; the registry (write); `--cd`, `--tab`,
   `--list`, `--names`, `--prefs`, `--preview`; the picker.
