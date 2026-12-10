@@ -342,6 +342,45 @@ exit 9
             p.stderr.close()
             self.assertEqual(rc, 3, (argv, said))
             self.assertTrue(finished.exists(), f"{argv}: the binary was ended before it had finished")
+        # A binary that does not handle the interrupt is ended by it, and that is what is
+        # reported: 130, as a shell would say, and this program did not outlive it.
+        self.write(pointer, f"""#!/bin/sh
+echo "$$" >"{started}"
+exec sleep 30
+""", 0o755)
+        started.unlink(missing_ok=True)
+        p = subprocess.Popen([sys.executable, str(REPO / "scripts/ws/ws.py"), "status"], env=env, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        try:
+            deadline = time.monotonic() + 30
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            os.killpg(p.pid, signal.SIGINT)
+            rc = p.wait(timeout=30)
+        finally:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+        self.assertEqual(rc, 130)
+
+    @unittest.skipIf(os.name == "nt", "signals")
+    def test_a_binary_ended_by_a_signal_is_reported_as_a_shell_reports_it(self):
+        # Its exit codes come back as they are, 0 to 255. Ended by a signal it has no exit
+        # code: 128 plus the signal's number, never the negative number Python holds.
+        pointer = self.home / ".local/bin/ws"
+        env = {k: v for k, v in os.environ.items() if k not in ("WS_SELF", "WS_NATIVE")}
+        for how, want in (("exit 0", 0), ("exit 1", 1), ("exit 3", 3), ("exit 130", 130), ("exit 255", 255),
+                          ("kill -TERM $$", 143), ("kill -KILL $$", 137), ("kill -HUP $$", 129)):
+            self.write(pointer, f"#!/bin/sh\n{how}\n", 0o755)
+            for argv in (["status"], []):
+                p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), *argv], env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual((p.returncode, p.stderr), (want, ""), (how, argv))
+        # In-process too: what cli.main returns is what ws.py exits with.
+        self.write(pointer, "#!/bin/sh\nkill -TERM $$\n", 0o755)
+        with self.started_by_nothing():
+            self.assertEqual(self.quietly(["health"])[0], 143)
 
     def test_a_route_that_keeps_coming_back_is_stopped(self):
         # Something that is not the binary answering as one: at eight hand-offs it stops.

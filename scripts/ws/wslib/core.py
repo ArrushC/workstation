@@ -249,9 +249,15 @@ def native(argv: list[str], said: str) -> int:
     # never ends it for having been interrupted itself.
     while True:
         try:
-            return child.wait()
+            status = child.wait()
+            break
         except KeyboardInterrupt:
             continue
+    # An exit code is passed on as it is. A binary ended by a signal has none: Python gives
+    # the signal's number negated, which as an exit status would be 256 less it (254 for an
+    # interrupt). It is reported as a shell reports it, and as the binary reports its own
+    # children (core/process.rs): 128 plus the signal's number.
+    return 128 - status if status < 0 else status
 
 
 def emit(kind: str, value: str) -> bool:
