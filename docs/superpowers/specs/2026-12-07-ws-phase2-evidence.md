@@ -3640,7 +3640,7 @@ nothing of the account read or changed, both removed).
 | 2 | The parser record of 2.4a, unchanged | `open_args.json` (SHA-256 `9cc74d33…`, 20,477 cases) | `the_parser_record_is_the_one_that_was_accepted`: the digest of the file as git holds it |
 | 3 | What the parser says: the message of each of its 12,834 errors, the usage line and the help, from the pinned Python (3.14.8) at 80 columns, uncoloured | `open_messages.json`, written by `support/open_messages.py` (which reads the first record and never writes it; refuses any other Python version) | its shape and that it covers every error of the first record in order, in every run; that it is what the Python says, where the Python at hand is 3.14 (CI's is 3.13: there the comparison says it was not made) |
 | 4 | What the Python's `open` does when it does something: 135 cases on Unix, 64 on Windows (63 of them on both, one only there), each a transcript of exit status, stdout, stderr, the hand-back file, every stand-in's argv with the editor it was given and the directory it was started in, and every file written or changed, bytes shown | `fixtures/phase2/open_reference/`, from `tests/open_reference.rs` | `the_python_opens_as_its_records_say`; written only by `WS_BLESS_REFERENCE=1`, from the Python, for the OS it runs on |
-| 5 | The registry's bytes for 22 files-as-they-were, from the Python's own writer with its clock fixed | `registry_reference.json`, written by `support/registry_reference.py` | `the_registry_record_is_what_the_python_writes` (any Python 3.11+, both systems), `the_registry_record_is_whole` |
+| 5 | The registry's bytes for 24 files-as-they-were, each classified (below), from the Python's own writer with its clock fixed | `registry_reference.json`, written by `support/registry_reference.py` | `the_registry_record_is_what_the_python_writes` (any Python 3.11+, both systems), `the_registry_record_is_whole` |
 | 6 | Windows local-path identity | a test in CI (`the_forms_of_a_local_windows_path_name_one_workspace_in_both`) and a measurement on the host | below |
 | 7 | Concurrent Python writers | `test_workspace.RegistryWriters` (Linux, in lint), and measurements | below |
 
@@ -3737,11 +3737,20 @@ short, empty, not UTF-8, with a byte order mark, with no `workspaces`, or with
 `workspaces` not a table, is replaced by one holding only the new entry; a root that is
 not a table, and a directory in the file's place, are tracebacks.
 
-One consequence for the Rust writer, to settle with the implementation and not here:
-keeping another entry's number exactly as it was read (`2.50`) is what the dotfile
-baseline does (`arbitrary_precision`), and is **not** what the Python does. Since no
-tool writes numbers into this file, either is defensible; the Python's respelling is the
-reference and a difference would be a decision.
+**What each registry case is for** (the owner's review of the script, 2026-12-11). The
+Python's bytes are kept as recorded in every case; a `kind` beside each says how they
+are to be read, and a test holds the classification:
+
+| Kind | Cases | Meaning |
+|---|---|---|
+| `transaction` | 11 | a transaction the Rust also makes; its writer leaves these bytes. Held: the file after is JSON a strict reader takes, every entry a table, and an entry replaced was this directory's own |
+| `serializer reference` | 1 (control characters and `DEL` in a path) | how the formatter escapes such text; **not** a transaction: a path with a control character is never opened (H8) |
+| `refused` | 12 | history: the Rust preserves the file and refuses. A path that is not UTF-8 (H5); the same name recorded for another directory (H10: its legitimate twin, the same directory reopened, is a `transaction` beside it); entries that are not tables; a name written twice (reading it drops one in silence); another version; cut short; empty; no `workspaces`; `workspaces` a list or text; a byte order mark; `NaN` and `Infinity` |
+
+Numbers in fields this version does not know (decided): the **value** is kept exactly;
+the Python's spelling is the reference where it loses nothing (`2.50` as `2.5`, `1e3` as
+`1000.0`, `1e30` as `1e+30`, `1E-7` as `1e-07`, a 30-digit integer whole: all on
+record); a value that cannot be carried is a refusal, never a rounding.
 
 ### Windows identity (decision B; plan I)
 
@@ -3813,8 +3822,16 @@ that name at that address; then the line goes to the name. If `hc run` printed n
 address, or the listing does not agree, nothing is typed and the person is told. A line
 is typed only when the core's `shell` setting names a shell whose syntax is established
 (sh, bash, zsh: POSIX quoting); with the setting absent, the shell is not established
-from this material, and whether the account's login shell may be taken for it is put to
-the owner with the implementation rather than assumed.
+from this material.
+
+Decided by the owner (2026-12-11; plan, J), and superseding the paragraph above where
+they differ: the login shell and `SHELL` are not assumed; the rule is to be established
+from the pinned version's documentation or source, never the live core, and where it
+cannot be, the shell is unknown and a create that would have to type is refused before
+anything is recorded or created (a create that types nothing proceeds). A listing
+followed by a send by name is not proof of the target: an address-targeted send is used
+if the pinned version has one, and otherwise the path that types is refused. Both are
+for the implementation to establish and report.
 
 ### Ownership (decision H10): what evidence there is
 
@@ -3857,14 +3874,21 @@ attach`, or end it); no recovery or adoption command is proposed.
 48 of the 135 Unix records, 13 of the 64 Windows ones and 8 of the 22 registry cases
 carry the line.
 
+The names the fixtures are built from are held to the Python independently of the Rust
+(`the_fixtures_names_are_the_pythons_and_not_only_the_rusts`): to constants worked out
+from the Python's rule for a path that is nowhere, and to the Python's own answer for
+every project the fixtures name, including that the digits a record hides are the
+Python's hash of that directory. A change to the Rust's identity functions therefore
+fails here and cannot move the expected names with it.
+
 Left as the Python has it and **not** marked, for the implementation's plan to confirm
 or change: `mux-named-wrongly` (a `WS_MUX` that names nothing known is passed over);
 `word-tilde-alone` (the home directory is opened as a project); `zellij-layout-path-not-a-file`'s
 wording (`no ~/nowhere.kdl.kdl`); an editor or tab tool's failing status passed on
-(`prefs-editor-fails`, `tab-spawn-fails`, `hc-attach-fails`). Three markings are my
-reading of H4 and are the owner's to confirm: an empty file, a file with no `workspaces`
-key, and a byte order mark are each treated as "cannot be interpreted faithfully"
-(refuse), not as "missing" (create).
+(`prefs-editor-fails`, `tab-spawn-fails`, `hc-attach-fails`). An empty file, a
+file with no `workspaces` key and a byte order mark are refused and preserved, not
+treated as missing: confirmed by the owner (2026-12-11), who widened the same refusal to
+duplicate keys and to entries that are not tables.
 
 ### Independent review of the references
 

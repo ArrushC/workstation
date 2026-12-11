@@ -2095,14 +2095,14 @@ fn the_registry_record_is_whole() {
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let head = cases.remove(0);
     assert_eq!(head["cases"].as_u64().unwrap() as usize, cases.len());
-    assert!(cases.len() >= 22);
+    assert_eq!(cases.len(), 24);
     let bytes = |hex: &str| -> Vec<u8> {
         (0..hex.len())
             .step_by(2)
             .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
             .collect()
     };
-    let mut historical = 0;
+    let mut kinds = BTreeMap::new();
     for case in &cases {
         let name = case["case"].as_str().unwrap();
         assert_eq!(case["raised"], "", "{name}");
@@ -2123,16 +2123,62 @@ fn the_registry_record_is_whole() {
         );
         let text = String::from_utf8(after).unwrap();
         assert_eq!(case["shown"].as_str().unwrap(), text, "{name}");
-        // The entry written: last unless it was there before, and exactly these two fields.
+        // The entry written: exactly these two fields.
         let session = case["session"].as_str().unwrap();
         assert!(
             text.contains(&format!("  \"{session}\": {{\n   \"path\": \""))
                 && text.contains("\",\n   \"opened\": \"2026-12-11T09:08:07+00:00\"\n  }"),
             "{name}"
         );
-        historical += usize::from(case.get("historical").is_some());
+        // What the case is for is said, and a case that is not a transaction says why.
+        let kind = case["kind"].as_str().unwrap();
+        assert!(
+            ["transaction", "serializer reference", "refused"].contains(&kind),
+            "{name}: {kind}"
+        );
+        assert_eq!(
+            kind == "transaction",
+            case.get("why").is_none(),
+            "{name}: a case that is not a transaction says which decision"
+        );
+        *kinds.entry(kind.to_string()).or_insert(0) += 1;
+        // A transaction's file after is JSON a strict reader takes, and is the registry's
+        // shape: nothing the Rust is to write is outside what it can read back.
+        let strict: Result<serde_json::Value, _> = serde_json::from_str(&text);
+        if kind == "transaction" {
+            let doc = strict.unwrap_or_else(|why| panic!("{name}: {why}"));
+            assert!(
+                doc["workspaces"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .all(serde_json::Value::is_object),
+                "{name}: an entry that is not a table"
+            );
+            let before = case["before"].as_str().map(bytes);
+            if let Some(before) = before {
+                let was: serde_json::Value = serde_json::from_slice(&before)
+                    .unwrap_or_else(|why| panic!("{name}: before: {why}"));
+                assert_eq!(was["version"], 1, "{name}");
+                // The entry replaced, if there was one, was this directory's own.
+                if let Some(old) = was["workspaces"].get(session) {
+                    assert_eq!(
+                        old["path"], doc["workspaces"][session]["path"],
+                        "{name}: a transaction that takes over another directory's entry"
+                    );
+                }
+            }
+        }
     }
-    assert_eq!(historical, 8, "the cases the Rust is not to reproduce");
+    assert_eq!(
+        kinds,
+        BTreeMap::from([
+            ("refused".to_string(), 12),
+            ("serializer reference".to_string(), 1),
+            ("transaction".to_string(), 11),
+        ]),
+        "what each registry case is for"
+    );
     // A path is recorded as code points, never as UTF-16 units: one outside the BMP is
     // one number above 0xFFFF.
     assert!(cases.iter().any(|case| {
@@ -2142,6 +2188,91 @@ fn the_registry_record_is_whole() {
             .iter()
             .any(|point| point.as_u64().unwrap() > 0xFFFF)
     }));
+}
+
+/// The fixtures make some of their inputs with the Rust's own identity functions (a
+/// registry's keys, what herdr-core and zellij list) and hide a run's hashes by them. So
+/// that a later change to those functions cannot move the "expected" names along with
+/// the implementation, the names are held here to two things that are not the Rust:
+/// constants worked out from the Python's rule by the Python (SHA-256 of the resolved
+/// path's text, six digits; the label cleaned; herdr-core's folding), and the Python's
+/// own answer, asked now, for every project the fixtures name.
+#[test]
+fn the_fixtures_names_are_the_pythons_and_not_only_the_rusts() {
+    // A path that is nowhere resolves to itself: its name is a constant.
+    let (fixed, name, folded) = if cfg!(windows) {
+        (
+            r"C:\ws-reference\fixed\Project.Dev",
+            "Project.Dev-3a83f0",
+            "project-dev-3a83f0",
+        )
+    } else {
+        (
+            "/ws-reference/fixed/Project.Dev",
+            "Project.Dev-ee513f",
+            "project-dev-ee513f",
+        )
+    };
+    let ours =
+        ws::workspace::identity::session_name(Path::new(fixed), OsStr::new("Project.Dev")).unwrap();
+    assert_eq!(
+        ours, name,
+        "the Rust no longer names a path as the Python's rule does"
+    );
+    assert_eq!(ws::workspace::identity::hc_name(&ours), folded);
+
+    let Some(python) = python() else {
+        eprintln!("no Python: the fixtures' names were held to the constants only");
+        return;
+    };
+    let world = World::build("reference-names", "both", &|world: &World| {
+        odd_names(world);
+        world.project("home/projects/Project.Dev");
+        world.project("home/projects/group/alpha");
+        world.project("elsewhere/other");
+        world.project("elsewhere/far away");
+    });
+    let mut projects = vec![
+        ("home/projects/alpha", "alpha"),
+        ("home/projects/beta tools", "beta tools"),
+        ("home/projects/group/gamma", "gamma"),
+        ("home/projects/group/alpha", "alpha"),
+        ("home/projects/Project.Dev", "Project.Dev"),
+        ("home/projects/caf\u{e9} \u{1f600}", "caf\u{e9} \u{1f600}"),
+        ("elsewhere/other", "other"),
+        ("elsewhere/far away", "far away"),
+    ];
+    projects.push(if cfg!(windows) {
+        ("home/projects/it's here & there", "it's here & there")
+    } else {
+        ("home/projects/it's \"here\"", "it's \"here\"")
+    });
+    let code = "import sys, json; sys.path.insert(0, sys.argv[1])\n\
+                from pathlib import Path\n\
+                from wslib import workspace\n\
+                out = []\n\
+                for p in sys.argv[2:]:\n\
+                \x20   s = workspace.describe(Path(p)).session\n\
+                \x20   out.append([s, workspace.hc_name(s)])\n\
+                print(json.dumps(out))\n";
+    let asked: Vec<String> = projects
+        .iter()
+        .map(|(path, _)| world.root.join(path).display().to_string())
+        .collect();
+    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let theirs = world.python_code(&python, code, &asked);
+    assert_eq!(theirs.code, 0, "{theirs:#?}");
+    let theirs: Vec<Vec<String>> = serde_json::from_str(&theirs.out).unwrap();
+    assert_eq!(theirs.len(), projects.len());
+    let known = digits_of(&world);
+    for ((path, label), theirs) in projects.iter().zip(&theirs) {
+        assert_eq!(session(&world, path, label), theirs[0], "{path}");
+        assert_eq!(hc_name(&world, path, label), theirs[1], "{path}");
+        // And what is hidden in a record as "a directory of the world's hash" is the
+        // Python's hash of that directory.
+        let digits = &theirs[0][theirs[0].len() - 6..];
+        assert!(known.contains(digits), "{path}: {digits} is not hidden");
+    }
 }
 
 /// What the settling hides: a hash only when it is of a directory of the world, a time

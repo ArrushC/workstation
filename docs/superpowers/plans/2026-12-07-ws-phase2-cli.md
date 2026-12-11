@@ -980,6 +980,70 @@ project opened** (by its path, with no second lookup that could match another). 
 session query, real share, automated live key press, speculative optimisation, unrelated
 debt, or further change to the transitional interrupt handling.
 
+#### J. The owner's acceptance of the references, and the implementation's terms (2026-12-11)
+
+The reference strategy and coverage of #229 are accepted, with the corrections recorded
+in the evidence ("Stage 2.4b, step 0"). On its merge and verification the
+implementation of 2.4b (0.1.16) is authorised on this plan and these terms, with no
+further planning approval unless a material architectural decision or behavioural
+difference arises. Its pull request is presented, not merged, released, pinned or
+deployed by me. 2.4c is not begun; `resume`'s Python is not touched; production Python
+is unchanged in the release.
+
+**The registry (H4, confirmed and widened).** Only a registry that is genuinely absent
+is created. Refused, with the file preserved byte for byte and no recovery, rename,
+replacement or repair: an empty file; no `workspaces` key; a byte order mark; another
+`version`; an unreadable file; a malformed structure, an entry that is not a table
+among them; **duplicate keys** (an interpretation that would drop an entry or a field in
+silence); anything the Rust cannot represent faithfully; `NaN` and `Infinity`. Numbers
+in fields this version does not know keep their **values** exactly: the Python's spelling
+is reproduced where that loses nothing; a large integer is never rounded, an unknown
+field never dropped, an unrepresentable value never replaced. Refusal before data loss.
+
+**herdr-core: the shell.** The account's login shell, the current shell and `SHELL` are
+not assumed to be what herdr-core starts. Its shell-selection rule and its commands'
+arguments are established from the documentation or source of the pinned version, never
+from the live core. Where the default can be established from that and the local
+configuration it may be used; otherwise the shell is unknown. A creation that types
+nothing proceeds. Attach and resurrect never type. A creation that would have to type
+(an editor export, a task asked for with `--run`) with a shell whose syntax is not
+established is **refused before recording or creating**, with how a supported
+configuration is reached; a task that was asked for is never dropped in silence. POSIX
+quoting is for POSIX shells only; the supported syntaxes are documented.
+
+**herdr-core: the target.** The terminal is the identity this invocation's successful
+`hc run` returned. An address-targeted `hc send` is preferred **if the pinned version
+has one**; support for it is not invented. A fresh listing followed by a send by name
+still has a check-to-use race and is not proof. Where reliable targeting cannot be
+established, the path that types is refused. For an attach, registry ownership is
+necessary evidence under this design and not proof the terminal was never replaced: any
+contradicting information that is available refuses, and the residual race is documented.
+
+**Commits, in order:** (1) the whole parser, help and usage errors; (2) supported-path
+identity and strict registry persistence; (3) typed plans, project selection,
+preferences, the directory hand-back and tabs; (4) herdr-core; (5) zellij and safe
+layout transformation; (6) the routing: `open` leaves `FORWARDED` for `NATIVE` only when
+all of it is there, and the partial-routing exception goes.
+
+**Tests the implementation owes.** Every accepted reference and record kept. For a
+record marked "not a requirement", the decided safe behaviour asserted on its own, not
+equality with the Python. Explicitly: words that are not Unicode and unsupported paths;
+the Windows length threshold in UTF-16 units; local against redirected drives; invalid
+and unwritable registries; retry exhaustion; registry and mux-name collisions; a session
+state that changes after validation; the real resolution wrapper and relative paths;
+failed and ambiguous answers from a create; unknown shell syntax and unestablished
+targeting; malformed layouts and unsafe startup configuration; all four shell wrappers;
+Rust and Python writers on one registry, with the check-to-rename race documented.
+Ordering, which the transcripts do not hold, proved directly: validation before any
+persistent write; a failed registry transaction stops every session operation and the
+hand-back; creation succeeds before anything is typed; a failed creation types nothing
+and attaches to nothing; a failed startup step reports the partial outcome and stops;
+attach and resurrect cannot run a startup command. Independent containment limits on
+every automated run and mutation; stand-ins for every session operation.
+
+**Measured at the stage:** `open --cd` and the picker's start, in equivalent isolated
+worlds. No speculative optimisation.
+
 ### 2.5 The record store, `runs`, `bench` (release)
 
 - `records`: create (0700 directory, time-ordered name, random suffix), save, list, find by
