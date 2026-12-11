@@ -53,6 +53,7 @@ fn facts() -> Facts {
             file: None,
         },
         state_dir: PathBuf::from("/state"),
+        also: Vec::new(),
     }
 }
 
@@ -151,6 +152,7 @@ impl Effects for Recorder {
         &mut self,
         session: &str,
         path: &str,
+        _also: &[String],
         free: &dyn Fn(Option<&Registry>) -> Result<(), String>,
     ) -> Result<(), String> {
         self.log.push(format!("record: {session} = {path}"));
@@ -302,7 +304,7 @@ fn which_plan_it_is() {
 
 /// The directory form, said and done as the Python's record says it
 /// (`cd-no-mux-tasks-and-editor`, `cd-flag`, `cd-no-hand-back-file`, `tab-no-terminal`),
-/// with the registry first.
+/// with the registry the first thing changed, after the directory is looked at again.
 #[test]
 fn the_directory_form_in_its_order() {
     let mut f = facts();
@@ -326,8 +328,8 @@ fn the_directory_form_in_its_order() {
     assert_eq!(
         world.log,
         [
-            "record: alpha-0a1b2c = /home/u/projects/alpha",
             "look: is /home/u/projects/alpha a directory",
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
             "hand back: cd /home/u/projects/alpha",
             "say: alpha: /home/u/projects/alpha  (no hc or zellij here; this shell is now in the project)",
             "say:   editor for this project: hx",
@@ -402,8 +404,8 @@ fn a_tab_is_the_terminals_own_command_and_its_status() {
     assert_eq!(
         world.log,
         [
-            "record: alpha-0a1b2c = /home/u/projects/alpha",
             "look: is /home/u/projects/alpha a directory",
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
             "run: [\"wezterm\", \"cli\", \"spawn\", \"--cwd\", \"/home/u/projects/alpha\"]",
         ]
     );
@@ -552,7 +554,7 @@ fn a_registry_that_cannot_be_written_stops_everything_after_it() {
         };
         assert_eq!(execute::carry_out(plan, &mut world), 1, "{words:?}");
         assert_eq!(
-            world.log,
+            effects(&world.log),
             [
                 "record: alpha-0a1b2c = /home/u/projects/alpha",
                 "fail: the workspace registry kept being changed",
@@ -573,8 +575,8 @@ fn a_name_taken_between_deciding_and_recording_is_not_taken_over() {
         ..Recorder::default()
     };
     assert_eq!(execute::carry_out(plan, &mut world), 1);
-    assert_eq!(world.log.len(), 2, "{:#?}", world.log);
-    assert!(world.log[1].starts_with(
+    assert_eq!(world.log.len(), 3, "{:#?}", world.log);
+    assert!(world.log[2].starts_with(
         "fail: the workspace name alpha-0a1b2c is already recorded for another directory"
     ));
 }
@@ -587,11 +589,14 @@ fn a_directory_that_went_away_and_a_hand_back_that_fails_are_said_and_stop() {
         ..Recorder::default()
     };
     assert_eq!(execute::carry_out(plan, &mut world), 1);
-    assert_eq!(effects(&world.log).len(), 2);
+    // Looked at before the registry is written: nothing is recorded for it.
+    assert_eq!(effects(&world.log).len(), 1, "{:#?}", world.log);
     assert!(
-        world.log.last().unwrap().contains(
-            "was a directory a moment ago and is not one now. The workspace was recorded"
-        )
+        world
+            .log
+            .last()
+            .unwrap()
+            .contains("was a directory a moment ago and is not one now. Nothing was recorded")
     );
 
     let mut f = facts();
@@ -942,12 +947,13 @@ fn a_herdr_core_shell_is_made_then_typed_into_by_its_address_then_attached() {
     assert_eq!(
         world.log,
         [
-            "record: alpha-0a1b2c = /home/u/projects/alpha",
             "look: is /home/u/projects/alpha a directory",
             "look: what is live in Hc",
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
             "say:   (startup panes are zellij's: not started in a herdr-core shell)",
             "say: creating alpha-0a1b2c in /home/u/projects/alpha: a herdr-core shell (ctrl+\\ detaches; it keeps running)",
-            "start: hc | run | --bg | --keep | --no-parent | --name | alpha-0a1b2c | --cwd | /home/u/projects/alpha",
+            // Asked for its answer as JSON: the address is needed.
+            "start: hc | run | --bg | --keep | --no-parent | --json | --name | alpha-0a1b2c | --cwd | /home/u/projects/alpha",
             "say:   types: export EDITOR=nvim VISUAL=nvim",
             // By the address `hc run` gave, never by the name.
             "start: hc | send | t9 | export EDITOR=nvim VISUAL=nvim",
@@ -978,7 +984,7 @@ fn a_herdr_core_shell_is_made_then_typed_into_by_its_address_then_attached() {
     );
 }
 
-/// What a failure stops. A registry that could not be written: no look at the core even.
+/// What a failure stops. A registry that could not be written: nothing after it.
 /// A creation that failed: nothing typed, nothing attached to. An answer that does not
 /// say which terminal was made: nothing typed, and not attached to as if it had been.
 /// A line that could not be typed: the rest are not typed, and it is not attached to.
@@ -996,19 +1002,17 @@ fn a_failed_step_of_a_creation_stops_it_and_says_how_far_it_got() {
         ..Recorder::default()
     };
     assert_eq!(execute::carry_out(plan_for(typed), &mut world), 1);
-    assert_eq!(world.log.len(), 2, "{:#?}", world.log);
+    assert_eq!(effects(&world.log).len(), 2, "{:#?}", world.log);
+    assert!(world.log.last().unwrap().starts_with("fail: "));
 
     let mut world = Recorder {
         directory_gone: true,
         ..Recorder::default()
     };
     assert_eq!(execute::carry_out(plan_for(typed), &mut world), 1);
-    assert!(
-        !world
-            .log
-            .iter()
-            .any(|line| line.starts_with("start: ") || line.starts_with("hand over: "))
-    );
+    assert!(!world.log.iter().any(|line| line.starts_with("start: ")
+        || line.starts_with("hand over: ")
+        || line.starts_with("record: ")));
 
     // `hc run` fails (a name taken, say): the Python's words, and nothing after.
     let mut world = Recorder {
@@ -1157,12 +1161,12 @@ fn what_is_live_is_looked_at_again_before_a_shell_is_made_or_attached_to() {
     let create = plan::validate(&open(&["alpha", "--run", "dev"]), &f).unwrap();
     for (now, word) in [
         (live(&[("alpha-0a1b2c", "running", "t5")]), "appeared while this was being opened: it was not made by this run"),
-        (Live::Unknown("`hc ls --json` failed (exit 1), so which herdr-core terminals are live is not known".to_string()), "nothing was created or attached to"),
+        (Live::Unknown("`hc ls --json` failed (exit 1), so which herdr-core terminals are live is not known".to_string()), "Nothing was recorded, created or attached to"),
     ] {
         let mut world = Recorder { lives: vec![now], captures: vec![("run", answer(0, MADE, ""))], ..Recorder::default() };
         assert_eq!(execute::carry_out(create.clone(), &mut world), 1);
         assert!(world.log.last().unwrap().contains(word), "{:#?}", world.log);
-        assert!(!world.log.iter().any(|line| line.starts_with("start: ") || line.starts_with("hand over: ")));
+        assert!(!world.log.iter().any(|line| line.starts_with("start: ") || line.starts_with("hand over: ") || line.starts_with("record: ")));
     }
 
     f.live = live(&[("alpha-0a1b2c", "running", "t3")]);
@@ -1178,8 +1182,8 @@ fn what_is_live_is_looked_at_again_before_a_shell_is_made_or_attached_to() {
     assert_eq!(
         world.log,
         [
-            "record: alpha-0a1b2c = /home/u/projects/alpha",
             "look: what is live in Hc",
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
             "say: attaching to alpha-0a1b2c: the running shell, as you left it",
             "say:   (--run types its task only when a workspace is created)",
             "hand over: hc | attach | --history | 1000 | alpha-0a1b2c (in /home/u/projects/alpha)",
@@ -1188,12 +1192,12 @@ fn what_is_live_is_looked_at_again_before_a_shell_is_made_or_attached_to() {
     for (now, word) in [
         (live(&[("alpha-0a1b2c", "running", "t8")]), "the name is now terminal t8 (it was t3)"),
         (live(&[("main", "running", "t1")]), "it is no longer live"),
-        (Live::Unknown("`hc ls --json` did not answer in time, so which herdr-core terminals are live is not known".to_string()), "Nothing was attached to"),
+        (Live::Unknown("`hc ls --json` did not answer in time, so which herdr-core terminals are live is not known".to_string()), "Nothing was recorded or attached to"),
     ] {
         let mut world = Recorder { lives: vec![now], ..Recorder::default() };
         assert_eq!(execute::carry_out(attach.clone(), &mut world), 1);
         assert!(world.log.last().unwrap().contains(word), "{:#?}", world.log);
-        assert!(!world.log.iter().any(|line| line.starts_with("hand over: ") || line.starts_with("start: ")));
+        assert!(!world.log.iter().any(|line| line.starts_with("hand over: ") || line.starts_with("start: ") || line.starts_with("record: ")));
     }
 
     // "Already in it" records and says so, and starts nothing.
@@ -1519,9 +1523,9 @@ fn a_zellij_session_is_created_with_its_layout_and_nothing_else_starts_anything(
     assert_eq!(
         world.log,
         [
-            "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
             "look: is /home/u/projects/alpha a directory".to_string(),
             "look: what is live in Zellij".to_string(),
+            "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
             format!("write: {generated} ({} bytes)", layout.len()),
             "say: creating alpha-0a1b2c in /home/u/projects/alpha with the dev layout".to_string(),
             "say:   editor pane starts: nvim .".to_string(),
@@ -1608,6 +1612,18 @@ fn a_zellij_session_is_created_with_its_layout_and_nothing_else_starts_anything(
             .unwrap()
             .starts_with("fail: zellij did not create alpha-0a1b2c in the background (exit 4)")
     );
+    // Created, and the switch to it fails: said, with the switch's status (found by the
+    // independent review of the implementation: it ended without a word).
+    let plan = plan::validate(&open(&["alpha"]), &f).unwrap();
+    let mut world = Recorder {
+        runs: vec![("switch-session", 3)],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan, &mut world), 3);
+    assert_eq!(
+        world.log.last().unwrap(),
+        "say: ws: alpha-0a1b2c was created in the background, and zellij could not switch to it (exit 3); detach (Ctrl+S, then d) and run ws open again"
+    );
 }
 
 /// Attaching and resurrecting start nothing: they have no layout, no command and no task,
@@ -1642,8 +1658,8 @@ fn attaching_and_resurrecting_cannot_start_anything() {
         assert_eq!(
             world.log,
             [
-                "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
                 "look: what is live in Zellij".to_string(),
+                "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
                 format!("say: {first}"),
                 "say:   (startup commands run only when a session is created)".to_string(),
                 "hand over: zellij | attach | alpha-0a1b2c (in /home/u/projects/alpha) with EDITOR=nvim VISUAL=nvim".to_string(),
@@ -1686,7 +1702,7 @@ fn attaching_and_resurrecting_cannot_start_anything() {
                     "`zellij list-sessions` did not answer in time, so which zellij sessions there are is not known"
                         .to_string(),
                 ),
-                "Nothing was attached to".to_string(),
+                "Nothing was recorded or attached to".to_string(),
             ),
         ] {
             let mut world = Recorder {
@@ -1699,7 +1715,9 @@ fn attaching_and_resurrecting_cannot_start_anything() {
                 !world
                     .log
                     .iter()
-                    .any(|line| line.starts_with("hand over: ") || line.starts_with("run: "))
+                    .any(|line| line.starts_with("hand over: ")
+                        || line.starts_with("run: ")
+                        || line.starts_with("record: "))
             );
         }
     }
@@ -1710,13 +1728,14 @@ fn a_zellij_creation_stops_where_it_fails() {
     let mut f = zellij_facts();
     with_startup(&mut f);
     let plan = plan::validate(&open(&["alpha"]), &f).unwrap();
-    // The registry: nothing after it, not even a look.
+    // The registry: nothing after it.
     let mut world = Recorder {
         record: Some("the registry could not be written".to_string()),
         ..Recorder::default()
     };
     assert_eq!(execute::carry_out(plan.clone(), &mut world), 1);
-    assert_eq!(world.log.len(), 2);
+    assert_eq!(effects(&world.log).len(), 2);
+    assert!(world.log.last().unwrap().starts_with("fail: "));
     // A session of the name that appeared: not written for, not created over.
     let mut world = Recorder {
         lives: vec![live(&[("alpha-0a1b2c", "running", "")])],
@@ -1731,7 +1750,12 @@ fn a_zellij_creation_stops_where_it_fails() {
             .contains("appeared while this was being opened")
     );
     assert!(world.written.is_none());
-    assert!(!world.log.iter().any(|line| line.starts_with("hand over: ")));
+    assert!(
+        !world
+            .log
+            .iter()
+            .any(|line| line.starts_with("hand over: ") || line.starts_with("record: "))
+    );
     // The layout cannot be written: no session.
     let mut world = Recorder {
         write: Some("no space left".to_string()),
@@ -1812,4 +1836,163 @@ fn what_zellij_lists_is_known_or_it_is_not() {
             known => panic!("{out:?} {err:?}: {known:?}"),
         }
     }
+}
+
+/// A creation or a typed line that was stopped at its deadline: what the core did with
+/// it is not known, and that is what is said, with the limit that was really applied
+/// (found by the independent review of the implementation: it named another limit and
+/// said nothing of the shell that may be there). Nothing is typed or attached to after.
+#[test]
+fn a_creation_that_does_not_answer_says_what_is_not_known() {
+    let mut f = hc_facts();
+    f.hc_shell = Shell::Posix("zsh".to_string());
+    let plan = plan::validate(&open(&["alpha", "--editor", "nvim", "--run", "dev"]), &f).unwrap();
+    let mut world = Recorder {
+        captures: vec![(
+            "run",
+            answer(execute::TIMED_OUT, "", "did not answer in 30 s"),
+        )],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan.clone(), &mut world), 1);
+    assert_eq!(
+        world.log.last().unwrap(),
+        "fail: hc run did not answer in 30 s. The shell alpha-0a1b2c may or may not have been made; nothing was typed into it and it was not attached to. Run ws open again: it attaches to the shell if it is there"
+    );
+    assert!(
+        !world
+            .log
+            .iter()
+            .any(|line| line.contains("| send |") || line.starts_with("hand over: "))
+    );
+
+    let mut world = Recorder {
+        captures: vec![
+            ("run", answer(0, MADE, "")),
+            (
+                "send",
+                answer(execute::TIMED_OUT, "", "did not answer in 30 s"),
+            ),
+        ],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan, &mut world), 1);
+    let last = world.log.last().unwrap();
+    assert!(
+        last.contains(
+            "hc send did not answer in 30 s: that line may or may not have been typed into t9"
+        ) && last.contains("0 of 2 lines are known to have been typed; it was not attached to"),
+        "{last}"
+    );
+    assert_eq!(
+        world
+            .log
+            .iter()
+            .filter(|line| line.contains("| send |"))
+            .count(),
+        1,
+        "a line was typed after one that did not answer"
+    );
+    assert!(!world.log.iter().any(|line| line.starts_with("hand over: ")));
+}
+
+/// `--run` where nothing can start a task (the directory form, a tab): said, with the
+/// command to run it, never dropped without a word (the Python dropped it).
+#[test]
+fn a_task_that_is_not_started_is_said() {
+    let plan = plan::validate(&open(&["alpha", "--cd", "--run", "dev server"]), &facts()).unwrap();
+    let mut world = Recorder::default();
+    assert_eq!(execute::carry_out(plan, &mut world), 0);
+    assert_eq!(
+        world.log.last().unwrap(),
+        &format!(
+            "say:   --run dev server: not started (no session was created); run it with: {}",
+            shell_join(&["mise", "run", "dev server"])
+        )
+    );
+    assert!(!world.log.iter().any(|line| line.starts_with("run: ")));
+
+    let mut f = facts();
+    f.wezterm = true;
+    let plan = plan::validate(&open(&["alpha", "--tab", "--run", "dev"]), &f).unwrap();
+    let mut world = Recorder::default();
+    assert_eq!(execute::carry_out(plan, &mut world), 0);
+    let said = said(&world.log);
+    assert_eq!(
+        said,
+        [
+            "  --run dev: not started (a tab is opened with its shell only); run it with: mise run dev"
+        ]
+    );
+    // Without --run nothing of the kind is said.
+    let plan = plan::validate(&open(&["alpha", "--cd"]), &facts()).unwrap();
+    let mut world = Recorder::default();
+    assert_eq!(execute::carry_out(plan, &mut world), 0);
+    assert!(!world.log.iter().any(|line| line.contains("not started")));
+}
+
+/// What counts as this project's session, stated as it is and no further (decision H10,
+/// and the independent review of the implementation): the registry holding this name for
+/// this directory. A live session with no such entry is not attached to, and the refusal
+/// does not offer `--cd` as a way on; an entry is written by every form of `open`
+/// (`--cd` among them: the registry has no field that says a session was made), so it
+/// is necessary evidence and not proof of who made the session.
+#[test]
+fn a_live_session_is_this_projects_only_by_the_registry() {
+    for (mux, holder) in [
+        (Mux::Hc, "hc attach alpha-0a1b2c"),
+        (Mux::Zellij, "zellij attach alpha-0a1b2c"),
+    ] {
+        let mut f = if mux == Mux::Hc {
+            hc_facts()
+        } else {
+            zellij_facts()
+        };
+        f.live = live(&[("alpha-0a1b2c", "running", "t3")]);
+        f.registry = Ok(None);
+        let refusal = plan::validate(&open(&["alpha"]), &f)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("nothing records that it is this project's")
+                && refusal.contains(&format!("attach to it yourself ({holder})"))
+                && refusal.contains("end it and run ws open again"),
+            "{refusal}"
+        );
+        assert!(!refusal.contains("--cd"), "{refusal}");
+        // Another directory's entry under the name is no evidence either.
+        f.registry = Ok(Some(registry_of(&[(
+            "alpha-0a1b2c",
+            Some("/somewhere/else"),
+        )])));
+        assert!(plan::validate(&open(&["alpha"]), &f).is_err());
+        // This directory's entry is, whichever open wrote it.
+        f.registry = Ok(Some(registry_of(&[(
+            "alpha-0a1b2c",
+            Some("/home/u/projects/alpha"),
+        )])));
+        let plan = plan::validate(&open(&["alpha"]), &f).unwrap();
+        assert!(matches!(plan.kind(), Kind::HcAttach | Kind::ZellijAttach));
+        // And so is an entry in another spelling that was found to be this directory.
+        f.registry = Ok(Some(registry_of(&[(
+            "alpha-0a1b2c",
+            Some("/home/u/link-to-alpha"),
+        )])));
+        assert!(plan::validate(&open(&["alpha"]), &f).is_err());
+        f.also = vec!["/home/u/link-to-alpha".to_string()];
+        assert!(plan::validate(&open(&["alpha"]), &f).is_ok());
+    }
+    // In the session itself: said as it is, with nothing to attach to.
+    let mut f = hc_facts();
+    f.live = live(&[("alpha-0a1b2c", "current", "t3")]);
+    f.inside_hc = Some("t3".to_string());
+    f.registry = Ok(None);
+    let refusal = plan::validate(&open(&["alpha"]), &f)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("You are in it; nothing was recorded or changed")
+            && !refusal.contains("attach to it yourself"),
+        "{refusal}"
+    );
 }

@@ -31,11 +31,13 @@ pub trait Effects {
     /// `ws: <line>` on standard error: something was stopped.
     fn fail(&mut self, line: &str);
     /// Record the workspace in the registry: the whole transaction (`registry::record`).
-    /// `free` is asked about the registry on every read the writer makes.
+    /// `also` is other text established to be this same directory; `free` is asked
+    /// about the registry on every read the writer makes.
     fn record(
         &mut self,
         session: &str,
         path: &str,
+        also: &[String],
         free: &dyn Fn(Option<&Registry>) -> Result<(), String>,
     ) -> Result<(), String>;
     /// Hand a `cd` back to the calling shell.
@@ -104,11 +106,13 @@ pub fn carry_out(plan: Plan, effects: &mut dyn Effects) -> Outcome {
     }
 }
 
-/// The registry first, for every kind: an open that cannot be recorded does nothing
-/// else. `false`: it was said, and nothing more is to be done.
+/// The registry: the first thing that is changed, for every kind, after what the plan
+/// rests on has been looked at once more (the directory is still one; the session is
+/// still what it was), and before anything else is done: an open that cannot be recorded
+/// does nothing else. `false`: it was said, and nothing more is to be done.
 fn record(entry: &Entry, effects: &mut dyn Effects) -> bool {
     let free = |registry: Option<&Registry>| entry.free_in(registry);
-    match effects.record(&entry.session, &entry.path, &free) {
+    match effects.record(&entry.session, &entry.path, &entry.also, &free) {
         Ok(()) => true,
         Err(why) => {
             effects.fail(&why);
@@ -119,19 +123,18 @@ fn record(entry: &Entry, effects: &mut dyn Effects) -> bool {
 
 fn gone(path: &Path, effects: &mut dyn Effects) -> Outcome {
     effects.fail(&format!(
-        "{} was a directory a moment ago and is not one now. The workspace was recorded; \
-         nothing else was done",
+        "{} was a directory a moment ago and is not one now. Nothing was recorded or done",
         path.display()
     ));
     1
 }
 
 fn directory(plan: Directory, effects: &mut dyn Effects) -> Outcome {
-    if !record(&plan.entry, effects) {
-        return 1;
-    }
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
+    }
+    if !record(&plan.entry, effects) {
+        return 1;
     }
     let path = &plan.entry.path;
     if plan.no_tab {
@@ -168,15 +171,30 @@ fn directory(plan: Directory, effects: &mut dyn Effects) -> Outcome {
     } else if !trust.is_empty() {
         effects.say(&format!("  tasks: {trust}"));
     }
+    if let Some(task) = &plan.unrun {
+        effects.say(&unrun(task, "no session was created"));
+    }
     0
 }
 
+/// `--run` named a task and this form of `open` starts nothing: said, never dropped
+/// without a word.
+fn unrun(task: &str, why: &str) -> String {
+    format!(
+        "  --run {task}: not started ({why}); run it with: {}",
+        process::shell_join(&["mise", "run", task])
+    )
+}
+
 fn tab(plan: Tab, effects: &mut dyn Effects) -> Outcome {
+    if !effects.still_a_directory(&plan.path) {
+        return gone(&plan.path, effects);
+    }
     if !record(&plan.entry, effects) {
         return 1;
     }
-    if !effects.still_a_directory(&plan.path) {
-        return gone(&plan.path, effects);
+    if let Some(task) = &plan.unrun {
+        effects.say(&unrun(task, "a tab is opened with its shell only"));
     }
     effects.run(&plan.argv, None, &[])
 }
@@ -198,7 +216,9 @@ fn made_address(out: &str) -> Option<String> {
     let doc: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
     let address = doc.get("address")?.as_str()?;
     let plain = |part: &str| {
-        !part.is_empty()
+        part.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
             && part
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
@@ -219,10 +239,12 @@ fn made_shell(out: &str) -> Option<String> {
         .map(|stem| stem.to_string_lossy().trim_start_matches('-').to_string())
 }
 
+/// How long `hc run` and each `hc send` of a creation may take.
+const CREATE_SECONDS: u64 = 30;
+/// The status of a captured program that was stopped at its deadline (`Effects::capture`).
+pub const TIMED_OUT: i32 = 124;
+
 fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
-    if !record(&plan.entry, effects) {
-        return 1;
-    }
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
     }
@@ -232,18 +254,21 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
         Live::Known(_) => {
             effects.fail(&format!(
                 "a herdr-core terminal named {} appeared while this was being opened: it \
-                 was not made by this run, and nothing was created, typed or attached to. \
-                 The workspace was recorded; run ws open again",
+                 was not made by this run. Nothing was recorded, created, typed or \
+                 attached to; run ws open again",
                 plan.name
             ));
             return 1;
         }
         Live::Unknown(why) => {
             effects.fail(&format!(
-                "{why}. The workspace was recorded; nothing was created or attached to"
+                "{why}. Nothing was recorded, created or attached to"
             ));
             return 1;
         }
+    }
+    if !record(&plan.entry, effects) {
+        return 1;
     }
     for note in &plan.notes {
         effects.say(note);
@@ -253,20 +278,26 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
         "creating {} in {path}: a herdr-core shell (ctrl+\\ detaches; it keeps running)",
         plan.name
     ));
-    let argv: Vec<String> = [
-        "hc",
-        "run",
-        "--bg",
-        "--keep",
-        "--no-parent",
-        "--name",
-        &plan.name,
-        "--cwd",
-        path,
-    ]
-    .map(str::to_string)
-    .to_vec();
-    let made = effects.capture(&argv, 30);
+    let mut argv = vec!["hc", "run", "--bg", "--keep", "--no-parent"];
+    if !plan.typed.is_empty() {
+        // The address of what is made is needed, and `run` prints text when piped unless
+        // asked (herdr-core 0.1.22, docs/commands.md: "--json (default when piped; run
+        // and read print text)"; `hc run`'s own `--json`).
+        argv.push("--json");
+    }
+    argv.extend(["--name", &plan.name, "--cwd", path]);
+    let argv: Vec<String> = argv.into_iter().map(str::to_string).collect();
+    let made = effects.capture(&argv, CREATE_SECONDS);
+    if made.code == TIMED_OUT {
+        // Stopped at the deadline: what the core did with the request is not known.
+        effects.fail(&format!(
+            "hc run did not answer in {CREATE_SECONDS} s. The shell {} may or may not have \
+             been made; nothing was typed into it and it was not attached to. Run ws open \
+             again: it attaches to the shell if it is there",
+            plan.name
+        ));
+        return 1;
+    }
     if made.code != 0 {
         let said = if made.err.trim().is_empty() {
             made.out.trim()
@@ -301,7 +332,21 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
         }
         for (done, line) in plan.typed.iter().enumerate() {
             effects.say(&format!("  types: {line}"));
-            let sent = effects.capture(&["hc", "send", &address, line].map(str::to_string), 30);
+            let sent = effects.capture(
+                &["hc", "send", &address, line].map(str::to_string),
+                CREATE_SECONDS,
+            );
+            if sent.code == TIMED_OUT {
+                effects.fail(&format!(
+                    "hc send did not answer in {CREATE_SECONDS} s: that line may or may not \
+                     have been typed into {address}. The shell {} was created; {done} of {} \
+                     lines are known to have been typed; it was not attached to. `ws open` \
+                     attaches to it",
+                    plan.name,
+                    plan.typed.len()
+                ));
+                return 1;
+            }
             if sent.code != 0 {
                 let said = [sent.err.trim(), sent.out.trim()]
                     .into_iter()
@@ -326,9 +371,6 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
 }
 
 fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
-    if !record(&plan.entry, effects) {
-        return 1;
-    }
     // Looked at again: the terminal the plan was made for is still that terminal.
     match effects.live(Mux::Hc) {
         Live::Known(live)
@@ -344,16 +386,19 @@ fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
                 None => "it is no longer live".to_string(),
             };
             effects.fail(&format!(
-                "the herdr-core shell {} changed while this was being opened: {now}. It \
-                 was not attached to; run ws open again",
+                "the herdr-core shell {} changed while this was being opened: {now}. \
+                 Nothing was recorded and it was not attached to; run ws open again",
                 plan.name
             ));
             return 1;
         }
         Live::Unknown(why) => {
-            effects.fail(&format!("{why}. Nothing was attached to"));
+            effects.fail(&format!("{why}. Nothing was recorded or attached to"));
             return 1;
         }
+    }
+    if !record(&plan.entry, effects) {
+        return 1;
     }
     for note in &plan.notes {
         effects.say(note);
@@ -377,9 +422,6 @@ fn editor_env(editor: Option<&str>) -> Vec<(String, String)> {
 }
 
 fn zellij_create(plan: ZellijCreate, effects: &mut dyn Effects) -> Outcome {
-    if !record(&plan.entry, effects) {
-        return 1;
-    }
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
     }
@@ -390,17 +432,20 @@ fn zellij_create(plan: ZellijCreate, effects: &mut dyn Effects) -> Outcome {
         Live::Known(_) => {
             effects.fail(&format!(
                 "a zellij session named {name} appeared while this was being opened: it \
-                 was not made by this run, and nothing was created or attached to. The \
-                 workspace was recorded; run ws open again"
+                 was not made by this run. Nothing was recorded, created or attached to; \
+                 run ws open again"
             ));
             return 1;
         }
         Live::Unknown(why) => {
             effects.fail(&format!(
-                "{why}. The workspace was recorded; nothing was created or attached to"
+                "{why}. Nothing was recorded, created or attached to"
             ));
             return 1;
         }
+    }
+    if !record(&plan.entry, effects) {
+        return 1;
     }
     if let Some((file, text)) = &plan.generated
         && let Err(why) = effects.write(file, text)
@@ -445,11 +490,18 @@ fn zellij_create(plan: ZellijCreate, effects: &mut dyn Effects) -> Outcome {
             ));
             return made;
         }
-        return effects.run(
+        let switched = effects.run(
             &["zellij", "action", "switch-session", name].map(str::to_string),
             Some(&plan.path),
             &env,
         );
+        if switched != 0 {
+            effects.say(&format!(
+                "ws: {name} was created in the background, and zellij could not switch to \
+                 it (exit {switched}); detach (Ctrl+S, then d) and run ws open again"
+            ));
+        }
+        return switched;
     }
     effects.hand_over(
         &[
@@ -477,9 +529,6 @@ fn zellij_existing(
     was: &str,
     effects: &mut dyn Effects,
 ) -> Outcome {
-    if !record(entry, effects) {
-        return 1;
-    }
     let name = &entry.session;
     // Looked at again: the session is still there and still what the plan was made for.
     match effects.live(Mux::Zellij) {
@@ -490,15 +539,18 @@ fn zellij_existing(
                 None => "it is no longer there".to_string(),
             };
             effects.fail(&format!(
-                "the zellij session {name} changed while this was being opened: {now}. It \
-                 was not attached to; run ws open again"
+                "the zellij session {name} changed while this was being opened: {now}. \
+                 Nothing was recorded and it was not attached to; run ws open again"
             ));
             return 1;
         }
         Live::Unknown(why) => {
-            effects.fail(&format!("{why}. Nothing was attached to"));
+            effects.fail(&format!("{why}. Nothing was recorded or attached to"));
             return 1;
         }
+    }
+    if !record(entry, effects) {
+        return 1;
     }
     for note in notes {
         effects.say(note);
@@ -541,9 +593,10 @@ impl Effects for Host {
         &mut self,
         session: &str,
         path: &str,
+        also: &[String],
         free: &dyn Fn(Option<&Registry>) -> Result<(), String>,
     ) -> Result<(), String> {
-        registry::record(session, path, free)
+        registry::record(session, path, also, free)
     }
 
     fn hand_back_cd(&mut self, directory: &str) -> Result<(), String> {
@@ -600,10 +653,16 @@ impl Effects for Host {
             &argv[0],
             std::time::Duration::from_secs(seconds),
         );
+        // The runner's own words for a deadline name another limit: this one's are said.
+        let err = if ran.code == TIMED_OUT {
+            format!("did not answer in {seconds} s")
+        } else {
+            ran.err
+        };
         Captured {
             code: ran.code,
             out: ran.out,
-            err: ran.err,
+            err,
         }
     }
 

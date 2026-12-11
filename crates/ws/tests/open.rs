@@ -1,14 +1,13 @@
-//! Stage 2.4a: `ws open`'s three read-only forms, native; everything else still the
-//! Python's.
+//! `ws open`, native whole (stage 2.4b, 0.1.16; its three read-only forms were 2.4a's).
 //!
 //! What is here is what the differential cases (`phase2.rs`, `support/open_cases.rs`)
 //! cannot hold, because they compare two runs in two directories or run only forms that
 //! write nothing:
 //!
-//! - the argument parser against the Python's own parser, over a record of it;
-//! - the partial-routing boundary: which command lines the binary answers, and that every
-//!   other one (the ones that write among them) reaches the Python with its words
-//!   unchanged, where the only interpreter there is a trap that does nothing;
+//! - the argument parser against the Python's own parser, over a record of it, and the
+//!   character tables it reads against the pinned Python's;
+//! - that no form of `open` reaches a Python, where the only interpreter there is a trap
+//!   that does nothing;
 //! - session identity, where the Python and the Rust name the same paths;
 //! - argument resolution against the Python's;
 //! - the preview a Python picker asks this binary for;
@@ -231,6 +230,40 @@ fn the_whole_parser_gives_the_pythons_answer_for_every_command_line() {
     );
 }
 
+/// The two character tables the parser reads (a digit of any script, what is not
+/// printable) are the pinned Python's, whole: the file is what the generator prints.
+/// Only under a Python with the same Unicode data (3.14 has 16.0.0).
+#[test]
+fn the_character_tables_are_the_pinned_pythons() {
+    let Some(python) = python() else { return };
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/unicode_tables.py");
+    let version = std::process::Command::new(&python)
+        .args([
+            "-I",
+            "-c",
+            "import unicodedata; print(unicodedata.unidata_version)",
+        ])
+        .output()
+        .unwrap();
+    if String::from_utf8_lossy(&version.stdout).trim() != "16.0.0" {
+        eprintln!("not the pinned Python's Unicode data (16.0.0): the tables were not compared");
+        return;
+    }
+    let made = std::process::Command::new(&python)
+        .arg("-I")
+        .arg(&script)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let plain = |text: &str| text.replace('\r', "");
+    assert_eq!(
+        plain(&String::from_utf8(made.stdout).unwrap()),
+        plain(include_str!("../src/workspace/unicode.rs")),
+        "src/workspace/unicode.rs is not what tests/support/unicode_tables.py prints"
+    );
+}
+
 /// Command lines the record does not hold (clusters of one-letter options, values that
 /// need quoting in the message, words that are not ASCII), asked of the Python's parser
 /// now and of the Rust: the same answer, the message included. Only under the pinned
@@ -305,6 +338,24 @@ fn the_whole_parser_agrees_with_the_python_beyond_the_record() {
         &["--editor=a=b=c"],
         &["--editor", ""],
         &["", ""],
+        // A negative number is a positional, and a digit is one of any script (the
+        // independent review of the implementation: these were read as options).
+        &["-\u{967}"],
+        &["-\u{967}", "--list"],
+        &["-.\u{663}"],
+        &["-\u{ff11}x"],
+        &["--run", "-\u{ff11}"],
+        &["-\u{b2}"],
+        &["-\u{2460}"],
+        // What `repr` escapes: everything that is not printable, by its code point.
+        &["--list=a\u{200b}b"],
+        &["--list=a\u{a0}b"],
+        &["--list=a\u{2028}b"],
+        &["--list=a\u{e000}b"],
+        &["--list=a\u{e0001}b"],
+        &["--list=\u{ad}\u{7f}\u{1b}\u{85}"],
+        &["--list=\u{3000} \u{feff}"],
+        &["--list=\u{378}"],
     ];
     let code = "import sys, json, io, contextlib; sys.path.insert(0, sys.argv[1])\n\
                 import os; os.environ['COLUMNS'] = '80'; os.environ['NO_COLOR'] = '1'\n\
@@ -956,6 +1007,69 @@ fn a_new_herdr_core_shell_is_typed_into_only_where_its_shell_is_established() {
         seen.calls["hc"].contains("\nsend\tt9\tmise run dev\t"),
         "{}",
         seen.calls["hc"]
+    );
+}
+
+/// A directory recorded once in another spelling (through a link to it, as a path zoxide
+/// gave may be) is the same workspace when it is opened again: the entry is this
+/// directory's own and is rewritten, not refused as "another directory" (found by the
+/// independent review of the implementation). A name recorded for what really is another
+/// directory, or for a link that leads elsewhere, is still not taken over.
+#[cfg(unix)]
+#[test]
+fn a_directory_recorded_in_another_spelling_is_reopened() {
+    let recorded_as = |target: &'static str| {
+        move |world: &World| {
+            isolated(world);
+            world.project("home/projects/alpha");
+            world.project("home/projects/beta");
+            std::fs::create_dir_all(world.root.join("home/links")).unwrap();
+            std::os::unix::fs::symlink(
+                world.root.join("home/projects").join(target),
+                world.root.join("home/links/one"),
+            )
+            .unwrap();
+            let session = ws::workspace::identity::session_name(
+                &world.root.join("home/projects/alpha"),
+                std::ffi::OsStr::new("alpha"),
+            )
+            .unwrap();
+            world.write(
+                "state/workspaces.json",
+                &format!(
+                    "{{\n \"version\": 1,\n \"workspaces\": {{\n  \"{session}\": {{\n   \"path\": \"{}\",\n   \"opened\": \"2026-12-01T10:00:00+00:00\"\n  }}\n }}\n}}\n",
+                    world.root.join("home/links/one").display()
+                ),
+            );
+        }
+    };
+    // The link is to this directory: opened, and the entry now holds the path as found.
+    let world = World::build("open-respelled", "same", &recorded_as("alpha"));
+    let seen = world.binary_alone("zsh", &["open", "alpha", "--cd"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let registry = std::fs::read_to_string(world.root.join("state/workspaces.json")).unwrap();
+    let alpha = world.root.join("home/projects/alpha").display().to_string();
+    assert!(
+        registry.contains(&format!("\"path\": \"{alpha}\"")) && !registry.contains("links/one"),
+        "{registry}"
+    );
+    // The link is to another directory: the name is that one's, and is not taken.
+    let world = World::build("open-respelled", "other", &recorded_as("beta"));
+    let file = world.root.join("state/workspaces.json");
+    let before = std::fs::read(&file).unwrap();
+    let seen = world.binary_alone("zsh", &["open", "alpha", "--cd"]);
+    assert_eq!(seen.code, 1, "{seen:#?}");
+    assert!(
+        seen.err
+            .contains("is already recorded for another directory"),
+        "{}",
+        seen.err
+    );
+    assert_eq!(seen.hand_back, "");
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        before,
+        "the registry was changed"
     );
 }
 

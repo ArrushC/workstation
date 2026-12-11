@@ -158,6 +158,93 @@ fn a_layout_that_cannot_be_transformed_with_confidence_is_refused_whole() {
         &panes(&[("logs", &["tail", "-f", "x"])]),
         "the layout has no pane named 'logs'",
     );
+    // What reading lines cannot follow is refused, never transformed on a guess (found
+    // by the independent review of the implementation: each of these was transformed).
+    let tab = |inner: &str| format!("layout {{\n    tab {{\n{inner}\n    }}\n}}\n");
+    for (source, word) in [
+        // A second node on the pane's line.
+        (
+            tab("        pane name=\"editor\"; pane name=\"other\" command=\"x\""),
+            "line 3 has a `;`",
+        ),
+        // Raw strings: their end is not a plain quote.
+        (
+            tab("        pane name=\"editor\" cwd=r#\"a \" { b\"#"),
+            "line 3 has a raw string",
+        ),
+        (
+            tab("        pane name=\"terminal\" cwd=r\"c:\\\"\n        pane name=\"editor\""),
+            "line 3 has a raw string",
+        ),
+        // A slashdash comments out the node after it: that pane is not a pane.
+        (
+            tab("        /- pane name=\"terminal\"\n        pane name=\"editor\""),
+            "line 3 has a slashdash",
+        ),
+        (
+            tab("        /-\n        pane name=\"editor\""),
+            "line 3 has a slashdash",
+        ),
+        // A node continued on the next line.
+        (
+            tab("        pane \\\n            name=\"editor\"\n        pane name=\"editor\""),
+            "line 3 has a line continuation",
+        ),
+        // A string open at the end of its line.
+        (
+            tab("        pane name=\"terminal\" cwd=\"a\n        pane name=\"editor\"\n\""),
+            "line 3 has a string that is not closed",
+        ),
+        // The layout block is closed before the pane: the pane is not in the layout.
+        (
+            "layout { }\ntab {\n    pane name=\"editor\"\n}\n".to_string(),
+            "holds more than the block's opening",
+        ),
+        (
+            "layout {\n}\ntab {\n    pane name=\"editor\"\n}\n".to_string(),
+            "the layout has no pane named 'editor'",
+        ),
+        (
+            "layout {\n    tab {\n        pane name=\"terminal\"\n    }\n".to_string(),
+            "the `layout {` block is not closed",
+        ),
+        (
+            "outer {\n    layout {\n        pane name=\"editor\"\n    }\n}\n".to_string(),
+            "is inside another block",
+        ),
+        // A second pane of the name after its parent's `{` on one line.
+        (
+            tab(
+                "        pane name=\"editor\"\n        pane split_direction=\"vertical\" { pane name=\"editor\" }",
+            ),
+            "line 4 names a pane 'editor' in a form this does not read",
+        ),
+        // A `}` inside a string does not end the pane's block: the `args` after it are
+        // the pane's own.
+        (
+            tab(
+                "        pane name=\"editor\" {\n            plugin location=\"}\"\n            args \"x\"\n        }",
+            ),
+            "already has arguments or a command in its block (line 5)",
+        ),
+    ] {
+        refused(&source, &editor, word);
+    }
+    // And what only looks like those is still transformed: a `;`, a `}`, a `/-`, a `\`
+    // and an `r"` inside a string or a comment are text.
+    let harmless = tab(
+        "        pane name=\"terminal\" cwd=\"a;b}c/-d\\\\e r\" // ; } /- \\ r\"x\"\n        /* ; } /- */ pane name=\"other\"\n        pane name=\"editor\"",
+    );
+    let ours = layout::inject(&harmless, CWD, &editor, false).unwrap();
+    assert!(
+        ours.contains("        pane name=\"editor\" command=\"hx\"\n"),
+        "{ours}"
+    );
+    assert_eq!(
+        ours.lines().count(),
+        harmless.lines().count() + 1,
+        "only the cwd was added"
+    );
     // Decided: a name on two panes is not "the first of them".
     refused(
         "layout {\n    tab {\n        pane name=\"editor\"\n        pane name=\"editor\" size=\"30%\"\n    }\n}\n",

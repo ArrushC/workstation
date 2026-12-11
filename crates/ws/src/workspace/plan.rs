@@ -78,6 +78,11 @@ pub struct Facts {
     pub layout: Layout,
     /// The state directory (a generated layout is written under it).
     pub state_dir: PathBuf,
+    /// What the registry records for this session name, when that is other text than
+    /// `path` and was found to resolve to this same directory. (The name is made from
+    /// the resolved path, so one name with two texts is nearly always one directory
+    /// reached two ways: through a link, or as zoxide spelled it.)
+    pub also: Vec<String>,
 }
 
 /// The zellij layout an open would create a session with.
@@ -86,8 +91,8 @@ pub struct Layout {
     /// As named: `--layout`, else the preference, else `dev`.
     pub name: String,
     /// The file it is, when it is one (a `.kdl` path, or `<name>.kdl` among zellij's
-    /// layouts), and its text or why that could not be read. Looked for only when
-    /// there are commands to put into it.
+    /// layouts), and its text or why that could not be read. Looked for only by an
+    /// open that would use zellij; needed only when there are commands to put into it.
     pub file: Option<(PathBuf, Result<String, String>)>,
 }
 
@@ -135,6 +140,11 @@ struct Entry {
     /// The name the session holder is given, when it is not the session name itself
     /// (herdr-core folds a name): no other recorded workspace may fold to the same one.
     held_as: Option<String>,
+    /// Other text for this same directory, established when the facts were gathered
+    /// (the registry's entry for this name, where it resolves to this directory though
+    /// it is spelled another way: recorded through a link, say). Such an entry is this
+    /// directory's own.
+    also: Vec<String>,
 }
 
 impl Entry {
@@ -149,6 +159,7 @@ impl Entry {
         match registry.path_of(&self.session) {
             None => {}
             Some(Some(recorded)) if recorded == self.path => {}
+            Some(Some(recorded)) if self.also.iter().any(|known| known == recorded) => {}
             Some(recorded) => return Err(registry::taken(&self.session, recorded, &self.path)),
         }
         if let Some(held_as) = &self.held_as {
@@ -179,6 +190,8 @@ struct Directory {
     editor: Option<String>,
     /// The shell can be handed the `cd`; otherwise it is printed.
     hand_back: bool,
+    /// A task `--run` named: nothing here starts it, and that is said.
+    unrun: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,6 +199,8 @@ struct Tab {
     entry: Entry,
     path: PathBuf,
     argv: Vec<String>,
+    /// A task `--run` named: nothing here starts it, and that is said.
+    unrun: Option<String>,
 }
 
 /// This terminal is the workspace's own: it is recorded as opened, and said.
@@ -361,6 +376,7 @@ fn common(facts: &Facts, held_as: Option<String>) -> Result<(Entry, String, Pref
         session,
         path: path.to_string(),
         held_as,
+        also: facts.also.clone(),
     };
     let registry = match &facts.registry {
         Ok(registry) => registry.as_ref(),
@@ -419,6 +435,7 @@ pub fn validate(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                     argv: ["wezterm", "cli", "spawn", "--cwd", &path]
                         .map(str::to_string)
                         .to_vec(),
+                    unrun: open.run.clone(),
                 })));
             }
             if open.tab && facts.windows_terminal {
@@ -428,6 +445,7 @@ pub fn validate(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                     argv: ["wt", "-w", "0", "new-tab", "-d", &path]
                         .map(str::to_string)
                         .to_vec(),
+                    unrun: open.run.clone(),
                 })));
             }
             let why = if facts.windows {
@@ -445,6 +463,7 @@ pub fn validate(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                 why,
                 editor: preferences.editor,
                 hand_back: facts.hand_back,
+                unrun: open.run.clone(),
             })))
         }
         Mux::Hc => herdr_core(open, facts),
@@ -470,12 +489,7 @@ fn zellij(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
     let state = live.get(&name).map(|session| session.state);
     if state == Some("current") || inside == Some(name.as_str()) {
         if !recorded_as_ours(facts, &entry) {
-            return Err(not_ours(
-                "this zellij session,",
-                &name,
-                &path,
-                "you are in it",
-            ));
+            return Err(not_ours("this zellij session,", &name, &path, None));
         }
         return Ok(Plan(Inner::Already(Already {
             entry,
@@ -489,7 +503,7 @@ fn zellij(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                 "a zellij session",
                 &name,
                 &path,
-                &format!("zellij attach {name}"),
+                Some(&format!("zellij attach {name}")),
             ));
         }
         let mut notes = vec![if state == "exited" {
@@ -579,18 +593,33 @@ fn zellij(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
 fn recorded_as_ours(facts: &Facts, entry: &Entry) -> bool {
     matches!(
         &facts.registry,
-        Ok(Some(registry)) if registry.path_of(&entry.session) == Some(Some(entry.path.as_str()))
+        Ok(Some(registry)) if registry
+            .path_of(&entry.session)
+            .flatten()
+            .is_some_and(|recorded| recorded == entry.path || entry.also.iter().any(|known| known == recorded))
     )
 }
 
 /// A live session of this workspace's name that nothing records as this project's is
-/// not adopted and not attached to (decision H10).
-fn not_ours(holder: &str, name: &str, path: &str, attach: &str) -> Refusal {
+/// not adopted and not attached to (decision H10). `attach` is how the person attaches to
+/// it themselves, or `None` when this terminal is that session.
+///
+/// What "records" means: the registry has this name for this directory. Every form of
+/// `open` writes that, `--cd` and `--tab` included (the registry has no field for "a
+/// session was made", and no new schema is introduced), so an entry says "this directory
+/// was opened under this name here", which is necessary for an attach and is not proof
+/// of who made the session. That is why this refusal does not offer `--cd` as a way on.
+fn not_ours(holder: &str, name: &str, path: &str, attach: Option<&str>) -> Refusal {
+    let way = match attach {
+        Some(attach) => format!(
+            "It is not attached to on a guess. If it is yours, attach to it yourself \
+             ({attach}); if it is not, end it and run ws open again"
+        ),
+        None => "You are in it; nothing was recorded or changed".to_string(),
+    };
     Refusal(format!(
         "{holder} named {name} is live, and nothing records that it is this project's \
-         ({path}): this program did not make it, or the registry no longer says so. It is \
-         not attached to on a guess. If it is yours, attach to it yourself ({attach}); if \
-         not, end it or open this project another way (ws open --cd)"
+         ({path}): this program did not make it, or the registry no longer says so. {way}"
     ))
 }
 
@@ -619,12 +648,7 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
     match live.get(&name) {
         Some(session) if session.state == "current" => {
             if !recorded_as_ours(facts, &entry) {
-                return Err(not_ours(
-                    "this herdr-core terminal,",
-                    &name,
-                    &path,
-                    "you are in it",
-                ));
+                return Err(not_ours("this herdr-core terminal,", &name, &path, None));
             }
             Ok(Plan(Inner::Already(Already {
                 entry,
@@ -644,7 +668,7 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                     "a herdr-core terminal",
                     &name,
                     &path,
-                    &format!("hc attach {name}"),
+                    Some(&format!("hc attach {name}")),
                 ));
             }
             notes.push(format!(

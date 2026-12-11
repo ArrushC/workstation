@@ -91,7 +91,16 @@ impl Registry {
     /// Record `session` for `path`, opened at `opened`: in its place when it is already
     /// there for this directory (its other members go, as the Python's writer drops
     /// them), last otherwise. A name recorded for another directory is not taken over.
-    fn remember(&mut self, session: &str, path: &str, opened: &str) -> Result<(), String> {
+    /// `also` is other text the caller has established to be this same directory (an
+    /// entry written through a link to it, say): an entry holding one of those is this
+    /// directory's own, and is rewritten with `path`.
+    fn remember(
+        &mut self,
+        session: &str,
+        path: &str,
+        also: &[String],
+        opened: &str,
+    ) -> Result<(), String> {
         let entry = vec![
             ("path".to_string(), Json::String(path.to_string())),
             ("opened".to_string(), Json::String(opened.to_string())),
@@ -102,7 +111,9 @@ impl Registry {
                     .iter()
                     .find(|(name, _)| name == "path")
                     .and_then(|(_, value)| value.as_str());
-                if recorded != Some(path) {
+                let same = recorded == Some(path)
+                    || recorded.is_some_and(|recorded| also.iter().any(|known| known == recorded));
+                if !same {
                     return Err(taken(session, recorded, path));
                 }
                 *members = entry;
@@ -131,8 +142,8 @@ pub fn taken(session: &str, recorded: Option<&str>, path: &str) -> String {
     match recorded {
         Some(recorded) => format!(
             "the workspace name {session} is already recorded for another directory \
-             ({recorded}), and {path} would take it over. Nothing was changed. If the two \
-             are one project that moved, remove that entry from the registry yourself"
+             ({recorded}), and {path} would take it over. Nothing was changed. If that \
+             entry is stale, remove it from the registry yourself"
         ),
         None => format!(
             "the workspace name {session} is recorded with no directory, so whose it is \
@@ -212,7 +223,8 @@ pub fn read(file: &Path) -> (Found, fs::Fingerprint) {
                 None,
             );
         }
-        Ok(meta) if !meta.is_file() => {
+        // (Through a link, as the Python reads and replaces it.)
+        Ok(_) if !std::fs::metadata(file).is_ok_and(|meta| meta.is_file()) => {
             return (
                 Found::Refused("it is not a file".to_string()),
                 fs::fingerprint(file, None),
@@ -273,6 +285,19 @@ pub fn record_at(
     check: &dyn Fn(Option<&Registry>) -> Result<(), String>,
     meanwhile: &mut dyn FnMut(u32),
 ) -> Result<(), String> {
+    record_also_at(file, session, path, &[], opened, check, meanwhile)
+}
+
+/// `record_at`, where `also` is other text established to be this same directory.
+pub fn record_also_at(
+    file: &Path,
+    session: &str,
+    path: &str,
+    also: &[String],
+    opened: &str,
+    check: &dyn Fn(Option<&Registry>) -> Result<(), String>,
+    meanwhile: &mut dyn FnMut(u32),
+) -> Result<(), String> {
     for attempt in 1..=ATTEMPTS {
         let (found, seen) = read(file);
         let mut registry = match found {
@@ -288,7 +313,7 @@ pub fn record_at(
             }
             Found::Refused(why) => return Err(refused(file, &why)),
         };
-        registry.remember(session, path, opened)?;
+        registry.remember(session, path, also, opened)?;
         let bytes = registry.bytes().map_err(|why| refused(file, &why))?;
         meanwhile(attempt);
         // The temporary file is written and flushed first; the look is the last thing
@@ -325,12 +350,14 @@ fn read_fingerprint(file: &Path) -> fs::Fingerprint {
 pub fn record(
     session: &str,
     path: &str,
+    also: &[String],
     check: &dyn Fn(Option<&Registry>) -> Result<(), String>,
 ) -> Result<(), String> {
-    record_at(
+    record_also_at(
         &file()?,
         session,
         path,
+        also,
         &time::now_iso(),
         check,
         &mut |_| {},

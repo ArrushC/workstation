@@ -69,9 +69,10 @@ fn env(world: &World, line: &str) {
 }
 
 fn json_path(world: &World, path: &str) -> String {
-    world
-        .root
-        .join(path)
+    // With the system's own separators throughout (a `/` joined whole would leave a
+    // Windows path half one and half the other).
+    path.split('/')
+        .fold(world.root.clone(), |so_far, part| so_far.join(part))
         .display()
         .to_string()
         .replace('\\', "\\\\")
@@ -2163,6 +2164,16 @@ fn the_picker_is_asked_by_row_number(ours: &str) {
     assert!(!asked.contains("open --preview"), "{asked}");
 }
 
+/// A record of the Python's, with `hc run` asked for its answer as JSON: what the Rust
+/// starts when it will type into what is made (it needs the address; `hc run` prints
+/// text when piped unless asked).
+fn asks_for_json(theirs: &str) -> String {
+    theirs.replace(
+        "run\t--bg\t--keep\t--no-parent\t--name\t",
+        "run\t--bg\t--keep\t--no-parent\t--json\t--name\t",
+    )
+}
+
 fn without_stderr(transcript: &str) -> String {
     let err = section(transcript, "stderr");
     transcript.replacen(&format!("--- stderr\n{err}"), "", 1)
@@ -2175,12 +2186,16 @@ fn expectation(name: &str) -> Expect {
     let registry = "is left as it is and nothing was opened";
     match name {
         // --- typed lines: into the terminal `hc run` made, by its address (the stand-in's
-        // answer says t9), never by the name; everything else as recorded.
+        // answer says t9), never by the name, and `hc run` is asked for its answer as
+        // JSON (it prints text when piped otherwise); everything else as recorded.
         "hc-create-editor-and-task"
         | "hc-create-from-preferences"
-        | "hc-create-editor-with-a-quote" => {
-            Rewritten(|theirs| theirs.replace("send\talpha-<digits>\t", "send\tt9\t"))
-        }
+        | "hc-create-editor-with-a-quote" => Rewritten(|theirs| {
+            asks_for_json(theirs).replace("send\talpha-<digits>\t", "send\tt9\t")
+        }),
+        // A creation that would have typed and failed before it could: as recorded, but
+        // for the JSON asked of `hc run`.
+        "hc-run-fails" => Rewritten(asks_for_json),
         "hc-send-fails" => Check(|ours| {
             assert!(
                 ours.starts_with("# ws") && ours.contains("\nexit: 1\n"),
@@ -2395,16 +2410,17 @@ fn the_rust_opens_as_the_records_say_or_as_was_decided() {
 /// The table above cannot drift from the records: every record that says it is not a
 /// requirement as it stands has an expectation of its own (it is never held to plain
 /// equality with what was decided against), and the only records held to anything but
-/// equality without saying so are the two named here, each a difference stated in the
-/// evidence.
+/// equality without saying so are the three named here, each a difference stated in
+/// the evidence.
 #[test]
 fn every_record_that_is_not_a_requirement_has_its_own_expectation() {
     for case in CASES {
         let same = matches!(expectation(case.name), Expect::Same);
         match case.name {
             // A failed background create is said (the Python is silent); a file that
-            // does not parse is said once, in this parser's words.
-            "zellij-create-background-fails" | "cd-broken-preferences" => {
+            // does not parse is said once, in this parser's words; `hc run` is asked for
+            // JSON when its answer's address will be needed.
+            "zellij-create-background-fails" | "cd-broken-preferences" | "hc-run-fails" => {
                 assert!(case.historical.is_empty() && !same, "{}", case.name)
             }
             _ => assert_eq!(

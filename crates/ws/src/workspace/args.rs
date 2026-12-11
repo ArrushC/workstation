@@ -14,6 +14,7 @@
 //! (Until stage 2.4b this file read only the plain forms and said "not sure" of the
 //! rest, which were then forwarded to the Python. Nothing is forwarded now.)
 
+use super::unicode;
 use std::ffi::OsString;
 
 /// What `ws open` was asked, option by option.
@@ -217,11 +218,12 @@ fn readings(word: &str) -> Option<Vec<Reading>> {
         return Some(found);
     }
     // `-1`, `-.5`: a negative number is a positional (this parser has no option that
-    // looks like one). A word with a space in it is a positional too.
+    // looks like one). A word with a space in it is a positional too. The rule is
+    // argparse's `-\.?\d` on a `str`, where `\d` is a decimal digit of any script.
     let mut after = word.chars().skip(1);
     let number = match after.next() {
-        Some('.') => after.next().is_some_and(|c| c.is_ascii_digit()),
-        Some(c) => c.is_ascii_digit(),
+        Some('.') => after.next().is_some_and(unicode::is_digit),
+        Some(c) => unicode::is_digit(c),
         None => false,
     };
     if number || word.contains(' ') {
@@ -236,7 +238,7 @@ fn readings(word: &str) -> Option<Vec<Reading>> {
 
 /// A string as Python's `repr` writes it, for the one message that quotes a value
 /// (`ignored explicit argument 'x'`): `'` around it, or `"` when it holds a `'` and no
-/// `"`; a backslash, the quote and the control characters escaped.
+/// `"`; a backslash, the quote and what is not printable escaped.
 pub(crate) fn python_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
@@ -254,12 +256,13 @@ pub(crate) fn python_repr(text: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\x{:02x}", c as u32));
-            }
-            c if (0x80..0xa0).contains(&(c as u32)) || c as u32 == 0xad => {
-                out.push_str(&format!("\\x{:02x}", c as u32));
-            }
+            // What is not printable (`str.isprintable`) is an escape of its code point,
+            // as short as holds it.
+            c if unicode::not_printable(c) => match c as u32 {
+                code @ ..=0xff => out.push_str(&format!("\\x{code:02x}")),
+                code @ ..=0xffff => out.push_str(&format!("\\u{code:04x}")),
+                code => out.push_str(&format!("\\U{code:08x}")),
+            },
             c => out.push(c),
         }
     }

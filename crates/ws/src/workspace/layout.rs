@@ -12,6 +12,13 @@
 //!   the Python guessed): a name that is on more than one pane, a pane that already has
 //!   a command or arguments, and a "pane" that is inside a comment is not a pane at all
 //!   (the Python took the first line that looked like one, a commented one included).
+//! - And it refuses the KDL that reading lines cannot follow: a raw string (`r"…"`,
+//!   `r#"…"#`), a string that is not closed on its line, a slashdash (`/-`, which
+//!   comments out the node after it), a line continuation (`\`), a `;` (a second node on
+//!   a line) inside the layout block, anything after `layout {` on its line, and a pane
+//!   named on a line that does not begin with it. A pane is looked for only inside the
+//!   `layout { … }` block, whose end is found by counting braces that are neither in a
+//!   string nor in a comment.
 //! - A layout it does not understand is refused, with the layout's own file named; it is
 //!   never half-changed.
 //!
@@ -34,6 +41,8 @@ struct PaneLine<'a> {
     /// After `name="…"`, before a `{` or a comment, without trailing space.
     rest: &'a str,
     brace: bool,
+    /// The column of `name="…"` in the line.
+    name_at: usize,
 }
 
 /// `line` as a pane named `name`, or nothing: the Python's
@@ -75,6 +84,7 @@ fn pane_line<'a>(line: &'a str, name: &str) -> Option<PaneLine<'a>> {
             _ => continue,
         };
         return Some(PaneLine {
+            name_at: indent.len() + "pane".len() + at,
             indent,
             attrs,
             rest: rest.trim_end_matches(char::is_whitespace),
@@ -84,16 +94,20 @@ fn pane_line<'a>(line: &'a str, name: &str) -> Option<PaneLine<'a>> {
     None
 }
 
-/// For each line, whether it begins inside a `/* … */` comment, and for a line that is
-/// not, the column from which the rest of it is comment (a `//`, or a `/*` that is not
-/// closed on the line). Strings are skipped, so a `//` inside one is not a comment.
-fn commented(lines: &[&str]) -> Vec<(bool, usize)> {
+/// Each line as its structure only: what is comment is taken off (a `/* … */` becomes
+/// spaces, a `//` ends the line) and what is inside a string becomes spaces between its
+/// quotes, byte for byte, so a column in a line is the same column in its structure.
+/// Braces, `;` and words are then read from this, never from the text of a string or a
+/// comment.
+///
+/// `Err` names the KDL this does not follow, with its line.
+fn structure(lines: &[&str]) -> Result<Vec<String>, String> {
     let mut depth = 0usize;
     let mut out = Vec::with_capacity(lines.len());
-    for line in lines {
-        let begins_inside = depth > 0;
-        let mut from = line.len();
+    for (number, line) in lines.iter().enumerate() {
+        let number = number + 1;
         let bytes = line.as_bytes();
+        let mut kept: Vec<u8> = Vec::with_capacity(bytes.len());
         let mut at = 0;
         let mut in_string = false;
         while at < bytes.len() {
@@ -101,39 +115,87 @@ fn commented(lines: &[&str]) -> Vec<(bool, usize)> {
             if depth > 0 {
                 if two == Some(b"*/") {
                     depth -= 1;
+                    kept.extend(b"  ");
                     at += 2;
                 } else if two == Some(b"/*") {
                     depth += 1;
+                    kept.extend(b"  ");
                     at += 2;
                 } else {
+                    kept.push(b' ');
                     at += 1;
                 }
             } else if in_string {
                 match bytes[at] {
-                    b'\\' => at += 2,
+                    b'\\' if at + 1 < bytes.len() => {
+                        kept.extend(b"  ");
+                        at += 2;
+                    }
                     b'"' => {
                         in_string = false;
+                        kept.push(b'"');
                         at += 1;
                     }
-                    _ => at += 1,
+                    _ => {
+                        kept.push(b' ');
+                        at += 1;
+                    }
                 }
             } else if two == Some(b"/*") {
-                from = from.min(at);
                 depth += 1;
+                kept.extend(b"  ");
                 at += 2;
             } else if two == Some(b"//") {
-                from = from.min(at);
                 break;
-            } else {
-                if bytes[at] == b'"' {
-                    in_string = true;
+            } else if two == Some(b"/-") {
+                return Err(format!(
+                    "line {number} has a slashdash (`/-`), which comments out what follows \
+                     it: this does not follow that"
+                ));
+            } else if bytes[at] == b'\\' {
+                return Err(format!(
+                    "line {number} has a line continuation (`\\`): this reads a layout a \
+                     line at a time"
+                ));
+            } else if bytes[at] == b'"' {
+                // `r"…"` and `r#"…"#` are raw strings, whose end is not a plain quote.
+                let before = &bytes[..at];
+                let hashes = before.iter().rev().take_while(|b| **b == b'#').count();
+                let lead = &before[..before.len() - hashes];
+                let raw = lead.last() == Some(&b'r')
+                    && !lead[..lead.len() - 1]
+                        .last()
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b >= 0x80);
+                if raw {
+                    return Err(format!(
+                        "line {number} has a raw string (r\"…\"): this does not read those"
+                    ));
                 }
+                in_string = true;
+                kept.push(b'"');
+                at += 1;
+            } else {
+                kept.push(bytes[at]);
                 at += 1;
             }
         }
-        out.push((begins_inside, from));
+        if in_string {
+            return Err(format!(
+                "line {number} has a string that is not closed on that line"
+            ));
+        }
+        // Only whole strings and comments were replaced, each byte by a space.
+        out.push(String::from_utf8(kept).expect("code bytes are kept whole"));
     }
-    out
+    Ok(out)
+}
+
+/// How many blocks a line opens, less how many it closes: from its structure.
+fn braces(structure: &str) -> (usize, usize) {
+    (
+        structure.matches('{').count(),
+        structure.matches('}').count(),
+    )
 }
 
 fn starts(line: &str, word: &str) -> bool {
@@ -157,15 +219,9 @@ pub fn inject(
     let text = layout.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
     let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let comments = commented(&borrowed);
-    // A line's own text, with what is comment on it taken off, or nothing for a line
-    // that begins inside a comment.
-    let live = |at: usize| -> &str {
-        match comments[at] {
-            (true, _) => "",
-            (false, from) => &borrowed[at][..from],
-        }
-    };
+    let structure = structure(&borrowed)?;
+    // A line's structure: no comment, no string's text.
+    let live = |at: usize| -> &str { &structure[at] };
     let root = (0..borrowed.len())
         .find(|at| {
             let body = live(*at).trim_start_matches(char::is_whitespace);
@@ -176,27 +232,90 @@ pub fn inject(
             })
         })
         .ok_or("no `layout {` block")?;
-    let stop = (0..borrowed.len())
+    // The root is a block of the file itself, and its line holds its opening and nothing
+    // else: the `cwd` goes on the line after it.
+    let before: (usize, usize) = (0..root)
+        .map(|at| braces(live(at)))
+        .fold((0, 0), |sum, line| (sum.0 + line.0, sum.1 + line.1));
+    if before.0 != before.1 {
+        return Err(format!(
+            "`layout {{` (line {}) is inside another block",
+            root + 1
+        ));
+    }
+    let after_open = live(root)
+        .split_once('{')
+        .map_or("", |(_, after)| after.trim());
+    if !after_open.is_empty() {
+        return Err(format!(
+            "the `layout {{` line (line {}) holds more than the block's opening",
+            root + 1
+        ));
+    }
+    // Where the layout block ends: the line that closes it.
+    let mut depth = 0usize;
+    let mut end = None;
+    for at in root..borrowed.len() {
+        let (opens, closes) = braces(live(at));
+        depth += opens;
+        if closes >= depth {
+            end = Some(at);
+            break;
+        }
+        depth -= closes;
+    }
+    let end = end.ok_or("the `layout {` block is not closed")?;
+    let stop = (root..end)
         .find(|at| {
             starts(live(*at), "swap_tiled_layout") || starts(live(*at), "swap_floating_layout")
         })
-        .unwrap_or(borrowed.len());
+        .unwrap_or(end);
+    if let Some(at) = (root..stop).find(|at| live(*at).contains(';')) {
+        return Err(format!(
+            "line {} has a `;` (a second node on one line): this reads a layout a line at \
+             a time",
+            at + 1
+        ));
+    }
+    // `name="NAME"` at a column of a line, as structure: a property, not text in a string.
+    let named_at = |at: usize, name: &str, column: usize| {
+        let blank = format!("name=\"{}\"", " ".repeat(name.len()));
+        live(at).get(column..column + blank.len()) == Some(blank.as_str())
+    };
     let mut changes: Vec<(usize, String)> = Vec::new();
     for (name, argv) in panes {
         let Some((program, rest_args)) = argv.split_first() else {
             return Err(format!("the command for the pane {name:?} is empty"));
         };
-        // Every line that is a pane of this name, comments apart.
+        // Every line that is a pane of this name: a `pane` that is not comment, with the
+        // name as a property of it.
         let matching: Vec<usize> = (root + 1..stop.max(root + 1))
-            .filter(|at| !comments[*at].0)
-            .filter(|at| pane_line(borrowed[*at], name).is_some())
-            // A `pane` that is itself after a comment's start on its line is comment.
+            .filter(|at| starts(live(*at), "pane"))
             .filter(|at| {
-                let indent = borrowed[*at].len()
-                    - borrowed[*at].trim_start_matches(char::is_whitespace).len();
-                indent < comments[*at].1
+                pane_line(borrowed[*at], name)
+                    .is_some_and(|found| named_at(*at, name, found.name_at))
             })
             .collect();
+        // The name also on a line that is not such a pane line (a pane after its parent's
+        // `{`, say): a second pane of the name, in a form reading lines does not follow.
+        // (With no pane line at all it is the Python's "no pane named", below.)
+        let needle = format!("name=\"{name}\"");
+        if let Some(at) = (root + 1..stop.max(root + 1)).find(|at| {
+            !matching.is_empty()
+                && !matching.contains(at)
+                && live(*at)
+                    .split(|c: char| !word_char(c))
+                    .any(|word| word == "pane")
+                && borrowed[*at]
+                    .match_indices(&needle)
+                    .any(|(column, _)| named_at(*at, name, column))
+        }) {
+            return Err(format!(
+                "line {} names a pane '{name}' in a form this does not read (a pane line is \
+                 `pane … name=\"{name}\" …` on a line of its own)",
+                at + 1
+            ));
+        }
         let at = match matching.as_slice() {
             [] => return Err(format!("the layout has no pane named '{name}'")),
             [one] => *one,
@@ -238,7 +357,7 @@ pub fn inject(
         if found.brace {
             // The pane's own block: it must not already give the pane arguments.
             let mut depth = 1usize;
-            for below in at + 1..borrowed.len() {
+            for below in at + 1..=end {
                 let line = live(below);
                 if depth == 1 && (starts(line, "args") || starts(line, "command")) {
                     return Err(format!(
@@ -247,8 +366,9 @@ pub fn inject(
                         below + 1
                     ));
                 }
-                depth += line.matches('{').count();
-                depth = depth.saturating_sub(line.matches('}').count());
+                let (opens, closes) = braces(line);
+                depth += opens;
+                depth = depth.saturating_sub(closes);
                 if depth == 0 {
                     break;
                 }

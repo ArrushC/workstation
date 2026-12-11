@@ -391,7 +391,12 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   the file, after 2.6). herdr-core: a line is typed only into the terminal `hc run` made, by the
   address it printed (`hc send <address>`), and only where herdr-core's own `config.toml` sets
   `shell` to sh, bash, zsh, dash or ksh (its rule, from its 0.1.22 docs; never `$SHELL`); a live
-  session with no registry entry for this directory is refused, not adopted. Windows: a path is
+  session with no registry entry for this directory is refused, not adopted (an entry is written
+  by every open, `--cd` included: necessary evidence, never proof; `plan::not_ours`). The
+  executor looks again (the directory, what is live) before the registry is written, and
+  `hc run` gets `--json` when its answer's address will be needed. `layout::inject` reads lines,
+  over `layout::structure` (strings and comments blanked): what that cannot follow is refused,
+  never guessed. `workspace/unicode.rs` is generated (`tests/support/unicode_tables.py`). Windows: a path is
   opened only inside `identity::windows_boundary` (local drive, under 260 UTF-16 units, not asked
   for as `\\?\`). The Python's behaviour is on record (`tests/open_reference.rs`: 136 cases,
   `fixtures/phase2/open_reference/*.snap` written only by `WS_BLESS_REFERENCE=1` from the

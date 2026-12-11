@@ -39,7 +39,7 @@ pub fn read_only(form: &Form) -> ExitCode {
         Form::Preview(project) => preview(project),
         Form::Names => listing(true),
         Form::List => listing(false),
-        // Not read-only: never reached (`args::read_only` gives only the three above).
+        // Not read-only: never reached (`run` sends only the three above here).
         Form::Prefs | Form::Open => return ExitCode::from(70),
     };
     let out = match out {
@@ -473,9 +473,6 @@ pub fn projects() -> Result<Vec<Named>, String> {
 
 // --- the whole command (stage 2.4b) -------------------------------------------------------
 
-/// Everything about one open that deciding needs, gathered here and nowhere else: every
-/// line is a read. Nothing is written, started (but for the questions a tool is asked)
-/// or handed back.
 /// The zellij layout a new session would be created with: `--layout`, else the
 /// preference, else `dev`; and, when it is wanted as a file, the file and its text. As
 /// the Python finds it: a name ending `.kdl` is a path (`~` expanded); any other is
@@ -517,6 +514,9 @@ fn zellij_layout(
     super::plan::Layout { name, file }
 }
 
+/// Everything about one open that deciding needs, gathered here and nowhere else: every
+/// line is a read. Nothing is written, started (but for the questions a tool is asked)
+/// or handed back.
 pub fn gather(
     project: &Project,
     asked: Option<OsString>,
@@ -526,6 +526,23 @@ pub fn gather(
     let with_sessions = !(open.cd || open.tab);
     use super::{prefs as preferences, registry};
     let session = identity::of(project);
+    let resolved = real(&project.path);
+    let recorded = registry::file().and_then(|file| registry::load(&file));
+    // The registry's own text for this name, where it is not this path's and is found to
+    // be this same directory (read-only: two paths are resolved and compared).
+    let also: Vec<String> = match (&recorded, &session) {
+        (Ok(Some(registry)), Ok(session)) => registry
+            .path_of(session)
+            .flatten()
+            .filter(|text| Some(*text) != project.path.to_str())
+            .filter(|text| {
+                let other = Path::new(text);
+                other.is_dir() && real(other) == resolved
+            })
+            .map(|text| vec![text.to_string()])
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
     let mux = sessions::mux(Some(prefs));
     let typed = preferences::typed(&project_prefs(prefs, &project.path));
     let on_path = |tool: &str| process::which(tool).is_some();
@@ -533,12 +550,16 @@ pub fn gather(
     super::plan::Facts {
         label: project.label().to_string_lossy().into_owned(),
         path: project.path.clone(),
-        established: identity::established(asked.as_deref(), &project.path),
+        // The boundary is drawn on the path as it is held and on what it resolves to
+        // (a path zoxide gave may be a link to somewhere the boundary leaves out).
+        established: identity::established(asked.as_deref(), &project.path)
+            .and_then(|()| identity::established(None, &resolved)),
         asked,
         session,
         is_directory: project.path.is_dir(),
         mux,
-        registry: registry::file().and_then(|file| registry::load(&file)),
+        also,
+        registry: recorded,
         wezterm: set("WEZTERM_PANE") && on_path("wezterm"),
         windows_terminal: set("WT_SESSION") && on_path("wt"),
         hand_back: crate::core::handback::there(),
