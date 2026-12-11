@@ -19,9 +19,10 @@
 use std::path::Path;
 use std::process::Command;
 
-use super::{Directory, Entry, Inner, Plan, Tab};
+use super::{Already, Directory, Entry, HcAttach, HcCreate, Inner, Plan, Tab};
 use crate::core::{handback, process, term};
 use crate::workspace::registry::{self, Registry};
+use crate::workspace::sessions::{self, Live, Mux};
 
 /// The one door to the world. Each method is one effect or one read-only look.
 pub trait Effects {
@@ -46,6 +47,25 @@ pub trait Effects {
     fn run(&mut self, argv: &[String], cwd: Option<&Path>) -> i32;
     /// The project's own mise tasks, to list. Read-only (`mise tasks ls --local --json`).
     fn tasks(&mut self, path: &Path) -> (Vec<(String, String)>, String);
+    /// What is live now in what holds workspaces. Read-only; asked again before a
+    /// session is made or attached to.
+    fn live(&mut self, mux: Mux) -> Live;
+    /// Start a program and take what it prints: for the one that makes a session (its
+    /// answer says which terminal it made) and the one that types a line into it. At
+    /// most `seconds`.
+    fn capture(&mut self, argv: &[String], seconds: u64) -> Captured;
+    /// Give this process over to a program (attach to a session): it does not come back
+    /// but to say the program could not be started, or, where processes are not replaced
+    /// (Windows, `WS_NO_EXEC=1`), with its exit status.
+    fn hand_over(&mut self, argv: &[String], cwd: &Path) -> i32;
+}
+
+/// What a captured program came to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Captured {
+    pub code: i32,
+    pub out: String,
+    pub err: String,
 }
 
 /// What `carry_out` came to: the exit status.
@@ -56,6 +76,9 @@ pub fn carry_out(plan: Plan, effects: &mut dyn Effects) -> Outcome {
     match plan.0 {
         Inner::Directory(plan) => directory(plan, effects),
         Inner::Tab(plan) => tab(plan, effects),
+        Inner::Already(plan) => already(plan, effects),
+        Inner::HcCreate(plan) => hc_create(plan, effects),
+        Inner::HcAttach(plan) => hc_attach(plan, effects),
     }
 }
 
@@ -136,6 +159,189 @@ fn tab(plan: Tab, effects: &mut dyn Effects) -> Outcome {
     effects.run(&plan.argv, None)
 }
 
+fn already(plan: Already, effects: &mut dyn Effects) -> Outcome {
+    if !record(&plan.entry, effects) {
+        return 1;
+    }
+    effects.say(&plan.line);
+    0
+}
+
+/// The address of the terminal `hc run` made, from what it printed: with its output
+/// taken it prints the new terminal as JSON, `address` being "this terminal forever on
+/// this core" (herdr-core 0.1.22, `RunResult`). Nothing else is believed to be one: an
+/// address is `t` and letters and digits, with a machine's name and `/` before it when
+/// the terminal is on another machine.
+fn made_address(out: &str) -> Option<String> {
+    let doc: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    let address = doc.get("address")?.as_str()?;
+    let plain = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    };
+    let terminal = address.rsplit('/').next()?;
+    (terminal.starts_with('t')
+        && address.split('/').all(plain)
+        && address.matches('/').count() <= 1)
+        .then(|| address.to_string())
+}
+
+/// The shell `hc run` says it started, when it says (`argv` of its answer).
+fn made_shell(out: &str) -> Option<String> {
+    let doc: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    let program = doc.get("argv")?.as_array()?.first()?.as_str()?;
+    Path::new(program)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().trim_start_matches('-').to_string())
+}
+
+fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
+    if !record(&plan.entry, effects) {
+        return 1;
+    }
+    if !effects.still_a_directory(&plan.path) {
+        return gone(&plan.path, effects);
+    }
+    // Looked at again: the plan was made for a name that was not live.
+    match effects.live(Mux::Hc) {
+        Live::Known(live) if !live.contains_key(&plan.name) => {}
+        Live::Known(_) => {
+            effects.fail(&format!(
+                "a herdr-core terminal named {} appeared while this was being opened: it \
+                 was not made by this run, and nothing was created, typed or attached to. \
+                 The workspace was recorded; run ws open again",
+                plan.name
+            ));
+            return 1;
+        }
+        Live::Unknown(why) => {
+            effects.fail(&format!(
+                "{why}. The workspace was recorded; nothing was created or attached to"
+            ));
+            return 1;
+        }
+    }
+    for note in &plan.notes {
+        effects.say(note);
+    }
+    let path = &plan.entry.path;
+    effects.say(&format!(
+        "creating {} in {path}: a herdr-core shell (ctrl+\\ detaches; it keeps running)",
+        plan.name
+    ));
+    let argv: Vec<String> = [
+        "hc",
+        "run",
+        "--bg",
+        "--keep",
+        "--no-parent",
+        "--name",
+        &plan.name,
+        "--cwd",
+        path,
+    ]
+    .map(str::to_string)
+    .to_vec();
+    let made = effects.capture(&argv, 30);
+    if made.code != 0 {
+        let said = if made.err.trim().is_empty() {
+            made.out.trim()
+        } else {
+            made.err.trim()
+        };
+        effects.fail(&format!("hc run failed: {said}"));
+        return 1;
+    }
+    if !plan.typed.is_empty() {
+        // Typed into the terminal this run made, by the address `hc run` gave for it:
+        // never into a terminal found afterwards by its name.
+        let Some(address) = made_address(&made.out) else {
+            effects.fail(&format!(
+                "hc run made the shell {} and did not say which terminal it is, so \
+                 nothing was typed into it (not the editor, not the task). The shell is \
+                 running: `ws open` attaches to it",
+                plan.name
+            ));
+            return 1;
+        };
+        if let Some(shell) = made_shell(&made.out)
+            && !sessions::POSIX_SHELLS.contains(&shell.as_str())
+        {
+            effects.fail(&format!(
+                "hc run started {shell} in the new shell {}, not the shell herdr-core's \
+                 config names: nothing was typed into it. The shell is running: `ws open` \
+                 attaches to it",
+                plan.name
+            ));
+            return 1;
+        }
+        for (done, line) in plan.typed.iter().enumerate() {
+            effects.say(&format!("  types: {line}"));
+            let sent = effects.capture(&["hc", "send", &address, line].map(str::to_string), 30);
+            if sent.code != 0 {
+                let said = if sent.err.trim().is_empty() {
+                    sent.out.trim()
+                } else {
+                    sent.err.trim()
+                };
+                effects.fail(&format!(
+                    "that line could not be typed into {address} ({said}). The shell {} \
+                     was created; {done} of {} lines were typed; it was not attached to. \
+                     `ws open` attaches to it",
+                    plan.name,
+                    plan.typed.len()
+                ));
+                return 1;
+            }
+        }
+    }
+    effects.hand_over(
+        &["hc", "attach", "--history", "1000", &plan.name].map(str::to_string),
+        &plan.path,
+    )
+}
+
+fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
+    if !record(&plan.entry, effects) {
+        return 1;
+    }
+    // Looked at again: the terminal the plan was made for is still that terminal.
+    match effects.live(Mux::Hc) {
+        Live::Known(live)
+            if live
+                .get(&plan.name)
+                .is_some_and(|session| session.address == plan.address) => {}
+        Live::Known(live) => {
+            let now = match live.get(&plan.name) {
+                Some(session) => format!(
+                    "the name is now terminal {} (it was {})",
+                    session.address, plan.address
+                ),
+                None => "it is no longer live".to_string(),
+            };
+            effects.fail(&format!(
+                "the herdr-core shell {} changed while this was being opened: {now}. It \
+                 was not attached to; run ws open again",
+                plan.name
+            ));
+            return 1;
+        }
+        Live::Unknown(why) => {
+            effects.fail(&format!("{why}. Nothing was attached to"));
+            return 1;
+        }
+    }
+    for note in &plan.notes {
+        effects.say(note);
+    }
+    effects.hand_over(
+        &["hc", "attach", "--history", "1000", &plan.name].map(str::to_string),
+        &plan.path,
+    )
+}
+
 /// The real world.
 pub struct Host;
 
@@ -193,6 +399,47 @@ impl Effects for Host {
 
     fn tasks(&mut self, path: &Path) -> (Vec<(String, String)>, String) {
         crate::workspace::open::project_tasks(path)
+    }
+
+    fn live(&mut self, mux: Mux) -> Live {
+        sessions::query(mux)
+    }
+
+    fn capture(&mut self, argv: &[String], seconds: u64) -> Captured {
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        for name in crate::forward::HAND_OFF_ENV {
+            command.env_remove(name);
+        }
+        let ran = crate::palette::catalog::run_within(
+            command,
+            &argv[0],
+            std::time::Duration::from_secs(seconds),
+        );
+        Captured {
+            code: ran.code,
+            out: ran.out,
+            err: ran.err,
+        }
+    }
+
+    fn hand_over(&mut self, argv: &[String], cwd: &Path) -> i32 {
+        // What was said so far is on its way before this process is another program.
+        {
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+        }
+        if cfg!(windows) || std::env::var_os("WS_NO_EXEC").is_some_and(|value| value == "1") {
+            return self.run(argv, Some(cwd));
+        }
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]).current_dir(cwd);
+        for name in crate::forward::HAND_OFF_ENV {
+            command.env_remove(name);
+        }
+        let _ = process::hand_over(command, Path::new(&argv[0]));
+        // (Only when it could not be started: `process::hand_over` has said so.)
+        i32::from(process::NOT_FOUND)
     }
 }
 

@@ -14,11 +14,11 @@
 use std::path::{Path, PathBuf};
 
 use ws::workspace::args::{self, Open, Parsed};
-use ws::workspace::plan::execute::{self, Effects};
+use ws::workspace::plan::execute::{self, Captured, Effects};
 use ws::workspace::plan::{self, Facts, Kind};
 use ws::workspace::prefs::{self, Preferences};
 use ws::workspace::registry::{self, Registry};
-use ws::workspace::sessions::Mux;
+use ws::workspace::sessions::{self, Live, Mux, Session, Shell};
 
 fn open(words: &[&str]) -> Open {
     let words: Vec<std::ffi::OsString> = words.iter().map(std::ffi::OsString::from).collect();
@@ -43,7 +43,39 @@ fn facts() -> Facts {
         windows_terminal: false,
         hand_back: true,
         windows: false,
+        live: Live::Known(Default::default()),
+        inside_hc: None,
+        hc_shell: Shell::Unknown("herdr-core's config.toml sets no `shell`".to_string()),
     }
+}
+
+/// What is live: name to (state, address).
+fn live(sessions: &[(&str, &'static str, &str)]) -> Live {
+    Live::Known(
+        sessions
+            .iter()
+            .map(|(name, state, address)| {
+                (
+                    name.to_string(),
+                    Session {
+                        state,
+                        address: address.to_string(),
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+/// herdr-core here, alpha's own entry in the registry.
+fn hc_facts() -> Facts {
+    let mut f = facts();
+    f.mux = Mux::Hc;
+    f.registry = Ok(Some(registry_of(&[(
+        "alpha-0a1b2c",
+        Some("/home/u/projects/alpha"),
+    )])));
+    f
 }
 
 /// A registry with these entries (name, path), read from text as a real one is.
@@ -90,6 +122,11 @@ struct Recorder {
     directory_gone: bool,
     run: i32,
     tasks: (Vec<(String, String)>, String),
+    /// What each look at the live sessions answers, in order (the last one again after).
+    lives: Vec<Live>,
+    /// What a captured program answers, by a word of its command line.
+    captures: Vec<(&'static str, Captured)>,
+    hand_over: i32,
 }
 
 impl Effects for Recorder {
@@ -132,6 +169,41 @@ impl Effects for Recorder {
     fn tasks(&mut self, path: &Path) -> (Vec<(String, String)>, String) {
         self.log.push(format!("ask: tasks of {}", path.display()));
         self.tasks.clone()
+    }
+    fn live(&mut self, mux: Mux) -> Live {
+        self.log.push(format!("look: what is live in {mux:?}"));
+        if self.lives.len() > 1 {
+            self.lives.remove(0)
+        } else {
+            self.lives
+                .first()
+                .cloned()
+                .unwrap_or(Live::Known(Default::default()))
+        }
+    }
+    fn capture(&mut self, argv: &[String], _seconds: u64) -> Captured {
+        self.log.push(format!("start: {}", argv.join(" | ")));
+        self.captures
+            .iter()
+            .find(|(word, _)| argv.iter().any(|arg| arg == word))
+            .map(|(_, answer)| answer.clone())
+            .unwrap_or_default()
+    }
+    fn hand_over(&mut self, argv: &[String], cwd: &Path) -> i32 {
+        self.log.push(format!(
+            "hand over: {} (in {})",
+            argv.join(" | "),
+            cwd.display()
+        ));
+        self.hand_over
+    }
+}
+
+fn answer(code: i32, out: &str, err: &str) -> Captured {
+    Captured {
+        code,
+        out: out.to_string(),
+        err: err.to_string(),
     }
 }
 
@@ -594,5 +666,624 @@ fn a_preference_is_acted_on_only_when_it_is_of_its_kind() {
     ] {
         let why = typed(text).expect_err(text);
         assert!(why.contains(word), "{text}: {why}");
+    }
+}
+
+// --- herdr-core -----------------------------------------------------------------------------
+
+const MADE: &str = "{\"address\":\"t9\",\"name\":\"alpha-0a1b2c\",\"argv\":[\"/usr/bin/zsh\"],\"cwd\":\"/home/u/projects/alpha\",\"state\":\"live\"}\n";
+
+#[test]
+fn herdr_core_which_plan_it_is() {
+    let kind = |words: &[&str], change: &dyn Fn(&mut Facts)| {
+        let mut f = hc_facts();
+        change(&mut f);
+        plan::validate(&open(words), &f)
+            .map(|plan| plan.kind())
+            .map_err(|why| why.to_string())
+    };
+    // Nothing live of the name: create.
+    assert_eq!(kind(&["alpha"], &|_| {}), Ok(Kind::HcCreate));
+    assert_eq!(
+        kind(&["alpha"], &|f| f.registry = Ok(None)),
+        Ok(Kind::HcCreate)
+    );
+    assert_eq!(
+        kind(&["alpha"], &|f| f.live = live(&[("main", "running", "t1")])),
+        Ok(Kind::HcCreate)
+    );
+    // Live, and the registry says the name is this directory's: attach.
+    let running = live(&[("alpha-0a1b2c", "running", "t3"), ("main", "running", "t1")]);
+    assert_eq!(
+        kind(&["alpha"], &|f| f.live = running.clone()),
+        Ok(Kind::HcAttach)
+    );
+    // This very terminal.
+    let current = live(&[("alpha-0a1b2c", "current", "t3")]);
+    assert_eq!(
+        kind(&["alpha"], &|f| {
+            f.live = current.clone();
+            f.inside_hc = Some("t3".to_string());
+        }),
+        Ok(Kind::Already)
+    );
+    // Refused, each before anything.
+    let refused = |words: &[&str], change: &dyn Fn(&mut Facts), word: &str| {
+        let why = kind(words, change).expect_err(&format!("{words:?} was planned"));
+        assert!(why.contains(word), "{words:?}: {why}");
+    };
+    // A live terminal of the name that nothing records as this project's (H10): with no
+    // registry, with a registry that does not have it, and for the terminal one is in.
+    refused(
+        &["alpha"],
+        &|f| {
+            f.live = running.clone();
+            f.registry = Ok(None);
+        },
+        "nothing records that it is this project's",
+    );
+    refused(
+        &["alpha"],
+        &|f| {
+            f.live = running.clone();
+            f.registry = Ok(Some(registry_of(&[("other-111111", Some("/o"))])));
+        },
+        "It is not attached to on a guess",
+    );
+    refused(
+        &["alpha"],
+        &|f| {
+            f.live = current.clone();
+            f.inside_hc = Some("t3".to_string());
+            f.registry = Ok(None);
+        },
+        "nothing records that it is this project's",
+    );
+    // Inside another terminal: no nested attach, and nothing recorded for it.
+    refused(
+        &["alpha"],
+        &|f| {
+            f.live = running.clone();
+            f.inside_hc = Some("t1".to_string());
+        },
+        "this is herdr-core terminal t1: detach (ctrl+\\), then run ws open again",
+    );
+    refused(
+        &["alpha"],
+        &|f| f.inside_hc = Some("t1".to_string()),
+        "this is herdr-core terminal t1",
+    );
+    // What is live could not be found out: never taken for "nothing is live".
+    for why in [
+        "`hc ls --json` failed (exit 1: error: no core), so which herdr-core terminals are live is not known",
+        "`hc ls --json` did not answer in time, so which herdr-core terminals are live is not known",
+    ] {
+        refused(
+            &["alpha"],
+            &|f| f.live = Live::Unknown(why.to_string()),
+            "Nothing was created or attached to",
+        );
+    }
+    // Two workspaces that herdr-core would hold under one name (it folds a name):
+    // `Project.Dev-a1b2c3` and `project-dev-a1b2c3`.
+    refused(
+        &["x"],
+        &|f| {
+            f.session = Ok("project-dev-a1b2c3".to_string());
+            f.registry = Ok(Some(registry_of(&[(
+                "Project.Dev-a1b2c3",
+                Some("/elsewhere/Project.Dev"),
+            )])));
+        },
+        "herdr-core would hold it and project-dev-a1b2c3 under one name (project-dev-a1b2c3)",
+    );
+    assert_eq!(
+        sessions_fold("Project.Dev-a1b2c3"),
+        sessions_fold("project-dev-a1b2c3")
+    );
+    // The same two in a registry are no obstacle to a third.
+    assert_eq!(
+        kind(&["alpha"], &|f| f.registry = Ok(Some(registry_of(&[
+            ("Project.Dev-a1b2c3", Some("/a")),
+            ("alpha-0a1b2c", Some("/home/u/projects/alpha")),
+        ])))),
+        Ok(Kind::HcCreate)
+    );
+}
+
+fn sessions_fold(name: &str) -> String {
+    ws::workspace::identity::hc_name(name)
+}
+
+/// What is typed, and when it may be: only into a shell that is being created, only
+/// what the person configured or asked for, only for a shell whose syntax is
+/// established, and in that shell's own quoting (the lines are the Python's records'
+/// `hc-create-editor-and-task`, `-from-preferences`, `-editor-with-a-quote`).
+#[test]
+fn what_is_typed_into_a_new_herdr_core_shell_and_when() {
+    let posix = |f: &mut Facts| f.hc_shell = Shell::Posix("zsh".to_string());
+    let typed = |words: &[&str], change: &dyn Fn(&mut Facts)| {
+        let mut f = hc_facts();
+        change(&mut f);
+        plan::validate(&open(words), &f)
+            .map(|plan| plan.typed().to_vec())
+            .map_err(|why| why.to_string())
+    };
+    assert_eq!(
+        typed(&["alpha", "--editor", "nvim", "--run", "dev"], &posix),
+        Ok(vec![
+            "export EDITOR=nvim VISUAL=nvim".to_string(),
+            "mise run dev".to_string()
+        ])
+    );
+    let with_editor = |editor: &'static str| {
+        move |f: &mut Facts| {
+            f.hc_shell = Shell::Posix("bash".to_string());
+            f.preferences = Ok(Preferences {
+                editor: Some(editor.to_string()),
+                ..Preferences::default()
+            });
+        }
+    };
+    assert_eq!(
+        typed(&["alpha"], &with_editor("nvim -p")),
+        Ok(vec!["export 'EDITOR=nvim -p' 'VISUAL=nvim -p'".to_string()])
+    );
+    assert_eq!(
+        typed(&["alpha"], &with_editor("my ed'itor --wait")),
+        Ok(vec![
+            "export 'EDITOR=my ed'\"'\"'itor --wait' 'VISUAL=my ed'\"'\"'itor --wait'".to_string()
+        ])
+    );
+    assert_eq!(
+        typed(&["alpha", "--run", "dev server; $(x)"], &posix),
+        Ok(vec!["mise run 'dev server; $(x)'".to_string()])
+    );
+    // --editor wins over the preference; nothing to type is nothing typed.
+    assert_eq!(
+        typed(&["alpha", "--editor", "hx"], &with_editor("nvim")),
+        Ok(vec!["export EDITOR=hx VISUAL=hx".to_string()])
+    );
+    assert_eq!(typed(&["alpha"], &|_| {}), Ok(vec![]));
+    // A shell whose syntax is not established: a create that types nothing goes ahead;
+    // one that would have to type is refused, and says how to make it possible.
+    for (shell, word) in [
+        (Shell::Unknown("herdr-core's config.toml sets no `shell`, so it starts its own environment's $SHELL".to_string()), "which shell that is is not established"),
+        (Shell::Other("nu".to_string()), "herdr-core starts nu, whose syntax this program does not write"),
+        (Shell::Other("pwsh".to_string()), "herdr-core starts pwsh"),
+        (Shell::Other("fish".to_string()), "herdr-core starts fish"),
+    ] {
+        let set = |f: &mut Facts| f.hc_shell = shell.clone();
+        assert_eq!(typed(&["alpha"], &set), Ok(vec![]));
+        for words in [&["alpha", "--run", "dev"][..], &["alpha", "--editor", "hx"]] {
+            let why = typed(words, &set).expect_err("it was planned");
+            assert!(why.contains(word), "{why}");
+            assert!(
+                why.contains("`shell = [\"zsh\"]` (or bash, sh, dash, ksh) in herdr-core's config.toml")
+                    && why.contains("Nothing was recorded or created"),
+                "{why}"
+            );
+        }
+        let why = typed(&["alpha"], &|f| {
+            f.hc_shell = shell.clone();
+            f.preferences = Ok(Preferences { editor: Some("hx".to_string()), ..Preferences::default() });
+        })
+        .expect_err("an editor preference was typed");
+        assert!(why.contains("the editor would have to be typed"), "{why}");
+    }
+    // Attaching types nothing, whatever was asked for: the plan has nowhere to hold it.
+    let mut f = hc_facts();
+    f.hc_shell = Shell::Posix("zsh".to_string());
+    f.live = live(&[("alpha-0a1b2c", "running", "t3")]);
+    f.preferences = Ok(Preferences {
+        editor: Some("hx".to_string()),
+        ..Preferences::default()
+    });
+    let plan = plan::validate(&open(&["alpha", "--run", "dev", "--editor", "nvim"]), &f).unwrap();
+    assert_eq!(plan.kind(), Kind::HcAttach);
+    assert!(plan.typed().is_empty());
+}
+
+#[test]
+fn a_herdr_core_shell_is_made_then_typed_into_by_its_address_then_attached() {
+    let mut f = hc_facts();
+    f.hc_shell = Shell::Posix("zsh".to_string());
+    f.preferences = Ok(Preferences {
+        has_startup: true,
+        ..Preferences::default()
+    });
+    let plan = plan::validate(&open(&["alpha", "--editor", "nvim", "--run", "dev"]), &f).unwrap();
+    let mut world = Recorder {
+        captures: vec![("run", answer(0, MADE, ""))],
+        hand_over: 0,
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan, &mut world), 0);
+    assert_eq!(
+        world.log,
+        [
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "look: is /home/u/projects/alpha a directory",
+            "look: what is live in Hc",
+            "say:   (startup panes are zellij's: not started in a herdr-core shell)",
+            "say: creating alpha-0a1b2c in /home/u/projects/alpha: a herdr-core shell (ctrl+\\ detaches; it keeps running)",
+            "start: hc | run | --bg | --keep | --no-parent | --name | alpha-0a1b2c | --cwd | /home/u/projects/alpha",
+            "say:   types: export EDITOR=nvim VISUAL=nvim",
+            // By the address `hc run` gave, never by the name.
+            "start: hc | send | t9 | export EDITOR=nvim VISUAL=nvim",
+            "say:   types: mise run dev",
+            "start: hc | send | t9 | mise run dev",
+            "hand over: hc | attach | --history | 1000 | alpha-0a1b2c (in /home/u/projects/alpha)",
+        ]
+    );
+
+    // With nothing to type the answer of `hc run` is not needed: made, then attached.
+    let plan = plan::validate(&open(&["alpha"]), &hc_facts()).unwrap();
+    let mut world = Recorder {
+        hand_over: 7,
+        ..Recorder::default()
+    };
+    assert_eq!(
+        execute::carry_out(plan, &mut world),
+        7,
+        "the attach's own status"
+    );
+    assert_eq!(
+        effects(&world.log),
+        [
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "start: hc | run | --bg | --keep | --no-parent | --name | alpha-0a1b2c | --cwd | /home/u/projects/alpha",
+            "hand over: hc | attach | --history | 1000 | alpha-0a1b2c (in /home/u/projects/alpha)",
+        ]
+    );
+}
+
+/// What a failure stops. A registry that could not be written: no look at the core even.
+/// A creation that failed: nothing typed, nothing attached to. An answer that does not
+/// say which terminal was made: nothing typed, and not attached to as if it had been.
+/// A line that could not be typed: the rest are not typed, and it is not attached to.
+#[test]
+fn a_failed_step_of_a_creation_stops_it_and_says_how_far_it_got() {
+    let plan_for = |words: &[&str]| {
+        let mut f = hc_facts();
+        f.hc_shell = Shell::Posix("zsh".to_string());
+        plan::validate(&open(words), &f).unwrap()
+    };
+    let typed: &[&str] = &["alpha", "--editor", "nvim", "--run", "dev"];
+
+    let mut world = Recorder {
+        record: Some("the registry could not be written".to_string()),
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan_for(typed), &mut world), 1);
+    assert_eq!(world.log.len(), 2, "{:#?}", world.log);
+
+    let mut world = Recorder {
+        directory_gone: true,
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan_for(typed), &mut world), 1);
+    assert!(
+        !world
+            .log
+            .iter()
+            .any(|line| line.starts_with("start: ") || line.starts_with("hand over: "))
+    );
+
+    // `hc run` fails (a name taken, say): the Python's words, and nothing after.
+    let mut world = Recorder {
+        captures: vec![("run", answer(1, "", "error: name_taken\n"))],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan_for(typed), &mut world), 1);
+    assert_eq!(
+        world.log.last().unwrap(),
+        "fail: hc run failed: error: name_taken"
+    );
+    assert_eq!(
+        world
+            .log
+            .iter()
+            .filter(|line| line.starts_with("start: "))
+            .count(),
+        1
+    );
+    assert!(!world.log.iter().any(|line| line.starts_with("hand over: ")));
+    // ... saying nothing: still a failure.
+    let mut world = Recorder {
+        captures: vec![("run", answer(1, "", ""))],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan_for(&["alpha"]), &mut world), 1);
+    assert_eq!(world.log.last().unwrap(), "fail: hc run failed: ");
+
+    // It succeeded and did not say which terminal it made (or said something that is no
+    // address): nothing is typed anywhere, and the shell is not attached to as if set up.
+    for out in [
+        "",
+        "created\n",
+        "{\"name\":\"alpha-0a1b2c\"}",
+        "{\"address\": 7}",
+        "{\"address\":\"x; rm\"}",
+        "{\"address\":\"alpha-0a1b2c\"}",
+        "{\"address\":\"a/b/t9\"}",
+        "[\"t9\"]",
+    ] {
+        let mut world = Recorder {
+            captures: vec![("run", answer(0, out, ""))],
+            ..Recorder::default()
+        };
+        assert_eq!(
+            execute::carry_out(plan_for(typed), &mut world),
+            1,
+            "{out:?}"
+        );
+        assert!(
+            world
+                .log
+                .last()
+                .unwrap()
+                .contains("did not say which terminal it is, so nothing was typed into it"),
+            "{out:?}"
+        );
+        assert!(
+            !world
+                .log
+                .iter()
+                .any(|line| line.contains("| send |") || line.starts_with("hand over: ")),
+            "{out:?}"
+        );
+    }
+    // An address on another machine is one.
+    let mut world = Recorder {
+        captures: vec![("run", answer(0, "{\"address\":\"box/t3\"}", ""))],
+        ..Recorder::default()
+    };
+    assert_eq!(
+        execute::carry_out(plan_for(&["alpha", "--run", "dev"]), &mut world),
+        0
+    );
+    assert!(
+        world
+            .log
+            .contains(&"start: hc | send | box/t3 | mise run dev".to_string())
+    );
+
+    // The shell it says it started is not the one the config named: nothing is typed.
+    let nu = "{\"address\":\"t9\",\"argv\":[\"/usr/bin/nu\",\"-l\"]}";
+    let mut world = Recorder {
+        captures: vec![("run", answer(0, nu, ""))],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan_for(typed), &mut world), 1);
+    assert!(
+        world
+            .log
+            .last()
+            .unwrap()
+            .contains("hc run started nu in the new shell")
+    );
+    assert!(
+        !world
+            .log
+            .iter()
+            .any(|line| line.contains("| send |") || line.starts_with("hand over: "))
+    );
+    // (A login shell's dash is its own.)
+    let login = "{\"address\":\"t9\",\"argv\":[\"-zsh\"]}";
+    let mut world = Recorder {
+        captures: vec![("run", answer(0, login, ""))],
+        ..Recorder::default()
+    };
+    assert_eq!(
+        execute::carry_out(plan_for(&["alpha", "--run", "dev"]), &mut world),
+        0
+    );
+
+    // The first line cannot be typed: the second is not, and it is not attached to.
+    let mut world = Recorder {
+        captures: vec![
+            ("run", answer(0, MADE, "")),
+            ("send", answer(1, "", "error: unavailable\n")),
+        ],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan_for(typed), &mut world), 1);
+    assert_eq!(
+        world
+            .log
+            .iter()
+            .filter(|line| line.contains("| send |"))
+            .count(),
+        1
+    );
+    assert!(!world.log.iter().any(|line| line.starts_with("hand over: ")));
+    let last = world.log.last().unwrap();
+    assert!(
+        last.contains("could not be typed into t9 (error: unavailable)")
+            && last.contains("was created; 0 of 2 lines were typed; it was not attached to"),
+        "{last}"
+    );
+}
+
+/// Between deciding and doing: what is live is asked again before a shell is made or
+/// attached to. A terminal of the name that appeared is not typed into or attached to
+/// (this run did not make it); one that went away or became another terminal is not
+/// attached to; an answer that cannot be read stops it.
+#[test]
+fn what_is_live_is_looked_at_again_before_a_shell_is_made_or_attached_to() {
+    let mut f = hc_facts();
+    f.hc_shell = Shell::Posix("zsh".to_string());
+    let create = plan::validate(&open(&["alpha", "--run", "dev"]), &f).unwrap();
+    for (now, word) in [
+        (live(&[("alpha-0a1b2c", "running", "t5")]), "appeared while this was being opened: it was not made by this run"),
+        (Live::Unknown("`hc ls --json` failed (exit 1), so which herdr-core terminals are live is not known".to_string()), "nothing was created or attached to"),
+    ] {
+        let mut world = Recorder { lives: vec![now], captures: vec![("run", answer(0, MADE, ""))], ..Recorder::default() };
+        assert_eq!(execute::carry_out(create.clone(), &mut world), 1);
+        assert!(world.log.last().unwrap().contains(word), "{:#?}", world.log);
+        assert!(!world.log.iter().any(|line| line.starts_with("start: ") || line.starts_with("hand over: ")));
+    }
+
+    f.live = live(&[("alpha-0a1b2c", "running", "t3")]);
+    let attach = plan::validate(&open(&["alpha", "--run", "dev"]), &f).unwrap();
+    assert_eq!(attach.kind(), Kind::HcAttach);
+    // Still the same terminal: attached to, and nothing else.
+    let mut world = Recorder {
+        lives: vec![live(&[("alpha-0a1b2c", "running", "t3")])],
+        hand_over: 3,
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(attach.clone(), &mut world), 3);
+    assert_eq!(
+        world.log,
+        [
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "look: what is live in Hc",
+            "say: attaching to alpha-0a1b2c: the running shell, as you left it",
+            "say:   (--run types its task only when a workspace is created)",
+            "hand over: hc | attach | --history | 1000 | alpha-0a1b2c (in /home/u/projects/alpha)",
+        ]
+    );
+    for (now, word) in [
+        (live(&[("alpha-0a1b2c", "running", "t8")]), "the name is now terminal t8 (it was t3)"),
+        (live(&[("main", "running", "t1")]), "it is no longer live"),
+        (Live::Unknown("`hc ls --json` did not answer in time, so which herdr-core terminals are live is not known".to_string()), "Nothing was attached to"),
+    ] {
+        let mut world = Recorder { lives: vec![now], ..Recorder::default() };
+        assert_eq!(execute::carry_out(attach.clone(), &mut world), 1);
+        assert!(world.log.last().unwrap().contains(word), "{:#?}", world.log);
+        assert!(!world.log.iter().any(|line| line.starts_with("hand over: ") || line.starts_with("start: ")));
+    }
+
+    // "Already in it" records and says so, and starts nothing.
+    f.live = live(&[("alpha-0a1b2c", "current", "t3")]);
+    f.inside_hc = Some("t3".to_string());
+    let mut world = Recorder::default();
+    assert_eq!(
+        execute::carry_out(plan::validate(&open(&["alpha"]), &f).unwrap(), &mut world),
+        0
+    );
+    assert_eq!(
+        world.log,
+        [
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "say: already in alpha-0a1b2c (/home/u/projects/alpha)"
+        ]
+    );
+}
+
+/// `hc ls --json`, read for a decision: anything but its own answer is "not known".
+#[test]
+fn what_herdr_core_lists_is_known_or_it_is_not() {
+    let known = sessions::herdr_core_answer(
+        0,
+        "{\"terminals\": [{\"name\": \"alpha-0a1b2c\", \"address\": \"t3\"}, {\"name\": \"main\", \"address\": \"t1\"}, {\"address\": \"t4\"}, {\"name\": null, \"address\": \"t5\"}, {\"name\": \"\", \"address\": \"t6\"}], \"machines\": []}",
+        "",
+        "t1",
+    );
+    assert_eq!(
+        known,
+        live(&[("alpha-0a1b2c", "running", "t3"), ("main", "current", "t1")])
+    );
+    assert_eq!(
+        sessions::herdr_core_answer(0, "{\"terminals\": []}", "", ""),
+        live(&[])
+    );
+    for (code, out, err, word) in [
+        (1, "", "error: no core\n", "failed (exit 1: error: no core)"),
+        (1, "", "", "failed (exit 1)"),
+        (
+            127,
+            "",
+            "[Errno 2] No such file or directory: 'hc'",
+            "failed (exit 127",
+        ),
+        (124, "", "", "did not answer in time"),
+        (0, "not json at all\n", "", "not its JSON"),
+        (0, "", "", "not its JSON"),
+        (0, "[]", "", "not its JSON"),
+        (0, "{}", "", "without its list of terminals"),
+        (
+            0,
+            "{\"terminals\": {}}",
+            "",
+            "without its list of terminals",
+        ),
+        (
+            0,
+            "{\"terminals\": [\"not a terminal\"]}",
+            "",
+            "something that is not a terminal",
+        ),
+        (
+            0,
+            "{\"terminals\": [{\"name\": \"a\"}]}",
+            "",
+            "a terminal with no address",
+        ),
+        (
+            0,
+            "{\"terminals\": [{\"name\": 5, \"address\": \"t1\"}]}",
+            "",
+            "whose name is not text",
+        ),
+        (
+            0,
+            "{\"terminals\": [{\"name\": \"a\", \"address\": \"t1\"}, {\"name\": \"a\", \"address\": \"t2\"}]}",
+            "",
+            "two live terminals named a",
+        ),
+    ] {
+        match sessions::herdr_core_answer(code, out, err, "") {
+            Live::Unknown(why) => assert!(why.contains(word), "{out:?}: {why}"),
+            known => panic!("{out:?}: {known:?}"),
+        }
+    }
+}
+
+/// Which shell herdr-core's new terminals speak: only its own `shell` setting says.
+#[test]
+fn the_shell_of_a_new_herdr_core_terminal_is_what_its_config_sets_or_is_unknown() {
+    for (config, shell) in [
+        ("shell = [\"zsh\"]", Shell::Posix("zsh".to_string())),
+        (
+            "history_mb = 2048\nshell = [\"/usr/bin/bash\", \"--login\", \"-i\"]",
+            Shell::Posix("bash".to_string()),
+        ),
+        ("shell = [\"sh\"]", Shell::Posix("sh".to_string())),
+        ("shell = [\"dash\"]", Shell::Posix("dash".to_string())),
+        ("shell = [\"/bin/ksh\"]", Shell::Posix("ksh".to_string())),
+        ("shell = [\"nu\"]", Shell::Other("nu".to_string())),
+        (
+            "shell = ['C:\\Program Files\\PowerShell\\7\\pwsh.exe']",
+            Shell::Other(
+                if cfg!(windows) {
+                    "pwsh"
+                } else {
+                    "C:\\Program Files\\PowerShell\\7\\pwsh"
+                }
+                .to_string(),
+            ),
+        ),
+        ("shell = [\"fish\"]", Shell::Other("fish".to_string())),
+        ("shell = [\"zsh-5.9\"]", Shell::Other("zsh-5".to_string())),
+    ] {
+        assert_eq!(sessions::herdr_core_shell(Some(config)), shell, "{config}");
+    }
+    for (config, word) in [
+        (Some("history_mb = 2048\n"), "sets no `shell`"),
+        (Some(""), "sets no `shell`"),
+        (None, "has no config.toml"),
+        (Some("shell = \"zsh\""), "is not a list"),
+        (Some("shell = []"), "names no program"),
+        (Some("shell = [\"\"]"), "names no program"),
+        (Some("shell = [5]"), "names no program"),
+        (Some("shell = [\"zsh\""), "could not be read as TOML"),
+    ] {
+        match sessions::herdr_core_shell(config) {
+            Shell::Unknown(why) => assert!(why.contains(word), "{config:?}: {why}"),
+            other => panic!("{config:?}: {other:?}"),
+        }
     }
 }

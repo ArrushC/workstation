@@ -484,9 +484,11 @@ pub fn gather(
     project: &Project,
     asked: Option<OsString>,
     prefs: &toml::Table,
+    with_sessions: bool,
 ) -> super::plan::Facts {
     use super::{prefs as preferences, registry};
     let session = identity::of(project);
+    let mux = sessions::mux(Some(prefs));
     let on_path = |tool: &str| process::which(tool).is_some();
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     super::plan::Facts {
@@ -497,12 +499,27 @@ pub fn gather(
         session,
         is_directory: project.path.is_dir(),
         preferences: preferences::typed(&project_prefs(prefs, &project.path)),
-        mux: sessions::mux(Some(prefs)),
+        mux,
         registry: registry::file().and_then(|file| registry::load(&file)),
         wezterm: set("WEZTERM_PANE") && on_path("wezterm"),
         windows_terminal: set("WT_SESSION") && on_path("wt"),
         hand_back: crate::core::handback::there(),
         windows: cfg!(windows),
+        // Asked only for an open that would use what holds sessions: `--cd` and `--tab`
+        // ask nothing of it.
+        live: if with_sessions {
+            sessions::query(mux)
+        } else {
+            sessions::Live::Known(BTreeMap::new())
+        },
+        inside_hc: std::env::var("HC_TERMINAL_ID")
+            .ok()
+            .filter(|terminal| !terminal.is_empty()),
+        hc_shell: if with_sessions && mux == Mux::Hc {
+            sessions::herdr_core_shell_here()
+        } else {
+            sessions::Shell::Unknown("not asked".to_string())
+        },
     }
 }
 
@@ -598,7 +615,7 @@ pub fn run(open: &super::args::Open) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let facts = gather(&project, word, &prefs);
+    let facts = gather(&project, word, &prefs, !(open.cd || open.tab));
     match plan::validate(open, &facts) {
         Ok(plan) => leave(execute::carry_out(plan, &mut execute::Host)),
         Err(refusal) => {

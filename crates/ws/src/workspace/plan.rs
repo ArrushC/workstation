@@ -27,7 +27,7 @@ use super::args::Open;
 use super::identity;
 use super::prefs::Preferences;
 use super::registry::{self, Registry};
-use super::sessions::Mux;
+use super::sessions::{Live, Mux, Shell};
 use crate::core::handback::has_control;
 
 /// Carrying a plan out. A child of this module, so that it and nothing else can read what
@@ -65,6 +65,12 @@ pub struct Facts {
     pub hand_back: bool,
     /// This is Windows, where nothing holds a session.
     pub windows: bool,
+    /// What is live in what holds workspaces (asked only when a session is wanted).
+    pub live: Live,
+    /// The herdr-core terminal this is run from (`HC_TERMINAL_ID`), when it is one.
+    pub inside_hc: Option<String>,
+    /// Which shell language herdr-core's new terminals speak, as far as is established.
+    pub hc_shell: Shell,
 }
 
 /// Why an open is not done. Printed as `ws: <text>`; exit 1.
@@ -88,6 +94,12 @@ pub enum Kind {
     Directory,
     /// Open the project in a new terminal tab.
     Tab,
+    /// Nothing to do: this terminal is the workspace's.
+    Already,
+    /// Make a herdr-core shell for the workspace, then attach to it.
+    HcCreate,
+    /// Attach to the workspace's herdr-core shell, which is running.
+    HcAttach,
 }
 
 /// What is recorded for every open that is carried out: the name, and the directory as
@@ -152,10 +164,46 @@ struct Tab {
     argv: Vec<String>,
 }
 
+/// This terminal is the workspace's own: it is recorded as opened, and said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Already {
+    entry: Entry,
+    line: String,
+}
+
+/// A herdr-core shell to make. Only this kind can hold lines to type, and each is typed
+/// into the terminal `hc run` says it made, by that terminal's address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HcCreate {
+    entry: Entry,
+    name: String,
+    path: PathBuf,
+    /// What is said first (a note that startup panes are zellij's).
+    notes: Vec<String>,
+    /// The lines typed into the new shell, in order: POSIX syntax, for a POSIX shell.
+    typed: Vec<String>,
+}
+
+/// A herdr-core shell to attach to. It has no field for a line or a command: nothing is
+/// typed into, or started in, a shell that was already there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HcAttach {
+    entry: Entry,
+    name: String,
+    /// The address the terminal had when the plan was made: looked for again before the
+    /// attach.
+    address: String,
+    path: PathBuf,
+    notes: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Inner {
     Directory(Directory),
     Tab(Tab),
+    Already(Already),
+    HcCreate(HcCreate),
+    HcAttach(HcAttach),
 }
 
 /// An open that has been validated. Made only by `validate`; carried out only by
@@ -168,6 +216,18 @@ impl Plan {
         match &self.0 {
             Inner::Directory(_) => Kind::Directory,
             Inner::Tab(_) => Kind::Tab,
+            Inner::Already(_) => Kind::Already,
+            Inner::HcCreate(_) => Kind::HcCreate,
+            Inner::HcAttach(_) => Kind::HcAttach,
+        }
+    }
+
+    /// The lines a new shell would be typed, in order (none for every kind that does
+    /// not create one: there is nowhere in those to hold any).
+    pub fn typed(&self) -> &[String] {
+        match &self.0 {
+            Inner::HcCreate(plan) => &plan.typed,
+            _ => &[],
         }
     }
 
@@ -176,6 +236,9 @@ impl Plan {
         match &self.0 {
             Inner::Directory(plan) => &plan.entry.session,
             Inner::Tab(plan) => &plan.entry.session,
+            Inner::Already(plan) => &plan.entry.session,
+            Inner::HcCreate(plan) => &plan.entry.session,
+            Inner::HcAttach(plan) => &plan.entry.session,
         }
     }
 }
@@ -300,8 +363,144 @@ pub fn validate(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                 hand_back: facts.hand_back,
             })))
         }
-        Mux::Hc | Mux::Zellij => {
-            refuse("sessions are not opened by this build step (stage 2.4b, steps 4 and 5)")
+        Mux::Hc => herdr_core(open, facts),
+        Mux::Zellij => {
+            refuse("zellij sessions are not opened by this build step (stage 2.4b, step 5)")
+        }
+    }
+}
+
+/// Whether the registry says the workspace `entry` is this directory's already: the only
+/// record this program has that a live session of that name is this project's.
+fn recorded_as_ours(facts: &Facts, entry: &Entry) -> bool {
+    matches!(
+        &facts.registry,
+        Ok(Some(registry)) if registry.path_of(&entry.session) == Some(Some(entry.path.as_str()))
+    )
+}
+
+/// A live session of this workspace's name that nothing records as this project's is
+/// not adopted and not attached to (decision H10).
+fn not_ours(holder: &str, name: &str, path: &str, attach: &str) -> Refusal {
+    Refusal(format!(
+        "{holder} named {name} is live, and nothing records that it is this project's \
+         ({path}): this program did not make it, or the registry no longer says so. It is \
+         not attached to on a guess. If it is yours, attach to it yourself ({attach}); if \
+         not, end it or open this project another way (ws open --cd)"
+    ))
+}
+
+fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
+    use crate::core::process::posix_join;
+    let name = match &facts.session {
+        Ok(session) => identity::hc_name(session),
+        Err(why) => return refuse(why.clone()),
+    };
+    let (entry, path, mut preferences) = common(facts, Some(name.clone()))?;
+    if let Some(editor) = &open.editor
+        && !editor.is_empty()
+    {
+        preferences.editor = Some(editor.clone());
+    }
+    let live = match &facts.live {
+        Live::Known(live) => live,
+        Live::Unknown(why) => {
+            return refuse(format!("{why}. Nothing was created or attached to"));
+        }
+    };
+    let mut notes = Vec::new();
+    if preferences.has_startup {
+        notes.push("  (startup panes are zellij's: not started in a herdr-core shell)".to_string());
+    }
+    match live.get(&name) {
+        Some(session) if session.state == "current" => {
+            if !recorded_as_ours(facts, &entry) {
+                return Err(not_ours(
+                    "this herdr-core terminal,",
+                    &name,
+                    &path,
+                    "you are in it",
+                ));
+            }
+            Ok(Plan(Inner::Already(Already {
+                entry,
+                line: format!("already in {name} ({path})"),
+            })))
+        }
+        _ if facts.inside_hc.is_some() => {
+            let inside = facts.inside_hc.as_deref().unwrap_or_default();
+            refuse(format!(
+                "this is herdr-core terminal {inside}: detach (ctrl+\\), then run ws open \
+                 again (or ws open --cd to change directory here)"
+            ))
+        }
+        Some(session) => {
+            if !recorded_as_ours(facts, &entry) {
+                return Err(not_ours(
+                    "a herdr-core terminal",
+                    &name,
+                    &path,
+                    &format!("hc attach {name}"),
+                ));
+            }
+            notes.push(format!(
+                "attaching to {name}: the running shell, as you left it"
+            ));
+            if open.run.is_some() {
+                notes.push("  (--run types its task only when a workspace is created)".to_string());
+            }
+            Ok(Plan(Inner::HcAttach(HcAttach {
+                entry,
+                name,
+                address: session.address.clone(),
+                path: facts.path.clone(),
+                notes,
+            })))
+        }
+        None => {
+            let mut typed = Vec::new();
+            if let Some(editor) = &preferences.editor {
+                typed.push(posix_join(&[
+                    "export".to_string(),
+                    format!("EDITOR={editor}"),
+                    format!("VISUAL={editor}"),
+                ]));
+            }
+            if let Some(task) = &open.run {
+                typed.push(posix_join(&["mise", "run", task]));
+            }
+            if !typed.is_empty() {
+                let what = match (&preferences.editor, &open.run) {
+                    (Some(_), Some(_)) => "the editor and the task would have to be typed",
+                    (Some(_), None) => "the editor would have to be typed",
+                    _ => "the task would have to be typed",
+                };
+                let how = "Say which shell new terminals run with `shell = [\"zsh\"]` (or \
+                           bash, sh, dash, ksh) in herdr-core's config.toml, or open without \
+                           --run and with no editor preference. Nothing was recorded or created";
+                match &facts.hc_shell {
+                    Shell::Posix(_) => {}
+                    Shell::Other(shell) => {
+                        return refuse(format!(
+                            "{what} into the new herdr-core shell, and herdr-core starts \
+                             {shell}, whose syntax this program does not write. {how}"
+                        ));
+                    }
+                    Shell::Unknown(why) => {
+                        return refuse(format!(
+                            "{what} into the new herdr-core shell, and which shell that is \
+                             is not established ({why}). {how}"
+                        ));
+                    }
+                }
+            }
+            Ok(Plan(Inner::HcCreate(HcCreate {
+                entry,
+                name,
+                path: facts.path.clone(),
+                notes,
+                typed,
+            })))
         }
     }
 }

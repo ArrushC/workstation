@@ -164,3 +164,173 @@ pub fn state_words(state: &str) -> &'static str {
         _ => "none yet: create",
     }
 }
+
+// --- for an open that acts (stage 2.4b) ---------------------------------------------------
+
+/// What is live, for a decision. Listing and previews show a tool that did not answer as
+/// "nothing live"; an open that would create or attach must not take it so: a question
+/// that failed, was not answered in time or was answered with something else is
+/// `Unknown`, and unknown is never permission to create.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Live {
+    /// Every live session: its name to its state (`running`, `exited`, `current`) and,
+    /// for herdr-core, its address.
+    Known(BTreeMap<String, Session>),
+    /// It could not be found out: why.
+    Unknown(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub state: &'static str,
+    /// herdr-core's address of the terminal (`t7`); empty for zellij.
+    pub address: String,
+}
+
+/// Ask what holds workspaces what is live. Read-only; five seconds.
+pub fn query(mux: Mux) -> Live {
+    match mux {
+        Mux::None => Live::Known(BTreeMap::new()),
+        Mux::Hc => {
+            let mut command = Command::new("hc");
+            command.args(["ls", "--json"]);
+            let ran = run_within(command, "hc", limit());
+            let here = std::env::var("HC_TERMINAL_ID").unwrap_or_default();
+            herdr_core_answer(ran.code, &ran.out, &ran.err, &here)
+        }
+        Mux::Zellij => Live::Unknown("zellij sessions are step 5".to_string()),
+    }
+}
+
+/// What `hc ls --json` said, read strictly: `{"terminals": [{"name": …, "address": …}]}`.
+/// `here` is the terminal this is run from (`HC_TERMINAL_ID`), empty outside one.
+pub fn herdr_core_answer(code: i32, out: &str, err: &str, here: &str) -> Live {
+    let unknown = |why: String| {
+        Live::Unknown(format!(
+            "`hc ls --json` {why}, so which herdr-core terminals are live is not known"
+        ))
+    };
+    if code == 124 {
+        return unknown("did not answer in time".to_string());
+    }
+    if code != 0 {
+        let said = err
+            .lines()
+            .chain(out.lines())
+            .find(|line| !line.trim().is_empty());
+        return unknown(match said {
+            Some(said) => format!("failed (exit {code}: {})", said.trim()),
+            None => format!("failed (exit {code})"),
+        });
+    }
+    let Ok(Value::Object(doc)) = serde_json::from_str::<Value>(out) else {
+        return unknown("answered with something that is not its JSON".to_string());
+    };
+    let Some(Value::Array(terminals)) = doc.get("terminals") else {
+        return unknown("answered without its list of terminals".to_string());
+    };
+    let mut live = BTreeMap::new();
+    for terminal in terminals {
+        let Value::Object(terminal) = terminal else {
+            return unknown("listed something that is not a terminal".to_string());
+        };
+        let Some(address) = terminal.get("address").and_then(Value::as_str) else {
+            return unknown("listed a terminal with no address".to_string());
+        };
+        let name = match terminal.get("name") {
+            None | Some(Value::Null) => continue,
+            Some(Value::String(name)) if name.is_empty() => continue,
+            Some(Value::String(name)) => name.clone(),
+            Some(_) => return unknown("listed a terminal whose name is not text".to_string()),
+        };
+        let state = if !here.is_empty() && address == here {
+            "current"
+        } else {
+            "running"
+        };
+        let session = Session {
+            state,
+            address: address.to_string(),
+        };
+        if live.insert(name.clone(), session).is_some() {
+            return unknown(format!("listed two live terminals named {name}"));
+        }
+    }
+    Live::Known(live)
+}
+
+/// Which shell language herdr-core's new terminals speak, as far as it can be
+/// established without asking the core.
+///
+/// From herdr-core's own documentation (0.1.22, "Default shell"): a new terminal runs
+/// the `shell` list of its `config.toml` when that is set, and otherwise the core's own
+/// `$SHELL` (or `/bin/sh`). The core's environment is its own, kept from when it was
+/// started; it is not this program's `$SHELL`, the login shell or anything else that can
+/// be read from here. So only the setting establishes it. A line is typed into a new
+/// terminal only for `Posix`; POSIX quoting is not right for Nushell, PowerShell, fish
+/// or anything else, and is not applied to them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shell {
+    /// sh, bash, zsh, dash or ksh: `export A=b` and POSIX quoting are its own.
+    Posix(String),
+    /// Set, to a shell this program does not write lines for.
+    Other(String),
+    /// Not established: why.
+    Unknown(String),
+}
+
+/// The shells whose syntax for the two lines this program types (`export NAME=value …`
+/// and a command with quoted words) is the POSIX one.
+pub const POSIX_SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
+
+/// The shell herdr-core's `config.toml` sets, from its text (`None`: there is no file).
+pub fn herdr_core_shell(config: Option<&str>) -> Shell {
+    let Some(text) = config else {
+        return Shell::Unknown(
+            "herdr-core has no config.toml, so it starts its own environment's $SHELL".to_string(),
+        );
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Shell::Unknown("herdr-core's config.toml could not be read as TOML".to_string());
+    };
+    match table.get("shell") {
+        None => Shell::Unknown(
+            "herdr-core's config.toml sets no `shell`, so it starts its own environment's $SHELL"
+                .to_string(),
+        ),
+        Some(toml::Value::Array(words)) => match words.first() {
+            Some(toml::Value::String(program)) if !program.is_empty() => {
+                let name = std::path::Path::new(program)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if POSIX_SHELLS.contains(&name.as_str()) {
+                    Shell::Posix(name)
+                } else {
+                    Shell::Other(name)
+                }
+            }
+            _ => Shell::Unknown("herdr-core's `shell` names no program".to_string()),
+        },
+        Some(_) => Shell::Unknown("herdr-core's `shell` is not a list".to_string()),
+    }
+}
+
+/// herdr-core's config file on this host (Unix: `$XDG_CONFIG_HOME/herdr-core/config.toml`
+/// when that is set, else `~/.config/herdr-core/config.toml`), read; nothing is asked of
+/// the core.
+pub fn herdr_core_shell_here() -> Shell {
+    let dir = match std::env::var_os("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()) {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => match crate::core::paths::home() {
+            Ok(home) => home.join(".config"),
+            Err(error) => return Shell::Unknown(error.to_string()),
+        },
+    };
+    let file = dir.join("herdr-core").join("config.toml");
+    match std::fs::read_to_string(&file) {
+        Ok(text) => herdr_core_shell(Some(&text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => herdr_core_shell(None),
+        Err(error) => Shell::Unknown(format!("{} could not be read: {error}", file.display())),
+    }
+}
