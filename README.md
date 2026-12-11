@@ -507,7 +507,15 @@ Each worktree is its own workspace. The session is named for the project plus si
 - **running:** it attaches, and the shell and its processes are as you left them.
 - **none:** it starts a kept herdr-core shell in the project directory and attaches (CTRL+\ detaches).
 
-The herdr-core name is the session name in lower case (`hc ls` shows it). From inside a herdr-core terminal `ws open` asks you to detach first instead of nesting (`ws open --cd` changes directory there). `ws open --run <task>` types `mise run <task>` into a new shell, and a project's `editor` preference is typed in as an export. With zellij instead (`mux = "zellij"` in `ws open --prefs`, on a host that has it): a session with the `dev` layout (editor, terminal and run panes), resurrected after a reboot, startup commands per pane, and a session switch from inside zellij.
+The herdr-core name is the session name in lower case (`hc ls` shows it). From inside a herdr-core terminal `ws open` asks you to detach first instead of nesting (`ws open --cd` changes directory there). `ws open --run <task>` types `mise run <task>` into a new shell, and a project's `editor` preference is typed in as an export. From `ws` 0.1.16 those lines are typed only where herdr-core's own `config.toml` says which shell its terminals run, and only for sh, bash, zsh, dash or ksh: add `shell = ["zsh"]` to `~/.config/herdr-core/config.toml` (herdr-core otherwise starts its own environment's `$SHELL`, which `ws` cannot see, and Nushell or PowerShell would misread a POSIX line). Without it, an open that would have to type is refused before anything is created and says so; one with no `--run` and no editor preference opens as before. The lines go to the terminal that was just created, by the address herdr-core gave for it.
+
+`ws open` decides the whole open before it does any of it (0.1.16), and refuses, with nothing recorded, created or handed to the shell, when:
+- a session of the workspace's name is live and the registry has no record that it is this project's (one you made with `hcs` or `hc run`, say): attach to it yourself (`hc attach <name>`) or end it; `ws open` does not adopt it;
+- the name is already recorded for another directory, or another recorded workspace would share its herdr-core name;
+- herdr-core or zellij could not be asked what is live (it failed, did not answer in five seconds, or answered with something else): that is never taken for "nothing is live";
+- the registry (`workspaces.json` in the state directory) cannot be read whole: damaged, empty, another version, a name written twice. It is left exactly as it is; put it right or move it away, and a registry that is not there is made afresh;
+- a preference `ws open` would act on is of the wrong kind (`editor = ["hx"]`), a startup command has a quote left open, a `--run` task begins with `-`, or a directory, command or pane name holds a control character;
+- a zellij layout cannot be changed with confidence: a pane name on two panes, a pane that already has a command. With zellij instead (`mux = "zellij"` in `ws open --prefs`, on a host that has it): a session with the `dev` layout (editor, terminal and run panes), resurrected after a reboot, startup commands per pane, and a session switch from inside zellij.
 
 Preferences are per host, in `~/.config/workstation/projects.toml` (`ws open --prefs` creates it from a commented template):
 
@@ -523,11 +531,11 @@ startup = { editor = "nvim .", run = "mise run dev" }   # opt-in; pane name = co
 suspended = true                                        # startup commands wait for Enter
 ```
 
-Keep the file to TOML 1.0 syntax (an inline table on one line, no trailing comma): completion reads TOML 1.1 from `ws` 0.1.12 on, but `ws open` and `ws resume` still read it with a 1.0 parser and would report the file and ignore it.
+Keep the file to TOML 1.0 syntax (an inline table on one line, no trailing comma): `ws` reads TOML 1.1 (completion from 0.1.12, `ws open` from 0.1.16), but `ws resume` still reads it with a 1.0 parser and would report the file and ignore it.
 
 Startup commands come only from this file or `--run`, never from the project, and run only when a session is created. Nothing a project carries is executed by `ws open`. The picker previews each project's branch, worktree, session state, preferences and mise tasks.
 
-On Windows there are no kept shells: `ws open` changes the current Nushell or PowerShell to the project and lists its tasks, and `ws open --tab` opens it in a new WezTerm or Windows Terminal tab. Warp has no tab command, so there it changes directory. Renaming or moving a project changes its session name; `ws open --list` shows the sessions known for each path.
+On Windows there are no kept shells: `ws open` changes the current Nushell or PowerShell to the project and lists its tasks, and `ws open --tab` opens it in a new WezTerm or Windows Terminal tab. Warp has no tab command, so there it changes directory. From 0.1.16 a Windows path is opened only where its workspace name is certain to be the one earlier versions gave it: a path on a local drive, shorter than 260 UTF-16 units, asked for plainly (any case, either slash, through a junction or by a short name). A path asked for as `\\?\…`, one on a network share or a mapped or redirected drive, or a longer one, is refused (it is still listed and previewed): change to it with `cd`. Renaming or moving a project changes its session name; `ws open --list` shows the sessions known for each path.
 
 ## Run history, services, debugging, benchmarks, resume and backups
 

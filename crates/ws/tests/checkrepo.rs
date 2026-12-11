@@ -624,11 +624,11 @@ fn each_broken_contract_is_named() {
                 t.replace(
                     "scripts/ws/wslib/core.py",
                     "\"actions\"})",
-                    "\"actions\", \"open\"})",
+                    "\"actions\", \"runs\"})",
                 )
             },
             "scripts/ws/wslib/core.py",
-            "forwards `ws open` to the tree's Python, which no longer has it",
+            "forwards `ws runs` to the tree's Python, which no longer has it",
         ),
         // A route or command the tree's Python hands over that this binary has never had.
         (

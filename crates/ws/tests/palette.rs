@@ -1108,7 +1108,8 @@ fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
         "{trap}"
     );
     assert!(
-        trap.trim_end().ends_with(",health,palette,_preview,usage"),
+        trap.trim_end()
+            .ends_with(",health,open,palette,_preview,usage"),
         "{trap}"
     );
     assert_eq!(seen.state, before.state, "a scratch directory was left");

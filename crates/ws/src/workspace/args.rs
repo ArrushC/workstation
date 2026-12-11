@@ -1,27 +1,18 @@
 //! `ws open`'s command line, read as the Python's parser reads it (`cli._open_parser`,
-//! argparse), for the forms this reads at all.
+//! argparse): the whole of it. Every command line has an answer here: the values, the
+//! help, or the usage error argparse reports, in argparse's words.
 //!
-//! The Python's parser is the reference while it exists, and it is generous: a long option
-//! may be shortened to any prefix that names only one, a value may follow `=`, `--` ends
-//! the options (by rules of its own: `p --list --` is an error and `--list p --` is not),
-//! a lone `-` or `-1` is a project name. This reads the plain forms and says
-//! `None` for every other: that is "not sure", and the caller hands the command line to
-//! the Python unchanged, which then parses it itself. So nothing here needs to print a
-//! usage error or the help, and nothing is ever read here differently from the Python:
-//! `tests/open.rs` holds every answer this gives to the Python's own, over twenty thousand
-//! command lines (`tests/fixtures/phase2/open_args.json`).
+//! The Python's parser is the reference, and it is generous: a long option may be
+//! shortened to any prefix that names only one, a value may follow `=`, `--` ends the
+//! options (by rules of its own: `p --list --` is an error and `--list p --` is not), a
+//! lone `-` or `-1` is a project name, one-letter options cluster. `parse` is argparse's
+//! own procedure for this one parser, step for step, and is held to the Python's answer
+//! for 20,477 command lines and its message for each of the 12,834 it refuses
+//! (`tests/fixtures/phase2/open_args.json`, `open_messages.json`: written by the Python,
+//! never by this).
 //!
-//! Read here:
-//! - each long option, whole or shortened to a prefix that names exactly one option;
-//! - a value for `--layout`, `--editor` and `--run`, as the next word when that word does
-//!   not begin with `-`, or after `=`;
-//! - one project, anywhere among the options.
-//!
-//! Not read (`None`): the help (`-h`, `--help` and its prefixes: the Python prints it), a
-//! word beginning with one `-` (argparse has rules of its own for `-`, `-1` and `-x`), an
-//! option that is unknown or shortened to something two options begin with, `=` after an
-//! option that takes no value, a value option with no value or with one that begins with
-//! `-`, a second project, `--` anywhere, and any word that is not Unicode.
+//! (Until stage 2.4b this file read only the plain forms and said "not sure" of the
+//! rest, which were then forwarded to the Python. Nothing is forwarded now.)
 
 use std::ffi::OsString;
 
@@ -38,97 +29,6 @@ pub struct Open {
     pub names: bool,
     pub prefs: bool,
     pub preview: bool,
-}
-
-/// Every long option the Python's parser has, the help among them: a prefix is matched
-/// against all of these, as argparse matches it.
-const LONG: &[&str] = &[
-    "--help",
-    "--layout",
-    "--editor",
-    "--run",
-    "--cd",
-    "--tab",
-    "--list",
-    "--names",
-    "--prefs",
-    "--preview",
-];
-
-/// The one option `name` is or is a prefix of.
-fn option(name: &str) -> Option<&'static str> {
-    if let Some(exact) = LONG.iter().find(|option| **option == name) {
-        return Some(exact);
-    }
-    let mut matching = LONG.iter().filter(|option| option.starts_with(name));
-    match (matching.next(), matching.next()) {
-        (Some(only), None) => Some(only),
-        _ => None,
-    }
-}
-
-/// The command line after `open`, read; `None` when this is not sure of it.
-pub fn parse(words: &[OsString]) -> Option<Open> {
-    let words: Vec<&str> = words
-        .iter()
-        .map(|word| word.to_str())
-        .collect::<Option<_>>()?;
-    let mut open = Open::default();
-    let mut projects: Vec<&str> = Vec::new();
-    let mut at = 0;
-    while at < words.len() {
-        let word = words[at];
-        at += 1;
-        if word == "--" {
-            return None;
-        }
-        if !word.starts_with('-') {
-            projects.push(word);
-            continue;
-        }
-        if !word.starts_with("--") {
-            return None;
-        }
-        let (name, given) = match word.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (word, None),
-        };
-        let option = option(name)?;
-        let value = match option {
-            "--layout" | "--editor" | "--run" => Some(match given {
-                Some(value) => value,
-                None => {
-                    let next = *words.get(at)?;
-                    if next.starts_with('-') {
-                        return None;
-                    }
-                    at += 1;
-                    next
-                }
-            }),
-            _ if given.is_some() => return None,
-            _ => None,
-        };
-        match option {
-            "--layout" => open.layout = value.map(str::to_string),
-            "--editor" => open.editor = value.map(str::to_string),
-            "--run" => open.run = value.map(str::to_string),
-            "--cd" => open.cd = true,
-            "--tab" => open.tab = true,
-            "--list" => open.list = true,
-            "--names" => open.names = true,
-            "--prefs" => open.prefs = true,
-            "--preview" => open.preview = true,
-            // The help: the Python prints it.
-            _ => return None,
-        }
-    }
-    match projects.as_slice() {
-        [] => {}
-        [project] => open.project = Some(project.to_string()),
-        _ => return None,
-    }
-    Some(open)
 }
 
 /// What `ws open` does with a command line, in the order the Python decides it: the
@@ -164,16 +64,6 @@ impl Open {
             return Some(Form::List);
         }
         Some(Form::Open)
-    }
-}
-
-/// The read-only form a command line is, when it is one and this is sure of it: a
-/// preview, the names or the list. Everything else (opening, the preferences, the help, an
-/// error, anything not read) is `None` and is the Python's, with its words unchanged.
-pub fn read_only(words: &[OsString]) -> Option<Form> {
-    match parse(words)?.form()? {
-        form @ (Form::Preview(_) | Form::Names | Form::List) => Some(form),
-        Form::Prefs | Form::Open => None,
     }
 }
 
@@ -391,7 +281,7 @@ pub(crate) fn python_repr(text: &str) -> String {
 /// Two answers are this program's own, decided by the owner (H1): a word that is not
 /// Unicode is a usage error (the Python carries such a word on); and `--preview` with no
 /// project is a usage error (the Python stops with a traceback).
-pub fn parse_all(words: &[OsString]) -> Parsed {
+pub fn parse(words: &[OsString]) -> Parsed {
     let mut texts: Vec<&str> = Vec::with_capacity(words.len());
     for word in words {
         match word.to_str() {

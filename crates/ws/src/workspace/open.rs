@@ -1,17 +1,18 @@
-//! `ws open`. In stage 2.4a this program answers three forms of it itself, the ones that
-//! only read: `--list`, `--names` and `--preview <project>`. Every other form (opening a
-//! project, the picker, `--prefs`, the help, anything `args` is not sure of) is still the
-//! Python's and is forwarded to it with its words unchanged (`cli.rs`).
+//! `ws open`: all of it (stage 2.4b). The command line is read (`args`), a project is
+//! chosen (`select`), everything about opening it is gathered, read-only (`gather`), the
+//! whole open is decided (`plan::validate`) and only then carried out
+//! (`plan::execute`). The forms that only read (`--list`, `--names`, `--preview
+//! <project>`) are answered here.
 //!
-//! What is printed, in what order and with what exit status is the Python's
-//! (`workspace.main`, `preview`): while both exist a picker the Python draws calls this
-//! program for its previews, and the two must say the same.
+//! What the read-only forms print, in what order and with what exit status is the
+//! Python's (`workspace.main`, `preview`), and so is what an open says and starts,
+//! wherever the owner did not decide otherwise (the evidence lists every difference).
 //!
-//! Nothing here writes or starts anything a person did not ask to see: zoxide, herdr-core
-//! or zellij, and mise are asked what they have (`zoxide query --list --score`, `hc ls
-//! --json` or `zellij list-sessions`, `mise tasks ls --local --json` in the project), and
-//! the registry and `projects.toml` are read. A startup command and a task are shown,
-//! never run.
+//! The read-only forms write and start nothing a person did not ask to see: zoxide,
+//! herdr-core or zellij, and mise are asked what they have (`zoxide query --list
+//! --score`, `hc ls --json` or `zellij list-sessions`, `mise tasks ls --local --json` in
+//! the project), and the registry and `projects.toml` are read. A startup command and a
+//! task are shown, never run.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -470,11 +471,6 @@ pub fn projects() -> Result<Vec<Named>, String> {
     named(discover::discover(&discover::load_prefs()))
 }
 
-/// The words after `open`, when this program answers them itself.
-pub fn main(words: &[OsString]) -> Option<ExitCode> {
-    super::args::read_only(words).map(|form| read_only(&form))
-}
-
 // --- the whole command (stage 2.4b) -------------------------------------------------------
 
 /// Everything about one open that deciding needs, gathered here and nowhere else: every
@@ -633,7 +629,7 @@ pub enum Asked {
 
 pub fn asked(words: &[OsString]) -> Asked {
     use super::args::{self, Parsed};
-    match args::parse_all(words) {
+    match args::parse(words) {
         Parsed::Help => Asked::Answered(crate::palette::catalog::write_out(args::HELP)),
         Parsed::Error(message) => {
             eprint!("{}", args::usage_error(&message));

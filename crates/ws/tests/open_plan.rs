@@ -22,7 +22,7 @@ use ws::workspace::sessions::{self, Live, Mux, Session, Shell};
 
 fn open(words: &[&str]) -> Open {
     let words: Vec<std::ffi::OsString> = words.iter().map(std::ffi::OsString::from).collect();
-    match args::parse_all(&words) {
+    match args::parse(&words) {
         Parsed::Open(open) => open,
         other => panic!("{words:?}: {other:?}"),
     }

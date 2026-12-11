@@ -303,11 +303,10 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
             effects.say(&format!("  types: {line}"));
             let sent = effects.capture(&["hc", "send", &address, line].map(str::to_string), 30);
             if sent.code != 0 {
-                let said = if sent.err.trim().is_empty() {
-                    sent.out.trim()
-                } else {
-                    sent.err.trim()
-                };
+                let said = [sent.err.trim(), sent.out.trim()]
+                    .into_iter()
+                    .find(|said| !said.is_empty())
+                    .map_or(format!("exit {}", sent.code), str::to_string);
                 effects.fail(&format!(
                     "that line could not be typed into {address} ({said}). The shell {} \
                      was created; {done} of {} lines were typed; it was not attached to. \

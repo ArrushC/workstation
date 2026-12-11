@@ -26,7 +26,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use worlds::{Seen, World, python};
-use ws::workspace::args::{self, Form};
+use ws::workspace::args;
 use ws::workspace::open::{Named, Resolved};
 use ws::workspace::{discover, identity, open, shlex};
 
@@ -162,7 +162,7 @@ fn the_whole_parser_gives_the_pythons_answer_for_every_command_line() {
             .iter()
             .map(|word| word.as_str().unwrap())
             .collect();
-        let ours = args::parse_all(&words(&argv));
+        let ours = args::parse(&words(&argv));
         match &case[1] {
             serde_json::Value::Array(theirs) => {
                 let text = |at: usize| theirs[at].as_str().map(str::to_string);
@@ -327,7 +327,7 @@ fn the_whole_parser_agrees_with_the_python_beyond_the_record() {
     assert_eq!(theirs.len(), lines.len());
     let mut wrong = Vec::new();
     for (argv, theirs) in lines.iter().zip(&theirs) {
-        let ours = args::parse_all(&words(argv));
+        let ours = args::parse(&words(argv));
         let same = match theirs {
             serde_json::Value::Array(v) => {
                 let text = |at: usize| v[at].as_str().map(str::to_string);
@@ -367,19 +367,19 @@ fn the_whole_parser_agrees_with_the_python_beyond_the_record() {
 fn what_the_python_stops_on_or_carries_on_with_is_a_usage_error() {
     use ws::workspace::args::Parsed;
     assert_eq!(
-        args::parse_all(&words(&["--preview"])),
+        args::parse(&words(&["--preview"])),
         Parsed::Error("argument --preview: expected a project".to_string())
     );
     assert_eq!(
-        args::parse_all(&words(&["--preview", "--list", "--cd"])),
+        args::parse(&words(&["--preview", "--list", "--cd"])),
         Parsed::Error("argument --preview: expected a project".to_string())
     );
     assert!(matches!(
-        args::parse_all(&words(&["--preview", "--prefs"])),
+        args::parse(&words(&["--preview", "--prefs"])),
         Parsed::Open(open) if open.prefs
     ));
     // The help is reached before it, as argparse reaches it.
-    assert_eq!(args::parse_all(&words(&["--preview", "-h"])), Parsed::Help);
+    assert_eq!(args::parse(&words(&["--preview", "-h"])), Parsed::Help);
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
@@ -393,7 +393,7 @@ fn what_the_python_stops_on_or_carries_on_with_is_a_usage_error() {
                 OsString::from("-h"),
             ],
         ] {
-            let Parsed::Error(message) = args::parse_all(&line) else {
+            let Parsed::Error(message) = args::parse(&line) else {
                 panic!("{line:?} was read");
             };
             assert!(
@@ -449,178 +449,6 @@ fn the_message_record_is_what_the_pinned_python_says() {
     );
 }
 
-/// Every command line in the record: where the Rust reads it at all, it reads exactly what
-/// the Python's parser read; it never reads one the Python refuses or answers with the
-/// help; and it classifies as a read-only form only what the Python would answer as one.
-#[test]
-fn the_parser_reads_what_the_pythons_reads_or_says_it_is_not_sure() {
-    let cases = record("open_args.json");
-    assert!(cases.len() > 20000);
-    let (mut read, mut native, mut pythons_read_only, mut wrong) = (0, 0, 0, Vec::new());
-    for case in &cases {
-        let argv: Vec<&str> = case[0]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|word| word.as_str().unwrap())
-            .collect();
-        let ours = args::parse(&words(&argv));
-        let form = args::read_only(&words(&argv));
-        match &case[1] {
-            serde_json::Value::Array(theirs) => {
-                let text = |at: usize| theirs[at].as_str().map(str::to_string);
-                let flag = |at: usize| theirs[at].as_bool().unwrap();
-                let theirs = args::Open {
-                    project: text(0),
-                    layout: text(1),
-                    editor: text(2),
-                    run: text(3),
-                    cd: flag(4),
-                    tab: flag(5),
-                    list: flag(6),
-                    names: flag(7),
-                    prefs: flag(8),
-                    preview: flag(9),
-                };
-                // What the Python then does, in its own order: the preferences, a preview,
-                // a listing, opening.
-                let theirs_form = if theirs.prefs {
-                    None
-                } else if theirs.preview {
-                    theirs.project.clone().map(Form::Preview)
-                } else if theirs.names {
-                    Some(Form::Names)
-                } else if theirs.list {
-                    Some(Form::List)
-                } else {
-                    None
-                };
-                if theirs_form.is_some() {
-                    pythons_read_only += 1;
-                }
-                if let Some(ours) = ours {
-                    read += 1;
-                    if ours != theirs {
-                        wrong.push(format!("{argv:?}: read {ours:?}, the Python {theirs:?}"));
-                    }
-                    if form != theirs_form {
-                        wrong.push(format!(
-                            "{argv:?}: form {form:?}, the Python's {theirs_form:?}"
-                        ));
-                    }
-                } else if form.is_some() {
-                    wrong.push(format!("{argv:?}: a form with nothing read"));
-                }
-            }
-            outcome => {
-                // The help, or a usage error: the Python's to print.
-                if ours.is_some() || form.is_some() {
-                    wrong.push(format!("{argv:?}: read, and the Python says {outcome}"));
-                }
-            }
-        }
-        if form.is_some() {
-            native += 1;
-        }
-    }
-    assert!(
-        wrong.is_empty(),
-        "{}\n{} more",
-        wrong[..wrong.len().min(20)].join("\n"),
-        wrong.len().saturating_sub(20)
-    );
-    // The boundary, in numbers: what is read at all, and how much of what the Python
-    // answers as a read-only form is answered here (the rest is forwarded: a lone `-` or
-    // `-1` as the project, a value that begins with `-`).
-    assert!(read > 2500, "read {read}");
-    assert!(native > 1000, "native {native}");
-    // (In this record: 2,902 command lines read, 1,133 of the 1,873 the Python answers
-    // as a read-only form answered here. The record is made of awkward words, so it is
-    // weighted towards the forms that are forwarded.)
-    assert!(native <= pythons_read_only);
-    assert!(
-        native * 2 > pythons_read_only,
-        "{native} of the Python's {pythons_read_only} read-only forms are answered natively"
-    );
-}
-
-/// The boundary, by name: the plain forms are read, and each kind of thing that is not.
-#[test]
-fn what_is_read_and_what_is_not() {
-    let form = |list: &[&str]| args::read_only(&words(list));
-    let preview = |path: &str| Some(Form::Preview(path.to_string()));
-    for (argv, want) in [
-        (&["--list"][..], Some(Form::List)),
-        (&["--names"], Some(Form::Names)),
-        (&["--list", "--names"], Some(Form::Names)),
-        (&["--preview", "p"], preview("p")),
-        (&["p", "--preview"], preview("p")),
-        (&["--preview", "p", "--list", "--names"], preview("p")),
-        (&["--li"], Some(Form::List)),
-        (&["--n"], Some(Form::Names)),
-        (&["--prev", "a b"], preview("a b")),
-        (&["--preview", ""], preview("")),
-        (&["--list", "--cd", "--tab", "x"], Some(Form::List)),
-        (
-            &["--layout", "l", "--editor=e", "--run", "r", "--list"],
-            Some(Form::List),
-        ),
-        (&["--layout=", "--names"], Some(Form::Names)),
-        // Not read-only: the preferences come first, and opening is not reading.
-        (&["--prefs"], None),
-        (&["--prefs", "--list"], None),
-        (&["--list", "--pref"], None),
-        (&["--preview", "p", "--prefs"], None),
-        (&[], None),
-        (&["p"], None),
-        (&["p", "--cd"], None),
-        (&["--tab", "p"], None),
-        (&["--run", "t", "p"], None),
-        // Not read at all: the Python's to answer.
-        (&["--preview"], None),
-        (&["--help"], None),
-        (&["-h"], None),
-        (&["--list", "-h"], None),
-        (&["--list", "--he"], None),
-        (&["--l"], None),
-        (&["--pre", "p"], None),
-        (&["--p"], None),
-        (&["--list", "--frobnicate"], None),
-        (&["--list=1"], None),
-        (&["--names="], None),
-        (&["--preview=p"], None),
-        (&["--list", "a", "b"], None),
-        (&["--list", "--layout"], None),
-        (&["--layout", "--list"], None),
-        (&["--layout", "-x", "--list"], None),
-        (&["--list", "-"], None),
-        (&["--list", "-1"], None),
-        (&["--list", "-x"], None),
-        (&["--list", "--", "--"], None),
-        (&["--list", "--"], None),
-        (&["--list", "--", "p"], None),
-        (&["--preview", "--", "p"], None),
-        (&["--", "--list"], None),
-        (&["--LIST"], None),
-        (&["--list "], None),
-        (&["--lists"], None),
-        (&[" --list"], None),
-    ] {
-        assert_eq!(form(argv), want, "{argv:?}");
-    }
-    // A word that is not Unicode is not read.
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStringExt;
-        let odd = OsString::from_vec(vec![b'a', 0xff]);
-        assert_eq!(
-            args::read_only(&[OsString::from("--list"), odd.clone()]),
-            None
-        );
-        assert_eq!(args::read_only(&[OsString::from("--preview"), odd]), None);
-    }
-}
-
 fn pristine(setup: &dyn Fn(&World)) -> Seen {
     World::build("open", "pristine", setup).binary_alone("zsh", &["--version"])
 }
@@ -634,15 +462,13 @@ fn some_projects(world: &World) {
     }
 }
 
-/// Every form that is not one of the three reaches the Python, once, with its words
-/// exactly as they were given, and the binary itself asks nothing of anything and writes
-/// nothing. The interpreter here is a trap (it records being started and exits 97), so
-/// what these forms would do (edit the preferences, write the registry, start a session,
-/// open a tab, change directory) is not done: this shows where they go.
+/// Stage 2.4b: `open` is this program's, all of it. No form of it starts a Python: the
+/// only interpreter there is here is a trap that records being started, and it never is.
+/// (What each form then does is held elsewhere: `open_reference.rs` against the Python's
+/// records, `open_plan.rs` for the order of effects.)
 #[test]
-fn everything_else_goes_to_the_python_with_its_words_unchanged() {
-    let before = pristine(&some_projects);
-    let forwarded: &[&[&str]] = &[
+fn no_form_of_open_reaches_a_python() {
+    let forms: &[&[&str]] = &[
         &[],
         &["alpha"],
         &["alpha", "--cd"],
@@ -654,58 +480,114 @@ fn everything_else_goes_to_the_python_with_its_words_unchanged() {
         &["--prefs"],
         &["--pref"],
         &["--prefs", "--list"],
-        &["--list", "--prefs"],
         &["--names", "--prefs", "--preview", "alpha"],
         &["--preview"],
-        &["--prev"],
         &["--help"],
         &["-h"],
         &["--list", "-h"],
         &["--list", "--bogus"],
         &["--list=1"],
         &["--list", "a", "b"],
-        &["--list", "--", "--"],
         &["--list", "--", "alpha"],
         &["--preview", "--", "alpha"],
         &["--list", "-"],
-        &["--names", "-1"],
         &["--li", "--layout"],
-        &["--layout", "--list"],
         &["--", "--list"],
         &["", "--cd"],
+        &["--list"],
+        &["--names"],
+        &["--preview", "../../projects/alpha"],
     ];
-    for argv in forwarded {
-        let world = World::build("open-forwarded", "rust", &some_projects);
+    for argv in forms {
+        let world = World::build("open-native", "all", &some_projects);
         let mut full = vec!["open"];
         full.extend_from_slice(argv);
         let seen = world.binary_alone("zsh", &full);
-        let script = world.ws_py().display().to_string();
-        let want = format!(
-            "{}\n",
-            [
-                vec![world.normalise(&script)],
-                full.iter().map(|w| w.to_string()).collect()
-            ]
-            .concat()
-            .join("\t")
-        );
-        let trap = seen.calls.get("python-trap").cloned().unwrap_or_default();
         assert!(
-            trap.starts_with(want.trim_end_matches('\n')) && trap.lines().count() == 1,
-            "{argv:?}: the Python was started as {trap:?}, not once with {want:?}"
+            !seen.calls.contains_key("python-trap"),
+            "{argv:?}: a Python was started: {:?}",
+            seen.calls["python-trap"]
         );
-        assert_eq!(seen.code, 97, "{argv:?}: {seen:#?}");
-        assert_eq!(
-            seen.calls.keys().collect::<Vec<_>>(),
-            ["python-trap"],
-            "{argv:?}: the binary itself asked something"
+        assert_ne!(seen.code, 97, "{argv:?}: {seen:#?}");
+        assert!(
+            !seen.err.contains("the ws program's now") && !seen.err.contains("Traceback"),
+            "{argv:?}: {}",
+            seen.err
         );
+    }
+    // It is in the list the binary gives a Python it starts for something else, so that
+    // Python hands `open` back and never serves it for this binary.
+    assert!(ws::cli::NATIVE.contains(&"open") && !ws::cli::FORWARDED.contains(&"open"));
+}
+
+/// The help and a usage error are the fixed text (decision H2), on the right stream with
+/// the right status, and say nothing about this host: nothing is asked, read or written
+/// for them.
+#[test]
+fn the_help_and_a_usage_error_are_answered_before_anything_is_looked_at() {
+    let before = pristine(&some_projects);
+    for argv in [
+        &["open", "--help"][..],
+        &["open", "-h"],
+        &["open", "--list", "--he"],
+        &["open", "alpha", "--cd", "-h"],
+    ] {
+        let world = World::build("open-help", "rust", &some_projects);
+        let seen = world.binary_alone("zsh", argv);
         assert_eq!(
-            (seen.out.as_str(), seen.hand_back.as_str()),
-            ("", ""),
+            (seen.code, seen.out.as_str(), seen.err.as_str()),
+            (0, args::HELP, ""),
             "{argv:?}"
         );
-        assert_eq!(seen.state, before.state, "{argv:?}: something was written");
+        assert!(seen.calls.is_empty(), "{argv:?}: {:?}", seen.calls);
+        assert_eq!(seen.state, before.state, "{argv:?}");
+    }
+    for (argv, message) in [
+        (&["open", "--bogus"][..], "unrecognized arguments: --bogus"),
+        (
+            &["open", "--l"],
+            "ambiguous option: --l could match --layout, --list",
+        ),
+        (
+            &["open", "--layout"],
+            "argument --layout: expected one argument",
+        ),
+        (
+            &["open", "--list=1"],
+            "argument --list: ignored explicit argument '1'",
+        ),
+        (&["open", "a", "b"], "unrecognized arguments: b"),
+        (
+            &["open", "--preview"],
+            "argument --preview: expected a project",
+        ),
+    ] {
+        let world = World::build("open-usage", "rust", &some_projects);
+        let seen = world.binary_alone("zsh", argv);
+        assert_eq!(seen.code, 2, "{argv:?}");
+        assert_eq!(seen.out, "", "{argv:?}");
+        assert_eq!(
+            seen.err,
+            format!("{}ws open: error: {message}\n", args::USAGE),
+            "{argv:?}"
+        );
+        assert!(seen.calls.is_empty(), "{argv:?}: {:?}", seen.calls);
+        assert_eq!(seen.state, before.state, "{argv:?}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let world = World::build("open-usage", "not-unicode", &some_projects);
+        let mut command = world.command("zsh", &["open", "--cd"]);
+        command.arg(OsString::from_vec(b"caf\xe9".to_vec()));
+        let out = command.output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("ws open: error: an argument is not Unicode: 'caf"),
+            "{err}"
+        );
+        assert!(out.stdout.is_empty());
     }
 }
 
@@ -980,10 +862,144 @@ fn a_tool_that_does_not_answer_is_not_waited_for_for_ever() {
     assert!(!seen.out.contains("mise tasks"), "{}", seen.out);
 }
 
-/// A binary older than the release this checkout pins does not read this host's workspace
-/// data for a listing or a preview; what it forwards it still forwards.
+/// herdr-core, end to end: a create that would have to type (a task, an editor) where
+/// herdr-core's own config does not say which shell its terminals run is refused before
+/// anything is recorded or created, and says how to make it possible; the same open with
+/// the shell set goes ahead and types by the address `hc run` gave; and a create that
+/// types nothing never needed to know.
+#[cfg(unix)]
 #[test]
-fn an_older_binary_than_the_pin_refuses_the_three_forms_and_still_forwards_the_rest() {
+fn a_new_herdr_core_shell_is_typed_into_only_where_its_shell_is_established() {
+    let hc = |world: &World| {
+        isolated(world);
+        world.project("home/projects/alpha");
+        world.stand_in("hc");
+        world.write("fake/hc-ls.json", "{\"terminals\": []}\n");
+        world.write(
+            "fake/hc-run.json",
+            "{\"address\":\"t9\",\"argv\":[\"/usr/bin/zsh\"]}\n",
+        );
+        world.write(
+            "fake/hc.rules",
+            "ls --json\thc-ls.json\t0\nrun --bg\thc-run.json\t0\n",
+        );
+    };
+    let before = pristine(&hc);
+    for (words, what) in [
+        (
+            &["open", "alpha", "--run", "dev"][..],
+            "the task would have to be typed",
+        ),
+        (
+            &["open", "alpha", "--editor", "hx"],
+            "the editor would have to be typed",
+        ),
+    ] {
+        let world = World::build("open-hc-shell", "unknown", &hc);
+        let seen = world.binary_alone("zsh", words);
+        assert_eq!(seen.code, 1, "{seen:#?}");
+        assert!(
+            seen.err.contains(what)
+                && seen.err.contains("which shell that is is not established")
+                && seen.err.contains(
+                    "`shell = [\"zsh\"]` (or bash, sh, dash, ksh) in herdr-core's config.toml"
+                )
+                && seen.err.contains("Nothing was recorded or created"),
+            "{}",
+            seen.err
+        );
+        assert_eq!(
+            seen.calls["hc"].lines().count(),
+            1,
+            "only the question: {}",
+            seen.calls["hc"]
+        );
+        assert_eq!(seen.state, before.state, "something was written");
+    }
+    // A shell this program does not write for is said by name.
+    let nu = |world: &World| {
+        hc(world);
+        world.write("home/.config/herdr-core/config.toml", "shell = [\"nu\"]\n");
+    };
+    let seen = World::build("open-hc-shell", "nu", &nu)
+        .binary_alone("zsh", &["open", "alpha", "--run", "dev"]);
+    assert_eq!(seen.code, 1);
+    assert!(
+        seen.err
+            .contains("herdr-core starts nu, whose syntax this program does not write"),
+        "{}",
+        seen.err
+    );
+    assert!(!seen.calls["hc"].contains("run\t"), "{}", seen.calls["hc"]);
+    // With nothing to type the shell does not matter.
+    let seen = World::build("open-hc-shell", "plain", &hc).binary_alone("zsh", &["open", "alpha"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(
+        seen.calls["hc"].contains("\nrun\t--bg\t")
+            && seen.calls["hc"].contains("\nattach\t--history\t1000\t")
+    );
+    assert!(!seen.calls["hc"].contains("send\t"));
+    // And with the shell set (here through XDG_CONFIG_HOME, which herdr-core reads
+    // first), the line goes to the terminal `hc run` made, by its address.
+    let set = |world: &World| {
+        hc(world);
+        world.write(
+            "xdg/herdr-core/config.toml",
+            "shell = [\"/usr/bin/bash\", \"--login\"]\n",
+        );
+        world.write("env", "XDG_CONFIG_HOME=<ROOT>/xdg\n");
+    };
+    let seen = World::build("open-hc-shell", "bash", &set)
+        .binary_alone("zsh", &["open", "alpha", "--run", "dev"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(
+        seen.calls["hc"].contains("\nsend\tt9\tmise run dev\t"),
+        "{}",
+        seen.calls["hc"]
+    );
+}
+
+/// Windows, end to end: a path asked for in the extended form is not opened (it would be
+/// given another workspace name than the same directory asked for plainly), and nothing
+/// is written or handed back for it; the plain form of the same directory is.
+#[cfg(windows)]
+#[test]
+fn a_windows_path_outside_the_boundary_is_refused_before_anything() {
+    let before = pristine(&some_projects);
+    let world = World::build("open-boundary", "extended", &some_projects);
+    let alpha = world.root.join("home").join("projects").join("alpha");
+    let extended = format!(r"\\?\{}", alpha.display());
+    let seen = world.binary_alone("pwsh", &["open", &extended, "--cd"]);
+    assert_eq!(seen.code, 1, "{seen:#?}");
+    assert!(
+        seen.err.contains("is not opened as a workspace") && seen.err.contains("extended form"),
+        "{}",
+        seen.err
+    );
+    assert_eq!(seen.hand_back, "");
+    assert_eq!(seen.state, before.state, "something was written");
+    let world = World::build("open-boundary", "plain", &some_projects);
+    let alpha = world
+        .root
+        .join("home")
+        .join("projects")
+        .join("alpha")
+        .display()
+        .to_string();
+    let seen = world.binary_alone("pwsh", &["open", &alpha, "--cd"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(
+        seen.hand_back.starts_with("cd\t") && seen.hand_back.trim_end().ends_with("alpha"),
+        "{}",
+        seen.hand_back
+    );
+}
+
+/// A binary older than the release this checkout pins does not read or write this
+/// host's workspace data: a listing, a preview, an open, the preferences. What says
+/// nothing about the host (the help, a usage error) it still answers.
+#[test]
+fn an_older_binary_than_the_pin_refuses_open_and_still_answers_its_help() {
     let pinned = |world: &World| {
         some_projects(world);
         world.write(
@@ -991,11 +1007,16 @@ fn an_older_binary_than_the_pin_refuses_the_three_forms_and_still_forwards_the_r
             "[tools]\n\"github:ArrushC/workstation\" = { version = \"999.0.0\", version_prefix = \"ws-v\" }\n",
         );
     };
+    let before = pristine(&pinned);
     let release = [("WS_ASSUME_RELEASE", "1")];
     for argv in [
         &["open", "--list"][..],
         &["open", "--names"],
         &["open", "--preview", "../../projects/alpha"],
+        &["open", "alpha", "--cd"],
+        &["open", "alpha"],
+        &["open", "--prefs"],
+        &["open"],
     ] {
         let world = World::build("open-pin", "rust", &pinned);
         let seen = world.binary_alone_with("zsh", argv, &release);
@@ -1006,13 +1027,20 @@ fn an_older_binary_than_the_pin_refuses_the_three_forms_and_still_forwards_the_r
             "{}",
             seen.err
         );
-        assert_eq!(seen.out, "");
+        assert_eq!((seen.out.as_str(), seen.hand_back.as_str()), ("", ""));
         assert!(seen.calls.is_empty(), "{argv:?}: {:?}", seen.calls);
+        assert_eq!(seen.state, before.state, "{argv:?}: something was written");
     }
-    let world = World::build("open-pin", "forwarded", &pinned);
-    let seen = world.binary_alone_with("zsh", &["open", "alpha", "--cd"], &release);
-    assert_eq!(seen.code, 97, "{seen:#?}");
-    assert!(seen.calls["python-trap"].contains("\topen\talpha\t--cd"));
+    let world = World::build("open-pin", "help", &pinned);
+    let seen = world.binary_alone_with("zsh", &["open", "--help"], &release);
+    assert_eq!((seen.code, seen.out.as_str()), (0, args::HELP));
+    let world = World::build("open-pin", "usage", &pinned);
+    let seen = world.binary_alone_with("zsh", &["open", "--bogus"], &release);
+    assert_eq!(seen.code, 2);
+    assert!(
+        seen.err
+            .ends_with("ws open: error: unrecognized arguments: --bogus\n")
+    );
 }
 
 // --- session identity, where both name the same paths --------------------------------------
@@ -1621,16 +1649,16 @@ fn a_word_resolves_to_what_the_python_resolves_it_to() {
     );
 }
 
-// --- the preview a Python picker asks this binary for --------------------------------------
+// --- the picker, and what it shows beside a row --------------------------------------------
 
-/// While both exist, `ws open` with no project is the Python's picker, and the preview it
-/// shows for a row is a call back into the program that started it: this binary, which
-/// answers `open --preview <path>` itself. What that prints for the row chosen is what the
-/// Python prints for it when the Python is alone. (The pick is then opened by the Python,
-/// in a world where nothing holds workspaces: it writes its registry entry there and hands
-/// back a directory. That is the Python's `open`, unchanged, and not what is held here.)
+/// `ws open` with no project is this program's own picker (stage 2.4b). Its rows are
+/// numbered and its preview is `ws _preview <dir> <row>`: the row's project is read from
+/// a file the picker wrote under that number, and its preview is worked out then. What a
+/// person sees is what the Python's picker showed them: the same rows, the same preview
+/// for the row chosen (the Python's own, asked of the Python alone), and the same open.
+/// The picker's scratch directory is gone before anything is opened.
 #[test]
-fn a_python_picker_is_given_the_rusts_preview_and_it_is_the_pythons() {
+fn the_picker_shows_what_the_pythons_showed_and_its_preview_is_by_row_number() {
     let Some(python) = python() else { return };
     let setup = |world: &World| {
         isolated(world);
@@ -1669,52 +1697,91 @@ fn a_python_picker_is_given_the_rusts_preview_and_it_is_the_pythons() {
         out + rest
     };
     let alone = World::build("open-picker", "python", &setup).python(&python, "zsh", &["open"]);
-    // Through the binary the Python is started by the binary, on pipes. It is told a person
-    // is there as `World::python` tells it (the harness's own three lines), by being
-    // started from a script beside `ws.py` that says so and then runs the same `cli.main`.
-    let through = World::build("open-picker", "binary", &|world: &World| {
-        setup(world);
-        world.write(
-            "home/.config/mise/scripts/ws/at_a_terminal.py",
-            "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n\
-             from wslib import core, cli\ncore.interactive = lambda: True\nsys.exit(cli.main(sys.argv[1:]))\n",
-        );
-        world.write(
-            "env",
-            "WS_FORWARD_SCRIPT=<ROOT>/home/.config/mise/scripts/ws/at_a_terminal.py\n",
-        );
-    });
-    let through = through.binary(&python, "zsh", &["open"]);
-    let key = "fzf (preview of the pick)";
+    let world = World::build("open-picker", "binary", &setup);
+    let ours = world.binary_alone("zsh", &["open"]);
+    assert!(!ours.calls.contains_key("python-trap"));
+    let preview = "fzf (preview of the pick)";
+    let rows = "fzf (rows offered)";
     assert!(
-        alone.calls.contains_key(key) && through.calls.contains_key(key),
-        "alone: {alone:#?}\nthrough: {through:#?}"
+        alone.calls.contains_key(preview) && ours.calls.contains_key(preview),
+        "alone: {alone:#?}\nours: {ours:#?}"
     );
-    let (theirs, ours) = (digits(&alone.calls[key]), digits(&through.calls[key]));
+    let theirs = digits(&alone.calls[preview]);
     assert!(
         theirs.contains("branch:  feature/x") && theirs.contains("  build            compile it"),
         "{theirs}"
     );
     assert!(theirs.contains("editor: hx"), "{theirs}");
-    assert_eq!(ours, theirs);
-    // The command the picker was given for previews names this binary, not an interpreter.
-    let asked = &through.calls["fzf"];
+    assert_eq!(digits(&ours.calls[preview]), theirs);
+    assert_eq!(ours.calls[rows], alone.calls[rows]);
+    // The preview is asked for by the row's number, of this binary: no path, no
+    // interpreter, nothing a row itself says.
+    let asked = &ours.calls["fzf"];
     assert!(
-        asked.contains(&format!("{} open --preview {{1}}", worlds::WS))
-            || asked.contains("open --preview {1}"),
+        asked.contains(&format!("{} _preview ", worlds::WS)) && asked.contains(" {1}"),
         "{asked}"
     );
-    assert!(!asked.contains("ws.py open --preview"), "{asked}");
     assert!(
-        alone.calls["fzf"].contains("ws.py open --preview {1}"),
-        "{}",
-        alone.calls["fzf"]
+        !asked.contains("--preview\topen") && !asked.contains("ws.py"),
+        "{asked}"
     );
-    // And the rest of what a person saw is the same from both.
+    for one_row in ["--no-print-query", "--no-multi", "--no-print0"] {
+        assert!(asked.contains(one_row), "{asked}");
+    }
+    // What a person then saw and got is the same from both: the directory handed back,
+    // the registry written.
     assert_eq!(
-        (through.code, digits(&through.out)),
-        (alone.code, digits(&alone.out))
+        (ours.code, digits(&ours.out), ours.hand_back.as_str()),
+        (alone.code, digits(&alone.out), alone.hand_back.as_str())
     );
+    // The picker's scratch directory did not outlive it.
+    assert!(
+        !ours
+            .state
+            .keys()
+            .any(|path| path.starts_with("tmp/ws-open")),
+        "{:?}",
+        ours.state.keys().collect::<Vec<_>>()
+    );
+}
+
+/// The callback for a workspace picker's row reads only the file of that row's number,
+/// in the directory it was given: not a path, not a name with a separator, not a link.
+#[test]
+fn a_workspace_preview_is_only_ever_of_a_row_the_picker_wrote() {
+    let world = World::build("open-preview-row", "rust", &|world: &World| {
+        isolated(world);
+        world.project("home/projects/alpha");
+        world.write("picker/0.workspace", "");
+        world.write("picker/x.workspace", "");
+    });
+    let alpha = world.root.join("home/projects/alpha");
+    let picker = world.root.join("picker");
+    std::fs::write(picker.join("0.workspace"), alpha.display().to_string()).unwrap();
+    std::fs::write(picker.join("x.workspace"), alpha.display().to_string()).unwrap();
+    let ask = |id: &str| {
+        let dir = picker.display().to_string();
+        world.binary_alone("zsh", &["_preview", &dir, id])
+    };
+    let shown = ask("0");
+    assert_eq!(shown.code, 0);
+    assert!(
+        shown.out.contains("session: alpha-") && shown.out.contains("branch:  main"),
+        "{}",
+        shown.out
+    );
+    for id in ["1", "x", "00", "-0", "0.workspace", "../picker/0", "0/", ""] {
+        let seen = ask(id);
+        assert!(
+            seen.out.starts_with("(no preview for "),
+            "{id:?}: {}",
+            seen.out
+        );
+    }
+    // `--safe` (the Python palette's old form) is never a workspace row.
+    let dir = picker.display().to_string();
+    let seen = world.binary_alone("zsh", &["_preview", &dir, "--safe", "0"]);
+    assert!(seen.out.starts_with("(no preview for "), "{}", seen.out);
 }
 
 // --- malformed input the two answer differently (each stated in the evidence) --------------

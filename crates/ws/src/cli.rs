@@ -25,6 +25,7 @@ pub const NATIVE: &[&str] = &[
     "help",
     "actions",
     "health",
+    "open",
 ];
 
 /// What this program serves that is not a command name: the palette (no words, or words
@@ -39,9 +40,7 @@ pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
 /// list: each must be in the tree's Python, and anything else a tree runs must be native.
 /// Nothing else is forwarded: a first word that is no command at all is the palette's
 /// search, which is this program's own.
-pub const FORWARDED: &[&str] = &[
-    "backup", "bench", "debug", "open", "resume", "runs", "services",
-];
+pub const FORWARDED: &[&str] = &["backup", "bench", "debug", "resume", "runs", "services"];
 
 /// `ws -h`, `ws --help`: the Python's text, word for word.
 const USAGE: &str = "\
@@ -88,14 +87,16 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         "_preview" => guarded(None, || crate::palette::preview::main(&args[1..])),
         // The usage text says nothing about the checkout: it is never refused.
         "-h" | "--help" => crate::palette::catalog::write_out(USAGE),
-        // Stage 2.4a: three forms of `open` only read (`--list`, `--names`, `--preview
-        // <project>`) and are answered here, held to the pin like everything that reads
-        // this host's workspace data. `open` is still the Python's command (`FORWARDED`):
-        // every other form, and any command line `workspace::args` is not sure of, goes to
-        // it below with its words unchanged.
-        "open" if crate::workspace::args::read_only(&args[1..]).is_some() => guarded(None, || {
-            crate::workspace::open::main(&args[1..]).unwrap_or(ExitCode::from(70))
-        }),
+        // `ws open`, whole (stage 2.4b). The command line is read first: its help and a
+        // usage error say nothing about this host and are answered whatever the checkout
+        // pins, before any workspace operation. Everything else reads this host's
+        // workspace data, and some of it writes: held to the pin.
+        "open" => match crate::workspace::open::asked(&args[1..]) {
+            crate::workspace::open::Asked::Answered(code) => code,
+            crate::workspace::open::Asked::Open(open) => {
+                guarded(None, || crate::workspace::open::run(&open))
+            }
+        },
         // The Python's, until each is ported.
         _ if FORWARDED.contains(&first) => forward::to_python(&args),
         // No words, or words that begin with no command: the palette, searching for them.

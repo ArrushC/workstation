@@ -157,14 +157,6 @@ fn interpret(bytes: &[u8]) -> Result<Registry, String> {
     let Json::Object(top) = &doc else {
         return Err("its root is not a table".to_string());
     };
-    if let Some((name, _)) = top
-        .iter()
-        .find(|(name, _)| name != "version" && name != "workspaces")
-    {
-        return Err(format!(
-            "it has a member this version does not know (`{name}`), which rewriting would drop"
-        ));
-    }
     match doc.get("version") {
         Some(Json::Number(version)) if version == "1" => {}
         Some(Json::Number(version)) => {
@@ -174,6 +166,14 @@ fn interpret(bytes: &[u8]) -> Result<Registry, String> {
         }
         Some(_) => return Err("its `version` is not a number".to_string()),
         None => return Err("it has no `version`".to_string()),
+    }
+    if let Some((name, _)) = top
+        .iter()
+        .find(|(name, _)| name != "version" && name != "workspaces")
+    {
+        return Err(format!(
+            "it has a member this version does not know (`{name}`), which rewriting would drop"
+        ));
     }
     let Some(workspaces) = doc.get("workspaces") else {
         return Err("it has no `workspaces`".to_string());
