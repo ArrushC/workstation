@@ -69,10 +69,13 @@ fn env(world: &World, line: &str) {
 }
 
 fn json_path(world: &World, path: &str) -> String {
-    // With the system's own separators throughout (a `/` joined whole would leave a
-    // Windows path half one and half the other).
-    path.split('/')
-        .fold(world.root.clone(), |so_far, part| so_far.join(part))
+    // Joined whole, so on Windows the path is half `\` and half `/`: the accepted Windows
+    // records hold it so (`registry-new-entry-goes-last` keeps that entry untouched), and
+    // they are not rewritten. It is the same directory in another spelling, which is
+    // what an entry written by hand or by another tool can be: the Rust reopens it.
+    world
+        .root
+        .join(path)
         .display()
         .to_string()
         .replace('\\', "\\\\")
