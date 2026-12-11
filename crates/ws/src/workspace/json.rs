@@ -1,0 +1,574 @@
+//! JSON as the workspace registry needs it read and written.
+//!
+//! **Read strictly.** The registry is rewritten whole by whoever opens a workspace, so
+//! whatever a reader drops or changes is lost for good. This reader keeps everything or
+//! refuses: an object's members in their order, a number as the text it was written
+//! with, and it refuses what a lenient reader would quietly resolve: a name written twice
+//! in one object, a lone surrogate (text that is not Unicode), `NaN` and `Infinity`, a
+//! byte order mark, anything after the value.
+//!
+//! **Written as the Python writes it** (`json.dumps(doc, indent=1) + "\n"`), byte for
+//! byte, because the Python goes on reading and writing the same file: one space of
+//! indent a level, `": "` after a name, ASCII only (everything outside space to `~` as
+//! `\uXXXX`, lower-case, pairs beyond the BMP), `{}` and `[]` for empty ones.
+//!
+//! **Numbers** in members this program does not know keep their value exactly. The
+//! Python reads a number and writes it back in its own spelling (`2.50` as `2.5`, `1e3`
+//! as `1000.0`, `1E-7` as `1e-07`); that spelling is used wherever it says the same
+//! number. A number with more digits than a float holds would be rounded by the Python:
+//! it is written back as it was read instead. One a float cannot hold at all (`1e400`,
+//! which the Python turns into `Infinity`) is refused when the file is read.
+
+/// A JSON value, with nothing dropped.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    /// As written in the file.
+    Number(String),
+    String(String),
+    Array(Vec<Json>),
+    /// Members in the file's order; no name twice.
+    Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    pub fn get(&self, name: &str) -> Option<&Json> {
+        match self {
+            Json::Object(members) => members.iter().find(|(n, _)| n == name).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::String(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
+struct Reader<'a> {
+    text: &'a str,
+    at: usize,
+    depth: u32,
+}
+
+/// Deep enough for anything a registry holds, and shallow enough that a file made to
+/// exhaust the stack is refused instead.
+const DEPTH: u32 = 64;
+
+/// The value `text` is, or why it is not read.
+pub fn read(text: &str) -> Result<Json, String> {
+    if text.starts_with('\u{feff}') {
+        return Err("it begins with a byte order mark".to_string());
+    }
+    let mut reader = Reader {
+        text,
+        at: 0,
+        depth: 0,
+    };
+    reader.space();
+    let value = reader.value()?;
+    reader.space();
+    if reader.at != text.len() {
+        return Err(format!(
+            "there is something after its value (at byte {})",
+            reader.at
+        ));
+    }
+    Ok(value)
+}
+
+impl Reader<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.text.as_bytes().get(self.at).copied()
+    }
+
+    fn space(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
+    }
+
+    fn fail<T>(&self, what: &str) -> Result<T, String> {
+        Err(format!("it is not JSON: {what} (at byte {})", self.at))
+    }
+
+    fn word(&mut self, word: &str, value: Json) -> Result<Json, String> {
+        if self.text[self.at..].starts_with(word) {
+            self.at += word.len();
+            Ok(value)
+        } else {
+            self.fail("a value was expected")
+        }
+    }
+
+    fn value(&mut self) -> Result<Json, String> {
+        match self.peek() {
+            Some(b'{') => self.nested(Self::object),
+            Some(b'[') => self.nested(Self::array),
+            Some(b'"') => self.string().map(Json::String),
+            Some(b't') => self.word("true", Json::Bool(true)),
+            Some(b'f') => self.word("false", Json::Bool(false)),
+            Some(b'n') => self.word("null", Json::Null),
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            Some(b'N' | b'I') => self.fail("NaN and Infinity are not JSON"),
+            Some(_) => self.fail("a value was expected"),
+            None => self.fail("it ends where a value was expected"),
+        }
+    }
+
+    fn nested(&mut self, read: fn(&mut Self) -> Result<Json, String>) -> Result<Json, String> {
+        if self.depth >= DEPTH {
+            return self.fail("it is nested too deeply");
+        }
+        self.depth += 1;
+        let value = read(self);
+        self.depth -= 1;
+        value
+    }
+
+    fn object(&mut self) -> Result<Json, String> {
+        self.at += 1;
+        let mut members: Vec<(String, Json)> = Vec::new();
+        self.space();
+        if self.peek() == Some(b'}') {
+            self.at += 1;
+            return Ok(Json::Object(members));
+        }
+        loop {
+            self.space();
+            if self.peek() != Some(b'"') {
+                return self.fail("a name was expected");
+            }
+            let name = self.string()?;
+            if members.iter().any(|(known, _)| *known == name) {
+                return Err(format!(
+                    "the name {name:?} is written twice in one object: reading it would \
+                     drop one of the two"
+                ));
+            }
+            self.space();
+            if self.peek() != Some(b':') {
+                return self.fail("`:` was expected after a name");
+            }
+            self.at += 1;
+            self.space();
+            let value = self.value()?;
+            members.push((name, value));
+            self.space();
+            match self.peek() {
+                Some(b',') => self.at += 1,
+                Some(b'}') => {
+                    self.at += 1;
+                    return Ok(Json::Object(members));
+                }
+                _ => return self.fail("`,` or `}` was expected"),
+            }
+        }
+    }
+
+    fn array(&mut self) -> Result<Json, String> {
+        self.at += 1;
+        let mut items = Vec::new();
+        self.space();
+        if self.peek() == Some(b']') {
+            self.at += 1;
+            return Ok(Json::Array(items));
+        }
+        loop {
+            self.space();
+            items.push(self.value()?);
+            self.space();
+            match self.peek() {
+                Some(b',') => self.at += 1,
+                Some(b']') => {
+                    self.at += 1;
+                    return Ok(Json::Array(items));
+                }
+                _ => return self.fail("`,` or `]` was expected"),
+            }
+        }
+    }
+
+    fn hex4(&mut self) -> Result<u32, String> {
+        let digits = self.text.get(self.at..self.at + 4);
+        match digits.and_then(|d| {
+            d.bytes()
+                .all(|b| b.is_ascii_hexdigit())
+                .then(|| u32::from_str_radix(d, 16).ok())
+                .flatten()
+        }) {
+            Some(unit) => {
+                self.at += 4;
+                Ok(unit)
+            }
+            None => self.fail("four hexadecimal digits were expected after `\\u`"),
+        }
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        self.at += 1;
+        let mut out = String::new();
+        loop {
+            let rest = &self.text[self.at..];
+            let Some(c) = rest.chars().next() else {
+                return self.fail("a string is not closed");
+            };
+            self.at += c.len_utf8();
+            match c {
+                '"' => return Ok(out),
+                '\\' => {
+                    let Some(escape) = self.peek() else {
+                        return self.fail("a string is not closed");
+                    };
+                    self.at += 1;
+                    match escape {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{8}'),
+                        b'f' => out.push('\u{c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let unit = self.hex4()?;
+                            let scalar = match unit {
+                                0xD800..=0xDBFF => {
+                                    // A pair, or text that is not Unicode.
+                                    if self.text[self.at..].starts_with("\\u") {
+                                        self.at += 2;
+                                        let low = self.hex4()?;
+                                        if !(0xDC00..=0xDFFF).contains(&low) {
+                                            return Err(lone());
+                                        }
+                                        0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+                                    } else {
+                                        return Err(lone());
+                                    }
+                                }
+                                0xDC00..=0xDFFF => return Err(lone()),
+                                unit => unit,
+                            };
+                            out.push(char::from_u32(scalar).ok_or_else(lone)?);
+                        }
+                        _ => return self.fail("an escape that is not JSON's"),
+                    }
+                }
+                c if (c as u32) < 0x20 => {
+                    return self.fail("a control character inside a string");
+                }
+                c => out.push(c),
+            }
+        }
+    }
+
+    fn number(&mut self) -> Result<Json, String> {
+        let start = self.at;
+        let bytes = self.text.as_bytes();
+        let digits = |at: &mut usize| {
+            let from = *at;
+            while bytes.get(*at).is_some_and(u8::is_ascii_digit) {
+                *at += 1;
+            }
+            *at - from
+        };
+        let mut at = self.at;
+        if bytes.get(at) == Some(&b'-') {
+            at += 1;
+        }
+        match bytes.get(at) {
+            Some(b'0') => at += 1,
+            Some(b'1'..=b'9') => {
+                digits(&mut at);
+            }
+            _ => {
+                self.at = at;
+                return self.fail("a number was expected");
+            }
+        }
+        if bytes.get(at) == Some(&b'.') {
+            at += 1;
+            if digits(&mut at) == 0 {
+                self.at = at;
+                return self.fail("digits were expected after `.`");
+            }
+        }
+        if matches!(bytes.get(at), Some(b'e' | b'E')) {
+            at += 1;
+            if matches!(bytes.get(at), Some(b'+' | b'-')) {
+                at += 1;
+            }
+            if digits(&mut at) == 0 {
+                self.at = at;
+                return self.fail("digits were expected in an exponent");
+            }
+        }
+        // (`01`: a number that goes on after its `0`.)
+        if bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            self.at = at;
+            return self.fail("a number begins with a zero");
+        }
+        self.at = at;
+        let raw = &self.text[start..at];
+        // A number is written back at once, so one that cannot be is refused here.
+        python_number(raw)?;
+        Ok(Json::Number(raw.to_string()))
+    }
+}
+
+fn lone() -> String {
+    "it holds text that is not Unicode (a lone surrogate, as a path that is not UTF-8 is \
+     written): it cannot be read and written back faithfully"
+        .to_string()
+}
+
+/// A number's value in a form two spellings of one value share: its sign, its digits
+/// without the zeros at either end, and the power of ten of the first digit.
+fn decimal(raw: &str) -> (bool, String, i64) {
+    let (negative, rest) = match raw.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, raw),
+    };
+    let (mantissa, exponent) = match rest.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().unwrap_or(0)),
+        None => (rest, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{fraction}");
+    let leading = digits.len() - digits.trim_start_matches('0').len();
+    let trimmed = digits.trim_matches('0').to_string();
+    if trimmed.is_empty() {
+        return (negative, String::new(), 0);
+    }
+    // The power of ten of the first digit that counts.
+    let power = whole.len() as i64 - 1 - leading as i64 + exponent;
+    (negative, trimmed, power)
+}
+
+/// A float as Python's `repr` writes it: the shortest digits that read back as the same
+/// float; plain notation from 1e-4 up to 1e16, otherwise `d.ddde±XX` with at least two
+/// exponent digits; always a `.0` or an exponent.
+fn python_float(value: f64) -> String {
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let shortest = format!("{:e}", value.abs());
+    let (mantissa, exponent) = shortest.split_once('e').expect("an exponent");
+    let exponent: i64 = exponent.parse().expect("a number");
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    if !(-4..16).contains(&exponent) {
+        let (first, rest) = digits.split_at(1);
+        let rest = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
+        let mark = if exponent < 0 { '-' } else { '+' };
+        return format!("{sign}{first}{rest}e{mark}{:02}", exponent.abs());
+    }
+    if exponent < 0 {
+        let zeros = "0".repeat((-exponent - 1) as usize);
+        return format!("{sign}0.{zeros}{digits}");
+    }
+    let point = exponent as usize + 1;
+    if digits.len() <= point {
+        let zeros = "0".repeat(point - digits.len());
+        format!("{sign}{digits}{zeros}.0")
+    } else {
+        format!("{sign}{}.{}", &digits[..point], &digits[point..])
+    }
+}
+
+/// A number as it is written back: the Python's spelling of it where that is the same
+/// number, its own text where the Python would round it, and an error where it cannot
+/// be carried at all.
+pub fn python_number(raw: &str) -> Result<String, String> {
+    if !raw.contains(['.', 'e', 'E']) {
+        // An integer, of any size: the Python keeps every digit. (`-0` is its `0`.)
+        return Ok(if raw == "-0" { "0" } else { raw }.to_string());
+    }
+    let value: f64 = raw
+        .parse()
+        .map_err(|_| format!("the number {raw} cannot be read"))?;
+    if !value.is_finite() {
+        return Err(format!(
+            "the number {raw} is beyond what can be carried (the Python would write it \
+             back as Infinity, which is not JSON)"
+        ));
+    }
+    let spelled = python_float(value);
+    if decimal(&spelled) == decimal(raw) {
+        Ok(spelled)
+    } else {
+        // More digits than a float holds: kept as written, never rounded.
+        Ok(raw.to_string())
+    }
+}
+
+fn write_string(text: &str, out: &mut String) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            ' '..='~' => out.push(c),
+            c => {
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+fn write_value(value: &Json, level: usize, out: &mut String) -> Result<(), String> {
+    let indent = |level: usize, out: &mut String| {
+        out.push('\n');
+        for _ in 0..level {
+            out.push(' ');
+        }
+    };
+    match value {
+        Json::Null => out.push_str("null"),
+        Json::Bool(true) => out.push_str("true"),
+        Json::Bool(false) => out.push_str("false"),
+        Json::Number(raw) => out.push_str(&python_number(raw)?),
+        Json::String(text) => write_string(text, out),
+        Json::Array(items) if items.is_empty() => out.push_str("[]"),
+        Json::Array(items) => {
+            out.push('[');
+            for (at, item) in items.iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                indent(level + 1, out);
+                write_value(item, level + 1, out)?;
+            }
+            indent(level, out);
+            out.push(']');
+        }
+        Json::Object(members) if members.is_empty() => out.push_str("{}"),
+        Json::Object(members) => {
+            out.push('{');
+            for (at, (name, member)) in members.iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                indent(level + 1, out);
+                write_string(name, out);
+                out.push_str(": ");
+                write_value(member, level + 1, out)?;
+            }
+            indent(level, out);
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+/// `value` as `json.dumps(value, indent=1) + "\n"` writes it.
+pub fn write(value: &Json) -> Result<String, String> {
+    let mut out = String::new();
+    write_value(value, 0, &mut out)?;
+    out.push('\n');
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_float_is_spelled_as_python_spells_it() {
+        // Each pair from the Python's `repr(float(text))`.
+        for (text, python) in [
+            ("2.50", "2.5"),
+            ("1e3", "1000.0"),
+            ("1e30", "1e+30"),
+            ("1E-7", "1e-07"),
+            ("-0.0", "-0.0"),
+            ("10000000000000000.0", "1e+16"),
+            ("1000000000000000.0", "1000000000000000.0"),
+            ("0.0001", "0.0001"),
+            ("0.00001", "1e-05"),
+            ("0.1", "0.1"),
+            ("1.5e300", "1.5e+300"),
+            ("123456.789e3", "123456789.0"),
+            ("5e-324", "5e-324"),
+            ("1.7976931348623157e308", "1.7976931348623157e+308"),
+            ("0e0", "0.0"),
+            ("-1E+2", "-100.0"),
+        ] {
+            assert_eq!(python_number(text).unwrap(), python, "{text}");
+        }
+        // Integers keep every digit.
+        assert_eq!(
+            python_number("123456789012345678901234567890").unwrap(),
+            "123456789012345678901234567890"
+        );
+        assert_eq!(python_number("-0").unwrap(), "0");
+        assert_eq!(python_number("-7").unwrap(), "-7");
+        // More digits than a float holds: kept, not rounded (the Python writes 0.1).
+        assert_eq!(
+            python_number("0.1000000000000000055511151231257827").unwrap(),
+            "0.1000000000000000055511151231257827"
+        );
+        // Beyond a float: refused (the Python writes Infinity).
+        assert!(python_number("1e400").is_err());
+        assert!(read("{\"a\": 1e400}").is_err());
+    }
+
+    #[test]
+    fn what_a_lenient_reader_would_resolve_in_silence_is_refused() {
+        for text in [
+            "{\"a\": 1, \"a\": 2}",
+            "{\"a\": {\"b\": 1, \"b\": 1}}",
+            "{\"a\": \"\\udce9\"}",
+            "{\"a\": \"\\ud83d\"}",
+            "{\"a\": \"\\ud83dx\"}",
+            "{\"a\": NaN}",
+            "{\"a\": Infinity}",
+            "{\"a\": -Infinity}",
+            "\u{feff}{}",
+            "{} x",
+            "{\"a\": 01}",
+            "{\"a\": 1.}",
+            "{\"a\": .5}",
+            "{\"a\": +1}",
+            "{'a': 1}",
+            "{\"a\": 1,}",
+            "[1,]",
+            "{\"a\": \"x\ny\"}",
+            "{\"a\": \"\\x41\"}",
+            "",
+            "   ",
+            "{",
+            "tru",
+        ] {
+            assert!(read(text).is_err(), "{text:?} was read");
+        }
+        assert!(read(&("[".repeat(100) + &"]".repeat(100))).is_err());
+    }
+
+    #[test]
+    fn everything_else_is_kept_and_written_as_python_writes_it() {
+        let text = "{\"b\": [1, 2.50, true, null, {\"k\": \"v\"}], \"a\": {}, \"c\": [], \"d\": \"caf\\u00e9 \\ud83d\\ude00\\u007f\\t\\\"\"}";
+        let value = read(text).unwrap();
+        assert_eq!(
+            write(&value).unwrap(),
+            "{\n \"b\": [\n  1,\n  2.5,\n  true,\n  null,\n  {\n   \"k\": \"v\"\n  }\n ],\n \"a\": {},\n \"c\": [],\n \"d\": \"caf\\u00e9 \\ud83d\\ude00\\u007f\\t\\\"\"\n}\n"
+        );
+        assert_eq!(
+            value.get("d").and_then(Json::as_str),
+            Some("caf\u{e9} \u{1f600}\u{7f}\t\"")
+        );
+    }
+}

@@ -11,11 +11,17 @@
 //! - `shlex`: a startup command from `projects.toml` split into words, as the Python's
 //!   `shlex.split` splits it (shown in a preview; nothing here runs one).
 //!
-//! Nothing in this module writes: not the registry, not the preferences, not a session.
+//! - `json`, `registry`: the workspace registry, read strictly and written as the Python
+//!   writes it (stage 2.4b).
+//!
+//! Until `open` is native (stage 2.4b's last step) nothing here is reached by a command
+//! that writes: the registry's writer is called by tests only.
 
 pub mod args;
 pub mod discover;
 pub mod identity;
+pub mod json;
 pub mod open;
+pub mod registry;
 pub mod sessions;
 pub mod shlex;

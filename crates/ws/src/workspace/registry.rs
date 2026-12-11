@@ -1,0 +1,338 @@
+//! The workspace registry (`workspaces.json` in the state directory): which session name
+//! was opened for which directory, and when.
+//!
+//! The Python reads and writes the same file and will go on doing so (`ws resume`, and
+//! any shell that still runs `ws.py`), so the format is its format, byte for byte:
+//! `{"version": 1, "workspaces": {<session>: {"path": …, "opened": …}}}` as
+//! `json.dumps(doc, indent=1) + "\n"` writes it (`json.rs`), the time in UTC to the second.
+//!
+//! What this writer does that the Python's does not (the owner's decisions H4, H6, H10):
+//!
+//! - **It rewrites only a file it has read whole.** A registry that is damaged, empty, of
+//!   another version, of a shape it does not know, with a name written twice, with an
+//!   entry that is not a table, with text or a number it cannot carry: left exactly as it
+//!   is, and the open refused with what is wrong. Nothing is renamed, kept aside, repaired
+//!   or recreated. Only a registry that is not there is created.
+//! - **It never takes an entry over.** A name already recorded for another directory is a
+//!   refusal, whether that directory is there or not.
+//! - **It looks again before it replaces.** The file's fingerprint is taken when it is
+//!   read; the replacement is prepared and written to a temporary file; and immediately
+//!   before the rename the file is fingerprinted again. If it changed, everything is done
+//!   again from a fresh read (the caller's checks included), at most three times in all;
+//!   then it fails. It never replaces a file it has not just seen unchanged.
+//!
+//! What it does not do: it is not a lock. Between that last look and the rename another
+//! writer can still replace the file, and its entry is then lost; and nothing here
+//! protects two Python writers from each other. Lost updates are narrowed, not ended.
+//!
+//! How narrow, measured and not flattering: a writer that arrives while this one is
+//! reading and preparing is always seen (the tests make that moment). Writers that start
+//! in the very same instant are another matter: each prepares, each looks, each sees the
+//! file unchanged, and their renames then queue in the filesystem, the last one winning.
+//! Four processes started together on Linux lose more than half their entries that way
+//! (`tests/registry.rs` prints the count). A look after the rename was tried and changed
+//! nothing, for the same reason. Only a lock every writer takes ends that, and the owner
+//! has put a lock off until no Python writes this file (after stage 2.6). What is lost is
+//! a "last opened" time, which the next open of that workspace writes again; the file is
+//! whole after every write, and no writer's entry is ever replaced by one that did not
+//! look.
+
+use std::path::{Path, PathBuf};
+
+use super::json::{self, Json};
+use crate::core::{fs, paths, time};
+
+/// How many times the file is read, prepared for and looked at again before giving up.
+pub const ATTEMPTS: u32 = 3;
+
+/// The registry's file in the state directory.
+pub fn file() -> Result<PathBuf, String> {
+    paths::state_dir()
+        .map(|dir| dir.join("workspaces.json"))
+        .map_err(|error| error.to_string())
+}
+
+/// A registry read whole: every entry, in the file's order, with every member it has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Registry {
+    entries: Vec<(String, Vec<(String, Json)>)>,
+}
+
+/// What was found where the registry is kept.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Found {
+    /// Nothing is there: a first open creates it.
+    Absent,
+    Whole(Registry),
+    /// Something is there that is not rewritten: why.
+    Refused(String),
+}
+
+impl Registry {
+    /// The directory recorded for a session name, as the text recorded. `None` when the
+    /// name is not recorded; `Some(None)` when it is, with no path.
+    pub fn path_of(&self, session: &str) -> Option<Option<&str>> {
+        self.entries
+            .iter()
+            .find(|(name, _)| name == session)
+            .map(|(_, members)| {
+                members
+                    .iter()
+                    .find(|(name, _)| name == "path")
+                    .and_then(|(_, value)| value.as_str())
+            })
+    }
+
+    /// Every session name recorded, in the file's order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|(name, _)| name.as_str())
+    }
+
+    /// Record `session` for `path`, opened at `opened`: in its place when it is already
+    /// there for this directory (its other members go, as the Python's writer drops
+    /// them), last otherwise. A name recorded for another directory is not taken over.
+    fn remember(&mut self, session: &str, path: &str, opened: &str) -> Result<(), String> {
+        let entry = vec![
+            ("path".to_string(), Json::String(path.to_string())),
+            ("opened".to_string(), Json::String(opened.to_string())),
+        ];
+        match self.entries.iter_mut().find(|(name, _)| name == session) {
+            Some((_, members)) => {
+                let recorded = members
+                    .iter()
+                    .find(|(name, _)| name == "path")
+                    .and_then(|(_, value)| value.as_str());
+                if recorded != Some(path) {
+                    return Err(taken(session, recorded, path));
+                }
+                *members = entry;
+            }
+            None => self.entries.push((session.to_string(), entry)),
+        }
+        Ok(())
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        let workspaces = self
+            .entries
+            .iter()
+            .map(|(name, members)| (name.clone(), Json::Object(members.clone())))
+            .collect();
+        let doc = Json::Object(vec![
+            ("version".to_string(), Json::Number("1".to_string())),
+            ("workspaces".to_string(), Json::Object(workspaces)),
+        ]);
+        json::write(&doc).map(String::into_bytes)
+    }
+}
+
+/// Why a name recorded for another directory is not taken.
+pub fn taken(session: &str, recorded: Option<&str>, path: &str) -> String {
+    match recorded {
+        Some(recorded) => format!(
+            "the workspace name {session} is already recorded for another directory \
+             ({recorded}), and {path} would take it over. Nothing was changed. If the two \
+             are one project that moved, remove that entry from the registry yourself"
+        ),
+        None => format!(
+            "the workspace name {session} is recorded with no directory, so whose it is \
+             cannot be told; {path} does not take it over. Nothing was changed"
+        ),
+    }
+}
+
+/// The registry in `bytes`, or why it is not one this program rewrites.
+fn interpret(bytes: &[u8]) -> Result<Registry, String> {
+    if bytes.is_empty() {
+        return Err(
+            "it is empty (a file that is there and empty is not a missing one)".to_string(),
+        );
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "it is not UTF-8".to_string())?;
+    let doc = json::read(text)?;
+    // A second reader's opinion: what this reader takes, a standard one takes too.
+    if serde_json::from_str::<serde_json::Value>(text).is_err() {
+        return Err("it is not JSON".to_string());
+    }
+    let Json::Object(top) = &doc else {
+        return Err("its root is not a table".to_string());
+    };
+    if let Some((name, _)) = top
+        .iter()
+        .find(|(name, _)| name != "version" && name != "workspaces")
+    {
+        return Err(format!(
+            "it has a member this version does not know (`{name}`), which rewriting would drop"
+        ));
+    }
+    match doc.get("version") {
+        Some(Json::Number(version)) if version == "1" => {}
+        Some(Json::Number(version)) => {
+            return Err(format!(
+                "it is version {version}, and this program writes version 1"
+            ));
+        }
+        Some(_) => return Err("its `version` is not a number".to_string()),
+        None => return Err("it has no `version`".to_string()),
+    }
+    let Some(workspaces) = doc.get("workspaces") else {
+        return Err("it has no `workspaces`".to_string());
+    };
+    let Json::Object(workspaces) = workspaces else {
+        return Err("its `workspaces` is not a table".to_string());
+    };
+    let mut entries = Vec::with_capacity(workspaces.len());
+    for (name, entry) in workspaces {
+        let Json::Object(members) = entry else {
+            return Err(format!("its entry `{name}` is not a table"));
+        };
+        for known in ["path", "opened"] {
+            if let Some((_, value)) = members.iter().find(|(member, _)| member == known)
+                && value.as_str().is_none()
+            {
+                return Err(format!(
+                    "its entry `{name}` has a `{known}` that is not text"
+                ));
+            }
+        }
+        entries.push((name.clone(), members.clone()));
+    }
+    Ok(Registry { entries })
+}
+
+/// What is at `file`, and its fingerprint as read (for the look before a replacement).
+pub fn read(file: &Path) -> (Found, fs::Fingerprint) {
+    match std::fs::symlink_metadata(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (Found::Absent, None);
+        }
+        Err(error) => {
+            return (
+                Found::Refused(format!("it cannot be looked at: {error}")),
+                None,
+            );
+        }
+        Ok(meta) if !meta.is_file() => {
+            return (
+                Found::Refused("it is not a file".to_string()),
+                fs::fingerprint(file, None),
+            );
+        }
+        Ok(_) => {}
+    }
+    match std::fs::read(file) {
+        Ok(bytes) => {
+            let seen = fs::fingerprint(file, Some(&bytes));
+            match interpret(&bytes) {
+                Ok(registry) => (Found::Whole(registry), seen),
+                Err(why) => (Found::Refused(why), seen),
+            }
+        }
+        // Gone between the two looks: it is not there.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Found::Absent, None),
+        Err(error) => (Found::Refused(format!("it cannot be read: {error}")), None),
+    }
+}
+
+fn refused(file: &Path, why: &str) -> String {
+    format!(
+        "the workspace registry ({}) is left as it is and nothing was opened: {why}. This \
+         program rewrites that file whole, so it does not rewrite one it cannot read \
+         whole. Put it right or move it away yourself; a registry that is not there is \
+         made afresh",
+        file.display()
+    )
+}
+
+/// The registry as it is now, for a decision that must not be made on a registry this
+/// program would refuse to write: `Ok(None)` when there is none yet.
+pub fn load(file: &Path) -> Result<Option<Registry>, String> {
+    match read(file).0 {
+        Found::Absent => Ok(None),
+        Found::Whole(registry) => Ok(Some(registry)),
+        Found::Refused(why) => Err(refused(file, &why)),
+    }
+}
+
+/// Record `session` for `path` in the registry at `file`, opened at `opened`.
+///
+/// `check` is asked about the registry as just read, every time it is read (a first
+/// time, and again after another writer was seen): the caller's own conditions (a name
+/// another workspace's session holder would share, say) are judged on what is about to
+/// be replaced, not on what was there a moment ago. `meanwhile` is called after the
+/// replacement has been prepared and before the file is looked at again; it does
+/// nothing outside tests, where it is another writer arriving at that moment.
+///
+/// `Err` means the file is as some writer left it and this one changed nothing: no
+/// session is then started and nothing is handed back to the shell.
+pub fn record_at(
+    file: &Path,
+    session: &str,
+    path: &str,
+    opened: &str,
+    check: &dyn Fn(Option<&Registry>) -> Result<(), String>,
+    meanwhile: &mut dyn FnMut(u32),
+) -> Result<(), String> {
+    for attempt in 1..=ATTEMPTS {
+        let (found, seen) = read(file);
+        let mut registry = match found {
+            Found::Absent => {
+                check(None)?;
+                Registry {
+                    entries: Vec::new(),
+                }
+            }
+            Found::Whole(registry) => {
+                check(Some(&registry))?;
+                registry
+            }
+            Found::Refused(why) => return Err(refused(file, &why)),
+        };
+        registry.remember(session, path, opened)?;
+        let bytes = registry.bytes().map_err(|why| refused(file, &why))?;
+        meanwhile(attempt);
+        // The temporary file is written and flushed first; the look is the last thing
+        // before the rename.
+        let mut unchanged = || read_fingerprint(file) == seen;
+        match fs::atomic_write_if(file, &bytes, None, &mut unchanged) {
+            Ok(true) => return Ok(()),
+            Ok(false) => continue,
+            Err(error) => {
+                return Err(format!(
+                    "the workspace registry ({}) could not be written: {error}. Nothing \
+                     was opened",
+                    file.display()
+                ));
+            }
+        }
+    }
+    Err(format!(
+        "the workspace registry ({}) kept being changed by something else while this was \
+         about to write it ({ATTEMPTS} tries). It was not replaced unseen, and nothing was \
+         opened: try again",
+        file.display()
+    ))
+}
+
+fn read_fingerprint(file: &Path) -> fs::Fingerprint {
+    match std::fs::read(file) {
+        Ok(bytes) => fs::fingerprint(file, Some(&bytes)),
+        Err(_) => fs::fingerprint(file, None),
+    }
+}
+
+/// `record_at` for the registry of this host, now.
+pub fn record(
+    session: &str,
+    path: &str,
+    check: &dyn Fn(Option<&Registry>) -> Result<(), String>,
+) -> Result<(), String> {
+    record_at(
+        &file()?,
+        session,
+        path,
+        &time::now_iso(),
+        check,
+        &mut |_| {},
+    )
+}
