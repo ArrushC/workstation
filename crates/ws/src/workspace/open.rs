@@ -65,7 +65,7 @@ pub struct Named {
     pub session: String,
 }
 
-fn named(projects: Vec<Project>) -> Result<Vec<Named>, String> {
+pub fn named(projects: Vec<Project>) -> Result<Vec<Named>, String> {
     projects
         .into_iter()
         .map(|project| {
@@ -77,7 +77,7 @@ fn named(projects: Vec<Project>) -> Result<Vec<Named>, String> {
 
 /// When each session was last opened, as the registry has it: the text of `opened`, empty
 /// when an entry has none or it is not text.
-fn opened() -> BTreeMap<String, String> {
+pub fn opened() -> BTreeMap<String, String> {
     discover::registry()
         .into_iter()
         .map(|(session, entry)| {
@@ -294,7 +294,7 @@ pub fn project_tasks(path: &Path) -> (Vec<(String, String)>, String) {
 
 /// `--preview <project>`: what a picker shows beside a project. The project is the
 /// worktree the path is in, or the path itself, as given, when it is in none.
-fn preview(given: &str) -> Result<Vec<u8>, String> {
+pub fn preview(given: &str) -> Result<Vec<u8>, String> {
     // A path as Python's `Path` holds it: `.` for nothing, no `./` and no doubled `/`.
     let given = PathBuf::from(python_path(given));
     let project = match discover::toplevel_of_any(&given) {
@@ -473,4 +473,137 @@ pub fn projects() -> Result<Vec<Named>, String> {
 /// The words after `open`, when this program answers them itself.
 pub fn main(words: &[OsString]) -> Option<ExitCode> {
     super::args::read_only(words).map(|form| read_only(&form))
+}
+
+// --- the whole command (stage 2.4b) -------------------------------------------------------
+
+/// Everything about one open that deciding needs, gathered here and nowhere else: every
+/// line is a read. Nothing is written, started (but for the questions a tool is asked)
+/// or handed back.
+pub fn gather(
+    project: &Project,
+    asked: Option<OsString>,
+    prefs: &toml::Table,
+) -> super::plan::Facts {
+    use super::{prefs as preferences, registry};
+    let session = identity::of(project);
+    let on_path = |tool: &str| process::which(tool).is_some();
+    let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    super::plan::Facts {
+        label: project.label().to_string_lossy().into_owned(),
+        path: project.path.clone(),
+        established: identity::established(asked.as_deref(), &project.path),
+        asked,
+        session,
+        is_directory: project.path.is_dir(),
+        preferences: preferences::typed(&project_prefs(prefs, &project.path)),
+        mux: sessions::mux(Some(prefs)),
+        registry: registry::file().and_then(|file| registry::load(&file)),
+        wezterm: set("WEZTERM_PANE") && on_path("wezterm"),
+        windows_terminal: set("WT_SESSION") && on_path("wt"),
+        hand_back: crate::core::handback::there(),
+        windows: cfg!(windows),
+    }
+}
+
+/// `ws open --prefs`: make `projects.toml` from the template when there is none (never
+/// over one that is there), then open it in the editor.
+fn edit_preferences() -> ExitCode {
+    let file = match super::prefs::file() {
+        Ok(file) => file,
+        Err(why) => {
+            term::fail(&why);
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(parent) = file.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        term::fail(&format!("could not make {}: {error}", parent.display()));
+        return ExitCode::FAILURE;
+    }
+    // Made only when it is not there: the create fails on a file that exists, so a file
+    // another program made in the meantime is never written over.
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+    {
+        Ok(mut new) => {
+            if let Err(error) = new.write_all(super::prefs::TEMPLATE.as_bytes()) {
+                term::fail(&format!("could not write {}: {error}", file.display()));
+                return ExitCode::FAILURE;
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => {
+            term::fail(&format!("could not make {}: {error}", file.display()));
+            return ExitCode::FAILURE;
+        }
+    }
+    match crate::ui::edit(&[file], None) {
+        Some(status) => process::exit_code(status),
+        None => ExitCode::from(process::NOT_FOUND),
+    }
+}
+
+/// An exit status of any width, left with as it is.
+fn leave(code: i32) -> ExitCode {
+    match u8::try_from(code) {
+        Ok(code) => ExitCode::from(code),
+        Err(_) => std::process::exit(code),
+    }
+}
+
+/// What the command line asks, before anything about this host is looked at: the help
+/// and a usage error are answered whatever the checkout pins, and before any workspace
+/// operation.
+pub enum Asked {
+    /// Answered already (the help, a usage error): this exit status.
+    Answered(ExitCode),
+    /// To be done, under the pin.
+    Open(super::args::Open),
+}
+
+pub fn asked(words: &[OsString]) -> Asked {
+    use super::args::{self, Parsed};
+    match args::parse_all(words) {
+        Parsed::Help => Asked::Answered(crate::palette::catalog::write_out(args::HELP)),
+        Parsed::Error(message) => {
+            eprint!("{}", args::usage_error(&message));
+            Asked::Answered(ExitCode::from(2))
+        }
+        Parsed::Open(open) => Asked::Open(open),
+    }
+}
+
+/// `ws open`, whole: what was asked, in the Python's order of precedence (the
+/// preferences, a preview, the names, the list, opening).
+pub fn run(open: &super::args::Open) -> ExitCode {
+    use super::plan::{self, execute};
+    use super::select::{self, Selected};
+    match open.form() {
+        Some(Form::Prefs) => return edit_preferences(),
+        Some(form @ (Form::Preview(_) | Form::Names | Form::List)) => return read_only(&form),
+        Some(Form::Open) => {}
+        // (A preview of no project: `args::parse_all` answers it as a usage error.)
+        None => return ExitCode::from(2),
+    }
+    let prefs = discover::load_prefs();
+    let (project, word) = match select::choose(open, &prefs) {
+        Ok(Selected::Project(project, word)) => (project, word),
+        Ok(Selected::Done(code)) => return ExitCode::from(code),
+        Err(why) => {
+            term::fail(&why);
+            return ExitCode::FAILURE;
+        }
+    };
+    let facts = gather(&project, word, &prefs);
+    match plan::validate(open, &facts) {
+        Ok(plan) => leave(execute::carry_out(plan, &mut execute::Host)),
+        Err(refusal) => {
+            term::fail(&refusal.to_string());
+            ExitCode::FAILURE
+        }
+    }
 }

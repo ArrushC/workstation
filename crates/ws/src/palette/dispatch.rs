@@ -351,9 +351,7 @@ fn fill(word: &str, places: &Places, arg_allowed: bool) -> Result<Word, Refusal>
     Ok(Word(parts))
 }
 
-fn has_control(text: &str) -> bool {
-    text.chars().any(char::is_control)
-}
+use crate::core::handback::{hand_back, has_control};
 
 /// A directory an action names: absolute, and there.
 fn directory(path: &str) -> Result<PathBuf, Refusal> {
@@ -660,21 +658,6 @@ impl Plan {
             Step::Text(_) => String::new(),
         }
     }
-}
-
-/// Ask the calling shell's `ws` function to do what a child process cannot: `cd`, or put a
-/// line on the prompt. It reads the file named by `WS_OUT`. `Ok(false)` with none: the
-/// caller then says what to do instead.
-fn hand_back(kind: &str, value: &str) -> std::io::Result<bool> {
-    let Some(out) = std::env::var_os("WS_OUT").filter(|out| !out.is_empty()) else {
-        return Ok(false);
-    };
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(out)?;
-    file.write_all(format!("{kind}\t{value}\n").as_bytes())?;
-    Ok(true)
 }
 
 /// A dotfile target as `mise dot edit` can be given it: text that is one plain word of a

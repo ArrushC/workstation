@@ -347,7 +347,7 @@ fn readings(word: &str) -> Option<Vec<Reading>> {
 /// A string as Python's `repr` writes it, for the one message that quotes a value
 /// (`ignored explicit argument 'x'`): `'` around it, or `"` when it holds a `'` and no
 /// `"`; a backslash, the quote and the control characters escaped.
-fn python_repr(text: &str) -> String {
+pub(crate) fn python_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
     } else {

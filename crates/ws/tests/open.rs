@@ -404,6 +404,22 @@ fn what_the_python_stops_on_or_carries_on_with_is_a_usage_error() {
     }
 }
 
+/// What `ws open --prefs` writes for a first `projects.toml` is the Python's template,
+/// byte for byte, while there is a Python to have one.
+#[test]
+fn the_preferences_template_is_the_pythons() {
+    let Some(python) = python() else { return };
+    let world = World::build("open-prefs", "template", &isolated);
+    let theirs = world.python_code(
+        &python,
+        "import sys; sys.path.insert(0, sys.argv[1])\nfrom wslib import workspace\nsys.stdout.write(workspace.PREFS_TEMPLATE)\n",
+        &[],
+    );
+    assert_eq!(theirs.code, 0, "{theirs:#?}");
+    assert_eq!(ws::workspace::prefs::TEMPLATE, theirs.out);
+    assert!(ws::workspace::prefs::TEMPLATE.is_ascii());
+}
+
 /// The message record is what the pinned Python says now (when that Python is the one at
 /// hand: under another version the wording differs and this says so instead of comparing).
 #[test]
