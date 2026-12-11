@@ -137,6 +137,273 @@ fn the_message_record_covers_every_error_of_the_parser_record() {
     }
 }
 
+/// Stage 2.4b. The whole parser: for every command line of the record it gives exactly
+/// what the Python's parser gives: the values, the help, or an error, and for an error
+/// the Python's own message, word for word. (One answer differs by decision, H1:
+/// `--preview` with no project, which the Python parses and then stops on with a
+/// traceback, is a usage error.)
+#[test]
+fn the_whole_parser_gives_the_pythons_answer_for_every_command_line() {
+    use ws::workspace::args::Parsed;
+    let cases = record("open_args.json");
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/open_messages.json");
+    let mut messages: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let head = messages.remove(0);
+    assert_eq!(args::USAGE, head["usage"].as_str().unwrap());
+    assert_eq!(args::HELP, head["help"].as_str().unwrap());
+    let mut messages = messages.iter();
+    let (mut opened, mut helped, mut refused, mut decided, mut wrong) = (0, 0, 0, 0, Vec::new());
+    for case in &cases {
+        let argv: Vec<&str> = case[0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|word| word.as_str().unwrap())
+            .collect();
+        let ours = args::parse_all(&words(&argv));
+        match &case[1] {
+            serde_json::Value::Array(theirs) => {
+                let text = |at: usize| theirs[at].as_str().map(str::to_string);
+                let flag = |at: usize| theirs[at].as_bool().unwrap();
+                let theirs = args::Open {
+                    project: text(0),
+                    layout: text(1),
+                    editor: text(2),
+                    run: text(3),
+                    cd: flag(4),
+                    tab: flag(5),
+                    list: flag(6),
+                    names: flag(7),
+                    prefs: flag(8),
+                    preview: flag(9),
+                };
+                if theirs.preview && !theirs.prefs && theirs.project.is_none() {
+                    decided += 1;
+                    if ours != Parsed::Error("argument --preview: expected a project".to_string()) {
+                        wrong.push(format!("{argv:?}: {ours:?}"));
+                    }
+                    continue;
+                }
+                opened += 1;
+                if ours != Parsed::Open(theirs.clone()) {
+                    wrong.push(format!(
+                        "{argv:?}: the Python {theirs:?}, the Rust {ours:?}"
+                    ));
+                }
+            }
+            serde_json::Value::String(outcome) if outcome == "help" => {
+                helped += 1;
+                if ours != Parsed::Help {
+                    wrong.push(format!(
+                        "{argv:?}: the Python prints the help, the Rust {ours:?}"
+                    ));
+                }
+            }
+            _ => {
+                refused += 1;
+                let message = messages.next().unwrap();
+                assert_eq!(message[0], case[0]);
+                let theirs = message[1].as_str().unwrap();
+                if ours != Parsed::Error(theirs.to_string()) {
+                    wrong.push(format!(
+                        "{argv:?}: the Python says {theirs:?}, the Rust {ours:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} differ, the first:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong[..wrong.len().min(25)].join("\n")
+    );
+    assert_eq!(opened + helped + refused + decided, 20477);
+    assert_eq!((helped, refused), (3203, 12834));
+    println!("{opened} parsed, {helped} help, {refused} errors, {decided} decided otherwise (H1)");
+    // What a usage error prints: the usage line, then the error.
+    assert_eq!(
+        args::usage_error("x"),
+        format!("{}ws open: error: x\n", head["usage"].as_str().unwrap())
+    );
+}
+
+/// Command lines the record does not hold (clusters of one-letter options, values that
+/// need quoting in the message, words that are not ASCII), asked of the Python's parser
+/// now and of the Rust: the same answer, the message included. Only under the pinned
+/// Python, whose wording the messages are.
+#[test]
+fn the_whole_parser_agrees_with_the_python_beyond_the_record() {
+    use ws::workspace::args::Parsed;
+    let Some(python) = python() else { return };
+    let version = std::process::Command::new(&python)
+        .args(["-c", "import sys; print('%d.%d' % sys.version_info[:2])"])
+        .output()
+        .unwrap();
+    if String::from_utf8_lossy(&version.stdout).trim() != "3.14" {
+        eprintln!("not the pinned Python (3.14): the extra command lines were not compared");
+        return;
+    }
+    let lines: &[&[&str]] = &[
+        &["-hx"],
+        &["-h=x"],
+        &["-hh"],
+        &["-h-x"],
+        &["-xh"],
+        &["--=x"],
+        &["---"],
+        &["--"],
+        &["--list=it's"],
+        &["--list=say \"hi\""],
+        &["--list=it's \"both\""],
+        &["--cd=a\\b"],
+        &["--tab=caf\u{e9}"],
+        &["--names=\u{1f600}"],
+        &["--list=a\tb"],
+        &["--list=a\nb"],
+        &["--layout", "--", "x"],
+        &["--layout=--x"],
+        &["--layout=", "p"],
+        &["--run", "a b"],
+        &["--run", "-1"],
+        &["--run", "-.5"],
+        &["--run", "-x y"],
+        &["-1", "--list"],
+        &["-.5"],
+        &["-1x"],
+        &["- x"],
+        &["--unknown thing"],
+        &["--un=x y"],
+        &["caf\u{e9}", "--cd"],
+        &["p", "--", "--list"],
+        &["--", "p", "--list"],
+        &["p", "--"],
+        &["--", "p"],
+        &["--", "--"],
+        &["--", "--", "--"],
+        &["p", "q"],
+        &["p", "--cd", "q"],
+        &["--cd", "p", "--tab", "q", "r"],
+        &["--preview", "--prefs"],
+        &["--prefs", "--preview"],
+        &["--e", "hx", "--la", "dev", "--ru", "t", "p"],
+        &["--l=x"],
+        &["--pre=x"],
+        &["--h=x"],
+        &["--help=x"],
+        &["--he"],
+        &["-h", "--unknown"],
+        &["--unknown", "-h"],
+        &["--layout", "-h"],
+        &["x", "-h", "y", "z"],
+        &["--li", "--na", "--cd", "--t"],
+        &["--LIST"],
+        &["--list", "--list=x"],
+        &["--editor=a=b=c"],
+        &["--editor", ""],
+        &["", ""],
+    ];
+    let code = "import sys, json, io, contextlib; sys.path.insert(0, sys.argv[1])\n\
+                import os; os.environ['COLUMNS'] = '80'; os.environ['NO_COLOR'] = '1'\n\
+                from wslib.cli import _open_parser\n\
+                out = []\n\
+                for argv in json.loads(sys.argv[2]):\n\
+                \x20   o, e = io.StringIO(), io.StringIO()\n\
+                \x20   with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):\n\
+                \x20       try:\n\
+                \x20           a = _open_parser().parse_args(argv)\n\
+                \x20           out.append([a.project, a.layout, a.editor, a.run, a.cd, a.tab, a.list, a.names, a.prefs, a.preview])\n\
+                \x20       except SystemExit as stop:\n\
+                \x20           out.append('help' if stop.code == 0 else e.getvalue().rsplit('ws open: error: ', 1)[1].rstrip('\\n'))\n\
+                print(json.dumps(out))\n";
+    let world = World::build("open-parser", "beyond", &isolated);
+    let asked = serde_json::to_string(lines).unwrap();
+    let theirs = world.python_code(&python, code, &[&asked]);
+    assert_eq!(theirs.code, 0, "{theirs:#?}");
+    let theirs: Vec<serde_json::Value> = serde_json::from_str(&theirs.out).unwrap();
+    assert_eq!(theirs.len(), lines.len());
+    let mut wrong = Vec::new();
+    for (argv, theirs) in lines.iter().zip(&theirs) {
+        let ours = args::parse_all(&words(argv));
+        let same = match theirs {
+            serde_json::Value::Array(v) => {
+                let text = |at: usize| v[at].as_str().map(str::to_string);
+                let flag = |at: usize| v[at].as_bool().unwrap();
+                let open = args::Open {
+                    project: text(0),
+                    layout: text(1),
+                    editor: text(2),
+                    run: text(3),
+                    cd: flag(4),
+                    tab: flag(5),
+                    list: flag(6),
+                    names: flag(7),
+                    prefs: flag(8),
+                    preview: flag(9),
+                };
+                if open.preview && !open.prefs && open.project.is_none() {
+                    matches!(ours, Parsed::Error(_))
+                } else {
+                    ours == Parsed::Open(open)
+                }
+            }
+            serde_json::Value::String(s) if s == "help" => ours == Parsed::Help,
+            serde_json::Value::String(message) => ours == Parsed::Error(message.clone()),
+            _ => false,
+        };
+        if !same {
+            wrong.push(format!("{argv:?}: the Python {theirs}, the Rust {ours:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// The two answers that are this program's own (H1), and that the preferences still come
+/// first: a word that is not Unicode, and a preview of no project, are usage errors.
+#[test]
+fn what_the_python_stops_on_or_carries_on_with_is_a_usage_error() {
+    use ws::workspace::args::Parsed;
+    assert_eq!(
+        args::parse_all(&words(&["--preview"])),
+        Parsed::Error("argument --preview: expected a project".to_string())
+    );
+    assert_eq!(
+        args::parse_all(&words(&["--preview", "--list", "--cd"])),
+        Parsed::Error("argument --preview: expected a project".to_string())
+    );
+    assert!(matches!(
+        args::parse_all(&words(&["--preview", "--prefs"])),
+        Parsed::Open(open) if open.prefs
+    ));
+    // The help is reached before it, as argparse reaches it.
+    assert_eq!(args::parse_all(&words(&["--preview", "-h"])), Parsed::Help);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = OsString::from_vec(b"caf\xe9".to_vec());
+        for line in [
+            vec![odd.clone()],
+            vec![OsString::from("--list"), odd.clone()],
+            vec![
+                OsString::from("--layout"),
+                odd.clone(),
+                OsString::from("-h"),
+            ],
+        ] {
+            let Parsed::Error(message) = args::parse_all(&line) else {
+                panic!("{line:?} was read");
+            };
+            assert!(
+                message.starts_with("an argument is not Unicode: 'caf"),
+                "{message}"
+            );
+        }
+    }
+}
+
 /// The message record is what the pinned Python says now (when that Python is the one at
 /// hand: under another version the wording differs and this says so instead of comparing).
 #[test]
