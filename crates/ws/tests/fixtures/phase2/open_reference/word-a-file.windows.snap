@@ -1,0 +1,7 @@
+# ws "open" "<ROOT>/home/projects/alpha/.git/HEAD" "--cd"
+exit: 1
+--- stderr
+ws: no project matches '<ROOT>/home/projects/alpha/.git/HEAD' (a path works too)
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise
+query	--	<ROOT>/home/projects/alpha/.git/HEAD	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise

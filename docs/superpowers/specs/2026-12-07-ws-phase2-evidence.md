@@ -3623,7 +3623,8 @@ merged as `32e9482`) and authorised this step only. It is tests and fixtures: no
 production source, no version bump, no executable. Everything below is the **Python's**
 behaviour, written down by running the Python. Where that behaviour is one the owner
 decided against, the record carries a line saying so: it is evidence of what was, not a
-requirement on the Rust.
+requirement on the Rust. A record with such a line begins `# not a requirement on the
+Rust as it stands:` and the line says which part is the reference and which is not.
 
 Nothing here ran the real `hc`, zellij, zoxide, mise, fzf, a terminal or an editor.
 Every run was in a closed world of stand-ins that record how they were started and do
@@ -3638,16 +3639,30 @@ nothing of the account read or changed, both removed).
 | 1 | The 88 cases of 2.4a, as the Python answers them: 88 records on Unix, 85 on Windows (three cases are Unix-only) | `fixtures/phase2/snapshots/open-*.snap`, `.windows.snap` | `phase2.rs`, as every other command's: a difference from the record fails; `WS_BLESS` rewrites them only while the Python has the command |
 | 2 | The parser record of 2.4a, unchanged | `open_args.json` (SHA-256 `9cc74d33…`, 20,477 cases) | `the_parser_record_is_the_one_that_was_accepted`: the digest of the file as git holds it |
 | 3 | What the parser says: the message of each of its 12,834 errors, the usage line and the help, from the pinned Python (3.14.8) at 80 columns, uncoloured | `open_messages.json`, written by `support/open_messages.py` (which reads the first record and never writes it; refuses any other Python version) | its shape and that it covers every error of the first record in order, in every run; that it is what the Python says, where the Python at hand is 3.14 (CI's is 3.13: there the comparison says it was not made) |
-| 4 | What the Python's `open` does when it does something: 105 cases on Unix, 49 of them also on Windows, each a transcript of exit status, stdout, stderr, the hand-back file, every stand-in's argv with the editor it was given and the directory it was started in, and every file written or changed, bytes shown | `fixtures/phase2/open_reference/`, from `tests/open_reference.rs` | `the_python_opens_as_its_records_say`; written only by `WS_BLESS_REFERENCE=1`, from the Python, for the OS it runs on |
-| 5 | The registry's bytes for 20 files-as-they-were, from the Python's own writer with its clock fixed | `registry_reference.json`, written by `support/registry_reference.py` | `the_registry_record_is_what_the_python_writes` (any Python 3.11+, both systems), `the_registry_record_is_whole` |
+| 4 | What the Python's `open` does when it does something: 135 cases on Unix, 64 on Windows (63 of them on both, one only there), each a transcript of exit status, stdout, stderr, the hand-back file, every stand-in's argv with the editor it was given and the directory it was started in, and every file written or changed, bytes shown | `fixtures/phase2/open_reference/`, from `tests/open_reference.rs` | `the_python_opens_as_its_records_say`; written only by `WS_BLESS_REFERENCE=1`, from the Python, for the OS it runs on |
+| 5 | The registry's bytes for 22 files-as-they-were, from the Python's own writer with its clock fixed | `registry_reference.json`, written by `support/registry_reference.py` | `the_registry_record_is_what_the_python_writes` (any Python 3.11+, both systems), `the_registry_record_is_whole` |
 | 6 | Windows local-path identity | a test in CI (`the_forms_of_a_local_windows_path_name_one_workspace_in_both`) and a measurement on the host | below |
 | 7 | Concurrent Python writers | `test_workspace.RegistryWriters` (Linux, in lint), and measurements | below |
 
-The transcripts hide only what differs between two correct runs: the world's own path,
-the six digits of a session name (the path is new each run), a time this run wrote (only
-when it has exactly the expected shape), the interpreter's own lines of a traceback, and
-the interpreter's path in what a picker is told to run. A test holds that nothing else
-is hidden.
+What a transcript hides is what differs between two correct runs, and each is narrow:
+the world's own path; the six digits of a session name, **only when they are the hash of
+a directory of that world** (digits of anything else, a fixture's literal key or a name
+made from the wrong path, stay as they are); a time this run wrote, only when it has the
+writer's exact shape and is within a day of now; the interpreter's own lines of a
+traceback (and a `TypeError`'s wording, which changes between Python versions); the
+interpreter's path in what a picker is told to run. A file's mode is recorded as the
+rule that made it (`666 less the umask`), so a record is the same under any umask. A
+file that is empty, or emptied, is shown as one, and so is a hand-back file that is
+there with nothing in it. A unit test holds each of those rules on examples; it does not
+and cannot show that a transcript is complete, and two things it does not show are
+stated under Limits.
+
+Where the worlds are made can change what the Python does for reasons that are not the
+Python's: it matches a word against a project's whole path, and quotes a path a shell
+would misread. A run whose temporary directory would do either is refused by name
+before anything is compared. Checked: the records hold under `umask 002` and under
+another plain `TMPDIR`; a `TMPDIR` holding a case's word, and one with a space, are
+refused with the reason.
 
 The Windows records were written by the Python on a Windows runner through a temporary
 CI step that uploaded them (as the first `.windows.snap` files were), and that step is
@@ -3702,11 +3717,13 @@ wrapper puts on the person's prompt (Unix; the record is `cd-name-with-a-line-br
 **A word.** Matching is against the label, the directory's name and the session name
 exactly, then against the label and the **whole path** as a part: a word that occurs in
 a parent directory's name matches every project under it. (This made one case list every
-project until the fixture's own directory name was changed; it is the Python's rule and
-is on record as the empty word, which matches everything.)
+project until the fixture's own directory name was changed. It is the Python's rule, on
+record as `word-only-in-a-parent-directory`: `group` opens `…/group/gamma`. The empty
+word is not a word at all: it is the picker, `word-empty-is-no-word`.)
 
 **A name that is not UTF-8** (Unix): the registry is written with a lone surrogate
-escape (`caf\udce9-latin1`), and the Python then stops with a traceback when it prints.
+escape (`caf\udce9-latin1`), and the Python then stops with a traceback when it comes to
+write the hand-back, leaving that file empty.
 
 **The registry's writer**, byte for byte (`registry_reference.json`): one space of
 indent; ASCII only, with `\u007f` and everything above it escaped, pairs beyond the
@@ -3729,7 +3746,9 @@ reference and a difference would be a decision.
 ### Windows identity (decision B; plan I)
 
 Measured on the Windows 11 host with the released 0.1.15 and the pinned Python, and
-again in CI on a Windows runner with the branch's library (13 forms each):
+again in CI on a Windows runner with the branch's library. The host run asked 19 forms;
+the CI test asks 13 (it has no short name, no relative form and no lone drive-letter
+case) and **asserts** the rows up to 259 units; at 260 it only prints both answers:
 
 | Form asked | The Python and the Rust |
 |---|---|
@@ -3743,8 +3762,11 @@ again in CI on a Windows runner with the branch's library (13 forms each):
 
 So the boundary as decided stands on measurement: case variants and junctions join the
 established set; the extended form is refused on the form asked (its name differs from
-the plain one's, so accepting it would give one directory two entries); 260 is counted in
-UTF-16 units and refused. The scratch drive reported itself `Fixed`
+the plain one's, so accepting it would give one directory two entries). That 260 is to be
+counted in UTF-16 units rests on the two printed measurements above, not on an
+assertion, and is a **change to make**: the released code counts characters
+(`discover.rs`, `plain.chars().count() < 260`), which is why the two programs agree at
+260 units and 259 characters and disagree at 260 of each. The scratch drive reported itself `Fixed`
 (`System.IO.DriveInfo`); no mapped, redirected, `subst` or network drive was created or
 used, so that a drive's kind can be read without touching it is from the API's
 documentation, not from an observation of a remote drive. Not established, as before:
@@ -3769,8 +3791,10 @@ already be there on a Windows host; the Rust never deletes one that is not its o
 (decided), and does not mistake one for the registry.
 
 The test in the repository (`RegistryWriters`) holds what is true (whole file, the
-earlier entry kept, at least one writer's entry there, no temporary file on Unix) and
-prints how many entries were lost; it does not assert that none were. Tests of Rust
+earlier entry kept, at least one writer's entry there; no temporary file on Unix, and on
+Windows none but a failed writer's) and prints how many entries were lost; it does not
+assert that none were. It runs on Linux in CI; its Windows branch is from the
+measurement above and has not been run there. Tests of Rust
 writers and of one of each can exist only with the implementation.
 
 ### herdr-core's commands, from the material at hand (no core was asked)
@@ -3802,9 +3826,9 @@ has none.
 
 | Found | Decided |
 |---|---|
-| A live session of this name; the registry has this name for **this** directory | this project's: attach |
-| A live session of this name; no entry | not adopted, not attached: reported (`hc-live-terminal-without-a-record` is what the Python does instead) |
-| The registry has this name for another directory, existing, missing or unresolvable | refused, both named; never taken over (`hc-name-recorded-for-another-directory`) |
+| A live session of this name; the registry has this name for **this** directory | this project's: attach (`hc-attach`, `zellij-attach-running`, `zellij-resurrect-exited`, the `zellij-inside-*` records: each fixture has that entry) |
+| A live session of this name; no entry | not adopted, not attached: reported (`hc-live-terminal-without-a-record` and `zellij-live-session-without-a-record` are what the Python does instead) |
+| The registry has this name for another directory, existing, missing or unresolvable | refused, both named; never taken over (`hc-name-recorded-for-another-directory`, `-for-a-missing-directory`) |
 | Another entry whose name folds to the same herdr-core name (`Project.Dev-…` and `project-dev-…`) | refused: one terminal cannot be two workspaces |
 | No live session, no conflicting entry | create |
 
@@ -3815,25 +3839,66 @@ attach`, or end it); no recovery or adoption command is proposed.
 
 | Decision | The Python (record) | The Rust is to |
 |---|---|---|
-| H1 | a traceback for `--preview` with no project; carries on with a word that is not Unicode | usage error, exit 2 |
+| H1 | a traceback for `--preview` with no project (`preview-with-no-project`); carries on with a word that is not Unicode (no record: Limits) | usage error, exit 2 |
 | H2 | help and usage wrapped to the terminal, coloured at one, worded by the Python's version (`open_messages.json` is 3.14.8 at 80) | that fixed text; the help answered whatever the pin |
 | H3 | changes directory to any path | refuse a Windows path outside the boundary before anything |
 | H4 | `registry-of-another-version`, `-cut-short`, `-empty-file`, `-workspaces-a-list`, `-workspaces-text`, `-not-an-object`, `-not-utf8`, `-is-a-directory` | preserve the file byte for byte and refuse; create only a missing one |
 | H5 | `cd-name-not-utf8` | refuse before anything is written |
 | H6 | no check at all | bounded optimistic retries; fail when spent |
-| H7 | `hc-inside-another-terminal`, `hc-inside-and-none-yet`, `zellij-startup-no-layout-file`, `-no-such-pane`, `-quote-never-closed` | validate first; a refused open is not recorded |
+| H7 | every record where the Python refuses with the registry already written: `hc-inside-another-terminal`, `hc-inside-and-none-yet`, `zellij-startup-no-layout-file`, `-no-such-pane`, `-quote-never-closed`, `zellij-layout-name-only-in-a-comment`, `-name-only-in-a-swap-layout`, `-no-layout-block`, `-pane-closed-on-its-line`, `-attribute-with-a-slash`, `zellij-layout-path-not-a-file` | the refusal is kept; validate first; a refused open is not recorded |
 | H8 | `cd-name-with-a-line-break`, `zellij-command-with-a-line-break`, `zellij-pane-name-with-a-quote` | refuse unsafe control characters and pane names |
 | H9 | `hc-create-editor-a-list`, `zellij-startup-not-text`, `hc-create-task-with-spaces-and-a-dash` | refuse, naming the key |
 | H10 | `hc-name-recorded-for-another-directory`, `hc-live-terminal-without-a-record` | above |
-| Sessions | `hc-ls-fails`, `hc-ls-not-json` (a create is attempted); `hc-send-fails` (not noticed); `hc-create-editor-and-task` (typed by name, POSIX quoting) | `Unknown` is never permission to create; report what was not done; type only into this run's terminal and an established shell |
-| Layouts | `zellij-layout-pane-has-a-command`, `-two-panes-of-the-name` | refuse a layout that cannot be transformed with confidence |
-| The picker | `pick-a-path-never-offered` | only a row that was offered |
+| Sessions | `hc-ls-fails`, `hc-ls-not-json`, `hc-ls-does-not-answer`, `zellij-list-fails` (a create is attempted); `hc-send-fails` (not noticed); `hc-create-editor-and-task`, `-from-preferences`, `-editor-with-a-quote` (typed by name, POSIX quoting: the text is the reference, the target and the condition are not) | `Unknown` is never permission to create; report what was not done; type only into this run's terminal and an established shell |
+| Layouts | `zellij-layout-pane-has-a-command`, `-two-panes-of-the-name`, `-pane-in-a-block-comment` (a pane inside a comment of several lines is given the command and the real one is not) | refuse a layout that cannot be transformed with confidence |
+| The picker | `pick-a-path-never-offered`; the picker's own command line in every `pick-*` record (each row's path as a hidden first field) | only a row that was offered; rows are numbered: what is offered, in what order, and what is then opened are the reference, the argv is not |
+| Preferences | `zellij-startup-not-a-table` (passed over in silence) | H9 |
 
-29 of the 105 Unix records, 9 of the 49 Windows ones and 7 of the 20 registry cases
-carry the historical line.
+48 of the 135 Unix records, 13 of the 64 Windows ones and 8 of the 22 registry cases
+carry the line.
+
+Left as the Python has it and **not** marked, for the implementation's plan to confirm
+or change: `mux-named-wrongly` (a `WS_MUX` that names nothing known is passed over);
+`word-tilde-alone` (the home directory is opened as a project); `zellij-layout-path-not-a-file`'s
+wording (`no ~/nowhere.kdl.kdl`); an editor or tab tool's failing status passed on
+(`prefs-editor-fails`, `tab-spawn-fails`, `hc-attach-fails`). Three markings are my
+reading of H4 and are the owner's to confirm: an empty file, a file with no `workspaces`
+key, and a byte order mark are each treated as "cannot be interpreted faithfully"
+(refuse), not as "missing" (create).
+
+### Independent review of the references
+
+A reviewer with no part in the work read all the Unix records and compared every
+Windows one with its twin, ran the tests (never with a `WS_BLESS` variable) and the two
+scripts with `--check` only, on the branch at `1236663`. It confirmed the scope (no
+production file, `open_args.json` byte for byte, the workflow as on `main`) and every
+count, and found the first version not acceptable as a reference. What it found and what
+was done:
+
+| Found | Done |
+|---|---|
+| Records that would read as requirements for behaviour decided against: six attaches to a live session with no registry entry, four layout refusals after the registry was written, two creates that type by name | The attach fixtures now have the entry that makes the attach legitimate, and the case with no entry is its own marked record (herdr-core and zellij); the others carry the line, which now says which part is the reference |
+| Records differed by machine: 96 failed under `umask 002`, two under a `TMPDIR` holding a case's word, eight under one with a space | Modes are recorded as the rule; such a `TMPDIR` is refused by name; re-run under each (above) |
+| An emptied file, and an empty hand-back, were invisible | Shown |
+| Every hash was hidden, a fixture's literal key included | Only the hash of a directory of the world |
+| Seven records depended on the live `dev.kdl` dotfile | A copy in the fixtures |
+| `path_utf16_units` held code points | Named `path_code_points`, and said |
+| `word-empty` did not show whole-path matching; `cd-name-not-utf8` stopped at the hand-back, not at printing; the 260 conclusion was not asserted; "nothing else is hidden" overstated the test; the H1 row had no record | Each corrected above; `preview-with-no-project` added |
+| `RegistryWriters` asserted no temporary file on Windows too, and was defined after the file's `unittest.main()` | Fixed |
+| Behaviour with no record | 31 cases added: zellij's list failing, a tool that does not answer, a failing attach, create and tab, a block comment and a `/` in a layout, CRLF, `ZELLIJ_CONFIG_DIR`, a layout preference, absolute, file, `~`, session-name and backslash words, no zoxide, no fzf at a terminal, nothing matching, the picker with a mux, an existing hand-back line, broken preferences on the way to opening, an editor that fails, Windows with session holders installed, and number spellings and non-JSON numbers in the registry |
+
+Not done, and why: a deadline in the shared harness's one start function (`World::seen`)
+belongs to the harness, not to this step; the order of calls **between** programs is
+not in a transcript (below).
 
 ### Limits
 
+- A transcript keeps each program's calls in order but not the order between programs,
+  and not when the registry was written relative to them: "validate, then record" is
+  visible only where the Python refuses. Two cases that differ only in something no
+  stand-in can see leave the same record (`WS_NO_EXEC`: `hc-no-exec` is `hc-create`).
+- No record of a word that is not Unicode (the harness passes words as text), of a state
+  directory that cannot be written, or of a hand-back file that cannot be written.
 - zellij is installed nowhere: every zellij record is the Python against a stand-in, and
   whether a generated layout is one zellij accepts was never observed.
 - The message record is checked against the Python only where the Python is 3.14; CI
