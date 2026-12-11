@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::json::{self, Json};
 use super::{discover, identity};
 use crate::core::process;
 use crate::palette::catalog::{python_text, run_within, truthy};
@@ -288,24 +289,35 @@ pub fn herdr_core_answer(code: i32, out: &str, err: &str, here: &str) -> Live {
             None => format!("failed (exit {code})"),
         });
     }
-    let Ok(Value::Object(doc)) = serde_json::from_str::<Value>(out) else {
-        return unknown("answered with something that is not its JSON".to_string());
+    // Read with the registry's strict reader: a member written twice (two addresses for
+    // one terminal, two lists of terminals) is not something to pick one of.
+    let doc = match json::read(out.trim()) {
+        Ok(doc @ Json::Object(_)) => doc,
+        _ => return unknown("answered with something that is not its JSON".to_string()),
     };
-    let Some(Value::Array(terminals)) = doc.get("terminals") else {
+    let Some(Json::Array(terminals)) = doc.get("terminals") else {
         return unknown("answered without its list of terminals".to_string());
     };
     let mut live = BTreeMap::new();
+    let mut addresses = std::collections::BTreeSet::new();
     for terminal in terminals {
-        let Value::Object(terminal) = terminal else {
+        if !matches!(terminal, Json::Object(_)) {
             return unknown("listed something that is not a terminal".to_string());
-        };
-        let Some(address) = terminal.get("address").and_then(Value::as_str) else {
+        }
+        let Some(address) = terminal.get("address").and_then(Json::as_str) else {
             return unknown("listed a terminal with no address".to_string());
         };
+        // An address is one terminal's: two terminals at one is not a listing to act on.
+        if !addresses.insert(address.to_string()) {
+            return unknown(format!("listed two terminals at the address {address}"));
+        }
         let name = match terminal.get("name") {
-            None | Some(Value::Null) => continue,
-            Some(Value::String(name)) if name.is_empty() => continue,
-            Some(Value::String(name)) => name.clone(),
+            // A terminal with no name is kept, under a key no name can be (a name is
+            // "1-32 of a-z 0-9 - _"): its address is taken, and that matters to what a
+            // newly made terminal's address may be.
+            None | Some(Json::Null) => unnamed(address),
+            Some(Json::String(name)) if name.is_empty() => unnamed(address),
+            Some(Json::String(name)) => name.clone(),
             Some(_) => return unknown("listed a terminal whose name is not text".to_string()),
         };
         let state = if !here.is_empty() && address == here {
@@ -322,6 +334,11 @@ pub fn herdr_core_answer(code: i32, out: &str, err: &str, here: &str) -> Live {
         }
     }
     Live::Known(live)
+}
+
+/// The key a live terminal with no name is kept under: never a name's spelling.
+pub fn unnamed(address: &str) -> String {
+    format!("(unnamed, at {address})")
 }
 
 /// Which shell language herdr-core's new terminals speak, as far as it can be
@@ -363,11 +380,14 @@ pub fn posix_shell(words: &[&str], login: bool) -> Result<String, Shell> {
         return Err(Shell::Unknown("it names no program".to_string()));
     };
     // The file's whole name: `bash.exe`, `zsh-5.9` or `fish` are not one of the five.
-    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    let name = if login {
-        name.strip_prefix('-').unwrap_or(name)
-    } else {
-        name
+    // A bare name (found on the core's PATH) or an absolute path, and nothing else: a
+    // relative path, or a path of another system's, is not a program this can name. A
+    // login shell's dash is on a bare word only (`-zsh`), as a system shows one.
+    let name = match program.strip_prefix('/') {
+        Some(_) => program.rsplit('/').next().unwrap_or_default(),
+        None if program.contains(['/', '\\']) => return Err(Shell::Other(program.to_string())),
+        None if login => program.strip_prefix('-').unwrap_or(program),
+        None => program,
     };
     if !POSIX_SHELLS.contains(&name) {
         return Err(Shell::Other(name.to_string()));

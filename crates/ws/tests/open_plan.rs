@@ -88,13 +88,13 @@ fn hc_facts() -> Facts {
 
 /// A registry with these entries (name, path), read from text as a real one is.
 fn registry_of(entries: &[(&str, Option<&str>)]) -> Registry {
+    // One directory a call: tests run at once, and two in the same nanosecond would
+    // share (and remove) one.
+    static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "ws-open-plan-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .subsec_nanos()
+        CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("workspaces.json");
@@ -1177,6 +1177,11 @@ fn a_failed_step_of_a_creation_stops_it_and_says_how_far_it_got() {
             live(&[("t9", "running", "t2")]),
             "a terminal named t9 is live, so `t9` could mean either",
         ),
+        // A terminal with no name holds its address all the same.
+        (
+            sessions::herdr_core_answer(0, "{\"terminals\": [{\"address\": \"t9\"}]}", "", ""),
+            "is the terminal (unnamed, at t9)'s, which was there before",
+        ),
     ] {
         let mut world = Recorder {
             lives: vec![before],
@@ -1208,6 +1213,9 @@ fn a_failed_step_of_a_creation_stops_it_and_says_how_far_it_got() {
         ("[\"zsh\",\"-c\",\"exec nu\"]", "zsh is started with \"-c\""),
         ("[\"/usr/bin/env\",\"zsh\"]", "it started env"),
         ("[\"zsh\",5]", "is not a list of words"),
+        // The login dash is a bare word's, not a file's in some directory.
+        ("[\"/bin/-zsh\"]", "it started -zsh"),
+        ("[\"./zsh\"]", "it started ./zsh"),
         ("[]", "it names no program"),
         ("\"zsh\"", "does not say what it started"),
         ("null", "does not say what it started"),
@@ -1385,7 +1393,14 @@ fn what_herdr_core_lists_is_known_or_it_is_not() {
     );
     assert_eq!(
         known,
-        live(&[("alpha-0a1b2c", "running", "t3"), ("main", "current", "t1")])
+        // (Terminals with no name are kept, by address, under keys no name can be.)
+        live(&[
+            ("(unnamed, at t4)", "running", "t4"),
+            ("(unnamed, at t5)", "running", "t5"),
+            ("(unnamed, at t6)", "running", "t6"),
+            ("alpha-0a1b2c", "running", "t3"),
+            ("main", "current", "t1")
+        ])
     );
     assert_eq!(
         sessions::herdr_core_answer(0, "{\"terminals\": []}", "", ""),
@@ -1458,8 +1473,18 @@ fn the_shell_of_a_new_herdr_core_terminal_is_what_its_config_sets_or_is_unknown(
         ("shell = [\"nu\"]", Shell::Other("nu".to_string())),
         (
             "shell = ['C:\\Program Files\\PowerShell\\7\\pwsh.exe']",
-            Shell::Other("pwsh.exe".to_string()),
+            // (Not a bare name or an absolute path of this system: named whole.)
+            Shell::Other("C:\\Program Files\\PowerShell\\7\\pwsh.exe".to_string()),
         ),
+        // A bare name or an absolute path names a program; nothing else does.
+        ("shell = [\"./zsh\"]", Shell::Other("./zsh".to_string())),
+        ("shell = [\"bin/zsh\"]", Shell::Other("bin/zsh".to_string())),
+        (
+            "shell = ['C:\\x\\bash']",
+            Shell::Other("C:\\x\\bash".to_string()),
+        ),
+        ("shell = [\"-zsh\"]", Shell::Other("-zsh".to_string())),
+        ("shell = [\"/bin/\"]", Shell::Other(String::new())),
         ("shell = [\"fish\"]", Shell::Other("fish".to_string())),
         // The file's whole name, exactly: something that only resembles one is not it.
         ("shell = [\"zsh-5.9\"]", Shell::Other("zsh-5.9".to_string())),
@@ -2322,6 +2347,36 @@ fn a_name_given_to_another_terminal_does_not_move_the_attach() {
         "hand over: hc | attach | --history | 1000 | t3 (in /home/u/projects/alpha)"
     );
     assert!(!handed.contains("alpha-0a1b2c"));
+    // At the second look another live terminal has taken the address as its NAME: which
+    // of the two `hc attach t3` would reach is not documented, so nothing is attached to.
+    let plan = {
+        let mut f = hc_facts();
+        f.live = live(&[("alpha-0a1b2c", "running", "t3")]);
+        plan::validate(&open(&["alpha"]), &f).unwrap()
+    };
+    let mut world = Recorder {
+        lives: vec![live(&[
+            ("alpha-0a1b2c", "running", "t3"),
+            ("t3", "running", "t12"),
+        ])],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan, &mut world), 1);
+    assert!(
+        world
+            .log
+            .last()
+            .unwrap()
+            .contains("is now named t3, which is also the address of alpha-0a1b2c"),
+        "{:#?}",
+        world.log
+    );
+    assert!(
+        !world
+            .log
+            .iter()
+            .any(|line| line.starts_with("hand over: ") || line.starts_with("record: "))
+    );
 
     // A new terminal: the same. What is typed into and attached to is the address of
     // this run's own `hc run`, with the name in no command after the creation.
@@ -2598,14 +2653,50 @@ fn a_path_accepted_as_asked_is_refused_when_it_resolves_outside_the_boundary() {
     // What was held of the path as asked still holds: the extended form, the length and
     // the drive of the path as held are refused whatever it resolves to.
     let fine = r"C:\Users\u\projects\alpha";
+    let long_held = format!(r"C:\{}", "b".repeat(257));
     for (asked, held, why) in [
         (r"\\?\C:\Users\u\projects\alpha", fine, "extended form"),
         (r"Z:\alpha", r"Z:\alpha", "network or redirected drive"),
+        (
+            long_held.as_str(),
+            long_held.as_str(),
+            "260 UTF-16 units long",
+        ),
     ] {
         let refusal = windows_boundary_of_open(Some(asked), held, fine, here, &drives).unwrap_err();
         assert!(
             refusal.contains(why) && !refusal.contains("as resolved"),
             "{refusal}"
         );
+    }
+}
+
+/// The listing an attach's address comes from is read as strictly as a creation's answer
+/// (found by the third independent review): a member written twice, or two terminals at
+/// one address, is not known, and unknown never creates or attaches.
+#[test]
+fn a_listing_that_contradicts_itself_is_not_known() {
+    for (out, why) in [
+        (
+            "{\"terminals\":[{\"address\":\"t3\",\"address\":\"t5\",\"name\":\"alpha-0a1b2c\"}]}",
+            "something that is not its JSON",
+        ),
+        (
+            "{\"terminals\":[{\"address\":\"t3\",\"name\":\"alpha-0a1b2c\"}],\"terminals\":[]}",
+            "something that is not its JSON",
+        ),
+        (
+            "{\"terminals\":[{\"address\":\"t4\",\"name\":\"a\"},{\"address\":\"t4\",\"name\":\"b\"}]}",
+            "listed two terminals at the address t4",
+        ),
+        (
+            "{\"terminals\":[{\"address\":\"t4\"},{\"address\":\"t4\",\"name\":\"b\"}]}",
+            "listed two terminals at the address t4",
+        ),
+    ] {
+        match sessions::herdr_core_answer(0, out, "", "") {
+            Live::Unknown(said) => assert!(said.contains(why), "{out}: {said}"),
+            known => panic!("{out}: {known:?}"),
+        }
     }
 }

@@ -459,6 +459,17 @@ fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
     }
     // Looked at again: the terminal the plan was made for is still that terminal.
     match effects.live(Mux::Hc) {
+        // ... and its address is still not also another live terminal's name (asked when
+        // the plan was made, and again of this listing).
+        Live::Known(live) if plan.name != plan.address && live.contains_key(&plan.address) => {
+            effects.fail(&format!(
+                "a live herdr-core terminal is now named {0}, which is also the address of \
+                 {1}: `hc attach {0}` could mean either. Nothing was recorded or attached \
+                 to. Attach to it yourself (hc attach {1})",
+                plan.address, plan.name
+            ));
+            return 1;
+        }
         Live::Known(live)
             if live
                 .get(&plan.name)
