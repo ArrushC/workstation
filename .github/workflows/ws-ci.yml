@@ -91,23 +91,12 @@ jobs:
       # The stage 8 hook wrappers are run under the real, pinned mise (tests/native_hook.rs
       # on Linux, tests/native_hook_windows.rs on Windows): in CI those tests fail rather
       # than skip when mise is missing.
-      # TEMPORARY (removed before review): what the image has of unzip.
-      - name: Diagnose unzip on the Windows image (temporary)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "ImageVersion: $env:ImageVersion  ImageOS: $env:ImageOS"
-          "where.exe unzip:"; where.exe unzip; "exit: $LASTEXITCODE"
-          foreach ($p in 'C:\Program Files\Git\usr\bin\unzip.exe','C:\Program Files\Git\usr\bin\tar.exe','C:\Program Files\Git\bin\bash.exe','C:\Windows\System32\tar.exe') { "{0} exists: {1}" -f $p, (Test-Path $p) }
-          "PATH entries that mention Git, msys or mingw:"; $env:PATH -split ';' | Where-Object { $_ -match 'Git|msys|mingw' }
-          "Get-Command unzip:"; (Get-Command unzip -ErrorAction SilentlyContinue | ForEach-Object Source)
-          "Git usr\bin holds:"; (Get-ChildItem 'C:\Program Files\Git\usr\bin' -Filter '*zip*' -ErrorAction SilentlyContinue | ForEach-Object Name) -join ' '
-          exit 0
       # mise-action at v5.1.0, by its commit: the first release that unpacks mise's zip with
-      # PowerShell's Expand-Archive on Windows. v4 runs a bare `unzip`, which the hosted
-      # Windows image stopped providing on PATH (image 20261207.335; it came from Git's
-      # usr\bin before), so every Windows job stopped in setup. Not v5.1.1 or later: those
-      # stop passing the job's token to later steps and move mise's data directory.
+      # PowerShell's Expand-Archive on Windows. v4 runs a bare `unzip`, and the hosted
+      # Windows image no longer has one (from image 20261207.335 Git's usr\bin, still on
+      # PATH, holds no unzip.exe), so every Windows job stopped in setup. Not a later v5:
+      # v5.1.1 stops passing the job's token to later steps, v5.4.0 moves mise's data
+      # directory on Windows runners. The mise version and its checksum check are unchanged.
       - uses: jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834 # v5.1.0
         with:
           version: 2026.12.0

@@ -92,10 +92,11 @@ jobs:
           fi
           echo "yes=true" >>"$GITHUB_OUTPUT"
       # mise-action at v5.1.0, by its commit: the first release that unpacks mise's zip with
-      # PowerShell's Expand-Archive on Windows. v4 runs a bare `unzip`, which the hosted
-      # Windows image stopped providing on PATH (image 20261207.335; it came from Git's
-      # usr\bin before), so every Windows job stopped in setup. Not v5.1.1 or later: those
-      # stop passing the job's token to later steps and move mise's data directory.
+      # PowerShell's Expand-Archive on Windows. v4 runs a bare `unzip`, and the hosted
+      # Windows image no longer has one (from image 20261207.335 Git's usr\bin, still on
+      # PATH, holds no unzip.exe), so every Windows job stopped in setup. Not a later v5:
+      # v5.1.1 stops passing the job's token to later steps, v5.4.0 moves mise's data
+      # directory on Windows runners. The mise version and its checksum check are unchanged.
       - uses: jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834 # v5.1.0
         if: steps.pinned.outputs.yes == 'true'
         with:
