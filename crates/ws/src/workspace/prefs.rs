@@ -16,8 +16,33 @@ use crate::core::paths;
 
 /// What `ws open --prefs` writes when there is no `projects.toml` yet. It is the
 /// Python's template, byte for byte, while the Python exists (a test holds the two
-/// equal), and stays TOML 1.0 while a Python reads the file.
-pub const TEMPLATE: &str = include_str!("prefs_template.toml");
+/// equal), and stays TOML 1.0 while a Python reads the file. Written out here line by
+/// line, each with its `\n`: a file embedded from the checkout would carry the checkout's
+/// line endings, which on Windows are `\r\n`.
+pub const TEMPLATE: &str = concat!(
+    "# ws open preferences (per host; not tracked). `ws open --prefs` opens this file.\n",
+    "#\n",
+    "# roots: where `ws open` looks for projects besides zoxide's history (two levels deep).\n",
+    "# roots = [\"~/projects\", \"~/src\"]\n",
+    "#\n",
+    "# What holds a workspace: \"hc\" (herdr-core, a shell that keeps running) or \"zellij\" (a\n",
+    "# session with a layout). Default: hc where it is installed, else zellij, else just cd.\n",
+    "# mux = \"hc\"\n",
+    "#\n",
+    "# Defaults for every workspace:\n",
+    "# editor = \"hx\"      # EDITOR/VISUAL inside the workspace's session\n",
+    "# layout = \"dev\"     # zellij only: a layout in ~/.config/zellij/layouts (dev, ops) or a .kdl path\n",
+    "#\n",
+    "# Per project, keyed by its path. `startup` is opt-in and zellij only: each key is a pane\n",
+    "# name in the layout (dev has editor, terminal and run), each value the command that pane\n",
+    "# starts with when the session is CREATED. Nothing runs on attach, and nothing is read from\n",
+    "# the project. (With hc, `ws open --run <task>` types `mise run <task>` into the new shell.)\n",
+    "# [project.\"~/projects/example\"]\n",
+    "# editor = \"nvim\"\n",
+    "# layout = \"dev\"\n",
+    "# startup = { editor = \"nvim .\", run = \"mise run dev\" }\n",
+    "# suspended = true   # startup commands wait for Enter\n",
+);
 
 /// Where the preferences are kept.
 pub fn file() -> Result<PathBuf, String> {

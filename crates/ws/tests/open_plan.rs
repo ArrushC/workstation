@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ws::core::process::shell_join;
 use ws::workspace::args::{self, Open, Parsed};
 use ws::workspace::plan::execute::{self, Captured, Effects};
 use ws::workspace::plan::{self, Facts, Kind, Layout};
@@ -351,7 +352,8 @@ fn the_directory_form_in_its_order() {
     assert_eq!(
         said(&world.log),
         [
-            "cd '/home/u/projects/beta tools'",
+            // Quoted as this system's shells read it back (POSIX quotes; on Windows, `"`).
+            format!("cd {}", shell_join(&["/home/u/projects/beta tools"])).as_str(),
             "beta tools: /home/u/projects/beta tools  (--cd; this shell is now in the project)",
         ]
     );
@@ -1508,17 +1510,28 @@ fn a_zellij_session_is_created_with_its_layout_and_nothing_else_starts_anything(
     let mut world = Recorder::default();
     assert_eq!(execute::carry_out(plan, &mut world), 0);
     let layout = world.written.clone().unwrap();
+    // (Under the state directory, with this system's separator.)
+    let generated = Path::new("/state")
+        .join("workspaces")
+        .join("alpha-0a1b2c.kdl")
+        .display()
+        .to_string();
     assert_eq!(
         world.log,
         [
             "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
             "look: is /home/u/projects/alpha a directory".to_string(),
             "look: what is live in Zellij".to_string(),
-            format!("write: /state/workspaces/alpha-0a1b2c.kdl ({} bytes)", layout.len()),
+            format!("write: {generated} ({} bytes)", layout.len()),
             "say: creating alpha-0a1b2c in /home/u/projects/alpha with the dev layout".to_string(),
             "say:   editor pane starts: nvim .".to_string(),
-            "say:   run pane starts: mise run 'dev server'".to_string(),
-            "hand over: zellij | --session | alpha-0a1b2c | --new-session-with-layout | /state/workspaces/alpha-0a1b2c.kdl (in /home/u/projects/alpha) with EDITOR=nvim VISUAL=nvim".to_string(),
+            format!(
+                "say:   run pane starts: {}",
+                shell_join(&["mise", "run", "dev server"])
+            ),
+            format!(
+                "hand over: zellij | --session | alpha-0a1b2c | --new-session-with-layout | {generated} (in /home/u/projects/alpha) with EDITOR=nvim VISUAL=nvim"
+            ),
         ]
     );
     // The file is the Python's, but for the directory (the record's is its own world's).

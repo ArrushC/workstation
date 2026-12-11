@@ -2154,7 +2154,7 @@ fn without_the_pickers_own_command_line(transcript: &str) -> String {
 fn the_picker_is_asked_by_row_number(ours: &str) {
     let asked = section(ours, "started: fzf");
     assert!(
-        asked.contains("\t--preview\t") && asked.contains(" _preview ") && asked.contains(" {1}"),
+        asked.contains("\t--preview\t") && asked.contains("_preview") && asked.contains(" {1}"),
         "{asked}"
     );
     for one_row in ["--no-print-query", "--no-multi", "--no-print0"] {

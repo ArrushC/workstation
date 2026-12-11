@@ -1718,7 +1718,7 @@ fn the_picker_shows_what_the_pythons_showed_and_its_preview_is_by_row_number() {
     // interpreter, nothing a row itself says.
     let asked = &ours.calls["fzf"];
     assert!(
-        asked.contains(&format!("{} _preview ", worlds::WS)) && asked.contains(" {1}"),
+        asked.contains("_preview") && asked.contains(" {1}") && asked.contains("\t--preview\t"),
         "{asked}"
     );
     assert!(
