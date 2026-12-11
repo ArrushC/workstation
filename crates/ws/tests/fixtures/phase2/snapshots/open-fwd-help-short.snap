@@ -1,0 +1,28 @@
+exit: 0
+--- stdout
+usage: ws open [-h] [--layout LAYOUT] [--editor EDITOR] [--run TASK] [--cd]
+               [--tab] [--list] [--prefs]
+               [project]
+
+Open a project workspace: attach to its herdr-core shell (hc) if it is
+running, or start one in the project; it keeps running when you detach
+(ctrl+\) or the connection drops. With zellij instead (projects.toml: mux), a
+session with the dev layout. Windows: change to the project.
+
+positional arguments:
+  project          a name (as listed), a session name or a path; picks when
+                   ambiguous
+
+options:
+  -h, --help       show this help message and exit
+  --layout LAYOUT  zellij: layout for a new session (default: projects.toml,
+                   else dev)
+  --editor EDITOR  EDITOR/VISUAL inside a new session (default: projects.toml)
+  --run TASK       start this mise task in a new session (hc: typed into its
+                   shell; zellij: the run pane)
+  --cd             just change this shell to the project
+  --tab            open it in a new WezTerm or Windows Terminal tab
+  --list           list known workspaces and their session state
+  --prefs          edit projects.toml (roots, editor, layout, startup)
+--- stderr
+--- hand-back

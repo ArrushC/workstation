@@ -1,0 +1,7 @@
+exit: 0
+--- stdout
+../../nowhere/at all
+session: at-all-<digits> (none yet: create)
+held by: none (cd only)   editor: ws-test-editor
+--- stderr
+--- hand-back

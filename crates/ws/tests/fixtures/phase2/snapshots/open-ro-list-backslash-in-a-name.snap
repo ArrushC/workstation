@@ -1,0 +1,8 @@
+exit: 0
+--- stdout
+none yet: create               back-slash-<digits>                ~/projects/back\slash
+none yet: create               plain-<digits>                     ~/projects/plain
+--- stderr
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=

@@ -1,0 +1,16 @@
+exit: 0
+--- stdout
+running: attach                epsilon-<digits>                   <ROOT>/elsewhere/epsilon
+running: attach                beta-tools-<digits>                ~/projects/beta tools
+none yet: create               gamma-<digits>                     ~/projects/group/gamma
+none yet: create               delta-<digits>                     <ROOT>/elsewhere/delta
+none yet: create               zeta-<digits>                      <ROOT>/elsewhere/zeta
+none yet: create               alpha-<digits>                     ~/projects/alpha
+--- stderr
+ws: <ROOT>/cfg/projects.toml: Invalid value (at end of document) (ignored)
+ws: <ROOT>/cfg/projects.toml: Invalid value (at end of document) (ignored)
+--- hand-back
+--- calls to hc
+ls	--json	NO_COLOR=
+--- calls to zoxide
+query	--list	--score	NO_COLOR=

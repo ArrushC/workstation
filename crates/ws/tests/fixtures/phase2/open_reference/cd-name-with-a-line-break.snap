@@ -1,0 +1,25 @@
+# ws "open" "insert"
+# historical: what the Python did, not what the Rust is to do: a directory name holding a line break and a tab is handed back as it is, and the shell's wrapper reads it as a second line: `insert`, text for the prompt. Decided (H8): a hand-back value with a control character is refused
+exit: 0
+--- stdout
+x
+insert	echo hello: <ROOT>/home/projects/x
+insert	echo hello  (no hc or zellij here; this shell is now in the project)
+--- handed back to the shell
+cd	<ROOT>/home/projects/x
+insert	echo hello
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/x
+insert	echo hello
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "x-insert-echo-hello-<digits>": {
+   "path": "<ROOT>/home/projects/x\ninsert\techo hello",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

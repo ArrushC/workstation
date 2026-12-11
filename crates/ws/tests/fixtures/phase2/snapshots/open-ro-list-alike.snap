@@ -1,0 +1,11 @@
+exit: 0
+--- stdout
+none yet: create               app-<digits>                       ~/projects/app
+none yet: create               app-<digits>                       ~/projects/group/app
+none yet: create               caf-na-ve-<digits>                 ~/projects/café naïve
+none yet: create               main-<digits>                      ~/projects/main
+none yet: create               main-main-fix-<digits>             ~/projects/main-fix
+--- stderr
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=

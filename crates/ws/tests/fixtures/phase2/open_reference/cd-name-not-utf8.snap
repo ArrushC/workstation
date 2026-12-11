@@ -1,0 +1,19 @@
+# ws "open" "latin1" "--cd"
+# historical: what the Python did, not what the Rust is to do: the Python records the path first, with a lone surrogate escape (not text a strict JSON reader accepts), and then stops with a traceback when it comes to print it. Decided (H5): a path that cannot be represented faithfully is refused before anything is written
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position <n>: surrogates not allowed
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "caf--latin1-<digits>": {
+   "path": "<ROOT>/home/projects/caf\udce9-latin1",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

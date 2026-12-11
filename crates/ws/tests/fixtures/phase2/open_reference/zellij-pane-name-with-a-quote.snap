@@ -1,0 +1,19 @@
+# ws "open" "alpha"
+# historical: what the Python did, not what the Rust is to do: refused here only because no pane happens to match: the name itself is never looked at, and is put into the layout as it is when one does. Decided (H8): an unsafe pane name is refused as such
+exit: 1
+--- stderr
+ws: <ROOT>/home/.config/zellij/layouts/dev.kdl: the layout has no pane named 'ed" x="y'
+--- started: zellij
+list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

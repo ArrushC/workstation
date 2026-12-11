@@ -1,0 +1,20 @@
+# ws "open" "alpha" "--run" "dev"
+exit: 0
+--- stdout
+attaching to alpha-<digits>: the running shell, as you left it
+  (--run types its task only when a workspace is created)
+--- started: hc
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+attach	--history	1000	alpha-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

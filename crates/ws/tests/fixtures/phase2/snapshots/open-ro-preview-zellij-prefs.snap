@@ -1,0 +1,22 @@
+exit: 0
+--- stdout
+<ROOT>/home/projects/main
+session: main-<digits> (exited: resurrect its layout)
+branch:  main
+held by: layout wide   editor: nvim
+startup (from your projects.toml, on create only):
+  editor: nvim .
+  run: mise run 'dev server' --port 8080
+  words: cargo watch -x 'test it'
+
+mise tasks (run one with ws open --run <task>, or from the palette):
+  build            compile it
+  db:migrate:up-and-a-long-name 
+  test             
+  7                3
+--- stderr
+--- hand-back
+--- calls to mise
+tasks	ls	--local	--json	NO_COLOR=1
+--- calls to zellij
+list-sessions	--no-formatting	NO_COLOR=

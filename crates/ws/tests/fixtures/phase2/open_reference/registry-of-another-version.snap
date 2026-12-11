@@ -1,0 +1,25 @@
+# ws "open" "alpha" "--cd"
+# historical: what the Python did, not what the Rust is to do: a registry of a version this does not know is rewritten as version 1 and its other keys dropped. Decided (H4): never rewritten; the open is refused
+exit: 0
+--- stdout
+alpha: <ROOT>/home/projects/alpha  (--cd; this shell is now in the project)
+--- handed back to the shell
+cd	<ROOT>/home/projects/alpha
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- changed: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "old-<digits>": {
+   "path": "/old",
+   "opened": "2026-12-01T10:00:00+00:00"
+  },
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

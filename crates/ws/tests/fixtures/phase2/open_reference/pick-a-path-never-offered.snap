@@ -1,0 +1,28 @@
+# ws "open" "--cd"
+# historical: what the Python did, not what the Rust is to do: a picker's answer that names a directory it was never given is opened. Decided: only a row that was offered is a selection
+exit: 0
+--- stdout
+never offered: <ROOT>/elsewhere/never offered  (--cd; this shell is now in the project)
+--- handed back to the shell
+cd	<ROOT>/elsewhere/never offered
+--- started: fzf
+--ansi	--delimiter			--with-nth	2..	--prompt	project> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Enter: open (attach, resurrect or create)   Esc: cancel	--header-first	--preview	<python> <ROOT>/home/.config/mise/scripts/ws/ws.py open --preview {1}	--preview-window	right,60%,wrap	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- started: fzf (rows offered)
+-- call 1
+         alpha                        ~/projects/alpha  main
+         beta tools                   ~/projects/beta tools  main
+         gamma                        ~/projects/group/gamma  main
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/elsewhere/never offered
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "never-offered-<digits>": {
+   "path": "<ROOT>/elsewhere/never offered",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

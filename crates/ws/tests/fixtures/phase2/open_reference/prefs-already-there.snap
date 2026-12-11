@@ -1,0 +1,6 @@
+# ws "open" "--prefs"
+exit: 0
+--- stdout
+$ ws-test-editor <ROOT>/cfg/projects.toml
+--- started: ws-test-editor
+<ROOT>/cfg/projects.toml	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise

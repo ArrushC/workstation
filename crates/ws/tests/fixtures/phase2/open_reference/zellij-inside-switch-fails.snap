@@ -1,0 +1,20 @@
+# ws "open" "alpha"
+exit: 1
+--- stdout
+attaching to alpha-<digits>: the running session, panes and processes as you left them
+ws: couldn't switch to alpha-<digits> from inside zellij; detach (Ctrl+S, then d) and run ws open again
+--- started: zellij
+list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+action	switch-session	alpha-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

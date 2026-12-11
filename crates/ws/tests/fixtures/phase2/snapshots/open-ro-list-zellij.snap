@@ -1,0 +1,14 @@
+exit: 0
+--- stdout
+this session                   zeta-<digits>                      <ROOT>/elsewhere/zeta
+running: attach                alpha-<digits>                     ~/projects/alpha
+exited: resurrect its layout   delta-<digits>                     <ROOT>/elsewhere/delta
+none yet: create               gamma-<digits>                     ~/projects/group/gamma
+none yet: create               epsilon-<digits>                   <ROOT>/elsewhere/epsilon
+none yet: create               beta-tools-<digits>                ~/projects/beta tools
+--- stderr
+--- hand-back
+--- calls to zellij
+list-sessions	--no-formatting	NO_COLOR=
+--- calls to zoxide
+query	--list	--score	NO_COLOR=

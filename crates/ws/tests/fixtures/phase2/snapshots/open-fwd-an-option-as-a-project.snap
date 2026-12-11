@@ -1,0 +1,8 @@
+exit: 1
+--- stdout
+--- stderr
+ws: no project matches '--list' (a path works too)
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=
+query	--	--list	NO_COLOR=

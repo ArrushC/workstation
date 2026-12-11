@@ -1,0 +1,19 @@
+# ws "open" "beta tools"
+exit: 0
+--- stdout
+cd '<ROOT>/home/projects/beta tools'
+beta tools: <ROOT>/home/projects/beta tools  (no hc or zellij here; this shell is now in the project)
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/beta tools
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "beta-tools-<digits>": {
+   "path": "<ROOT>/home/projects/beta tools",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

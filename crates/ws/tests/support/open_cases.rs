@@ -386,7 +386,7 @@ macro_rules! case {
             shell: "zsh",
             args: &["open", $($arg),*],
             setup: $setup,
-            snapshot: Snapshot::None,
+            snapshot: Snapshot::PerOs,
         }
     };
 }

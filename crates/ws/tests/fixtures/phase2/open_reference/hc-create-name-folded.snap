@@ -1,0 +1,20 @@
+# ws "open" "Project.Dev"
+exit: 0
+--- stdout
+creating project-dev-<digits> in <ROOT>/home/projects/Project.Dev: a herdr-core shell (ctrl+\ detaches; it keeps running)
+--- started: hc
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+run	--bg	--keep	--no-parent	--name	project-dev-<digits>	--cwd	<ROOT>/home/projects/Project.Dev	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+attach	--history	1000	project-dev-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/Project.Dev
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "Project.Dev-<digits>": {
+   "path": "<ROOT>/home/projects/Project.Dev",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

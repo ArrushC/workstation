@@ -1,0 +1,20 @@
+# ws "open" "GAMMA" "--cd"
+exit: 0
+--- stdout
+gamma: <ROOT>/home/projects/group/gamma  (--cd; this shell is now in the project)
+--- handed back to the shell
+cd	<ROOT>/home/projects/group/gamma
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/group/gamma
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode 644)
+{
+ "version": 1,
+ "workspaces": {
+  "gamma-<digits>": {
+   "path": "<ROOT>/home/projects/group/gamma",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}
