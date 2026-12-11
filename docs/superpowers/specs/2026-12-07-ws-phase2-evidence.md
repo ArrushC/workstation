@@ -3871,18 +3871,26 @@ attach`, or end it); no recovery or adoption command is proposed.
 | The picker | `pick-a-path-never-offered`; the picker's own command line in every `pick-*` record (each row's path as a hidden first field) | only a row that was offered; rows are numbered: what is offered, in what order, and what is then opened are the reference, the argv is not |
 | Preferences | `zellij-startup-not-a-table` (passed over in silence) | H9 |
 
-48 of the 135 Unix records, 13 of the 64 Windows ones and 8 of the 22 registry cases
-carry the line.
+49 of the 135 Unix records and 14 of the 64 Windows ones carry the line; of the 24
+registry cases 12 are `refused` and one is a serializer reference only.
 
 The names the fixtures are built from are held to the Python independently of the Rust
 (`the_fixtures_names_are_the_pythons_and_not_only_the_rusts`): to constants worked out
 from the Python's rule for a path that is nowhere, and to the Python's own answer for
 every project the fixtures name, including that the digits a record hides are the
 Python's hash of that directory. A change to the Rust's identity functions therefore
-fails here and cannot move the expected names with it.
+fails here while a Python is at hand. With none (and once the Python is gone) only the
+constants hold it, and they cover the hash, the cleaning and the folding of one plain
+name: not resolution, non-ASCII or non-UTF-8 names, or the cuts at 24 and 32. The
+implementation is to carry its own Python-derived constants for those before the Python
+goes.
 
 Left as the Python has it and **not** marked, for the implementation's plan to confirm
 or change: `mux-named-wrongly` (a `WS_MUX` that names nothing known is passed over);
+`mux-named-and-not-installed` (a mux named and not installed becomes the directory
+form); `cd-broken-preferences` (a `projects.toml` that does not parse is passed over
+with a line and the open goes on); `zellij-layout-commented-before-the-real-one` (a
+one-line `/* */` holding the name, before the real pane, which the Python gets right);
 `word-tilde-alone` (the home directory is opened as a project); `zellij-layout-path-not-a-file`'s
 wording (`no ~/nowhere.kdl.kdl`); an editor or tab tool's failing status passed on
 (`prefs-editor-fails`, `tab-spawn-fails`, `hc-attach-fails`). An empty file, a
@@ -3921,6 +3929,12 @@ not in a transcript (below).
   and not when the registry was written relative to them: "validate, then record" is
   visible only where the Python refuses. Two cases that differ only in something no
   stand-in can see leave the same record (`WS_NO_EXEC`: `hc-no-exec` is `hc-create`).
+- A record hides the hash of any directory of the world as the same `<digits>`: two
+  projects of one label (`alpha` twice in `hc-pick-with-states`) are then spelled alike,
+  and a name made from the wrong one of them would not be seen in a transcript. That the
+  right directory's hash is used is for the implementation's own tests.
+- The hand-back file's mode is not in a transcript; an interpreter whose own path needs
+  quoting is not refused up front; the modes are read through `/proc` (Linux).
 - No record of a word that is not Unicode (the harness passes words as text), of a state
   directory that cannot be written, or of a hand-back file that cannot be written.
 - zellij is installed nowhere: every zellij record is the Python against a stand-in, and
@@ -3936,3 +3950,26 @@ not in a transcript (below).
   an implementation that opens. The Python's side of every such case is on record.
 - Windows `open` on the owner's console, and the picker's preview callback there, remain
   the owner's to see, with 2.4b's acceptance.
+
+### The targeted confirmation of the corrections (2026-12-11)
+
+A second reviewer, given only the corrections after the first review (`1236663` to
+`1b7c8ee`) and eight points to confirm, ran the three Rust test files, the writers test,
+and the transcripts under a plain run, `umask 002`, another `TMPDIR`, a symlinked one,
+and the two that must be refused; compared the registry record case by case with the
+one before; and recomputed the names constants in plain Python. **Its judgement: the
+corrections pass.** Confirmed: the attach records now rest on a registry entry for the
+same directory and the no-entry cases are separate and marked; an emptied, removed or
+new empty file and an empty hand-back are shown; only a world directory's hash is
+hidden and fixture literals stay visible; the records hold under each condition and the
+two misleading directories fail at once, by name; the 22 earlier registry cases are
+byte for byte as they were and every classification is right; every start of `open` goes
+through the isolation check; the parser record is `main`'s; the Windows records are one
+per case that runs there and the workflow is `main`'s (that a Windows runner wrote them
+rests on the CI history).
+
+Four small things it found, all taken: `pick-nothing-matches` showed the picker's
+command line with no note (added, on both systems; the Windows record's header line was
+added by hand, being the harness's and not the Python's); two existing directories'
+hashes are hidden alike (Limits); the registry test held the counts of each kind and not
+which case is which (now by name); a count in this section was out of date.

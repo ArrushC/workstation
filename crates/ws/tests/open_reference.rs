@@ -1482,7 +1482,8 @@ const CASES: &[Case] = &[
         "pick-nothing-matches",
         ["--cd"],
         picks_what_matches_nothing,
-        On::Both
+        On::Both,
+        "what is offered, in what order, and what is then opened are the reference. The picker's own command line is not: the Python gives each row its path as a hidden first field and reads that back; decided: rows are numbered and only a row that was offered is read back (`ui::fzf_row`)"
     ),
     case!(
         "pick-no-fzf-at-a-terminal",
@@ -2083,8 +2084,8 @@ fn the_registry_record_is_what_the_python_writes() {
     );
 }
 
-/// The record's own shape, with no Python: every case has the bytes before and after (or
-/// says the Python raised), the writer's output is ASCII with a final line break and LF
+/// The record's own shape, with no Python: every case has the bytes before and after
+/// (the Python raised in none), the writer's output is ASCII with a final line break and LF
 /// only, nothing but the registry is left in the directory, and the cases the owner
 /// decided against are marked as history.
 #[test]
@@ -2170,6 +2171,47 @@ fn the_registry_record_is_whole() {
             }
         }
     }
+    // Which case is of which kind, by name: a swap of two would keep the counts.
+    let not_transactions: BTreeMap<&str, &str> = cases
+        .iter()
+        .filter(|case| case["kind"] != "transaction")
+        .map(|case| {
+            (
+                case["case"].as_str().unwrap(),
+                case["kind"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        not_transactions,
+        BTreeMap::from([
+            ("control characters and DEL", "serializer reference"),
+            (
+                "a path that is not UTF-8 (as the Python holds one)",
+                "refused"
+            ),
+            (
+                "the same workspace again: its place is kept, its other fields go",
+                "refused"
+            ),
+            (
+                "other entries: numbers as the Python respells them, empty values, an entry that is not a table",
+                "refused"
+            ),
+            (
+                "a name written twice in the file: the later one counts",
+                "refused"
+            ),
+            ("another version, and keys this does not know", "refused"),
+            ("cut short", "refused"),
+            ("an empty file", "refused"),
+            ("workspaces is a list of pairs", "refused"),
+            ("workspaces is text", "refused"),
+            ("no workspaces key", "refused"),
+            ("NaN and Infinity in another entry", "refused"),
+            ("a byte order mark", "refused"),
+        ])
+    );
     assert_eq!(
         kinds,
         BTreeMap::from([
