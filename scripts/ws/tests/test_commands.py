@@ -80,6 +80,11 @@ INVOCATIONS = (
     (["complete", "open", ""], "complete"),
 )
 STILL_PYTHON = ("backup", "bench", "debug", "open", "resume", "runs", "services")
+# A command on its way (phase 2 plan, section 5): the binary runs it itself from 0.1.16,
+# and this program keeps its branch until that binary is deployed and accepted (stage
+# 2.4c removes it and adds the name to PORTED). Until then it is in neither list of
+# what only one of the two has.
+MOVING = ("open",)
 
 
 class NativeDispatch(Scratch):
@@ -170,11 +175,14 @@ class NativeDispatch(Scratch):
         listed = lambda name: tuple(re.findall(r'"([^"]+)"', re.search(rf"pub const {name}: &\[&str\] = &\[(.*?)\];", rust, re.S).group(1)))  # noqa: E731
         native, routes, forwarded = listed("NATIVE"), listed("ROUTES"), listed("FORWARDED")
         self.assertEqual(cli.ROUTES, routes)
-        self.assertEqual(set(core.PORTED), set(native) | set(routes))
-        self.assertEqual(set(LISTED_0_1_14), set(native) | set(routes))
+        self.assertEqual(set(core.PORTED) | set(MOVING), set(native) | set(routes))
+        self.assertFalse(set(core.PORTED) & set(MOVING))
+        self.assertEqual(set(LISTED_0_1_14) | set(MOVING), set(native) | set(routes))
         self.assertFalse(set(cli.ROUTES) & set(cli.SUBCOMMANDS))
         self.assertEqual(set(cli.SUBCOMMANDS), set(native) | set(forwarded))
-        self.assertEqual(tuple(sorted(forwarded)), STILL_PYTHON)
+        # What the binary forwards and what is moving are what this program still serves.
+        self.assertEqual(tuple(sorted((*forwarded, *MOVING))), STILL_PYTHON)
+        self.assertFalse(set(forwarded) & set(MOVING))
         self.assertFalse(set(STILL_PYTHON) & set(core.PORTED))
         # The usage text and the palette's own words are not in this program any more.
         self.assertFalse(hasattr(cli, "USAGE"))

@@ -8,6 +8,12 @@
 //!   wsstore <store root> <home> dump                       print "key=<content as lossy text>" per key, sorted
 //!   wsstore <store root> <home> backup <reason> <path> <content>
 //!                                                           print the set's directory
+//!
+//! And the workspace registry's writer, from its own process (tests/registry.rs). The
+//! first two arguments are then the registry's file and `-`:
+//!
+//!   wsstore <registry file> - registry <session> <path>   record it; "recorded", or the
+//!                                                           refusal on stderr and exit 1
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -24,6 +30,26 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let root = Path::new(root);
+    if let ("registry", [session, path]) = (command.as_str(), rest) {
+        let recorded = ws::workspace::registry::record_at(
+            root,
+            session,
+            path,
+            "2026-12-11T09:08:07+00:00",
+            &|_| Ok(()),
+            &mut |_| {},
+        );
+        return match recorded {
+            Ok(()) => {
+                println!("recorded");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match (command.as_str(), rest) {
         ("hold", []) => {
             let store = Store::open(root, home);

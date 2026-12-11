@@ -179,6 +179,13 @@ if [ -n "$WSPY" ]; then
   fi
   run_nu "ws open --cd '$T/proj dir'; pwd"
   check "ws open --cd changes Nushell's directory (def --env)" has "$T/proj dir"
+  # An open that is refused leaves Nushell where it was (the real binary only: the
+  # stand-in for what the Python serves does not have these refusals).
+  if [ -n "${WS_BIN:-}" ]; then
+    run_nu "cd '$T/proj dir'; try { ws open no-such-project-anywhere --cd } catch { }; pwd"
+    check "an open that matches nothing leaves Nushell where it was" has "$T/proj dir"
+    check "...and says so" has "no project matches"
+  fi
   # Completion is answered by the binary alone (its Python was deleted after 0.1.12): the
   # stand-in for what the Python serves cannot answer it, so the checks of what is OFFERED
   # need WS_BIN (answered()). The checks of what ws is ASKED hold either way.

@@ -442,15 +442,29 @@ pub fn shell_join<S: AsRef<str>>(argv: &[S]) -> String {
             out.push('"');
             return out;
         }
-        let safe = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
-        if !arg.is_empty() && arg.chars().all(safe) {
-            arg.to_string()
-        } else {
-            format!("'{}'", arg.replace('\'', "'\"'\"'"))
-        }
+        posix_quote(arg)
     };
     argv.iter()
         .map(|arg| quote(arg.as_ref()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One word as a POSIX shell reads it back unchanged (Python's `shlex.quote`).
+fn posix_quote(arg: &str) -> String {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
+    if !arg.is_empty() && arg.chars().all(safe) {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\"'\"'"))
+    }
+}
+
+/// Words as a line for a POSIX shell, on every system: for text that a POSIX shell will
+/// read whatever this program runs on (a line typed into one).
+pub fn posix_join<S: AsRef<str>>(argv: &[S]) -> String {
+    argv.iter()
+        .map(|arg| posix_quote(arg.as_ref()))
         .collect::<Vec<_>>()
         .join(" ")
 }

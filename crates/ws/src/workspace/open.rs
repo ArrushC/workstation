@@ -1,17 +1,18 @@
-//! `ws open`. In stage 2.4a this program answers three forms of it itself, the ones that
-//! only read: `--list`, `--names` and `--preview <project>`. Every other form (opening a
-//! project, the picker, `--prefs`, the help, anything `args` is not sure of) is still the
-//! Python's and is forwarded to it with its words unchanged (`cli.rs`).
+//! `ws open`: all of it (stage 2.4b). The command line is read (`args`), a project is
+//! chosen (`select`), everything about opening it is gathered, read-only (`gather`), the
+//! whole open is decided (`plan::validate`) and only then carried out
+//! (`plan::execute`). The forms that only read (`--list`, `--names`, `--preview
+//! <project>`) are answered here.
 //!
-//! What is printed, in what order and with what exit status is the Python's
-//! (`workspace.main`, `preview`): while both exist a picker the Python draws calls this
-//! program for its previews, and the two must say the same.
+//! What the read-only forms print, in what order and with what exit status is the
+//! Python's (`workspace.main`, `preview`), and so is what an open says and starts,
+//! wherever the owner did not decide otherwise (the evidence lists every difference).
 //!
-//! Nothing here writes or starts anything a person did not ask to see: zoxide, herdr-core
-//! or zellij, and mise are asked what they have (`zoxide query --list --score`, `hc ls
-//! --json` or `zellij list-sessions`, `mise tasks ls --local --json` in the project), and
-//! the registry and `projects.toml` are read. A startup command and a task are shown,
-//! never run.
+//! The read-only forms write and start nothing a person did not ask to see: zoxide,
+//! herdr-core or zellij, and mise are asked what they have (`zoxide query --list
+//! --score`, `hc ls --json` or `zellij list-sessions`, `mise tasks ls --local --json` in
+//! the project), and the registry and `projects.toml` are read. A startup command and a
+//! task are shown, never run.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -38,7 +39,7 @@ pub fn read_only(form: &Form) -> ExitCode {
         Form::Preview(project) => preview(project),
         Form::Names => listing(true),
         Form::List => listing(false),
-        // Not read-only: never reached (`args::read_only` gives only the three above).
+        // Not read-only: never reached (`run` sends only the three above here).
         Form::Prefs | Form::Open => return ExitCode::from(70),
     };
     let out = match out {
@@ -65,7 +66,7 @@ pub struct Named {
     pub session: String,
 }
 
-fn named(projects: Vec<Project>) -> Result<Vec<Named>, String> {
+pub fn named(projects: Vec<Project>) -> Result<Vec<Named>, String> {
     projects
         .into_iter()
         .map(|project| {
@@ -77,7 +78,7 @@ fn named(projects: Vec<Project>) -> Result<Vec<Named>, String> {
 
 /// When each session was last opened, as the registry has it: the text of `opened`, empty
 /// when an entry has none or it is not text.
-fn opened() -> BTreeMap<String, String> {
+pub fn opened() -> BTreeMap<String, String> {
     discover::registry()
         .into_iter()
         .map(|(session, entry)| {
@@ -294,7 +295,7 @@ pub fn project_tasks(path: &Path) -> (Vec<(String, String)>, String) {
 
 /// `--preview <project>`: what a picker shows beside a project. The project is the
 /// worktree the path is in, or the path itself, as given, when it is in none.
-fn preview(given: &str) -> Result<Vec<u8>, String> {
+pub fn preview(given: &str) -> Result<Vec<u8>, String> {
     // A path as Python's `Path` holds it: `.` for nothing, no `./` and no doubled `/`.
     let given = PathBuf::from(python_path(given));
     let project = match discover::toplevel_of_any(&given) {
@@ -470,7 +471,221 @@ pub fn projects() -> Result<Vec<Named>, String> {
     named(discover::discover(&discover::load_prefs()))
 }
 
-/// The words after `open`, when this program answers them itself.
-pub fn main(words: &[OsString]) -> Option<ExitCode> {
-    super::args::read_only(words).map(|form| read_only(&form))
+// --- the whole command (stage 2.4b) -------------------------------------------------------
+
+/// The zellij layout a new session would be created with: `--layout`, else the
+/// preference, else `dev`; and, when it is wanted as a file, the file and its text. As
+/// the Python finds it: a name ending `.kdl` is a path (`~` expanded); any other is
+/// `<name>.kdl` among zellij's layouts (`$ZELLIJ_CONFIG_DIR`, else `~/.config/zellij`).
+fn zellij_layout(
+    open: &super::args::Open,
+    preferences: &Result<super::prefs::Preferences, String>,
+    read: bool,
+) -> super::plan::Layout {
+    let name = open
+        .layout
+        .clone()
+        .filter(|layout| !layout.is_empty())
+        .or_else(|| preferences.as_ref().ok().and_then(|p| p.layout.clone()))
+        .unwrap_or_else(|| DEFAULT_LAYOUT.to_string());
+    let file = if !read {
+        None
+    } else if name.ends_with(".kdl") {
+        Some(if name.starts_with('~') {
+            discover::expand(&name)
+        } else {
+            PathBuf::from(&name)
+        })
+    } else {
+        let base = match std::env::var_os("ZELLIJ_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+            Some(dir) => Some(PathBuf::from(dir)),
+            None => crate::core::paths::home()
+                .ok()
+                .map(|home| home.join(".config").join("zellij")),
+        };
+        base.map(|base| base.join("layouts").join(format!("{name}.kdl")))
+    };
+    let file = file.filter(|file| file.is_file()).map(|file| {
+        let text = std::fs::read(&file)
+            .map_err(|error| format!("it could not be read: {error}"))
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|_| "it is not UTF-8".to_string()));
+        (file, text)
+    });
+    super::plan::Layout { name, file }
+}
+
+/// Everything about one open that deciding needs, gathered here and nowhere else: every
+/// line is a read. Nothing is written, started (but for the questions a tool is asked)
+/// or handed back.
+pub fn gather(
+    project: &Project,
+    asked: Option<OsString>,
+    prefs: &toml::Table,
+    open: &super::args::Open,
+) -> super::plan::Facts {
+    let with_sessions = !(open.cd || open.tab);
+    use super::{prefs as preferences, registry};
+    let session = identity::of(project);
+    let resolved = real(&project.path);
+    let recorded = registry::file().and_then(|file| registry::load(&file));
+    // The registry's own text for this name, where it is not this path's and is found to
+    // be this same directory (read-only: two paths are resolved and compared).
+    let also: Vec<String> = match (&recorded, &session) {
+        (Ok(Some(registry)), Ok(session)) => registry
+            .path_of(session)
+            .flatten()
+            .filter(|text| Some(*text) != project.path.to_str())
+            .filter(|text| {
+                let other = Path::new(text);
+                other.is_dir() && real(other) == resolved
+            })
+            .map(|text| vec![text.to_string()])
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let mux = sessions::mux(Some(prefs));
+    let typed = preferences::typed(&project_prefs(prefs, &project.path));
+    let on_path = |tool: &str| process::which(tool).is_some();
+    let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    super::plan::Facts {
+        label: project.label().to_string_lossy().into_owned(),
+        path: project.path.clone(),
+        // The boundary is drawn on the path as it is held and on what it resolves to
+        // (a path zoxide gave may be a link to somewhere the boundary leaves out).
+        established: identity::established_for_open(asked.as_deref(), &project.path, &resolved),
+        asked,
+        session,
+        is_directory: project.path.is_dir(),
+        mux,
+        also,
+        registry: recorded,
+        wezterm: set("WEZTERM_PANE") && on_path("wezterm"),
+        windows_terminal: set("WT_SESSION") && on_path("wt"),
+        hand_back: crate::core::handback::there(),
+        windows: cfg!(windows),
+        // Asked only for an open that would use what holds sessions: `--cd` and `--tab`
+        // ask nothing of it.
+        live: if with_sessions {
+            sessions::query(mux)
+        } else {
+            sessions::Live::Known(BTreeMap::new())
+        },
+        inside_hc: std::env::var("HC_TERMINAL_ID")
+            .ok()
+            .filter(|terminal| !terminal.is_empty()),
+        hc_shell: if with_sessions && mux == Mux::Hc {
+            sessions::herdr_core_shell_here()
+        } else {
+            sessions::Shell::Unknown("not asked".to_string())
+        },
+        inside_zellij: match std::env::var("ZELLIJ_SESSION_NAME") {
+            Ok(name) if !name.is_empty() => Some(name),
+            _ => set("ZELLIJ").then(|| "?".to_string()),
+        },
+        layout: zellij_layout(open, &typed, with_sessions && mux == Mux::Zellij),
+        state_dir: crate::core::paths::state_dir().unwrap_or_default(),
+        preferences: typed,
+    }
+}
+
+/// `ws open --prefs`: make `projects.toml` from the template when there is none (never
+/// over one that is there), then open it in the editor.
+fn edit_preferences() -> ExitCode {
+    let file = match super::prefs::file() {
+        Ok(file) => file,
+        Err(why) => {
+            term::fail(&why);
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(parent) = file.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        term::fail(&format!("could not make {}: {error}", parent.display()));
+        return ExitCode::FAILURE;
+    }
+    // Made only when it is not there: the create fails on a file that exists, so a file
+    // another program made in the meantime is never written over.
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+    {
+        Ok(mut new) => {
+            if let Err(error) = new.write_all(super::prefs::TEMPLATE.as_bytes()) {
+                term::fail(&format!("could not write {}: {error}", file.display()));
+                return ExitCode::FAILURE;
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => {
+            term::fail(&format!("could not make {}: {error}", file.display()));
+            return ExitCode::FAILURE;
+        }
+    }
+    match crate::ui::edit(&[file], None) {
+        Some(status) => process::exit_code(status),
+        None => ExitCode::from(process::NOT_FOUND),
+    }
+}
+
+/// An exit status of any width, left with as it is.
+fn leave(code: i32) -> ExitCode {
+    match u8::try_from(code) {
+        Ok(code) => ExitCode::from(code),
+        Err(_) => std::process::exit(code),
+    }
+}
+
+/// What the command line asks, before anything about this host is looked at: the help
+/// and a usage error are answered whatever the checkout pins, and before any workspace
+/// operation.
+pub enum Asked {
+    /// Answered already (the help, a usage error): this exit status.
+    Answered(ExitCode),
+    /// To be done, under the pin.
+    Open(super::args::Open),
+}
+
+pub fn asked(words: &[OsString]) -> Asked {
+    use super::args::{self, Parsed};
+    match args::parse(words) {
+        Parsed::Help => Asked::Answered(crate::palette::catalog::write_out(args::HELP)),
+        Parsed::Error(message) => {
+            eprint!("{}", args::usage_error(&message));
+            Asked::Answered(ExitCode::from(2))
+        }
+        Parsed::Open(open) => Asked::Open(open),
+    }
+}
+
+/// `ws open`, whole: what was asked, in the Python's order of precedence (the
+/// preferences, a preview, the names, the list, opening).
+pub fn run(open: &super::args::Open) -> ExitCode {
+    use super::plan::{self, execute};
+    use super::select::{self, Selected};
+    match open.form() {
+        Some(Form::Prefs) => return edit_preferences(),
+        Some(form @ (Form::Preview(_) | Form::Names | Form::List)) => return read_only(&form),
+        Some(Form::Open) => {}
+        // (A preview of no project: `args::parse_all` answers it as a usage error.)
+        None => return ExitCode::from(2),
+    }
+    let prefs = discover::load_prefs();
+    let (project, word) = match select::choose(open, &prefs) {
+        Ok(Selected::Project(project, word)) => (project, word),
+        Ok(Selected::Done(code)) => return ExitCode::from(code),
+        Err(why) => {
+            term::fail(&why);
+            return ExitCode::FAILURE;
+        }
+    };
+    let facts = gather(&project, word, &prefs, open);
+    match plan::validate(open, &facts) {
+        Ok(plan) => leave(execute::carry_out(plan, &mut execute::Host)),
+        Err(refusal) => {
+            term::fail(&refusal.to_string());
+            ExitCode::FAILURE
+        }
+    }
 }

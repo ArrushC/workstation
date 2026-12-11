@@ -2,6 +2,7 @@
 //! programs are run.
 
 pub mod fs;
+pub mod handback;
 pub mod paths;
 pub mod process;
 pub mod term;

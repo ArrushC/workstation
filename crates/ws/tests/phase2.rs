@@ -2088,31 +2088,19 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
         ));
     }
     if of_open {
-        // Stage 2.4a: `open` is the Python's command, and three forms of it that only read
-        // are answered by the binary. Which a case is, is written in its name, and what
-        // was observed is held to that: a form answered natively that should have been
-        // forwarded (or the reverse) is a failure here whatever the binary's own
-        // classification says.
-        let must_be_native = case.name.starts_with("open-ro-");
+        // Stage 2.4b: `open` is the binary's, all of it. (In stage 2.4a three forms were
+        // and the rest were forwarded; the cases keep the names they were recorded under,
+        // `open-ro-…` and `open-fwd-…`, and every one of them is now answered with no
+        // Python started.)
         assert!(
-            must_be_native || case.name.starts_with("open-fwd-"),
+            case.name.starts_with("open-ro-") || case.name.starts_with("open-fwd-"),
             "{}: an `open` case is named open-ro-… or open-fwd-…",
             case.name
         );
-        if native != must_be_native {
+        if !native {
             problems.push(format!(
-                "{}: this form of `open` must be {}, and the binary {}",
-                case.name,
-                if must_be_native {
-                    "answered by the binary alone"
-                } else {
-                    "forwarded to the Python"
-                },
-                if native {
-                    "answered without a Python"
-                } else {
-                    "started a Python for it"
-                }
+                "{}: `open` is the binary's, and it started a Python for this form",
+                case.name
             ));
         }
     } else if ws::cli::FORWARDED.contains(&which) && native {
@@ -2425,10 +2413,11 @@ fn open_previews_what_the_python_previews() {
     run_all("open-ro-preview");
 }
 
-/// The forms of `ws open` that are still the Python's: forwarded, and what comes back is
-/// the Python's own answer.
+/// The forms of `ws open` that stage 2.4a forwarded (the help, usage errors, a name that
+/// matches nothing): the binary's own now, and what it answers is what the Python
+/// answers, case by case.
 #[test]
-fn open_forwards_what_it_does_not_read() {
+fn open_answers_what_it_used_to_forward() {
     assert!(cases().filter(|c| c.name.starts_with("open-fwd-")).count() >= 20);
     run_all("open-fwd-");
 }

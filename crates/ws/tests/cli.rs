@@ -321,9 +321,7 @@ fn the_forward_list_is_exactly_this() {
         .into_iter()
         .filter(|name| !native.contains(name.as_str()))
         .collect();
-    let want = [
-        "backup", "bench", "debug", "open", "resume", "runs", "services",
-    ];
+    let want = ["backup", "bench", "debug", "resume", "runs", "services"];
     assert_eq!(
         forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
         want
@@ -346,7 +344,8 @@ fn the_forward_list_is_exactly_this() {
             "complete",
             "help",
             "actions",
-            "health"
+            "health",
+            "open"
         ]
     );
     assert_eq!(ws::cli::ROUTES, ["palette", "_preview", "usage"]);

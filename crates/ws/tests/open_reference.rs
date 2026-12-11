@@ -69,6 +69,10 @@ fn env(world: &World, line: &str) {
 }
 
 fn json_path(world: &World, path: &str) -> String {
+    // Joined whole, so on Windows the path is half `\` and half `/`: the accepted Windows
+    // records hold it so (`registry-new-entry-goes-last` keeps that entry untouched), and
+    // they are not rewritten. It is the same directory in another spelling, which is
+    // what an entry written by hand or by another tool can be: the Rust reopens it.
     world
         .root
         .join(path)
@@ -125,11 +129,20 @@ fn hc(world: &World, terminals: &[(&str, &str)]) {
     );
     world.write(
         "fake/hc-run.json",
-        "{\"address\":\"t9\",\"name\":\"made\"}\n",
+        // As herdr-core's `RunResult` identifies what it made: the address, and what was
+        // started. (No `name`: a stand-in's one answer cannot hold each case's own, and
+        // a name that is not the one asked for is refused. The Python reads none of it.)
+        "{\"address\":\"t9\",\"argv\":[\"/usr/bin/zsh\"]}\n",
     );
     world.write(
         "fake/hc.rules",
         "ls --json\thc-ls.json\t0\nrun --bg\thc-run.json\t0\n",
+    ); // herdr-core's own setting of the shell its new terminals run. The Python does not
+    // read it (its records are the same with and without); the Rust types a line only
+    // where this establishes a POSIX shell.
+    world.write(
+        "home/.config/herdr-core/config.toml",
+        "history_mb = 2048\nshell = [\"zsh\"]\n",
     );
 }
 
@@ -2015,6 +2028,480 @@ fn the_python_opens_as_its_records_say() {
         }
     }
     assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
+}
+
+/// What the binary does for a case: the same world, the same words, the same transcript.
+fn observe_rust(case: &Case) -> String {
+    let pristine = World::build(case.name, "pristine", &case.setup);
+    let before = Observed {
+        known: digits_of(&pristine),
+        hand_back_there: false,
+        seen: pristine.binary_alone("zsh", &["--version"]),
+    };
+    let world = World::build(case.name, "rust", &case.setup);
+    refuse_a_misleading_place(case, &world);
+    let words = words(case, &world);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let known = digits_of(&world);
+    let seen = world.binary_alone("zsh", &words);
+    assert!(
+        !seen.calls.contains_key("python-trap"),
+        "{}: a Python was started",
+        case.name
+    );
+    let after = Observed {
+        known: known.union(&digits_of(&world)).cloned().collect(),
+        hand_back_there: world.root.join("out").join("ws-out").exists(),
+        seen,
+    };
+    transcript(case, &before, &after)
+}
+
+/// A transcript with each question of what is live counted once. The Rust asks what
+/// holds workspaces what is live when it decides and again before it creates or
+/// attaches (the Python asks once); in the picker it asks for the rows and for the
+/// open. The question is read-only and its repetition is the decided re-validation, so
+/// the comparison is of everything else.
+fn looks_once(transcript: &str) -> String {
+    let mut out = Vec::new();
+    let mut seen_look = false;
+    for line in transcript.lines() {
+        if line.starts_with("--- ") {
+            seen_look = false;
+        }
+        let look = line.starts_with("ls\t--json\t")
+            || line.starts_with("list-sessions\t--no-formatting\t");
+        if look && seen_look {
+            continue;
+        }
+        seen_look |= look;
+        out.push(line);
+    }
+    out.join("\n") + "\n"
+}
+
+/// What the Rust is held to for a case.
+enum Expect {
+    /// The Python's record, exactly (each question of what is live counted once).
+    Same,
+    /// The Python's record, after the same lines are taken out of both: what a decision
+    /// changed, which the check beside it then holds on its own.
+    SameWithout(fn(&str) -> String, fn(&str)),
+    /// The Python's record with these lines rewritten as the decision has them.
+    Rewritten(fn(&str) -> String),
+    /// Refused, before anything: this exit status, this in what is said on standard
+    /// error; nothing written, changed, handed back or started (questions apart).
+    Refused(i32, &'static str),
+    /// Refused as the Python refused (the same words, the same status), and, unlike
+    /// the Python, with nothing written.
+    RefusedInThePythonsWords,
+    /// Held by a check of its own.
+    Check(fn(&str)),
+}
+
+/// The section of a transcript under `--- <title>`.
+fn section<'a>(transcript: &'a str, title: &str) -> &'a str {
+    let mark = format!("--- {title}");
+    let Some(at) = transcript
+        .match_indices(&mark)
+        .map(|(at, _)| at)
+        .find(|at| *at == 0 || transcript.as_bytes()[at - 1] == b'\n')
+    else {
+        return "";
+    };
+    let body = &transcript[at..];
+    let body = &body[body.find('\n').map_or(body.len(), |nl| nl + 1)..];
+    &body[..body.find("\n--- ").map_or(body.len(), |end| end + 1)]
+}
+
+/// Nothing was written, changed, removed or handed back, and nothing was started but
+/// questions: what is live, what zoxide knows, and a picker.
+fn nothing_was_done(name: &str, ours: &str) {
+    for mark in [
+        "--- written:",
+        "--- changed:",
+        "--- removed:",
+        "--- handed back",
+    ] {
+        assert!(!ours.contains(mark), "{name}: {mark}\n{ours}");
+    }
+    let mut program = "";
+    for line in ours.lines() {
+        if let Some(started) = line.strip_prefix("--- started: ") {
+            program = started;
+            continue;
+        }
+        if line.starts_with("--- ") {
+            program = "";
+            continue;
+        }
+        let asked = line.split('\t').next().unwrap_or_default();
+        let a_question = match program {
+            "" => true,
+            "hc" => asked == "ls",
+            "zellij" => asked == "list-sessions",
+            "zoxide" => asked == "query",
+            picker => picker.starts_with("fzf"),
+        };
+        assert!(
+            a_question,
+            "{name}: {program} was started with {line:?}\n{ours}"
+        );
+    }
+}
+
+fn without_the_pickers_own_command_line(transcript: &str) -> String {
+    transcript
+        .lines()
+        .filter(|line| !line.starts_with("--ansi\t"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn the_picker_is_asked_by_row_number(ours: &str) {
+    let asked = section(ours, "started: fzf");
+    assert!(
+        asked.contains("\t--preview\t") && asked.contains("_preview") && asked.contains(" {1}"),
+        "{asked}"
+    );
+    for one_row in ["--no-print-query", "--no-multi", "--no-print0"] {
+        assert!(asked.contains(one_row), "{asked}");
+    }
+    assert!(!asked.contains("open --preview"), "{asked}");
+}
+
+/// A record of the Python's, with `hc run` asked for its answer as JSON: what the Rust
+/// starts when it will type into what is made (it needs the address; `hc run` prints
+/// text when piped unless asked).
+fn asks_for_json(theirs: &str) -> String {
+    theirs.replace(
+        "run\t--bg\t--keep\t--no-parent\t--name\t",
+        "run\t--bg\t--keep\t--no-parent\t--json\t--name\t",
+    )
+}
+
+/// A record of the Python's, with the attach made by `address` where the Python's was by
+/// name: what the Rust starts (decided 2026-12-11: a terminal is attached to by the
+/// address that was validated, never by a name something else can hold a moment later).
+fn attaches_at(theirs: &str, address: &str) -> String {
+    let lead = "attach\t--history\t1000\t";
+    let mut out = String::new();
+    let mut rest = theirs;
+    while let Some(at) = rest.find(lead) {
+        let after = &rest[at + lead.len()..];
+        let end = after.find(['\t', '\n']).unwrap_or(after.len());
+        out.push_str(&rest[..at + lead.len()]);
+        out.push_str(address);
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A creation as the Rust makes it: `hc run` asked for JSON, and the attach by the
+/// address in its answer (the stand-in's says `t9`).
+fn creates_by_address(theirs: &str) -> String {
+    attaches_at(&asks_for_json(theirs), "t9")
+}
+
+fn without_stderr(transcript: &str) -> String {
+    let err = section(transcript, "stderr");
+    transcript.replacen(&format!("--- stderr\n{err}"), "", 1)
+}
+
+fn expectation(name: &str) -> Expect {
+    use Expect::*;
+    let not_known = "is not known. Nothing was created or attached to";
+    let not_ours = "nothing records that it is this project's";
+    let registry = "is left as it is and nothing was opened";
+    match name {
+        // --- typed lines: into the terminal `hc run` made, by its address (the stand-in's
+        // answer says t9), never by the name, and `hc run` is asked for its answer as
+        // JSON (it prints text when piped otherwise); everything else as recorded.
+        "hc-create-editor-and-task"
+        | "hc-create-from-preferences"
+        | "hc-create-editor-with-a-quote" => Rewritten(|theirs| {
+            creates_by_address(theirs).replace("send\talpha-<digits>\t", "send\tt9\t")
+        }),
+        // A creation with nothing to type: as recorded, but that `hc run` is asked for
+        // JSON and the attach is to the address in its answer, not to the name.
+        "hc-create"
+        | "hc-create-name-folded"
+        | "hc-no-exec"
+        | "mux-both-is-hc"
+        | "mux-named-wrongly" => Rewritten(creates_by_address),
+        // An attach: as recorded, but to the address the listing gave for the name.
+        "hc-attach" | "hc-attach-fails" => Rewritten(|theirs| attaches_at(theirs, "t3")),
+        // A creation that failed: as recorded, but for the JSON asked of `hc run`.
+        "hc-run-fails" | "hc-run-fails-saying-nothing" => Rewritten(asks_for_json),
+        "hc-send-fails" => Check(|ours| {
+            assert!(
+                ours.starts_with("# ws") && ours.contains("\nexit: 1\n"),
+                "{ours}"
+            );
+            let hc = section(ours, "started: hc");
+            assert!(
+                hc.contains("\nsend\tt9\tmise run dev\t") && !hc.contains("attach\t"),
+                "{hc}"
+            );
+            let err = section(ours, "stderr");
+            assert!(
+                err.contains("could not be typed into t9")
+                    && err.contains("was created; 0 of 1 lines were typed; it was not attached to"),
+                "{err}"
+            );
+        }),
+        "hc-create-task-with-spaces-and-a-dash" => Refused(1, "does not begin with `-`"),
+        "hc-create-editor-a-list" => {
+            Refused(1, "`editor` in projects.toml is a list where text is meant")
+        }
+        "hc-inside-another-terminal" | "hc-inside-and-none-yet" => Refused(
+            1,
+            "ws: this is herdr-core terminal t1: detach (ctrl+\\), then run ws open again (or ws open --cd to change directory here)",
+        ),
+        "hc-ls-fails" | "hc-ls-not-json" | "hc-ls-does-not-answer" | "zellij-list-fails" => {
+            Refused(1, not_known)
+        }
+        "hc-name-recorded-for-another-directory" | "hc-name-recorded-for-a-missing-directory" => {
+            Refused(1, "is already recorded for another directory")
+        }
+        "hc-live-terminal-without-a-record" | "zellij-live-session-without-a-record" => {
+            Refused(1, not_ours)
+        }
+        // --- refused as the Python refused, and (H7) with nothing recorded.
+        "zellij-startup-no-layout-file"
+        | "zellij-startup-no-such-pane"
+        | "zellij-layout-name-only-in-a-comment"
+        | "zellij-layout-name-only-in-a-swap-layout"
+        | "zellij-layout-no-layout-block"
+        | "zellij-layout-pane-closed-on-its-line"
+        | "zellij-layout-attribute-with-a-slash"
+        | "zellij-layout-path-not-a-file" => RefusedInThePythonsWords,
+        "zellij-startup-quote-never-closed" => Refused(
+            1,
+            "`startup.editor` in projects.toml is not a command line: No closing quotation",
+        ),
+        "zellij-startup-not-text" => Refused(
+            1,
+            "`suspended` in projects.toml is text where true or false is meant",
+        ),
+        "zellij-startup-not-a-table" => Refused(
+            1,
+            "`startup` in projects.toml is text where a table of panes is meant",
+        ),
+        "zellij-pane-name-with-a-quote" => {
+            Refused(1, "holds a character a layout cannot carry safely")
+        }
+        "zellij-command-with-a-line-break" => Refused(
+            1,
+            "`startup.editor` in projects.toml holds a control character",
+        ),
+        "zellij-layout-pane-has-a-command" => {
+            Refused(1, "the pane 'editor' already has `command` in the layout")
+        }
+        "zellij-layout-two-panes-of-the-name" => {
+            Refused(1, "the layout has 2 panes named 'editor'")
+        }
+        "zellij-layout-pane-in-a-block-comment" => Check(|ours| {
+            assert!(ours.contains("\nexit: 0\n"), "{ours}");
+            // The pane in the comment is left as it was; the real one has the command.
+            assert!(
+                ours.contains("        /*\n        pane name=\"editor\" size=\"10%\"\n        */\n        pane name=\"editor\" command=\"hx\"\n"),
+                "{ours}"
+            );
+        }),
+        "zellij-create-background-fails" => SameWithout(without_stderr, |ours| {
+            assert!(
+                section(ours, "stderr").starts_with("ws: zellij did not create beta-tools-<digits> in the background (exit 4); it was not switched to"),
+                "{ours}"
+            );
+        }),
+        // --- the directory.
+        "cd-name-with-a-line-break" => {
+            Refused(1, "the directory's own name holds a control character")
+        }
+        "cd-name-not-utf8" => Refused(1, "is not a Unicode path: it cannot be recorded faithfully"),
+        "cd-broken-preferences" => SameWithout(without_stderr, |ours| {
+            // Said once (the Python says it at each of its two readings), in this
+            // program's parser's words (approved at stage 2.1).
+            let err = section(ours, "stderr");
+            assert_eq!(err.lines().count(), 1, "{err}");
+            assert!(
+                err.starts_with("ws: <ROOT>") && err.trim_end().ends_with("(ignored)"),
+                "{err}"
+            );
+        }),
+        "preview-with-no-project" => {
+            Refused(2, "ws open: error: argument --preview: expected a project")
+        }
+        // --- the picker: rows, order, preview and what is opened as recorded; its own
+        // command line by row number.
+        "pick-one" | "pick-among-candidates" | "pick-cancelled" | "pick-nothing-matches" => {
+            SameWithout(
+                without_the_pickers_own_command_line,
+                the_picker_is_asked_by_row_number,
+            )
+        }
+        // ... and what is picked is created by address, as every creation is.
+        "hc-pick-with-states" => SameWithout(
+            |transcript| {
+                without_the_pickers_own_command_line(transcript)
+                    .lines()
+                    .filter(|line| {
+                        !line.starts_with("run\t--bg\t") && !line.starts_with("attach\t--history\t")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            },
+            |ours| {
+                the_picker_is_asked_by_row_number(ours);
+                let hc = section(ours, "started: hc");
+                assert!(
+                    hc.contains("\nrun\t--bg\t--keep\t--no-parent\t--json\t--name\t")
+                        && hc.contains("\nattach\t--history\t1000\tt9\t"),
+                    "{hc}"
+                );
+            },
+        ),
+        "pick-a-path-never-offered" => Refused(1, "is not one of the rows it was given"),
+        // --- the registry: preserved, and the open refused.
+        "registry-of-another-version"
+        | "registry-cut-short"
+        | "registry-empty-file"
+        | "registry-workspaces-a-list"
+        | "registry-workspaces-text"
+        | "registry-not-an-object"
+        | "registry-not-utf8"
+        | "registry-is-a-directory" => Refused(1, registry),
+        _ => Same,
+    }
+}
+
+/// Stage 2.4b: the Rust `open`, held to every record. Where the Python's behaviour is
+/// the reference the transcript is the Python's, line for line: what is said, on which
+/// stream, the exit status, the hand-back, every program's command line with the editor
+/// it was given and the directory it was started in, and every file written, byte for
+/// byte. Where the owner decided otherwise the decided behaviour is asserted on its own
+/// (never "whatever the Rust does"): `expectation` says which, case by case.
+#[test]
+fn the_rust_opens_as_the_records_say_or_as_was_decided() {
+    let mut problems = Vec::new();
+    for case in CASES.iter().filter(|case| here(case)) {
+        let ours = looks_once(&observe_rust(case));
+        let theirs = looks_once(
+            &std::fs::read_to_string(record_of(case))
+                .unwrap()
+                .replace("\r\n", "\n"),
+        );
+        let differ = |ours: &str, theirs: &str| {
+            format!(
+                "{}: the Rust does not do what the record says.\n--- the record\n{theirs}\n--- the Rust\n{ours}",
+                case.name
+            )
+        };
+        match expectation(case.name) {
+            Expect::Same => {
+                if ours != theirs {
+                    problems.push(differ(&ours, &theirs));
+                }
+            }
+            Expect::SameWithout(without, check) => {
+                if without(&ours) != without(&theirs) {
+                    problems.push(differ(&without(&ours), &without(&theirs)));
+                }
+                check(&ours);
+            }
+            Expect::Rewritten(rewrite) => {
+                let decided = rewrite(&theirs);
+                assert_ne!(
+                    decided, theirs,
+                    "{}: the rewrite changes nothing",
+                    case.name
+                );
+                if ours != decided {
+                    problems.push(differ(&ours, &decided));
+                }
+            }
+            Expect::Refused(code, word) => {
+                assert!(
+                    ours.contains(&format!("\nexit: {code}\n")),
+                    "{}:\n{ours}",
+                    case.name
+                );
+                assert!(
+                    section(&ours, "stderr").contains(word),
+                    "{}:\n{ours}",
+                    case.name
+                );
+                assert_eq!(
+                    section(&ours, "stdout"),
+                    "",
+                    "{}: it said something on stdout",
+                    case.name
+                );
+                nothing_was_done(case.name, &ours);
+            }
+            Expect::RefusedInThePythonsWords => {
+                assert!(
+                    ours.contains("\nexit: 1\n") && theirs.contains("\nexit: 1\n"),
+                    "{}",
+                    case.name
+                );
+                assert_eq!(
+                    section(&ours, "stderr"),
+                    section(&theirs, "stderr"),
+                    "{}",
+                    case.name
+                );
+                assert!(!section(&ours, "stderr").is_empty(), "{}", case.name);
+                nothing_was_done(case.name, &ours);
+                // (And the Python had written the registry by then: the record says so.)
+                assert!(theirs.contains("state/workspaces.json"), "{}", case.name);
+            }
+            Expect::Check(check) => check(&ours),
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
+}
+
+/// The table above cannot drift from the records: every record that says it is not a
+/// requirement as it stands has an expectation of its own (it is never held to plain
+/// equality with what was decided against), and the only records held to anything but
+/// equality without saying so are the ones named here, each a difference stated in the
+/// evidence.
+#[test]
+fn every_record_that_is_not_a_requirement_has_its_own_expectation() {
+    for case in CASES {
+        let same = matches!(expectation(case.name), Expect::Same);
+        match case.name {
+            // A failed background create is said (the Python is silent); a file that
+            // does not parse is said once, in this parser's words; `hc run` is asked for
+            // JSON when its answer's address will be needed.
+            "zellij-create-background-fails"
+            | "cd-broken-preferences"
+            // herdr-core by address (decided 2026-12-11): `hc run --json` always, and
+            // the attach to the terminal's address, where the Python's was to its name.
+            | "hc-run-fails"
+            | "hc-run-fails-saying-nothing"
+            | "hc-create"
+            | "hc-create-name-folded"
+            | "hc-no-exec"
+            | "mux-both-is-hc"
+            | "mux-named-wrongly"
+            | "hc-attach"
+            | "hc-attach-fails" => {
+                assert!(case.historical.is_empty() && !same, "{}", case.name)
+            }
+            _ => assert_eq!(
+                same,
+                case.historical.is_empty(),
+                "{}: marked {:?}, held to {}",
+                case.name,
+                case.historical,
+                if same { "equality" } else { "something else" }
+            ),
+        }
+    }
 }
 
 /// No record without a case and no case without a name of its own: a record left behind

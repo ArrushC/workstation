@@ -22,6 +22,9 @@
 - **Checks:** `mise run lint` (`scripts/check-invariants.sh`; CI and the pre-commit hook run it; `tasks/lint`
   checks the worktree it is run from via `scripts/lib/lint-root.sh`, mise's own checks still read the live config) and
   `bash scripts/check-templates.sh`. Add a check for any new mechanically checkable rule.
+- **mise-action:** the steps that run on Windows use `jdx/mise-action` at v5.1.0 by commit (the hosted
+  image has no `unzip`, which v4 needs); Linux-only steps stay `@v4`. Nothing bumps the commit pin: change
+  it by hand, every Windows-reaching step together (v5.1.1 and v5.4.0 change behaviour the jobs rely on).
 - **CI scope:** `lint.yml`'s `scope` job runs `scripts/ci-scope.sh` on the changed paths; every other job reads
   its output (`!= 'false'` under `!cancelled()`, so a failed scope job runs everything). A test that starts
   reading a new path gets that path in its scope plus a case in `scripts/test-ci-scope.sh`; an unlisted path
@@ -67,7 +70,7 @@ Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
 `%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
-`scripts/ws/` (Python 3.11+ stdlib on mise's Python: `ws open`, `runs`, `bench`, `resume`, `backup`, `services`, `debug`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14); `actions.toml` is the one catalogue (palette and `wsh`).
+`scripts/ws/` (Python 3.11+ stdlib on mise's Python: `runs`, `bench`, `resume`, `backup`, `services`, `debug`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16); `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -369,18 +372,44 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   still forwards, or hands over a route it does not have, is refused (`checkrepo::forwarding_target`);
   releases before it read only `SUBCOMMANDS`. The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
-  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: `open`,
-  `runs`/`bench`/`resume`/`backup`/`services`/`debug`. Stage 2.4a (0.1.15) is the one approved
-  exception to "native or forwarded, never both": `open` stays `FORWARDED` (never in `NATIVE`,
-  `WS_NATIVE` or `PORTED`), and the binary answers three forms of it that only read, `--list`,
-  `--names` and `--preview <project>` (`workspace/args.rs` reads the command line as the Python's
-  argparse does, in its precedence: `--prefs`, `--preview`, `--list`/`--names`, opening; anything it
-  is not sure of, `--`, a one-dash word and the help among them, is forwarded unchanged: held to a
-  record of the Python's parser, `tests/fixtures/phase2/open_args.json`, written by
-  `tests/support/open_args.py` and never by the Rust). The workspace model is one
-  (`workspace/discover.rs`: completion sorts its labels, `open` keeps the order found); a session
-  name (`workspace/identity.rs`) is a contract with the registry's keys, herdr-core's names and
-  `resume`'s note files and is the Python's byte for byte; nothing under `workspace/` writes. An
+  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to:
+  `runs`/`bench`/`resume`/`backup`/`services`/`debug`. `open` is native, all of it, from 0.1.16
+  (stage 2.4b; `crates/ws/src/workspace/`): it is in `NATIVE` and `WS_NATIVE` and not yet in
+  `PORTED` (the Python keeps its `open` branch and all of `workspace.py` until 2.4c: `resume` calls
+  into them). Its parser is argparse's procedure for that one parser, held to the Python's answer
+  for 20,477 command lines and its message for 12,834 (`tests/fixtures/phase2/open_args.json`,
+  never rewritten: its digest is pinned; `open_messages.json`, written by `tests/support/open_messages.py`
+  under the pinned Python only); the help and usage text are fixed (3.14 at 80 columns) and are
+  answered before the pin guard. An open is decided whole before any of it is done:
+  `plan::validate` (a function of `plan::Facts`, gathered read-only by `open::gather`) is the only
+  way to a `Plan`, a `Plan`'s contents are private to `plan` and only its child `plan::execute`
+  reads them, and the executor reaches the world through one trait (`Effects`), which is what the
+  ordering tests record (`tests/open_plan.rs`). Create, attach and resurrect are different plan
+  types; the attaching ones have no field for a command. Never read "unknown" as permission:
+  `sessions::query` is `Known` or `Unknown`, and unknown refuses. The registry
+  (`workspace/registry.rs`, `json.rs`) is read whole or never rewritten (no rename, no repair;
+  only an absent one is created), written in the Python's bytes, never takes a name over, and
+  looks again immediately before its rename (three tries, then it fails); it is not a lock, and
+  writers started in the same instant lose entries (measured; a lock waits until no Python writes
+  the file, after 2.6). herdr-core: a terminal is typed into and attached to only by its
+  address, never by its name (`hc run --json` always; the address from that answer, read
+  strictly by `execute::made_terminal`, or the one `hc ls` gave and the second look saw again;
+  no fallback to the name), and a line is typed only where herdr-core's own `config.toml` sets
+  `shell` to sh, bash, zsh, dash or ksh as an ordinary login or interactive shell
+  (`sessions::posix_shell`; its rule, from its 0.1.22 docs; never `$SHELL`) and `hc run`'s
+  `argv` says the same; an attach, a resurrection and "already in" need the registry's entry
+  still there when it is written (`Entry::owned`), a creation does not; a live
+  session with no registry entry for this directory is refused, not adopted (an entry is written
+  by every open, `--cd` included: necessary evidence, never proof; `plan::not_ours`). The
+  executor looks again (the directory, what is live) before the registry is written, and
+  `hc run` gets `--json` when its answer's address will be needed. `layout::inject` reads lines,
+  over `layout::structure` (strings and comments blanked): what that cannot follow is refused,
+  never guessed. `workspace/unicode.rs` is generated (`tests/support/unicode_tables.py`). Windows: a path is
+  opened only inside `identity::windows_boundary` (local drive, under 260 UTF-16 units, not asked
+  for as `\\?\`). The Python's behaviour is on record (`tests/open_reference.rs`: 136 cases,
+  `fixtures/phase2/open_reference/*.snap` written only by `WS_BLESS_REFERENCE=1` from the
+  Python; `expectation()` says for each whether the Rust is held to the record or to a decision
+  of the owner's that the record is marked against). An
   workspace command (`open`, `resume`) is started by a test only from a world closed off from the
   machine: `World::refuse_unless_isolated` (`tests/support/worlds.rs`, called by the one function
   that starts anything) checks the environment the program would really get (every `PATH`

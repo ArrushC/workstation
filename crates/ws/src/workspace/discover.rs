@@ -471,11 +471,13 @@ pub fn resolve(path: &Path) -> Option<PathBuf> {
     if let (Some(resolved), Some(asked)) = (real.to_str(), path.to_str()) {
         let plain = plain_windows_path(resolved, asked);
         // As Python does: the plain form is used only when it names the same file. A path
-        // of 260 characters or more keeps the extended form outright: whether the plain
-        // form can be opened then depends on the system's long-path setting and on the
-        // program asking, so it is not a form the two programs can be held to agree on.
+        // of 260 UTF-16 units or more (what Windows counts) keeps the extended form
+        // outright: whether the plain form can be opened then depends on the system's
+        // long-path setting and on the program asking, so it is not a form the two
+        // programs can be held to agree on (measured: they differ at 260). Such a path
+        // is shown, and is never opened (`identity::established`).
         if plain != resolved
-            && plain.chars().count() < 260
+            && plain.encode_utf16().count() < 260
             && Path::new(&plain)
                 .canonicalize()
                 .is_ok_and(|again| again == real)

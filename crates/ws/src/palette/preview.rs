@@ -173,6 +173,24 @@ fn file_for(directory: &str, id: &str, safe: bool) -> Option<std::path::PathBuf>
         .then_some(file)
 }
 
+/// The preview of a workspace picker's row. That picker (`workspace::select`) does not
+/// write its previews beforehand: a workspace's preview asks mise about the project, and
+/// asking for every row would hold the picker up. It writes, for each row, the
+/// project's directory in a file named by the row's number (`<n>.workspace`), and the
+/// preview is worked out here when the row is looked at. Only that file says which
+/// directory: nothing the row shows is read. Read-only, as `ws open --preview` is.
+fn workspace_for(directory: &str, id: &str, safe: bool) -> Option<Vec<u8>> {
+    if safe || crate::ui::row_number(id, usize::MAX).is_none() {
+        return None;
+    }
+    let file = Path::new(directory).join(format!("{id}.workspace"));
+    if !file.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    let path = String::from_utf8(std::fs::read(file).ok()?).ok()?;
+    crate::workspace::open::preview(&path).ok()
+}
+
 /// `ws _preview <dir> [--safe] <id>`: print that row's preview. Always exit 0 with
 /// something to show: fzf puts whatever this prints in its preview pane.
 pub fn main(args: &[OsString]) -> ExitCode {
@@ -184,7 +202,9 @@ pub fn main(args: &[OsString]) -> ExitCode {
     let rest: Vec<&String> = args.iter().skip(1).filter(|arg| *arg != "--safe").collect();
     let safe = args.iter().skip(1).any(|arg| arg == "--safe");
     let id = rest.first().map(|id| id.as_str()).unwrap_or_default();
-    let found = file_for(directory, id, safe).and_then(|file| std::fs::read(file).ok());
+    let found = file_for(directory, id, safe)
+        .and_then(|file| std::fs::read(file).ok())
+        .or_else(|| workspace_for(directory, id, safe));
     let mut out = std::io::stdout().lock();
     let _ = match found {
         Some(bytes) => out.write_all(&bytes),

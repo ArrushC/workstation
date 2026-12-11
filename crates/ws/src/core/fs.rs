@@ -124,7 +124,45 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<(
     result
 }
 
+/// `atomic_write`, with one question asked at the last moment: the temporary file is
+/// written and flushed first, then `still` is asked, and only on `true` is it renamed
+/// into place. On `false` the temporary file is removed and nothing has changed
+/// (`Ok(false)`). This is for a writer that read the file, prepared its replacement, and
+/// must not replace a file that has changed since: the question is asked as close to the
+/// replacement as it can be. It is not a lock: another writer can still replace the file
+/// between the answer and the rename.
+///
+/// The temporary file is this process's own (its id is in the name): no other writer's
+/// temporary file is touched.
+pub fn atomic_write_if(
+    path: &Path,
+    data: &[u8],
+    mode: Option<u32>,
+    still: &mut dyn FnMut() -> bool,
+) -> io::Result<bool> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = temp_for(path);
+    let result = write_temp(&tmp, data, mode).and_then(|()| {
+        if still() {
+            rename_over(&tmp, path).map(|()| true)
+        } else {
+            Ok(false)
+        }
+    });
+    if !matches!(result, Ok(true)) {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 fn write_then_rename(tmp: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<()> {
+    write_temp(tmp, data, mode)?;
+    rename_over(tmp, path)
+}
+
+fn write_temp(tmp: &Path, data: &[u8], mode: Option<u32>) -> io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -146,7 +184,7 @@ fn write_then_rename(tmp: &Path, path: &Path, data: &[u8], mode: Option<u32>) ->
     // at flush or close). Find out before the rename puts a short file in the real one's place.
     file.sync_all()?;
     drop(file);
-    rename_over(tmp, path)
+    Ok(())
 }
 
 /// Rename, replacing what is there. On Windows a scanner can hold the just-closed file for a
