@@ -510,13 +510,13 @@ deployed and accepted.
 - Then step 4: delete the `open` branch and `workspace.py` (after 2.6 if `resume` or
   `workflows` still import it; otherwise here).
 
-### 2.4b: the plan (prepared 2026-12-10 on the owner's authorisation; **not approved, nothing implemented**)
+### 2.4b: the plan (approved by the owner 2026-12-10 with the decisions and amendments in I; **only step 0 is authorised, no production Rust**)
 
 Target: 0.1.16. What follows was written from reading `workspace.py`, `cli.py`,
 `resume.py` and `crates/ws/src/workspace/` as they are on `main` (`11bd58c`), and from
 one measurement (the registry, D). Where a thing is inferred and not observed it says so.
-The decisions that are the owner's are collected at the end (H); nothing here is to be
-built before they are answered.
+The decisions that were the owner's are collected in H, and the owner's answers, which
+**supersede the text above them wherever the two differ**, are I.
 
 #### A. The whole command line, natively
 
@@ -641,10 +641,12 @@ directory, 2026-12-10):
 | `version` not 1; unknown top-level keys | `version` becomes 1; the other keys are dropped |
 | A file that is not JSON (cut short) | **replaced by a file holding only the new entry**, silently |
 
-The Rust writer does the first four identically. The fifth is put to the owner (H4): the
-Python destroys a damaged registry without a word; proposed is the baseline store's
-precedent (the damaged file kept beside it as `workspaces.json.damaged-<stamp>`, then
-the same new file the Python would write), which adds one file and no schema.
+The Rust writer does the first three identically. The last two it does not do at all
+(decided, I: H4): a registry that is damaged, malformed, of a version or shape this
+program does not know, or that it cannot carry faithfully is left byte for byte as it is
+and the open is refused with what is wrong; nothing is renamed, kept aside, repaired or
+recreated. Only a file that is genuinely not there is created. The Python's silent
+replacement is recorded as what it did, not as something to reproduce.
 
 **A registry the Rust cannot read whole though the Python can.** A path that is not
 UTF-8 is written by the Python as lone surrogates (`"\udcff"`); `serde_json` refuses
@@ -674,9 +676,11 @@ Proposed handling, proportionate to an ordering hint:
 1. Same format, atomic replacement, **no lock** (the standing position of section 8).
 2. The Rust narrows its own window without any protocol: it takes the file's
    fingerprint when it reads, and immediately before the rename reads it again; if it
-   changed, it merges into the new content and tries again, at most three times, then
-   writes. This cannot lose another writer's entry except in the instant between that
-   last check and the rename; it does nothing for two Pythons, and it is not a lock.
+   changed, it reads, validates and merges afresh and tries again, at most three times;
+   if the file is still changing then, it **fails** (decided, I: H6) and never replaces
+   unconditionally. This cannot lose another writer's entry except in the instant
+   between that last check and the rename, which stays open; it does nothing for two
+   Pythons; it is not a lock and does not end lost updates.
 3. A lock both would have to take is **not** proposed now: a Rust-only lock file would
    protect only Rust against Rust, and a shared one changes the Python. If wanted it is
    a proposal of its own after stage 2.6, when no Python writes (H6).
@@ -829,7 +833,7 @@ proposed: it would need the binary to decide between native and forwarded on wha
 finds at run time (is a mux installed, what do the preferences say), which is a wider
 exception than the one being retired, for a saving of perhaps a third of the review.
 
-#### H. Decisions that are the owner's
+#### H. Decisions that were the owner's (as proposed; the answers are in I)
 
 | | Question | Proposed |
 |---|---|---|
@@ -845,6 +849,136 @@ exception than the one being retired, for a saving of perhaps a third of the rev
 | H10 | A session name already recorded for another existing directory | refuse and name both (the Python attaches) |
 | H11 | A test against a real, isolated herdr-core | none by default |
 | H12 | One release preceded by a repository-only reference pull request | as above |
+
+#### I. The owner's decisions and amendments (2026-12-10)
+
+Stage 2.4a is accepted as complete. The architecture and the two pull requests with one
+release (0.1.16) are approved. **Authorised now: step 0 only.** No production Rust is
+begun until the reference pull request has been reviewed and accepted.
+
+| | Decided |
+|---|---|
+| H1 | Approved: a usage error, exit 2 |
+| H2 | Approved: the fixed text. **The help does not depend on the compatibility pin** (it is answered before the pin guard), and the command line is parsed and a usage error reported before any workspace operation is attempted |
+| H3 | Approved: refuse. Never open without recording. Losing `ws open` on unsupported network paths is accepted for now |
+| H4 | **Revised.** A registry that is damaged, malformed or cannot be interpreted faithfully is preserved byte for byte and the open is refused with a useful diagnostic. Never renamed, backed up, replaced, repaired or recreated automatically; recovery needs its own authorisation. A missing file is created normally; missing is distinguished from unreadable; a future `version` is never silently rewritten |
+| H5 | Approved: execution is refused when a registry or a project path cannot be represented faithfully. The read-only forms keep their approved behaviour |
+| H6 | **Revised.** Bounded optimistic retries; when the budget is spent and the file is still changing, fail, never replace unconditionally. The check-to-rename instant and the absence of any protection between Python writers are documented; nothing claims lost updates are gone. A shared lock waits until after stage 2.6 |
+| H7 | Approved: validation completes before the record. A validation refusal (nothing recorded) is distinguished from an external tool failing afterwards (an entry may exist) |
+| H8 | Approved: unsafe control characters in executable paths, commands and hand-back values, and unsafe pane names, are refused. Spaces, Unicode and quotes stay wherever they can be represented safely |
+| H9 | Approved: strict execution-time validation of preference types, startup arguments and task names |
+| H10 | **Strengthened**, below |
+| H11 | Approved: no real herdr-core test by default; no real session operation in any automated test |
+| H12 | Approved |
+
+**H10, as decided.** A collision is looked for against both the workspace identity and
+the name the selected mux is actually given. `hc_name` is not injective: it lowers case
+and folds every run outside `a-z0-9_-`, so `Project.Dev-a1b2c3` and `project-dev-a1b2c3`
+are two workspaces and one herdr-core terminal. (The plan's earlier sentence that
+herdr-core's form "adds no collision of its own" was wrong and is withdrawn.) A
+conflicting registry entry is never silently taken over, including one whose recorded
+directory is missing or cannot be resolved: when ownership cannot be established the
+open is refused. A live session with no registry evidence that this project owns it is
+neither adopted nor attached to: the ambiguity is reported, not guessed at.
+
+A consequence to state at step 0, from the Python's own behaviour: the Python records a
+project before it creates its session, so a session the Python (or the SSH launchers'
+`hcs`, which records nothing) created may have no entry. What counts as ownership
+evidence, and what a person does about a session that has none, is to be laid out with
+the reference pull request from what the fixtures show, before the implementation.
+
+**Architecture.**
+
+- A `Plan` cannot be constructed except by `validate`: its fields and the step types are
+  private to `plan.rs`, and `execute` takes a `Plan` by value and nothing else. It has
+  no entry that accepts an argv.
+- Creation, attachment, resurrection and the terminal fallback are separate variants.
+  The attaching and resurrecting variants have no field that could hold a startup
+  command, a typed line or a layout.
+- Gathering facts is read-only and is a separate phase from persistent writes and from
+  external execution. A fact that could not be gathered is `Unknown`, and `Unknown` is
+  never permission to create.
+- The preview is advisory: it is not evidence of the state execution will find.
+- Between validation and execution things can change. Before each consequential step
+  the assumptions it rests on are looked at again where practical (the directory is
+  still that directory; the session state is still what the plan was made for). This
+  narrows the window and does not close it, and is not said to.
+- herdr-core: a line is typed only into the terminal this invocation created. The
+  target is what `hc run` itself reported for the terminal it made (its address or id,
+  as the reference material shows it), never a name looked up afterwards; if `hc run`
+  gives no such handle, nothing is typed (and that is then a limit to report, not to
+  work round).
+- No herdr-core capability is invented. The command contract is taken from the
+  reference material available (the Python's own calls, `hcs`, the documented
+  commands, recorded fixtures) and never from the live core.
+
+**The Windows boundary.** B is accepted, with:
+
+- both the form asked for and the resolved text are checked: a path asked for in the
+  extended form is refused even where resolution strips the prefix;
+- a drive letter is not proof of a local drive: the drive's kind is read from local
+  metadata (`GetDriveTypeW` on the root, the volume's own device name), with no share
+  probed; a remote, redirected or unknown kind is refused;
+- 260 is counted in UTF-16 units;
+- case variants and junctions are supported only after the differential CI evidence of
+  step 0 shows the two programs agree;
+- what the boundary cannot establish is written down with it, and every uncertain
+  identity is refused before a persistent write, a session or a hand-back.
+
+**The registry.**
+
+- Format, timestamps, order and interoperability as in D.
+- The fingerprint check is made as late as practical: after the replacement content is
+  fully prepared (and written to the temporary file), immediately before the rename. A
+  change found there starts again from a fresh read: validation, collision checks and
+  merge are all redone against what was read.
+- When the retries are spent, the write fails, or the registry cannot be represented:
+  no session operation and no hand-back follows.
+- The temporary file is this process's own (its pid in the name); another writer's
+  temporary file is never deleted.
+- Tests distinguish the Python-only reference measurements (step 0) from the Rust and
+  mixed-writer tests, which can exist only with the implementation.
+- No new schema, lock protocol or recovery command.
+
+**Layouts and typed commands.**
+
+- The Python's layout output is preserved for the inputs supported.
+- A layout that cannot be transformed with confidence is refused: a pane name matching
+  more than one pane, a pane that already has `command` or `args`, duplicate names, a
+  malformed block, a match inside a comment, a match in a swap layout. Step 0 records
+  what the Python does with each. No general KDL parser without a concrete need and
+  approval.
+- Typing into a herdr-core shell assumes a shell language. POSIX quoting is right for
+  sh, bash and zsh and is not right for Nushell, PowerShell or others. A line is typed
+  only when the terminal is the one just created **and** the shell it runs is one whose
+  syntax is established (from the core's configured shell or the account's, read
+  locally); otherwise nothing is typed and the person is told what was not done.
+- Startup configuration the person wrote in their own `projects.toml` is authorised;
+  anything from a project's directory is data and is never run.
+- The hand-back writer moves to shared code with every palette guarantee and recorded
+  regression intact.
+
+**Step 0, as authorised** (repository only: no production source, no version bump, no
+executable; presented for a merge decision of its own):
+
+1. The 88 cases of 2.4a recorded against the original Python, on Linux and on Windows.
+2. The 20,477-case parser record kept byte for byte.
+3. The pinned Python's help and error-message fixtures.
+4. The Python's workspace execution transcripts, by stand-ins.
+5. Windows: local-path identity, case variants, junctions, the UTF-16 length rule.
+6. The registry: representation, malformed inputs, the Python's concurrent writers.
+7. The deferred resolution cases.
+8. Every approved behavioural difference, documented.
+
+Where the Python does something unsafe, the record is historical evidence of what it
+did, marked as such, and not a requirement on the Rust.
+
+**Boundaries.** 0.1.16; the partial-routing exception ends when all of `open` is native;
+no Python production cleanup in that release; `resume` keeps its dependencies until
+2.4c, where its opener is redirected so that **the project selected is exactly the
+project opened** (by its path, with no second lookup that could match another). No live
+session query, real share, automated live key press, speculative optimisation, unrelated
+debt, or further change to the transitional interrupt handling.
 
 ### 2.5 The record store, `runs`, `bench` (release)
 
