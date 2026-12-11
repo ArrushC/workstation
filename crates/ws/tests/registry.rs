@@ -288,6 +288,47 @@ fn what_is_there_is_read_whole_or_not_rewritten() {
     );
 }
 
+/// A registry that is a link to a file is read through the link, and a write replaces the
+/// link itself with the new file, leaving what it pointed at as it was: what the Python's
+/// writer does too (it reads the path and `os.replace`s it). Stated, not hidden: a
+/// person who keeps the registry elsewhere through a link finds a file there after the
+/// first open, by either program.
+#[cfg(unix)]
+#[test]
+fn a_registry_that_is_a_link_is_read_and_then_replaced_by_a_file() {
+    let (_world, file) = scratch("linked");
+    let dir = file.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("elsewhere.json");
+    let before = "{\n \"version\": 1,\n \"workspaces\": {\n  \"old-000000\": {\n   \"path\": \"/old\",\n   \"opened\": \"2026-12-01T10:00:00+00:00\"\n  }\n }\n}\n";
+    std::fs::write(&target, before).unwrap();
+    std::os::unix::fs::symlink(&target, &file).unwrap();
+    record(&file, "new-111111", "/new").unwrap();
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        after.contains("old-000000") && after.contains("new-111111"),
+        "the linked registry was not read: {after}"
+    );
+    assert!(
+        !std::fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link is still a link"
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), before);
+    // A link to something that is no file is refused and left.
+    let dangling = dir.join("dangling.json");
+    std::os::unix::fs::symlink(dir.join("nothing-there"), &dangling).unwrap();
+    assert!(record(&dangling, "new-111111", "/new").is_err());
+    assert!(
+        std::fs::symlink_metadata(&dangling)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
+
 #[test]
 fn a_name_is_never_taken_over() {
     let (_world, file) = scratch("taken");

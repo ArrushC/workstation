@@ -200,6 +200,12 @@ fn tab(plan: Tab, effects: &mut dyn Effects) -> Outcome {
 }
 
 fn already(plan: Already, effects: &mut dyn Effects) -> Outcome {
+    // (What is live is not asked again: this terminal being the session is this
+    // process's own environment, which does not change under it.)
+    let path = Path::new(&plan.entry.path);
+    if !effects.still_a_directory(path) {
+        return gone(path, effects);
+    }
     if !record(&plan.entry, effects) {
         return 1;
     }
@@ -242,6 +248,8 @@ fn made_shell(out: &str) -> Option<String> {
 /// How long `hc run` and each `hc send` of a creation may take.
 const CREATE_SECONDS: u64 = 30;
 /// The status of a captured program that was stopped at its deadline (`Effects::capture`).
+/// A program that itself ends with 124 is read the same way: "may or may not" is then
+/// more cautious than it need be, never less.
 pub const TIMED_OUT: i32 = 124;
 
 fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
@@ -371,6 +379,9 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
 }
 
 fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
+    if !effects.still_a_directory(&plan.path) {
+        return gone(&plan.path, effects);
+    }
     // Looked at again: the terminal the plan was made for is still that terminal.
     match effects.live(Mux::Hc) {
         Live::Known(live)
@@ -529,6 +540,9 @@ fn zellij_existing(
     was: &str,
     effects: &mut dyn Effects,
 ) -> Outcome {
+    if !effects.still_a_directory(path) {
+        return gone(path, effects);
+    }
     let name = &entry.session;
     // Looked at again: the session is still there and still what the plan was made for.
     match effects.live(Mux::Zellij) {

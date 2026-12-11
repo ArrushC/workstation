@@ -14,9 +14,11 @@
 //!   (the Python took the first line that looked like one, a commented one included).
 //! - And it refuses the KDL that reading lines cannot follow: a raw string (`r"…"`,
 //!   `r#"…"#`), a string that is not closed on its line, a slashdash (`/-`, which
-//!   comments out the node after it), a line continuation (`\`), a `;` (a second node on
-//!   a line) inside the layout block, anything after `layout {` on its line, and a pane
-//!   named on a line that does not begin with it. A pane is looked for only inside the
+//!   comments out the node after it), a line continuation (`\`) and one of KDL's other
+//!   line ends (form feed, U+0085, U+2028, U+2029), each anywhere in the file; a `;` (a
+//!   second node on a line) between `layout {` and the first swap layout (the swap
+//!   layouts are full of them and are not changed); anything after `layout {` on its
+//!   line; and a pane named on a line that does not begin with it. A pane is looked for only inside the
 //!   `layout { … }` block, whose end is found by counting braces that are neither in a
 //!   string nor in a comment.
 //! - A layout it does not understand is refused, with the layout's own file named; it is
@@ -106,6 +108,14 @@ fn structure(lines: &[&str]) -> Result<Vec<String>, String> {
     let mut out = Vec::with_capacity(lines.len());
     for (number, line) in lines.iter().enumerate() {
         let number = number + 1;
+        // KDL ends a line at these too, and this reads lines by `\n` alone: two nodes
+        // would be read as one.
+        if line.contains(['\u{c}', '\u{85}', '\u{2028}', '\u{2029}']) {
+            return Err(format!(
+                "line {number} has a line end that is not a newline (a form feed, U+0085, \
+                 U+2028 or U+2029): this reads a layout a line at a time"
+            ));
+        }
         let bytes = line.as_bytes();
         let mut kept: Vec<u8> = Vec::with_capacity(bytes.len());
         let mut at = 0;
@@ -205,8 +215,8 @@ fn starts(line: &str, word: &str) -> bool {
 }
 
 /// `layout` with a root `cwd` and, for each of `panes` (a pane's name and the words its
-/// command is started with), that command on the pane of that name: the first tab's
-/// panes only, before the swap layouts. `suspended`: the commands wait for Enter.
+/// command is started with), that command on the pane of that name: among the
+/// panes before the first swap layout, whichever tab they are in. `suspended`: the commands wait for Enter.
 ///
 /// `Err` is why the layout is not changed at all.
 pub fn inject(

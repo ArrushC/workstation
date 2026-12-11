@@ -190,6 +190,19 @@ fn a_layout_that_cannot_be_transformed_with_confidence_is_refused_whole() {
             tab("        pane \\\n            name=\"editor\"\n        pane name=\"editor\""),
             "line 3 has a line continuation",
         ),
+        // KDL's other line ends: two nodes that reading by newline would take for one.
+        (
+            tab("        pane name=\"editor\"\u{c}pane name=\"other\""),
+            "line 3 has a line end that is not a newline",
+        ),
+        (
+            tab("        pane name=\"editor\" // c\u{2028}pane name=\"editor\""),
+            "line 3 has a line end that is not a newline",
+        ),
+        (
+            tab("        pane name=\"editor\"\u{85}pane name=\"other\"\u{2029}"),
+            "line 3 has a line end that is not a newline",
+        ),
         // A string open at the end of its line.
         (
             tab("        pane name=\"terminal\" cwd=\"a\n        pane name=\"editor\"\n\""),

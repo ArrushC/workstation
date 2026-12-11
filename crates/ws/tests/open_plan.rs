@@ -1182,6 +1182,7 @@ fn what_is_live_is_looked_at_again_before_a_shell_is_made_or_attached_to() {
     assert_eq!(
         world.log,
         [
+            "look: is /home/u/projects/alpha a directory",
             "look: what is live in Hc",
             "record: alpha-0a1b2c = /home/u/projects/alpha",
             "say: attaching to alpha-0a1b2c: the running shell, as you left it",
@@ -1211,6 +1212,7 @@ fn what_is_live_is_looked_at_again_before_a_shell_is_made_or_attached_to() {
     assert_eq!(
         world.log,
         [
+            "look: is /home/u/projects/alpha a directory",
             "record: alpha-0a1b2c = /home/u/projects/alpha",
             "say: already in alpha-0a1b2c (/home/u/projects/alpha)"
         ]
@@ -1658,6 +1660,7 @@ fn attaching_and_resurrecting_cannot_start_anything() {
         assert_eq!(
             world.log,
             [
+                "look: is /home/u/projects/alpha a directory".to_string(),
                 "look: what is live in Zellij".to_string(),
                 "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
                 format!("say: {first}"),
@@ -1994,5 +1997,96 @@ fn a_live_session_is_this_projects_only_by_the_registry() {
         refusal.contains("You are in it; nothing was recorded or changed")
             && !refusal.contains("attach to it yourself"),
         "{refusal}"
+    );
+}
+
+/// From inside another herdr-core terminal, with a live terminal of this workspace's name
+/// that nothing records as this project's: said as that, and `--cd` (which would record
+/// an entry and so make it this project's) is not offered (found by the second
+/// independent review). With no such terminal the Python's own words stand.
+#[test]
+fn inside_herdr_core_the_cd_advice_is_not_given_over_an_unrecorded_terminal() {
+    let mut f = hc_facts();
+    f.inside_hc = Some("t7".to_string());
+    f.live = live(&[("alpha-0a1b2c", "running", "t3"), ("x", "current", "t7")]);
+    f.registry = Ok(None);
+    let refusal = plan::validate(&open(&["alpha"]), &f)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("nothing records that it is this project's") && !refusal.contains("--cd"),
+        "{refusal}"
+    );
+    // Recorded as this project's: the Python's refusal (detach first), as recorded.
+    let f2 = {
+        let mut f = hc_facts();
+        f.inside_hc = Some("t7".to_string());
+        f.live = live(&[("alpha-0a1b2c", "running", "t3"), ("x", "current", "t7")]);
+        f
+    };
+    let refusal = plan::validate(&open(&["alpha"]), &f2)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.starts_with("this is herdr-core terminal t7: detach"),
+        "{refusal}"
+    );
+    // No terminal of the name: the same.
+    f.live = live(&[("x", "current", "t7")]);
+    let refusal = plan::validate(&open(&["alpha"]), &f)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.starts_with("this is herdr-core terminal t7: detach"),
+        "{refusal}"
+    );
+}
+
+/// Every kind looks at the directory again before it records anything: one that went
+/// away between deciding and doing leaves nothing recorded, attached to or said as done.
+#[test]
+fn a_directory_that_went_away_stops_every_kind_before_the_registry() {
+    let mut plans = Vec::new();
+    let mut f = hc_facts();
+    f.live = live(&[("alpha-0a1b2c", "running", "t3")]);
+    plans.push(plan::validate(&open(&["alpha"]), &f).unwrap());
+    f.live = live(&[("alpha-0a1b2c", "current", "t3")]);
+    f.inside_hc = Some("t3".to_string());
+    plans.push(plan::validate(&open(&["alpha"]), &f).unwrap());
+    plans.push(plan::validate(&open(&["alpha"]), &hc_facts()).unwrap());
+    for state in ["running", "exited"] {
+        let mut f = zellij_facts();
+        f.live = live(&[("alpha-0a1b2c", state, "")]);
+        plans.push(plan::validate(&open(&["alpha"]), &f).unwrap());
+    }
+    plans.push(plan::validate(&open(&["alpha"]), &zellij_facts()).unwrap());
+    plans.push(plan::validate(&open(&["alpha", "--cd"]), &facts()).unwrap());
+    let mut kinds = Vec::new();
+    for plan in plans {
+        kinds.push(plan.kind());
+        let mut world = Recorder {
+            directory_gone: true,
+            ..Recorder::default()
+        };
+        assert_eq!(execute::carry_out(plan, &mut world), 1);
+        assert_eq!(
+            effects(&world.log).len(),
+            1,
+            "only the failure: {:#?}",
+            world.log
+        );
+        assert!(world.log.last().unwrap().contains("Nothing was recorded"));
+    }
+    assert_eq!(
+        kinds,
+        [
+            Kind::HcAttach,
+            Kind::Already,
+            Kind::HcCreate,
+            Kind::ZellijAttach,
+            Kind::ZellijResurrect,
+            Kind::ZellijCreate,
+            Kind::Directory
+        ]
     );
 }

@@ -655,6 +655,15 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                 line: format!("already in {name} ({path})"),
             })))
         }
+        // A live terminal of the name that nothing records as this project's: said as
+        // that, first, so that the advice below (`--cd`, which records an entry) is
+        // never given where it would make that terminal this project's.
+        Some(_) if facts.inside_hc.is_some() && !recorded_as_ours(facts, &entry) => Err(not_ours(
+            "a herdr-core terminal",
+            &name,
+            &path,
+            Some(&format!("hc attach {name}")),
+        )),
         _ if facts.inside_hc.is_some() => {
             let inside = facts.inside_hc.as_deref().unwrap_or_default();
             refuse(format!(
