@@ -510,7 +510,13 @@ deployed and accepted.
 - Then step 4: delete the `open` branch and `workspace.py` (after 2.6 if `resume` or
   `workflows` still import it; otherwise here).
 
-### 2.4b: the plan (approved by the owner 2026-12-10 with the decisions and amendments in I; **only step 0 is authorised, no production Rust**)
+### 2.4b: the plan (approved by the owner 2026-12-10 with the decisions and amendments in I and J; step 0 merged as #229; **implemented in PR #230 for 0.1.16, presented for the owner's decision: not merged, released, pinned or deployed**)
+
+What the implementation is, what it differs in, and what was measured: the evidence,
+"Stage 2.4b: `open`, native". The text below is the plan as approved; where the
+implementation's terms differ (the executor's `Effects` trait in place of a list of
+steps; `hc send` by address, which the pinned version's documentation establishes; the
+re-checks before the registry write), the evidence says so.
 
 Target: 0.1.16. What follows was written from reading `workspace.py`, `cli.py`,
 `resume.py` and `crates/ws/src/workspace/` as they are on `main` (`11bd58c`), and from
