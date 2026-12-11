@@ -388,9 +388,14 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   only an absent one is created), written in the Python's bytes, never takes a name over, and
   looks again immediately before its rename (three tries, then it fails); it is not a lock, and
   writers started in the same instant lose entries (measured; a lock waits until no Python writes
-  the file, after 2.6). herdr-core: a line is typed only into the terminal `hc run` made, by the
-  address it printed (`hc send <address>`), and only where herdr-core's own `config.toml` sets
-  `shell` to sh, bash, zsh, dash or ksh (its rule, from its 0.1.22 docs; never `$SHELL`); a live
+  the file, after 2.6). herdr-core: a terminal is typed into and attached to only by its
+  address, never by its name (`hc run --json` always; the address from that answer, read
+  strictly by `execute::made_terminal`, or the one `hc ls` gave and the second look saw again;
+  no fallback to the name), and a line is typed only where herdr-core's own `config.toml` sets
+  `shell` to sh, bash, zsh, dash or ksh as an ordinary login or interactive shell
+  (`sessions::posix_shell`; its rule, from its 0.1.22 docs; never `$SHELL`) and `hc run`'s
+  `argv` says the same; an attach, a resurrection and "already in" need the registry's entry
+  still there when it is written (`Entry::owned`), a creation does not; a live
   session with no registry entry for this directory is refused, not adopted (an entry is written
   by every open, `--cd` included: necessary evidence, never proof; `plan::not_ours`). The
   executor looks again (the directory, what is live) before the registry is written, and

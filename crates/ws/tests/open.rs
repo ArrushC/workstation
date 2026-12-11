@@ -1000,12 +1000,90 @@ fn a_new_herdr_core_shell_is_typed_into_only_where_its_shell_is_established() {
         );
         world.write("env", "XDG_CONFIG_HOME=<ROOT>/xdg\n");
     };
-    let seen = World::build("open-hc-shell", "bash", &set)
+    // What `hc run` says it started is not what the configuration named (the stand-in
+    // says zsh): the shell is made, and nothing is typed into it or attached to.
+    let seen = World::build("open-hc-shell", "contradicted", &set)
+        .binary_alone("zsh", &["open", "alpha", "--run", "dev"]);
+    assert_eq!(seen.code, 1, "{seen:#?}");
+    assert!(
+        seen.err
+            .contains("it started zsh, and herdr-core's config names bash")
+            && !seen.calls["hc"].contains("send\t")
+            && !seen.calls["hc"].contains("attach\t"),
+        "{seen:#?}"
+    );
+    let agreed = |world: &World| {
+        set(world);
+        world.write(
+            "fake/hc-run.json",
+            "{\"address\":\"t9\",\"argv\":[\"/usr/bin/bash\",\"--login\"]}\n",
+        );
+    };
+    let seen = World::build("open-hc-shell", "bash", &agreed)
         .binary_alone("zsh", &["open", "alpha", "--run", "dev"]);
     assert_eq!(seen.code, 0, "{seen:#?}");
     assert!(
-        seen.calls["hc"].contains("\nsend\tt9\tmise run dev\t"),
+        seen.calls["hc"].contains("\nsend\tt9\tmise run dev\t")
+            // Attached to by that address, never by the name.
+            && seen.calls["hc"].contains("\nattach\t--history\t1000\tt9\t"),
         "{}",
+        seen.calls["hc"]
+    );
+}
+
+/// herdr-core, end to end with stand-ins: an existing terminal is attached to by the
+/// address the listing gave for its name, and the name is in no command that is started.
+/// (A name given to another terminal between the two looks, and after them, is the plan
+/// tests' `a_name_given_to_another_terminal_does_not_move_the_attach`: a stand-in here
+/// answers every listing alike.)
+#[cfg(unix)]
+#[test]
+fn an_existing_terminal_is_attached_to_by_its_address() {
+    let setup = |world: &World| {
+        isolated(world);
+        world.project("home/projects/alpha");
+        world.stand_in("hc");
+        let session = ws::workspace::identity::session_name(
+            &world.root.join("home/projects/alpha"),
+            std::ffi::OsStr::new("alpha"),
+        )
+        .unwrap();
+        let name = ws::workspace::identity::hc_name(&session);
+        world.write(
+            "state/workspaces.json",
+            &format!(
+                "{{\n \"version\": 1,\n \"workspaces\": {{\n  \"{session}\": {{\n   \"path\": \"{}\",\n   \"opened\": \"2026-12-01T10:00:00+00:00\"\n  }}\n }}\n}}\n",
+                world.root.join("home/projects/alpha").display()
+            ),
+        );
+        world.write(
+            "fake/hc-ls.json",
+            &format!("{{\"terminals\": [{{\"name\": \"{name}\", \"address\": \"t3\"}}]}}\n"),
+        );
+        world.write("fake/hc.rules", "ls --json\thc-ls.json\t0\n");
+    };
+    // Unchanged between the two looks: attached to, by the address.
+    let world = World::build("open-hc-address", "attach", &setup);
+    let seen = world.binary_alone("zsh", &["open", "alpha"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let attach: Vec<&str> = seen.calls["hc"]
+        .lines()
+        .filter(|line| line.starts_with("attach\t"))
+        .collect();
+    assert_eq!(attach.len(), 1, "{}", seen.calls["hc"]);
+    assert!(
+        attach[0].starts_with("attach\t--history\t1000\tt3\t"),
+        "{}",
+        attach[0]
+    );
+    let session = ws::workspace::identity::session_name(
+        &world.root.join("home/projects/alpha"),
+        std::ffi::OsStr::new("alpha"),
+    )
+    .unwrap();
+    assert!(
+        !seen.calls["hc"].contains(&ws::workspace::identity::hc_name(&session)),
+        "the name was put on a command line: {}",
         seen.calls["hc"]
     );
 }

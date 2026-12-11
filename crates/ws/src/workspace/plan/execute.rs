@@ -16,11 +16,13 @@
 //! That narrows the gap between deciding and doing; it does not close it, and nothing
 //! here says it does.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
 use super::{Already, Directory, Entry, HcAttach, HcCreate, Inner, Plan, Tab, ZellijCreate};
 use crate::core::{handback, process, term};
+use crate::workspace::json::{self, Json};
 use crate::workspace::registry::{self, Registry};
 use crate::workspace::sessions::{self, Live, Mux};
 
@@ -210,39 +212,97 @@ fn already(plan: Already, effects: &mut dyn Effects) -> Outcome {
         return 1;
     }
     effects.say(&plan.line);
+    if let Some(task) = &plan.unrun {
+        effects.say(&unrun(task, "this terminal is the workspace already"));
+    }
     0
 }
 
-/// The address of the terminal `hc run` made, from what it printed: with its output
-/// taken it prints the new terminal as JSON, `address` being "this terminal forever on
-/// this core" (herdr-core 0.1.22, `RunResult`). Nothing else is believed to be one: an
-/// address is `t` and letters and digits, with a machine's name and `/` before it when
-/// the terminal is on another machine.
-fn made_address(out: &str) -> Option<String> {
-    let doc: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
-    let address = doc.get("address")?.as_str()?;
-    let plain = |part: &str| {
-        part.chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric())
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+/// Which terminal `hc run` made, from what it printed when asked for JSON: herdr-core's
+/// `RunResult` (0.1.22, `schema/hc.openrpc.json`), whose `address` is "this terminal
+/// forever on this core". Read strictly, and believed only when everything in it that
+/// identifies the terminal agrees:
+///
+/// - the answer is one JSON object, with no member written twice (the strict reader);
+/// - `address` is text of this core's own form (`sessions::local_address`: this run asked
+///   for no other machine, so `machine/t7` contradicts it);
+/// - `name`, when it is there, is the name this run asked for;
+/// - that address is not the address or the name of a terminal that was live just
+///   before this run made its own (`before`): an address is one terminal's for ever, and
+///   `hc attach t7` with a terminal named `t7` would have two readings.
+///
+/// `Err` is what is wrong, for the person. Nothing is typed into or attached to a
+/// terminal whose identity was not established this way, and its name is never used in
+/// its place.
+fn made_terminal(
+    out: &str,
+    name: &str,
+    before: &BTreeMap<String, sessions::Session>,
+) -> Result<(String, Json), String> {
+    let doc = json::read(out.trim()).map_err(|why| format!("its answer is not JSON ({why})"))?;
+    if !matches!(doc, Json::Object(_)) {
+        return Err("its answer is not a JSON object".to_string());
+    }
+    let address = match doc.get("address") {
+        Some(Json::String(address)) => address.clone(),
+        Some(_) => return Err("the address in its answer is not text".to_string()),
+        None => return Err("its answer has no address".to_string()),
     };
-    let terminal = address.rsplit('/').next()?;
-    (terminal.starts_with('t')
-        && address.split('/').all(plain)
-        && address.matches('/').count() <= 1)
-        .then(|| address.to_string())
+    if !sessions::local_address(&address) {
+        return Err(format!(
+            "the address in its answer ({address:?}) is not a terminal's address on this core"
+        ));
+    }
+    match doc.get("name") {
+        None | Some(Json::Null) => {}
+        Some(Json::String(said)) if said == name => {}
+        Some(Json::String(said)) => {
+            return Err(format!(
+                "its answer is about a terminal named {said:?}, not {name}"
+            ));
+        }
+        Some(_) => return Err("the name in its answer is not text".to_string()),
+    }
+    if let Some((other, _)) = before.iter().find(|(_, live)| live.address == address) {
+        return Err(format!(
+            "the address in its answer ({address}) is the terminal {other}'s, which was \
+             there before"
+        ));
+    }
+    if before.contains_key(&address) {
+        return Err(format!(
+            "a terminal named {address} is live, so `{address}` could mean either"
+        ));
+    }
+    Ok((address, doc))
 }
 
-/// The shell `hc run` says it started, when it says (`argv` of its answer).
-fn made_shell(out: &str) -> Option<String> {
-    let doc: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
-    let program = doc.get("argv")?.as_array()?.first()?.as_str()?;
-    Path::new(program)
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().trim_start_matches('-').to_string())
+/// The shell `hc run` says it started (`argv` of its answer), held to what herdr-core's
+/// configuration said it would start: the same one of the five, as an ordinary login or
+/// interactive shell. `Err`: why a line is not typed (no `argv`, one that is not a list
+/// of text, another program, arguments that make it something else).
+fn made_shell(doc: &Json, expected: &str) -> Result<(), String> {
+    let Some(Json::Array(argv)) = doc.get("argv") else {
+        return Err("its answer does not say what it started".to_string());
+    };
+    let mut words = Vec::with_capacity(argv.len());
+    for word in argv {
+        match word {
+            Json::String(word) => words.push(word.as_str()),
+            _ => return Err("what it says it started is not a list of words".to_string()),
+        }
+    }
+    match sessions::posix_shell(&words, true) {
+        Ok(shell) if shell == expected => Ok(()),
+        Ok(shell) => Err(format!(
+            "it started {shell}, and herdr-core's config names {expected}"
+        )),
+        Err(sessions::Shell::Other(shell)) => Err(format!(
+            "it started {shell}, not the shell herdr-core's config names ({expected})"
+        )),
+        Err(sessions::Shell::Unknown(why)) => Err(why),
+        Err(sessions::Shell::Posix(_)) => unreachable!("an error is never a shell"),
+    }
 }
 
 /// How long `hc run` and each `hc send` of a creation may take.
@@ -257,8 +317,8 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
         return gone(&plan.path, effects);
     }
     // Looked at again: the plan was made for a name that was not live.
-    match effects.live(Mux::Hc) {
-        Live::Known(live) if !live.contains_key(&plan.name) => {}
+    let before = match effects.live(Mux::Hc) {
+        Live::Known(live) if !live.contains_key(&plan.name) => live,
         Live::Known(_) => {
             effects.fail(&format!(
                 "a herdr-core terminal named {} appeared while this was being opened: it \
@@ -274,7 +334,7 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
             ));
             return 1;
         }
-    }
+    };
     if !record(&plan.entry, effects) {
         return 1;
     }
@@ -286,15 +346,24 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
         "creating {} in {path}: a herdr-core shell (ctrl+\\ detaches; it keeps running)",
         plan.name
     ));
-    let mut argv = vec!["hc", "run", "--bg", "--keep", "--no-parent"];
-    if !plan.typed.is_empty() {
-        // The address of what is made is needed, and `run` prints text when piped unless
-        // asked (herdr-core 0.1.22, docs/commands.md: "--json (default when piped; run
-        // and read print text)"; `hc run`'s own `--json`).
-        argv.push("--json");
-    }
-    argv.extend(["--name", &plan.name, "--cwd", path]);
-    let argv: Vec<String> = argv.into_iter().map(str::to_string).collect();
+    // Asked for its answer as JSON, always: the terminal is typed into and attached to
+    // by the address in that answer, and `run` prints text when piped unless asked
+    // (herdr-core 0.1.22, docs/commands.md: "--json (default when piped; run and read
+    // print text)"; `hc run`'s own `--json`).
+    let argv: Vec<String> = [
+        "hc",
+        "run",
+        "--bg",
+        "--keep",
+        "--no-parent",
+        "--json",
+        "--name",
+        &plan.name,
+        "--cwd",
+        path,
+    ]
+    .map(str::to_string)
+    .to_vec();
     let made = effects.capture(&argv, CREATE_SECONDS);
     if made.code == TIMED_OUT {
         // Stopped at the deadline: what the core did with the request is not known.
@@ -315,25 +384,30 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
         effects.fail(&format!("hc run failed: {said}"));
         return 1;
     }
-    if !plan.typed.is_empty() {
-        // Typed into the terminal this run made, by the address `hc run` gave for it:
-        // never into a terminal found afterwards by its name.
-        let Some(address) = made_address(&made.out) else {
+    // From here the terminal is this run's only by the address in this answer: never by
+    // its name, which something else can hold a moment later.
+    let (address, answer) = match made_terminal(&made.out, &plan.name, &before) {
+        Ok(made) => made,
+        Err(why) => {
             effects.fail(&format!(
-                "hc run made the shell {} and did not say which terminal it is, so \
-                 nothing was typed into it (not the editor, not the task). The shell is \
-                 running: `ws open` attaches to it",
+                "hc run reported success for the shell {}, and which terminal it made is \
+                 not established: {why}. Nothing was typed into it and it was not attached \
+                 to (not by its name either: the name is not proof of the terminal). A \
+                 shell of that name is probably running: look with `hc ls`, and `ws open` \
+                 attaches to it",
                 plan.name
             ));
             return 1;
-        };
-        if let Some(shell) = made_shell(&made.out)
-            && !sessions::POSIX_SHELLS.contains(&shell.as_str())
-        {
+        }
+    };
+    if !plan.typed.is_empty() {
+        let expected = plan.shell.as_deref().unwrap_or_default();
+        if let Err(why) = made_shell(&answer, expected) {
             effects.fail(&format!(
-                "hc run started {shell} in the new shell {}, not the shell herdr-core's \
-                 config names: nothing was typed into it. The shell is running: `ws open` \
-                 attaches to it",
+                "hc run made the shell {} (terminal {address}), and what runs in it is not \
+                 established to be the shell the lines were written for: {why}. Nothing \
+                 was typed into it and it was not attached to. The shell is running: `ws \
+                 open` attaches to it",
                 plan.name
             ));
             return 1;
@@ -371,8 +445,9 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
             }
         }
     }
+    // Attached to by that same address.
     effects.hand_over(
-        &["hc", "attach", "--history", "1000", &plan.name].map(str::to_string),
+        &["hc", "attach", "--history", "1000", &address].map(str::to_string),
         &plan.path,
         &[],
     )
@@ -414,8 +489,10 @@ fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
     for note in &plan.notes {
         effects.say(note);
     }
+    // By the address that was validated and just seen again, never by the name: a name
+    // given to another terminal after that look does not move the attach to it.
     effects.hand_over(
-        &["hc", "attach", "--history", "1000", &plan.name].map(str::to_string),
+        &["hc", "attach", "--history", "1000", &plan.address].map(str::to_string),
         &plan.path,
         &[],
     )

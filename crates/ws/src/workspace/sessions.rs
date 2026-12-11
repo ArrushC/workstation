@@ -348,6 +348,57 @@ pub enum Shell {
 /// and a command with quoted words) is the POSIX one.
 pub const POSIX_SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
 
+/// What may follow the shell's program and leave it an ordinary shell at a prompt: a
+/// login or interactive shell. Anything else (`-c …`, a script, `-s`, `-r`, an option
+/// this does not know) may make it something a typed line does not reach as a command,
+/// and is not guessed at.
+const SHELL_ARGUMENTS: &[&str] = &["-l", "--login", "-i", "-li", "-il"];
+
+/// The POSIX shell a program and its arguments are, if they are one of the five started
+/// as an ordinary login or interactive shell; otherwise what is in the way. `login`: a
+/// leading `-` on the program is a login shell's (`-zsh`), as a system shows a running
+/// one; a configuration does not write it so.
+pub fn posix_shell(words: &[&str], login: bool) -> Result<String, Shell> {
+    let Some(program) = words.first().filter(|program| !program.is_empty()) else {
+        return Err(Shell::Unknown("it names no program".to_string()));
+    };
+    // The file's whole name: `bash.exe`, `zsh-5.9` or `fish` are not one of the five.
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = if login {
+        name.strip_prefix('-').unwrap_or(name)
+    } else {
+        name
+    };
+    if !POSIX_SHELLS.contains(&name) {
+        return Err(Shell::Other(name.to_string()));
+    }
+    if let Some(other) = words[1..]
+        .iter()
+        .find(|word| !SHELL_ARGUMENTS.contains(word))
+    {
+        return Err(Shell::Unknown(format!(
+            "{name} is started with {other:?}, and whether a typed line then reaches it \
+             as a command is not established (only {} are known to leave it an ordinary \
+             shell)",
+            SHELL_ARGUMENTS.join(", ")
+        )));
+    }
+    Ok(name.to_string())
+}
+
+/// Whether `text` is a terminal's address on this core, as herdr-core's documentation
+/// gives the form (0.1.22: "an address like t7 or t1b"; a terminal on another machine is
+/// `machine/t7`, which this is not): `t`, a digit, then digits and lower-case letters.
+/// A name can be spelled so too (names are "1-32 of a-z 0-9 - _"), which is why the form
+/// alone is never taken as proof: see where it is used.
+pub fn local_address(text: &str) -> bool {
+    let mut rest = text.chars();
+    rest.next() == Some('t')
+        && rest.next().is_some_and(|c| c.is_ascii_digit())
+        && rest.all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+        && text.len() <= 16
+}
+
 /// The shell herdr-core's `config.toml` sets, from its text (`None`: there is no file).
 pub fn herdr_core_shell(config: Option<&str>) -> Shell {
     let Some(text) = config else {
@@ -363,20 +414,24 @@ pub fn herdr_core_shell(config: Option<&str>) -> Shell {
             "herdr-core's config.toml sets no `shell`, so it starts its own environment's $SHELL"
                 .to_string(),
         ),
-        Some(toml::Value::Array(words)) => match words.first() {
-            Some(toml::Value::String(program)) if !program.is_empty() => {
-                let name = std::path::Path::new(program)
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if POSIX_SHELLS.contains(&name.as_str()) {
-                    Shell::Posix(name)
-                } else {
-                    Shell::Other(name)
+        Some(toml::Value::Array(words)) => {
+            let mut list = Vec::with_capacity(words.len());
+            for word in words {
+                match word {
+                    toml::Value::String(word) => list.push(word.as_str()),
+                    _ => {
+                        return Shell::Unknown(
+                            "herdr-core's `shell` holds something that is not text".to_string(),
+                        );
+                    }
                 }
             }
-            _ => Shell::Unknown("herdr-core's `shell` names no program".to_string()),
-        },
+            match posix_shell(&list, false) {
+                Ok(name) => Shell::Posix(name),
+                Err(Shell::Unknown(why)) => Shell::Unknown(format!("herdr-core's `shell`: {why}")),
+                Err(other) => other,
+            }
+        }
         Some(_) => Shell::Unknown("herdr-core's `shell` is not a list".to_string()),
     }
 }

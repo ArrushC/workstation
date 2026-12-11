@@ -552,8 +552,7 @@ pub fn gather(
         path: project.path.clone(),
         // The boundary is drawn on the path as it is held and on what it resolves to
         // (a path zoxide gave may be a link to somewhere the boundary leaves out).
-        established: identity::established(asked.as_deref(), &project.path)
-            .and_then(|()| identity::established(None, &resolved)),
+        established: identity::established_for_open(asked.as_deref(), &project.path, &resolved),
         asked,
         session,
         is_directory: project.path.is_dir(),

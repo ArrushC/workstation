@@ -129,7 +129,10 @@ fn hc(world: &World, terminals: &[(&str, &str)]) {
     );
     world.write(
         "fake/hc-run.json",
-        "{\"address\":\"t9\",\"name\":\"made\"}\n",
+        // As herdr-core's `RunResult` identifies what it made: the address, and what was
+        // started. (No `name`: a stand-in's one answer cannot hold each case's own, and
+        // a name that is not the one asked for is refused. The Python reads none of it.)
+        "{\"address\":\"t9\",\"argv\":[\"/usr/bin/zsh\"]}\n",
     );
     world.write(
         "fake/hc.rules",
@@ -2177,6 +2180,30 @@ fn asks_for_json(theirs: &str) -> String {
     )
 }
 
+/// A record of the Python's, with the attach made by `address` where the Python's was by
+/// name: what the Rust starts (decided 2026-12-11: a terminal is attached to by the
+/// address that was validated, never by a name something else can hold a moment later).
+fn attaches_at(theirs: &str, address: &str) -> String {
+    let lead = "attach\t--history\t1000\t";
+    let mut out = String::new();
+    let mut rest = theirs;
+    while let Some(at) = rest.find(lead) {
+        let after = &rest[at + lead.len()..];
+        let end = after.find(['\t', '\n']).unwrap_or(after.len());
+        out.push_str(&rest[..at + lead.len()]);
+        out.push_str(address);
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A creation as the Rust makes it: `hc run` asked for JSON, and the attach by the
+/// address in its answer (the stand-in's says `t9`).
+fn creates_by_address(theirs: &str) -> String {
+    attaches_at(&asks_for_json(theirs), "t9")
+}
+
 fn without_stderr(transcript: &str) -> String {
     let err = section(transcript, "stderr");
     transcript.replacen(&format!("--- stderr\n{err}"), "", 1)
@@ -2194,11 +2221,19 @@ fn expectation(name: &str) -> Expect {
         "hc-create-editor-and-task"
         | "hc-create-from-preferences"
         | "hc-create-editor-with-a-quote" => Rewritten(|theirs| {
-            asks_for_json(theirs).replace("send\talpha-<digits>\t", "send\tt9\t")
+            creates_by_address(theirs).replace("send\talpha-<digits>\t", "send\tt9\t")
         }),
-        // A creation that would have typed and failed before it could: as recorded, but
-        // for the JSON asked of `hc run`.
-        "hc-run-fails" => Rewritten(asks_for_json),
+        // A creation with nothing to type: as recorded, but that `hc run` is asked for
+        // JSON and the attach is to the address in its answer, not to the name.
+        "hc-create"
+        | "hc-create-name-folded"
+        | "hc-no-exec"
+        | "mux-both-is-hc"
+        | "mux-named-wrongly" => Rewritten(creates_by_address),
+        // An attach: as recorded, but to the address the listing gave for the name.
+        "hc-attach" | "hc-attach-fails" => Rewritten(|theirs| attaches_at(theirs, "t3")),
+        // A creation that failed: as recorded, but for the JSON asked of `hc run`.
+        "hc-run-fails" | "hc-run-fails-saying-nothing" => Rewritten(asks_for_json),
         "hc-send-fails" => Check(|ours| {
             assert!(
                 ours.starts_with("# ws") && ours.contains("\nexit: 1\n"),
@@ -2301,13 +2336,32 @@ fn expectation(name: &str) -> Expect {
         }
         // --- the picker: rows, order, preview and what is opened as recorded; its own
         // command line by row number.
-        "pick-one"
-        | "pick-among-candidates"
-        | "pick-cancelled"
-        | "pick-nothing-matches"
-        | "hc-pick-with-states" => SameWithout(
-            without_the_pickers_own_command_line,
-            the_picker_is_asked_by_row_number,
+        "pick-one" | "pick-among-candidates" | "pick-cancelled" | "pick-nothing-matches" => {
+            SameWithout(
+                without_the_pickers_own_command_line,
+                the_picker_is_asked_by_row_number,
+            )
+        }
+        // ... and what is picked is created by address, as every creation is.
+        "hc-pick-with-states" => SameWithout(
+            |transcript| {
+                without_the_pickers_own_command_line(transcript)
+                    .lines()
+                    .filter(|line| {
+                        !line.starts_with("run\t--bg\t") && !line.starts_with("attach\t--history\t")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            },
+            |ours| {
+                the_picker_is_asked_by_row_number(ours);
+                let hc = section(ours, "started: hc");
+                assert!(
+                    hc.contains("\nrun\t--bg\t--keep\t--no-parent\t--json\t--name\t")
+                        && hc.contains("\nattach\t--history\t1000\tt9\t"),
+                    "{hc}"
+                );
+            },
         ),
         "pick-a-path-never-offered" => Refused(1, "is not one of the rows it was given"),
         // --- the registry: preserved, and the open refused.
@@ -2413,8 +2467,8 @@ fn the_rust_opens_as_the_records_say_or_as_was_decided() {
 /// The table above cannot drift from the records: every record that says it is not a
 /// requirement as it stands has an expectation of its own (it is never held to plain
 /// equality with what was decided against), and the only records held to anything but
-/// equality without saying so are the three named here, each a difference stated in
-/// the evidence.
+/// equality without saying so are the ones named here, each a difference stated in the
+/// evidence.
 #[test]
 fn every_record_that_is_not_a_requirement_has_its_own_expectation() {
     for case in CASES {
@@ -2423,7 +2477,19 @@ fn every_record_that_is_not_a_requirement_has_its_own_expectation() {
             // A failed background create is said (the Python is silent); a file that
             // does not parse is said once, in this parser's words; `hc run` is asked for
             // JSON when its answer's address will be needed.
-            "zellij-create-background-fails" | "cd-broken-preferences" | "hc-run-fails" => {
+            "zellij-create-background-fails"
+            | "cd-broken-preferences"
+            // herdr-core by address (decided 2026-12-11): `hc run --json` always, and
+            // the attach to the terminal's address, where the Python's was to its name.
+            | "hc-run-fails"
+            | "hc-run-fails-saying-nothing"
+            | "hc-create"
+            | "hc-create-name-folded"
+            | "hc-no-exec"
+            | "mux-both-is-hc"
+            | "mux-named-wrongly"
+            | "hc-attach"
+            | "hc-attach-fails" => {
                 assert!(case.historical.is_empty() && !same, "{}", case.name)
             }
             _ => assert_eq!(

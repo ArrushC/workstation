@@ -27,7 +27,7 @@ use super::args::Open;
 use super::identity;
 use super::prefs::Preferences;
 use super::registry::{self, Registry};
-use super::sessions::{Live, Mux, Shell};
+use super::sessions::{self, Live, Mux, Shell};
 use crate::core::handback::has_control;
 
 /// Carrying a plan out. A child of this module, so that it and nothing else can read what
@@ -145,14 +145,47 @@ struct Entry {
     /// it is spelled another way: recorded through a link, say). Such an entry is this
     /// directory's own.
     also: Vec<String>,
+    /// The open rests on the registry already holding this name for this directory (an
+    /// attach, a resurrection, "already in it"): the entry must still be there, and
+    /// still this directory's, each time the registry is read to be written. A missing
+    /// entry is not written back as if it had been there: that would be making the
+    /// evidence the attach is allowed by.
+    owned: bool,
 }
 
 impl Entry {
+    /// This entry, for an open that rests on its being in the registry already.
+    fn owned(mut self) -> Entry {
+        self.owned = true;
+        self
+    }
+
     /// Whether `registry` (as read at this moment) lets this entry be written: its name
     /// is not another directory's, and no other workspace's name is held under the same
     /// name by the session holder. Asked when the plan is made, and again by the
     /// registry's writer on every read it makes before it replaces the file.
     fn free_in(&self, registry: Option<&Registry>) -> Result<(), String> {
+        if self.owned {
+            let recorded = registry.and_then(|registry| registry.path_of(&self.session));
+            let still = matches!(
+                recorded,
+                Some(Some(recorded))
+                    if recorded == self.path || self.also.iter().any(|known| known == recorded)
+            );
+            if !still {
+                let now = match recorded {
+                    None => "it is no longer there".to_string(),
+                    Some(None) => "it now has no directory".to_string(),
+                    Some(Some(other)) => format!("it is now {other}'s"),
+                };
+                return Err(format!(
+                    "the registry's entry that says {} is this directory's ({}) changed \
+                     while this was being opened: {now}. Nothing was changed or attached \
+                     to; run ws open again",
+                    self.session, self.path
+                ));
+            }
+        }
         let Some(registry) = registry else {
             return Ok(());
         };
@@ -208,6 +241,8 @@ struct Tab {
 struct Already {
     entry: Entry,
     line: String,
+    /// A task `--run` named: nothing here starts it, and that is said.
+    unrun: Option<String>,
 }
 
 /// A herdr-core shell to make. Only this kind can hold lines to type, and each is typed
@@ -221,6 +256,9 @@ struct HcCreate {
     notes: Vec<String>,
     /// The lines typed into the new shell, in order: POSIX syntax, for a POSIX shell.
     typed: Vec<String>,
+    /// The shell herdr-core's configuration says a new terminal runs, when there are
+    /// lines to type: what `hc run` says it started must be that.
+    shell: Option<String>,
 }
 
 /// A herdr-core shell to attach to. It has no field for a line or a command: nothing is
@@ -377,6 +415,7 @@ fn common(facts: &Facts, held_as: Option<String>) -> Result<(Entry, String, Pref
         path: path.to_string(),
         held_as,
         also: facts.also.clone(),
+        owned: false,
     };
     let registry = match &facts.registry {
         Ok(registry) => registry.as_ref(),
@@ -492,8 +531,9 @@ fn zellij(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
             return Err(not_ours("this zellij session,", &name, &path, None));
         }
         return Ok(Plan(Inner::Already(Already {
-            entry,
+            entry: entry.owned(),
             line: format!("already in {name} ({path})"),
+            unrun: open.run.clone(),
         })));
     }
     let inside = inside.is_some();
@@ -521,6 +561,7 @@ fn zellij(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
         }
         let editor = preferences.editor;
         let path = facts.path.clone();
+        let entry = entry.owned();
         return Ok(Plan(if state == "exited" {
             Inner::ZellijResurrect(ZellijResurrect {
                 entry,
@@ -651,8 +692,9 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                 return Err(not_ours("this herdr-core terminal,", &name, &path, None));
             }
             Ok(Plan(Inner::Already(Already {
-                entry,
+                entry: entry.owned(),
                 line: format!("already in {name} ({path})"),
+                unrun: open.run.clone(),
             })))
         }
         // A live terminal of the name that nothing records as this project's: said as
@@ -680,6 +722,26 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                     Some(&format!("hc attach {name}")),
                 ));
             }
+            // Attached to by its address, so the address must be one: this core's own
+            // form, and not also the name of another live terminal (`hc attach t7`
+            // would then have two readings, and which herdr-core takes is not
+            // documented).
+            if !sessions::local_address(&session.address) {
+                return refuse(format!(
+                    "the herdr-core terminal {name} is at {}, which is not a terminal's \
+                     address on this core as herdr-core gives the form (t7): it is not \
+                     attached to. If it is yours, attach to it yourself (hc attach {name})",
+                    session.address
+                ));
+            }
+            if name != session.address && live.contains_key(&session.address) {
+                return refuse(format!(
+                    "the herdr-core terminal {name} is at {0}, and another live terminal is \
+                     named {0}: `hc attach {0}` could mean either, so nothing was attached \
+                     to. Attach to it yourself (hc attach {name})",
+                    session.address
+                ));
+            }
             notes.push(format!(
                 "attaching to {name}: the running shell, as you left it"
             ));
@@ -687,7 +749,7 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                 notes.push("  (--run types its task only when a workspace is created)".to_string());
             }
             Ok(Plan(Inner::HcAttach(HcAttach {
-                entry,
+                entry: entry.owned(),
                 name,
                 address: session.address.clone(),
                 path: facts.path.clone(),
@@ -696,6 +758,7 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
         }
         None => {
             let mut typed = Vec::new();
+            let mut shell = None;
             if let Some(editor) = &preferences.editor {
                 typed.push(posix_join(&[
                     "export".to_string(),
@@ -716,7 +779,7 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                            bash, sh, dash, ksh) in herdr-core's config.toml, or open without \
                            --run and with no editor preference. Nothing was recorded or created";
                 match &facts.hc_shell {
-                    Shell::Posix(_) => {}
+                    Shell::Posix(name) => shell = Some(name.clone()),
                     Shell::Other(shell) => {
                         return refuse(format!(
                             "{what} into the new herdr-core shell, and herdr-core starts \
@@ -737,6 +800,7 @@ fn herdr_core(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
                 path: facts.path.clone(),
                 notes,
                 typed,
+                shell,
             })))
         }
     }

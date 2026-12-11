@@ -434,6 +434,52 @@ fn a_writer_that_arrives_before_the_replacement_is_seen_and_merged_with() {
     );
 }
 
+/// The caller's check is asked again on every read the transaction makes, so a
+/// precondition on what the registry holds (an attach rests on the workspace's own entry
+/// being there) is held against the registry as it is when it is written, not as it was
+/// when the open was decided: an entry another writer removed in between is not written
+/// back. Here the other writer replaces the file, without the entry, after the first
+/// look; the second look's check sees that and stops the transaction.
+#[test]
+fn a_precondition_is_asked_again_of_the_registry_as_it_is_when_written() {
+    let (_world, file) = scratch("precondition");
+    record(&file, "alpha-0a1b2c", "/alpha").unwrap();
+    record(&file, "beta-111111", "/beta").unwrap();
+    let without_alpha = "{\n \"version\": 1,\n \"workspaces\": {\n  \"beta-111111\": {\n   \"path\": \"/beta\",\n   \"opened\": \"2026-12-01T10:00:00+00:00\"\n  }\n }\n}\n";
+    let checks = std::cell::Cell::new(0);
+    let still_there = |registry: Option<&registry::Registry>| {
+        checks.set(checks.get() + 1);
+        match registry.and_then(|registry| registry.path_of("alpha-0a1b2c")) {
+            Some(Some("/alpha")) => Ok(()),
+            _ => Err("the entry is gone".to_string()),
+        }
+    };
+    let said = registry::record_at(
+        &file,
+        "alpha-0a1b2c",
+        "/alpha",
+        WHEN,
+        &still_there,
+        &mut |attempt| {
+            if attempt == 1 {
+                std::fs::write(&file, without_alpha).unwrap();
+            }
+        },
+    );
+    assert_eq!(said, Err("the entry is gone".to_string()));
+    assert_eq!(
+        checks.get(),
+        2,
+        "asked on the first read and again on the second"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        without_alpha,
+        "the entry was written back"
+    );
+    assert_eq!(left_in(file.parent().unwrap()), ["workspaces.json"]);
+}
+
 #[test]
 fn a_registry_that_keeps_changing_is_not_replaced_unseen() {
     let (_world, file) = scratch("exhausted");

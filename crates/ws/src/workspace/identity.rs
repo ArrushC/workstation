@@ -230,6 +230,75 @@ pub fn established(asked: Option<&OsStr>, project: &Path) -> Result<(), String> 
     }
 }
 
+/// The Windows boundary for one open, whole: the path as it is held (with the form it
+/// was asked for in) and the path it resolves to must each be inside it. A path that is
+/// local, short and plain as held is still refused when what it resolves to is not (a
+/// link to a network drive, to a share, to something 260 units long): the session name
+/// is made from the resolved path. `drive` says what kind of drive a root (`X:\`) is;
+/// the program hands in the system's own answer, a test hands in its own.
+///
+/// Text only, like `windows_boundary`, so it is the same on every system.
+pub fn windows_boundary_of_open(
+    asked: Option<&str>,
+    held: &str,
+    resolved: &str,
+    here: &str,
+    drive: &dyn Fn(&str) -> Drive,
+) -> Result<(), String> {
+    let kind = |path: &str| match path.get(..3) {
+        Some(root) if root.ends_with(":\\") => drive(root),
+        _ => Drive::Unknown,
+    };
+    windows_boundary(asked, held, here, kind(held))
+        .map_err(|why| format!("{held} is not opened as a workspace: {why}"))?;
+    if resolved != held {
+        windows_boundary(None, resolved, here, kind(resolved)).map_err(|why| {
+            format!("{held} is not opened as a workspace: as resolved ({resolved}), {why}")
+        })?;
+    }
+    Ok(())
+}
+
+/// `established` for an open: the path as held, and what it resolves to (the facts an
+/// open is decided on; `open::gather` calls this and nothing else for the boundary). On
+/// Windows this is `windows_boundary_of_open` with the system's own answer for a drive.
+pub fn established_for_open(
+    asked: Option<&OsStr>,
+    held: &Path,
+    resolved: &Path,
+) -> Result<(), String> {
+    let text = |path: &Path| {
+        path.to_str().map(str::to_string).ok_or_else(|| {
+            format!(
+                "{} is not a Unicode path: it cannot be recorded faithfully in the registry, \
+                 so it is not opened as a workspace",
+                path.display()
+            )
+        })
+    };
+    let (held, resolved) = (text(held)?, text(resolved)?);
+    #[cfg(windows)]
+    {
+        let here = std::env::current_dir()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default();
+        let asked = match asked {
+            Some(asked) => Some(
+                asked
+                    .to_str()
+                    .ok_or_else(|| "the path asked for is not Unicode".to_string())?,
+            ),
+            None => None,
+        };
+        windows_boundary_of_open(asked, &held, &resolved, &here, &drive_of)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (asked, held, resolved);
+        Ok(())
+    }
+}
+
 /// A project's session name.
 pub fn of(project: &Project) -> Result<String, String> {
     session_name(&project.path, &project.label())
