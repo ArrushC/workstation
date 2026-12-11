@@ -3562,7 +3562,7 @@ settings.
 | Linux's interpreter resolution selects pwndbg's bundled Python, not the pinned one | Phase 2.7, which removes the dependency altogether |
 | `tool-env-win` asks for a bare `python` | Phase 3 |
 | `pull.rebase` against preserved local changes stops the update's pull | Phase 4, the native update |
-| The Windows `unzip` failure in CI | a CI infrastructure issue of its own |
+| The Windows `unzip` failure in CI | a CI infrastructure issue of its own. **Resolved 2026-12-11 (#231, `e52982c`): "The CI infrastructure finding, resolved", below** |
 
 - **Which Python a forwarded command runs under on Linux.** The binary asks mise for
   `python3`. On both Linux hosts that names the Python bundled with pwndbg (3.13.11),
@@ -4413,6 +4413,41 @@ named tests fail.
 | Other members of the creation answer (`state`, `cwd`, `machine`) are not read | kept: nothing in the documentation at hand says what they would contradict |
 
 These last corrections were not reviewed again; each is small and has a test.
+
+### The CI infrastructure finding, resolved (#231, 2026-12-11)
+
+After the corrections above the Windows Rust job stopped in setup on seven attempts over
+four commits, so the owner authorised a separate, repository-only correction.
+
+- **Cause, verified.** `jdx/mise-action@v4` was the same commit in every run (`c2a8761`,
+  v4.3.0); it unpacks mise's Windows zip with a bare `unzip` from PATH. Every job on
+  runner image `20261129.326.1` found `C:\Program Files\Git\usr\bin\unzip.exe`; every
+  job on `20261207.335.1` failed with "Unable to locate executable file: unzip". A
+  diagnostic step on the new image showed that directory still on PATH and holding no
+  `unzip.exe`: absent, not unreachable. The intermittent failures recorded earlier were
+  jobs that landed on the new image during its rollout. Not established: why the
+  image's Git no longer ships it.
+- **Correction.** `jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834` (v5.1.0, the
+  first release that extracts with PowerShell's `Expand-Archive`) in the steps that run
+  on Windows: `ws-ci.yml`, `ws-compat.yml`, `disk-budget.yml`'s Windows job, `lint.yml`'s
+  `dependency-environments` (#231, merged as `e52982c`), and `ws-release.yml`'s `test`
+  job (in #230, approved by the owner: a release input, inside the 0.1.16 bump). The
+  mise version pin, the action's signed-checksum verification and every test are as they
+  were. Not a later v5: v5.1.1 stops exporting the job's token to later steps and v5.4.0
+  moves mise's data directory on Windows runners. Linux-only steps stay at `@v4`.
+- **Verified on the new image:** mise installed through `Expand-Archive`, the zip
+  verified against signed checksums, and the Rust suite run on Windows (24 test binaries
+  on `main`'s tree); `dependency-environments` and disk-budget's Windows jobs pass.
+  `ws-compat.yml`'s `production-pin` job runs only when the pin changes: it is first
+  exercised by the 0.1.16 pin PR.
+- **Maintenance requirement.** The action is pinned by commit, and nothing in the
+  repository bumps a commit-pinned action (`bump-versions.sh` does not touch workflows;
+  there is no dependabot): moving it to a newer release is a change by hand, to all five
+  steps together, read against that release's notes (v5.1.1 and v5.4.0 change behaviour
+  these workflows rely on).
+- An independent review verified the revisions (source and built `dist`), the logs and
+  the release-input list from primary sources, and found the `lint.yml` leg, which had
+  been missed.
 
 ### Limits
 

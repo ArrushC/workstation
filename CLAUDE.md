@@ -22,6 +22,9 @@
 - **Checks:** `mise run lint` (`scripts/check-invariants.sh`; CI and the pre-commit hook run it; `tasks/lint`
   checks the worktree it is run from via `scripts/lib/lint-root.sh`, mise's own checks still read the live config) and
   `bash scripts/check-templates.sh`. Add a check for any new mechanically checkable rule.
+- **mise-action:** the steps that run on Windows use `jdx/mise-action` at v5.1.0 by commit (the hosted
+  image has no `unzip`, which v4 needs); Linux-only steps stay `@v4`. Nothing bumps the commit pin: change
+  it by hand, every Windows-reaching step together (v5.1.1 and v5.4.0 change behaviour the jobs rely on).
 - **CI scope:** `lint.yml`'s `scope` job runs `scripts/ci-scope.sh` on the changed paths; every other job reads
   its output (`!= 'false'` under `!cancelled()`, so a failed scope job runs everything). A test that starts
   reading a new path gets that path in its scope plus a case in `scripts/test-ci-scope.sh`; an unlisted path

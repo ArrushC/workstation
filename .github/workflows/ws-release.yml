@@ -88,7 +88,14 @@ jobs:
           python-version: '3.13'
       # As in ws-ci.yml: the native_hook tests run the hook wrappers under the real, pinned
       # mise on both platforms and fail rather than skip without it.
-      - uses: jdx/mise-action@v4
+      # mise-action at v5.1.0, by its commit: the first release that unpacks mise's zip with
+      # PowerShell's Expand-Archive on Windows. v4 runs a bare `unzip`, and the hosted
+      # Windows image no longer has one (from image 20261207.335 Git's usr\bin, still on
+      # PATH, holds no unzip.exe), so every Windows job that sets mise up with this action
+      # stopped there. Not a later v5:
+      # v5.1.1 stops passing the job's token to later steps, v5.4.0 moves mise's data
+      # directory on Windows runners. The mise version and its checksum check are unchanged.
+      - uses: jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834 # v5.1.0
         with:
           version: 2026.12.0
           install: false
