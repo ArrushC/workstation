@@ -11,7 +11,10 @@ and the file after. The time is fixed (the writer's clock is replaced: nothing e
 is touched) and the state directory is a temporary one. Bytes are written as hexadecimal,
 because some of them are not text any JSON reader accepts (a path that is not UTF-8 is
 written by the Python as lone surrogate escapes); `shown` beside each is the same bytes
-for a person to read, where they are text.
+for a person to read, where they are text. `path_code_points` is the path recorded, one
+number a character as the Python holds it: a Unicode code point (above 0xFFFF for a
+character outside the BMP: these are NOT UTF-16 units), or a lone surrogate 0xDC80-0xDCFF
+standing for one byte that was not UTF-8.
 
 A case marked `historical` records what the Python does and the Rust is not to do (the
 owner's decision H4: a registry that is damaged, of another version or of a shape this
@@ -49,6 +52,9 @@ CASES = [
     ("other entries: unknown fields kept, in their order, respelled as the Python spells them",
      '{"version":1,"workspaces":{"b-333333":{"opened":"x","path":"/b","extra":[1,2.50,1e3,true,null,{"k":"v"}],"big":1180591620717411303424},"caf\\u00e9-444444":{"path":"/c/\\ud83d\\ude00"}}}',
      "alpha-0a1b2c", "/home/u/projects/alpha", ""),
+    ("other entries: numbers as the Python respells them, empty values, an entry that is not a table",
+     '{"version":1,"workspaces":{"n-666666":{"path":"/n","a":1e30,"b":1E-7,"c":-0.0,"d":10000000000000000.0,"e":[],"f":{},"g":""},"t-777777":"just text","l-888888":[1,2]}}',
+     "alpha-0a1b2c", "/home/u/projects/alpha", ""),
     ("no workspaces yet", '{"version": 1, "workspaces": {}}\n', "alpha-0a1b2c", "/home/u/projects/alpha", ""),
     ("a name written twice in the file: the later one counts",
      '{"version": 1, "workspaces": {"d-555555": {"path": "/first"}, "d-555555": {"path": "/second"}}}\n',
@@ -62,6 +68,8 @@ CASES = [
      "alpha-0a1b2c", "/home/u/projects/alpha", "read as a table and rewritten"),
     ("workspaces is text", '{"version": 1, "workspaces": "none"}\n', "alpha-0a1b2c", "/home/u/projects/alpha", "replaced"),
     ("no workspaces key", '{"version": 1}\n', "alpha-0a1b2c", "/home/u/projects/alpha", "a file with no `workspaces` is taken as empty and rewritten"),
+    ("NaN and Infinity in another entry", '{"version": 1, "workspaces": {"x-999999": {"path": "/x", "a": NaN, "b": Infinity, "c": -Infinity}}}\n',
+     "alpha-0a1b2c", "/home/u/projects/alpha", "the Python reads these (they are not JSON) and writes them back: the file it leaves is not JSON either"),
     ("a byte order mark", "\ufeff" + OLD, "alpha-0a1b2c", "/home/u/projects/alpha", "not read (the Python's reader refuses the mark): replaced"),
 ]
 
@@ -89,7 +97,7 @@ def record():
     for name, before, session, path, historical in CASES:
         got, raised, left = after(before, session, path)
         entry = {"case": name, "before": None if before is None else before.encode("utf-8").hex(),
-                 "session": session, "path_utf16_units": [ord(c) for c in path], "opened": WHEN,
+                 "session": session, "path_code_points": [ord(c) for c in path], "opened": WHEN,
                  "after": None if got is None else got.hex(), "raised": raised, "left_in_the_directory": left}
         if got is not None:
             entry["shown"] = got.decode("ascii")   # the writer's output is always ASCII: a failure here is a finding

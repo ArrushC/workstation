@@ -9,7 +9,7 @@ list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>
 --session	alpha-<digits>	--new-session-with-layout	<ROOT>/state/workspaces/alpha-<digits>.kdl	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- written: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {
@@ -19,9 +19,9 @@ query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.co
   }
  }
 }
---- written: state/workspaces/ (mode 755)
+--- written: state/workspaces/ (mode: 777 less the umask)
 (a directory)
---- written: state/workspaces/alpha-<digits>.kdl (mode 644)
+--- written: state/workspaces/alpha-<digits>.kdl (mode: 666 less the umask)
 layout {
     cwd "<ROOT>/home/projects/alpha"
     tab {

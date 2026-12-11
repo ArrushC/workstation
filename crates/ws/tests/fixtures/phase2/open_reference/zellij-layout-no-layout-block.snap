@@ -1,4 +1,5 @@
 # ws "open" "alpha"
+# not a requirement on the Rust as it stands: the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded
 exit: 1
 --- stderr
 ws: <ROOT>/home/.config/zellij/layouts/dev.kdl: no `layout {` block
@@ -6,7 +7,7 @@ ws: <ROOT>/home/.config/zellij/layouts/dev.kdl: no `layout {` block
 list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- written: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

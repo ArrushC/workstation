@@ -1,5 +1,5 @@
 # ws "open" "alpha"
-# historical: what the Python did, not what the Rust is to do: the registry entry of another existing directory is taken over without a word. Decided (H10): refused, naming both
+# not a requirement on the Rust as it stands: the registry entry of another existing directory is taken over without a word. Decided (H10): refused, naming both
 exit: 0
 --- stdout
 creating alpha-<digits> in <ROOT>/home/projects/alpha: a herdr-core shell (ctrl+\ detaches; it keeps running)
@@ -9,7 +9,7 @@ run	--bg	--keep	--no-parent	--name	alpha-<digits>	--cwd	<ROOT>/home/projects/alp
 attach	--history	1000	alpha-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- changed: state/workspaces.json (mode 644)
+--- changed: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

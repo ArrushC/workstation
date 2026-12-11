@@ -34,6 +34,8 @@ enum On {
     Unix,
     /// Everything that does not need a session holder, on each OS in its own record.
     Both,
+    /// What only Windows shows.
+    Windows,
 }
 
 struct Case {
@@ -41,7 +43,7 @@ struct Case {
     args: &'static [&'static str],
     setup: fn(&World),
     on: On,
-    /// Empty, or why the Rust is not to do what this record shows.
+    /// Empty, or what in this record the Rust is not to reproduce, and what was decided.
     historical: &'static str,
 }
 
@@ -135,9 +137,15 @@ fn hc_empty(world: &World) {
     hc(world, &[]);
 }
 
+/// alpha's terminal is live, and the registry has alpha's name for alpha's directory (as
+/// every workspace the Python opened has: it records before it creates).
 fn hc_alpha_running(world: &World) {
-    let name = hc_name(world, "home/projects/alpha", "alpha");
-    hc(world, &[(&name, "t3"), ("main", "t1")]);
+    hc_live_without_a_record(world);
+    let name = session(world, "home/projects/alpha", "alpha");
+    registry(
+        world,
+        &[(&name, "home/projects/alpha", "2026-12-01T10:00:00+00:00")],
+    );
 }
 
 fn hc_alpha_current(world: &World) {
@@ -228,10 +236,46 @@ fn hc_name_recorded_for_another(world: &World) {
 /// A terminal of this project's name is live and the registry knows nothing of it (as one
 /// `hcs` made would be).
 fn hc_live_without_a_record(world: &World) {
-    hc_alpha_running(world);
+    let name = hc_name(world, "home/projects/alpha", "alpha");
+    hc(world, &[(&name, "t3"), ("main", "t1")]);
 }
 
-const DEV_LAYOUT: &str = include_str!("../../../dotfiles/config/zellij/layouts/dev.kdl");
+fn hc_name_recorded_for_a_missing_directory(world: &World) {
+    hc_empty(world);
+    let name = session(world, "home/projects/alpha", "alpha");
+    registry(
+        world,
+        &[(&name, "elsewhere/gone", "2026-12-01T10:00:00+00:00")],
+    );
+}
+
+fn hc_ls_does_not_answer(world: &World) {
+    hc_empty(world);
+    world.write(
+        "fake/hc.rules",
+        "ls --json\thc-ls.json\t0\t\t7000\nrun --bg\thc-run.json\t0\n",
+    );
+}
+
+fn hc_attach_fails(world: &World) {
+    hc_alpha_running(world);
+    world.write("fake/hc.rules", "ls --json\thc-ls.json\t0\nattach \t\t3\n");
+}
+
+fn hc_run_fails_saying_nothing(world: &World) {
+    hc_empty(world);
+    world.write("fake/hc.rules", "ls --json\thc-ls.json\t0\nrun --bg\t\t1\n");
+}
+
+fn hc_and_a_person(world: &World) {
+    hc_alpha_running(world);
+    world.project("home/projects/group/alpha");
+    world.person(&["group/alpha"], "");
+}
+
+/// The `dev` layout as it was shipped when these records were made: a copy, so that a
+/// later edit to the dotfile does not move records that can no longer be made again.
+const DEV_LAYOUT: &str = include_str!("fixtures/phase2/dev-layout.kdl");
 
 fn zellij(world: &World, sessions: &str) {
     base(world);
@@ -368,11 +412,86 @@ fn layout_block_open(world: &World) {
     );
 }
 
-fn zellij_alpha(world: &World, rest: &str) {
+fn zellij_alpha_unrecorded(world: &World, rest: &str) {
     let name = session(world, "home/projects/alpha", "alpha");
     zellij(
         world,
         &format!("other [Created 1m ago]\n{name} [Created 2h ago]{rest}\n"),
+    );
+}
+
+/// alpha's session is there, and the registry has its name for alpha's directory.
+fn zellij_alpha(world: &World, rest: &str) {
+    zellij_alpha_unrecorded(world, rest);
+    let name = session(world, "home/projects/alpha", "alpha");
+    registry(
+        world,
+        &[(&name, "home/projects/alpha", "2026-12-01T10:00:00+00:00")],
+    );
+}
+
+fn zellij_live_without_a_record(world: &World) {
+    zellij_alpha_unrecorded(world, "");
+}
+
+fn zellij_list_fails(world: &World) {
+    zellij_empty(world);
+    world.write("fake/zellij.rules", "list-sessions\t\t1\n");
+}
+
+fn zellij_layout_preference(world: &World) {
+    zellij_empty(world);
+    world.write("cfg/projects.toml", "layout = \"ops\"\neditor = \"hx\"\n");
+}
+
+fn zellij_config_dir(world: &World) {
+    zellij_empty(world);
+    world.write(
+        "elsewhere/zj/layouts/dev.kdl",
+        "layout {\n    pane name=\"editor\"\n}\n",
+    );
+    env(world, "ZELLIJ_CONFIG_DIR=<ROOT>/elsewhere/zj");
+    startup(world, "startup = { editor = \"hx\" }");
+}
+
+fn zellij_inside_its_own(world: &World) {
+    zellij_alpha(world, "");
+    env(world, "ZELLIJ=0");
+    let name = session(world, "home/projects/alpha", "alpha");
+    env(world, &format!("ZELLIJ_SESSION_NAME={name}"));
+}
+
+fn zellij_create_background_fails(world: &World) {
+    zellij_inside_creating(world);
+    world.write(
+        "fake/zellij.rules",
+        "list-sessions\tzellij-ls.txt\t0\n--create-background\t\t4\n",
+    );
+}
+
+fn zellij_startup_not_a_table(world: &World) {
+    zellij_empty(world);
+    startup(world, "startup = \"hx\"");
+}
+
+fn layout_pane_in_a_block_comment(world: &World) {
+    layout(
+        world,
+        "layout {\n    tab {\n        /*\n        pane name=\"editor\" size=\"10%\"\n        */\n        pane name=\"editor\"\n    }\n}\n",
+    );
+}
+
+fn layout_attribute_with_a_slash(world: &World) {
+    layout(
+        world,
+        "layout {\n    tab {\n        pane name=\"editor\" cwd=\"/srv/x\"\n    }\n}\n",
+    );
+}
+
+fn layout_crlf(world: &World) {
+    layout(
+        world,
+        "layout {\r\n    tab {\r\n        pane name=\"editor\"\r\n    }\r\n}\r\n",
     );
 }
 
@@ -532,6 +651,52 @@ fn a_name_that_is_not_utf8(world: &World) {
 #[cfg(not(unix))]
 fn a_name_that_is_not_utf8(world: &World) {
     base(world);
+}
+
+fn wezterm_fails(world: &World) {
+    in_wezterm(world);
+    world.write("fake/wezterm.exit", "2\n");
+}
+
+fn hand_back_file_has_a_line(world: &World) {
+    base(world);
+    world.write("out/ws-out", "insert\tearlier\n");
+}
+
+fn broken_preferences(world: &World) {
+    base(world);
+    world.write("cfg/projects.toml", "editor = \"hx\nroots = [\n");
+}
+
+fn editor_fails(world: &World) {
+    base(world);
+    world.write("fake/ws-test-editor.exit", "3\n");
+}
+
+fn no_zoxide(world: &World) {
+    base(world);
+    for name in ["zoxide", "zoxide.exe"] {
+        let _ = std::fs::remove_file(world.root.join("bin").join(name));
+    }
+}
+
+fn at_a_terminal_without_fzf(world: &World) {
+    base(world);
+    world.write("tty", "");
+}
+
+fn picks_what_matches_nothing(world: &World) {
+    picking(world, "!none");
+}
+
+fn windows_with_session_holders(world: &World) {
+    both(world);
+    env(world, "WS_MUX=hc");
+}
+
+fn from_home(world: &World) {
+    base(world);
+    from(world, "home");
 }
 
 fn from(world: &World, place: &str) {
@@ -715,14 +880,21 @@ const CASES: &[Case] = &[
         ["alpha", "--editor", "nvim", "--run", "dev"],
         hc_empty,
         On::Unix,
-        "the lines are typed into the terminal of that NAME, found by name after the create, and are quoted for a POSIX shell whatever shell the terminal runs. Decided: only into the terminal this run created, and only for a shell whose syntax is established"
+        "typed by name and quoted for a POSIX shell. The text typed is the reference; where it goes and when is decided otherwise: only into the terminal this run created, and only for a shell whose syntax is established"
     ),
-    case!("hc-create-from-preferences", ["alpha"], hc_prefs, On::Unix),
+    case!(
+        "hc-create-from-preferences",
+        ["alpha"],
+        hc_prefs,
+        On::Unix,
+        "typed by name and quoted for a POSIX shell (as `hc-create-editor-and-task`). The text typed is the reference; where it goes and when is decided otherwise: only into the terminal this run created, and only for a shell whose syntax is established"
+    ),
     case!(
         "hc-create-editor-with-a-quote",
         ["alpha"],
         hc_editor_quote,
-        On::Unix
+        On::Unix,
+        "typed by name and quoted for a POSIX shell (as `hc-create-editor-and-task`). The text typed is the reference; where it goes and when is decided otherwise: only into the terminal this run created, and only for a shell whose syntax is established"
     ),
     case!(
         "hc-create-task-with-spaces-and-a-dash",
@@ -756,14 +928,14 @@ const CASES: &[Case] = &[
         ["alpha"],
         hc_inside_another,
         On::Unix,
-        "the open is refused after the registry was written. Decided (H7): a refused open is not recorded"
+        "the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded"
     ),
     case!(
         "hc-inside-and-none-yet",
         ["beta tools"],
         hc_inside_creating,
         On::Unix,
-        "as above: recorded, then refused"
+        "the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded"
     ),
     case!(
         "hc-run-fails",
@@ -805,7 +977,35 @@ const CASES: &[Case] = &[
         ["alpha"],
         hc_live_without_a_record,
         On::Unix,
-        "a live terminal of the name is attached to with no evidence it is this project's. Decided (H10): not adopted; the ambiguity is reported"
+        "a live terminal of the name is attached to though the registry has no entry saying it is this project's. Decided (H10): not adopted; the ambiguity is reported"
+    ),
+    case!(
+        "hc-name-recorded-for-a-missing-directory",
+        ["alpha"],
+        hc_name_recorded_for_a_missing_directory,
+        On::Unix,
+        "the entry of a directory that is no longer there is taken over. Decided (H10): never taken over; refused when ownership cannot be established"
+    ),
+    case!(
+        "hc-ls-does-not-answer",
+        ["alpha"],
+        hc_ls_does_not_answer,
+        On::Unix,
+        "a session query that does not answer in five seconds is read as `no sessions` and a create is attempted. Decided: Unknown is never permission to create"
+    ),
+    case!("hc-attach-fails", ["alpha"], hc_attach_fails, On::Unix),
+    case!(
+        "hc-run-fails-saying-nothing",
+        ["alpha"],
+        hc_run_fails_saying_nothing,
+        On::Unix
+    ),
+    case!(
+        "hc-pick-with-states",
+        [],
+        hc_and_a_person,
+        On::Unix,
+        "the rows, their order and their state words are the reference; the picker's command line is not (as `pick-one`)"
     ),
     case!("hc-cd-flag", ["alpha", "--cd"], hc_empty, On::Unix),
     case!("hc-tab-flag", ["alpha", "--tab"], hc_and_wezterm, On::Unix),
@@ -847,14 +1047,14 @@ const CASES: &[Case] = &[
         ["alpha"],
         zellij_startup_no_layout_file,
         On::Unix,
-        "refused after the registry was written (H7)"
+        "the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded"
     ),
     case!(
         "zellij-startup-no-such-pane",
         ["alpha"],
         zellij_startup_no_such_pane,
         On::Unix,
-        "refused after the registry was written (H7)"
+        "the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded"
     ),
     case!(
         "zellij-startup-quote-never-closed",
@@ -902,7 +1102,8 @@ const CASES: &[Case] = &[
         "zellij-layout-name-only-in-a-comment",
         ["alpha"],
         layout_name_only_in_a_comment,
-        On::Unix
+        On::Unix,
+        "the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded"
     ),
     case!(
         "zellij-layout-commented-before-the-real-one",
@@ -914,19 +1115,22 @@ const CASES: &[Case] = &[
         "zellij-layout-name-only-in-a-swap-layout",
         ["alpha"],
         layout_name_only_in_a_swap_layout,
-        On::Unix
+        On::Unix,
+        "the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded"
     ),
     case!(
         "zellij-layout-no-layout-block",
         ["alpha"],
         layout_no_layout_block,
-        On::Unix
+        On::Unix,
+        "the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded"
     ),
     case!(
         "zellij-layout-pane-closed-on-its-line",
         ["alpha"],
         layout_pane_closed_on_its_line,
-        On::Unix
+        On::Unix,
+        "the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded"
     ),
     case!(
         "zellij-layout-block-open",
@@ -972,6 +1176,68 @@ const CASES: &[Case] = &[
         On::Unix
     ),
     case!("zellij-no-exec", ["alpha"], zellij_no_exec, On::Unix),
+    case!(
+        "zellij-live-session-without-a-record",
+        ["alpha"],
+        zellij_live_without_a_record,
+        On::Unix,
+        "a live session of the name is attached to though the registry has no entry saying it is this project's. Decided (H10): not adopted; the ambiguity is reported"
+    ),
+    case!(
+        "zellij-list-fails",
+        ["alpha"],
+        zellij_list_fails,
+        On::Unix,
+        "a session query that fails is read as `no sessions` and a create is attempted. Decided: Unknown is never permission to create"
+    ),
+    case!(
+        "zellij-layout-preference",
+        ["alpha"],
+        zellij_layout_preference,
+        On::Unix
+    ),
+    case!("zellij-config-dir", ["alpha"], zellij_config_dir, On::Unix),
+    case!(
+        "zellij-layout-path-not-a-file",
+        ["alpha", "--layout", "~/nowhere.kdl", "--run", "dev"],
+        zellij_empty,
+        On::Unix,
+        "the refusal is the reference; that the registry was already written is not (H7)"
+    ),
+    case!(
+        "zellij-inside-its-own-session",
+        ["alpha"],
+        zellij_inside_its_own,
+        On::Unix
+    ),
+    case!(
+        "zellij-create-background-fails",
+        ["beta tools"],
+        zellij_create_background_fails,
+        On::Unix
+    ),
+    case!(
+        "zellij-startup-not-a-table",
+        ["alpha"],
+        zellij_startup_not_a_table,
+        On::Unix,
+        "a `startup` that is not a table is passed over in silence. Decided (H9): a preference of the wrong type refuses the open, naming the key"
+    ),
+    case!(
+        "zellij-layout-pane-in-a-block-comment",
+        ["alpha"],
+        layout_pane_in_a_block_comment,
+        On::Unix,
+        "a pane inside a comment that runs over several lines is taken for the pane, and the real one is left alone. Decided: a layout that cannot be transformed with confidence is refused"
+    ),
+    case!(
+        "zellij-layout-attribute-with-a-slash",
+        ["alpha"],
+        layout_attribute_with_a_slash,
+        On::Unix,
+        "a pane with any `/` after its name on the line is not found (the pattern stops at one), and the registry was already written (H7). Recorded as it is; whether such a pane is to be supported is for the implementation's plan"
+    ),
+    case!("zellij-layout-crlf", ["alpha"], layout_crlf, On::Unix),
     // --- which holds workspaces ---------------------------------------------------------
     case!("mux-both-is-hc", ["alpha"], both, On::Unix),
     case!(
@@ -1022,7 +1288,7 @@ const CASES: &[Case] = &[
         ["latin1", "--cd"],
         a_name_that_is_not_utf8,
         On::Unix,
-        "the Python records the path first, with a lone surrogate escape (not text a strict JSON reader accepts), and then stops with a traceback when it comes to print it. Decided (H5): a path that cannot be represented faithfully is refused before anything is written"
+        "the Python records the path first, with a lone surrogate escape (not text a strict JSON reader accepts), and then stops with a traceback when it comes to write the hand-back, leaving that file empty. Decided (H5): a path that cannot be represented faithfully is refused before anything is written"
     ),
     case!("tab-wezterm", ["alpha", "--tab"], in_wezterm, On::Both),
     case!(
@@ -1049,6 +1315,30 @@ const CASES: &[Case] = &[
         ["alpha", "--tab", "--cd"],
         in_wezterm,
         On::Both
+    ),
+    case!(
+        "tab-spawn-fails",
+        ["alpha", "--tab"],
+        wezterm_fails,
+        On::Both
+    ),
+    case!(
+        "cd-hand-back-file-has-a-line",
+        ["alpha", "--cd"],
+        hand_back_file_has_a_line,
+        On::Both
+    ),
+    case!(
+        "cd-broken-preferences",
+        ["alpha", "--cd"],
+        broken_preferences,
+        On::Both
+    ),
+    case!(
+        "windows-session-holders-are-not-used",
+        ["alpha"],
+        windows_with_session_holders,
+        On::Windows
     ),
     // --- which project a word is --------------------------------------------------------
     case!(
@@ -1126,16 +1416,80 @@ const CASES: &[Case] = &[
         zoxide_names_a_subdirectory,
         On::Both
     ),
-    case!("word-empty", ["", "--cd"], base, On::Both),
+    case!("word-empty-is-no-word", ["", "--cd"], base, On::Both),
+    case!(
+        "word-only-in-a-parent-directory",
+        ["group", "--cd"],
+        base,
+        On::Both
+    ),
+    case!(
+        "word-absolute-path",
+        ["<ROOT>/home/projects/alpha/src", "--cd"],
+        base,
+        On::Both
+    ),
+    case!(
+        "word-a-file",
+        ["<ROOT>/home/projects/alpha/.git/HEAD", "--cd"],
+        base,
+        On::Both
+    ),
+    case!("word-tilde-alone", ["~", "--cd"], base, On::Both),
+    case!("word-session-name", ["<ALPHA>", "--cd"], base, On::Both),
+    case!(
+        "word-backslash",
+        ["projects\\alpha", "--cd"],
+        from_home,
+        On::Both
+    ),
+    case!(
+        "word-no-zoxide",
+        ["nothing-like-it", "--cd"],
+        no_zoxide,
+        On::Both
+    ),
+    case!(
+        "preview-with-no-project",
+        ["--preview"],
+        base,
+        On::Both,
+        "a traceback. Decided (H1): a usage error, exit 2"
+    ),
     // --- the picker ---------------------------------------------------------------------
-    case!("pick-one", ["--cd"], picks_the_nested_one, On::Both),
+    case!(
+        "pick-one",
+        ["--cd"],
+        picks_the_nested_one,
+        On::Both,
+        "what is offered, in what order, and what is then opened are the reference. The picker's own command line is not: the Python gives each row its path as a hidden first field and reads that back; decided: rows are numbered and only a row that was offered is read back (`ui::fzf_row`)"
+    ),
     case!(
         "pick-among-candidates",
         ["alpha", "--cd"],
         picks_the_nested_one,
+        On::Both,
+        "what is offered, in what order, and what is then opened are the reference. The picker's own command line is not: the Python gives each row its path as a hidden first field and reads that back; decided: rows are numbered and only a row that was offered is read back (`ui::fzf_row`)"
+    ),
+    case!(
+        "pick-cancelled",
+        ["--cd"],
+        picks_nothing,
+        On::Both,
+        "what is offered, in what order, and what is then opened are the reference. The picker's own command line is not: the Python gives each row its path as a hidden first field and reads that back; decided: rows are numbered and only a row that was offered is read back (`ui::fzf_row`)"
+    ),
+    case!(
+        "pick-nothing-matches",
+        ["--cd"],
+        picks_what_matches_nothing,
         On::Both
     ),
-    case!("pick-cancelled", ["--cd"], picks_nothing, On::Both),
+    case!(
+        "pick-no-fzf-at-a-terminal",
+        ["--cd"],
+        at_a_terminal_without_fzf,
+        On::Both
+    ),
     case!(
         "pick-a-path-never-offered",
         ["--cd"],
@@ -1154,6 +1508,7 @@ const CASES: &[Case] = &[
         prefs_editor_from_visual,
         On::Both
     ),
+    case!("prefs-editor-fails", ["--prefs"], editor_fails, On::Both),
     case!(
         "prefs-wins-over-everything",
         ["--prefs", "--list", "alpha", "--cd"],
@@ -1163,7 +1518,7 @@ const CASES: &[Case] = &[
     // --- the registry -------------------------------------------------------------------
     case!("registry-first-entry", ["alpha", "--cd"], base, On::Both),
     case!(
-        "registry-entries-order-and-fields-kept",
+        "registry-reopened-entry-keeps-its-place",
         ["alpha", "--cd"],
         registry_kept,
         On::Both
@@ -1234,9 +1589,35 @@ const CASES: &[Case] = &[
 
 // --- the transcript -------------------------------------------------------------------
 
-/// `-` and six hexadecimal digits at the end of a word: a session name's hash of a path
-/// that is different in every run (the world's directory is new each time).
-fn settle_digits(text: &str) -> String {
+/// The six digits a session name ends in, for every directory of a world: each is the
+/// hash of that directory's own resolved path, which is new in every run. Only these are
+/// hidden. Digits that are of no directory of the world (a fixture's literal key, or a
+/// name made from the wrong path) stay in the record as they are and are seen.
+fn digits_of(world: &World) -> std::collections::BTreeSet<String> {
+    fn walk(dir: &Path, into: &mut std::collections::BTreeSet<String>) {
+        if let Ok(name) = ws::workspace::identity::session_name(dir, OsStr::new("x")) {
+            into.insert(name[name.len() - 6..].to_string());
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+                walk(&path, into);
+            }
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    for part in ["home", "elsewhere"] {
+        walk(&world.root.join(part), &mut found);
+    }
+    found
+}
+
+/// `-` and six hexadecimal digits at the end of a word, where the digits are one of
+/// `known` (a directory of this world's): `-<digits>`.
+fn settle_digits(text: &str, known: &std::collections::BTreeSet<String>) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -1248,7 +1629,8 @@ fn settle_digits(text: &str) -> String {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
             && bytes
                 .get(at + 7)
-                .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-' && *b != b'_');
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-' && *b != b'_')
+            && known.contains(&text[at + 1..at + 7]);
         if is_digits {
             out.push_str("-<digits>");
             at += 7;
@@ -1262,10 +1644,14 @@ fn settle_digits(text: &str) -> String {
 }
 
 /// A time this run wrote: `"opened": "2026-12-11T09:00:00+00:00"` whose value is not in
-/// the file as it was before. Only a value of exactly that shape is hidden, so a time
-/// written in another form stays in the record and is seen.
+/// the file as it was before. Only a value of exactly that shape, and within a day of
+/// now in UTC, is hidden: a time written in another form, in local time far from UTC, or
+/// made up, stays in the record and is seen.
 fn settle_times(text: &str, before: &str) -> String {
     const KEY: &str = "\"opened\": \"";
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs()) as i64;
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find(KEY) {
@@ -1280,7 +1666,8 @@ fn settle_times(text: &str, before: &str) -> String {
                 .bytes()
                 .enumerate()
                 .all(|(i, b)| matches!(i, 4 | 7 | 10 | 13 | 16 | 19 | 22) || b.is_ascii_digit());
-        if shaped && !before.contains(value) {
+        let recent = shaped && seconds_of(value).is_some_and(|then| (now - then).abs() < 86_400);
+        if recent && !before.contains(value) {
             out.push_str("<now, UTC to the second>");
         } else {
             out.push_str(value);
@@ -1289,6 +1676,26 @@ fn settle_times(text: &str, before: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `2026-12-11T09:08:07+00:00` as seconds since 1970 (the civil-date arithmetic, no
+/// library: this file's own clock check must not lean on the code under test).
+fn seconds_of(stamp: &str) -> Option<i64> {
+    let n = |from: usize, to: usize| stamp.get(from..to)?.parse::<i64>().ok();
+    let (y, m, d, h, min, sec) = (
+        n(0, 4)?,
+        n(5, 7)?,
+        n(8, 10)?,
+        n(11, 13)?,
+        n(14, 16)?,
+        n(17, 19)?,
+    );
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146_097 + doe - 719_468) * 86_400 + h * 3600 + min * 60 + sec)
 }
 
 /// A traceback is the interpreter's, with its own files and line numbers: the first line
@@ -1306,88 +1713,160 @@ fn settle_traceback(err: &str) -> String {
         }
         None => last.to_string(),
     };
+    // (A TypeError's words are the interpreter's own and change between its versions.)
+    let last = match last.strip_prefix("TypeError:") {
+        Some(_) => "TypeError: (the interpreter's own wording)".to_string(),
+        None => last,
+    };
     format!(
         "{}Traceback (most recent call last):\n  (the interpreter's own lines)\n{last}\n",
         &err[..at]
     )
 }
 
-fn shown(content: &Content, before: &str) -> String {
-    match content {
-        Content::Directory => "(a directory)\n".to_string(),
-        Content::Link(target) => format!("(a link to {target})\n"),
-        Content::File(bytes) => match std::str::from_utf8(bytes) {
-            Ok(text) => {
-                let text = settle_times(&settle_digits(text), before);
-                if text.ends_with('\n') || text.is_empty() {
-                    text
-                } else {
-                    format!("{text}\n(no line break at its end)\n")
+/// The process's umask (Linux: from `/proc`), so that a mode is recorded as the rule that
+/// made it and not as what this machine's umask turned it into.
+fn umask() -> Option<u32> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("Umask:"))?;
+    u32::from_str_radix(line.split_whitespace().nth(1)?, 8).ok()
+}
+
+fn mode_words(mode: u32, directory: bool) -> String {
+    if cfg!(not(unix)) {
+        return String::new();
+    }
+    let open = if directory { 0o777 } else { 0o666 };
+    match umask() {
+        Some(mask) if mode == open & !mask => {
+            format!(" (mode: {open:o} less the umask)")
+        }
+        _ => format!(" (mode {mode:o})"),
+    }
+}
+
+struct Settled<'a> {
+    known: &'a std::collections::BTreeSet<String>,
+}
+
+impl Settled<'_> {
+    fn shown(&self, content: &Content, before: &str) -> String {
+        match content {
+            Content::Directory => "(a directory)\n".to_string(),
+            Content::Link(target) => format!("(a link to {target})\n"),
+            Content::File(bytes) if bytes.is_empty() => "(an empty file)\n".to_string(),
+            Content::File(bytes) => match std::str::from_utf8(bytes) {
+                Ok(text) => {
+                    let text = settle_times(&settle_digits(text, self.known), before);
+                    if text.ends_with('\n') {
+                        text
+                    } else {
+                        format!("{text}\n(no line break at its end)\n")
+                    }
                 }
-            }
-            Err(_) => format!("({} bytes, not UTF-8: {bytes:02x?})\n", bytes.len()),
-        },
+                Err(_) => format!("({} bytes, not UTF-8: {bytes:02x?})\n", bytes.len()),
+            },
+        }
+    }
+
+    /// path -> (what is there, shown; its mode; whether it is a directory).
+    fn state(
+        &self,
+        state: &BTreeMap<String, (Content, u32)>,
+        before: &BTreeMap<String, String>,
+    ) -> BTreeMap<String, (String, u32, bool)> {
+        state
+            .iter()
+            .map(|(path, (content, mode))| {
+                let path = settle_digits(path, self.known);
+                let was = before.get(&path).map(String::as_str).unwrap_or("");
+                let shown = self.shown(content, was);
+                (path, (shown, *mode, matches!(content, Content::Directory)))
+            })
+            .collect()
     }
 }
 
-fn text_of(state: &BTreeMap<String, (Content, u32)>, path: &str) -> String {
-    match state.get(path) {
-        Some((Content::File(bytes), _)) => settle_digits(&String::from_utf8_lossy(bytes)),
-        _ => String::new(),
-    }
+/// What one side of a case left, ready to be compared and shown.
+struct Observed {
+    seen: Seen,
+    known: std::collections::BTreeSet<String>,
+    /// The hand-back file is there (it may be empty: `Seen` cannot say).
+    hand_back_there: bool,
 }
 
-fn transcript(case: &Case, before: &BTreeMap<String, (Content, u32)>, seen: &Seen) -> String {
+fn transcript(case: &Case, before: &Observed, after: &Observed) -> String {
+    let known = &after.known;
+    let seen = &after.seen;
     let mut out = String::new();
     let args: Vec<String> = case.args.iter().map(|arg| format!("{arg:?}")).collect();
     out.push_str(&format!("# ws {}\n", args.join(" ")));
     if !case.historical.is_empty() {
         out.push_str(&format!(
-            "# historical: what the Python did, not what the Rust is to do: {}\n",
+            "# not a requirement on the Rust as it stands: {}\n",
             case.historical
         ));
     }
     out.push_str(&format!("exit: {}\n", seen.code));
     let mut part = |title: &str, body: &str| {
-        if !body.is_empty() {
-            out.push_str(&format!("--- {title}\n{body}"));
-            if !body.ends_with('\n') {
-                out.push_str("\n(no line break at its end)\n");
-            }
+        out.push_str(&format!("--- {title}\n{body}"));
+        if !body.ends_with('\n') {
+            out.push_str("\n(no line break at its end)\n");
         }
     };
-    part("stdout", &settle_digits(&seen.out));
-    part("stderr", &settle_traceback(&settle_digits(&seen.err)));
-    part("handed back to the shell", &settle_digits(&seen.hand_back));
+    if !seen.out.is_empty() {
+        part("stdout", &settle_digits(&seen.out, known));
+    }
+    if !seen.err.is_empty() {
+        part(
+            "stderr",
+            &settle_traceback(&settle_digits(&seen.err, known)),
+        );
+    }
+    if !seen.hand_back.is_empty() {
+        part(
+            "handed back to the shell",
+            &settle_digits(&seen.hand_back, known),
+        );
+    } else if after.hand_back_there {
+        part(
+            "handed back to the shell",
+            "(the file is there, and empty)\n",
+        );
+    }
     for (name, calls) in &seen.calls {
-        part(&format!("started: {name}"), &settle_digits(calls));
+        part(&format!("started: {name}"), &settle_digits(calls, known));
     }
     // What is on disk afterwards that was not before, or is different, or is gone. The
-    // case's own switches (`env`, `cwd`, `tty`…) are in both and so are never listed.
-    let settled = |state: &BTreeMap<String, (Content, u32)>| -> BTreeMap<String, (String, u32)> {
-        state
-            .iter()
-            .map(|(path, (content, mode))| {
-                (
-                    settle_digits(path),
-                    (shown(content, &text_of(before, path)), *mode),
-                )
-            })
-            .collect()
-    };
-    let (was, is) = (settled(before), settled(&seen.state));
-    for (path, (content, mode)) in &is {
+    // case's own switches (`env`, `cwd`, `tty`…) are in both and so are never listed. An
+    // empty file is said to be one: a file emptied is a change like any other.
+    let was_text: BTreeMap<String, String> = before
+        .seen
+        .state
+        .iter()
+        .filter_map(|(path, (content, _))| match content {
+            Content::File(bytes) => Some((
+                settle_digits(path, &before.known),
+                settle_digits(&String::from_utf8_lossy(bytes), &before.known),
+            )),
+            _ => None,
+        })
+        .collect();
+    let was = Settled {
+        known: &before.known,
+    }
+    .state(&before.seen.state, &BTreeMap::new());
+    let is = Settled { known }.state(&seen.state, &was_text);
+    for (path, (content, mode, directory)) in &is {
         let title = match was.get(path) {
             None => "written",
-            Some((old, old_mode)) if old != content || old_mode != mode => "changed",
+            Some((old, old_mode, _)) if old != content || old_mode != mode => "changed",
             Some(_) => continue,
         };
-        let mode = if cfg!(unix) {
-            format!(" (mode {mode:o})")
-        } else {
-            String::new()
-        };
-        part(&format!("{title}: {path}{mode}"), content);
+        part(
+            &format!("{title}: {path}{}", mode_words(*mode, *directory)),
+            content,
+        );
     }
     for path in was.keys().filter(|path| !is.contains_key(*path)) {
         out.push_str(&format!("--- removed: {path}\n"));
@@ -1407,7 +1886,11 @@ fn record_of(case: &Case) -> PathBuf {
 }
 
 fn here(case: &Case) -> bool {
-    case.on == On::Both || cfg!(unix)
+    match case.on {
+        On::Both => true,
+        On::Unix => cfg!(unix),
+        On::Windows => cfg!(windows),
+    }
 }
 
 /// The interpreter's own path is in what a picker is told to run for a preview: it is
@@ -1419,20 +1902,83 @@ fn settle_interpreter(seen: &mut Seen, python: &Path) {
     }
 }
 
+/// A case's words, with what only a built world knows put in: `<ROOT>` is the world's
+/// directory, `<ALPHA>` the session name of its project `alpha`.
+fn words(case: &Case, world: &World) -> Vec<String> {
+    case.args
+        .iter()
+        .map(|arg| {
+            arg.replace("<ROOT>", &world.root.display().to_string())
+                .replace("<ALPHA>", &session(world, "home/projects/alpha", "alpha"))
+        })
+        .collect()
+}
+
+/// Two things about where the worlds are made would change what the Python does, for
+/// reasons that have nothing to do with it, and are refused here by name instead of
+/// being seen as forty failures: the Python matches a word against a project's WHOLE
+/// path, so a word of a case must not occur in the temporary directory's own path; and
+/// it quotes a path with a character a shell would read, so that path must need no
+/// quoting. (Set `TMPDIR` to a plain one.)
+fn refuse_a_misleading_place(case: &Case, world: &World) {
+    let root = world.root.display().to_string();
+    let plain = if cfg!(windows) {
+        !root.contains([' ', '\t', '"'])
+    } else {
+        root.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c))
+    };
+    assert!(
+        plain,
+        "{root}: the temporary directory's path would be quoted wherever the Python prints \
+         a command line, and every record would differ for that reason alone. Run with a \
+         TMPDIR whose path needs no quoting."
+    );
+    let lower = root.to_lowercase();
+    for word in case.args.iter().skip(1).take(1) {
+        let word = word.to_lowercase();
+        let a_name = word.len() >= 2
+            && !word.starts_with('-')
+            && !word.starts_with('<')
+            && !word.contains(['/', '\\', '~', '.']);
+        assert!(
+            !(a_name && lower.contains(&word)),
+            "{}: its word {word:?} occurs in the temporary directory's own path ({root}), \
+             and the Python matches a word against a project's whole path: every project \
+             would match. Run with another TMPDIR.",
+            case.name
+        );
+    }
+}
+
 fn observe(case: &Case, python: &Path) -> String {
     let pristine = World::build(case.name, "pristine", &case.setup);
     // (`--version` is the binary's and touches nothing: the state it is given is the
     // world as the fixture made it.)
-    let before = pristine.binary_alone("zsh", &["--version"]).state;
+    let before = Observed {
+        known: digits_of(&pristine),
+        hand_back_there: false,
+        seen: pristine.binary_alone("zsh", &["--version"]),
+    };
     let world = World::build(case.name, "python", &case.setup);
     assert!(
         world.root.join("only-world-path").exists(),
         "{}: the machine's PATH must be kept out",
         case.name
     );
-    let mut seen = world.python(python, "zsh", case.args);
+    refuse_a_misleading_place(case, &world);
+    let words = words(case, &world);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let known = digits_of(&world);
+    let mut seen = world.python(python, "zsh", &words);
     settle_interpreter(&mut seen, python);
-    transcript(case, &before, &seen)
+    let after = Observed {
+        // (Again afterwards: a directory the run made is a directory of the world too.)
+        known: known.union(&digits_of(&world)).cloned().collect(),
+        hand_back_there: world.root.join("out").join("ws-out").exists(),
+        seen,
+    };
+    transcript(case, &before, &after)
 }
 
 /// Every case, against its record. With `WS_BLESS_REFERENCE=1` the records of this OS are
@@ -1480,24 +2026,30 @@ fn every_record_has_its_case() {
     names.dedup();
     assert_eq!(before, names.len(), "two cases share a name");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/open_reference");
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
+    let mut kept = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
         let file = entry.unwrap().file_name().to_string_lossy().into_owned();
         let name = file
             .strip_suffix(".windows.snap")
             .or_else(|| file.strip_suffix(".snap"))
             .unwrap_or_else(|| panic!("{file}: not a record"));
-        let case = CASES
-            .iter()
-            .find(|case| case.name == name)
-            .unwrap_or_else(|| panic!("{file}: a record of no case"));
         assert!(
-            case.on == On::Both || !file.ends_with(".windows.snap"),
-            "{file}: a Windows record of a case that is not run there"
+            CASES.iter().any(|case| case.name == name),
+            "{file}: a record of no case"
         );
+        kept.insert(file);
     }
+    // And every case has the record of each OS it is run on, whichever OS this is.
+    let mut wanted = std::collections::BTreeSet::new();
+    for case in CASES {
+        if case.on != On::Windows {
+            wanted.insert(format!("{}.snap", case.name));
+        }
+        if case.on != On::Unix {
+            wanted.insert(format!("{}.windows.snap", case.name));
+        }
+    }
+    assert_eq!(kept, wanted);
 }
 
 /// The registry's bytes, as the Python's own writer leaves them (`registry_reference.json`,
@@ -1543,7 +2095,7 @@ fn the_registry_record_is_whole() {
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let head = cases.remove(0);
     assert_eq!(head["cases"].as_u64().unwrap() as usize, cases.len());
-    assert!(cases.len() >= 20);
+    assert!(cases.len() >= 22);
     let bytes = |hex: &str| -> Vec<u8> {
         (0..hex.len())
             .step_by(2)
@@ -1580,23 +2132,74 @@ fn the_registry_record_is_whole() {
         );
         historical += usize::from(case.get("historical").is_some());
     }
-    assert_eq!(historical, 7, "the cases the Rust is not to reproduce");
+    assert_eq!(historical, 8, "the cases the Rust is not to reproduce");
+    // A path is recorded as code points, never as UTF-16 units: one outside the BMP is
+    // one number above 0xFFFF.
+    assert!(cases.iter().any(|case| {
+        case["path_code_points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|point| point.as_u64().unwrap() > 0xFFFF)
+    }));
 }
 
-/// What the settling hides is only what differs between two correct runs.
+/// What the settling hides: a hash only when it is of a directory of the world, a time
+/// only when it has the writer's shape and is of now, a traceback's inner lines. (What
+/// it does NOT hold: that a record is complete. The transcript shows the exit status,
+/// both streams, the hand-back file, each stand-in's calls in its own order, and every
+/// file written, changed, emptied or removed; it does not show the order of calls
+/// between two programs.)
 #[test]
 fn only_a_runs_own_digits_and_times_are_hidden() {
+    let known: std::collections::BTreeSet<String> =
+        ["0a1b2c", "ffffff"].iter().map(|d| d.to_string()).collect();
     assert_eq!(
-        settle_digits("alpha-0a1b2c x-0a1b2cd y-0a1b2 z-0A1B2C beta-tools-ffffff\n"),
-        "alpha-<digits> x-0a1b2cd y-0a1b2 z-0A1B2C beta-tools-<digits>\n"
+        settle_digits(
+            "alpha-0a1b2c x-0a1b2cd y-0a1b2 z-0A1B2C beta-tools-ffffff gone-000000 wrong-123abc\n",
+            &known
+        ),
+        "alpha-<digits> x-0a1b2cd y-0a1b2 z-0A1B2C beta-tools-<digits> gone-000000 wrong-123abc\n"
     );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert_eq!(seconds_of("1970-01-01T00:00:00+00:00"), Some(0));
+    assert_eq!(seconds_of("2026-12-11T09:08:07+00:00"), Some(1_796_980_087));
+    let stamp = |seconds: i64| {
+        // The inverse, for the test only.
+        let days = seconds.div_euclid(86_400);
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        let s = seconds.rem_euclid(86_400);
+        format!(
+            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}+00:00",
+            s / 3600,
+            s % 3600 / 60,
+            s % 60
+        )
+    };
+    let (fresh, stale) = (stamp(now - 5), stamp(now - 3 * 86_400));
+    assert_eq!(seconds_of(&fresh), Some(now - 5));
     let before = "\"opened\": \"2026-12-01T10:00:00+00:00\"";
     assert_eq!(
         settle_times(
-            "\"opened\": \"2026-12-01T10:00:00+00:00\" \"opened\": \"2026-12-11T09:08:07+00:00\" \"opened\": \"2026-12-11 09:08:07\" \"opened\": \"x\"",
+            &format!(
+                "\"opened\": \"2026-12-01T10:00:00+00:00\" \"opened\": \"{fresh}\" \"opened\": \"{stale}\" \"opened\": \"2026-12-11 09:08:07\" \"opened\": \"x\""
+            ),
             before
         ),
-        "\"opened\": \"2026-12-01T10:00:00+00:00\" \"opened\": \"<now, UTC to the second>\" \"opened\": \"2026-12-11 09:08:07\" \"opened\": \"x\""
+        format!(
+            "\"opened\": \"2026-12-01T10:00:00+00:00\" \"opened\": \"<now, UTC to the second>\" \"opened\": \"{stale}\" \"opened\": \"2026-12-11 09:08:07\" \"opened\": \"x\""
+        )
     );
     assert_eq!(
         settle_traceback(
@@ -1604,4 +2207,17 @@ fn only_a_runs_own_digits_and_times_are_hidden() {
         ),
         "ws: x\nTraceback (most recent call last):\n  (the interpreter's own lines)\nValueError: No closing quotation\n"
     );
+    if cfg!(unix) {
+        if let Some(mask) = umask() {
+            assert_eq!(
+                mode_words(0o666 & !mask, false),
+                " (mode: 666 less the umask)"
+            );
+            assert_eq!(
+                mode_words(0o777 & !mask, true),
+                " (mode: 777 less the umask)"
+            );
+        }
+        assert_eq!(mode_words(0o600, false), " (mode 600)");
+    }
 }

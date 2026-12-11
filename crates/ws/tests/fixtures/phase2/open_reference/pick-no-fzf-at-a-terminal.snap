@@ -1,0 +1,8 @@
+# ws "open" "--cd"
+exit: 0
+--- stdout
+alpha                          <ROOT>/home/projects/alpha
+beta tools                     <ROOT>/home/projects/beta tools
+gamma                          <ROOT>/home/projects/group/gamma
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise

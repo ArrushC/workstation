@@ -8,7 +8,7 @@ run	--bg	--keep	--no-parent	--name	project-dev-<digits>	--cwd	<ROOT>/home/projec
 attach	--history	1000	project-dev-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/Project.Dev
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- written: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

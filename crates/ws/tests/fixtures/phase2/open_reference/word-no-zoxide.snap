@@ -1,0 +1,4 @@
+# ws "open" "nothing-like-it" "--cd"
+exit: 1
+--- stderr
+ws: no project matches 'nothing-like-it' (a path works too)

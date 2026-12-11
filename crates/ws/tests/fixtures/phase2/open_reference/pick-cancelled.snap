@@ -1,4 +1,5 @@
 # ws "open" "--cd"
+# not a requirement on the Rust as it stands: what is offered, in what order, and what is then opened are the reference. The picker's own command line is not: the Python gives each row its path as a hidden first field and reads that back; decided: rows are numbered and only a row that was offered is read back (`ui::fzf_row`)
 exit: 0
 --- started: fzf
 --ansi	--delimiter			--with-nth	2..	--prompt	project> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Enter: open (attach, resurrect or create)   Esc: cancel	--header-first	--preview	<python> <ROOT>/home/.config/mise/scripts/ws/ws.py open --preview {1}	--preview-window	right,60%,wrap	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise

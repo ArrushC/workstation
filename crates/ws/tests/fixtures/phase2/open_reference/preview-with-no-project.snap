@@ -1,0 +1,7 @@
+# ws "open" "--preview"
+# not a requirement on the Rust as it stands: a traceback. Decided (H1): a usage error, exit 2
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+TypeError: (the interpreter's own wording)

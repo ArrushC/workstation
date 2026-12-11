@@ -1,5 +1,5 @@
 # ws "open" "alpha" "--cd"
-# historical: what the Python did, not what the Rust is to do: as above, for a file that is there and empty (it is not a missing file)
+# not a requirement on the Rust as it stands: as above, for a file that is there and empty (it is not a missing file)
 exit: 0
 --- stdout
 alpha: <ROOT>/home/projects/alpha  (--cd; this shell is now in the project)
@@ -9,7 +9,7 @@ cd	<ROOT>/home/projects/alpha
 tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- changed: state/workspaces.json (mode 644)
+--- changed: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

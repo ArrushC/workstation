@@ -1,5 +1,5 @@
 # ws "open" "alpha"
-# historical: what the Python did, not what the Rust is to do: a traceback, after the registry was written. Decided: a refusal that names the key, before anything
+# not a requirement on the Rust as it stands: a traceback, after the registry was written. Decided: a refusal that names the key, before anything
 exit: 1
 --- stderr
 Traceback (most recent call last):
@@ -9,7 +9,7 @@ ValueError: No closing quotation
 list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- written: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

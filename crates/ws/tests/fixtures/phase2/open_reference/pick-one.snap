@@ -1,4 +1,5 @@
 # ws "open" "--cd"
+# not a requirement on the Rust as it stands: what is offered, in what order, and what is then opened are the reference. The picker's own command line is not: the Python gives each row its path as a hidden first field and reads that back; decided: rows are numbered and only a row that was offered is read back (`ui::fzf_row`)
 exit: 0
 --- stdout
 alpha: <ROOT>/home/projects/group/alpha  (--cd; this shell is now in the project)
@@ -23,7 +24,7 @@ tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home
 tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/group/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- written: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

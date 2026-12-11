@@ -1,5 +1,5 @@
 # ws "open" "alpha" "--run=-x; rm"
-# historical: what the Python did, not what the Rust is to do: a task that begins with `-` is passed to mise as written. Decided (H9): refused
+# not a requirement on the Rust as it stands: a task that begins with `-` is passed to mise as written. Decided (H9): refused
 exit: 0
 --- stdout
 creating alpha-<digits> in <ROOT>/home/projects/alpha: a herdr-core shell (ctrl+\ detaches; it keeps running)
@@ -11,7 +11,7 @@ send	alpha-<digits>	mise run '-x; rm'	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cw
 attach	--history	1000	alpha-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- written: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

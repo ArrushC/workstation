@@ -96,6 +96,18 @@ jobs:
           version: 2026.12.0
           install: false
           cache: false
+      # TEMPORARY (stage 2.4b step 0; removed before the pull request is presented).
+      - name: TEMPORARY record the Python's Windows answers
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          WS_BLESS_REFERENCE=1 cargo test --locked --test open_reference the_python || true
+      - name: TEMPORARY upload them
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-records
+          path: crates/ws/tests/fixtures/phase2/open_reference
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
       - run: cargo test --workspace --locked --no-fail-fast

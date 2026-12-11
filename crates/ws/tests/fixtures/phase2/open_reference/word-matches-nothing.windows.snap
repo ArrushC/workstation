@@ -1,7 +1,0 @@
-# ws "open" "nothing-like-it" "--cd"
-exit: 1
---- stderr
-ws: no project matches 'nothing-like-it' (a path works too)
---- started: zoxide
-query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise
-query	--	nothing-like-it	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise

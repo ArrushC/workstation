@@ -1,4 +1,5 @@
 # ws "open" "alpha"
+# not a requirement on the Rust as it stands: typed by name and quoted for a POSIX shell (as `hc-create-editor-and-task`). The text typed is the reference; where it goes and when is decided otherwise: only into the terminal this run created, and only for a shell whose syntax is established
 exit: 0
 --- stdout
   (startup panes are zellij's: not started in a herdr-core shell)
@@ -11,7 +12,7 @@ send	alpha-<digits>	export 'EDITOR=nvim -p' 'VISUAL=nvim -p'	NO_COLOR=	EDITOR=ws
 attach	--history	1000	alpha-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- written: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

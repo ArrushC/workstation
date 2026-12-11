@@ -324,10 +324,6 @@ esac""")
         self.assertTrue(any(re.search(r"none yet", ln) for ln in lines))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RegistryWriters(Scratch):
     """Stage 2.4b, step 0: what the registry's writer (`workspace.remember`) does when
     several run at the same moment. It reads the file, adds an entry and replaces the file,
@@ -359,22 +355,32 @@ class RegistryWriters(Scratch):
         started = [subprocess.Popen([sys.executable, "-c", self.ONE, str(REPO / "scripts/ws"), str(project)],
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                    for project in projects]
-        failed = 0
+        failed, late = 0, 0
         for process in started:
             try:
                 process.communicate(timeout=60)
             except subprocess.TimeoutExpired:
                 process.kill()      # this test's own process, by its own handle
                 process.communicate()
-                self.fail("a registry writer did not finish in 60 s")
+                late += 1
             failed += process.returncode != 0
+        # (Every writer of the round has been waited for, or ended and waited for, by now.)
+        self.assertEqual(late, 0, "a registry writer did not finish in 60 s")
         doc = json.loads(registry.read_text(encoding="utf-8"))   # whole, or this raises
         self.assertEqual(doc["version"], 1)
         entries = doc["workspaces"]
         self.assertIn("seed-000000", entries, "an entry that was there before is gone")
         written = len(entries) - 1
         self.assertGreaterEqual(written, 1, "no writer's entry is there")
-        self.assertEqual([p.name for p in self.state.iterdir() if ".ws-tmp-" in p.name], [], "a temporary file was left")
+        left = [p.name for p in self.state.iterdir() if ".ws-tmp-" in p.name]
+        if os.name == "nt":
+            # A writer whose replace was refused leaves its temporary file (measured on
+            # Windows 11, 2026-12-11: 7 of 100 writers, two at a time): one a failed writer.
+            self.assertLessEqual(len(left), failed, "a temporary file was left by a writer that did not fail")
+            for name in left:
+                (self.state / name).unlink()
+        else:
+            self.assertEqual(left, [], "a temporary file was left")
         return writers - written, failed
 
     def test_writers_at_the_same_moment_never_leave_a_broken_file_and_can_lose_entries(self):
@@ -391,3 +397,6 @@ class RegistryWriters(Scratch):
                 # a writer that failed there is counted above and is not this test's failure.)
                 self.assertEqual(failed, 0)
 
+
+if __name__ == "__main__":
+    unittest.main()

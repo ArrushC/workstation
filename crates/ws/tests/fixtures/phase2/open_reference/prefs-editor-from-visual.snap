@@ -4,7 +4,7 @@ exit: 0
 $ code --new-window --wait <ROOT>/cfg/projects.toml
 --- started: code
 --new-window	--wait	<ROOT>/cfg/projects.toml	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=code --new-window	cwd=<ROOT>/home/.config/mise
---- written: cfg/projects.toml (mode 644)
+--- written: cfg/projects.toml (mode: 666 less the umask)
 # ws open preferences (per host; not tracked). `ws open --prefs` opens this file.
 #
 # roots: where `ws open` looks for projects besides zoxide's history (two levels deep).

@@ -1,5 +1,5 @@
 # ws "open" "alpha" "--cd"
-# historical: what the Python did, not what the Rust is to do: a traceback. Decided (H4): refused with what is wrong
+# not a requirement on the Rust as it stands: a traceback. Decided (H4): refused with what is wrong
 exit: 1
 --- stderr
 Traceback (most recent call last):

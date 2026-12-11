@@ -1,5 +1,5 @@
 # ws "open" "--cd"
-# historical: what the Python did, not what the Rust is to do: a picker's answer that names a directory it was never given is opened. Decided: only a row that was offered is a selection
+# not a requirement on the Rust as it stands: a picker's answer that names a directory it was never given is opened. Decided: only a row that was offered is a selection
 exit: 0
 --- stdout
 never offered: <ROOT>/elsewhere/never offered  (--cd; this shell is now in the project)
@@ -16,7 +16,7 @@ cd	<ROOT>/elsewhere/never offered
 tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/elsewhere/never offered
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- written: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

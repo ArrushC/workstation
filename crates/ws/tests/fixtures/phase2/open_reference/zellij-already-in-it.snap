@@ -6,7 +6,7 @@ already in alpha-<digits> (<ROOT>/home/projects/alpha)
 list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- written: state/workspaces.json (mode 644)
+--- changed: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {

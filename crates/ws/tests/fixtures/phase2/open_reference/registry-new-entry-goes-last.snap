@@ -8,11 +8,11 @@ cd	<ROOT>/home/projects/group/gamma
 tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/group/gamma
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
---- changed: state/workspaces.json (mode 644)
+--- changed: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {
-  "gone-<digits>": {
+  "gone-000000": {
    "path": "/nowhere",
    "opened": "2026-12-09T00:00:00+00:00",
    "note": "kept"
@@ -26,7 +26,7 @@ query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.co
     1000.0
    ]
   },
-  "caf\u00e9-<digits>": {
+  "caf\u00e9-111111": {
    "path": "/x/caf\u00e9 \ud83d\ude00\u007f"
   },
   "gamma-<digits>": {
