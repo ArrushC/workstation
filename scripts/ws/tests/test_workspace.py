@@ -324,5 +324,79 @@ esac""")
         self.assertTrue(any(re.search(r"none yet", ln) for ln in lines))
 
 
+class RegistryWriters(Scratch):
+    """Stage 2.4b, step 0: what the registry's writer (`workspace.remember`) does when
+    several run at the same moment. It reads the file, adds an entry and replaces the file,
+    with no lock. This writes down what that gives and holds what must hold.
+
+    Held: the file is whole and readable after every round, an entry that was there before
+    is still there, no temporary file is left, and at least one of the writers' entries is
+    there. NOT held, because it is not true: that every writer's entry is there. Entries
+    are lost (measured on the first host, 2026-12-10: 6 of 200 with two writers, 122 of 800
+    with eight); how many were lost in this run is printed, never asserted to be none.
+
+    Each writer is a process of its own with its own limit, in this test's scratch state
+    directory; nothing here opens a workspace or starts a tool."""
+
+    ONE = ("import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; "
+           "from wslib import workspace; workspace.remember(workspace.describe(Path(sys.argv[2])))")
+
+    def round(self, writers: int) -> tuple[int, int]:
+        """One round: `writers` processes started together. Returns (entries lost, writers failed)."""
+        import json
+        import sys
+
+        registry = self.state / "workspaces.json"
+        registry.write_text(json.dumps({"version": 1, "workspaces": {
+            "seed-000000": {"path": "/seed", "opened": "2026-01-01T00:00:00+00:00"}}}, indent=1) + "\n", encoding="utf-8")
+        projects = [self.home / f"p{i}" for i in range(writers)]
+        for project in projects:
+            project.mkdir(exist_ok=True)
+        started = [subprocess.Popen([sys.executable, "-c", self.ONE, str(REPO / "scripts/ws"), str(project)],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                   for project in projects]
+        failed, late = 0, 0
+        for process in started:
+            try:
+                process.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.kill()      # this test's own process, by its own handle
+                process.communicate()
+                late += 1
+            failed += process.returncode != 0
+        # (Every writer of the round has been waited for, or ended and waited for, by now.)
+        self.assertEqual(late, 0, "a registry writer did not finish in 60 s")
+        doc = json.loads(registry.read_text(encoding="utf-8"))   # whole, or this raises
+        self.assertEqual(doc["version"], 1)
+        entries = doc["workspaces"]
+        self.assertIn("seed-000000", entries, "an entry that was there before is gone")
+        written = len(entries) - 1
+        self.assertGreaterEqual(written, 1, "no writer's entry is there")
+        left = [p.name for p in self.state.iterdir() if ".ws-tmp-" in p.name]
+        if os.name == "nt":
+            # A writer whose replace was refused leaves its temporary file (measured on
+            # Windows 11, 2026-12-11: 7 of 100 writers, two at a time): one a failed writer.
+            self.assertLessEqual(len(left), failed, "a temporary file was left by a writer that did not fail")
+            for name in left:
+                (self.state / name).unlink()
+        else:
+            self.assertEqual(left, [], "a temporary file was left")
+        return writers - written, failed
+
+    def test_writers_at_the_same_moment_never_leave_a_broken_file_and_can_lose_entries(self):
+        for writers, rounds in ((2, 20), (4, 10)):
+            lost = failed = 0
+            for _ in range(rounds):
+                round_lost, round_failed = self.round(writers)
+                lost += round_lost
+                failed += round_failed
+            print(f"registry: {writers} Python writers at once, {rounds} rounds: {lost} of {writers * rounds} entries lost, "
+                  f"{failed} writer(s) failed")
+            if os.name != "nt":
+                # (On Windows a replace onto a file another process holds open can be refused:
+                # a writer that failed there is counted above and is not this test's failure.)
+                self.assertEqual(failed, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

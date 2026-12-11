@@ -1,0 +1,19 @@
+# ws "open" "alpha"
+exit: 0
+--- stdout
+attaching to alpha-<digits>: the running session, panes and processes as you left them
+--- started: zellij
+list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+action	switch-session	alpha-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

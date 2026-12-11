@@ -1,0 +1,20 @@
+# ws "open" "alpha"
+exit: 0
+--- stdout
+resurrecting alpha-<digits>: zellij rebuilds its tabs and panes from its last save in <ROOT>/home/projects/alpha; commands in panes wait for Enter, other processes don't come back
+  (startup commands run only when a session is created)
+--- started: zellij
+list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+attach	alpha-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

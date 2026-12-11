@@ -1,0 +1,15 @@
+exit: 0
+--- stdout
+<ROOT>/home/projects/alpha
+session: alpha-<digits> (none yet: create)
+branch:  main
+held by: a herdr-core shell   editor: ws-test-editor
+--- stderr
+ws: <ROOT>/cfg/projects.toml: Invalid statement (at line 1, column 1) (ignored)
+ws: <ROOT>/cfg/projects.toml: Invalid statement (at line 1, column 1) (ignored)
+ws: <ROOT>/cfg/projects.toml: Invalid statement (at line 1, column 1) (ignored)
+--- hand-back
+--- calls to hc
+ls	--json	NO_COLOR=
+--- calls to mise
+tasks	ls	--local	--json	NO_COLOR=1

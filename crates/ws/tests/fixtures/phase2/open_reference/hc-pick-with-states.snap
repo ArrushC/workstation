@@ -1,0 +1,43 @@
+# ws "open"
+# not a requirement on the Rust as it stands: the rows, their order and their state words are the reference; the picker's command line is not (as `pick-one`)
+exit: 0
+--- stdout
+creating alpha-<digits> in <ROOT>/home/projects/group/alpha: a herdr-core shell (ctrl+\ detaches; it keeps running)
+--- started: fzf
+--ansi	--delimiter			--with-nth	2..	--prompt	project> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Enter: open (attach, resurrect or create)   Esc: cancel	--header-first	--preview	<python> <ROOT>/home/.config/mise/scripts/ws/ws.py open --preview {1}	--preview-window	right,60%,wrap	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- started: fzf (preview of the pick)
+-- call 1
+<ROOT>/home/projects/group/alpha
+session: alpha-<digits> (none yet: create)
+branch:  main
+held by: a herdr-core shell   editor: ws-test-editor
+--- started: fzf (rows offered)
+-- call 1
+running  alpha                        ~/projects/alpha  main
+         alpha                        ~/projects/group/alpha  main
+         beta tools                   ~/projects/beta tools  main
+         gamma                        ~/projects/group/gamma  main
+--- started: hc
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+run	--bg	--keep	--no-parent	--name	alpha-<digits>	--cwd	<ROOT>/home/projects/group/alpha	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+attach	--history	1000	alpha-<digits>	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/group/alpha
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/group/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "2026-12-01T10:00:00+00:00"
+  },
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/group/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

@@ -1,0 +1,16 @@
+# ws "open" "beta tools" "--tab"
+exit: 0
+--- started: wt
+-w	0	new-tab	-d	<ROOT>\home\projects\beta tools	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise
+--- written: state/workspaces.json
+{
+ "version": 1,
+ "workspaces": {
+  "beta-tools-<digits>": {
+   "path": "<ROOT>\\home\\projects\\beta tools",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

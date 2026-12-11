@@ -1,0 +1,11 @@
+exit: 0
+--- stdout
+none yet: create               epsilon-<digits>                   <ROOT>\elsewhere\epsilon
+none yet: create               zeta-<digits>                      <ROOT>\elsewhere\zeta
+none yet: create               alpha-<digits>                     ~/projects/alpha
+none yet: create               beta-tools-<digits>                ~/projects/beta tools
+none yet: create               gamma-<digits>                     ~/projects/group/gamma
+--- stderr
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=

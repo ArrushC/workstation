@@ -1,0 +1,8 @@
+exit: 0
+--- stdout
+<ROOT>\home\projects\app
+session: app-<digits> (none yet: create)
+branch:  0123456789
+held by: none (cd only)   editor: ws-test-editor
+--- stderr
+--- hand-back

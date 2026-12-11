@@ -1,0 +1,19 @@
+# ws "open" "alpha"
+# not a requirement on the Rust as it stands: the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded
+exit: 1
+--- stdout
+ws: this is herdr-core terminal t1: detach (ctrl+\), then run ws open again (or ws open --cd to change directory here)
+--- started: hc
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

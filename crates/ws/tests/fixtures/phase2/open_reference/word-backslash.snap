@@ -1,0 +1,7 @@
+# ws "open" "projects\\alpha" "--cd"
+exit: 1
+--- stderr
+ws: no project matches 'projects\\alpha' (a path works too)
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home
+query	--	projects\alpha	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home

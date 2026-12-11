@@ -1,0 +1,16 @@
+exit: 0
+--- stdout
+<ROOT>\home\projects\app
+session: app-<digits> (none yet: create)
+branch:  0123456789
+held by: none (cd only)   editor: ws-test-editor
+
+mise tasks (run one with ws open --run <task>, or from the palette):
+  build            compile it
+  db:migrate:up-and-a-long-name 
+  test             
+  7                3
+--- stderr
+--- hand-back
+--- calls to mise
+tasks	ls	--local	--json	NO_COLOR=1

@@ -1,0 +1,8 @@
+exit: 1
+--- stdout
+--- stderr
+ws: no project matches 'no-such-project-anywhere' (a path works too)
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=
+query	--	no-such-project-anywhere	NO_COLOR=

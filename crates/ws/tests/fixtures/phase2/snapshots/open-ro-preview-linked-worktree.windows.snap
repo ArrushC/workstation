@@ -1,0 +1,16 @@
+exit: 0
+--- stdout
+<ROOT>\home\projects\main-fix
+session: main-main-fix-<digits> (none yet: create)
+branch:  fix/the-thing  (worktree of ~/projects/main)
+held by: none (cd only)   editor: ws-test-editor
+
+mise tasks (run one with ws open --run <task>, or from the palette):
+  build            compile it
+  db:migrate:up-and-a-long-name 
+  test             
+  7                3
+--- stderr
+--- hand-back
+--- calls to mise
+tasks	ls	--local	--json	NO_COLOR=1

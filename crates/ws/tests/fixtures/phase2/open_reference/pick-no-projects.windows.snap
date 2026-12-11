@@ -1,0 +1,6 @@
+# ws "open"
+exit: 0
+--- stdout
+ws: no projects found. Add roots in projects.toml (ws open --prefs), or cd into one once so zoxide knows it.
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise

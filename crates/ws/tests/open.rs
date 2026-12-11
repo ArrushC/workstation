@@ -57,6 +57,115 @@ fn record(name: &str) -> Vec<serde_json::Value> {
 
 // --- the argument parser and the partial-routing boundary ----------------------------------
 
+/// Stage 2.4b, step 0. The record of the Python's parser is the one that was accepted with
+/// 0.1.15, byte for byte: 20,477 command lines and what each parses to. It is extended by
+/// a second record beside it (`open_messages.json`) and is itself never rewritten.
+#[test]
+fn the_parser_record_is_the_one_that_was_accepted() {
+    use sha2::{Digest, Sha256};
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/open_args.json");
+    // (As git holds it: a Windows checkout may give the file CRLF line endings.)
+    let bytes: Vec<u8> = std::fs::read(file)
+        .unwrap()
+        .into_iter()
+        .filter(|byte| *byte != b'\r')
+        .collect();
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        digest, "9cc74d33490cfd5bfa3aaa30a8b1862aad9378ade2b5643ad151f1bc4b67a051",
+        "open_args.json is not the record accepted at stage 2.4a"
+    );
+    assert_eq!(record("open_args.json").len(), 20477);
+}
+
+/// What the Python's parser says for every command line it refuses, its usage line and
+/// its help, as the pinned Python words them at 80 columns (the owner's decision H2):
+/// one message for each error of the first record, in its order, and nothing else.
+#[test]
+fn the_message_record_covers_every_error_of_the_parser_record() {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/open_messages.json");
+    let mut messages: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let head = messages.remove(0);
+    assert!(head["python"].as_str().unwrap().starts_with("3.14."));
+    assert_eq!(head["columns"], 80);
+    assert_eq!(head["errors"].as_u64().unwrap() as usize, messages.len());
+    let (usage, help) = (
+        head["usage"].as_str().unwrap(),
+        head["help"].as_str().unwrap(),
+    );
+    assert!(usage.starts_with("usage: ws open [-h] "), "{usage}");
+    assert!(
+        help.starts_with(usage) && help.contains("\noptions:\n"),
+        "{help}"
+    );
+    // Uncoloured, and no wider than was asked.
+    assert!(!help.contains('\u{1b}'));
+    assert!(help.lines().all(|line| line.chars().count() <= 80));
+    // The two options the Python hides from its help are not in it.
+    assert!(!help.contains("--names") && !help.contains("--preview"));
+    let errors: Vec<serde_json::Value> = record("open_args.json")
+        .into_iter()
+        .filter(|case| case[1] == "error")
+        .collect();
+    assert_eq!(errors.len(), messages.len());
+    for (error, message) in errors.iter().zip(&messages) {
+        assert_eq!(
+            error[0], message[0],
+            "the two records are in different orders"
+        );
+        let text = message[1].as_str().unwrap();
+        assert!(!text.is_empty() && !text.contains('\n'), "{message}");
+    }
+    // The records a parser must keep apart are each there.
+    for kind in [
+        "ambiguous option: ",
+        "unrecognized arguments: ",
+        ": expected one argument",
+        ": ignored explicit argument ",
+    ] {
+        assert!(
+            messages
+                .iter()
+                .any(|m| m[1].as_str().unwrap().contains(kind)),
+            "no message of the kind {kind:?}"
+        );
+    }
+}
+
+/// The message record is what the pinned Python says now (when that Python is the one at
+/// hand: under another version the wording differs and this says so instead of comparing).
+#[test]
+fn the_message_record_is_what_the_pinned_python_says() {
+    let Some(python) = python() else { return };
+    let version = std::process::Command::new(&python)
+        .args(["-c", "import sys; print('%d.%d' % sys.version_info[:2])"])
+        .output()
+        .unwrap();
+    if String::from_utf8_lossy(&version.stdout).trim() != "3.14" {
+        eprintln!("not the pinned Python (3.14): the message record was not compared");
+        return;
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/open_messages.py");
+    let checked = std::process::Command::new(&python)
+        .arg(script)
+        .arg("--check")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("PYTHONUTF8", "1")
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
 /// Every command line in the record: where the Rust reads it at all, it reads exactly what
 /// the Python's parser read; it never reads one the Python refuses or answers with the
 /// help; and it classifies as a read-only form only what the Python would answer as one.
@@ -796,6 +905,133 @@ fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
     assert_eq!(
         (theirs[8][0].as_str(), theirs[9][0].as_str()),
         ("main-main-fix", "main")
+    );
+}
+
+/// Stage 2.4b, step 0: the forms of a local Windows path, asked of both. Measured first on
+/// a Windows 11 host with the released 0.1.15 (evidence, "Windows identity"), and held
+/// here in CI. What is asserted is what the boundary in the plan rests on:
+///
+/// - another case, forward slashes, a trailing separator, a path inside the project, and a
+///   junction to it all name the one workspace, in both programs;
+/// - a path asked for in the extended form (`\\?\C:\…`) is named differently from the same
+///   directory asked for plainly, in both programs alike: one directory, two names, which
+///   is why that form is refused before anything is written;
+/// - under 260 UTF-16 units the two agree, a name outside the BMP included.
+///
+/// At 260 units and beyond nothing is asserted: what the Python does there depends on the
+/// system's long-path setting (on the host measured, with it off, the two differed). Both
+/// answers are printed.
+#[cfg(windows)]
+#[test]
+fn the_forms_of_a_local_windows_path_name_one_workspace_in_both() {
+    let Some(python) = python() else { return };
+    let world = World::build("open-identity", "windows-forms", &isolated);
+    world.project("home/projects/alpha");
+    std::fs::create_dir_all(world.root.join("home/projects/alpha/src")).unwrap();
+    let alpha = world.root.join("home").join("projects").join("alpha");
+    let plain = alpha.display().to_string();
+    let junction = world.root.join("home").join("projects").join("jn");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&alpha)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    // Paths of an exact length in UTF-16 units, each a project of its own.
+    let units = |text: &str| text.encode_utf16().count();
+    let long = |total: usize, tail: &str| -> String {
+        let mut path = world.root.join("home").join("long").display().to_string();
+        while units(&path) + 62 < total - units(tail) {
+            path.push('\\');
+            path.push_str(&"p".repeat(60));
+        }
+        path.push('\\');
+        let fill = total - units(&path) - units(tail);
+        path.push_str(&"c".repeat(fill));
+        path.push_str(tail);
+        assert_eq!(units(&path), total);
+        std::fs::create_dir_all(Path::new(&path).join(".git")).unwrap();
+        std::fs::write(
+            Path::new(&path).join(".git").join("HEAD"),
+            "ref: refs/heads/main\n",
+        )
+        .unwrap();
+        path
+    };
+    let forms: Vec<(&str, String)> = vec![
+        ("plain", plain.clone()),
+        ("lower case", plain.to_lowercase()),
+        ("upper case", plain.to_uppercase()),
+        ("forward slashes", plain.replace('\\', "/")),
+        ("a trailing separator", format!("{plain}\\")),
+        ("inside it", format!("{plain}\\src")),
+        ("through a junction", junction.display().to_string()),
+        (
+            "inside, through a junction",
+            format!("{}\\src", junction.display()),
+        ),
+        ("the extended form", format!(r"\\?\{plain}")),
+        ("259 units", long(259, "")),
+        (
+            "258 units, one character outside the BMP",
+            long(258, "\u{1f600}"),
+        ),
+        ("260 units", long(260, "")),
+        (
+            "260 units, one character outside the BMP",
+            long(260, "\u{1f600}"),
+        ),
+    ];
+    let code = "import sys, json; sys.path.insert(0, sys.argv[1])\n\
+                from pathlib import Path\n\
+                from wslib import workspace\n\
+                out = []\n\
+                for p in sys.argv[2:]:\n\
+                \x20   try:\n\
+                \x20       out.append(workspace.describe(workspace.toplevel(Path(p)) or Path(p)).session)\n\
+                \x20   except Exception as e:\n\
+                \x20       out.append('!' + type(e).__name__)\n\
+                print(json.dumps(out))\n";
+    let asked: Vec<&str> = forms.iter().map(|(_, path)| path.as_str()).collect();
+    let theirs = world.python_code(&python, code, &asked);
+    assert_eq!(theirs.code, 0, "{theirs:#?}");
+    let theirs: Vec<String> = serde_json::from_str(&theirs.out).unwrap();
+    let ours: Vec<String> = forms
+        .iter()
+        .map(|(_, path)| {
+            let path = PathBuf::from(path);
+            let project = match discover::toplevel_of_any(&path) {
+                Some(top) => discover::describe(top),
+                None => discover::describe(path),
+            };
+            identity::of(&project).unwrap_or_else(|why| format!("!{why}"))
+        })
+        .collect();
+    for (((what, path), theirs), ours) in forms.iter().zip(&theirs).zip(&ours) {
+        println!(
+            "{what} ({} units): the Python {theirs}, the Rust {ours}",
+            units(path)
+        );
+    }
+    // One workspace, whatever the spelling.
+    for at in 1..8 {
+        assert_eq!(theirs[at], theirs[0], "the Python: {}", forms[at].0);
+        assert_eq!(ours[at], ours[0], "the Rust: {}", forms[at].0);
+    }
+    assert_eq!(ours[0], theirs[0]);
+    // The extended form: the same in both, and not the plain form's name.
+    assert_eq!(ours[8], theirs[8], "the extended form");
+    assert_ne!(
+        theirs[8], theirs[0],
+        "the extended form is named as the plain one"
+    );
+    // Under 260 units the two agree.
+    assert_eq!(ours[9], theirs[9], "259 units");
+    assert_eq!(
+        ours[10], theirs[10],
+        "258 units with a character outside the BMP"
     );
 }
 

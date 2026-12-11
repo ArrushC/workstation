@@ -1,0 +1,12 @@
+exit: 0
+--- stdout
+gamma
+delta
+epsilon
+zeta
+alpha
+beta tools
+--- stderr
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=

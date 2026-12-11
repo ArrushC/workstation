@@ -1,0 +1,21 @@
+# ws "open" "alpha" "--cd"
+# not a requirement on the Rust as it stands: a damaged registry is replaced by one holding only the new entry, silently. Decided (H4): preserved byte for byte; the open is refused
+exit: 0
+--- stdout
+alpha: <ROOT>/home/projects/alpha  (--cd; this shell is now in the project)
+--- handed back to the shell
+cd	<ROOT>/home/projects/alpha
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

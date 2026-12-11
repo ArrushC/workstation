@@ -1,0 +1,19 @@
+# ws "open" "alpha"
+# not a requirement on the Rust as it stands: the refusal is the reference; that the registry was already written is not. Decided (H7): a refused open is not recorded
+exit: 1
+--- stderr
+ws: startup commands need the layout as a file; no ops.kdl in ~/.config/zellij/layouts
+--- started: zellij
+list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

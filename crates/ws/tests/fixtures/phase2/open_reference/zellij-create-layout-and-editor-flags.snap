@@ -1,0 +1,19 @@
+# ws "open" "alpha" "--layout" "ops" "--editor" "nvim"
+exit: 0
+--- stdout
+creating alpha-<digits> in <ROOT>/home/projects/alpha with the ops layout
+--- started: zellij
+list-sessions	--no-formatting	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--session	alpha-<digits>	--new-session-with-layout	ops	NO_COLOR=	EDITOR=nvim	VISUAL=nvim	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>/home/.config/mise
+--- written: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}
