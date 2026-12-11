@@ -4013,8 +4013,8 @@ rewritten.
 
 | Held to | Cases (Unix) | |
 |---|---|---|
-| The record, byte for byte (stdout, stderr, exit, every program started with its arguments, every file written) | 83 | |
-| A stated difference, unmarked at step 0 | 3 | `zellij-create-background-fails` (the failure is said; the Python was silent), `cd-broken-preferences` (said once, in this parser's words), `hc-run-fails` (`hc run` is asked for `--json`: below) |
+| The record, byte for byte (stdout, stderr, exit, every program started with its arguments, every file written) | 75 (83 before the owner's corrections, below) | |
+| A stated difference, unmarked at step 0 | 11 (3 before) | the eight herdr-core records now created or attached to by address (below), and `zellij-create-background-fails` (the failure is said; the Python was silent), `cd-broken-preferences` (said once, in this parser's words), `hc-run-fails` (`hc run` is asked for `--json`: below) |
 | The owner's decision, asserted independently of the unsafe record | 49 | each record is marked `historical` with the decision; `every_record_that_is_not_a_requirement_has_its_own_expectation` holds the table to the marks |
 
 Differences from the Python, all of them (the decided ones are H1 to H10 of the plan; the
@@ -4055,8 +4055,9 @@ others are stated here for the first time and are for the owner to accept or not
   top-level key. A registry file that is a link to a file is read through it, and the
   write replaces the link with a file (both as the Python does).
 - **Mixed writers** (`tests/registry.rs`, one Rust and one Python writer started
-  together, 25 rounds): the file whole and readable every time; 0 Rust entries lost, 0
-  Python entries lost, neither failed. This is a sample, not a proof: the Python replaces
+  together, 25 rounds): the file whole and readable every time; in that sample no entry
+  was lost and neither failed. That shows the two can read each other's files; it does
+  not show that entries cannot be lost between them, and they can: the Python replaces
   without looking, so a Rust entry written just before a Python's replace can be lost, and
   between the Rust's last look and its rename there is an instant in which a Python's
   entry can be.
@@ -4177,12 +4178,12 @@ Consequences the owner should know before deploying:
 
 | Where | What | Result |
 |---|---|---|
-| WSL (AlmaLinux 9), Python 3.14.8 | `cargo test --workspace` | 28 test binaries, 529 tests, 0 failed, 0 ignored |
+| WSL (AlmaLinux 9), Python 3.14.8 | `cargo test --workspace` | 28 test binaries, 536 tests, 0 failed, 0 ignored (at the owner's corrections and the third review's, below; 529 at `5a3f6a4`) |
 | | `cargo fmt --check`; clippy `-D warnings`, host target and `x86_64-pc-windows-msvc` | clean |
 | | `scripts/ws-suites.sh` through the built binary | the Python suite and Nushell's 56 checks pass, nothing skipped |
 | | `mise run lint` | passes |
-| CI, Ubuntu, Python 3.13 | the Rust job | passes at `5a3f6a4` |
-| CI, Windows Server, PowerShell 7 and 5.1 | the Rust job (the `#[cfg(windows)]` boundary and identity tests, the PowerShell wrapper's hand-back), `windows-http` | pass at `5a3f6a4`. The Rust job failed first in the runner's setup ("Unable to locate executable file: unzip", the known fault, before any test) and passed when that job was run again. At `36f154f` it failed on a fixture change of mine, described below |
+| CI, Ubuntu, Python 3.13 | the Rust job | passes at `5a3f6a4`; at the owner's corrections: passes at `23bac79` and at `b1c2fc8` (the final code) |
+| CI, Windows Server, PowerShell 7 and 5.1 | the Rust job (the `#[cfg(windows)]` boundary and identity tests, the PowerShell wrapper's hand-back), `windows-http` | pass at `5a3f6a4`; at the owner's corrections: `windows-http` passes at `b1c2fc8`; **the Windows Rust job has not run its tests on any commit after `5a3f6a4`**: at `0ca4784` (three attempts), `23bac79` (one) and `b1c2fc8` (two) it stopped in the runner's setup, where the `mise-action` step downloads and verifies mise's zip and then cannot find `unzip`. So the owner's corrections and the third review's are verified on Windows only by the Windows-target clippy of all code and tests (clean), not by a run. Reported to the owner for a decision; not re-run further, and CI is not changed in this PR. At `5a3f6a4` the Rust job failed first in the runner's setup ("Unable to locate executable file: unzip", the known fault, before any test) and passed when that job was run again. At `36f154f` it failed on a fixture change of mine, described below |
 | The four wrappers | zsh and bash (`tests/open_wrappers.rs`), Nushell (`test-config-nu.sh`), PowerShell (`open_wrappers.rs` on Windows; `test_wrappers.py`) | each changes directory from the hand-back file, and none does when `open` is refused |
 | RHEL 8 and 9, a real Windows console | | not run: they need a released binary, and the console is the owner's |
 
@@ -4267,13 +4268,159 @@ Not verifiable by either reviewer, and so resting on my runs alone: the performa
 figures, the writer-loss counts, the CI results. Not verifiable by anyone under the
 rules: anything about a real herdr-core or zellij.
 
+### The owner's corrections (review of `0ca4784`, 2026-12-11)
+
+The owner accepted the architecture, parser, registry representation, layout strategy,
+regression coverage and development measurements, approved the differences marked
+**New** above, and required these corrections. Where a paragraph above says otherwise,
+this section is what the code now does.
+
+**1. herdr-core: by address, to type and to attach.** Both `hc_create` and `hc_attach`
+attached by name. Now:
+
+| | Before | Now |
+|---|---|---|
+| `hc run` | `--json` only when lines would be typed | `--json` always: `hc run --bg --keep --no-parent --json --name <n> --cwd <dir>` |
+| Attach to a new terminal | `hc attach --history 1000 <name>` | `… <address>`, the address in this invocation's own `hc run` answer |
+| Attach to an existing one | `… <name>` | `… <address>`, the one the deciding listing gave and the second listing still gives for the name |
+| No usable answer from `hc run` | with nothing to type, attached by name anyway | never attached, never typed into; no fallback to the name |
+
+The address grammar is the documented one and no wider: herdr-core 0.1.22 says "`<t>` is
+an address like t7 or t1b, or a name", a terminal on another machine is `machine/t7`, and
+a name is "1-32 of a-z 0-9 - _". So `sessions::local_address` is `t`, a digit, then
+digits and lower-case letters; `tmux`, `t`, `T9`, `t9-x`, a name, and `box/t3` are not
+addresses (this program asks for no other machine, so a machine's address in the answer
+contradicts the request). Because a *name* can also be spelled `t9`, the form is never
+taken as proof by itself. `execute::made_terminal` reads the creation answer with the
+registry's strict JSON reader and believes it only when: it is one object with no member
+written twice; `address` is text of that form; `name`, if present, is the name asked
+for; and the address is neither the address nor the name of a terminal that was live in
+the listing taken just before the creation (terminals with no name included: the
+listing keeps them, by address). An existing terminal is attached to only if
+its address has that form and no other live terminal is named as that address, asked
+when the plan is made and again of the second listing. The listing itself is read with
+the same strict reader: a member written twice, or two terminals at one address, is
+"not known". How
+herdr-core resolves a string that is both a name and an address is not documented, which
+is why that case is refused and not guessed.
+
+When the answer does not establish the terminal, the message keeps what is known:
+"hc run reported success for the shell <name>, and which terminal it made is not
+established: <why>. Nothing was typed into it and it was not attached to (not by its
+name either …). A shell of that name is probably running: look with `hc ls`, and
+`ws open` attaches to it". A later `ws open` then goes through the attach path, with
+its own evidence.
+
+Tests (`tests/open_plan.rs`, stand-ins only; no core was asked):
+`a_name_given_to_another_terminal_does_not_move_the_attach` (the name moved to another
+address before the second look: stopped, nothing recorded; after it: the command names
+the original address and the name is on no command line, for an attach and for a
+creation; an existing terminal with a non-local address or an address that is another
+terminal's name: refused); 22 answers that are absent, malformed, contradictory,
+duplicated or of the wrong form, each with and without lines to type, none typed into
+or attached to; two where the address is another terminal's or another terminal's name.
+End to end (`tests/open.rs`): `an_existing_terminal_is_attached_to_by_its_address`. The
+reference comparison now states the difference for each herdr-core record it touches
+(9 that were unmarked and 4 that were already held to a decision) (`creates_by_address`, `attaches_at`, `asks_for_json`); no record was
+rewritten. The stand-in's creation answer in those fixtures changed from
+`{"address":"t9","name":"made"}` to `{"address":"t9","argv":["/usr/bin/zsh"]}` (the
+Python reads none of it and its records are unchanged; a name that is not the one asked
+for is now, rightly, a refusal).
+
+Residual, stated: between the second listing and `hc attach <address>` the terminal at
+that address can end, in which case herdr-core refuses or attaches to nothing (an
+address is "this terminal forever"; it is not reused for another terminal, by its
+documentation). A terminal *named* like the address is refused when either listing
+shows it; one so named after the second listing is not seen. The registry entry remains necessary evidence, not proof (accepted).
+
+**2. Registry ownership at the write.** `Entry::free_in` allowed a missing registry or a
+missing entry for every kind. An attach, a resurrection and "already in it" now carry
+`owned`: each time the transaction reads the registry (the first read and every retry)
+the entry must be there and be this directory's (as held, or in the other spelling
+established when the facts were gathered); otherwise the open stops with "the registry's
+entry that says <name> is this directory's (<path>) changed while this was being opened:
+it is no longer there / it is now <other>'s / it now has no directory", and nothing is
+written back. A creation needs no entry and makes one, as before. Tests:
+`the_ownership_an_attach_rests_on_must_still_be_there_when_it_is_recorded` (five kinds
+by four changes, and the creation that proceeds),
+`a_precondition_is_asked_again_of_the_registry_as_it_is_when_written` (a real file,
+replaced without the entry between the first look and the write: the check is asked
+twice, the transaction stops, the entry is not written back). No schema change.
+
+**3. The shell, read conservatively.** `sessions::posix_shell` is one rule for the
+configuration and for what `hc run` says it started: the program is a bare name or an
+absolute path (`./zsh`, `bin/zsh`, a path of another system's are not) whose file name
+is exactly one of `sh`, `bash`, `zsh`, `dash`, `ksh` (`zsh-5.9`, `bash.exe`, `env zsh`,
+`busybox sh`, `rbash` are not), and every argument one of `-l`, `--login`, `-i`, `-li`, `-il`.
+Anything else (`-c …`, a script, `-s`, `--rcfile`, `-r`, an empty word, something that
+is not text) is "not established" and nothing is typed. When lines are to be typed,
+`hc run`'s `argv` must be present, a list of words, and that same shell (a login
+shell's leading `-` allowed): an absent, malformed or different `argv` leaves the shell
+made and untyped, and it is not attached to. A creation with nothing to type does not
+depend on any of this. Not evidenced: that a real `hc run --json` includes `argv` (its
+schema lists it as required); if one did not, every create that types would make the
+shell and stop there, saying so. Where a program is on disk is not judged: `/tmp/x/sh`
+is `sh`. The login shell and `$SHELL` are still never read. The tracked
+herdr-core configuration is not changed in this PR; the proposal for it is separate.
+
+**4. Decisions.** The differences marked **New** are approved. Added: "already in
+<session>" with `--run` says the task was not started
+(`already_in_the_session_says_a_task_was_not_started`). Unknown members of *other*
+entries are kept byte for byte (`registry-new-entry-goes-last`,
+`registry-reopened-entry-keeps-its-place`: the reopened entry alone loses its own, as
+the Python's writer drops them).
+
+**5. Concurrency.** Accepted for this stage. The follow-up is recorded in the plan (2.6
+and "Acceptance"): once 2.6's deletion removes the last Python writer, serialise the
+registry's transactions with a shared lock and verify concurrent writers before phase 2
+is accepted. The retries and their fail-closed exhaustion are unchanged; no lock and no
+schema change here. The mixed-writer sample is worded above as a sample of
+interoperability, not as evidence that updates are not lost.
+
+**6. The Windows boundary, composed.** `identity::windows_boundary_of_open(asked, held,
+resolved, here, drive)` is the boundary an open is decided on (`open::gather` →
+`established_for_open` calls it on Windows with the system's own answer for a drive; it
+is text only, so it is tested on every system).
+`a_path_accepted_as_asked_is_refused_when_it_resolves_outside_the_boundary`: a path
+local, short and plainly asked for is opened when it resolves inside, and refused when
+it resolves to a network or redirected drive, a drive whose kind cannot be read, a
+share, a volume GUID, or 260 UTF-16 units (also with two-unit characters: 133
+characters, 263 units), with the drive's kind handed in. Each refusal, put into the
+facts, gives no plan for `open`, `--cd`, `--tab` and `--run`: so nothing is recorded,
+started or handed back. The restrictions on the path as asked (extended form, the
+drive, the length) hold whatever it resolves to. No share, mapped drive or DFS path was
+touched. One refusal is worded for another reason than its own: on Windows a resolved
+path of 260 units or more keeps its `\\?\` form, so it is refused as "not a path on a
+drive" and not for its length. The length of the path as held is in the test too.
+
+**The third review** (another reviewer; only the changes after the second review and
+these corrections; the same safety rules; it did not repeat the parser or layout
+review). Verdict: **"acceptable with named small corrections"**: "No path found on which
+a name or an unvalidated string reaches `hc send` or `hc attach`; all five owner
+requirements hold in the code and their tests are real." It proved the tests by
+mutation in its own copy: an attach handed the name, `owned` ignored, the creation
+answer's name and prior-listing checks skipped, a creation attached by name; each made
+named tests fail.
+
+| Finding | Resolution |
+|---|---|
+| Medium: the "another live terminal is named as that address" check was made when the plan was made and not of the second listing | made of both; `a_name_given_to_another_terminal_does_not_move_the_attach` |
+| The listing (`hc ls --json`), which an attach's address comes from, was read leniently: a doubled member took the last, a doubled list read as "nothing live", two names at one address were accepted | read with the strict reader; two terminals at one address is "not known"; `a_listing_that_contradicts_itself_is_not_known` |
+| A creation answer giving the address of a live terminal that has no name was accepted (the listing dropped unnamed terminals) | the listing keeps them, by address, under keys no name can be |
+| `posix_shell` judged only the last path component: `./zsh`, `C:\x\bash`, `/bin/-zsh` passed | a bare name or an absolute path only; the login dash on a bare word only |
+| `argv` may be absent from a real answer | stated above; fails closed |
+| README omitted `-li`, `-il`; the held path's length was not in the composition test; two statements here overstated | corrected |
+| Other members of the creation answer (`state`, `cwd`, `machine`) are not read | kept: nothing in the documentation at hand says what they would contradict |
+
+These last corrections were not reviewed again; each is small and has a test.
+
 ### Limits
 
 - No real herdr-core, zellij, network share or console was used. What is claimed of
   them is from documentation, source, or stand-ins that record what they were asked.
 - The registry is not locked; the measured losses are above.
-- The corrections after the second review were not themselves reviewed a third time;
-  they are small and each has a test.
+- What `hc run --bg --json` prints, and how herdr-core resolves a word that is both a
+  name and an address, are from its documentation and not from a core.
 - The attach evidence and the two residual races are above.
 - The layout reader is line-based and refuses what it cannot follow; a layout it
   refuses was one the Python would have transformed, rightly or not.

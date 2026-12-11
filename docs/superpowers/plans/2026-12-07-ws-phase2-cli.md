@@ -1077,6 +1077,14 @@ worlds. No speculative optimisation.
   never a real repository, service or trace.
 - After the pin: step 4 for 2.5 and 2.6 together deletes `runs.py`, `bench.py`,
   `history.py`, `resume.py`, `backup.py`, `workflows.py`, `workspace.py`, `ui.py`.
+- **Required follow-up once that deletion has removed the last Python writer of the
+  workspace registry (the owner, 2026-12-11; a condition of phase 2's acceptance):**
+  serialise the registry's read-modify-write transactions with an appropriate shared
+  lock, and verify that concurrent writers lose nothing, before phase 2 is accepted.
+  Until then the bounded optimistic retries and their fail-closed exhaustion stay as
+  they are, and writers started together can lose entries (measured at 2.4b: the
+  evidence, "Registry interoperability"). No lock protocol and no registry schema
+  change before that point.
 
 ### 2.7 The binary that forwards nothing (release)
 
@@ -1311,7 +1319,9 @@ word, and no stage starts on the strength of the one before it.
 
 Phase 2 is complete when: `cli::FORWARDED` is empty in the pinned binary; `scripts/ws` holds
 no Python but, until 2.8b, the notice; no `ws` command starts a Python; the three hosts run
-that binary; and the assessment for phase 2 is accepted.
+that binary; the workspace registry's transactions are serialised by a shared lock and
+concurrent writers are verified to lose nothing (the follow-up recorded under 2.6); and
+the assessment for phase 2 is accepted.
 
 ## 12. Decided by the owner (2026-12-07)
 
