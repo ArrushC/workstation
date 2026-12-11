@@ -1,0 +1,9 @@
+# ws "open" "alpha" "--cd"
+# historical: what the Python did, not what the Rust is to do: a traceback. Decided: refused with what is wrong, nothing after it
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+PermissionError: [Errno 13] Permission denied: '<ROOT>\\state\\workspaces.json'
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise

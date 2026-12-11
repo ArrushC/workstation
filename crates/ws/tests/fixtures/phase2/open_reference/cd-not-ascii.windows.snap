@@ -1,0 +1,20 @@
+# ws "open" "caf"
+exit: 0
+--- stdout
+café 😀: <ROOT>\home\projects\café 😀  (no kept sessions on Windows; this shell is now in the project)
+--- handed back to the shell
+cd	<ROOT>\home\projects\café 😀
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\projects\café 😀
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise
+--- written: state/workspaces.json
+{
+ "version": 1,
+ "workspaces": {
+  "caf-<digits>": {
+   "path": "<ROOT>\\home\\projects\\caf\u00e9 \ud83d\ude00",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

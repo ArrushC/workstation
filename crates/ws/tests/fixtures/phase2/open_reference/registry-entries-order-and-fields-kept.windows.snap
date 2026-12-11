@@ -1,0 +1,28 @@
+# ws "open" "alpha" "--cd"
+exit: 0
+--- stdout
+alpha: <ROOT>\home\projects\alpha  (no kept sessions on Windows; this shell is now in the project)
+--- handed back to the shell
+cd	<ROOT>\home\projects\alpha
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise
+--- changed: state/workspaces.json
+{
+ "version": 1,
+ "workspaces": {
+  "gone-<digits>": {
+   "path": "/nowhere",
+   "opened": "2026-12-09T00:00:00+00:00",
+   "note": "kept"
+  },
+  "alpha-<digits>": {
+   "path": "<ROOT>\\home\\projects\\alpha",
+   "opened": "<now, UTC to the second>"
+  },
+  "caf\u00e9-<digits>": {
+   "path": "/x/caf\u00e9 \ud83d\ude00\u007f"
+  }
+ }
+}

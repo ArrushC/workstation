@@ -1,0 +1,24 @@
+# ws "open" "alpha" "--cd"
+# historical: what the Python did, not what the Rust is to do: a registry of a shape this does not know is rewritten. Decided (H4): refused
+exit: 0
+--- stdout
+alpha: <ROOT>\home\projects\alpha  (no kept sessions on Windows; this shell is now in the project)
+--- handed back to the shell
+cd	<ROOT>\home\projects\alpha
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	cwd=<ROOT>\home\.config\mise
+--- changed: state/workspaces.json
+{
+ "version": 1,
+ "workspaces": {
+  "a": {
+   "path": "/a"
+  },
+  "alpha-<digits>": {
+   "path": "<ROOT>\\home\\projects\\alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}
