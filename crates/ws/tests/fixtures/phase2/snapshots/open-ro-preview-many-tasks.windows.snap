@@ -1,0 +1,32 @@
+exit: 0
+--- stdout
+<ROOT>\home\projects\main
+session: main-<digits> (none yet: create)
+branch:  main
+held by: none (cd only)   editor: ws-test-editor
+
+mise tasks (run one with ws open --run <task>, or from the palette):
+  task-01          number 1
+  task-02          number 2
+  task-03          number 3
+  task-04          number 4
+  task-05          number 5
+  task-06          number 6
+  task-07          number 7
+  task-08          number 8
+  task-09          number 9
+  task-10          number 10
+  task-11          number 11
+  task-12          number 12
+  task-13          number 13
+  task-14          number 14
+  task-15          number 15
+  task-16          number 16
+  task-17          number 17
+  task-18          number 18
+  task-19          number 19
+  task-20          number 20
+--- stderr
+--- hand-back
+--- calls to mise
+tasks	ls	--local	--json	NO_COLOR=1

@@ -64,7 +64,12 @@ fn record(name: &str) -> Vec<serde_json::Value> {
 fn the_parser_record_is_the_one_that_was_accepted() {
     use sha2::{Digest, Sha256};
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/open_args.json");
-    let bytes = std::fs::read(file).unwrap();
+    // (As git holds it: a Windows checkout may give the file CRLF line endings.)
+    let bytes: Vec<u8> = std::fs::read(file)
+        .unwrap()
+        .into_iter()
+        .filter(|byte| *byte != b'\r')
+        .collect();
     let digest: String = Sha256::digest(&bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))

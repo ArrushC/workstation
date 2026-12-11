@@ -1,0 +1,11 @@
+exit: 0
+--- stdout
+app
+app
+café naïve
+main
+main-main-fix
+--- stderr
+--- hand-back
+--- calls to zoxide
+query	--list	--score	NO_COLOR=

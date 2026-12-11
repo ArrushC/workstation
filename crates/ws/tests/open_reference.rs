@@ -498,7 +498,12 @@ fn hc_and_wezterm(world: &World) {
 
 fn odd_names(world: &World) {
     base(world);
-    world.project("home/projects/it's \"here\"");
+    // (Windows allows no `"` in a name.)
+    world.project(if cfg!(windows) {
+        "home/projects/it's here & there"
+    } else {
+        "home/projects/it's \"here\""
+    });
     world.project("home/projects/caf\u{e9} \u{1f600}");
 }
 
