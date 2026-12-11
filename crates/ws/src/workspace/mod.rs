@@ -21,6 +21,7 @@ pub mod args;
 pub mod discover;
 pub mod identity;
 pub mod json;
+pub mod layout;
 pub mod open;
 pub mod plan;
 pub mod prefs;

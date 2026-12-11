@@ -198,8 +198,73 @@ pub fn query(mux: Mux) -> Live {
             let here = std::env::var("HC_TERMINAL_ID").unwrap_or_default();
             herdr_core_answer(ran.code, &ran.out, &ran.err, &here)
         }
-        Mux::Zellij => Live::Unknown("zellij sessions are step 5".to_string()),
+        Mux::Zellij => {
+            let mut command = Command::new("zellij");
+            command.args(["list-sessions", "--no-formatting"]);
+            let ran = run_within(command, "zellij", limit());
+            zellij_answer(ran.code, &ran.out, &ran.err)
+        }
     }
+}
+
+/// What `zellij list-sessions --no-formatting` said, read strictly. From zellij's own
+/// source (0.43.1, `zellij-utils/src/sessions.rs`): with sessions it prints a line each,
+/// `<name> [Created <time> ago]` and then `(current)` or `(EXITED - attach to
+/// resurrect)` where they apply, and exits 0; with none it says `No active zellij
+/// sessions found.` on standard error and exits 1; an error is `Error occurred: …` and
+/// exit 1. So an exit of 1 is "no sessions" only with that sentence, and anything else
+/// that is not the first form is not known. (zellij is installed on no host: this is
+/// held by stand-ins and by its source, not by having run it.)
+pub fn zellij_answer(code: i32, out: &str, err: &str) -> Live {
+    let unknown = |why: String| {
+        Live::Unknown(format!(
+            "`zellij list-sessions` {why}, so which zellij sessions there are is not known"
+        ))
+    };
+    if code == 124 {
+        return unknown("did not answer in time".to_string());
+    }
+    if code != 0 {
+        if code == 1 && err.contains("No active zellij sessions found") {
+            return Live::Known(BTreeMap::new());
+        }
+        let said = err
+            .lines()
+            .chain(out.lines())
+            .find(|line| !line.trim().is_empty());
+        return unknown(match said {
+            Some(said) => format!("failed (exit {code}: {})", said.trim()),
+            None => format!("failed (exit {code})"),
+        });
+    }
+    let mut live = BTreeMap::new();
+    for line in crate::palette::catalog::splitlines(out) {
+        let mut words = line
+            .split(crate::palette::wrap::is_python_space)
+            .filter(|word| !word.is_empty());
+        let Some(name) = words.next() else {
+            continue;
+        };
+        if !line.contains("[Created ") {
+            return unknown(format!("printed a line that is not a session's ({line:?})"));
+        }
+        // (As zellij decides it: the current one is said to be current even when dead.)
+        let state = if line.contains("(current)") {
+            "current"
+        } else if line.contains("EXITED") {
+            "exited"
+        } else {
+            "running"
+        };
+        let session = Session {
+            state,
+            address: String::new(),
+        };
+        if live.insert(name.to_string(), session).is_some() {
+            return unknown(format!("listed two sessions named {name}"));
+        }
+    }
+    Live::Known(live)
 }
 
 /// What `hc ls --json` said, read strictly: `{"terminals": [{"name": …, "address": …}]}`.

@@ -480,15 +480,58 @@ pub fn main(words: &[OsString]) -> Option<ExitCode> {
 /// Everything about one open that deciding needs, gathered here and nowhere else: every
 /// line is a read. Nothing is written, started (but for the questions a tool is asked)
 /// or handed back.
+/// The zellij layout a new session would be created with: `--layout`, else the
+/// preference, else `dev`; and, when it is wanted as a file, the file and its text. As
+/// the Python finds it: a name ending `.kdl` is a path (`~` expanded); any other is
+/// `<name>.kdl` among zellij's layouts (`$ZELLIJ_CONFIG_DIR`, else `~/.config/zellij`).
+fn zellij_layout(
+    open: &super::args::Open,
+    preferences: &Result<super::prefs::Preferences, String>,
+    read: bool,
+) -> super::plan::Layout {
+    let name = open
+        .layout
+        .clone()
+        .filter(|layout| !layout.is_empty())
+        .or_else(|| preferences.as_ref().ok().and_then(|p| p.layout.clone()))
+        .unwrap_or_else(|| DEFAULT_LAYOUT.to_string());
+    let file = if !read {
+        None
+    } else if name.ends_with(".kdl") {
+        Some(if name.starts_with('~') {
+            discover::expand(&name)
+        } else {
+            PathBuf::from(&name)
+        })
+    } else {
+        let base = match std::env::var_os("ZELLIJ_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+            Some(dir) => Some(PathBuf::from(dir)),
+            None => crate::core::paths::home()
+                .ok()
+                .map(|home| home.join(".config").join("zellij")),
+        };
+        base.map(|base| base.join("layouts").join(format!("{name}.kdl")))
+    };
+    let file = file.filter(|file| file.is_file()).map(|file| {
+        let text = std::fs::read(&file)
+            .map_err(|error| format!("it could not be read: {error}"))
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|_| "it is not UTF-8".to_string()));
+        (file, text)
+    });
+    super::plan::Layout { name, file }
+}
+
 pub fn gather(
     project: &Project,
     asked: Option<OsString>,
     prefs: &toml::Table,
-    with_sessions: bool,
+    open: &super::args::Open,
 ) -> super::plan::Facts {
+    let with_sessions = !(open.cd || open.tab);
     use super::{prefs as preferences, registry};
     let session = identity::of(project);
     let mux = sessions::mux(Some(prefs));
+    let typed = preferences::typed(&project_prefs(prefs, &project.path));
     let on_path = |tool: &str| process::which(tool).is_some();
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     super::plan::Facts {
@@ -498,7 +541,6 @@ pub fn gather(
         asked,
         session,
         is_directory: project.path.is_dir(),
-        preferences: preferences::typed(&project_prefs(prefs, &project.path)),
         mux,
         registry: registry::file().and_then(|file| registry::load(&file)),
         wezterm: set("WEZTERM_PANE") && on_path("wezterm"),
@@ -520,6 +562,13 @@ pub fn gather(
         } else {
             sessions::Shell::Unknown("not asked".to_string())
         },
+        inside_zellij: match std::env::var("ZELLIJ_SESSION_NAME") {
+            Ok(name) if !name.is_empty() => Some(name),
+            _ => set("ZELLIJ").then(|| "?".to_string()),
+        },
+        layout: zellij_layout(open, &typed, with_sessions && mux == Mux::Zellij),
+        state_dir: crate::core::paths::state_dir().unwrap_or_default(),
+        preferences: typed,
     }
 }
 
@@ -615,7 +664,7 @@ pub fn run(open: &super::args::Open) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let facts = gather(&project, word, &prefs, !(open.cd || open.tab));
+    let facts = gather(&project, word, &prefs, open);
     match plan::validate(open, &facts) {
         Ok(plan) => leave(execute::carry_out(plan, &mut execute::Host)),
         Err(refusal) => {

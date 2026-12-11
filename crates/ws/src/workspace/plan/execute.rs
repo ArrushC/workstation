@@ -19,7 +19,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use super::{Already, Directory, Entry, HcAttach, HcCreate, Inner, Plan, Tab};
+use super::{Already, Directory, Entry, HcAttach, HcCreate, Inner, Plan, Tab, ZellijCreate};
 use crate::core::{handback, process, term};
 use crate::workspace::registry::{self, Registry};
 use crate::workspace::sessions::{self, Live, Mux};
@@ -43,8 +43,11 @@ pub trait Effects {
     /// Whether the directory is (still) there. Read-only.
     fn still_a_directory(&mut self, path: &Path) -> bool;
     /// Start a program with this argv, its input and output the person's own, and wait:
-    /// its exit status (127 when it could not be started).
-    fn run(&mut self, argv: &[String], cwd: Option<&Path>) -> i32;
+    /// its exit status (127 when it could not be started). `env` is set for it on top of
+    /// this program's own environment.
+    fn run(&mut self, argv: &[String], cwd: Option<&Path>, env: &[(String, String)]) -> i32;
+    /// Write a file under the state directory (a session's generated layout), whole.
+    fn write(&mut self, file: &Path, text: &str) -> Result<(), String>;
     /// The project's own mise tasks, to list. Read-only (`mise tasks ls --local --json`).
     fn tasks(&mut self, path: &Path) -> (Vec<(String, String)>, String);
     /// What is live now in what holds workspaces. Read-only; asked again before a
@@ -57,7 +60,7 @@ pub trait Effects {
     /// Give this process over to a program (attach to a session): it does not come back
     /// but to say the program could not be started, or, where processes are not replaced
     /// (Windows, `WS_NO_EXEC=1`), with its exit status.
-    fn hand_over(&mut self, argv: &[String], cwd: &Path) -> i32;
+    fn hand_over(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)]) -> i32;
 }
 
 /// What a captured program came to.
@@ -79,6 +82,25 @@ pub fn carry_out(plan: Plan, effects: &mut dyn Effects) -> Outcome {
         Inner::Already(plan) => already(plan, effects),
         Inner::HcCreate(plan) => hc_create(plan, effects),
         Inner::HcAttach(plan) => hc_attach(plan, effects),
+        Inner::ZellijCreate(plan) => zellij_create(plan, effects),
+        Inner::ZellijAttach(plan) => zellij_existing(
+            &plan.entry,
+            &plan.path,
+            &plan.notes,
+            plan.editor.as_deref(),
+            plan.inside,
+            "running",
+            effects,
+        ),
+        Inner::ZellijResurrect(plan) => zellij_existing(
+            &plan.entry,
+            &plan.path,
+            &plan.notes,
+            plan.editor.as_deref(),
+            plan.inside,
+            "exited",
+            effects,
+        ),
     }
 }
 
@@ -156,7 +178,7 @@ fn tab(plan: Tab, effects: &mut dyn Effects) -> Outcome {
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
     }
-    effects.run(&plan.argv, None)
+    effects.run(&plan.argv, None, &[])
 }
 
 fn already(plan: Already, effects: &mut dyn Effects) -> Outcome {
@@ -300,6 +322,7 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
     effects.hand_over(
         &["hc", "attach", "--history", "1000", &plan.name].map(str::to_string),
         &plan.path,
+        &[],
     )
 }
 
@@ -339,7 +362,164 @@ fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
     effects.hand_over(
         &["hc", "attach", "--history", "1000", &plan.name].map(str::to_string),
         &plan.path,
+        &[],
     )
+}
+
+/// `EDITOR` and `VISUAL` for a session, when the person named an editor.
+fn editor_env(editor: Option<&str>) -> Vec<(String, String)> {
+    match editor {
+        Some(editor) => vec![
+            ("EDITOR".to_string(), editor.to_string()),
+            ("VISUAL".to_string(), editor.to_string()),
+        ],
+        None => Vec::new(),
+    }
+}
+
+fn zellij_create(plan: ZellijCreate, effects: &mut dyn Effects) -> Outcome {
+    if !record(&plan.entry, effects) {
+        return 1;
+    }
+    if !effects.still_a_directory(&plan.path) {
+        return gone(&plan.path, effects);
+    }
+    let name = &plan.entry.session;
+    // Looked at again: the plan was made for a name with no session.
+    match effects.live(Mux::Zellij) {
+        Live::Known(live) if !live.contains_key(name) => {}
+        Live::Known(_) => {
+            effects.fail(&format!(
+                "a zellij session named {name} appeared while this was being opened: it \
+                 was not made by this run, and nothing was created or attached to. The \
+                 workspace was recorded; run ws open again"
+            ));
+            return 1;
+        }
+        Live::Unknown(why) => {
+            effects.fail(&format!(
+                "{why}. The workspace was recorded; nothing was created or attached to"
+            ));
+            return 1;
+        }
+    }
+    if let Some((file, text)) = &plan.generated
+        && let Err(why) = effects.write(file, text)
+    {
+        effects.fail(&format!(
+            "the session's layout could not be written ({}: {why}). The workspace was \
+             recorded; no session was created",
+            file.display()
+        ));
+        return 1;
+    }
+    effects.say(&format!(
+        "creating {name} in {} with the {} layout",
+        plan.entry.path, plan.layout
+    ));
+    for (pane, argv) in &plan.starts {
+        effects.say(&format!(
+            "  {pane} pane starts: {}",
+            process::shell_join(argv)
+        ));
+    }
+    let env = editor_env(plan.editor.as_deref());
+    if plan.inside {
+        let made = effects.run(
+            &[
+                "zellij",
+                "attach",
+                "--create-background",
+                name,
+                "options",
+                "--default-layout",
+                &plan.layout_arg,
+            ]
+            .map(str::to_string),
+            Some(&plan.path),
+            &env,
+        );
+        if made != 0 {
+            effects.fail(&format!(
+                "zellij did not create {name} in the background (exit {made}); it was not \
+                 switched to"
+            ));
+            return made;
+        }
+        return effects.run(
+            &["zellij", "action", "switch-session", name].map(str::to_string),
+            Some(&plan.path),
+            &env,
+        );
+    }
+    effects.hand_over(
+        &[
+            "zellij",
+            "--session",
+            name,
+            "--new-session-with-layout",
+            &plan.layout_arg,
+        ]
+        .map(str::to_string),
+        &plan.path,
+        &env,
+    )
+}
+
+/// Attach to a running session, or resurrect an exited one: the same command to zellij
+/// (it decides which from what the session is), and nothing else. `was` is the state
+/// the plan was made for.
+fn zellij_existing(
+    entry: &Entry,
+    path: &Path,
+    notes: &[String],
+    editor: Option<&str>,
+    inside: bool,
+    was: &str,
+    effects: &mut dyn Effects,
+) -> Outcome {
+    if !record(entry, effects) {
+        return 1;
+    }
+    let name = &entry.session;
+    // Looked at again: the session is still there and still what the plan was made for.
+    match effects.live(Mux::Zellij) {
+        Live::Known(live) if live.get(name).is_some_and(|session| session.state == was) => {}
+        Live::Known(live) => {
+            let now = match live.get(name) {
+                Some(session) => format!("it is now {} (it was {was})", session.state),
+                None => "it is no longer there".to_string(),
+            };
+            effects.fail(&format!(
+                "the zellij session {name} changed while this was being opened: {now}. It \
+                 was not attached to; run ws open again"
+            ));
+            return 1;
+        }
+        Live::Unknown(why) => {
+            effects.fail(&format!("{why}. Nothing was attached to"));
+            return 1;
+        }
+    }
+    for note in notes {
+        effects.say(note);
+    }
+    let env = editor_env(editor);
+    if inside {
+        let switched = effects.run(
+            &["zellij", "action", "switch-session", name].map(str::to_string),
+            Some(path),
+            &env,
+        );
+        if switched != 0 {
+            effects.say(&format!(
+                "ws: couldn't switch to {name} from inside zellij; detach (Ctrl+S, then d) \
+                 and run ws open again"
+            ));
+        }
+        return switched;
+    }
+    effects.hand_over(&["zellij", "attach", name].map(str::to_string), path, &env)
 }
 
 /// The real world.
@@ -379,9 +559,14 @@ impl Effects for Host {
         path.is_dir()
     }
 
-    fn run(&mut self, argv: &[String], cwd: Option<&Path>) -> i32 {
+    fn write(&mut self, file: &Path, text: &str) -> Result<(), String> {
+        crate::core::fs::atomic_write(file, text.as_bytes(), None)
+            .map_err(|error| error.to_string())
+    }
+
+    fn run(&mut self, argv: &[String], cwd: Option<&Path>, env: &[(String, String)]) -> i32 {
         let mut command = Command::new(&argv[0]);
-        command.args(&argv[1..]);
+        command.args(&argv[1..]).envs(env.iter().cloned());
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
@@ -423,17 +608,20 @@ impl Effects for Host {
         }
     }
 
-    fn hand_over(&mut self, argv: &[String], cwd: &Path) -> i32 {
+    fn hand_over(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)]) -> i32 {
         // What was said so far is on its way before this process is another program.
         {
             use std::io::Write;
             let _ = std::io::stdout().flush();
         }
         if cfg!(windows) || std::env::var_os("WS_NO_EXEC").is_some_and(|value| value == "1") {
-            return self.run(argv, Some(cwd));
+            return self.run(argv, Some(cwd), env);
         }
         let mut command = Command::new(&argv[0]);
-        command.args(&argv[1..]).current_dir(cwd);
+        command
+            .args(&argv[1..])
+            .current_dir(cwd)
+            .envs(env.iter().cloned());
         for name in crate::forward::HAND_OFF_ENV {
             command.env_remove(name);
         }

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use ws::workspace::args::{self, Open, Parsed};
 use ws::workspace::plan::execute::{self, Captured, Effects};
-use ws::workspace::plan::{self, Facts, Kind};
+use ws::workspace::plan::{self, Facts, Kind, Layout};
 use ws::workspace::prefs::{self, Preferences};
 use ws::workspace::registry::{self, Registry};
 use ws::workspace::sessions::{self, Live, Mux, Session, Shell};
@@ -46,6 +46,12 @@ fn facts() -> Facts {
         live: Live::Known(Default::default()),
         inside_hc: None,
         hc_shell: Shell::Unknown("herdr-core's config.toml sets no `shell`".to_string()),
+        inside_zellij: None,
+        layout: Layout {
+            name: "dev".to_string(),
+            file: None,
+        },
+        state_dir: PathBuf::from("/state"),
     }
 }
 
@@ -127,6 +133,10 @@ struct Recorder {
     /// What a captured program answers, by a word of its command line.
     captures: Vec<(&'static str, Captured)>,
     hand_over: i32,
+    /// What a program that is run answers, by a word of its command line.
+    runs: Vec<(&'static str, i32)>,
+    write: Option<String>,
+    written: Option<String>,
 }
 
 impl Effects for Recorder {
@@ -162,9 +172,25 @@ impl Effects for Recorder {
             .push(format!("look: is {} a directory", path.display()));
         !self.directory_gone
     }
-    fn run(&mut self, argv: &[String], _cwd: Option<&Path>) -> i32 {
-        self.log.push(format!("run: {argv:?}"));
-        self.run
+    fn run(&mut self, argv: &[String], cwd: Option<&Path>, env: &[(String, String)]) -> i32 {
+        let place = cwd
+            .map(|cwd| format!(" (in {})", cwd.display()))
+            .unwrap_or_default();
+        self.log
+            .push(format!("run: {argv:?}{place}{}", shown_env(env)));
+        self.runs
+            .iter()
+            .find(|(word, _)| argv.iter().any(|arg| arg == word))
+            .map_or(self.run, |(_, code)| *code)
+    }
+    fn write(&mut self, file: &Path, text: &str) -> Result<(), String> {
+        self.log
+            .push(format!("write: {} ({} bytes)", file.display(), text.len()));
+        self.written = Some(text.to_string());
+        match &self.write {
+            Some(why) => Err(why.clone()),
+            None => Ok(()),
+        }
     }
     fn tasks(&mut self, path: &Path) -> (Vec<(String, String)>, String) {
         self.log.push(format!("ask: tasks of {}", path.display()));
@@ -189,14 +215,26 @@ impl Effects for Recorder {
             .map(|(_, answer)| answer.clone())
             .unwrap_or_default()
     }
-    fn hand_over(&mut self, argv: &[String], cwd: &Path) -> i32 {
+    fn hand_over(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)]) -> i32 {
         self.log.push(format!(
-            "hand over: {} (in {})",
+            "hand over: {} (in {}){}",
             argv.join(" | "),
-            cwd.display()
+            cwd.display(),
+            shown_env(env)
         ));
         self.hand_over
     }
+}
+
+fn shown_env(env: &[(String, String)]) -> String {
+    if env.is_empty() {
+        return String::new();
+    }
+    let pairs: Vec<String> = env
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    format!(" with {}", pairs.join(" "))
 }
 
 fn answer(code: i32, out: &str, err: &str) -> Captured {
@@ -1284,6 +1322,481 @@ fn the_shell_of_a_new_herdr_core_terminal_is_what_its_config_sets_or_is_unknown(
         match sessions::herdr_core_shell(config) {
             Shell::Unknown(why) => assert!(why.contains(word), "{config:?}: {why}"),
             other => panic!("{config:?}: {other:?}"),
+        }
+    }
+}
+
+// --- zellij ---------------------------------------------------------------------------------
+
+const DEV: &str = include_str!("fixtures/phase2/dev-layout.kdl");
+
+fn zellij_facts() -> Facts {
+    let mut f = facts();
+    f.mux = Mux::Zellij;
+    f.registry = Ok(Some(registry_of(&[(
+        "alpha-0a1b2c",
+        Some("/home/u/projects/alpha"),
+    )])));
+    f.layout = Layout {
+        name: "dev".to_string(),
+        file: Some((
+            PathBuf::from("/home/u/.config/zellij/layouts/dev.kdl"),
+            Ok(DEV.to_string()),
+        )),
+    };
+    f
+}
+
+fn words(list: &[&str]) -> Vec<String> {
+    list.iter().map(|word| word.to_string()).collect()
+}
+
+fn with_startup(f: &mut Facts) {
+    f.preferences = Ok(Preferences {
+        editor: Some("nvim".to_string()),
+        startup: vec![
+            ("editor".to_string(), words(&["nvim", "."])),
+            ("run".to_string(), words(&["mise", "run", "dev server"])),
+        ],
+        has_startup: true,
+        ..Preferences::default()
+    });
+}
+
+#[test]
+fn zellij_which_plan_it_is() {
+    let kind = |words: &[&str], change: &dyn Fn(&mut Facts)| {
+        let mut f = zellij_facts();
+        change(&mut f);
+        plan::validate(&open(words), &f)
+            .map(|plan| plan.kind())
+            .map_err(|why| why.to_string())
+    };
+    let running = live(&[("other", "running", ""), ("alpha-0a1b2c", "running", "")]);
+    let exited = live(&[("alpha-0a1b2c", "exited", "")]);
+    let current = live(&[("alpha-0a1b2c", "current", "")]);
+    assert_eq!(kind(&["alpha"], &|_| {}), Ok(Kind::ZellijCreate));
+    assert_eq!(
+        kind(&["alpha"], &|f| f.live = running.clone()),
+        Ok(Kind::ZellijAttach)
+    );
+    assert_eq!(
+        kind(&["alpha"], &|f| f.live = exited.clone()),
+        Ok(Kind::ZellijResurrect)
+    );
+    assert_eq!(
+        kind(&["alpha"], &|f| f.live = current.clone()),
+        Ok(Kind::Already)
+    );
+    // Inside the session of that name, whatever the listing says of it.
+    assert_eq!(
+        kind(&["alpha"], &|f| {
+            f.live = running.clone();
+            f.inside_zellij = Some("alpha-0a1b2c".to_string());
+        }),
+        Ok(Kind::Already)
+    );
+    // Inside another: still attach (it switches) or create (in the background).
+    for inside in ["other", "?"] {
+        assert_eq!(
+            kind(&["alpha"], &|f| {
+                f.live = running.clone();
+                f.inside_zellij = Some(inside.to_string());
+            }),
+            Ok(Kind::ZellijAttach)
+        );
+        assert_eq!(
+            kind(&["alpha"], &|f| f.inside_zellij = Some(inside.to_string())),
+            Ok(Kind::ZellijCreate)
+        );
+    }
+    let refused = |words: &[&str], change: &dyn Fn(&mut Facts), word: &str| {
+        let why = kind(words, change).expect_err(&format!("{words:?} was planned"));
+        assert!(why.contains(word), "{words:?}: {why}");
+    };
+    // A session of the name that nothing records as this project's is not adopted.
+    for state in [&running, &exited, &current] {
+        refused(
+            &["alpha"],
+            &|f| {
+                f.live = state.clone();
+                f.registry = Ok(None);
+            },
+            "nothing records that it is this project's",
+        );
+    }
+    // What sessions there are could not be found out.
+    refused(
+        &["alpha"],
+        &|f| {
+            f.live = Live::Unknown(
+                "`zellij list-sessions` failed (exit 1), so which zellij sessions there are is not known"
+                    .to_string(),
+            )
+        },
+        "Nothing was created or attached to",
+    );
+    // Startup commands and no layout file; a layout that cannot be read or transformed.
+    refused(
+        &["alpha", "--run", "dev"],
+        &|f| f.layout.file = None,
+        "startup commands need the layout as a file; no dev.kdl in ~/.config/zellij/layouts",
+    );
+    refused(
+        &["alpha", "--run", "dev", "--layout", "ops"],
+        &|f| {
+            f.layout = Layout {
+                name: "ops".to_string(),
+                file: None,
+            };
+        },
+        "no ops.kdl in ~/.config/zellij/layouts",
+    );
+    refused(
+        &["alpha", "--run", "dev"],
+        &|f| {
+            f.layout.file = Some((
+                PathBuf::from("/l/dev.kdl"),
+                Err("it is not UTF-8".to_string()),
+            ));
+        },
+        "/l/dev.kdl: it is not UTF-8",
+    );
+    refused(
+        &["alpha"],
+        &|f| {
+            f.preferences = Ok(Preferences {
+                startup: vec![("logs".to_string(), words(&["tail"]))],
+                has_startup: true,
+                ..Preferences::default()
+            });
+        },
+        "dev.kdl: the layout has no pane named 'logs'",
+    );
+    refused(
+        &["alpha", "--run", "dev"],
+        &|f| {
+            f.layout.file = Some((
+                PathBuf::from("/l/dev.kdl"),
+                Ok("layout {\n    pane name=\"run\"\n    pane name=\"run\"\n}\n".to_string()),
+            ));
+        },
+        "2 panes named 'run'",
+    );
+    // With nothing to start, no file is needed and none is read.
+    assert_eq!(
+        kind(&["alpha"], &|f| f.layout.file = None),
+        Ok(Kind::ZellijCreate)
+    );
+}
+
+/// Creating: the registry, the layout written, what is said, then zellij, with the
+/// editor in its environment. The generated layout is the Python's own
+/// (`zellij-create-startup`), and `--run` takes the `run` pane.
+#[test]
+fn a_zellij_session_is_created_with_its_layout_and_nothing_else_starts_anything() {
+    let mut f = zellij_facts();
+    with_startup(&mut f);
+    let plan = plan::validate(&open(&["alpha"]), &f).unwrap();
+    assert_eq!(
+        plan.starts(),
+        [
+            ("editor".to_string(), words(&["nvim", "."])),
+            ("run".to_string(), words(&["mise", "run", "dev server"])),
+        ]
+    );
+    let mut world = Recorder::default();
+    assert_eq!(execute::carry_out(plan, &mut world), 0);
+    let layout = world.written.clone().unwrap();
+    assert_eq!(
+        world.log,
+        [
+            "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
+            "look: is /home/u/projects/alpha a directory".to_string(),
+            "look: what is live in Zellij".to_string(),
+            format!("write: /state/workspaces/alpha-0a1b2c.kdl ({} bytes)", layout.len()),
+            "say: creating alpha-0a1b2c in /home/u/projects/alpha with the dev layout".to_string(),
+            "say:   editor pane starts: nvim .".to_string(),
+            "say:   run pane starts: mise run 'dev server'".to_string(),
+            "hand over: zellij | --session | alpha-0a1b2c | --new-session-with-layout | /state/workspaces/alpha-0a1b2c.kdl (in /home/u/projects/alpha) with EDITOR=nvim VISUAL=nvim".to_string(),
+        ]
+    );
+    // The file is the Python's, but for the directory (the record's is its own world's).
+    let record = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/phase2/open_reference/zellij-create-startup.snap"),
+    )
+    .unwrap()
+    .replace("\r\n", "\n");
+    let theirs = &record[record.find("// ~/.config/zellij/layouts/dev.kdl").unwrap()..];
+    assert_eq!(
+        layout.replace("/home/u/projects/alpha", "<ROOT>/home/projects/alpha"),
+        theirs
+    );
+
+    // --run is the run pane's command, in place of a startup command for it.
+    let plan = plan::validate(&open(&["alpha", "--run", "dev"]), &f).unwrap();
+    assert_eq!(
+        plan.starts()[1],
+        ("run".to_string(), words(&["mise", "run", "dev"]))
+    );
+    assert_eq!(plan.starts().len(), 2);
+
+    // Nothing to start: the layout by its name, nothing written.
+    let mut plain = zellij_facts();
+    plain.layout = Layout {
+        name: "ops".to_string(),
+        file: None,
+    };
+    let plan = plan::validate(
+        &open(&["alpha", "--layout", "ops", "--editor", "hx"]),
+        &plain,
+    )
+    .unwrap();
+    let mut world = Recorder::default();
+    assert_eq!(execute::carry_out(plan, &mut world), 0);
+    assert_eq!(
+        effects(&world.log),
+        [
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "hand over: zellij | --session | alpha-0a1b2c | --new-session-with-layout | ops (in /home/u/projects/alpha) with EDITOR=hx VISUAL=hx",
+        ]
+    );
+    assert_eq!(
+        said(&world.log),
+        ["creating alpha-0a1b2c in /home/u/projects/alpha with the ops layout"]
+    );
+
+    // From inside zellij: made in the background, then switched to; a failed create is
+    // said and is not switched to.
+    let mut f = zellij_facts();
+    f.inside_zellij = Some("other".to_string());
+    let plan = plan::validate(&open(&["alpha"]), &f).unwrap();
+    let mut world = Recorder::default();
+    assert_eq!(execute::carry_out(plan.clone(), &mut world), 0);
+    assert_eq!(
+        effects(&world.log),
+        [
+            "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "run: [\"zellij\", \"attach\", \"--create-background\", \"alpha-0a1b2c\", \"options\", \"--default-layout\", \"dev\"] (in /home/u/projects/alpha)",
+            "run: [\"zellij\", \"action\", \"switch-session\", \"alpha-0a1b2c\"] (in /home/u/projects/alpha)",
+        ]
+    );
+    let mut world = Recorder {
+        runs: vec![("--create-background", 4)],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan, &mut world), 4);
+    assert!(!world.log.iter().any(|line| line.contains("switch-session")));
+    assert!(
+        world
+            .log
+            .last()
+            .unwrap()
+            .starts_with("fail: zellij did not create alpha-0a1b2c in the background (exit 4)")
+    );
+}
+
+/// Attaching and resurrecting start nothing: they have no layout, no command and no task,
+/// whatever was asked for and whatever the preferences hold; they say so.
+#[test]
+fn attaching_and_resurrecting_cannot_start_anything() {
+    for (state, kind, first) in [
+        (
+            "running",
+            Kind::ZellijAttach,
+            "attaching to alpha-0a1b2c: the running session, panes and processes as you left them",
+        ),
+        (
+            "exited",
+            Kind::ZellijResurrect,
+            "resurrecting alpha-0a1b2c: zellij rebuilds its tabs and panes from its last save in /home/u/projects/alpha; commands in panes wait for Enter, other processes don't come back",
+        ),
+    ] {
+        let mut f = zellij_facts();
+        with_startup(&mut f);
+        f.live = live(&[("alpha-0a1b2c", state, "")]);
+        let plan =
+            plan::validate(&open(&["alpha", "--run", "dev", "--layout", "ops"]), &f).unwrap();
+        assert_eq!(plan.kind(), kind);
+        assert!(plan.starts().is_empty() && plan.typed().is_empty());
+        let mut world = Recorder {
+            lives: vec![f.live.clone()],
+            hand_over: 5,
+            ..Recorder::default()
+        };
+        assert_eq!(execute::carry_out(plan.clone(), &mut world), 5);
+        assert_eq!(
+            world.log,
+            [
+                "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
+                "look: what is live in Zellij".to_string(),
+                format!("say: {first}"),
+                "say:   (startup commands run only when a session is created)".to_string(),
+                "hand over: zellij | attach | alpha-0a1b2c (in /home/u/projects/alpha) with EDITOR=nvim VISUAL=nvim".to_string(),
+            ],
+            "{state}"
+        );
+        assert!(world.written.is_none(), "{state}: a layout was written");
+
+        // From inside zellij it is a switch; one that fails is said, with its status.
+        f.inside_zellij = Some("other".to_string());
+        let inside = plan::validate(&open(&["alpha"]), &f).unwrap();
+        let mut world = Recorder {
+            lives: vec![f.live.clone()],
+            runs: vec![("switch-session", 1)],
+            ..Recorder::default()
+        };
+        assert_eq!(execute::carry_out(inside, &mut world), 1);
+        assert_eq!(
+            world.log[world.log.len() - 2..],
+            [
+                "run: [\"zellij\", \"action\", \"switch-session\", \"alpha-0a1b2c\"] (in /home/u/projects/alpha) with EDITOR=nvim VISUAL=nvim".to_string(),
+                "say: ws: couldn't switch to alpha-0a1b2c from inside zellij; detach (Ctrl+S, then d) and run ws open again".to_string(),
+            ]
+        );
+
+        // What it was when the plan was made is what it must still be.
+        let other = if state == "running" {
+            "exited"
+        } else {
+            "running"
+        };
+        for (now, word) in [
+            (
+                live(&[("alpha-0a1b2c", other, "")]),
+                format!("it is now {other} (it was {state})"),
+            ),
+            (live(&[]), "it is no longer there".to_string()),
+            (
+                Live::Unknown(
+                    "`zellij list-sessions` did not answer in time, so which zellij sessions there are is not known"
+                        .to_string(),
+                ),
+                "Nothing was attached to".to_string(),
+            ),
+        ] {
+            let mut world = Recorder {
+                lives: vec![now],
+                ..Recorder::default()
+            };
+            assert_eq!(execute::carry_out(plan.clone(), &mut world), 1);
+            assert!(world.log.last().unwrap().contains(&word), "{:#?}", world.log);
+            assert!(
+                !world
+                    .log
+                    .iter()
+                    .any(|line| line.starts_with("hand over: ") || line.starts_with("run: "))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_zellij_creation_stops_where_it_fails() {
+    let mut f = zellij_facts();
+    with_startup(&mut f);
+    let plan = plan::validate(&open(&["alpha"]), &f).unwrap();
+    // The registry: nothing after it, not even a look.
+    let mut world = Recorder {
+        record: Some("the registry could not be written".to_string()),
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan.clone(), &mut world), 1);
+    assert_eq!(world.log.len(), 2);
+    // A session of the name that appeared: not written for, not created over.
+    let mut world = Recorder {
+        lives: vec![live(&[("alpha-0a1b2c", "running", "")])],
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan.clone(), &mut world), 1);
+    assert!(
+        world
+            .log
+            .last()
+            .unwrap()
+            .contains("appeared while this was being opened")
+    );
+    assert!(world.written.is_none());
+    assert!(!world.log.iter().any(|line| line.starts_with("hand over: ")));
+    // The layout cannot be written: no session.
+    let mut world = Recorder {
+        write: Some("no space left".to_string()),
+        ..Recorder::default()
+    };
+    assert_eq!(execute::carry_out(plan, &mut world), 1);
+    let last = world.log.last().unwrap();
+    assert!(
+        last.contains("the session's layout could not be written")
+            && last.contains("no session was created"),
+        "{last}"
+    );
+    assert!(
+        !world
+            .log
+            .iter()
+            .any(|line| line.starts_with("hand over: ") || line.starts_with("say: "))
+    );
+}
+
+/// `zellij list-sessions --no-formatting`, read for a decision (its forms from zellij's
+/// own source): sessions, none (its sentence, exit 1), or not known.
+#[test]
+fn what_zellij_lists_is_known_or_it_is_not() {
+    assert_eq!(
+        sessions::zellij_answer(
+            0,
+            "other [Created 1m ago]\nalpha-0a1b2c [Created 2h 3m ago] (EXITED - attach to resurrect)\n\nzeta-111111 [Created 1h ago] (current)\n",
+            ""
+        ),
+        live(&[
+            ("other", "running", ""),
+            ("alpha-0a1b2c", "exited", ""),
+            ("zeta-111111", "current", "")
+        ])
+    );
+    assert_eq!(sessions::zellij_answer(0, "", ""), live(&[]));
+    assert_eq!(
+        sessions::zellij_answer(1, "", "No active zellij sessions found.\n"),
+        live(&[])
+    );
+    for (code, out, err, word) in [
+        (1, "", "", "failed (exit 1)"),
+        (
+            1,
+            "",
+            "Error occurred: Os { code: 13 }\n",
+            "failed (exit 1: Error occurred",
+        ),
+        (
+            2,
+            "",
+            "No active zellij sessions found.\n",
+            "failed (exit 2",
+        ),
+        (
+            127,
+            "",
+            "[Errno 2] No such file or directory: 'zellij'",
+            "failed (exit 127",
+        ),
+        (124, "", "", "did not answer in time"),
+        (
+            0,
+            "something else entirely\n",
+            "",
+            "a line that is not a session's",
+        ),
+        (
+            0,
+            "a [Created 1m ago]\na [Created 2m ago]\n",
+            "",
+            "two sessions named a",
+        ),
+    ] {
+        match sessions::zellij_answer(code, out, err) {
+            Live::Unknown(why) => assert!(why.contains(word), "{out:?}: {why}"),
+            known => panic!("{out:?} {err:?}: {known:?}"),
         }
     }
 }

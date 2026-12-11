@@ -71,6 +71,24 @@ pub struct Facts {
     pub inside_hc: Option<String>,
     /// Which shell language herdr-core's new terminals speak, as far as is established.
     pub hc_shell: Shell,
+    /// The zellij session this is run from: its name, or `?` inside one whose name is
+    /// not known.
+    pub inside_zellij: Option<String>,
+    /// The zellij layout a new session would use, and its file when it has one.
+    pub layout: Layout,
+    /// The state directory (a generated layout is written under it).
+    pub state_dir: PathBuf,
+}
+
+/// The zellij layout an open would create a session with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// As named: `--layout`, else the preference, else `dev`.
+    pub name: String,
+    /// The file it is, when it is one (a `.kdl` path, or `<name>.kdl` among zellij's
+    /// layouts), and its text or why that could not be read. Looked for only when
+    /// there are commands to put into it.
+    pub file: Option<(PathBuf, Result<String, String>)>,
 }
 
 /// Why an open is not done. Printed as `ws: <text>`; exit 1.
@@ -100,6 +118,12 @@ pub enum Kind {
     HcCreate,
     /// Attach to the workspace's herdr-core shell, which is running.
     HcAttach,
+    /// Make a zellij session for the workspace.
+    ZellijCreate,
+    /// Attach (or, from inside zellij, switch) to the workspace's running session.
+    ZellijAttach,
+    /// Attach (or switch) to the workspace's exited session: zellij rebuilds it.
+    ZellijResurrect,
 }
 
 /// What is recorded for every open that is carried out: the name, and the directory as
@@ -197,6 +221,48 @@ struct HcAttach {
     notes: Vec<String>,
 }
 
+/// A zellij session to make. Only this kind (and `HcCreate`) holds anything that is
+/// started: the layout it is created with, which carries the startup commands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ZellijCreate {
+    entry: Entry,
+    path: PathBuf,
+    /// The layout as named, for what is said.
+    layout: String,
+    /// The layout zellij is given: its name, or the file generated for this session.
+    layout_arg: String,
+    /// The generated layout to write first: where, and its text.
+    generated: Option<(PathBuf, String)>,
+    /// What each pane starts, to be said.
+    starts: Vec<(String, Vec<String>)>,
+    /// `EDITOR`/`VISUAL` for the session.
+    editor: Option<String>,
+    /// Created from inside zellij: in the background, then switched to.
+    inside: bool,
+}
+
+/// A zellij session to attach to: running. Nothing is started in it: there is no field
+/// here for a command, a layout or a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ZellijAttach {
+    entry: Entry,
+    path: PathBuf,
+    notes: Vec<String>,
+    editor: Option<String>,
+    inside: bool,
+}
+
+/// A zellij session to resurrect: exited. zellij rebuilds it from its own last save;
+/// this program starts nothing in it and has no field here to start anything with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ZellijResurrect {
+    entry: Entry,
+    path: PathBuf,
+    notes: Vec<String>,
+    editor: Option<String>,
+    inside: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Inner {
     Directory(Directory),
@@ -204,6 +270,9 @@ enum Inner {
     Already(Already),
     HcCreate(HcCreate),
     HcAttach(HcAttach),
+    ZellijCreate(ZellijCreate),
+    ZellijAttach(ZellijAttach),
+    ZellijResurrect(ZellijResurrect),
 }
 
 /// An open that has been validated. Made only by `validate`; carried out only by
@@ -219,6 +288,18 @@ impl Plan {
             Inner::Already(_) => Kind::Already,
             Inner::HcCreate(_) => Kind::HcCreate,
             Inner::HcAttach(_) => Kind::HcAttach,
+            Inner::ZellijCreate(_) => Kind::ZellijCreate,
+            Inner::ZellijAttach(_) => Kind::ZellijAttach,
+            Inner::ZellijResurrect(_) => Kind::ZellijResurrect,
+        }
+    }
+
+    /// What a new session would start, pane by pane (none for every kind that does not
+    /// create one: there is nowhere in those to hold any).
+    pub fn starts(&self) -> &[(String, Vec<String>)] {
+        match &self.0 {
+            Inner::ZellijCreate(plan) => &plan.starts,
+            _ => &[],
         }
     }
 
@@ -239,6 +320,9 @@ impl Plan {
             Inner::Already(plan) => &plan.entry.session,
             Inner::HcCreate(plan) => &plan.entry.session,
             Inner::HcAttach(plan) => &plan.entry.session,
+            Inner::ZellijCreate(plan) => &plan.entry.session,
+            Inner::ZellijAttach(plan) => &plan.entry.session,
+            Inner::ZellijResurrect(plan) => &plan.entry.session,
         }
     }
 }
@@ -364,10 +448,130 @@ pub fn validate(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
             })))
         }
         Mux::Hc => herdr_core(open, facts),
-        Mux::Zellij => {
-            refuse("zellij sessions are not opened by this build step (stage 2.4b, step 5)")
+        Mux::Zellij => zellij(open, facts),
+    }
+}
+
+fn zellij(open: &Open, facts: &Facts) -> Result<Plan, Refusal> {
+    let (entry, path, mut preferences) = common(facts, None)?;
+    if let Some(editor) = &open.editor
+        && !editor.is_empty()
+    {
+        preferences.editor = Some(editor.clone());
+    }
+    let name = entry.session.clone();
+    let live = match &facts.live {
+        Live::Known(live) => live,
+        Live::Unknown(why) => {
+            return refuse(format!("{why}. Nothing was created or attached to"));
+        }
+    };
+    let inside = facts.inside_zellij.as_deref();
+    let state = live.get(&name).map(|session| session.state);
+    if state == Some("current") || inside == Some(name.as_str()) {
+        if !recorded_as_ours(facts, &entry) {
+            return Err(not_ours(
+                "this zellij session,",
+                &name,
+                &path,
+                "you are in it",
+            ));
+        }
+        return Ok(Plan(Inner::Already(Already {
+            entry,
+            line: format!("already in {name} ({path})"),
+        })));
+    }
+    let inside = inside.is_some();
+    if let Some(state) = state {
+        if !recorded_as_ours(facts, &entry) {
+            return Err(not_ours(
+                "a zellij session",
+                &name,
+                &path,
+                &format!("zellij attach {name}"),
+            ));
+        }
+        let mut notes = vec![if state == "exited" {
+            format!(
+                "resurrecting {name}: zellij rebuilds its tabs and panes from its last save in \
+                 {path}; commands in panes wait for Enter, other processes don't come back"
+            )
+        } else {
+            format!(
+                "attaching to {name}: the running session, panes and processes as you left them"
+            )
+        }];
+        if open.run.is_some() || preferences.has_startup {
+            notes.push("  (startup commands run only when a session is created)".to_string());
+        }
+        let editor = preferences.editor;
+        let path = facts.path.clone();
+        return Ok(Plan(if state == "exited" {
+            Inner::ZellijResurrect(ZellijResurrect {
+                entry,
+                path,
+                notes,
+                editor,
+                inside,
+            })
+        } else {
+            Inner::ZellijAttach(ZellijAttach {
+                entry,
+                path,
+                notes,
+                editor,
+                inside,
+            })
+        }));
+    }
+    // A session to make. What it starts: the person's own startup table, and `--run`
+    // as the `run` pane's command (in place of a startup command for that pane).
+    let mut starts = preferences.startup.clone();
+    if let Some(task) = &open.run {
+        let command = ["mise", "run", task].map(str::to_string).to_vec();
+        match starts.iter_mut().find(|(pane, _)| pane == "run") {
+            Some((_, argv)) => *argv = command,
+            None => starts.push(("run".to_string(), command)),
         }
     }
+    let layout = facts.layout.name.clone();
+    let (layout_arg, generated) = if starts.is_empty() {
+        (layout.clone(), None)
+    } else {
+        let Some((file, text)) = &facts.layout.file else {
+            return refuse(format!(
+                "startup commands need the layout as a file; no {layout}.kdl in \
+                 ~/.config/zellij/layouts"
+            ));
+        };
+        let text = match text {
+            Ok(text) => text,
+            Err(why) => return refuse(format!("{}: {why}", file.display())),
+        };
+        let made = match super::layout::inject(text, &path, &starts, preferences.suspended) {
+            Ok(made) => made,
+            Err(why) => return refuse(format!("{}: {why}", file.display())),
+        };
+        let target = facts
+            .state_dir
+            .join("workspaces")
+            .join(format!("{name}.kdl"));
+        let Some(target_text) = target.to_str() else {
+            return refuse("the state directory is not a Unicode path");
+        };
+        (target_text.to_string(), Some((target, made)))
+    };
+    Ok(Plan(Inner::ZellijCreate(ZellijCreate {
+        entry,
+        path: facts.path.clone(),
+        layout,
+        layout_arg,
+        generated,
+        starts,
+        editor: preferences.editor,
+        inside,
+    })))
 }
 
 /// Whether the registry says the workspace `entry` is this directory's already: the only
