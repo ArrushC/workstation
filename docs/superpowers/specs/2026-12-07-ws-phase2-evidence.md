@@ -4469,9 +4469,11 @@ four commits, so the owner authorised a separate, repository-only correction.
 The owner approved the pin (#232, merged as `4bcc2a7`) and the deployment. `main`'s runs on
 that commit passed: lint, ws-ci (Windows Rust included, natively), ws-compat, disk-budget.
 
-**State at the time of writing: WSL and Windows are deployed and verified. RHEL 8.10 is
-not: its update stopped part-way for a reason in mise's own dotfile state that predates
-this deployment, and it waits for the owner's decision (below).**
+**All three hosts are deployed and verified. RHEL 8.10's first update stopped part-way,
+for a reason in mise's own dotfile state that predated this deployment; the failure, what
+was found afterwards and the second update are recorded below as they happened.** The
+owner accepted the WSL and Windows deployment, the compatibility results and the
+measurements on 2026-12-12.
 
 Every check on a real host is the ordinary update or reads only. Nothing was typed into a
 shell; no real herdr-core or zellij was asked anything; no form of `ws open` that looks at
@@ -4495,22 +4497,22 @@ answered before anything is looked at, and the trace shows nothing started). Eve
 
 | | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
 |---|---|---|---|
-| Update | `mise run update`, exit 0 (with `pull.rebase` off for that process, as before) | `mise run update`, **exit 1** (below) | `mise run update-windows`, exit 0 (in a PowerShell whose own PATH lacks the Store alias directory, as before) |
+| Update | `mise run update`, exit 0 (with `pull.rebase` off for that process, as before) | `mise run update`: **exit 1 the first time** (below); exit 0 the second | `mise run update-windows`, exit 0 (in a PowerShell whose own PATH lacks the Store alias directory, as before) |
 | Pre-apply backup hook | "nothing to back up" (109 checked) | the same (109) | the same (120) |
-| Baseline hook | baselines updated | **not reached** | baselines updated |
-| Activation | "now names ws 0.1.16" | **not reached**: the pointer still names 0.1.15 | "now names ws 0.1.16" |
+| Baseline hook | baselines updated | not reached the first time; ran the second (nothing to update) | baselines updated |
+| Activation | "now names ws 0.1.16" | not reached the first time (the pointer stayed on 0.1.15, which refused the pinned tree's commands for about 45 minutes); "now names ws 0.1.16" the second | "now names ws 0.1.16" |
 | Tree after | `4bcc2a7`; ` M .gitignore`, `?? .ignore`, both equal to the backup's hashes | `4bcc2a7`, clean | `4bcc2a7`, clean |
 | Declaration and pin | 0.1.16, 0.1.16 | 0.1.16, 0.1.16 (in the tree) | 0.1.16, 0.1.16 |
 | Backup sets before, after | 3, 3 | 5, 5 | 9, 9 |
-| Active = installed = released (SHA-256) | yes | installed = released; **active is 0.1.15** | yes |
-| `ws check-repo` on the live tree | can operate | not asked of the active binary | can operate |
-| `ws status`, `reconcile --list` | 0; all 109 match | not run | 0; all 120 match |
-| Native commands (completion, help, actions, listing, `--help`, `health --help`, `_preview`, a usage error) | as before; no Python started (trace) | not run | as before |
-| `open --help`, an `open` usage error | 0 (24 lines), 2; nothing started but the binary (trace) | not run | 0 (24 lines), 2 |
-| The six forwarded commands' help | all exit 0 (12, 11, 15, 18, 4, 10 lines) | not run on the host (in the fixture: below) | all exit 0, the same line counts |
-| An old shell function (fixture) | answers | not run | not run |
+| Active = installed = released (SHA-256) | yes | yes (after the second update) | yes |
+| `ws check-repo` on the live tree | can operate | can operate | can operate |
+| `ws status`, `reconcile --list` | 0; all 109 match | 0; all 109 match | 0; all 120 match |
+| Native commands (completion, help, actions, listing, `--help`, `health --help`, `_preview`, a usage error) | as before; no Python started (trace) | as before; no Python started (trace) | as before |
+| `open --help`, an `open` usage error | 0 (24 lines), 2; nothing started but the binary (trace) | the same | 0 (24 lines), 2 |
+| The six forwarded commands' help | all exit 0 (12, 11, 15, 18, 4, 10 lines) | all exit 0, the same line counts | all exit 0, the same line counts |
+| An old shell function (fixture) | answers | answers | not run |
 | The update task (the way back) | present | present | present |
-| State directory's fingerprint before and after the checks | the same | | the same |
+| State directory's fingerprint before and after the checks | the same | the same | the same |
 
 Kept as they were, looked at afterwards: the WSL local changes and their backup, both
 incident evidence directories, the three `ws-palette-*` directories in the Windows
@@ -4522,7 +4524,7 @@ On Windows the pre-dotfiles hook printed `mise ERROR github:ArrushC/workstation@
 installed` before installing it: that is the hook asking where the pin is before it is
 there ("installed first when absent"), and was in the 0.1.15 update's log too.
 
-### RHEL: stopped, and why
+### RHEL: the first update stopped, and why
 
 `mise run update` fast-forwarded the checkout, installed 0.1.16 and ran the pre-apply
 backup hook; then mise refused the dotfile apply:
@@ -4536,14 +4538,53 @@ minute. `mise dot status` says "1 operation(s) did not finish" and proposes `mis
 recover`. That run was the day before this deployment and was not made in this work (the
 host was not touched on 2026-12-11). What it was is not established.
 
-The host now: tree at the pin, 0.1.16 installed, the pointer on 0.1.15, which refuses the
+The host then: tree at the pin, 0.1.16 installed, the pointer on 0.1.15, which refused the
 commands the pin guard covers ("ws 0.1.15 is older than this checkout's pin 0.1.16: run
-mise -C ~ run update"); `~/.claude/CLAUDE.md` differs from the repository by the one
+mise -C ~ run update"); `~/.claude/CLAUDE.md` differing from the repository by the one
 generated inventory line. Nothing was recovered, rerun or rolled back: under the owner's
-rule an unexpected failure is stopped at, kept and reported. `mise dot recover` restores
-files from the operation's recovery copies unless they were edited since, and lists the
-files where it cannot tell (then `--keep-current` is the person's choice); after it, the
-same ordinary update finishes the deployment.
+rule an unexpected failure is stopped at, kept and reported.
+
+### RHEL: what was found next, and the second update
+
+The owner chose a controlled `mise -C ~ dot recover`, after a preflight. The preflight
+(13:07 UTC, read only) found that **the unfinished operation was no longer there**:
+`operation.json`, the pending journal and the three recovery blobs were gone, the history
+directory's entries carried 12:42 UTC, `mise dot status` said "55 entries up to date" with
+no unfinished operation, and `~/.claude/CLAUDE.md` had been written at 12:42 and equalled
+the repository's source. The last thing this work had run on the host ended at 12:33:58
+(the contained benchmark), and the host's interactive-shell history store changed in that
+window (its contents were not read): something else acted at 12:42. **What cleared the
+operation is not established, and no recovery was run by this work at any time.**
+Consequences, stated plainly:
+
+- The recovery data the owner asked to have preserved before a recovery no longer
+  existed and could not be preserved. What had been read of it earlier (the operation's
+  record, the names, sizes and times of its journal and blobs, mise's own words) is
+  written down; the journal's and the blobs' contents were only ever listed, never
+  copied, so which files that operation would have restored is not known.
+- With nothing unfinished, `mise dot recover` had nothing to act on, and was not run.
+- The ordinary update was then run once: mise was clean, no mise process was running, and
+  the tree was clean. This was a judgement: the owner's condition for the update was
+  written for the case where the recovery had been made here.
+
+Second update: exit 0; "Already up to date"; pre-apply backup "nothing to back up (109
+managed file(s) checked …)"; the baseline hook ran and had nothing to update; "now names
+ws 0.1.16". Backup sets 5 before and after (no new set was made). Then the read-only
+verification, in the table above: declaration and pin 0.1.16; active = installed =
+released; the gate accepts the live tree; all 109 managed files match; the six forwarded
+commands answer; the update task is there; the state directory's fingerprint the same
+before and after the checks.
+
+Preserved on the host, private (directory 0700, files 0600, with a `SHA256SUMS`):
+`~/ws-rhel-recovery-evidence-20261212/` holds the note of what was read before and found
+after, the history directory's listing as found, mise's `checkpoints.json`, `mise dot
+status` and `mise dot history --pending` as found, the host's state before the second
+update, and the second update's whole log. No backup set and no earlier evidence was
+touched.
+
+Not established, and left so: who or what ran at 2026-12-11 10:46 and at 2026-12-12
+12:42. Worth knowing for next time: `mise -C ~ dot status` before an update shows an
+unfinished operation that would stop the apply.
 
 ### Stage 2.4b compatibility, in isolation, with the released binary
 
@@ -4569,8 +4610,8 @@ RHEL gave the same lines but one (noted); Windows has its own script.
 | A live terminal, or session, with no registry entry | not attached to, not created over; exit 1 | the same | |
 | herdr-core's or zellij's listing unreadable | exit 1; nothing created | the same | |
 | A registry that cannot be written | exit 1 after the two looks; no `hc run` | the same | |
-| herdr-core create | `hc run --bg --keep --no-parent --json --name … --cwd …`, then `hc attach --history 1000 t9` (the address in the answer) | the same | |
-| herdr-core attach, with `--run` given | `hc attach --history 1000 t3` (the listing's address); nothing sent | the same | |
+| herdr-core create | the terminal is created by the requested **name** (`hc run --bg --keep --no-parent --json --name <name> --cwd …`: the name is how herdr-core is told what to call it, and it refuses a name already live); everything after that uses the **address** in that answer: `hc attach --history 1000 t9` | the same | |
+| herdr-core attach, with `--run` given | the name is only looked up in the listing; the attach is `hc attach --history 1000 t3`, by the address the listing gave; nothing sent | the same | |
 | herdr-core create with `--run`, shell established | `hc send t9 mise run build`, then `hc attach … t9` | the same | |
 | The answer gives no address | no send, no attach, not by name either; exit 1 | the same | |
 | `hc run` says it started another shell | no send, no attach; exit 1 | the same | |
@@ -4611,11 +4652,14 @@ the picker has been handed its rows and the process has ended (the stand-in pick
 them and leaves). **This is the picker reaching its rows, not the first paint in a real
 terminal, which nothing here observes.**
 
-| Host | 0.1.16 native | 0.1.15 forwarding | Python alone | A terminal and nothing | Saved | Speedup | Net of the terminal |
+| Host | 0.1.16 native | 0.1.15 forwarding | Python alone | A terminal and nothing | Saved | Speedup | Less the terminal (an estimate) |
 |---|---|---|---|---|---|---|---|
 | WSL | 30.3 ± 2.5 | 83.6 ± 4.2 | 82.4 ± 3.5 | 26.3 ± 0.9 | 53.3 | 2.8× | 4.0 against 57.3 |
 | RHEL 8.10 | 55.8 ± 3.3 | 163.3 ± 13.9 | 165.5 ± 14.7 | 33.2 ± 2.0 | 107.5 | 2.9× | 22.6 against 130.1 |
 | Windows 11 | not measured | | | | | | |
+
+The last column is a subtraction of two separately measured means, not a measurement of
+the program's own cost: an estimate.
 
 Parts: `ws --version` 0.6 ms (WSL), 0.9 (RHEL), 33.6 ± 4.5 (Windows: a process start
 there, with endpoint protection); the Python starting 11.8 (WSL), 27.8 ± 7.6 (RHEL), 74.5 ±
@@ -4633,7 +4677,8 @@ No optimisation was attempted.
 
 ### Remaining limitations
 
-- RHEL is not deployed (above).
+- RHEL: what the unfinished mise operation was, and what cleared it, are not established;
+  its recovery data is gone (above).
 - Nothing was observed against a real herdr-core or zellij: what `hc run --bg --json`
   prints, and that it includes `argv`, are from documentation. The first real `ws open`
   on Linux is the observation; it fails closed.
@@ -4646,82 +4691,119 @@ No optimisation was attempted.
 
 ### The owner's acceptance checklist (not performed here)
 
-Nothing below was run in this work. Each step says what it changes. "The registry" is
-`~/.local/state/workstation/workspaces.json` (Windows: `%LOCALAPPDATA%\workstation\workspaces.json`).
+Nothing below was run in this work. Each step says what it changes. The production
+registry (`~/.local/state/workstation/workspaces.json`; Windows:
+`%LOCALAPPDATA%\workstation\workspaces.json`) is written only where a step says so.
 
-**A. Windows, in PowerShell 7 and again in Nushell** (Windows has no kept sessions: `open`
-changes directory)
+**A. Windows: PowerShell 7, then steps 1 to 4 again in Nushell**
 
-1. `ws open`, with no argument. The picker shows your projects; moving the selection
-   shows each one's preview. *Changes nothing.*
-2. Press Esc. Back at the prompt, in the same directory, no message. *Changes nothing.*
-3. `ws open`, pick a project, Enter. The shell is now in that project, and a line says
-   "(no kept sessions on Windows; this shell is now in the project)". *Writes one registry
-   entry for that project (or refreshes its time).*
-4. `ws open <a project> --cd --run build`. The shell changes directory and the last line
-   is `--run build: not started (no session was created); run it with: mise run build`.
-   *Registry entry as in 3. Nothing is run.*
-5. A refusal, with a scratch state directory so the real registry is not involved:
+1. `ws open` (no argument). The picker lists your projects; moving the selection shows
+   each one's preview. *Changes nothing.*
+2. Esc. Back at the prompt, same directory, no message. *Changes nothing.*
+3. `ws open`, pick a project, Enter. The shell is in that project; the line ends "(no kept
+   sessions on Windows; this shell is now in the project)". *Writes or refreshes that
+   project's entry in the production registry.*
+4. `ws open <a project> --cd --run ws-accept-no-such-task`. The shell changes directory;
+   the last line is `--run ws-accept-no-such-task: not started (no session was created);
+   run it with: mise run ws-accept-no-such-task`. *Registry as in 3. Nothing is run.*
+5. A refusal on a scratch registry (PowerShell). Any `WS_STATE_DIR` you already have is
+   put back whatever happens:
 
-       $d = Join-Path $env:TEMP ("ws-accept-" + [guid]::NewGuid().ToString('N').Substring(0,8)); New-Item -ItemType Directory $d | Out-Null
-       Set-Content -NoNewline -Path "$d\workspaces.json" -Value '{"version": 7, "workspaces": {}}'
-       $env:WS_STATE_DIR = $d; ws open <a project> --cd; "exit $LASTEXITCODE"; Remove-Item Env:WS_STATE_DIR
-       Get-Content "$d\workspaces.json"; Remove-Item -Recurse $d
+       $had = Test-Path Env:WS_STATE_DIR; $was = $env:WS_STATE_DIR
+       $d = Join-Path $env:TEMP ("ws-accept-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+       if (Test-Path -LiteralPath $d) { throw "$d exists: stop" }
+       New-Item -ItemType Directory $d | Out-Null
+       try {
+           Set-Content -NoNewline -Path "$d\workspaces.json" -Value '{"version": 7, "workspaces": {}}'
+           $env:WS_STATE_DIR = $d
+           $here = (Get-Location).Path
+           ws open <a project> --cd; "exit $LASTEXITCODE; still in the same directory: $((Get-Location).Path -eq $here)"
+           "registry untouched: $((Get-Content -Raw "$d\workspaces.json") -eq '{"version": 7, "workspaces": {}}')"
+       } finally {
+           if ($had) { $env:WS_STATE_DIR = $was } else { Remove-Item Env:WS_STATE_DIR -ErrorAction SilentlyContinue }
+           Remove-Item -Recurse -LiteralPath $d
+       }
 
    Expected: "the workspace registry … is left as it is and nothing was opened: it is
-   version 7 …", exit 1, the directory not changed, the file still the one line.
-   *Changes only the scratch directory, which the last command removes.* (PowerShell
-   only; steps 1 to 4 are the ones to repeat in Nushell.)
+   version 7 …", `exit 1`, `True`, `True`. *Changes only the scratch directory, which the
+   `finally` removes; the production registry is not read or written.*
 
 **B. Tabs**
 
 6. In Windows Terminal: `ws open <a project> --tab`. A new tab opens in that project.
-   *Registry entry as in 3; opens a tab.*
-7. In WezTerm (where you use it): the same command; a new tab through `wezterm cli spawn`.
-   *The same.*
+   *Registry as in 3; opens a tab.*
+7. In WezTerm, where you use it: the same; the tab comes from `wezterm cli spawn`.
 8. In a terminal that is neither: the same command says there is no WezTerm or Windows
-   Terminal session to open a tab in and changes directory instead.
+   Terminal session to open a tab in, and changes directory instead.
 
-**C. Linux (WSL), herdr-core: one disposable project**
+**C. Linux (WSL): one disposable project, on a scratch registry throughout**
 
-9. `mkdir ~/ws-accept-demo`. *Creates that directory.*
-10. From a shell that is not inside a herdr-core terminal: `ws open ~/ws-accept-demo`.
-    Expected: "creating ws-accept-demo-<6 hex> in …: a herdr-core shell (ctrl+\ detaches;
-    it keeps running)", and you are attached to a new shell in that directory.
-    *Writes a registry entry `ws-accept-demo-<6 hex>`; **creates a kept herdr-core
-    terminal** of that name (lower case).* This is also the first real observation of
-    `hc run --json`: if instead it says "which terminal it made is not established",
-    nothing was typed or attached to, a shell of that name is running (`hc ls`), and that
-    message with `hc run`'s answer is what to send back.
-11. Detach with ctrl+\. Then `ws open ~/ws-accept-demo --run build`. Expected:
-    "attaching to ws-accept-demo-<hex>: the running shell, as you left it" and
-    "(--run types its task only when a workspace is created)"; you are attached to the
-    same shell, and **no `mise run build` line has been typed into it**: the screen is as
-    you left it. *Refreshes the registry entry's time; starts nothing.* This is the check
-    that an attach executes no startup command.
-12. Detach. `mkdir ~/ws-accept-demo2`, then `ws open ~/ws-accept-demo2 --run build`.
-    **Expected with the configuration as it is: a refusal**, "the task would have to be
-    typed into the new herdr-core shell, and which shell that is is not established
-    (herdr-core's config.toml sets no `shell` …). … Nothing was recorded or created",
-    exit 1. `hc ls` shows no `ws-accept-demo2-…` and the registry has no such entry.
-    *Creates the directory only.* This refusal is the accepted behaviour, not a failure:
-    typing a task needs herdr-core's `shell` setting, which is a separate decision, and
-    the typing itself is verified in the isolated fixtures.
-13. The same scratch-registry refusal as step 5, in zsh:
+Run this in one zsh that is **not** inside a herdr-core terminal (`echo $HC_TERMINAL_ID`
+prints nothing). The scratch `WS_STATE_DIR` is exported for this shell only, so the
+create and the later attach both use it and the production registry is never written.
+The herdr-core terminal is real: it is the one thing made outside the scratch
+directories, and step 14 ends it.
 
-        d=$(mktemp -d); printf '{"version": 7, "workspaces": {}}\n' > $d/workspaces.json
-        WS_STATE_DIR=$d ws open ~/ws-accept-demo --cd; echo "exit $?"; cat $d/workspaces.json; rm -r $d
+ 9. Set up, refusing anything that already exists:
 
-    Expected: the "left as it is" message, exit 1, the shell where it was, the file
-    unchanged. *Changes only the scratch directory.*
-14. Cleanup, each step explicit:
-    - `hc ls` to see the terminal's name, then `hc kill ws-accept-demo-<hex>` ends it.
-      *Ends that one terminal.*
-    - `rmdir ~/ws-accept-demo ~/ws-accept-demo2`.
-    - The registry keeps one entry, `ws-accept-demo-<hex>`, for a directory that is gone.
-      It only records that the directory was once opened under that name. To remove it,
-      delete that one member from the registry file by hand with no `ws open` running;
-      there is no command for it, by decision.
+        export WS_STATE_DIR=$(mktemp -d /tmp/ws-accept-state.XXXXXX)
+        P=~/ws-accept-$(date +%s); [ -e "$P" ] && echo "STOP: $P exists" || mkdir "$P"
+        ws open --preview "$P" | sed -n 2p
+        N=$(ws open --preview "$P" | sed -n 2p | awk '{print $2}'); echo "N=$N"
 
-Not asked for: typing a task successfully on Linux (it needs the shell setting), anything
-on RHEL until it is deployed, and zellij (not installed).
+    Expected: `session: ws-accept-<digits>-<6 hex> (none yet: create)`, then `N=` and that
+    same name. **If the first line says anything but "none yet: create", stop: a terminal
+    of that name already exists.** *Creates the scratch state directory and the
+    empty project directory. The preview asks herdr-core what is live and changes
+    nothing.*
+10. `ws open "$P"`. Expected: "creating N in …: a herdr-core shell (ctrl+\ detaches; it
+    keeps running)", and you are attached to a new shell whose directory is `$P`.
+    *Writes N's entry in the **scratch** registry; **creates one kept herdr-core
+    terminal named N**.* This is also the first real observation of `hc run --json`. If
+    instead it says "which terminal it made is not established", nothing was typed or
+    attached to; go to step 14 (a terminal named N may be running) and send that message
+    back.
+11. Detach (ctrl+\). Confirm the terminal's identity, and keep its address:
+
+        hc ls --json | jq -r --arg n "$N" '.terminals[] | select(.name == $n) | "\(.address) \(.name) \(.cwd)"'
+
+    Expected: exactly one line, `t<something> N <the path of $P>`. Call the address `A`.
+    *Reads only.*
+12. The attach, with a task that does not exist, so that nothing could run even if a
+    line were typed: `ws open "$P" --run ws-accept-no-such-task`. Expected: "attaching to
+    N: the running shell, as you left it" and "(--run types its task only when a
+    workspace is created)"; you are attached to the same shell and **its screen is as you
+    left it: no `mise run ws-accept-no-such-task` line**. Detach again. *Refreshes N's
+    time in the scratch registry; starts nothing.* This is the check that an attach
+    executes no startup command.
+13. The expected refusal. `P2=~/ws-accept-$(date +%s)-b; [ -e "$P2" ] && echo STOP || mkdir "$P2"`,
+    then `ws open "$P2" --run ws-accept-no-such-task`. **Expected with the configuration
+    as it is: a refusal**, "the task would have to be typed into the new herdr-core
+    shell, and which shell that is is not established (herdr-core's config.toml sets no
+    `shell` …). … Nothing was recorded or created", exit 1; `hc ls` shows no terminal for
+    it and `grep -c "$(basename "$P2")" $WS_STATE_DIR/workspaces.json` prints 0. *Creates
+    the empty directory only.* This refusal is the accepted behaviour, not a failure:
+    typing needs herdr-core's `shell` setting, which is a separate decision, and the
+    typing itself is verified in the isolated fixtures.
+14. Cleanup, after you have detached, each line doing one thing:
+
+        hc ls --json | jq -r --arg n "$N" '.terminals[] | select(.name == $n) | .address'   # prints A again, and only A
+        hc kill "$A"                      # ends that one terminal, by its address
+        rmdir "$P" "$P2"                  # removes the two directories only if they are empty
+        case "$WS_STATE_DIR" in /tmp/ws-accept-state.*) rm -r "$WS_STATE_DIR";; *) echo "not removed: $WS_STATE_DIR";; esac
+        unset WS_STATE_DIR P P2 N A
+
+    If the first line prints nothing or more than one address, do not run `hc kill`:
+    look at `hc ls` first. Nothing in the production registry was written, so there is
+    nothing to edit there.
+15. A refusal on a damaged scratch registry, in zsh (a second scratch directory; your own
+    `WS_STATE_DIR` is not touched because the assignment is for that one command):
+
+        d=$(mktemp -d /tmp/ws-accept-bad.XXXXXX); printf '{"version": 7, "workspaces": {}}\n' > $d/workspaces.json
+        WS_STATE_DIR=$d ws open ~ --cd; echo "exit $?; in $PWD"; cat $d/workspaces.json; rm -r $d
+
+    Expected: the "left as it is" message, `exit 1`, the directory you were in, the one
+    line of the file unchanged. *Changes only that scratch directory.*
+
+Not asked for: a task typed successfully on Linux (it needs the shell setting), and
+zellij (not installed).
