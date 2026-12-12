@@ -4564,8 +4564,16 @@ Consequences, stated plainly:
   copied, so which files that operation would have restored is not known.
 - With nothing unfinished, `mise dot recover` had nothing to act on, and was not run.
 - The ordinary update was then run once: mise was clean, no mise process was running, and
-  the tree was clean. This was a judgement: the owner's condition for the update was
-  written for the case where the recovery had been made here.
+  the tree was clean. **That was a deviation from the authorised procedure, and it should
+  not have been made.** The owner had authorised the update on the condition that the
+  recovery had been made here, after its data had been preserved. Finding the operation
+  and its recovery data gone changed the premises of that authorisation materially; the
+  right action was to stop and ask again, not to substitute a judgement that the
+  purpose was met. The owner's ruling (2026-12-12): the resulting deployment state is
+  accepted; the deviation is **not** authorised in retrospect; a clean state afterwards
+  does not satisfy the evidence-preservation requirement that could no longer be met.
+  The rule for what follows: when the premises of a conditional authorisation change
+  materially, stop and request a decision.
 
 Second update: exit 0; "Already up to date"; pre-apply backup "nothing to back up (109
 managed file(s) checked …)"; the baseline hook ran and had nothing to update; "now names
@@ -4582,8 +4590,11 @@ status` and `mise dot history --pending` as found, the host's state before the s
 update, and the second update's whole log. No backup set and no earlier evidence was
 touched.
 
-Not established, and left so: who or what ran at 2026-12-11 10:46 and at 2026-12-12
-12:42. Worth knowing for next time: `mise -C ~ dot status` before an update shows an
+Not established, and left so by the owner's decision (no further investigation, no
+reading of shell history, no further host verification): who or what ran at 2026-12-11
+10:46 and at 2026-12-12 12:42. The disappearance of the original recovery data and its
+unknown provenance stay as documented limitations; the evidence directory and its
+`SHA256SUMS` are kept. Worth knowing for next time: `mise -C ~ dot status` before an update shows an
 unfinished operation that would stop the apply.
 
 ### Stage 2.4b compatibility, in isolation, with the released binary
@@ -4693,7 +4704,10 @@ No optimisation was attempted.
 
 Nothing below was run in this work. Each step says what it changes. The production
 registry (`~/.local/state/workstation/workspaces.json`; Windows:
-`%LOCALAPPDATA%\workstation\workspaces.json`) is written only where a step says so.
+`%LOCALAPPDATA%\workstation\workspaces.json`) is written only where a step says so. The
+`hc` commands and the fields of `hc ls --json` (`name`, `address`, `cwd`) are from
+herdr-core's 0.1.22 documentation, not from a core: if one does not behave as written,
+stop there.
 
 **A. Windows: PowerShell 7, then steps 1 to 4 again in Nushell**
 
@@ -4703,16 +4717,17 @@ registry (`~/.local/state/workstation/workspaces.json`; Windows:
 3. `ws open`, pick a project, Enter. The shell is in that project; the line ends "(no kept
    sessions on Windows; this shell is now in the project)". *Writes or refreshes that
    project's entry in the production registry.*
-4. `ws open <a project> --cd --run ws-accept-no-such-task`. The shell changes directory;
-   the last line is `--run ws-accept-no-such-task: not started (no session was created);
-   run it with: mise run ws-accept-no-such-task`. *Registry as in 3. Nothing is run.*
+4. `ws open <a project> --cd --run ws-accept-task-<any word>`. The shell changes directory;
+   the last line is `--run <that name>: not started (no session was created); run it
+   with: mise run <that name>`. *Registry as in 3.* This form starts nothing whether or
+   not a task of that name exists: the name is only repeated back.
 5. A refusal on a scratch registry (PowerShell). Any `WS_STATE_DIR` you already have is
-   put back whatever happens:
+   put back whatever happens, and only the directory this test made is removed:
 
        $had = Test-Path Env:WS_STATE_DIR; $was = $env:WS_STATE_DIR
        $d = Join-Path $env:TEMP ("ws-accept-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
        if (Test-Path -LiteralPath $d) { throw "$d exists: stop" }
-       New-Item -ItemType Directory $d | Out-Null
+       New-Item -ItemType Directory $d -ErrorAction Stop | Out-Null
        try {
            Set-Content -NoNewline -Path "$d\workspaces.json" -Value '{"version": 7, "workspaces": {}}'
            $env:WS_STATE_DIR = $d
@@ -4721,12 +4736,13 @@ registry (`~/.local/state/workstation/workspaces.json`; Windows:
            "registry untouched: $((Get-Content -Raw "$d\workspaces.json") -eq '{"version": 7, "workspaces": {}}')"
        } finally {
            if ($had) { $env:WS_STATE_DIR = $was } else { Remove-Item Env:WS_STATE_DIR -ErrorAction SilentlyContinue }
-           Remove-Item -Recurse -LiteralPath $d
+           Remove-Item -LiteralPath "$d\workspaces.json"      # the one file this test wrote
+           Remove-Item -LiteralPath $d                          # not recursive: it fails, and says so, if anything else is in it
        }
 
    Expected: "the workspace registry … is left as it is and nothing was opened: it is
-   version 7 …", `exit 1`, `True`, `True`. *Changes only the scratch directory, which the
-   `finally` removes; the production registry is not read or written.*
+   version 7 …", `exit 1`, `True`, `True`, and no error from the two removals. *Changes
+   only the scratch directory it made; the production registry is not read or written.*
 
 **B. Tabs**
 
@@ -4738,72 +4754,117 @@ registry (`~/.local/state/workstation/workspaces.json`; Windows:
 
 **C. Linux (WSL): one disposable project, on a scratch registry throughout**
 
-Run this in one zsh that is **not** inside a herdr-core terminal (`echo $HC_TERMINAL_ID`
-prints nothing). The scratch `WS_STATE_DIR` is exported for this shell only, so the
-create and the later attach both use it and the production registry is never written.
-The herdr-core terminal is real: it is the one thing made outside the scratch
-directories, and step 14 ends it.
+Everything in C is typed in **one dedicated shell**, started for this test and left at
+the end, so nothing set here outlives it and no value you already have is overwritten in
+your own shell. Go on from a step only if it printed what it says; every check prints
+either its confirmation or a line beginning `STOP`. The one thing made outside the
+scratch directories is a real herdr-core terminal; step 15 ends it.
 
- 9. Set up, refusing anything that already exists:
+ 9. The dedicated shell and the scratch state. The scratch path is kept in `ST`, apart
+    from the variable `ws` reads:
 
-        export WS_STATE_DIR=$(mktemp -d /tmp/ws-accept-state.XXXXXX)
-        P=~/ws-accept-$(date +%s); [ -e "$P" ] && echo "STOP: $P exists" || mkdir "$P"
-        ws open --preview "$P" | sed -n 2p
-        N=$(ws open --preview "$P" | sed -n 2p | awk '{print $2}'); echo "N=$N"
+        zsh
+        [ -z "$HC_TERMINAL_ID" ] && echo "not inside a herdr-core terminal" || echo "STOP: this shell is inside one"
+        ST=$(mktemp -d /tmp/ws-accept-state.XXXXXX) && export WS_STATE_DIR=$ST && echo "scratch state: $ST" || echo "STOP: no scratch state"
 
-    Expected: `session: ws-accept-<digits>-<6 hex> (none yet: create)`, then `N=` and that
-    same name. **If the first line says anything but "none yet: create", stop: a terminal
-    of that name already exists.** *Creates the scratch state directory and the
-    empty project directory. The preview asks herdr-core what is live and changes
-    nothing.*
-10. `ws open "$P"`. Expected: "creating N in …: a herdr-core shell (ctrl+\ detaches; it
-    keeps running)", and you are attached to a new shell whose directory is `$P`.
-    *Writes N's entry in the **scratch** registry; **creates one kept herdr-core
-    terminal named N**.* This is also the first real observation of `hc run --json`. If
-    instead it says "which terminal it made is not established", nothing was typed or
-    attached to; go to step 14 (a terminal named N may be running) and send that message
-    back.
-11. Detach (ctrl+\). Confirm the terminal's identity, and keep its address:
+    *Starts a shell; creates one new empty directory under `/tmp`. `WS_STATE_DIR` is set
+    in this shell only.*
+10. The disposable project, made new or not at all (`mkdir` without `-p` fails on
+    anything already there, a dangling link included):
 
-        hc ls --json | jq -r --arg n "$N" '.terminals[] | select(.name == $n) | "\(.address) \(.name) \(.cwd)"'
+        P=$HOME/ws-accept-$(date +%s)-$$
+        mkdir "$P" && echo "made $P" || echo "STOP: $P was not made new"
 
-    Expected: exactly one line, `t<something> N <the path of $P>`. Call the address `A`.
+    *Creates that one empty directory.*
+11. The name the workspace would have, and proof from herdr-core itself that no terminal
+    has it. The preview's "none yet: create" is **not** that proof (a listing that failed
+    is shown the same way), so the listing is asked directly and must be read:
+
+        N=$(ws open --preview "$P" | sed -n 2p | awk '{print $2}'); [ -n "$N" ] && echo "N=$N" || echo "STOP: no name"
+        hc ls --json | jq -e --arg n "$N" '(.terminals | type == "array") and ([.terminals[] | select(.name == $n or .address == $n)] | length == 0)' >/dev/null \
+          && echo "listing read: no terminal is named $N" || echo "STOP: the listing failed, was not understood, or already has $N"
+
     *Reads only.*
-12. The attach, with a task that does not exist, so that nothing could run even if a
-    line were typed: `ws open "$P" --run ws-accept-no-such-task`. Expected: "attaching to
-    N: the running shell, as you left it" and "(--run types its task only when a
-    workspace is created)"; you are attached to the same shell and **its screen is as you
-    left it: no `mise run ws-accept-no-such-task` line**. Detach again. *Refreshes N's
-    time in the scratch registry; starts nothing.* This is the check that an attach
-    executes no startup command.
-13. The expected refusal. `P2=~/ws-accept-$(date +%s)-b; [ -e "$P2" ] && echo STOP || mkdir "$P2"`,
-    then `ws open "$P2" --run ws-accept-no-such-task`. **Expected with the configuration
-    as it is: a refusal**, "the task would have to be typed into the new herdr-core
-    shell, and which shell that is is not established (herdr-core's config.toml sets no
-    `shell` …). … Nothing was recorded or created", exit 1; `hc ls` shows no terminal for
-    it and `grep -c "$(basename "$P2")" $WS_STATE_DIR/workspaces.json` prints 0. *Creates
-    the empty directory only.* This refusal is the accepted behaviour, not a failure:
+12. A task name for the attach check that is unique and is shown not to exist where the
+    line would run:
+
+        T=ws-accept-no-such-task-$(date +%s)-$$
+        (cd "$P" && mise tasks ls --json) | jq -e --arg t "$T" 'type == "array" and (map(.name) | index($t) == null)' >/dev/null \
+          && echo "no task is named $T" || echo "STOP: the task list failed or has $T"
+
+    *Reads only.*
+13. Create: `ws open "$P"`. Expected: "creating N in …: a herdr-core shell (ctrl+\
+    detaches; it keeps running)", and you are attached to a new shell whose directory is
+    `$P`. Detach with ctrl+\. *Writes N's entry in the **scratch** registry; **creates
+    one kept herdr-core terminal named N**.* This is also the first real observation of
+    `hc run --json`.
+    **If instead it reports an uncertain outcome** ("which terminal it made is not
+    established", or "did not answer"): nothing was typed or attached to, and a terminal
+    named N may or may not exist. Do not go on to 14 or to the `hc kill` of 15: no address
+    has been established. Look at `hc ls` yourself, decide by eye what, if anything, to
+    end, do the directory and scratch-state removals of step 15, and send the message
+    back.
+14. The terminal's identity, then the attach.
+
+        hc ls --json | jq -r --arg n "$N" '[.terminals[] | select(.name == $n)] | if length == 1 then "A=\(.[0].address)  name=\(.[0].name)  cwd=\(.[0].cwd)" else "STOP: \(length) terminals are named \($n)" end'
+
+    Expected: one line, `A=t<something>  name=N  cwd=<the path of $P>`. Set it by hand:
+    `A=t<something>`. Then `ws open "$P" --run "$T"`. Expected: "attaching to N: the
+    running shell, as you left it" and "(--run types its task only when a workspace is
+    created)"; you are attached to the same shell and **its screen is as you left it: no
+    `mise run …` line was typed**. Detach again. *Refreshes N's time in the scratch
+    registry; starts nothing.* This is the check that an attach executes no startup
+    command; had a line been typed, it would have named a task that does not exist.
+15. Cleanup, after you have detached. The terminal is ended only if, at that moment, the
+    address `A` is exactly one terminal, that terminal is named N and is in `$P`, and no
+    terminal is *named* `A` (which would make `hc kill "$A"` ambiguous):
+
+        hc ls --json | jq -e --arg n "$N" --arg a "$A" --arg p "$P" '[.terminals[] | select(.address == $a)] as $at | ($at | length == 1) and ([.terminals[] | select(.name == $a)] | length == 0) and $at[0].name == $n and $at[0].cwd == $p' >/dev/null \
+          && hc kill "$A" && echo "ended $A" || echo "NOT ended: the identity check did not pass (or the kill failed); look at hc ls"
+
+    (If herdr-core reports the directory in another spelling than `$P`, the check does
+    not pass and nothing is ended: compare by eye and end it yourself.) Then the
+    directories and the scratch state, each removed only if it is the one this test made
+    and holds nothing unexpected:
+
+        rmdir "$P" && echo "removed $P" || echo "NOT removed: $P is not empty"
+        rm -f "$ST/workspaces.json"; rmdir "$ST" && echo "removed $ST" || { echo "NOT removed: $ST still holds:"; ls -la "$ST"; }
+        exit
+
+    *Ends that one terminal; removes that one project directory (only if empty), the one
+    registry file this test wrote and the scratch directory (only if then empty); leaves
+    the dedicated shell, and with it `WS_STATE_DIR`, `ST`, `P`, `N`, `T` and `A`.* Nothing
+    in the production registry was written, so there is nothing to edit there.
+16. The expected refusal of a typed task on create. In a new dedicated shell, with its
+    own scratch state and its own new directory, the same way:
+
+        zsh
+        ST=$(mktemp -d /tmp/ws-accept-state.XXXXXX) && export WS_STATE_DIR=$ST && echo "scratch state: $ST" || echo "STOP"
+        P2=$HOME/ws-accept-$(date +%s)-$$-b; mkdir "$P2" && echo "made $P2" || echo "STOP: $P2 was not made new"
+        ws open "$P2" --run ws-accept-task-not-typed; echo "exit $?"
+        ls -A "$ST"
+        rmdir "$P2" && echo "removed $P2"; rmdir "$ST" && echo "removed $ST" || { echo "NOT removed: $ST still holds:"; ls -la "$ST"; }
+        exit
+
+    **Expected with the configuration as it is: a refusal**, "the task would have to be
+    typed into the new herdr-core shell, and which shell that is is not established
+    (herdr-core's config.toml sets no `shell` …). … Nothing was recorded or created",
+    `exit 1`; `ls -A` prints nothing (no registry was written), and both directories are
+    removed. *Creates and removes the two empty directories; asks herdr-core what is
+    live; creates no terminal.* This refusal is the accepted behaviour, not a failure:
     typing needs herdr-core's `shell` setting, which is a separate decision, and the
-    typing itself is verified in the isolated fixtures.
-14. Cleanup, after you have detached, each line doing one thing:
+    typing itself is verified in the isolated fixtures. (The task's name does not matter
+    here: nothing is typed.)
+17. A refusal on a damaged scratch registry (your own shell is fine: the assignment is
+    for that one command only):
 
-        hc ls --json | jq -r --arg n "$N" '.terminals[] | select(.name == $n) | .address'   # prints A again, and only A
-        hc kill "$A"                      # ends that one terminal, by its address
-        rmdir "$P" "$P2"                  # removes the two directories only if they are empty
-        case "$WS_STATE_DIR" in /tmp/ws-accept-state.*) rm -r "$WS_STATE_DIR";; *) echo "not removed: $WS_STATE_DIR";; esac
-        unset WS_STATE_DIR P P2 N A
-
-    If the first line prints nothing or more than one address, do not run `hc kill`:
-    look at `hc ls` first. Nothing in the production registry was written, so there is
-    nothing to edit there.
-15. A refusal on a damaged scratch registry, in zsh (a second scratch directory; your own
-    `WS_STATE_DIR` is not touched because the assignment is for that one command):
-
-        d=$(mktemp -d /tmp/ws-accept-bad.XXXXXX); printf '{"version": 7, "workspaces": {}}\n' > $d/workspaces.json
-        WS_STATE_DIR=$d ws open ~ --cd; echo "exit $?; in $PWD"; cat $d/workspaces.json; rm -r $d
+        d=$(mktemp -d /tmp/ws-accept-bad.XXXXXX) && printf '{"version": 7, "workspaces": {}}\n' > "$d/workspaces.json"
+        WS_STATE_DIR=$d ws open ~ --cd; echo "exit $?; in $PWD"; cat "$d/workspaces.json"
+        rm "$d/workspaces.json"; rmdir "$d" && echo "removed $d"
 
     Expected: the "left as it is" message, `exit 1`, the directory you were in, the one
-    line of the file unchanged. *Changes only that scratch directory.*
+    line of the file unchanged, and the scratch directory removed. *Changes only that
+    scratch directory.*
 
 Not asked for: a task typed successfully on Linux (it needs the shell setting), and
 zellij (not installed).
