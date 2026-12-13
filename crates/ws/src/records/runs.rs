@@ -1,0 +1,274 @@
+//! `ws runs`: commands run and their output kept, in a record each (`records::store`).
+//!
+//! What each action prints is the Python's (`scripts/ws/wslib/runs.py`), held to its
+//! records (`tests/records_reference.rs`), except where the owner decided otherwise (plan,
+//! "2.5: the plan", L and N): an unreadable record is passed over with a word on stderr,
+//! a record that cannot be used is refused saying so, a `null` exit code is `unknown`, a
+//! filter that matches nothing says so, and a malformed member is shown as what it is
+//! rather than ending the listing.
+
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+use super::args::{self, Namespace, Parsed};
+use super::casefold;
+use super::live::{self, Live};
+use super::show::{self, NL, die, python_str};
+use super::store::{self, Kind, Record};
+use crate::core::json::{self, Json};
+use crate::core::process::shell_join;
+
+/// `ws runs <args>`.
+pub fn main(words: &[std::ffi::OsString]) -> ExitCode {
+    let namespace = match args::runs(words) {
+        Parsed::Namespace(namespace) => namespace,
+        Parsed::Exit {
+            code,
+            stdout,
+            stderr,
+        } => {
+            let _ = io::stdout().write_all(show::lines(&stdout).as_bytes());
+            let _ = io::stderr().write_all(show::lines(&stderr).as_bytes());
+            return ExitCode::from(code);
+        }
+    };
+    let root = match store::root(Kind::Runs) {
+        Ok(root) => root,
+        Err(error) => return die(&error.to_string(), 1),
+    };
+    let ran = match namespace.text("action") {
+        Some("show") => show_record(&root, namespace.text("id").unwrap_or_default()),
+        Some("search") => search(&root, &namespace),
+        Some("list") => list(&root, &namespace),
+        Some(other) => Err(Failure::Said(format!("{other}: not this program's yet"))),
+        None => list(&root, &namespace),
+    };
+    match ran {
+        Ok(code) => code,
+        Err(Failure::Said(message)) => die(&message, 1),
+        // A reader of stdout that has gone is not a failure of the command.
+        Err(Failure::Gone) => ExitCode::SUCCESS,
+    }
+}
+
+pub(crate) enum Failure {
+    /// `ws: <message>`, exit 1.
+    Said(String),
+    /// Whoever read stdout has gone.
+    Gone,
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::BrokenPipe {
+            Failure::Gone
+        } else {
+            Failure::Said(error.to_string())
+        }
+    }
+}
+
+/// The records, newest first, each unreadable one said on stderr.
+fn records(root: &Path) -> Vec<Record> {
+    store::readable(Kind::Runs, store::entries(root))
+}
+
+/// What a record's status is shown as: `running` while its supervisor is, `interrupted`
+/// when that is gone without finishing the record, else its exit code (`unknown` when it
+/// is `null`), else its status, else `unknown`.
+pub fn status(record: &Record) -> String {
+    if record.text("status") == Some("running") {
+        return match running(record) {
+            Live::There => "running",
+            Live::NotThere => "interrupted",
+            Live::Unknown(_) => "unknown",
+        }
+        .to_string();
+    }
+    match record.get("exit_code") {
+        Some(Json::Null) => "unknown".to_string(),
+        Some(code) => python_str(code),
+        None => record
+            .get("status")
+            .map_or_else(|| "unknown".to_string(), python_str),
+    }
+}
+
+/// Whether a record's run is still running here (`records::live`).
+pub fn running(record: &Record) -> Live {
+    if record.text("status") != Some("running") {
+        return Live::NotThere;
+    }
+    let here = super::context::host().ok();
+    if here.is_none() || record.text("host") != here.as_deref() {
+        return Live::NotThere;
+    }
+    match live::pid_of(record.get("pid")) {
+        Some(pid) => live::ask(pid),
+        None => Live::NotThere,
+    }
+}
+
+/// The command a record names, as it would be typed; a record that holds no list of text
+/// there says so.
+pub fn command_shown(record: &Record) -> String {
+    match show::texts(record.get("argv")) {
+        Some(argv) => shell_join(&argv),
+        None => "(no command recorded)".to_string(),
+    }
+}
+
+/// `duration` as `{:7.1f}`: a number of seconds, else `?`.
+fn duration_shown(record: &Record) -> String {
+    let seconds = match record.get("duration") {
+        None => Some(0.0),
+        Some(Json::Number(raw)) => raw.parse::<f64>().ok().filter(|n| n.is_finite()),
+        Some(Json::Bool(b)) => Some(f64::from(u8::from(*b))),
+        Some(_) => None,
+    };
+    match seconds {
+        Some(seconds) => format!("{seconds:7.1}"),
+        None => format!("{:>7}", "?"),
+    }
+}
+
+/// One line of the list: `<id>\t<status> <duration>s  <label> <command>  <cwd>`.
+pub fn line(record: &Record) -> String {
+    let label = record.get("label").map_or_else(String::new, python_str);
+    let cwd = match record.get("cwd") {
+        Some(cwd) => python_str(cwd),
+        None => "(no directory recorded)".to_string(),
+    };
+    format!(
+        "{}\t{:>11} {}s  {label} {}  {cwd}",
+        record.id,
+        status(record),
+        duration_shown(record),
+        command_shown(record)
+    )
+}
+
+/// `--failed`: an exit code that is there and is not zero (the Python's
+/// `exit_code not in (None, 0)`, where `0.0` and `False` are zero).
+fn failed(record: &Record) -> bool {
+    match record.get("exit_code") {
+        None | Some(Json::Null) | Some(Json::Bool(false)) => false,
+        Some(Json::Number(raw)) => raw.parse::<f64>() != Ok(0.0),
+        Some(_) => true,
+    }
+}
+
+/// Whether `query` is in the record as the Python looks for it: lower-cased, in the
+/// record's JSON text on one line (`json.dumps`), which is ASCII.
+fn matches(record: &Record, query: &str) -> bool {
+    let Some(query) = casefold::lower_ascii(query) else {
+        return false;
+    };
+    json::write_compact(&record.value).is_ok_and(|text| text.to_ascii_lowercase().contains(&query))
+}
+
+const NONE: &str = "No recorded runs. Start one with: ws runs start -- mise run <task>";
+
+fn list(root: &Path, namespace: &Namespace) -> Result<ExitCode, Failure> {
+    let all = records(root);
+    let listing = namespace.text("action") == Some("list");
+    let query = namespace.text("query").unwrap_or_default();
+    let only_failed = namespace.flag("failed");
+    let items: Vec<&Record> = all
+        .iter()
+        .filter(|record| !listing || (matches(record, query) && (!only_failed || failed(record))))
+        .collect();
+    let mut out = io::stdout().lock();
+    if listing && namespace.flag("json") {
+        let values = Json::Array(items.iter().map(|record| record.value.clone()).collect());
+        let text = json::write_indented(&values, 2).map_err(Failure::Said)?;
+        out.write_all(show::lines(&text).as_bytes())?;
+        out.flush()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let lines: Vec<String> = items.iter().map(|record| line(record)).collect();
+    let text = if !lines.is_empty() {
+        lines.join("\n")
+    } else if all.is_empty() {
+        NONE.to_string()
+    } else {
+        "No recorded runs match.".to_string()
+    };
+    out.write_all(show::lines(&format!("{text}\n")).as_bytes())?;
+    out.flush()?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `ws runs show <id>`: the record's head, then its log's bytes as they are, then its
+/// error, if any.
+pub(crate) fn show_record(root: &Path, ident: &str) -> Result<ExitCode, Failure> {
+    let entries = store::entries(root);
+    let record = store::find(Kind::Runs, &entries, ident).map_err(Failure::Said)?;
+    let cwd = record
+        .get("cwd")
+        .map_or_else(|| "None".to_string(), python_str);
+    let mut out = io::stdout().lock();
+    out.write_all(
+        format!(
+            "{}  exit={}  {cwd}{NL}$ {}{NL}{NL}",
+            record.id,
+            status(&record),
+            command_shown(&record)
+        )
+        .as_bytes(),
+    )?;
+    out.flush()?;
+    let log = record.dir.join("output.log");
+    if log.exists() {
+        let mut file = show::open(&log).map_err(Failure::Said)?;
+        let mut chunk = vec![0u8; 65536];
+        loop {
+            let read = match file.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(Failure::Said(show::os_error(&error, &log))),
+            };
+            out.write_all(&chunk[..read])?;
+        }
+        out.flush()?;
+    }
+    if let Some(error) = record.get("error")
+        && show::truthy(error)
+    {
+        out.write_all(format!("{}{NL}", python_str(error)).as_bytes())?;
+        out.flush()?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `ws runs search <text> [--id <id>]`.
+fn search(root: &Path, namespace: &Namespace) -> Result<ExitCode, Failure> {
+    let wanted = casefold::casefold(namespace.text("text").unwrap_or_default());
+    let chosen: Vec<Record> = match namespace.text("id").filter(|id| !id.is_empty()) {
+        Some(ident) => {
+            vec![store::find(Kind::Runs, &store::entries(root), ident).map_err(Failure::Said)?]
+        }
+        None => records(root),
+    };
+    let mut out = io::stdout().lock();
+    for record in &chosen {
+        let log = record.dir.join("output.log");
+        if !log.exists() {
+            continue;
+        }
+        let file = show::open(&log).map_err(Failure::Said)?;
+        for (number, line) in show::Lines::new(io::BufReader::new(file)).enumerate() {
+            let line = line.map_err(|error| Failure::Said(show::os_error(&error, &log)))?;
+            let text = String::from_utf8_lossy(&line);
+            if casefold::casefold(&text).contains(&wanted) {
+                out.write_all(
+                    format!("{}:{}: {}{NL}", record.id, number + 1, show::rstrip(&text)).as_bytes(),
+                )?;
+            }
+        }
+    }
+    out.flush()?;
+    Ok(ExitCode::SUCCESS)
+}

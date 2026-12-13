@@ -208,7 +208,8 @@ pub fn entries(root: &Path) -> Vec<Entry> {
 }
 
 fn read_record(name: &str, dir: &Path) -> Result<Json, String> {
-    let bytes = std::fs::read(dir.join("record.json")).map_err(|error| error.to_string())?;
+    let bytes =
+        std::fs::read(dir.join("record.json")).map_err(|error| super::show::errno_words(&error))?;
     let text = String::from_utf8(bytes).map_err(|_| "it is not UTF-8".to_string())?;
     let value = json::read(&text)?;
     if !matches!(value, Json::Object(_)) {

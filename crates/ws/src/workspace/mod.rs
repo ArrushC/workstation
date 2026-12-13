@@ -31,4 +31,4 @@ pub mod registry;
 pub mod select;
 pub mod sessions;
 pub mod shlex;
-mod unicode;
+pub(crate) mod unicode;
