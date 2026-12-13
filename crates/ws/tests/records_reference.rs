@@ -2516,10 +2516,11 @@ fn command(world: &World, args: &[&str], limit: Option<u64>) -> Command {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let command = world.python_command(&facts.python, "zsh", &words);
     let watched = cfg!(unix) && world.root.join("liveness").exists();
+    let wrappers = [watched, limit.is_some(), world.at_a_terminal()];
     assert!(
-        !(watched && (limit.is_some() || world.at_a_terminal())),
-        "a case whose liveness questions are intercepted cannot also be started through \
-         another wrapper: the interception would be lost"
+        wrappers.iter().filter(|on| **on).count() <= 1,
+        "a case is started through one wrapper at most (intercepted liveness, a file-size \
+         limit, a terminal): with two, one would be lost unsaid"
     );
     if limit.is_none() && !watched {
         return command;
