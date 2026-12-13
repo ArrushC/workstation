@@ -1,0 +1,5 @@
+# ws "bench" "run" "--runs" "1" "sleep 0.01"
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: --runs must be >= 2 and --warmup >= 0\r

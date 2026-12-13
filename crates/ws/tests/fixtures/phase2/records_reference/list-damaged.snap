@@ -1,0 +1,11 @@
+# ws "runs" "list"
+# not a requirement on the Rust: the Python passes over an unreadable record and says nothing. Decided: a listing may skip an unreadable record, with a concise diagnostic on stderr
+exit: 0
+--- stdout
+20260107-030405-000000-aaaaaaaaaaa7	        127   125.5s   job  <ROOT>/home/work
+20260106-030405-000000-aaaaaaaaaaa6	    running     0.0s  café job  <ROOT>/home/work
+20260105-030405-000000-aaaaaaaaaaa5	interrupted     0.0s   job  <ROOT>/home/work
+20260104-030405-000000-aaaaaaaaaaa4	interrupted     0.0s   job  <ROOT>/home/work
+20260103-030405-000000-aaaaaaaaaaa3	        -15   240.0s   job  <ROOT>/home/work
+20260102-030405-000000-aaaaaaaaaaa2	          3   300.5s  Nightly mise run 'test suite' 'it'"'"'s'  <ROOT>/home/work
+20260101-030405-000000-aaaaaaaaaaa1	          0   125.5s   job  <ROOT>/home/work

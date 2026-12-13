@@ -1,0 +1,9 @@
+# ws "bench" "compare" "20260101"
+# not a requirement on the Rust: decided (H3): a measurement that is invalid, not finite or otherwise unusable is refused with a clear message
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1: -1.000000s
+20260102-030405-000000-aaaaaaaaaaa2: 0.014328s
+Compare the recorded spread as well as the mean; this is not a significance test.
+  20260101-030405-000000-aaaaaaaaaaa1: stddev=0.001  revision=0123456789abcdef0123456789abcdef01234567  dirty=False
+  20260102-030405-000000-aaaaaaaaaaa2: stddev=0.0005596637703267317  revision=0123456789abcdef0123456789abcdef01234567  dirty=False

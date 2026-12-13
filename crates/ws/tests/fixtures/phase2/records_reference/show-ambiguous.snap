@@ -1,0 +1,4 @@
+# ws "runs" "show" "2026010"
+exit: 1
+--- stderr
+ws: '2026010': expected one runs record, found 7

@@ -1,0 +1,4 @@
+# ws "runs" "search" "�"
+exit: 0
+--- stdout
+20260102-030405-000000-aaaaaaaaaaa2:2: error: �� not text

@@ -1,0 +1,161 @@
+[
+ {
+  "name": "a run",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "a run still running",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"running\"\n}\n"
+ },
+ {
+  "name": "a run with an error",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"error\": \"[Errno 2] No such file or directory: 'job'\",\n  \"exit_code\": 127,\n  \"duration\": 0.004,\n  \"ended\": \"2026-01-02T03:04:05+00:00\"\n}\n"
+ },
+ {
+  "name": "a run ended by a signal",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": -15,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 0",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 0.0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 1",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 7.020699558779597e-05,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 2",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1e-05,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 3",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 0.0001,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 4",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 0.001,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 5",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 0.1,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 6",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 0.30000000000000004,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 7",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 8",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 100.0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 9",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1000000000000000.0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 10",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1e+16,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 11",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.5e+16,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 12",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 123456789.12345679,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 13",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1e+22,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 14",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 5e-324,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 15",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.7976931348623157e+308,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 16",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 2.5e-07,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration 17",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 86400.5,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "duration minus zero",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": -0.0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "argv empty",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "argv of odd words",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"job\",\n    \"a b\",\n    \"it's\",\n    \"q\\\"q\",\n    \"back\\\\slash\",\n    \"sl/ash\",\n    \"\",\n    \"-x\",\n    \"--\",\n    \"tab\\there\",\n    \"line\\nbreak\",\n    \"cr\\rhere\",\n    \"$HOME\",\n    \"<&>\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "argv not ascii",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"caf\\u00e9\",\n    \"\\u65e5\\u672c\\u8a9e\",\n    \"\\ud83d\\ude00\",\n    \"\\u2028\",\n    \"\\ufeff\",\n    \"e\\u0301\"\n  ],\n  \"label\": \"\\u00fcber\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "argv control characters",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"\\u0000\",\n    \"\\u0001\\u001f\",\n    \"\\u007f\",\n    \"\\u0080\\u009f\",\n    \"\\u001b[31m\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "argv not unicode",
+  "bytes": "{\n  \"cwd\": \"/home/someone/w\\udce9rk\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"\\udcff\",\n    \"ok\\udc80\\udcfe\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n",
+  "lone_surrogate": true
+ },
+ {
+  "name": "label and cwd odd",
+  "bytes": "{\n  \"cwd\": \"C:\\\\Users\\\\someone\\\\w\\u00f6rk dir\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"a \\\"label\\\"\\twith\\\\things\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "members of other kinds",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": {},\n  \"label\": [],\n  \"pid\": null,\n  \"status\": \"finished\",\n  \"exit_code\": true,\n  \"duration\": 7,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "numbers beyond 64 bits",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 99999999999999999999,\n  \"status\": \"finished\",\n  \"exit_code\": -99999999999999999999,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "nested and empty",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": 1.25,\n  \"ended\": \"2026-01-02T03:04:07+00:00\",\n  \"extra\": {\n    \"a\": [],\n    \"b\": {},\n    \"c\": [\n      []\n    ],\n    \"d\": [\n      {}\n    ],\n    \"e\": [\n      1,\n      [\n        2,\n        [\n          3\n        ]\n      ]\n    ],\n    \"f\": {\n      \"g\": {\n        \"h\": null\n      }\n    }\n  }\n}\n"
+ },
+ {
+  "name": "a benchmark, hyperfine 2.0.0 (recorded)",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"\",\n  \"branch\": \"\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"label\": \"\",\n  \"command\": \"sleep 0.01\",\n  \"runs\": 10,\n  \"warmup\": 1,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\",\n  \"result\": {\n    \"command\": \"sleep 0.01\",\n    \"measurements\": [\n      {\n        \"time_wall_clock\": {\n          \"value\": 0.014973197,\n          \"unit\": \"second\"\n        },\n        \"time_cpu\": {\n          \"value\": 0.004697,\n          \"unit\": \"second\"\n        },\n        \"time_user\": {\n          \"value\": 0.0,\n          \"unit\": \"second\"\n        },\n        \"time_system\": {\n          \"value\": 0.004697,\n          \"unit\": \"second\"\n        },\n        \"memory_peak_resident\": {\n          \"value\": 3145728.0,\n          \"unit\": \"byte\"\n        },\n        \"exit_code\": 0\n      },\n      {\n        \"time_wall_clock\": {\n          \"value\": 0.013973157000000002,\n          \"unit\": \"second\"\n        },\n        \"time_cpu\": {\n          \"value\": 0.0034419999999999997,\n          \"unit\": \"second\"\n        },\n        \"time_user\": {\n          \"value\": 0.0034419999999999997,\n          \"unit\": \"second\"\n        },\n        \"time_system\": {\n          \"value\": 0.0,\n          \"unit\": \"second\"\n        },\n        \"memory_peak_resident\": {\n          \"value\": 3145728.0,\n          \"unit\": \"byte\"\n        },\n        \"exit_code\": 0\n      },\n      {\n        \"time_wall_clock\": {\n          \"value\": 0.014037734000000001,\n          \"unit\": \"second\"\n        },\n        \"time_cpu\": {\n          \"value\": 0.003764,\n          \"unit\": \"second\"\n        },\n        \"time_user\": {\n          \"value\": 0.0,\n          \"unit\": \"second\"\n        },\n        \"time_system\": {\n          \"value\": 0.003764,\n          \"unit\": \"second\"\n        },\n        \"memory_peak_resident\": {\n          \"value\": 3145728.0,\n          \"unit\": \"byte\"\n        },\n        \"exit_code\": 0\n      }\n    ],\n    \"summary\": {\n      \"memory_peak_resident\": {\n        \"unit\": \"byte\",\n        \"count\": 3,\n        \"mean\": 3145728.0,\n        \"stddev\": 0.0,\n        \"median\": 3145728.0,\n        \"min\": 3145728.0,\n        \"max\": 3145728.0\n      },\n      \"time_cpu\": {\n        \"unit\": \"second\",\n        \"count\": 3,\n        \"mean\": 0.003967666666666667,\n        \"stddev\": 0.000651817714804786,\n        \"median\": 0.003764,\n        \"min\": 0.0034419999999999997,\n        \"max\": 0.004697\n      },\n      \"time_system\": {\n        \"unit\": \"second\",\n        \"count\": 3,\n        \"mean\": 0.002820333333333333,\n        \"stddev\": 0.0024866307191324837,\n        \"median\": 0.003764,\n        \"min\": 0.0,\n        \"max\": 0.004697\n      },\n      \"time_user\": {\n        \"unit\": \"second\",\n        \"count\": 3,\n        \"mean\": 0.0011473333333333333,\n        \"stddev\": 0.0019872396265506916,\n        \"median\": 0.0,\n        \"min\": 0.0,\n        \"max\": 0.0034419999999999997\n      },\n      \"time_wall_clock\": {\n        \"unit\": \"second\",\n        \"count\": 3,\n        \"mean\": 0.014328029333333334,\n        \"stddev\": 0.0005596637703267317,\n        \"median\": 0.014037734000000001,\n        \"min\": 0.013973157000000002,\n        \"max\": 0.014973197\n      }\n    }\n  }\n}\n"
+ },
+ {
+  "name": "a benchmark, hyperfine 1.x (constructed)",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"\",\n  \"branch\": \"\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"label\": \"\",\n  \"command\": \"sleep 0.01\",\n  \"runs\": 10,\n  \"warmup\": 1,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\",\n  \"result\": {\n    \"command\": \"sleep 0.01\",\n    \"mean\": 0.014328029333333334,\n    \"stddev\": 0.0005596637703267317,\n    \"median\": 0.014037734000000001,\n    \"user\": 0.0011473333333333333,\n    \"system\": 0.002820333333333333,\n    \"min\": 0.013973157000000002,\n    \"max\": 0.014973197,\n    \"times\": [\n      0.014973197,\n      0.013973157000000002,\n      0.014037734000000001\n    ],\n    \"memory_usage_byte\": [\n      3145728,\n      3145728,\n      3145728\n    ],\n    \"exit_codes\": [\n      0,\n      0,\n      0\n    ]\n  }\n}\n"
+ },
+ {
+  "name": "a benchmark that failed",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"\",\n  \"branch\": \"\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"label\": \"\",\n  \"command\": \"sleep 0.01\",\n  \"runs\": 10,\n  \"warmup\": 1,\n  \"status\": \"finished\",\n  \"exit_code\": 1,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n"
+ },
+ {
+  "name": "a benchmark still running",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"\",\n  \"branch\": \"\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"label\": \"\",\n  \"command\": \"sleep 0.01\",\n  \"runs\": 10,\n  \"warmup\": 1,\n  \"status\": \"running\"\n}\n"
+ },
+ {
+  "name": "a benchmark of many runs",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"\",\n  \"branch\": \"\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"label\": \"\",\n  \"command\": \"sleep 0.01\",\n  \"runs\": 99999999999999999999999999,\n  \"warmup\": 0,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\",\n  \"result\": {\n    \"command\": \"sleep 0.01\",\n    \"mean\": 0.014328029333333334,\n    \"stddev\": 0.0005596637703267317,\n    \"median\": 0.014037734000000001,\n    \"user\": 0.0011473333333333333,\n    \"system\": 0.002820333333333333,\n    \"min\": 0.013973157000000002,\n    \"max\": 0.014973197,\n    \"times\": [\n      0.014973197,\n      0.013973157000000002,\n      0.014037734000000001\n    ],\n    \"memory_usage_byte\": [\n      3145728,\n      3145728,\n      3145728\n    ],\n    \"exit_codes\": [\n      0,\n      0,\n      0\n    ]\n  }\n}\n"
+ },
+ {
+  "name": "not a number",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"branch\": \"main\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"argv\": [\n    \"mise\",\n    \"run\",\n    \"test\"\n  ],\n  \"label\": \"\",\n  \"pid\": 4242,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"duration\": NaN,\n  \"ended\": \"2026-01-02T03:04:07+00:00\"\n}\n",
+  "not_json": true
+ },
+ {
+  "name": "infinite",
+  "bytes": "{\n  \"cwd\": \"/home/someone/work\",\n  \"host\": \"a-host\",\n  \"platform\": \"Linux-6.1.0-test-x86_64-with-glibc2.34\",\n  \"revision\": \"\",\n  \"branch\": \"\",\n  \"dirty\": false,\n  \"started\": \"2026-01-02T03:04:05+00:00\",\n  \"id\": \"20260102-030405-000001-0123456789ab\",\n  \"label\": \"\",\n  \"command\": \"sleep 0.01\",\n  \"runs\": 10,\n  \"warmup\": 1,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n  \"ended\": \"2026-01-02T03:04:07+00:00\",\n  \"result\": {\n    \"mean\": Infinity,\n    \"stddev\": -Infinity\n  }\n}\n",
+  "not_json": true
+ }
+]

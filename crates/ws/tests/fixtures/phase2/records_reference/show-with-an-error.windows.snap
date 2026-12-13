@@ -1,0 +1,9 @@
+# ws "runs" "show" "latest"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaaa1  exit=127  <ROOT>/home/work\r
+$ job\r
+\r
+its output
+[Errno 2] No such file or directory: 'job'\r

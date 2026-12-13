@@ -1,0 +1,302 @@
+# ws "bench" "run" "sleep 0.01"
+# not a requirement on the Rust: the Python reads only the legacy top-level statistics, so a record made with the pinned hyperfine (2.0) has no mean it can find. Decided (H3): both formats are read
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+Benchmark 1: sleep 0.01
+  Time (mean):  14.3 ms
+ws bench: <id 1>\r
+--- started: git
+-C	<ROOT>\home\work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\work	branch	--show-current	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\work	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\work
+--- started: mise
+exec	hyperfine	--	hyperfine	--runs	10	--warmup	1	--export-json	<ROOT>\state\bench\<id 1>\hyperfine.json	--	sleep 0.01	NO_COLOR=	cwd=<ROOT>\home\work
+--- written: state/bench/
+--- written: state/bench/<id 1>/
+--- written: state/bench/<id 1>/hyperfine.json
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+{\r
+  "schema_version": 2,\r
+  "metadata": {\r
+    "hyperfine_version": "2.0.0",\r
+    "start_time": "2026-12-13T17:17:19Z",\r
+    "platform": {\r
+      "os": "Linux",\r
+      "architecture": "x86_64"\r
+    }\r
+  },\r
+  "primary_metric": "time_wall_clock",\r
+  "results": [\r
+    {\r
+      "command": "sleep 0.01",\r
+      "measurements": [\r
+        {\r
+          "time_wall_clock": {\r
+            "value": 0.014973197,\r
+            "unit": "second"\r
+          },\r
+          "time_cpu": {\r
+            "value": 0.004697,\r
+            "unit": "second"\r
+          },\r
+          "time_user": {\r
+            "value": 0.0,\r
+            "unit": "second"\r
+          },\r
+          "time_system": {\r
+            "value": 0.004697,\r
+            "unit": "second"\r
+          },\r
+          "memory_peak_resident": {\r
+            "value": 3145728.0,\r
+            "unit": "byte"\r
+          },\r
+          "exit_code": 0\r
+        },\r
+        {\r
+          "time_wall_clock": {\r
+            "value": 0.013973157000000002,\r
+            "unit": "second"\r
+          },\r
+          "time_cpu": {\r
+            "value": 0.0034419999999999997,\r
+            "unit": "second"\r
+          },\r
+          "time_user": {\r
+            "value": 0.0034419999999999997,\r
+            "unit": "second"\r
+          },\r
+          "time_system": {\r
+            "value": 0.0,\r
+            "unit": "second"\r
+          },\r
+          "memory_peak_resident": {\r
+            "value": 3145728.0,\r
+            "unit": "byte"\r
+          },\r
+          "exit_code": 0\r
+        },\r
+        {\r
+          "time_wall_clock": {\r
+            "value": 0.014037734000000001,\r
+            "unit": "second"\r
+          },\r
+          "time_cpu": {\r
+            "value": 0.003764,\r
+            "unit": "second"\r
+          },\r
+          "time_user": {\r
+            "value": 0.0,\r
+            "unit": "second"\r
+          },\r
+          "time_system": {\r
+            "value": 0.003764,\r
+            "unit": "second"\r
+          },\r
+          "memory_peak_resident": {\r
+            "value": 3145728.0,\r
+            "unit": "byte"\r
+          },\r
+          "exit_code": 0\r
+        }\r
+      ],\r
+      "summary": {\r
+        "memory_peak_resident": {\r
+          "unit": "byte",\r
+          "count": 3,\r
+          "mean": 3145728.0,\r
+          "stddev": 0.0,\r
+          "median": 3145728.0,\r
+          "min": 3145728.0,\r
+          "max": 3145728.0\r
+        },\r
+        "time_cpu": {\r
+          "unit": "second",\r
+          "count": 3,\r
+          "mean": 0.003967666666666667,\r
+          "stddev": 0.000651817714804786,\r
+          "median": 0.003764,\r
+          "min": 0.0034419999999999997,\r
+          "max": 0.004697\r
+        },\r
+        "time_system": {\r
+          "unit": "second",\r
+          "count": 3,\r
+          "mean": 0.002820333333333333,\r
+          "stddev": 0.0024866307191324837,\r
+          "median": 0.003764,\r
+          "min": 0.0,\r
+          "max": 0.004697\r
+        },\r
+        "time_user": {\r
+          "unit": "second",\r
+          "count": 3,\r
+          "mean": 0.0011473333333333333,\r
+          "stddev": 0.0019872396265506916,\r
+          "median": 0.0,\r
+          "min": 0.0,\r
+          "max": 0.0034419999999999997\r
+        },\r
+        "time_wall_clock": {\r
+          "unit": "second",\r
+          "count": 3,\r
+          "mean": 0.014328029333333334,\r
+          "stddev": 0.0005596637703267317,\r
+          "median": 0.014037734000000001,\r
+          "min": 0.013973157000000002,\r
+          "max": 0.014973197\r
+        }\r
+      }\r
+    }\r
+  ]\r
+}\r
+--- written: state/bench/<id 1>/record.json
+{
+  "cwd": "<ROOT>\\home\\work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "label": "",
+  "command": "sleep 0.01",
+  "runs": 10,
+  "warmup": 1,
+  "status": "finished",
+  "exit_code": 0,
+  "ended": "<now, UTC to the second>",
+  "result": {
+    "command": "sleep 0.01",
+    "measurements": [
+      {
+        "time_wall_clock": {
+          "value": 0.014973197,
+          "unit": "second"
+        },
+        "time_cpu": {
+          "value": 0.004697,
+          "unit": "second"
+        },
+        "time_user": {
+          "value": 0.0,
+          "unit": "second"
+        },
+        "time_system": {
+          "value": 0.004697,
+          "unit": "second"
+        },
+        "memory_peak_resident": {
+          "value": 3145728.0,
+          "unit": "byte"
+        },
+        "exit_code": 0
+      },
+      {
+        "time_wall_clock": {
+          "value": 0.013973157000000002,
+          "unit": "second"
+        },
+        "time_cpu": {
+          "value": 0.0034419999999999997,
+          "unit": "second"
+        },
+        "time_user": {
+          "value": 0.0034419999999999997,
+          "unit": "second"
+        },
+        "time_system": {
+          "value": 0.0,
+          "unit": "second"
+        },
+        "memory_peak_resident": {
+          "value": 3145728.0,
+          "unit": "byte"
+        },
+        "exit_code": 0
+      },
+      {
+        "time_wall_clock": {
+          "value": 0.014037734000000001,
+          "unit": "second"
+        },
+        "time_cpu": {
+          "value": 0.003764,
+          "unit": "second"
+        },
+        "time_user": {
+          "value": 0.0,
+          "unit": "second"
+        },
+        "time_system": {
+          "value": 0.003764,
+          "unit": "second"
+        },
+        "memory_peak_resident": {
+          "value": 3145728.0,
+          "unit": "byte"
+        },
+        "exit_code": 0
+      }
+    ],
+    "summary": {
+      "memory_peak_resident": {
+        "unit": "byte",
+        "count": 3,
+        "mean": 3145728.0,
+        "stddev": 0.0,
+        "median": 3145728.0,
+        "min": 3145728.0,
+        "max": 3145728.0
+      },
+      "time_cpu": {
+        "unit": "second",
+        "count": 3,
+        "mean": 0.003967666666666667,
+        "stddev": 0.000651817714804786,
+        "median": 0.003764,
+        "min": 0.0034419999999999997,
+        "max": 0.004697
+      },
+      "time_system": {
+        "unit": "second",
+        "count": 3,
+        "mean": 0.002820333333333333,
+        "stddev": 0.0024866307191324837,
+        "median": 0.003764,
+        "min": 0.0,
+        "max": 0.004697
+      },
+      "time_user": {
+        "unit": "second",
+        "count": 3,
+        "mean": 0.0011473333333333333,
+        "stddev": 0.0019872396265506916,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0034419999999999997
+      },
+      "time_wall_clock": {
+        "unit": "second",
+        "count": 3,
+        "mean": 0.014328029333333334,
+        "stddev": 0.0005596637703267317,
+        "median": 0.014037734000000001,
+        "min": 0.013973157000000002,
+        "max": 0.014973197
+      }
+    }
+  }
+}
+--- then: ws "bench" "list"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+<id 1>  exit=0  0123456789  <this host>    sleep 0.01\r
+--- then: ws "bench" "compare" "latest"
+exit: 1
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: 'mean'\r

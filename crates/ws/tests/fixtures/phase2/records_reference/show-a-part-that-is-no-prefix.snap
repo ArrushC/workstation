@@ -1,0 +1,4 @@
+# ws "runs" "show" "aaaaaaaaaaa2"
+exit: 1
+--- stderr
+ws: 'aaaaaaaaaaa2': expected one runs record, found 0

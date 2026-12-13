@@ -1,0 +1,4 @@
+# ws "runs" "list"
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1	    unknown   125.5s   job  <ROOT>/home/work

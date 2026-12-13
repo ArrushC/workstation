@@ -1,0 +1,35 @@
+# ws "bench" "run" "sleep 0.01"
+# not a requirement on the Rust: the Python reports the failure but leaves the record saying `running` (shown as interrupted), with no exit status. Decided: the observed exit status and the fact that no usable result was recorded are both kept, and no misleading successful measurement is left
+exit: 1
+--- stdout
+Benchmark 1: sleep 0.01
+  Time (mean):  14.3 ms
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: Expecting value: line 1 column 1 (char 0)\r
+--- started: git
+-C	<ROOT>\home\work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\work	branch	--show-current	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\work	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\work
+--- started: mise
+exec	hyperfine	--	hyperfine	--runs	10	--warmup	1	--export-json	<ROOT>\state\bench\<id 1>\hyperfine.json	--	sleep 0.01	NO_COLOR=	cwd=<ROOT>\home\work
+--- written: state/bench/
+--- written: state/bench/<id 1>/
+--- written: state/bench/<id 1>/hyperfine.json
+Benchmark 1: not json
+--- written: state/bench/<id 1>/record.json
+{
+  "cwd": "<ROOT>\\home\\work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "label": "",
+  "command": "sleep 0.01",
+  "runs": 10,
+  "warmup": 1,
+  "status": "running"
+}

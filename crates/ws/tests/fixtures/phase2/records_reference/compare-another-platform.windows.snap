@@ -1,0 +1,6 @@
+# ws "bench" "compare" "20260101"
+# not a requirement on the Rust: the Python compares the platform strings whole, so the same host seen through two interpreters (their libc suffixes) is refused as a mismatch. Decided (H2): only the recognised legacy Python libc suffix is set aside, only where a legacy record is compared with a native one, and the comparison says so
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: comparison differs in platform; use --allow-mismatch to compare explicitly\r

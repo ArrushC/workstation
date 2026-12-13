@@ -1,0 +1,4 @@
+# ws "runs" "search" "ΣΙΣΥΦΟΣ"
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1:9: Σισυφος

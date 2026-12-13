@@ -1,0 +1,6 @@
+# ws "runs" "search" "fin"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaaa1:7: ﬁn\r
+20260101-030405-000000-aaaaaaaaaaa1:8: FIN\r

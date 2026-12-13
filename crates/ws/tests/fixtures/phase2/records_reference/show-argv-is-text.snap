@@ -1,0 +1,8 @@
+# ws "runs" "show" "latest"
+# not a requirement on the Rust: the Python shows a text argv as its characters. Decided: a malformed argv is never read as another command; what a read-only command shows for such a record is to be defined
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1  exit=0  <ROOT>/home/work
+$ r m ' ' - r f
+
+its output

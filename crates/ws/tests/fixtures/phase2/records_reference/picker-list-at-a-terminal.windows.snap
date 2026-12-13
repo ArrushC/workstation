@@ -1,0 +1,11 @@
+# ws "runs" "list"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260107-030405-000000-aaaaaaaaaaa7\t        127   125.5s   job  <ROOT>/home/work\r
+20260106-030405-000000-aaaaaaaaaaa6\t    running     0.0s  café job  <ROOT>/home/work\r
+20260105-030405-000000-aaaaaaaaaaa5\tinterrupted     0.0s   job  <ROOT>/home/work\r
+20260104-030405-000000-aaaaaaaaaaa4\tinterrupted     0.0s   job  <ROOT>/home/work\r
+20260103-030405-000000-aaaaaaaaaaa3\t        -15   240.0s   job  <ROOT>/home/work\r
+20260102-030405-000000-aaaaaaaaaaa2\t          3   300.5s  Nightly mise run "test suite" it's  <ROOT>/home/work\r
+20260101-030405-000000-aaaaaaaaaaa1\t          0   125.5s   job  <ROOT>/home/work\r

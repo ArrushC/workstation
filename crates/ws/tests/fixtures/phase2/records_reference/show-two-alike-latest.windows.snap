@@ -1,0 +1,8 @@
+# ws "runs" "show" "latest"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaaa2  exit=0  <ROOT>/home/work\r
+$ job\r
+\r
+two

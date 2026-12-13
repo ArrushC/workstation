@@ -1,0 +1,4 @@
+# ws "bench" "compare" "20260101"
+exit: 2
+--- stderr
+ws: both benchmarks must have completed successfully

@@ -1,0 +1,5 @@
+# ws "runs" "list"
+# not a requirement on the Rust: the Python gives this value to the operating system as a process to ask after. Decided: only a positive, representable JSON integer is a pid; a Boolean, text, a fraction, zero, a negative number, a missing or out-of-range value is rejected without calling the operating system, and such a record is not running
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1	interrupted     0.0s   job  <ROOT>/home/work

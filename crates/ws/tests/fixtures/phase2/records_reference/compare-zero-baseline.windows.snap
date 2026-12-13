@@ -1,0 +1,9 @@
+# ws "bench" "compare" "20260101"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaaa1: 0.000000s\r
+20260102-030405-000000-aaaaaaaaaaa2: 0.014328s\r
+Compare the recorded spread as well as the mean; this is not a significance test.\r
+  20260101-030405-000000-aaaaaaaaaaa1: stddev=0.001  revision=0123456789abcdef0123456789abcdef01234567  dirty=False\r
+  20260102-030405-000000-aaaaaaaaaaa2: stddev=0.0005596637703267317  revision=0123456789abcdef0123456789abcdef01234567  dirty=False\r

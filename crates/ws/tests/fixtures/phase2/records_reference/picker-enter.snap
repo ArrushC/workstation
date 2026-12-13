@@ -1,0 +1,22 @@
+# ws "runs"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaaa2  exit=3  <ROOT>/home/work
+$ mise run 'test suite' 'it'"'"'s'
+
+FAILED: Straße
+error: \xff\xfe not text
+last line, no line break
+(no line break at its end)
+--- started: fzf
+--ansi	--delimiter			--with-nth	2..	--prompt	runs> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Enter: output; Ctrl-R: rerun the selected command	--header-first	--preview	<PYTHON> <ROOT>/home/.config/mise/scripts/ws/ws.py runs show {1}	--preview-window	right,60%,wrap	--expect	ctrl-r	NO_COLOR=	cwd=<ROOT>/home/work
+--- started: fzf (rows offered)
+-- call 1
+        127   125.5s   job  <ROOT>/home/work
+    running     0.0s  café job  <ROOT>/home/work
+interrupted     0.0s   job  <ROOT>/home/work
+interrupted     0.0s   job  <ROOT>/home/work
+        -15   240.0s   job  <ROOT>/home/work
+          3   300.5s  Nightly mise run 'test suite' 'it'"'"'s'  <ROOT>/home/work
+          0   125.5s   job  <ROOT>/home/work

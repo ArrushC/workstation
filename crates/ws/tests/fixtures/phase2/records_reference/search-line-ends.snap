@@ -1,0 +1,7 @@
+# ws "runs" "search" "e"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaaa1:1: one
+20260101-030405-000000-aaaaaaaaaaa1:3: three
+20260101-030405-000000-aaaaaaaaaaa1:5: five\x0bstill five\x0cand still

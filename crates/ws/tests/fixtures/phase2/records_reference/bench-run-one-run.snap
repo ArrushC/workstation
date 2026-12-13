@@ -1,0 +1,4 @@
+# ws "bench" "run" "--runs" "1" "sleep 0.01"
+exit: 2
+--- stderr
+ws: --runs must be >= 2 and --warmup >= 0

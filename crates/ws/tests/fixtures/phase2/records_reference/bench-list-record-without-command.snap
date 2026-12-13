@@ -1,0 +1,7 @@
+# ws "bench" "list"
+# not a requirement on the Rust: one record's member makes the whole listing fail. Decided: read-only commands meet damaged or incomplete records without a panic and without writing, and when a record is skipped is defined
+exit: 1
+--- stdout
+20260102-030405-000000-aaaaaaaaaaa2  0.0143s  0123456789  <this host>    sleep 0.01
+--- stderr
+ws: 'command'

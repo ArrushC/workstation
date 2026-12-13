@@ -16,6 +16,10 @@
 //! file (in `WSFAKE_DIR`) is copied to the path that variable holds, when it is set. That is
 //! a program that writes a report where it was told to (`WS_HEALTH_ROWS`).
 //!
+//! And when `<name>.export` exists: each line is `flag<TAB>file`, and the file is copied to
+//! the path that follows `flag` among the arguments. That is a program told on its command
+//! line where to write a report (hyperfine's `--export-json <path>`).
+//!
 //! As a picker (fzf), when `<name>.pick` exists: it reads the rows on its standard input
 //! and answers as the line of `.pick` for this call says (the first line for the first
 //! call, and so on; past the end it is cancelled):
@@ -77,6 +81,18 @@ fn main() -> ExitCode {
         for copy in copies.lines() {
             if let Some((variable, file)) = copy.split_once('\t')
                 && let Some(to) = std::env::var_os(variable)
+            {
+                let _ = std::fs::copy(dir.join(file), to);
+            }
+        }
+    }
+
+    if let Ok(exports) = std::fs::read_to_string(dir.join(format!("{name}.export"))) {
+        let given: Vec<String> = std::env::args().collect();
+        for export in exports.lines() {
+            if let Some((flag, file)) = export.split_once('\t')
+                && let Some(at) = given.iter().position(|arg| arg == flag)
+                && let Some(to) = given.get(at + 1)
             {
                 let _ = std::fs::copy(dir.join(file), to);
             }

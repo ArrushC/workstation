@@ -1,0 +1,9 @@
+# ws "runs" "show" "20260106"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260106-030405-000000-aaaaaaaaaaa6  exit=running  <ROOT>/home/work\r
+$ job\r
+\r
+so far\r
+STRASSE\r

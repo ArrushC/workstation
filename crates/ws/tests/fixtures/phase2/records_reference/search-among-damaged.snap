@@ -1,0 +1,5 @@
+# ws "runs" "search" "good"
+# not a requirement on the Rust: the Python passes over an unreadable record and says nothing. Decided: a listing may skip an unreadable record, with a concise diagnostic on stderr
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1:2: all good

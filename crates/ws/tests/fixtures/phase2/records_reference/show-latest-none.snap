@@ -1,0 +1,4 @@
+# ws "runs" "show" "latest"
+exit: 1
+--- stderr
+ws: 'latest': expected one runs record, found 0

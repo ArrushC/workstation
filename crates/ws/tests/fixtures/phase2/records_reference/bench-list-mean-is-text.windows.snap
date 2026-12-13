@@ -1,0 +1,9 @@
+# ws "bench" "list"
+# not a requirement on the Rust: decided (H3): a measurement that is invalid, not finite or otherwise unusable is refused with a clear message
+exit: 1
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaaa2  0.0143s  0123456789  <this host>    sleep 0.01\r
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: Unknown format code 'f' for object of type 'str'\r

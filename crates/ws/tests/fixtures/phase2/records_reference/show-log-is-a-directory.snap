@@ -1,0 +1,8 @@
+# ws "runs" "show" "latest"
+exit: 1
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1  exit=0  <ROOT>/home/work
+$ job
+
+--- stderr
+ws: [Errno 21] Is a directory: '<ROOT>/state/runs/20260101-030405-000000-aaaaaaaaaaa1/output.log'

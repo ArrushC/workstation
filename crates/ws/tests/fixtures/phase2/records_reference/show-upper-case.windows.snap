@@ -1,0 +1,5 @@
+# ws "runs" "show" "20260102-030405-000000-AAAAAAAAAAA2"
+exit: 1
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: '20260102-030405-000000-AAAAAAAAAAA2': expected one runs record, found 0\r

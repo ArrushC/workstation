@@ -1,0 +1,4 @@
+# ws "runs" "show" "2027"
+exit: 1
+--- stderr
+ws: '2027': expected one runs record, found 0

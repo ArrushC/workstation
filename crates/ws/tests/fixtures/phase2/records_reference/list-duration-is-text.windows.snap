@@ -1,0 +1,6 @@
+# ws "runs" "list"
+# not a requirement on the Rust: one record's member makes the whole listing fail. Decided: read-only commands meet damaged or incomplete records without a panic and without writing, and when a record is skipped is defined
+exit: 1
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: Unknown format code 'f' for object of type 'str'\r

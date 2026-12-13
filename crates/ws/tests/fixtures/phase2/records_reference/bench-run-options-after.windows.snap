@@ -1,0 +1,89 @@
+# ws "bench" "run" "sleep 0.01" "--warmup=2" "--runs=2"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+Benchmark 1: sleep 0.01
+  Time (mean):  14.3 ms
+ws bench: <id 1>\r
+--- started: git
+-C	<ROOT>\home\work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\work	branch	--show-current	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\work	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\work
+--- started: mise
+exec	hyperfine	--	hyperfine	--runs	2	--warmup	2	--export-json	<ROOT>\state\bench\<id 1>\hyperfine.json	--	sleep 0.01	NO_COLOR=	cwd=<ROOT>\home\work
+--- written: state/bench/
+--- written: state/bench/<id 1>/
+--- written: state/bench/<id 1>/hyperfine.json
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+{\r
+  "results": [\r
+    {\r
+      "command": "sleep 0.01",\r
+      "mean": 0.014328029333333334,\r
+      "stddev": 0.0005596637703267317,\r
+      "median": 0.014037734000000001,\r
+      "user": 0.0011473333333333333,\r
+      "system": 0.002820333333333333,\r
+      "min": 0.013973157000000002,\r
+      "max": 0.014973197,\r
+      "times": [\r
+        0.014973197,\r
+        0.013973157000000002,\r
+        0.014037734000000001\r
+      ],\r
+      "memory_usage_byte": [\r
+        3145728,\r
+        3145728,\r
+        3145728\r
+      ],\r
+      "exit_codes": [\r
+        0,\r
+        0,\r
+        0\r
+      ]\r
+    }\r
+  ]\r
+}\r
+--- written: state/bench/<id 1>/record.json
+{
+  "cwd": "<ROOT>\\home\\work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "label": "",
+  "command": "sleep 0.01",
+  "runs": 2,
+  "warmup": 2,
+  "status": "finished",
+  "exit_code": 0,
+  "ended": "<now, UTC to the second>",
+  "result": {
+    "command": "sleep 0.01",
+    "mean": 0.014328029333333334,
+    "stddev": 0.0005596637703267317,
+    "median": 0.014037734000000001,
+    "user": 0.0011473333333333333,
+    "system": 0.002820333333333333,
+    "min": 0.013973157000000002,
+    "max": 0.014973197,
+    "times": [
+      0.014973197,
+      0.013973157000000002,
+      0.014037734000000001
+    ],
+    "memory_usage_byte": [
+      3145728,
+      3145728,
+      3145728
+    ],
+    "exit_codes": [
+      0,
+      0,
+      0
+    ]
+  }
+}

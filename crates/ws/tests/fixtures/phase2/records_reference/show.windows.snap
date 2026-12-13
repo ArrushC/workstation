@@ -1,0 +1,11 @@
+# ws "runs" "show" "20260102-030405-000000-aaaaaaaaaaa2"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaaa2  exit=3  <ROOT>/home/work\r
+$ mise run "test suite" it's\r
+\r
+FAILED: Straße
+error: \xff\xfe not text
+last line, no line break
+(no line break at its end)

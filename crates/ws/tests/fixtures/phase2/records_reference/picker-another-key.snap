@@ -1,0 +1,20 @@
+# ws "runs"
+# not a requirement on the Rust: decided (H8): the picker accepts one offered, numbered row and an action it supports; a malformed, multi-row or unoffered answer and an unexpected key are refused, and the selected record is not looked for again as a prefix or as latest
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1  exit=0  <ROOT>/home/work
+$ job
+
+built in 2s
+all good
+--- started: fzf
+--ansi	--delimiter			--with-nth	2..	--prompt	runs> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Enter: output; Ctrl-R: rerun the selected command	--header-first	--preview	<PYTHON> <ROOT>/home/.config/mise/scripts/ws/ws.py runs show {1}	--preview-window	right,60%,wrap	--expect	ctrl-r	NO_COLOR=	cwd=<ROOT>/home/work
+--- started: fzf (rows offered)
+-- call 1
+        127   125.5s   job  <ROOT>/home/work
+    running     0.0s  café job  <ROOT>/home/work
+interrupted     0.0s   job  <ROOT>/home/work
+interrupted     0.0s   job  <ROOT>/home/work
+        -15   240.0s   job  <ROOT>/home/work
+          3   300.5s  Nightly mise run 'test suite' 'it'"'"'s'  <ROOT>/home/work
+          0   125.5s   job  <ROOT>/home/work

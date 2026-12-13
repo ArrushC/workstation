@@ -1,0 +1,36 @@
+# ws "runs" "start" "--" "<PY>" "<W>" "peek"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws runs: <id 1>\r
+record: status=running, exit_code not there, its pid is my parent's: True; output.log: 0 bytes
+--- started: git
+-C	<ROOT>\home\work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\work	branch	--show-current	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\work	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\work
+--- written: state/runs/
+--- written: state/runs/<id 1>/
+--- written: state/runs/<id 1>/output.log
+record: status=running, exit_code not there, its pid is my parent's: True; output.log: 0 bytes
+--- written: state/runs/<id 1>/record.json
+{
+  "cwd": "<ROOT>\\home\\work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "<PYTHON>",
+    "<ROOT>\\work\\w.py",
+    "peek"
+  ],
+  "label": "",
+  "pid": <the pid ws had>,
+  "status": "finished",
+  "exit_code": 0,
+  "duration": <seconds, with a fraction>,
+  "ended": "<now, UTC to the second>"
+}

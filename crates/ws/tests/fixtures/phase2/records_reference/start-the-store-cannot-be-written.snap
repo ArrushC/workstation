@@ -1,0 +1,4 @@
+# ws "runs" "start" "--" "job"
+exit: 1
+--- stderr
+ws: [Errno 13] Permission denied: '<ROOT>/state/runs/<an id of this run that names no record>'

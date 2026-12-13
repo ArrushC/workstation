@@ -1,0 +1,35 @@
+# ws "runs" "start" "--" "<PY>" "<W>" "flood:300000" "out:\\nend\\n"
+exit: 0
+--- stdout
+(300021 bytes, SHA-256 fd712940e6597112562ff11a107bdda63487f98f6b909968c9b0c2e0f086cb0d)
+--- started: git
+-C	<ROOT>/home/work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	branch	--show-current	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/work
+--- written: state/runs/ (mode 700)
+--- written: state/runs/<id 1>/ (mode 700)
+--- written: state/runs/<id 1>/output.log (mode 600)
+(300005 bytes, SHA-256 303a29f96876d3a4c446aede971d471b8fbc6588ea0170f4e8c888c9842275a2)
+--- written: state/runs/<id 1>/record.json (mode 600)
+{
+  "cwd": "<ROOT>/home/work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "<PYTHON>",
+    "<ROOT>/work/w.py",
+    "flood:300000",
+    "out:\\nend\\n"
+  ],
+  "label": "",
+  "pid": <the pid ws had>,
+  "status": "finished",
+  "exit_code": 0,
+  "duration": <seconds, with a fraction>,
+  "ended": "<now, UTC to the second>"
+}

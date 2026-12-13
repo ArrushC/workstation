@@ -1495,6 +1495,138 @@ is not started. Still recorded and required: the registry lock after 2.6, the di
 passing of the selected project by native `resume`, and (H6) a stronger supervisor
 identity designed in 2.6.
 
+#### M. Step 0: the references (2026-12-13, presented in #236 for the owner's decision)
+
+The Python's behaviour is on record (`tests/records_reference.rs` and its fixtures;
+phase 2 evidence, "Stage 2.5, step 0"). No production Rust exists for 2.5 and none is
+authorised until the references are accepted. What the references changed in what this
+plan knew, each for the owner:
+
+- **A record can hold text that is not Unicode** (an argument or directory that was not
+  UTF-8: the Python writes `\udcXX`, and reruns it byte for byte). A strict JSON reader
+  refuses the file. C and D do not say how the native store reads such a legacy record
+  or what it writes for such an argument: to be decided before the store is written.
+- **SIGTERM** is not spoken of in L. The Python does nothing with it (the record stays
+  `running`, the workload goes on).
+- **The legacy hyperfine format is known from hyperfine 1.20.0's source only**: no 1.x
+  binary was run. `ws bench` was added with hyperfine already at 2.0.0, so no version of
+  `ws` ever wrote a record its own `list` and `compare` could read; H3's "legacy"
+  records exist only where an older hyperfine was on someone's PATH.
+- **The libc suffix of a platform string is the interpreter's, not the host's** (two
+  Pythons on one host say 2.34 and 2.42). The plan's earlier figure for WSL (2.42) was
+  the second. H2's rule stands and matters more than was thought: two legacy records of
+  one host can differ in that suffix alone.
+- **Windows host names**: every form but the fully qualified one coincides on the
+  owner's host (15 characters). The Python's name is
+  `GetComputerNameExW(ComputerNamePhysicalDnsHostname)` (CPython's `socket.gethostname`
+  on Windows, read in its source), and the native program asks for that form.
+- **Interruption on Windows has no reference** (a console interrupt cannot be confined
+  to a test's own process). Its tests are the implementation's, on a console of their
+  own.
+- Unmarked quirks that become requirements unless said otherwise are listed in the
+  evidence ("For the owner's decision").
+
+#### N. The owner's decisions on the references, and the implementation's terms (2026-12-13)
+
+The owner accepted the references of step 0 (#236): the 17,541 parser cases, the 393
+transcripts (Python 3.14 on Linux, 3.13 on Windows), the 39 records of bytes, the
+recorded hyperfine 2.0 export and the constructed 1.x one, the measured host names and
+platform strings, and the review's findings and limits. These decisions settle what M
+left open, and stand beside L (and over it where they differ).
+
+**1. Unicode.** Native record creation and execution use strict, faithfully
+representable Unicode. A command argument, label or working directory that is not
+Unicode is refused **before** a record is made or a workload started. An existing record
+holding lone surrogates or other unrepresentable data is preserved byte for byte: never
+repaired, rewritten, deleted or read lossily. A listing may skip an unreadable record
+with a concise diagnostic on stderr; an explicit request for one fails clearly. A record
+asked for that cannot be read never resolves to another record for a rerun: where
+`latest` would silently become an older record because the newest cannot be
+interpreted, the rerun refuses. Valid Unicode, legitimate JSON surrogate pairs for
+supplementary characters included, is supported. `output.log` is not record metadata:
+captured output stays arbitrary bytes, `show` streams it unchanged, and `search` keeps
+its UTF-8 replacement. No surrogate-compatible parser and no alternative schema.
+
+**2. SIGTERM.** The native Unix supervisor (and `bench run` where it applies) handles
+SIGTERM: it starts no further workload, sends SIGTERM to the specifically owned child
+or the process group it established, keeps the captured output, allows the same bounded
+five seconds of grace, escalates only against an identity or group whose ownership is
+still established, and records and returns **143** when it can finalise. A handled
+SIGINT stays 130. A child ended by a signal on its own keeps the negative number in
+`exit_code` and returns 128 plus the number. Interruption is accounted for before the
+spawn, during it, while streaming, while waiting and during finalisation; repeated
+signals never restart or extend the grace; a group leader once reaped is never assumed
+to keep its number for later signalling. Where ownership, termination or containment
+cannot be established, the supervisor says so and never claims every descendant gone.
+Background processes left on purpose by a normal completion are kept: no tree is
+destroyed as a side effect of success. SIGKILL, power loss, detached descendants and
+other unhandled endings stay documented limits. A narrow command-recording supervisor,
+not a process-management service.
+
+**3. hyperfine.** The constructed 1.20.0 fixture is accepted, with its provenance
+(`fixtures/phase2/records/PROVENANCE.md`); no older binary is downloaded or run. The
+reader supports both forms (H3). For 2.0 it verifies the wall-clock metric and its unit
+before reading numbers; missing or invalid statistics are never shown as timings; an
+unavailable standard deviation may be shown as unavailable, never made up; the whole
+`results[0]` is kept in the record.
+
+**4. Historical quirks.** Kept: a list query matches the record's serialised JSON text
+(member names and escaped Unicode included); Python's integer syntax for `--runs` and
+`--warmup` (underscores, signs, surrounding whitespace), within validated bounds;
+case-sensitive id matching; full Unicode case folding and universal newlines in
+`search`; an interrupted record with no observed non-zero status is not among
+`--failed`. Corrected: an empty filtered result says nothing matched, apart from there
+being no runs; a `null` exit code is shown as `unknown`; a numeric or otherwise
+malformed label (or other execution metadata) refuses a rerun before a record is made;
+a pid is only a positive, representable JSON integer, and a Boolean, text, a fraction,
+zero, a negative, missing or out-of-range value is rejected without calling the
+operating system. Execution metadata is never coerced into another meaning; read-only
+inspection stays robust against incomplete and malformed records.
+
+**5. Windows interruption.** No historical reference, and none is to be got by sending
+console interrupts into a shared console. The implementation's tests use a dedicated,
+isolated console, controlled helpers and the test's own process handles where safe,
+and verify cancellation, a failed Job Object assignment, output-pipe handling, full
+unsigned exit codes and a normal completion that keeps descendants on purpose. The
+supervisor must act on its own cancellation notification (a handler that merely
+consumes the event is not enough). If an isolated console cannot be established safely,
+that is presented for decision. Real console acceptance is the owner's; no key presses
+on live shells or desktops.
+
+**6. The harness**, corrected and confirmed in #236: the Python's liveness question for
+fixture pids that are not the test's (0, -1, -4194304, 1) is intercepted, its exact
+arguments recorded, and the answer marked as simulated; real questions go only to the
+test's own processes (the numbers of the ended ones, its own child and each `ws` it
+reaped, are checked to be unused on Linux before they are asked about, and the child's
+handle is kept on Windows); output collection has its own bound and a failure on the way
+out ends the test's child and tells its workloads to end; the unsupported machines
+(root, an unusual umask, a process that ignores SIGINT, no `/proc` to tell) are refused by
+name before anything is compared, never skipped quietly.
+
+**7. Authorised after #236 is merged and `main` verified: the 2.5 implementation, for
+0.1.17**, in reviewable commits: (1) shared JSON serialisation and the record store;
+(2) record context and process liveness; (3) `runs list`, `show`, `search`; (4) the
+narrow supervisor, `runs start` and `rerun`; (5) the numbered picker and native
+preview; (6) `bench run`, `list`, `compare`; (7) native routing of `runs` and `bench`.
+Production Python unchanged. Existing Rust infrastructure reused where practical; the
+direct Unix-only `libc` dependency approved; the accepted registry behaviour preserved
+when helpers are shared. No new record schema, registry lock, general supervisor or
+benchmark-harness redesign.
+
+**8. What the implementation demonstrates**: compatibility with the accepted records;
+an assertion of its own for every approved difference; strict identifier creation and
+collisions; persistence and failure ordering; truthful child and supervisor statuses;
+bounded cancellation of silent children and children whose output a descendant holds;
+SIGINT and SIGTERM; no silent journal loss; safe record selection and exact rerun
+arguments; Windows-native process behaviour and full exit codes; mixed Python and Rust
+records (the Python's `resume` seeing a Rust-written record running, then finished);
+both hyperfine forms; the workspace, palette and dispatch suites unchanged. Independent
+review on process ownership, signalling, output streaming, finalisation, Windows
+containment and malformed records. Stand-ins and harmless test-owned workloads only;
+the approved isolated workloads measured, without speculative optimisation. The
+finished PR is presented for the owner's merge decision: no automatic merge, release,
+pin, deployment or removal of the Python. Stage 2.6 is not started.
+
 ### 2.6 `resume`, `backup`, `services`, `debug` (release)
 
 - `ws resume` (list, json, note, cd, tab, the picker); `ws backup config|init|run|snapshots|

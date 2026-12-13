@@ -1,0 +1,9 @@
+# ws "runs" "list" "--failed"
+# not a requirement on the Rust: the Python shows a null exit_code as `None`, and says there are no recorded runs when none matched. Decided: a null exit_code is shown as unknown, and an empty filtered result says that nothing matched
+exit: 0
+--- stdout
+No recorded runs. Start one with: ws runs start -- mise run <task>
+--- then: ws "runs" "list"
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1	       None   125.5s   job  <ROOT>/home/work

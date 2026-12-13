@@ -1,0 +1,39 @@
+# ws "runs" "start" "--" "<PY>" "<W>" "detached:who:descendant,linger" "out:left one behind\\n" "exit:0"
+exit: 0
+--- stdout
+ws runs: <id 1>
+left one behind
+--- started: git
+-C	<ROOT>/home/work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	branch	--show-current	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/work
+--- written: state/runs/ (mode 700)
+--- written: state/runs/<id 1>/ (mode 700)
+--- written: state/runs/<id 1>/output.log (mode 600)
+left one behind
+--- written: state/runs/<id 1>/record.json (mode 600)
+{
+  "cwd": "<ROOT>/home/work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "<PYTHON>",
+    "<ROOT>/work/w.py",
+    "detached:who:descendant,linger",
+    "out:left one behind\\n",
+    "exit:0"
+  ],
+  "label": "",
+  "pid": <the pid ws had>,
+  "status": "finished",
+  "exit_code": 0,
+  "duration": <seconds, with a fraction>,
+  "ended": "<now, UTC to the second>"
+}
+--- the workload's processes when ws returned
+descendant: still running

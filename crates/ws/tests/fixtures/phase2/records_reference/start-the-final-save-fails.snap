@@ -1,0 +1,41 @@
+# ws "runs" "start" "--" "<PY>" "<W>" "out:done\\n" "lock" "exit:0"
+# not a requirement on the Rust: the Python loses the child's status (it returns 1 for a child that returned 0) and leaves the record saying `running`. Decided: a failed final save is visible, a non-zero child status is preserved, and a child that succeeded whose record could not be saved makes the command return non-zero
+exit: 1
+--- stdout
+ws runs: <id 1>
+done
+--- stderr
+ws: [Errno 13] Permission denied: '<ROOT>/state/runs/<id 1>/.record.json.ws-tmp-<the pid ws had>'
+--- started: git
+-C	<ROOT>/home/work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	branch	--show-current	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/work
+--- written: state/runs/ (mode 700)
+--- written: state/runs/<id 1>/ (mode 500)
+--- written: state/runs/<id 1>/output.log (mode 600)
+done
+--- written: state/runs/<id 1>/record.json (mode 600)
+{
+  "cwd": "<ROOT>/home/work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "<PYTHON>",
+    "<ROOT>/work/w.py",
+    "out:done\\n",
+    "lock",
+    "exit:0"
+  ],
+  "label": "",
+  "pid": <the pid ws had>,
+  "status": "running"
+}
+--- then: ws "runs" "list"
+exit: 0
+--- stdout
+<id 1>	interrupted   <n.n>s   <PYTHON> <ROOT>/work/w.py 'out:done\n' lock exit:0  <ROOT>/home/work

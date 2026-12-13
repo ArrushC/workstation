@@ -358,6 +358,14 @@ impl World {
     /// `ws.py`, with no binary behind it. A scratch home has no pointer, so a command the
     /// Python no longer has cannot be answered by anything else: it says so (`HANDED_ON`).
     pub fn python(&self, python: &Path, shell: &str, args: &[&str]) -> Seen {
+        let command = self.python_command(python, shell, args);
+        self.seen(command)
+    }
+
+    /// The command line `python` starts, not yet started: for a test that must start the
+    /// Python itself (to hold its process, interrupt it, or read its output as bytes).
+    /// What was observed is then put together by `seen_of`.
+    pub fn python_command(&self, python: &Path, shell: &str, args: &[&str]) -> Command {
         for pointer in [
             self.home().join(".local").join("bin").join("ws"),
             self.root
@@ -386,7 +394,8 @@ impl World {
         }
         command.args(args);
         self.env(&mut command, shell);
-        self.seen(command)
+        self.refuse_unless_isolated(&command);
+        command
     }
 
     /// Whether this world's case is of a person at a terminal (a file `tty` in the root).
@@ -610,6 +619,11 @@ impl World {
             }
             Err(_) => command.output().expect("the program starts"),
         };
+        self.seen_of(&output)
+    }
+
+    /// What a run that has ended left, from its output and this world as it now is.
+    pub fn seen_of(&self, output: &std::process::Output) -> Seen {
         let text = |bytes: &[u8]| self.normalise(&String::from_utf8_lossy(bytes));
         let mut calls = BTreeMap::new();
         let mut state = BTreeMap::new();
