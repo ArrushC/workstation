@@ -1517,8 +1517,9 @@ plan knew, each for the owner:
   the second. H2's rule stands and matters more than was thought: two legacy records of
   one host can differ in that suffix alone.
 - **Windows host names**: every form but the fully qualified one coincides on the
-  owner's host (15 characters). The native program asks Winsock's own function, as the
-  Python does.
+  owner's host (15 characters). The Python's name is
+  `GetComputerNameExW(ComputerNamePhysicalDnsHostname)` (CPython's `socket.gethostname`
+  on Windows, read in its source), and the native program asks for that form.
 - **Interruption on Windows has no reference** (a console interrupt cannot be confined
   to a test's own process). Its tests are the implementation's, on a console of their
   own.

@@ -5338,14 +5338,16 @@ may be run in a scratch directory to replace the constructed file.
 (Names are not shown: each was compared and described by a script that prints only
 equalities and shapes; the Windows copy ran from a scratch folder that was removed.)
 
-- The name the Python records is the kernel's node name on Linux and what Winsock's
-  `gethostname` gives on Windows. The Windows name here is exactly 15 characters, the
-  NetBIOS limit, and every form but the fully qualified one coincides, so these hosts
-  **cannot** tell which of them Winsock returns. Its documentation says the form depends
-  on the namespace provider (a simple host name or a fully qualified one; the NetBIOS
-  name when no provider answers). For the same answer as the records hold, a native
-  program asks the same function (`gethostname` / `GetHostNameW`), not
-  `GetComputerNameEx`. That is from the documentation, not from a measurement.
+- The name the Python records is `platform.node()`, which is `socket.gethostname()`. On
+  Linux that is the C library's `gethostname`, the kernel's node name. On Windows it is
+  **not** Winsock's `gethostname`: CPython calls
+  `GetComputerNameExW(ComputerNamePhysicalDnsHostname)` (read in its source,
+  `Modules/socketmodule.c` at `v3.14.0`, which says why: Winsock's answer is ANSI and
+  may be the DNS name). On the owner's Windows host that form was measured equal to the
+  recorded name, and so were the others but the fully qualified one; the host's name is
+  15 characters, the NetBIOS limit, so these hosts could not have told the forms apart by
+  measurement alone. A native program asks for the same form the Python asks for.
+  (Corrected before merging: an earlier draft of this section said Winsock's.)
 - The comparison is exact and case matters: WSL's name is the Windows host's in the
   same case, and each records it so.
 - The libc suffix is **not the host's**. It is what `confstr(CS_GNU_LIBC_VERSION)` says
