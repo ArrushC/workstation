@@ -818,6 +818,34 @@ class ResumeOpens(BinaryRecorder):
             self.assertEqual(self.seen(), [{"argv": want, "depth": "1", "out": str(self.root / "hand back"),
                                             "shell": "nu", "self": None, "native": None}])
 
+    @needs_binary
+    def test_the_real_binary_opens_what_was_asked_for_and_what_was_picked(self):
+        # The same two routes with the ws binary itself in place of the recorder (the
+        # others show what it is handed; this shows what it then does with it): `--cd`, so
+        # nothing holds a session and all it does is record the workspace and hand the
+        # directory back. zoxide and mise are stand-ins that say nothing.
+        self.fake("zoxide", "exit 1")
+        self.fake("mise", "exit 0")
+        out = Path(os.environ["WS_OUT"])
+        real = lambda: mock.patch.multiple(core, BINARY=WS_BIN, BINARY_NATIVE=frozenset(LISTED_0_1_16), DEPTH=1)  # noqa: E731
+        opened = {}
+        for kind, argv, ids in (("with space", ["with space", "--cd"], "unset"),
+                                ("-dash", ["--cd", "--", "-dash"], "unset"),
+                                ("worktree", ["--cd"], [str(self.dirs["worktree"])]),
+                                ("plain", ["--cd"], [str(self.dirs["plain"])]),
+                                ("nested", ["--cd"], [str(self.dirs["nested"])])):
+            out.unlink(missing_ok=True)
+            rc, _, err = self.resume(argv, ids=ids, how=real)
+            self.assertEqual((rc, err), (0, ""), kind)
+            self.assertEqual(out.read_text(), f"cd\t{self.dirs[kind]}\n", kind)
+            opened[kind] = workspace.describe(self.dirs[kind]).session
+        # Each is recorded under its own name, for its own directory: the nested one as
+        # itself, not as the repository around it.
+        registry = workspace.load_registry()
+        for kind, session in opened.items():
+            self.assertEqual(registry[session]["path"], str(self.dirs[kind]), kind)
+        self.assertNotIn(workspace.describe(self.dirs["repo"]).session, registry)
+
     def test_the_hand_off_count_still_bounds_it(self):
         with self.started_by_the_binary(depth=core.MAX_DEPTH):
             rc, out, err = self.quietly_resume(["repo"])
@@ -972,7 +1000,7 @@ class PowerShell(Scratch):
         # This PC's active ws, where the profile looks for it: the ws binary when the suite has
         # one (WS_BIN; helpers.py tells it which Python and ws.py to forward to), else a
         # stand-in that hands every command to this tree's ws.py, which is enough for what the
-        # Python serves (the usage text, open; completion and help need the binary). mise is asked for no interpreter: a `which` would
+        # Python serves (completion, help and open need the binary). mise is asked for no interpreter: a `which` would
         # be answered with nothing.
         self.local = self.root / "local app data"
         self.pointer = self.local / "workstation/bin/ws.exe"

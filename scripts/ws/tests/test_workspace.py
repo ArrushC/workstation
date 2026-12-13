@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
 
-from helpers import REPO, Scratch
+from helpers import REPO, WS_CMD, Scratch, needs_binary
 
 from wslib import workspace
 from wslib.workspace import Project
@@ -154,6 +155,88 @@ class Workspaces(Scratch):
         os.environ["WS_MUX"] = "zellij"
         self.fake("zellij", "printf 'one [Created 1m ago]\\ntwo [Created 1h ago] (EXITED - attach to resurrect)\\nthree [Created 2s ago] (current)\\n'")
         self.assertEqual(workspace.sessions(), {"one": "running", "two": "exited", "three": "current"})
+
+
+@needs_binary
+class OpenKeepsItsPromisesToTheShell(Scratch):
+    """Two things `ws open` promises that are about more than the binary: what the shells'
+    own startup files do with the editor it sets, and that nothing a project carries is
+    run. They were tests of the Python's `open` until stage 2.4c; they are the same tests
+    of the binary's, started as a person starts it, among stand-ins in the scratch home
+    (zellij is a stand-in; `WS_MUX=zellij` keeps a host's own herdr-core from being asked)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.projects = self.home / "projects"
+        self.app = self.projects / "app repo"
+        self.app.mkdir(parents=True)
+        git("init", "-q", cwd=self.app)
+        self.other = self.projects / "other"
+        self.other.mkdir()
+        git("init", "-q", cwd=self.other)
+        self.log = self.root / "zellij.log"
+        # Each call also starts a pane's shell as zellij would, with the env it was given: the
+        # rc templates' own EDITOR/VISUAL lines, then what they leave.
+        self.panes = self.root / "panes.log"
+        for sh in ("zsh", "bash"):
+            env = re.findall(r"^export (?:EDITOR|VISUAL)=.*$", (REPO / f"dotfiles/{sh}rc.tera").read_text(), re.M)
+            self.assertEqual(len(env), 2, sh)
+            self.write(self.root / f"env.{sh}", "\n".join(env) + "\n")
+        self.fake("zellij", f"""case "$1" in
+  list-sessions) exit 0 ;;
+  *) printf '%s|%s|%s\\n' "$PWD" "${{EDITOR:-}}" "$*" >>"{self.log}"
+     : >"{self.panes}"
+     ! command -v zsh >/dev/null || zsh -f -c '. "$1"; print -r -- "zsh|$EDITOR $VISUAL"' _ "{self.root}/env.zsh" >>"{self.panes}"
+     bash --norc --noprofile -c '. "$1"; echo "bash|$EDITOR $VISUAL"' _ "{self.root}/env.bash" >>"{self.panes}" ;;
+esac""")
+        self.fake("zoxide", "exit 1")
+        self.fake("mise", "exit 0")
+        os.environ["WS_NO_EXEC"] = "1"
+        os.environ["WS_MUX"] = "zellij"
+        os.environ["ZELLIJ_CONFIG_DIR"] = str(REPO / "dotfiles/config/zellij")  # the deployed layouts
+
+    def open(self, path: Path, *words: str) -> subprocess.CompletedProcess:
+        done = subprocess.run([*WS_CMD, "open", str(path), *words], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done
+
+    def last_call(self) -> tuple[str, ...]:
+        return tuple(self.log.read_text().splitlines()[-1].split("|", 2))
+
+    def pane_editors(self) -> dict[str, str]:
+        """Each shell's "EDITOR VISUAL" after its startup in the last zellij call's panes."""
+        return dict(line.split("|", 1) for line in self.panes.read_text().splitlines())
+
+    def test_the_editor_survives_the_panes_shell_startup(self) -> None:
+        self.write(self.root / "cfg/projects.toml", f'roots = ["{self.projects}"]\n[project."{self.app}"]\neditor = "nvim"\n')
+        shells = ("zsh", "bash") if shutil.which("zsh") else ("bash",)
+        self.open(self.app)
+        self.assertEqual(self.last_call()[1], "nvim")
+        self.assertEqual(self.pane_editors(), dict.fromkeys(shells, "nvim nvim"))
+        self.open(self.other, "--editor", "micro")
+        self.assertEqual(self.pane_editors(), dict.fromkeys(shells, "micro micro"))
+        # No editor anywhere: the session is given none, and each shell's own default is helix.
+        self.write(self.root / "cfg/projects.toml", f'roots = ["{self.projects}"]\n')
+        third = self.projects / "third"
+        third.mkdir()
+        git("init", "-q", cwd=third)
+        self.open(third)
+        self.assertEqual(self.last_call()[1], "")
+        self.assertEqual(self.pane_editors(), dict.fromkeys(shells, "hx hx"))
+
+    def test_project_config_is_never_run(self) -> None:
+        # A project's own files can't add startup commands: only the person's projects.toml
+        # and --run do. Nothing here is started but the session, with the plain layout.
+        self.write(self.root / "cfg/projects.toml", f'roots = ["{self.projects}"]\n')
+        self.write(self.app / "mise.toml", '[tasks.dev]\nrun = "touch pwned"\n')
+        self.write(self.app / "projects.toml", '[project."."]\nstartup = { run = "touch pwned" }\n')
+        self.open(self.app)
+        self.assertFalse((self.app / "pwned").exists())
+        cwd, _, args = self.last_call()
+        self.assertEqual(cwd, str(self.app.resolve()))
+        self.assertRegex(args, r"^--session app-repo-[0-9a-f]{6} --new-session-with-layout dev$")
+        self.assertEqual(len(self.log.read_text().splitlines()), 1)
 
 
 class RegistryWriters(Scratch):

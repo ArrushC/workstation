@@ -270,7 +270,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   runs `hcs --new` (`ssh_again(argv, true)`), a reconnect keeps `hcs main`. Change them together
   (`test-ssh-launchers.ps1`, `check_wezterm_config`).
 - herdr-core draws nothing and passes OSC 52/7/2/777 through (measured); a terminal's environment is the core's, not
-  the caller's, so `ws open` types an editor export and `--run` into a new shell (`workspace._open_hc`). `HC_TERMINAL_ID`
+  the caller's, so `ws open` types an editor export and `--run` into a new shell (`plan::execute::hc_create`). `HC_TERMINAL_ID`
   marks "inside": no nested attach. `ws open` picks hc, then zellij (`workspace.mux`: `WS_MUX`, projects.toml `mux`);
   ws tests that fake zellij set `WS_MUX=zellij`.
 - Scrollback is `history_mb` (megabytes of a terminal's memory; no setting in lines, and none in the app), read when

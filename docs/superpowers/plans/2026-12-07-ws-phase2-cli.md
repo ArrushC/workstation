@@ -510,7 +510,7 @@ deployed and accepted.
 - Then step 4: delete the `open` branch and `workspace.py` (after 2.6 if `resume` or
   `workflows` still import it; otherwise here).
 
-### 2.4b: the plan (approved by the owner 2026-12-10 with the decisions and amendments in I and J; step 0 merged as #229; **implemented in PR #230 for 0.1.16, presented for the owner's decision: not merged, released, pinned or deployed**)
+### 2.4b: the plan (approved by the owner 2026-12-10 with the decisions and amendments in I and J; step 0 merged as #229; implemented in #230, released as 0.1.16, pinned in #232, deployed on the three hosts and **accepted by the owner on 2026-12-13** after their own 21 manual checks. 2.4c, the removal of the Python's `open`, is PR #234: repository only, for the owner's merge decision)
 
 What the implementation is, what it differs in, and what was measured: the evidence,
 "Stage 2.4b: `open`, native". The text below is the plan as approved; where the

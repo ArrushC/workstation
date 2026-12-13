@@ -342,18 +342,6 @@ def _release_interrupt(held: object) -> None:
         signal.signal(signal.SIGINT, held)  # type: ignore[arg-type]
 
 
-def emit(kind: str, value: str) -> bool:
-    """Ask the calling shell's `ws` wrapper to do what a child process can't: `cd` (change
-    the shell's directory) or `insert` (put a command on the prompt for the user to run).
-    The wrapper passes a file in WS_OUT and reads it back; without one, say what to do."""
-    out = os.environ.get("WS_OUT")
-    if not out:
-        return False
-    with open(out, "a", encoding="utf-8") as fh:
-        fh.write(f"{kind}\t{value}\n")
-    return True
-
-
 def die(msg: str, code: int = 1) -> int:
     print(f"ws: {msg}", file=sys.stderr)
     return code
