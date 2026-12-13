@@ -1065,6 +1065,286 @@ worlds. No speculative optimisation.
   running; Windows `tasklist` path.
 - Measure: `ws runs list`, `ws runs start -- true` (the overhead added to a command).
 
+### 2.5: the plan (for the owner's decisions; **no production Rust until it is approved**)
+
+Authorised for planning only (2026-12-13), target 0.1.17. Read from the tree at
+`05db09f`. What is measured is said to be; everything else is from reading the Python.
+
+#### A. What exists, and who depends on it
+
+| File | Lines | What it is |
+|---|---|---|
+| `wslib/history.py` | 87 | the record store: `root`, `create`, `save`, `records`, `find`, `context`, `running`, `status` |
+| `wslib/runs.py` | 150 | `ws runs start \| list \| search \| show \| rerun`, and the picker when no action is given |
+| `wslib/bench.py` | 72 | `ws bench run \| list \| compare` |
+
+Callers outside the two commands: **`resume.py`** reads `history.records("runs")` and
+`history.running(record)` for every row (running jobs, the last failed run, the newest
+start time). Nothing else. `resume` stays Python until 2.6, so after 0.1.17 a Python
+reader goes on reading records a Rust writer made. `ui.fzf` (the runs picker) is shared
+with `resume` and `backup`'s `ui.edit`: `ui.py` stays.
+
+The catalogue (`scripts/ws/actions.toml`) offers `runs` and `bench` actions, which the
+palette today forwards to the Python (`FORWARDS_WHAT_WAS_PICKED` in `phase2.rs`): with
+0.1.17 the binary runs them itself.
+
+A store on disk, as the Python makes it:
+
+    <state>/runs/<id>/record.json     0600, written whole by temp file and rename
+    <state>/runs/<id>/output.log      0600, created exclusively, appended as the child writes
+    <state>/bench/<id>/record.json
+    <state>/bench/<id>/hyperfine.json  written by hyperfine itself
+
+- `<state>/<kind>` and each `<id>` directory are 0700.
+- `<id>` is `YYYYMMDD-HHMMSS-ffffff-<12 hex>`: UTC to the microsecond, then the first 12
+  hex digits of a random UUID. The time orders records (`latest` is the greatest name);
+  the suffix separates two made in the same microsecond. The directory is made with a
+  plain `mkdir`, so a collision is an error, not a shared record.
+- A record is a JSON object, `json.dumps(indent=2)` and a newline, ASCII-escaped. A
+  record whose `id` is not its directory's name, or that does not parse, is skipped by
+  every reader without a word.
+- There is no index and no lock: each run owns one directory.
+
+A run's record, in the order its members are written: `cwd`, `host`, `platform`,
+`revision`, `branch`, `dirty`, `started`, `id`, `argv`, `label`, `pid`, `status`; and on
+finishing `status` becomes `finished` in place and, after it, `error` (only when the
+program could not be started), `exit_code`, `duration` (seconds, a float), `ended`. A
+benchmark's: the same seven of context, then `id`, `label`, `command`, `runs`, `warmup`,
+`status`, and on finishing `exit_code`, `ended`, and `result` when hyperfine exited 0.
+
+#### B. Found while reading: `ws bench list` and `compare` do not work with the pinned hyperfine
+
+**Measured on WSL (2026-12-13):** the pinned hyperfine is 2.0.0, and its `--export-json`
+no longer has `mean` (or `stddev`) at the top of `results[0]`: that object's members are
+`command`, `measurements` and `summary`, with the statistics under
+`summary.time_wall_clock`. The Python stores `results[0]` as `result` and reads
+`result["mean"]`. So today, with the pinned tools: `ws bench run` records a result;
+`ws bench list` prints `exit=0` where the time should be; `ws bench compare` ends with
+`ws: 'mean'`. Records made under hyperfine 1.x have `mean` at the top and still work.
+This is not caused by the migration and has not been changed. It needs a decision
+(H3) before `bench` is ported, because "the Python's behaviour" is here a failure.
+
+#### C. The native store (`crates/ws/src/records/`)
+
+One module both commands use, and later `resume`. Nothing in it starts a program.
+
+| Function | Contract |
+|---|---|
+| `root(kind)` | `state_dir()/kind` (the existing `core::paths::state_dir`) |
+| `create(kind)` | `core::fs::private_dir(root)`, then one exclusive `create_dir` of the id with mode 0700 (Unix: `DirBuilder::mode`; the same call the backup sets are claimed with). The name's time is UTC to the microsecond (`chrono`, already a dependency) |
+| `save(dir, record)` | `core::fs::atomic_write(dir/record.json, bytes, 0600)`: the existing temp-and-rename |
+| `records(kind)` | every `*/record.json`, greatest name first; one that cannot be read, is not an object, or whose `id` is not its directory's name is skipped, as the Python skips it |
+| `find(kind, ident)` | `ident` must match `[A-Za-z0-9_-]+` (so no path can be named); `latest` is the first of `records`; otherwise the records whose id starts with it; anything but exactly one is the Python's error, worded as it words it (`python_repr`, which exists) |
+| `context(cwd)` | the seven members: below |
+| `running(record)`, `status(record)` | below (E) |
+
+**Serialisation.** The Python's bytes, by the writer that already exists for the
+registry (`workspace/json.rs`: Python's separators, ASCII escapes, its float spelling),
+moved to `core` and given the indent as a parameter (2 here, 1 for the registry; and
+none, with `", "` and `": "`, for the form `runs list <query>` searches in: F). A record
+this program did not write is never rewritten by it: a run rewrites only its own, and
+members are kept in the order read (serde_json's `preserve_order`, already on), numbers
+as their text (`arbitrary_precision`, already on).
+
+**The random suffix.** No UUID or random-number crate is a dependency. What the suffix
+must do is separate two records made in the same microsecond; what makes a record
+exclusive is the `mkdir`, not the suffix. Proposed: 48 bits from the standard library's
+`RandomState` (seeded by the operating system), mixed with the process id and the
+clock; on `AlreadyExists`, a new suffix, at most three times, then failure with nothing
+made (H1).
+
+**Context.** `cwd`: the resolved path (the resolver `open` already has,
+`workspace::open::real`, which is held to Python's `realpath`; moved where both can use
+it). `started`: `core::time::now_iso`, as now. `revision`, `branch`, `dirty`:
+`git -C <cwd> rev-parse HEAD`, `branch --show-current`, `status --porcelain`, five
+seconds each, empty or false when git fails (the existing `run_within`). `host` and
+`platform` are the two that are not straightforward:
+
+- **`host`** is `platform.node()`. It is compared, not just shown: `running()` treats a
+  record from another host as not running, and `bench compare` refuses records from
+  different hosts. While `resume` is Python it compares the `host` a **Rust** `runs
+  start` wrote with its own `platform.node()`. They must be the same bytes on each host
+  or every running job disappears from `ws resume`. On Linux that is `uname`'s node
+  name (`gethostname`), on Windows what `socket.gethostname()` returns. To be
+  **measured in step 0** on the three hosts (read-only: both values printed and
+  compared), not assumed.
+- **`platform`** is `platform.platform()`: on WSL today
+  `Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.42`. The last part is the
+  C library **of the Python interpreter** (it reads its own executable), not a property
+  of the host; the ws binary is a static musl build and has none to report. So this
+  string cannot be reproduced honestly by the binary. It is used for one thing:
+  `bench compare` lists `platform` among what must match. Decision H2.
+
+#### D. `ws runs start` and `rerun`
+
+Argument handling as now: everything after `start` is the command (`argparse.REMAINDER`),
+one leading `--` is dropped, `--label` before it; no command is exit 2 with the Python's
+sentence; a working directory that is gone is exit 1. `rerun <id>` starts the recorded
+`argv` in the recorded `cwd` with the recorded `label`: never a rebuilt command line.
+
+| Step | The Python | Proposed |
+|---|---|---|
+| Record | created, saved with `status: running` and **this program's own pid** | the same (the pid recorded is the supervisor's, as now: E) |
+| First line | `ws runs: <id>` on stdout, flushed | the same |
+| The child | `argv` as given, in `cwd`, the environment inherited, stdin inherited, stdout and stderr joined in one pipe; a new session on Unix (`start_new_session`) | the same. Unix: `setsid` in the child before `exec` (H4). Windows: the existing job-object tie (`waiting::Tie` in `core/process.rs`, private to `hand_over` today and to be shared), so the child's tree ends with it |
+| Output | read as it comes (up to 64 KiB), appended to `output.log` and flushed, then written to stdout; a reader of stdout that has gone is ignored and the log goes on | the same |
+| Exit | the child's status; a signal as 128 + its number | `core::process`'s existing mapping |
+| A program that cannot be started | `ws: <the error>` on stderr, `error` in the record, exit 127 | the same; the wording of "no such file" is the Python's (already ported for the palette), other errors the system's own |
+| Interrupt (Ctrl-C) | exit 130; the child's group is sent SIGINT (Windows: terminated), waited for five seconds, then killed | the same, which needs this program to **outlive** the interrupt: H5 |
+| Always, at the end | `status: finished`, `exit_code`, `duration`, `ended` saved | the same; if the save fails it is said and the exit status is still the child's |
+
+Failure ordering, stated as requirements: the record directory exists before the child
+is started (a run that cannot be recorded is not run); `output.log` is created
+exclusively before the child is started; the child is never started twice; the final
+save happens on every path on which the child was started, and a failed final save
+never changes the exit status.
+
+Not proposed: a general process supervisor. What is needed is one child, one pipe, one
+signal to pass on and a five-second wait. On Windows the pieces exist
+(`waiting::Tie`, `leave_interrupts_to_the_child`); on Unix `hand_over` replaces the
+process and so has nothing to reuse for a child that must be waited for.
+
+#### E. Running, finished, failed, interrupted
+
+`status(record)`: a record whose `status` is `running` is shown as `running` if
+`running(record)`, else `interrupted`; any other record shows its `exit_code`, else its
+`status`, else `unknown`. `running(record)`: `status` is `running`, **and** `host` is
+this host's, **and** a process with the recorded `pid` exists.
+
+| | The Python | Proposed |
+|---|---|---|
+| Linux: does the pid exist | `kill(pid, 0)`: no such process is "no"; permission denied is "yes" | the same call |
+| Windows | runs `tasklist /FI "PID eq N" /FO CSV /NH` and reads its CSV (five seconds) | asks the system directly (`OpenProcess` with limited query rights, then whether it has exited): no process started, no output parsed. A process that cannot be opened for want of rights counts as running, as on Linux |
+| A pid that is not a number, or missing | not running | the same |
+
+Limits, to be stated in the code and not hidden:
+
+- **The pid is the supervisor's** (`ws runs start` itself), not the command's. A run is
+  "running" while its supervisor lives.
+- **Pid reuse.** After the supervisor dies without finishing its record (killed, power
+  loss), another process may be given that pid, and the record then shows `running`
+  again for as long as that process lives. The Python has the same property. Closing it
+  needs the process's start time in the record: a new member. Decision H6.
+- **Host identity** is a name. Two hosts with one name sharing a state directory would
+  read each other's records as local; a renamed host shows its old running records as
+  interrupted. As now.
+- A record from another host is never "running" here, whatever its pid.
+
+#### F. `list`, `search`, `show`, the picker
+
+| | Contract (the Python's) | Notes for the port |
+|---|---|---|
+| `runs list [query] [--failed] [--json]` | records, newest first; `query` is matched, lower-cased, against the lower-cased **compact JSON text** of each record (`json.dumps(r)`); `--failed`: an `exit_code` that is neither absent nor 0 | the compact form is the same writer with no indent, so a query that matched a member's text still does |
+| its lines | `<id>\t<status, 11 wide> <duration, 7.1f>s  <label> <the command, shell-quoted>  <cwd>` | `core::process::shell_join` exists and is held to the Python's |
+| `runs list --json` | the records, `indent=2` | the writer |
+| `runs show <id>` | `<id>  exit=<status>  <cwd>`, `$ <command>`, a blank line, then the log's bytes unchanged, then `error` if there is one | streamed, never loaded whole |
+| `runs search <text> [--id <id>]` | each line of each log containing the text, compared by `casefold`, printed as `<id>:<n>: <line, right-stripped>`; the log decoded as UTF-8 with replacement, lines split as Python's text mode splits them | `casefold` is Unicode's full case folding, not lower-casing (`ß` matches `SS`). Proposed: a generated table from the pinned Python, as `workspace/unicode.rs` is, held to it by a test (H7) |
+| `runs` (no action) at a terminal with fzf | a picker over the list's lines; Enter shows, Ctrl-R reruns; the preview is `ws runs show <id>` | by the rule the palette and `open` already follow: rows are numbered, only a row number is read back (`ui::fzf_row`, which has `expect`), and the preview is `ws _preview <dir> <row>` reading a file this run wrote. The id is never taken from the picker's text |
+| `runs` (no action) otherwise | the list, or "No recorded runs. …" | |
+
+#### G. `ws bench`
+
+| | Contract |
+|---|---|
+| `bench run '<command>' [--label L] [--runs N] [--warmup W]` | `--runs` below 2 or `--warmup` below 0 is exit 2 before anything is made. The record is created and saved (`status: running`). Then `mise exec hyperfine -- hyperfine --runs N --warmup W --export-json <dir>/hyperfine.json -- <command>` is run with this terminal (nothing captured); `<command>` is **one argument, exactly as given**: hyperfine gives it to a shell, by design. The record is finished with hyperfine's exit status and, when that is 0, `result` = `results[0]` of the file. `ws bench: <id>` is printed; the exit status is hyperfine's |
+| `bench list [--json]` | newest first: `<id>  <mean, .4f>s  <revision, 10>  <host>  <label>  <command>`, or `exit=<code>` where there is no mean |
+| `bench compare <baseline> [candidate=latest] [--allow-mismatch]` | refuses (exit 2), naming them, when `host`, `platform`, `cwd` or `command` differ, unless `--allow-mismatch`; refuses when either has no result; else the two means, the change in percent, the caution about spread, and each record's `stddev`, `revision` and `dirty` |
+
+Unchanged in substance: hyperfine owns the timing, through mise's pinned tool; ws keeps
+the result and its context. `result` is kept as hyperfine wrote it (numbers as their
+text). Where the mean is read from is H3.
+
+**Containment.** `ws bench run` runs a person's own command in their own terminal: that
+is the feature, and nothing about it changes. The containment rules the owner approved
+are about *measuring ws* (`scripts/ws-bench.sh`, `ws-bench.ps1`): no start may take
+itself to be at a terminal, every start has a closed input, a pipe and a deadline, and
+a workspace command is timed only among stand-ins. Those scripts are not redesigned.
+What 2.5 adds to them is one rule of the same kind: a case of `runs start`, `runs
+rerun` or `bench run` **starts a workload**, so it is timed only among stand-ins and in
+a scratch state directory (the check that today names `open` and `resume` names them
+too). In the tests, hyperfine, mise and git are stand-ins that record how they were
+started; no test runs a real benchmark or a real project command.
+
+#### H. Decisions asked of the owner
+
+| # | Question | Recommendation |
+|---|---|---|
+| H1 | The id's random suffix without a new dependency (`RandomState`, pid and clock), with up to three tries on a collision and failure after | as described. The alternative is a `getrandom` or `uuid` dependency for no property the store needs |
+| H2 | `platform`: the Python's string cannot be produced by the binary (it describes the interpreter's C library). (a) Write `<system>-<release>-<machine>` (Linux: the Python's string without `-with-…`; Windows: the Python's form, from the system's version) and have `bench compare` compare `platform` **without** a `-with-…` suffix, so a baseline recorded by the Python still compares with a candidate recorded by the binary on the same host; or (b) write that string and compare exactly, so every older baseline needs `--allow-mismatch` once | (a) |
+| H3 | hyperfine 2.0's result has no `mean` at the top (B). (a) Read the mean and spread from `summary.time_wall_clock` when they are not at the top, in `list` and `compare`, and keep storing `results[0]` whole; or (b) reproduce the Python (list shows `exit=0`, compare fails) and treat it as a separate fix | (a): it is a regression of the pinned tool against the Python, and porting a failure serves nobody. It would be a stated difference from the Python, with a record made under each hyperfine in the tests |
+| H4 | The child of `runs start` on Unix: a new **session** (`setsid`, as the Python: the child has no controlling terminal and still inherits the terminal as its input) or only a new **process group** (the standard library's safe call: the child stays in the session, and one that reads the terminal is stopped by job control) | `setsid`, to keep what a command that asks a question does today. It is one call in the child before `exec` |
+| H5 | Outliving Ctrl-C on Unix needs a signal handler and `kill` on a process group, which the crate does not have (Windows has its console handler already). (a) Depend on `libc` directly, Unix only, for `sigaction`, `setsid` and `kill`. It is named in `Cargo.lock` already (through `sha2`'s `cpufeatures` and `chrono`'s Android support) but nothing builds it for our two targets today, so for them it is a new crate in the build; or (b) declare those three C functions by hand, as the Windows calls are declared | (a): hand-declared `sigaction` layouts differ by platform; `libc` is the maintained statement of them |
+| H6 | Pid reuse (E): (a) keep the schema and document the limit, as the Python; or (b) add a member (the supervisor's start time) that the Python ignores and the binary checks | (a) for 0.1.17. (b) is a schema addition and belongs with `resume`'s port, when no Python reads the records |
+| H7 | `runs search` compares by Unicode case folding. (a) A generated folding table held to the pinned Python; or (b) lower-casing, with the difference stated | (a) |
+| H8 | The runs picker: the binary's numbered-row contract and native preview, instead of the Python's "the id is the first field of the chosen line" | yes: it is the rule every native picker follows |
+| H9 | Subdivision: below | one release |
+
+#### I. Reference and regression (step 0, tests and fixtures only, as for 2.4b)
+
+Before any of it is ported, the Python's behaviour is written down, in closed worlds
+with stand-ins for git, mise, hyperfine and fzf, and the commands that are run are
+small programs of the test's own (the test Python printing and exiting):
+
+- **Transcripts** of each command and failure: stdout, stderr, exit status, every
+  program started with its arguments and directory, and the record and log left behind,
+  with only a run's own id, times, duration, pid and host masked. Cases: start (exit 0,
+  non-zero, a signal), output on both streams, binary output, no trailing newline, a
+  reader of stdout that goes away, a missing program, a directory that is gone, an
+  empty command, `--label`, arguments with spaces, quotes and a leading dash; rerun in
+  the recorded directory; list with a query, `--failed`, `--json`, no records; show by
+  id, prefix, `latest`, an ambiguous prefix, an id with a path in it; search (case
+  folding, `--id`, undecodable bytes, long lines); bench run (exit 0, non-zero, hyperfine
+  missing, `--runs 1`), list and compare (matching, each mismatch, `--allow-mismatch`,
+  a record with no result, a record from each hyperfine).
+- **Bytes**: a reference of `record.json` for each kind, for the writer (member order,
+  floats, non-ASCII, the trailing newline), written by the Python.
+- **Interoperability**: a record written by each program read by the other (`resume`'s
+  reading included: its `--json` lists a Rust-written run as running, then as finished).
+- **Interruption**: a run interrupted (the test signals **its own** child's process
+  group, by a handle it holds) leaves `exit_code` 130, `status: finished`, the output so
+  far and no process behind; a supervisor killed outright leaves `running`, shown as
+  `interrupted`. A record with a live pid of another host is not running. On Windows the
+  same through the system's own calls. No test signals anything it did not start.
+- **Ordering**: the record before the child; nothing started when the record cannot be
+  made; the final save on every path; two starts in the same instant get two records.
+- **Cross-platform**: Linux and Windows in CI, natively, as now.
+
+Marked `historical` where a decision above departs from the Python (H2, H3, H8), each
+then asserted on its own, as in 2.4b.
+
+#### J. Performance (after the implementation, released binaries, isolated)
+
+What is native overhead and what is the workload are kept apart:
+
+| Workload | What it shows |
+|---|---|
+| `ws runs list` over a scratch store of 200 records (none, then 200) | the store's reading; against 0.1.16 forwarding and the Python alone |
+| `ws runs start -- true` against `true` alone | the overhead added to a command: the difference, and of that how much is the three git questions (measured with a stand-in git and with the real one in a scratch directory) |
+| `ws runs show latest` on a 10 MiB log | streaming, to a pipe |
+| `ws bench list` over 50 records | |
+| `ws bench run` | **not timed**: its time is hyperfine's and the command's. Only its own start and finish around a stand-in hyperfine that exits at once |
+
+Scratch state and home, stand-ins on PATH, `WS_NONINTERACTIVE=1`, a closed input, a
+pipe and a deadline for every start, as the benchmark scripts already require.
+
+#### K. Stages and boundaries
+
+| Step | What | Release |
+|---|---|---|
+| 2.5 step 0 | the references of I: tests and fixtures only | none |
+| 2.5 | `records`, `runs`, `bench` native; `NATIVE` gains both, `FORWARDED` loses them (it becomes `backup`, `debug`, `resume`, `services`); the Python keeps its two modules and branches | **0.1.17**, then its pin, then deployment on the three hosts and the owner's acceptance |
+| 2.5c | repository only: `runs.py` and `bench.py` removed, their branch in `cli.py` with them, both names into `PORTED`. `history.py` **stays**, reduced to what `resume` calls (`records`, `running`, and what they need), until 2.6 | none |
+
+Proposed as one release and not two: `bench` is 72 lines over the same store, and a
+release that had the store and `runs` without it would leave a Python writer of records
+beside a Rust one for no gain. In reviewable commits: the writer moved to `core`; the
+store; `runs` read-only (`list`, `show`, `search`); `runs start` and `rerun`; the
+picker; `bench`; the routing.
+
+Not in 2.5: `resume` (2.6), which keeps reading the store through `history.py`; any
+change to the record schema (H6); a lock (there is nothing shared to lock); a redesign
+of the benchmark scripts; a process supervisor beyond the one child of D.
+
 ### 2.6 `resume`, `backup`, `services`, `debug` (release)
 
 - `ws resume` (list, json, note, cd, tab, the picker); `ws backup config|init|run|snapshots|
