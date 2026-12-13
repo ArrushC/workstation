@@ -1,0 +1,5 @@
+# ws "runs" "list"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaaa1\tinterrupted     0.0s   job  <ROOT>/home/work\r

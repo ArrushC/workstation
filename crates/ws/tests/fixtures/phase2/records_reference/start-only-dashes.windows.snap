@@ -1,0 +1,5 @@
+# ws "runs" "start" "--"
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: supply a command after --, for example: ws runs start -- mise run test\r

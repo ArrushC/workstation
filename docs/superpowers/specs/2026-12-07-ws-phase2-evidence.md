@@ -5133,3 +5133,341 @@ the built binary, lint, version-rule, the pinned-binary jobs).
 No executable was released, pinned or deployed, and nothing was repeated on the hosts.
 Stage 2.4c is complete. The plan for stage 2.5 is in the phase 2 plan ("2.5: the
 plan"), for the owner's decisions; no production Rust for it exists.
+
+## Stage 2.5, step 0: what the Python's record store, `runs` and `bench` do (2026-12-13)
+
+References only: tests, fixtures and test support. No production Rust, no manifest, no
+release input; nothing released, pinned or deployed. The plan and the owner's decisions
+are in the phase 2 plan ("2.5: the plan", section L).
+
+### `main` before it
+
+The plan PR (#235) was merged as `05ecf6f` once its checks had passed on `b0c1da7`.
+
+| On `main` at `05ecf6f` | |
+|---|---|
+| Declares and pins | 0.1.16, 0.1.16 |
+| Release state | `duplicate`: nothing to publish |
+| Release inputs changed since the pin (`4bcc2a7`) | none (the merge changed two documents and the project memory) |
+| The released 0.1.16's gate | "ws 0.1.16 can operate" (exit 0) |
+
+### What was recorded
+
+| | What | Where | Held by |
+|---|---|---|---|
+| 1 | What the Python does, case by case: 207 transcripts on Linux and 186 on Windows, each the exit status, stdout and stderr **as bytes**, every stand-in's argv and the directory it was started in, every file written, changed or removed with its Unix mode, and for the cases that hold processes which of them were left when `ws` returned | `fixtures/phase2/records_reference/*.snap`, `.windows.snap` | `the_python_keeps_records_as_its_records_say` (`tests/records_reference.rs`): the Python is run again in every test run and compared; written only by `WS_BLESS_RECORDS_REFERENCE=1`, from the Python, for the OS it runs on |
+| 2 | The parsers: 17,541 command lines of `ws runs` and `ws bench` (every action, every option and its abbreviations, `--`, `-h`, empty and odd words, up to three words after the action), each as the namespace it parsed to, or its exit status and what it printed: 3,250 parse, 2,957 are help, 11,334 are errors; 1,754 distinct outcomes | `fixtures/phase2/records_args.json`, written by `support/records_args.py` under the pinned Python (3.14) at 80 columns | `the_parser_record_is_what_the_python_says`: every line parsed again by the Python at hand; namespaces and statuses under any Python, the words only under 3.14 (CI's is 3.13: the check prints that the words were not compared) |
+| 3 | The bytes of a record: 39 values through the Python's own writer (member order, two spaces, ASCII escapes, astral characters as surrogate pairs, control characters, 20 floats from `5e-324` to `1.7976931348623157e+308` and `-0.0`, whole numbers beyond 64 bits, nested and empty containers, a whole hyperfine result of each format) | `fixtures/phase2/records_bytes.json`, written by `support/records_bytes.py` | `the_bytes_record_is_what_the_python_writes` (what the Python writes, and that reading and writing again gives the same bytes), `the_bytes_record_is_whole` (a strict reader's view) |
+| 4 | The two hyperfine exports | `fixtures/phase2/records/hyperfine-2.0.0.json` (**recorded**: the pinned hyperfine, `--runs 3 --warmup 1 -- 'sleep 0.01'`, in a scratch directory), `hyperfine-legacy-constructed.json` (**constructed**, see below) | `the_two_hyperfine_exports_are_the_shapes_the_plan_reads` |
+| 5 | Eight starts in the same instant | a test | `starts_at_the_same_instant_are_separate_records`: eight ids, eight directories, each record names itself |
+| 6 | An argument that is not Unicode | a test (Unix) | `an_argument_that_is_not_unicode_is_recorded_as_a_lone_surrogate` |
+| 7 | Windows liveness through the system's own `tasklist` | a test (Windows, CI) | `on_windows_liveness_is_what_the_systems_tasklist_says`: this test's own pid is `running`, the pid of a child it has waited for is `interrupted` |
+
+Every case is the Python started by itself in a closed world (`support/worlds.rs`) whose
+PATH holds only that world's stand-ins: `git`, `mise` (how hyperfine is reached), `fzf`,
+`tasklist`, and the commands that are "run" are `wsfake`, which records how it was
+started and does nothing, or the test's own workload (`support/records_workload.py`).
+`ws resume`, a workspace command, goes through `World::refuse_unless_isolated` as every
+other does. Two additions to the test support, neither changing what an earlier test
+sees: `World::python_command` and `seen_of` (so a test can hold the Python as a process),
+and `wsfake`'s `.export` (a stand-in that writes a report where its command line says).
+No earlier fixture was changed.
+
+What a transcript hides is what differs between two correct runs, each narrowly, and
+`only_a_runs_own_values_are_hidden` holds each rule on examples: the world's own path;
+the id of a record **made during the case** (numbered in order: a fixture's id stays);
+an id-shaped name of the last day that names no directory (the Python made the name and
+could not make the directory); `started`, `ended` and `opened` only in the writer's exact
+shape and within a day of now; a `duration` only as a number with a fraction under two
+minutes (no fixture's is), and the seconds column of `runs list` for a record made in
+the case; `pid` only when it is the pid `ws` had, this test's own, or its reaped
+child's; `host` and `platform` only when they are exactly what the Python says of this
+machine; the interpreter's path; the interpreter's own lines of a traceback, the wording
+of its `TypeError`, `AttributeError` and `OverflowError`, and of the line it prints when
+it cannot flush stdout at exit (these differ between 3.13 and 3.14: seen in CI). More
+than 4,096 bytes of one stream or file are shown as a count and a SHA-256. A run whose
+temporary directory would change what the Python does is refused by name: a path a
+shell would quote, and a `runs list` query that occurs in that path (found when CI's
+path, unlike this machine's, did not contain a query word).
+
+The Windows records were written by the Python on a Windows runner through a temporary
+CI step that uploaded them (as for 2.4b), written twice there and compared byte for
+byte, and that step is gone from the branch.
+
+### Processes
+
+A case that holds a process starts `ws` in a process group of its own and signals only
+that group (SIGINT, as a terminal's Ctrl-C: the workload is in a session of its own, so
+the group is `ws` and what `bench` started) or that one process (SIGTERM, SIGKILL); the
+group's leader is the child the test holds and has not waited for, so its number cannot
+have passed to anything else. The workloads are the test's own script: each says who it
+is (pid **and** start time), ends when the test says so, and ends by itself after 30
+seconds whatever happens (an alarm, whose default action ends even a process that
+ignores interrupts). The test asks after them through `/proc` by pid and start time,
+never ends one, and never names one. Every start has a deadline of its own (60 s), at
+which the test ends its own child and fails. Nothing here depends on the code under
+test to contain it. Run six at once, three times over, on this machine: 18 of 18 passed
+and nothing was left behind.
+
+One thing about the harness itself: started as a background job of a shell without job
+control, a process ignores SIGINT, and so does a Python started from it (it leaves an
+ignored SIGINT ignored). The interrupt cases cannot be observed there: they fail in CI
+and are skipped by name elsewhere.
+
+### What the references show
+
+**The parser.** `runs start` takes everything after the first word that is not an option
+as the command (`argparse.REMAINDER`), the `--` included: `start -- job` gives
+`["--", "job"]` and `start()` takes one leading `--` off. So `--label x` counts only
+before the command (`start job --label x` runs `job --label x`), `start -- -- job` tries
+to run `--`, and `start --lab x` is `--label x` (abbreviations are on). `bench run`'s
+`--runs` and `--warmup` are Python `int`: `1_0` is 10, ` 7 ` is 7, and there is no upper
+bound.
+
+**Starting.** The record is saved (`status: running`, the pid of `ws`) and the empty
+`output.log` made before the command starts: the workload itself saw both. The directory
+is 0700, both files 0600, whatever the umask. stdout and stderr reach one log in the
+order written, as bytes: `\0`, invalid UTF-8, `\r\n`, a lone `\r` and a missing final
+line break are kept in the log and on stdout. On Windows the Python's own lines end
+`\r\n` and the command's bytes are untouched. stdin is the command's. `git` is asked
+three things in the directory, each with five seconds: no git, not a repository and a
+git that does not answer all give an empty revision and branch and `dirty: false`. A
+command that cannot be started still leaves a finished record: `exit_code` 127, an
+`error` member, an empty log.
+
+**Exit statuses.** A command ended by a signal: the **negative** number in `exit_code`
+(-15, -9, -2), **128 plus** the number returned (143, 137, 130). An interrupt `ws`
+handled: 130 in both. So a command that died of its own SIGINT and a run the person
+interrupted are told apart in the record (-2, 130) and not by the exit status. On
+Windows a status beyond 31 bits is recorded unsigned (3221225786) and returned as it
+is.
+
+**Interruption (Linux).** On SIGINT `ws` sends SIGINT to the workload's process group,
+waits five seconds, then SIGKILL: at once for a command that ends on it, after the five
+seconds for one that ignores it. What the command prints after the interrupt is lost
+(the pipe is closed unread). A descendant in the group that ignores the interrupt, and
+one in a session of its own, are left running and nothing is said. Without an
+interrupt, `ws` does not return while a descendant holds the output open, and returns
+at once from a command that leaves a background process with no stream of its own.
+SIGTERM or SIGKILL to `ws`: the record says `running` for good, the workload goes on,
+and the record is then shown as `interrupted` (its pid is gone) and is **not** among
+`--failed`.
+
+**Failures of the store.** A store that cannot be written: exit 1, nothing started. A
+log that cannot be written once the command runs (a file-size limit): the error is
+reported, the command is killed, the record is finished with `exit_code` 127 and
+`error`. A final save that fails: exit **1** whatever the command returned (0 or 7),
+and the record left saying `running`.
+
+**Liveness.** `running` means: `status` is `running`, `host` is this host's name, and
+the pid answers. On Unix the pid goes to `kill(pid, 0)` as it is: 0, -1 and `true` are
+`running`; a fraction is cut to a whole number; text that is a number is one; text that
+is not, and a missing pid, are not running; a list or `null` is a traceback, and so is a
+number beyond the C type. On Windows it goes to `tasklist /FI "PID eq <n>" /FO CSV /NH`
+and the second column is compared as text. A record of another host is never asked
+about.
+
+**Reading.** A record that is not JSON, not an object, not UTF-8, empty, whose `id` is
+not its directory's name, or that is a directory, is skipped silently by every command,
+and so cannot be named. One member of one record can end a whole listing: no `argv` or
+no `cwd` (a traceback), a `duration` that is text. `list`'s query is looked for in the
+record **as JSON text**, lower-cased: a member's name matches, the directory matches,
+and `café` does not match itself while `caf\u00e9` (the word as JSON escapes it) does. `search` folds case fully
+(`strasse` finds `Straße`, `fin` finds `ﬁn`), reads the log as UTF-8 with replacement
+(the replacement character can be searched for), and counts lines as Python's text
+mode does: `\r\n` and a lone `\r` end one, `\x0b` and `\x0c` do not. `show` and `search`
+take an id, a unique prefix or `latest`; anything outside `[A-Za-z0-9_-]` is "invalid
+record id"; upper case does not match.
+
+**Rerun.** The recorded `argv`, directory and label are used as they are: a leading `--`
+is taken off again; an `argv` that is text is run as a program of that name; a number in
+it is a traceback **after** a new record was made; a NUL is refused after a new record
+was made; a directory that is gone or is a file is refused before anything. A lone
+surrogate goes back out as the byte it was.
+
+**The picker.** fzf is given `id<TAB>status…` rows and `--expect ctrl-r`; whatever comes
+back first is taken as the key and the next line's first field as the id, then looked
+up **again** as an id, prefix or `latest`: a row never offered is shown or rerun, any
+key that is not `ctrl-r` shows, and of two rows the first is taken.
+
+**`bench`.** The command is one shell string handed to `mise exec hyperfine -- hyperfine
+--runs N --warmup W --export-json <record>/hyperfine.json -- <command>`, from the
+current directory, with no pid in the record. A non-zero exit is recorded and returned.
+Exit 0 with no export, an export that is not JSON, not UTF-8, or has no `results`: an
+error, exit 1, and the record left saying `running` with no exit status; an empty
+`results` is a traceback; `results` that is text records its first character as the
+result and calls it finished; `NaN` and `Infinity` are read, recorded (not JSON) and
+printed. An interrupt leaves the record `running`. `list` prints the mean only from a
+top-level `mean`; `compare` refuses when host, platform, directory or command differ
+(each named; `--allow-mismatch`), prints the percentage only when the baseline is above
+zero, and fails on a `mean` that is missing, `null` or text.
+
+### hyperfine's two formats
+
+| | hyperfine 2.0.0 (recorded) | hyperfine 1.x (constructed) |
+|---|---|---|
+| Top level | `schema_version` 2, `metadata` (`hyperfine_version`, `start_time`, `platform`), `primary_metric` `"time_wall_clock"`, `results` | `results` |
+| `results[0]` | `command`, `measurements` (one object a run), `summary` | `command`, `mean`, `stddev`, `median`, `user`, `system`, `min`, `max`, `times`, `memory_usage_byte`, `exit_codes` |
+| The mean | `summary.time_wall_clock.mean`, beside `unit` (`"second"`), `count`, `stddev`, `median`, `min`, `max` | `mean` (seconds; `stddev` is `null` after a single run, by its source) |
+| Numbers | JSON numbers with a fraction (`0.014328029333333334`); `count` and `exit_code` whole | the same kinds |
+
+`ws bench` was added (#110, 2026-10-29) with hyperfine already pinned at 2.0.0, and the
+pin has not changed: **no version of `ws` ever ran `bench` against a hyperfine that
+writes the format its `list` and `compare` read.** A legacy record exists only where
+someone's hyperfine was older than the pin; this host has no bench record at all.
+
+The legacy export here is **not a recorded output**. It was put together from hyperfine
+1.20.0's source (`BenchmarkResult` and `export/json.rs` at the `v1.20.0` tag: the member
+names, their order, which are optional). Running a downloaded 1.x binary to record one
+was refused by this session's permission rules and was not worked around; the owner's
+requirement was field names, units and number forms "from actual recorded outputs", and
+for the legacy format that is **not met**. It is the owner's to say whether a 1.x binary
+may be run in a scratch directory to replace the constructed file.
+
+### How a host names itself (H2), measured read-only on the three hosts
+
+| | WSL | RHEL | Windows |
+|---|---|---|---|
+| `platform.node()` equals `socket.gethostname()` | yes | yes | yes |
+| equals `uname`'s node name, `/proc/sys/kernel/hostname` | yes, yes | yes, yes | |
+| equals `GetComputerNameExW` NetBIOS, DnsHostname and their Physical forms, `COMPUTERNAME` | | | yes, all five |
+| equals the fully qualified DNS name | | | no (it is the first label of it) |
+| Its case and length | upper, 15 | lower, 15 | upper, 15 |
+| `platform.platform()` | `Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.34` | `Linux-4.18.0-553.186.1.el8_10.x86_64-x86_64-with-glibc2.28` | `Windows-11-10.0.26200-SP0` |
+
+(Names are not shown: each was compared and described by a script that prints only
+equalities and shapes; the Windows copy ran from a scratch folder that was removed.)
+
+- The name the Python records is the kernel's node name on Linux and what Winsock's
+  `gethostname` gives on Windows. The Windows name here is exactly 15 characters, the
+  NetBIOS limit, and every form but the fully qualified one coincides, so these hosts
+  **cannot** tell which of them Winsock returns. Its documentation says the form depends
+  on the namespace provider (a simple host name or a fully qualified one; the NetBIOS
+  name when no provider answers). For the same answer as the records hold, a native
+  program asks the same function (`gethostname` / `GetHostNameW`), not
+  `GetComputerNameEx`. That is from the documentation, not from a measurement.
+- The comparison is exact and case matters: WSL's name is the Windows host's in the
+  same case, and each records it so.
+- The libc suffix is **not the host's**. It is what `confstr(CS_GNU_LIBC_VERSION)` says
+  to the interpreter that asks: on this WSL host the pinned Python says `glibc2.34` and a
+  Python that carries its own libc says `glibc2.42`, same kernel, same machine. The
+  earlier figure in the plan (2.42) was the second. So two legacy records of one host can
+  differ in nothing but that suffix (`compare-another-platform` is that case: the Python
+  refuses it as a platform mismatch).
+- The Windows string is `Windows-<release>-<version>-<service pack>`: `11`,
+  `10.0.26200`, `SP0`, with no architecture in it.
+
+### Marked as not requirements
+
+63 of the Linux transcripts say "not a requirement on the Rust", each with the
+decision of section L it is marked against, and
+`a_record_says_when_it_is_not_a_requirement` holds case and record to each other. By
+kind: a pid given to the operating system unchecked; a traceback, or one record's member
+ending a whole listing; a recorded `argv` rebuilt, reinterpreted or used before it is
+validated; a lost exit status and a record left `running` after a failed save, a
+missing or malformed export, or an interrupt of `bench`; a descendant left running
+unsaid; the legacy-only reading of a result (H3) and measurements that are not usable;
+platform strings compared whole (H2); the picker's answer looked up again (H8); `--runs`
+without bound.
+
+### Found, beyond what the plan knew
+
+1. **A record with an argument or directory that is not Unicode is not JSON to a strict
+   reader.** The Python keeps such bytes as lone surrogates and writes `\udcff`;
+   `serde_json` refuses the file. The Python reads it back and reruns it byte for byte.
+   What the Rust does with such a legacy record, and what it writes for such an
+   argument, needs a decision the plan does not have.
+2. **The Python can write records that are not JSON at all**: `NaN` and `Infinity` from
+   an export are written as those words.
+3. **`runs list`'s query matches the record's JSON text**, so it matches member names and
+   the directory, and never a non-ASCII word as typed.
+4. **An interrupted or killed run is not "failed"**: `--failed` lists neither a run whose
+   `ws` was killed nor (by the same rule) `resume`'s `failed_run`.
+5. **`bench` has never worked with the pinned hyperfine** beyond recording (above).
+6. **The libc suffix is the interpreter's, not the host's** (above).
+
+### Not recorded, and why
+
+- **Held processes on Windows.** No case that holds a process is recorded there:
+  the process cases ask after their workloads through `/proc`, and the interrupt itself
+  cannot be confined. A console interrupt reaches every process attached to the
+  console, the test runner included, and cannot be sent to a test-owned process alone
+  without a console of its own and a helper inside it; and the Python's behaviour there
+  depends on that delivery (its read does not return until the command, which gets the
+  same Ctrl-C, has gone). By reading only: on `KeyboardInterrupt` it calls
+  `terminate()`, waits five seconds, then `kill()`; neither reaches a descendant.
+- **The legacy hyperfine format from a real 1.x run** (above).
+- **Mixed Python and Rust** (a record of each read by the other): there is no Rust yet;
+  it belongs to the implementation.
+- **A failure of `output.log`'s creation** (as opposed to a write to it): the directory
+  is made by the same call a moment before, and nothing short of a change to the Python
+  makes one succeed and the other fail.
+- **Modes under another umask** for the one file the Python does not make private
+  (`hyperfine.json`, which hyperfine writes): recorded as "666 less the umask"; the
+  records hold under `umask 002` as under 022.
+
+### For the owner's decision
+
+Things the references show that section L does not settle. None is decided here.
+
+1. **Records that are not Unicode** (found 1): how a legacy record holding `\udcXX` is
+   read, and what the Rust writes for an argument or directory that is not UTF-8.
+2. **SIGTERM to `ws`** (`terminate`): L speaks of the interrupt and promises nothing for
+   SIGKILL "or the like"; SIGTERM can be caught. The Python does nothing with it.
+3. **The legacy hyperfine export**: whether a 1.x binary may be run in a scratch
+   directory to replace the constructed file.
+4. **Quirks recorded as the Python's and not marked**, which become requirements unless
+   said otherwise: a `list` query matches the record's JSON text (member names, the
+   directory; a non-ASCII word never, as typed); `--failed` with nothing to show prints
+   "No recorded runs…" though records exist; an `exit_code` of `null` is shown as
+   `None`; `--runs 1_0`, ` 7 ` and `+2` are numbers; a label that is a number is copied
+   into the rerun's record as a number; a `pid` that is text of a number, or a fraction,
+   is used as that number (marked where the process is alive).
+5. **Interruption on Windows** has no reference: its tests will be the implementation's
+   own, on a console of their own.
+
+### Results
+
+| | |
+|---|---|
+| The records tests, Linux, this machine (Python 3.14.8) | 10 tests pass; run repeatedly, under `umask 002`, and six at once three times over (18 of 18) |
+| The same in CI, Linux (Python 3.13) | pass: the transcripts are the pinned Python's and hold under 3.13 once the interpreter's own wording is settled |
+| The same in CI, Windows (Python 3.13) | pass: 186 records written twice on a runner, byte for byte the same, then checked without the variable; the real-`tasklist` test passes |
+| The whole Rust suite | passes on both systems in CI (see the PR's checks) |
+| `cargo fmt`, clippy for Linux and Windows | clean |
+| Lint (`check-invariants.sh`) | passes |
+| Release inputs changed | none: `crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain, cargo's config and `ws-release.yml` are untouched; `ws-ci.yml` is as on `main` |
+| Earlier fixtures changed | none |
+
+The Windows records were written by CI's Python 3.13, the Linux ones by the pinned
+3.14; the parser record's words are 3.14's and are compared only under it.
+
+Four things the first runs elsewhere found, each fixed in the harness and none in a
+record's substance: wording that differs between Python 3.13 and 3.14; a `list` query
+that happened to occur in this machine's temporary path; a stand-in rule for `tasklist`
+that matched a pid by its first digits; and Windows giving the number of the test's
+ended process to a `ws` started later (the test now keeps that process's handle).
+
+### Independent review
+
+An independent reviewer read the Python, the harness, the support scripts and about 95
+of the transcripts, and ran the tests once. Verdict: **acceptable with named
+corrections**, all made: five cases whose record contradicts section L were not marked
+(the reader that goes away, the log that cannot be written, a NUL in a recorded argv, a
+text argv shown as its characters) and are; the note on SIGTERM claimed a decision the
+owner had not made and now says it is open; two comparisons that report a missing
+member by its bare name, and the wait on a descendant that holds the output, are
+marked; live-pid forms of "a number as text" and "a fraction" were added, because the
+dead-pid forms could not show that the operating system was asked; the workload resets
+SIGALRM before it sets its alarm. It confirmed: no path signals a process the test did
+not start, nothing is ended by name, the deadlines do not depend on the code under
+test, no fixture holds anything identifying, no release input and no earlier fixture
+changed. Its view of the Python's `kill(pid, 0)` on the pids 0, -1 and 1 of fixture
+records (signal 0 delivers nothing): acceptable for a record of what the Python does,
+and to be said openly, as here: it happens in every run of these tests.
+
+Left as limits it named: under a umask of 077 the mode of `hyperfine.json` is shown
+differently and 17 bench cases would differ; run as root the four permission cases
+would not fail as recorded; no held-process case on Windows; no interrupt before the
+command exists or a second interrupt within the grace; an id collision is not exercised
+(the Python does not retry: it fails).

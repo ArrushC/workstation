@@ -1495,6 +1495,36 @@ is not started. Still recorded and required: the registry lock after 2.6, the di
 passing of the selected project by native `resume`, and (H6) a stronger supervisor
 identity designed in 2.6.
 
+#### M. Step 0: the references (2026-12-13, presented in #236 for the owner's decision)
+
+The Python's behaviour is on record (`tests/records_reference.rs` and its fixtures;
+phase 2 evidence, "Stage 2.5, step 0"). No production Rust exists for 2.5 and none is
+authorised until the references are accepted. What the references changed in what this
+plan knew, each for the owner:
+
+- **A record can hold text that is not Unicode** (an argument or directory that was not
+  UTF-8: the Python writes `\udcXX`, and reruns it byte for byte). A strict JSON reader
+  refuses the file. C and D do not say how the native store reads such a legacy record
+  or what it writes for such an argument: to be decided before the store is written.
+- **SIGTERM** is not spoken of in L. The Python does nothing with it (the record stays
+  `running`, the workload goes on).
+- **The legacy hyperfine format is known from hyperfine 1.20.0's source only**: no 1.x
+  binary was run. `ws bench` was added with hyperfine already at 2.0.0, so no version of
+  `ws` ever wrote a record its own `list` and `compare` could read; H3's "legacy"
+  records exist only where an older hyperfine was on someone's PATH.
+- **The libc suffix of a platform string is the interpreter's, not the host's** (two
+  Pythons on one host say 2.34 and 2.42). The plan's earlier figure for WSL (2.42) was
+  the second. H2's rule stands and matters more than was thought: two legacy records of
+  one host can differ in that suffix alone.
+- **Windows host names**: every form but the fully qualified one coincides on the
+  owner's host (15 characters). The native program asks Winsock's own function, as the
+  Python does.
+- **Interruption on Windows has no reference** (a console interrupt cannot be confined
+  to a test's own process). Its tests are the implementation's, on a console of their
+  own.
+- Unmarked quirks that become requirements unless said otherwise are listed in the
+  evidence ("For the owner's decision").
+
 ### 2.6 `resume`, `backup`, `services`, `debug` (release)
 
 - `ws resume` (list, json, note, cd, tab, the picker); `ws backup config|init|run|snapshots|

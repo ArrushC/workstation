@@ -1,0 +1,23 @@
+# ws "resume" "--json"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2026-01-03T03:04:05+00:00",\r
+    "note": "",\r
+    "failed_run": "20260101-030405-000000-aaaaaaaaaaa1",\r
+    "running": [\r
+      "20260102-030405-000000-aaaaaaaaaaa2"\r
+    ]\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha

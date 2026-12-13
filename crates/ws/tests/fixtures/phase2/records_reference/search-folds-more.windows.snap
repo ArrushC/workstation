@@ -1,0 +1,6 @@
+# ws "runs" "search" "İSTANBUL"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaaa1:4: İstanbul\r
+20260101-030405-000000-aaaaaaaaaaa1:5: i̇stanbul\r

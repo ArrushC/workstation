@@ -1,0 +1,6 @@
+# ws "bench" "compare" "20260101"
+# not a requirement on the Rust: decided (H3): a measurement that is invalid, not finite or otherwise unusable is refused with a clear message
+exit: 1
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: Unknown format code 'f' for object of type 'str'\r

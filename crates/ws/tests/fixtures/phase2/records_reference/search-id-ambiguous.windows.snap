@@ -1,0 +1,5 @@
+# ws "runs" "search" "e" "--id" "2026010"
+exit: 1
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: '2026010': expected one runs record, found 7\r

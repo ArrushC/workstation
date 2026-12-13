@@ -1,0 +1,38 @@
+# ws "runs" "rerun" "20260101"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws runs: <id 1>\r
+hello
+--- started: git
+-C	<ROOT>\home\elsewhere	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\elsewhere	branch	--show-current	NO_COLOR=	cwd=<ROOT>\home\work
+-C	<ROOT>\home\elsewhere	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\work
+--- started: job
+a b	-x		NO_COLOR=	cwd=<ROOT>\home\elsewhere
+--- written: state/runs/<id 1>/
+--- written: state/runs/<id 1>/output.log
+hello
+--- written: state/runs/<id 1>/record.json
+{
+  "cwd": "<ROOT>\\home\\elsewhere",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "job",
+    "a b",
+    "-x",
+    ""
+  ],
+  "label": "nightly",
+  "pid": <the pid ws had>,
+  "status": "finished",
+  "exit_code": 0,
+  "duration": <seconds, with a fraction>,
+  "ended": "<now, UTC to the second>"
+}

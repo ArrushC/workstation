@@ -1,0 +1,5 @@
+# ws "bench" "compare" "latest"
+exit: 1
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: 'latest': expected one bench record, found 0\r

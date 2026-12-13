@@ -1,0 +1,5 @@
+# ws "bench" "compare" "20260101"
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: comparison differs in command; use --allow-mismatch to compare explicitly\r

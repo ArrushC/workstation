@@ -1,0 +1,5 @@
+# ws "runs" "search" "so" "--id" "20260106"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260106-030405-000000-aaaaaaaaaaa6:1: so far\r

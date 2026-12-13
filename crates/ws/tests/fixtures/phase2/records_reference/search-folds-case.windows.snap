@@ -1,0 +1,7 @@
+# ws "runs" "search" "strasse"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaaa1:1: Straße\r
+20260101-030405-000000-aaaaaaaaaaa1:2: STRASSE\r
+20260101-030405-000000-aaaaaaaaaaa1:3: strasse\r

@@ -1,0 +1,6 @@
+# ws "runs" "list"
+# not a requirement on the Rust: the Python ends in a traceback. Decided: read-only commands meet damaged or incomplete records without a panic and without writing; a record asked for by name that cannot be used is refused with a message
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaaa1\tinterrupted     0.0s   job  <ROOT>/home/work\r

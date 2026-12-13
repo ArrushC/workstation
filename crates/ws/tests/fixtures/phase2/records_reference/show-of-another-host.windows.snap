@@ -1,0 +1,7 @@
+# ws "runs" "show" "20260104"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260104-030405-000000-aaaaaaaaaaa4  exit=interrupted  <ROOT>/home/work\r
+$ job\r
+\r

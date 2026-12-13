@@ -1,0 +1,28 @@
+# ws "runs" "list" "--json" "--failed" "SUITE"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "cwd": "<ROOT>/home/work",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": true,\r
+    "started": "2026-01-02T03:04:05+00:00",\r
+    "id": "20260102-030405-000000-aaaaaaaaaaa2",\r
+    "argv": [\r
+      "mise",\r
+      "run",\r
+      "test suite",\r
+      "it's"\r
+    ],\r
+    "label": "Nightly",\r
+    "pid": 4242,\r
+    "status": "finished",\r
+    "exit_code": 3,\r
+    "duration": 300.456,\r
+    "ended": "2026-01-02T03:04:07+00:00"\r
+  }\r
+]\r

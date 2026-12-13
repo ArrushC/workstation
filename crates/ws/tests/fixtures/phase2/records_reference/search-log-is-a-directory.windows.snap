@@ -1,0 +1,5 @@
+# ws "runs" "search" "x"
+exit: 1
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: [Errno 13] Permission denied: '<ROOT>\\\\state\\\\runs\\\\20260101-030405-000000-aaaaaaaaaaa1\\\\output.log'\r

@@ -1,0 +1,7 @@
+# ws "bench" "compare" "20260101"
+# not a requirement on the Rust: decided (H3): a measurement that is invalid, not finite or otherwise unusable is refused with a clear message
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+TypeError: (the interpreter's own wording)

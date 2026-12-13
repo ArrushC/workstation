@@ -1,0 +1,7 @@
+# ws "runs" "rerun" "latest"
+# not a requirement on the Rust: the Python ends in a traceback. Decided: read-only commands meet damaged or incomplete records without a panic and without writing; a record asked for by name that cannot be used is refused with a message
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+KeyError: 'cwd'
