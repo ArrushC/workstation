@@ -760,6 +760,58 @@ class ResumeOpens(BinaryRecorder):
         self.assertIn("nothing was opened", err)
         self.assertEqual(self.seen(), [])
 
+    def test_only_an_exact_unique_match_lets_a_name_stand_for_a_nested_row(self):
+        # The name is handed over only when exactly one discovered project answers to it by
+        # a label, a directory's name or a session name, and that one is the row. The general
+        # resolver is not asked: its partial matches, its "a directory of that name" and its
+        # zoxide lookup guess at a typed word, and cannot authorise this.
+        nested = self.dirs["nested"]
+        name = workspace.describe(nested).session
+        found = workspace.discover()
+        refuse = AssertionError("the general resolver was asked")
+        with mock.patch.object(workspace, "resolve", side_effect=refuse), mock.patch.object(core, "run", side_effect=refuse):
+            self.assertEqual(resume._word_for(nested), name)
+            self.assertEqual(resume._word_for(self.dirs["repo"]), str(self.dirs["repo"]))
+            # Not among what discovery finds: no name, whatever else could be found.
+            with mock.patch.object(workspace, "discover", return_value=[p for p in found if p.path != nested]):
+                self.assertIsNone(resume._word_for(nested))
+        # A partial match: one project whose label and path merely contain the name, and
+        # which leads to this very directory (a link to it). `resolve` would return it (its
+        # partial step), and it is this directory; it is not an exact match, so the name is
+        # not handed over.
+        link = self.projects / f"zz-{name}-zz"
+        link.symlink_to(nested, target_is_directory=True)
+        from types import SimpleNamespace
+        partial = SimpleNamespace(label=f"x {name} y", session="other-000000", path=link)
+        self.assertIs(workspace.resolve(name, [partial])[0], partial)
+        self.assertEqual(os.path.realpath(partial.path), str(nested))
+        with mock.patch.object(workspace, "discover", return_value=[partial]):
+            self.assertIsNone(resume._word_for(nested))
+        link.unlink()
+        # zoxide knows the directory, and discovery does not: `resolve` would take zoxide's
+        # answer (its last step); here zoxide is never asked, and there is no name.
+        zoxide = self.fake("zoxide", f'echo "{nested}"')
+        with mock.patch.object(workspace, "discover", return_value=[]), \
+                mock.patch.object(core, "which", side_effect=lambda tool: str(zoxide) if tool == "zoxide" else None):
+            with mock.patch.object(core, "run", side_effect=refuse):
+                self.assertIsNone(resume._word_for(nested))
+        # Two exact matches by different fields (another project's label, another's
+        # directory name) are each a collision.
+        for field in ("label", "dirname"):
+            twin = self.projects / (name if field == "dirname" else f"twin-{field}")
+            (twin / ".git").mkdir(parents=True)
+            other = workspace.describe(twin.resolve())
+            if field == "label":
+                other = mock.Mock(label=name.upper(), session="twin-000000", path=twin.resolve())
+            with mock.patch.object(workspace, "discover", return_value=[*found, other]):
+                self.assertIsNone(resume._word_for(nested), field)
+        # And through the whole route: nothing is handed over.
+        with mock.patch.object(workspace, "discover", return_value=[p for p in found if p.path != nested] + [workspace.describe(nested), other]):
+            rc, out, err = self.resume([], ids=[str(nested)])
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("its own name is not one discovered project's alone", err)
+        self.assertEqual(self.seen(), [])
+
     def test_a_cancelled_picker_opens_nothing(self):
         rc, out, err = self.resume([], ids=None)
         self.assertEqual((rc, out, err), (0, "", ""))

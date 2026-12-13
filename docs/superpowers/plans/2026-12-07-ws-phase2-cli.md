@@ -1077,6 +1077,12 @@ worlds. No speculative optimisation.
   never a real repository, service or trace.
 - After the pin: step 4 for 2.5 and 2.6 together deletes `runs.py`, `bench.py`,
   `history.py`, `resume.py`, `backup.py`, `workflows.py`, `workspace.py`, `ui.py`.
+- **Required of native `resume` (the owner, 2026-12-13):** a row picked from its list is
+  opened by passing the selected `Project` itself into the shared, validated workspace
+  execution path (`plan::validate` on facts gathered for that project). No second lookup
+  of the project by a word: that removes the window that exists while `resume` is Python
+  and hands `ws open` a path or a session name for the binary to resolve again (stage
+  2.4c's evidence).
 - **Required follow-up once that deletion has removed the last Python writer of the
   workspace registry (the owner, 2026-12-11; a condition of phase 2's acceptance):**
   serialise the registry's read-modify-write transactions with an appropriate shared

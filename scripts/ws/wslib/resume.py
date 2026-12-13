@@ -57,19 +57,31 @@ def _open(words: list[str]) -> int:
 
 def _word_for(path: Path) -> str | None:
     """The word that makes `ws open` open exactly the directory `path`, or None when there is
-    none. A path names a directory's enclosing worktree, so it is that word only when the
-    directory is its own (a worktree's top, or a directory in no repository). A directory
-    recorded as a workspace of its own inside another worktree (an entry older than the
-    repository around it, say) is reached by its session name, and only when that name
-    resolves to it and to nothing else. Resolved here as the binary resolves it (the tests
-    in crates/ws hold the two resolvers equal), so that what is opened is what was picked."""
+    none. Worked out here from what is on disk and what discovery finds, never by asking the
+    general resolver: its partial matches, its "a directory of that name here" and its
+    zoxide lookup are ways of guessing at a word a person typed, and none of them is
+    evidence that a word names this row.
+
+    - Its path, when the directory is its own worktree's top or lies in no repository:
+      `ws open <path>` opens the worktree a path lies in, so the path names it only then.
+    - Its session name, for a directory recorded as a workspace of its own inside another
+      worktree (an entry older than the repository around it, say): only when exactly one
+      discovered project answers to that name by any of the three things `ws open` matches
+      a name against exactly (a label, a directory's name, a session name), and that one
+      is this directory.
+
+    The binary resolves the word again by itself, from its own look at the disk, zoxide and
+    the registry, a moment later: this check and that resolution are two lookups, and
+    something that changes discovery or the registry between them can make them differ.
+    That window stays while `resume` is Python and `open` is the binary's."""
     real = os.path.realpath(path)
-    by_path, _ = workspace.resolve(str(path), [])
-    if by_path is not None and os.path.realpath(by_path.path) == real:
+    top = workspace._project_root(path.resolve()) or path.resolve()
+    if os.path.realpath(top) == real:
         return str(path)
     name = workspace.describe(path).session
-    by_name, _ = workspace.resolve(name, workspace.discover())
-    if by_name is not None and os.path.realpath(by_name.path) == real:
+    low = name.lower()
+    exact = [p for p in workspace.discover() if low in (p.label.lower(), p.path.name.lower(), p.session.lower())]
+    if len(exact) == 1 and os.path.realpath(exact[0].path) == real:
         return name
     return None
 
@@ -88,8 +100,8 @@ def _open_picked(chosen: list[str], offered: list[str], flags: list[str]) -> int
         return core.die(f"{path} is no longer a directory; nothing was opened")
     word = _word_for(path)
     if word is None:
-        return core.die(f"ws open has no word that names exactly {path} (it lies inside another worktree and "
-                        "its own name does not resolve to it alone); nothing was opened")
+        return core.die(f"ws open has no word that names exactly {path} (it lies inside another worktree, and "
+                        "its own name is not one discovered project's alone); nothing was opened")
     return _open([*flags, "--", word])
 
 

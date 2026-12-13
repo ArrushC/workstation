@@ -382,7 +382,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   hand-over (`core.owned`, which the dispatcher uses too): an explicit project is `open [--cd]
   [--tab] -- <word>`; a picked row must be one of the rows offered and still a directory, and
   goes as its absolute path, or as its session name when the path would resolve to an enclosing
-  worktree (`resume._word_for`); otherwise nothing is opened. Never give `open` a Python
+  worktree and exactly one discovered project answers to that name (`resume._word_for`: an
+  exact, unique match; never the general resolver's partial, directory or zoxide steps);
+  otherwise nothing is opened. The binary resolves the word again itself: two lookups until
+  `resume` is native, which must pass the selected project straight to `plan::validate`. Never give `open` a Python
   fallback. Its parser is argparse's procedure for that one parser, held to the Python's answer
   for 20,477 command lines and its message for 12,834 (`tests/fixtures/phase2/open_args.json`,
   never rewritten: its digest is pinned; `open_messages.json`, written by `tests/support/open_messages.py`

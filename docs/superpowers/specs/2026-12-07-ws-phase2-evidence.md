@@ -4955,13 +4955,39 @@ to the worktree it lies in. Established with the released 0.1.16, in isolation
 | the same nested directory, by its session name (`ws open -- <name>`) | the nested directory | the same identity |
 | a path that has gone, whose text is inside other projects' paths | nothing at once: the word is taken for a search | not acceptable for a pick |
 
-So the released interface can preserve the identity, and no production change is
-needed: a row goes as its absolute path when that resolves to the same directory, and as
-its session name when it would not and the name resolves to it alone. Both are checked
-before the hand-over with the Python's own `resolve` (the Rust tests hold the two
-resolvers to the same answers). A row that neither names (a nested directory whose
-session name another project is also called by) is refused with the reason; a directory
-that has gone since the list was made is refused and never becomes a search word.
+So the released interface can name the row, and no production change is needed: a row
+goes as its absolute path when it is its own worktree's top or lies in no repository,
+and as its session name when it is nested in another worktree and that name is one
+discovered project's alone. A row that neither names is refused with the reason; a
+directory that has gone since the list was made is refused and never becomes a search
+word.
+
+**How the name is established (corrected at the owner's review of `7805d0a`).** The
+first version asked the Python's general resolver whether the session name resolved to
+the row. That resolver also answers by a partial match, by a directory of that name and
+by zoxide: ways of guessing at a typed word, none of them evidence that a name is this
+row's. `_word_for` now asks it nothing. The name is handed over only when exactly one
+discovered project answers to it by any of the three things `ws open` matches a name
+against exactly (a label, a directory's name, a session name, compared without case)
+and that one is the row; a second project called that by any of the three is a
+collision and nothing is opened.
+`test_only_an_exact_unique_match_lets_a_name_stand_for_a_nested_row` holds it: the
+resolver and zoxide are traps that are never reached; a project that only partially
+matches the name and leads to the very same directory (which the old check accepted)
+does not authorise it; nor does zoxide knowing the directory; a collision by label and
+one by directory name each refuse. Put back, the old check fails that test.
+
+**What this does not guarantee.** The Python decides the word from its own look at the
+disk, zoxide and the registry; the binary then resolves that word again, by itself, a
+moment later. They are two lookups. If discovery or the registry changes between them
+(a project of the same name appears, the directory is replaced, an entry is rewritten)
+the binary can resolve the word to something else, or to nothing. So what is held is
+that the hand-over is made only for a word that named exactly the picked row when it
+was checked, not that the binary opens that row whatever happens meanwhile. The owner
+accepted this as a limitation of the time in which `resume` is Python and `open` is
+the binary's. It ends with native `resume` (stage 2.6), which must pass the selected
+project itself into the shared, validated execution path and make no second lookup
+(recorded in the plan).
 
 ### Deliberate differences
 
@@ -5018,7 +5044,7 @@ The eleven Python tests of the removed code, and the test that holds each guaran
 | `test_no_mux_changes_directory`, `test_cd_fallback` | reference `cd-no-mux`, `mux-named-and-not-installed`, `cd-flag` |
 | `test_list` | `phase2.rs` `open-ro-list-*` |
 
-Added (`test_commands.py` `ResumeOpens`, 12 tests): an explicit project's exact argv
+Added (`test_commands.py` `ResumeOpens`, 13 tests): an explicit project's exact argv
 (spaces, a quote, a leading dash, both flags); every kind of picked row; the nested row
 by its name, and refused when the name is another project's too; cancellation; eight
 malformed answers, none opened; a directory gone after the list; a binary too old for
@@ -5041,7 +5067,7 @@ it now hands the directory back the way the binary does.
 | | |
 |---|---|
 | Rust, WSL | 28 test binaries, 536 tests, none failed; fmt; clippy for the host and Windows targets |
-| Python and Nushell, through the **released** 0.1.16 | 118 Python tests and 56 Nushell checks, nothing skipped |
+| Python and Nushell, through the **released** 0.1.16 | 119 Python tests and 56 Nushell checks, nothing skipped |
 | Lint | passes |
 | The released 0.1.16's gate on this tree | "ws 0.1.16 can operate"; 0.1.15 refuses it (older than the pin), as it should |
 | Release state | `duplicate`: no release input changed, nothing to publish |
@@ -5063,6 +5089,10 @@ small corrections"**; "I could not make a pick open a directory other than the r
 | `core.emit` lost its last caller | removed |
 | Differences not stated (a too-old binary refuses after the pick; an ambiguous nested row is refused; a path with a tab; a linked non-repository row) | stated above; the README says a row is refused when no word names it alone |
 | No Python test drove the real binary with these arguments | `test_the_real_binary_opens_what_was_asked_for_and_what_was_picked` |
+
+The owner's review of `7805d0a` then required the nested row's name to be established by
+an exact, unique match and not through the general resolver (above). That correction was
+not reviewed by another reviewer: it is one function, and its test fails on the old code.
 | The Windows half of the picker equality is gone | stated above |
 
 It confirmed: all six surviving commands import and run; no reference to a removed name
@@ -5072,6 +5102,8 @@ the release boundary changed; the fixtures' diff is three added files.
 
 ### Limits
 
+- A picked row is checked by the Python and resolved again by the binary: two lookups,
+  with a window between them (above), until `resume` is native.
 - The picker's equality with the Python's is on Unix only.
 - `ws resume`'s refusal for a too-old binary comes after the pick; that state is not
   reachable with released binaries, which refuse the pinned tree first.
