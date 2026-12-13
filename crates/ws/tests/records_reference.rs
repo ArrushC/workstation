@@ -1440,7 +1440,7 @@ const CASES: &[Case] = &[
     case("list-query-of-a-member-name", &["runs", "list", "exit_code"], several),
     case("list-query-not-ascii", &["runs", "list", "caf\u{e9}"], several),
     case("list-query-as-json-escapes-it", &["runs", "list", "caf\\u00e9"], several),
-    case("list-query-and-failed-json", &["runs", "list", "--json", "--failed", "MISE"], several),
+    case("list-query-and-failed-json", &["runs", "list", "--json", "--failed", "SUITE"], several),
     case("list-query-empty", &["runs", "list", ""], several),
     case("list-damaged", &["runs", "list"], damaged),
     case("list-record-without-argv", &["runs", "list"], one_no_argv).not_required(TRACEBACK),
@@ -2141,16 +2141,29 @@ fn exact(bytes: &[u8]) -> String {
     out
 }
 
-/// A traceback is the interpreter's, with its own files and line numbers: its first line
-/// and the exception are kept.
-fn settle_traceback(err: &[u8]) -> Vec<u8> {
+/// What is the interpreter's own and changes between its versions: a traceback's lines
+/// (its first line and the exception are kept; of a `TypeError`, an `AttributeError` and
+/// an `OverflowError` only the kind, their wording being the interpreter's), and the
+/// line it prints when it cannot flush its stdout at exit.
+fn settle_interpreter(err: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(err);
+    if let Some(at) = text.find("Exception ignored ") {
+        let line = text[at..].lines().next().unwrap_or("");
+        if line.ends_with("flushing sys.stdout:") {
+            return format!(
+                "{}Exception ignored (the interpreter's own wording) flushing sys.stdout:{}",
+                &text[..at],
+                &text[at + line.len()..]
+            )
+            .into_bytes();
+        }
+    }
     let Some(at) = text.find("Traceback (most recent call last):") else {
         return err.to_vec();
     };
     let last = text.trim_end().lines().last().unwrap_or("");
     let last = match last.split_once(':') {
-        Some((kind @ ("TypeError" | "AttributeError"), _)) => {
+        Some((kind @ ("TypeError" | "AttributeError" | "OverflowError"), _)) => {
             format!("{kind}: (the interpreter's own wording)")
         }
         _ => last.to_string(),
@@ -2265,7 +2278,7 @@ impl Transcript<'_> {
             None => format!("ended by a signal: {}\n", signal_of(&output.status)),
         };
         let out = exact(&hidden.bytes(&output.stdout));
-        let err = exact(&hidden.bytes(&settle_traceback(&output.stderr)));
+        let err = exact(&hidden.bytes(&settle_interpreter(&output.stderr)));
         let now = calls_of(self.world);
         let calls = calls_then.unwrap_or_else(|| now.clone());
         let state = state_of(self.world);
@@ -2375,10 +2388,26 @@ fn typed(world: &World) -> Option<Vec<u8>> {
     std::fs::read(world.root.join("stdin")).ok()
 }
 
-/// Two things about where the worlds are made would change what the Python prints for
-/// reasons that are not its own: it quotes a path a shell would misread wherever it shows
-/// a command line. A run whose temporary directory would be quoted is refused by name.
-fn refuse_a_misleading_place(world: &World) {
+/// Two things about where the worlds are made would change what the Python does for
+/// reasons that are not its own, and each is refused by name: a query of `runs list` that
+/// occurs in the temporary directory's path, and a path a shell would misread, which the
+/// Python quotes wherever it shows a command line.
+fn refuse_a_misleading_place(case: &Case, world: &World) {
+    // `runs list <query>` looks for the query in the whole record, its directory
+    // included: a query that occurs in the temporary directory's own path would match
+    // every record.
+    if case.args.starts_with(&["runs", "list"]) {
+        let lower = world.root.display().to_string().to_lowercase();
+        for word in case.args.iter().skip(2).filter(|word| !word.is_empty()) {
+            assert!(
+                word.starts_with("--") || !lower.contains(&word.to_lowercase()),
+                "{}: its query {word:?} occurs in the temporary directory's own path ({}): \
+                 every record would match. Run with another TMPDIR.",
+                case.name,
+                world.root.display()
+            );
+        }
+    }
     let root = world.root.display().to_string();
     let plain = if cfg!(windows) {
         !root.contains([' ', '\t', '"'])
@@ -2401,7 +2430,7 @@ fn observe(case: &Case) -> String {
         "{}: the machine's PATH must be kept out",
         case.name
     );
-    refuse_a_misleading_place(&world);
+    refuse_a_misleading_place(case, &world);
     let mut known = BTreeSet::new();
     for kind in ["runs", "bench"] {
         if let Ok(entries) = std::fs::read_dir(world.root.join("state").join(kind)) {

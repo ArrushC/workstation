@@ -5,7 +5,7 @@ ws runs: <id 1>
 first
 exit: 120
 --- stderr
-Exception ignored while flushing sys.stdout:
+Exception ignored (the interpreter's own wording) flushing sys.stdout:
 BrokenPipeError: [Errno 32] Broken pipe
 --- started: git
 -C	<ROOT>/home/work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>/home/work
