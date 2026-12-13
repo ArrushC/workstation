@@ -1,0 +1,116 @@
+# ws "bench" "list" "--json"
+exit: 0
+--- stdout
+[
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-05T03:04:05+00:00",
+    "id": "20260105-030405-000000-aaaaaaaaaaa5",
+    "label": "",
+    "command": "sleep 0.01",
+    "runs": 10,
+    "warmup": 1,
+    "status": "running"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-04T03:04:05+00:00",
+    "id": "20260104-030405-000000-aaaaaaaaaaa4",
+    "label": "",
+    "command": "sleep 0.01",
+    "runs": 10,
+    "warmup": 1,
+    "status": "finished",
+    "exit_code": 1,
+    "ended": "2026-01-04T03:04:07+00:00"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-03T03:04:05+00:00",
+    "id": "20260103-030405-000000-aaaaaaaaaaa3",
+    "label": "",
+    "command": "sleep 0.01",
+    "runs": 10,
+    "warmup": 1,
+    "status": "finished",
+    "exit_code": 0,
+    "ended": "2026-01-03T03:04:07+00:00",
+    "result": {
+      "command": "sleep 0.01",
+      "measurements": [],
+      "summary": {
+        "time_wall_clock": {
+          "unit": "second",
+          "count": 3,
+          "mean": 0.014328029333333334,
+          "stddev": 0.0005596637703267317,
+          "median": 0.014037734000000001,
+          "min": 0.013973157000000002,
+          "max": 0.014973197
+        }
+      }
+    }
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-02T03:04:05+00:00",
+    "id": "20260102-030405-000000-aaaaaaaaaaa2",
+    "label": "after",
+    "command": "sleep 0.01",
+    "runs": 10,
+    "warmup": 1,
+    "status": "finished",
+    "exit_code": 0,
+    "ended": "2026-01-02T03:04:07+00:00",
+    "result": {
+      "command": "sleep 0.01",
+      "mean": 0.012,
+      "stddev": null
+    }
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-01T03:04:05+00:00",
+    "id": "20260101-030405-000000-aaaaaaaaaaa1",
+    "label": "",
+    "command": "sleep 0.01",
+    "runs": 10,
+    "warmup": 1,
+    "status": "finished",
+    "exit_code": 0,
+    "ended": "2026-01-01T03:04:07+00:00",
+    "result": {
+      "command": "sleep 0.01",
+      "mean": 0.014328029333333334,
+      "stddev": 0.0005596637703267317,
+      "median": 0.014037734000000001,
+      "min": 0.013973157000000002,
+      "max": 0.014973197
+    }
+  }
+]

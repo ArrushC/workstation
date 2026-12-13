@@ -1,0 +1,4 @@
+# ws "runs" "search" "so" "--id" "20260106"
+exit: 0
+--- stdout
+20260106-030405-000000-aaaaaaaaaaa6:1: so far

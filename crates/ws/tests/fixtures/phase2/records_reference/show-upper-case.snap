@@ -1,0 +1,4 @@
+# ws "runs" "show" "20260102-030405-000000-AAAAAAAAAAA2"
+exit: 1
+--- stderr
+ws: '20260102-030405-000000-AAAAAAAAAAA2': expected one runs record, found 0

@@ -1,0 +1,55 @@
+# ws "runs" "start" "--" "<PY>" "<W>" "on-int:polite" "out:started\\n" "who:child" "ready" "linger" "out:finished\\n"
+# ws killed outright (SIGKILL), alone
+ended by a signal: 9
+--- stdout
+ws runs: <id 1>
+started
+--- started: git
+-C	<ROOT>/home/work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	branch	--show-current	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/work
+--- written: state/runs/ (mode 700)
+--- written: state/runs/<id 1>/ (mode 700)
+--- written: state/runs/<id 1>/output.log (mode 600)
+started
+--- written: state/runs/<id 1>/record.json (mode 600)
+{
+  "cwd": "<ROOT>/home/work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "<PYTHON>",
+    "<ROOT>/work/w.py",
+    "on-int:polite",
+    "out:started\\n",
+    "who:child",
+    "ready",
+    "linger",
+    "out:finished\\n"
+  ],
+  "label": "",
+  "pid": <the pid ws had>,
+  "status": "running"
+}
+--- the workload's processes when ws returned
+child: still running
+--- then: ws "runs" "list"
+exit: 0
+--- stdout
+<id 1>	interrupted   <n.n>s   <PYTHON> <ROOT>/work/w.py on-int:polite 'out:started\n' who:child ready linger 'out:finished\n'  <ROOT>/home/work
+--- then: ws "runs" "show" "latest"
+exit: 0
+--- stdout
+<id 1>  exit=interrupted  <ROOT>/home/work
+$ <PYTHON> <ROOT>/work/w.py on-int:polite 'out:started\n' who:child ready linger 'out:finished\n'
+
+started
+--- then: ws "runs" "list" "--failed"
+exit: 0
+--- stdout
+No recorded runs. Start one with: ws runs start -- mise run <task>

@@ -1,0 +1,4 @@
+# ws "runs" "list" "nightly"
+exit: 0
+--- stdout
+20260102-030405-000000-aaaaaaaaaaa2	          3   300.5s  Nightly mise run 'test suite' 'it'"'"'s'  <ROOT>/home/work

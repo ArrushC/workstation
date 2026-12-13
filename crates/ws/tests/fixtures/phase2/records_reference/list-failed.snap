@@ -1,0 +1,6 @@
+# ws "runs" "list" "--failed"
+exit: 0
+--- stdout
+20260107-030405-000000-aaaaaaaaaaa7	        127   125.5s   job  <ROOT>/home/work
+20260103-030405-000000-aaaaaaaaaaa3	        -15   240.0s   job  <ROOT>/home/work
+20260102-030405-000000-aaaaaaaaaaa2	          3   300.5s  Nightly mise run 'test suite' 'it'"'"'s'  <ROOT>/home/work

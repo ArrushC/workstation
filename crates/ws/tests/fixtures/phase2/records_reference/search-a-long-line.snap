@@ -1,0 +1,4 @@
+# ws "runs" "search" "needle"
+exit: 0
+--- stdout
+(70104 bytes, SHA-256 f99185fd85b2e750e5d633b34f8148f070eba78d650ca578c958b890fc2a9743)

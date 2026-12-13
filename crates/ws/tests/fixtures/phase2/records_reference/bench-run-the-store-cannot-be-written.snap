@@ -1,0 +1,4 @@
+# ws "bench" "run" "sleep 0.01"
+exit: 1
+--- stderr
+ws: [Errno 13] Permission denied: '<ROOT>/state/bench/<an id of this run that names no record>'

@@ -1,0 +1,5 @@
+# ws "runs" "search" "İSTANBUL"
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1:4: İstanbul
+20260101-030405-000000-aaaaaaaaaaa1:5: i̇stanbul

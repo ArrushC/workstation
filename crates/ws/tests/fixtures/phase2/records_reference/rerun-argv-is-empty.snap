@@ -1,0 +1,4 @@
+# ws "runs" "rerun" "latest"
+exit: 2
+--- stderr
+ws: supply a command after --, for example: ws runs start -- mise run test

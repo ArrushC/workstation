@@ -1,0 +1,66 @@
+# ws "runs" "list" "--json" "--failed" "MISE"
+exit: 0
+--- stdout
+[
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-07T03:04:05+00:00",
+    "id": "20260107-030405-000000-aaaaaaaaaaa7",
+    "argv": [
+      "job"
+    ],
+    "label": "",
+    "pid": 4242,
+    "status": "finished",
+    "exit_code": 127,
+    "duration": 125.5,
+    "ended": "2026-01-07T03:04:07+00:00",
+    "error": "[Errno 2] No such file or directory: 'job'"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-03T03:04:05+00:00",
+    "id": "20260103-030405-000000-aaaaaaaaaaa3",
+    "argv": [
+      "job"
+    ],
+    "label": "",
+    "pid": 4242,
+    "status": "finished",
+    "exit_code": -15,
+    "duration": 240.04,
+    "ended": "2026-01-03T03:04:07+00:00"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": true,
+    "started": "2026-01-02T03:04:05+00:00",
+    "id": "20260102-030405-000000-aaaaaaaaaaa2",
+    "argv": [
+      "mise",
+      "run",
+      "test suite",
+      "it's"
+    ],
+    "label": "Nightly",
+    "pid": 4242,
+    "status": "finished",
+    "exit_code": 3,
+    "duration": 300.456,
+    "ended": "2026-01-02T03:04:07+00:00"
+  }
+]

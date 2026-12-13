@@ -1,0 +1,8 @@
+# ws "runs" "show" "latest"
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1  exit=127  <ROOT>/home/work
+$ job
+
+its output
+[Errno 2] No such file or directory: 'job'

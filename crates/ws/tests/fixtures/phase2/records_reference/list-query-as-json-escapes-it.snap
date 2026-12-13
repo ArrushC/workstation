@@ -1,0 +1,4 @@
+# ws "runs" "list" "caf\\u00e9"
+exit: 0
+--- stdout
+20260106-030405-000000-aaaaaaaaaaa6	    running     0.0s  café job  <ROOT>/home/work

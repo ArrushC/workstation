@@ -1,0 +1,4 @@
+# ws "runs" "show" "20260108-030405-000000-notjson00000"
+exit: 1
+--- stderr
+ws: '20260108-030405-000000-notjson00000': expected one runs record, found 0

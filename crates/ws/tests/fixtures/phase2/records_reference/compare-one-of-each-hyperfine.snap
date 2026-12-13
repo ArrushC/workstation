@@ -1,0 +1,5 @@
+# ws "bench" "compare" "20260101" "20260102"
+# not a requirement on the Rust: the Python reads only the legacy top-level statistics, so a record made with the pinned hyperfine (2.0) has no mean it can find. Decided (H3): both formats are read
+exit: 1
+--- stderr
+ws: 'mean'

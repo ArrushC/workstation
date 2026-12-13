@@ -1,0 +1,4 @@
+# ws "bench" "compare" "20260101"
+exit: 2
+--- stderr
+ws: comparison differs in host, platform, cwd, command; use --allow-mismatch to compare explicitly

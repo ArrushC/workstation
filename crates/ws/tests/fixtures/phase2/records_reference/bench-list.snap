@@ -1,0 +1,9 @@
+# ws "bench" "list"
+# not a requirement on the Rust: the Python reads only the legacy top-level statistics, so a record made with the pinned hyperfine (2.0) has no mean it can find. Decided (H3): both formats are read
+exit: 0
+--- stdout
+20260105-030405-000000-aaaaaaaaaaa5  exit=?  0123456789  <this host>    sleep 0.01
+20260104-030405-000000-aaaaaaaaaaa4  exit=1  0123456789  <this host>    sleep 0.01
+20260103-030405-000000-aaaaaaaaaaa3  exit=0    <this host>    sleep 0.01
+20260102-030405-000000-aaaaaaaaaaa2  0.0120s  0123456789  <this host>  after  sleep 0.01
+20260101-030405-000000-aaaaaaaaaaa1  0.0143s  0123456789  <this host>    sleep 0.01

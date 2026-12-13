@@ -1,0 +1,34 @@
+# ws "runs" "start" "--" "job"
+exit: 0
+--- stdout
+ws runs: <id 1>
+--- started: git
+-C	<ROOT>/home/work	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	branch	--show-current	NO_COLOR=	cwd=<ROOT>/home/work
+-C	<ROOT>/home/work	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/work
+--- started: job
+	NO_COLOR=	cwd=<ROOT>/home/work
+--- written: state/runs/ (mode 700)
+--- written: state/runs/<id 1>/ (mode 700)
+--- written: state/runs/<id 1>/output.log (mode 600)
+(nothing)
+--- written: state/runs/<id 1>/record.json (mode 600)
+{
+  "cwd": "<ROOT>/home/work",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "job"
+  ],
+  "label": "",
+  "pid": <the pid ws had>,
+  "status": "finished",
+  "exit_code": 0,
+  "duration": <seconds, with a fraction>,
+  "ended": "<now, UTC to the second>"
+}

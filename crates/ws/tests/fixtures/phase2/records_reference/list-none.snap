@@ -1,0 +1,4 @@
+# ws "runs" "list"
+exit: 0
+--- stdout
+No recorded runs. Start one with: ws runs start -- mise run <task>

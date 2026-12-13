@@ -1,0 +1,6 @@
+# ws "runs" "show" "20260105"
+exit: 0
+--- stdout
+20260105-030405-000000-aaaaaaaaaaa5  exit=interrupted  <ROOT>/home/work
+$ job
+

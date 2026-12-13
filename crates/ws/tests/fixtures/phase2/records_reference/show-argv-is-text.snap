@@ -1,0 +1,7 @@
+# ws "runs" "show" "latest"
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1  exit=0  <ROOT>/home/work
+$ r m ' ' - r f
+
+its output

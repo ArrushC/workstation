@@ -1,0 +1,10 @@
+# ws "runs" "search" ""
+exit: 0
+--- stdout
+20260106-030405-000000-aaaaaaaaaaa6:1: so far
+20260106-030405-000000-aaaaaaaaaaa6:2: STRASSE
+20260102-030405-000000-aaaaaaaaaaa2:1: FAILED: Straße
+20260102-030405-000000-aaaaaaaaaaa2:2: error: �� not text
+20260102-030405-000000-aaaaaaaaaaa2:3: last line, no line break
+20260101-030405-000000-aaaaaaaaaaa1:1: built in 2s
+20260101-030405-000000-aaaaaaaaaaa1:2: all good

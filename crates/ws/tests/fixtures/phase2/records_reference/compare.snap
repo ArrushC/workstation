@@ -1,0 +1,9 @@
+# ws "bench" "compare" "20260101" "20260102"
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1: 0.014328s
+20260102-030405-000000-aaaaaaaaaaa2: 0.012000s
+Mean elapsed time: -16.25% (negative is faster)
+Compare the recorded spread as well as the mean; this is not a significance test.
+  20260101-030405-000000-aaaaaaaaaaa1: stddev=0.0005596637703267317  revision=0123456789abcdef0123456789abcdef01234567  dirty=False
+  20260102-030405-000000-aaaaaaaaaaa2: stddev=0.001  revision=0123456789abcdef0123456789abcdef01234567  dirty=False

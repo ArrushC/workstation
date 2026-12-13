@@ -1,0 +1,133 @@
+# ws "runs" "list" "--json"
+exit: 0
+--- stdout
+[
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-07T03:04:05+00:00",
+    "id": "20260107-030405-000000-aaaaaaaaaaa7",
+    "argv": [
+      "job"
+    ],
+    "label": "",
+    "pid": 4242,
+    "status": "finished",
+    "exit_code": 127,
+    "duration": 125.5,
+    "ended": "2026-01-07T03:04:07+00:00",
+    "error": "[Errno 2] No such file or directory: 'job'"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-06T03:04:05+00:00",
+    "id": "20260106-030405-000000-aaaaaaaaaaa6",
+    "argv": [
+      "job"
+    ],
+    "label": "caf\u00e9",
+    "pid": <a pid that is alive: this test's>,
+    "status": "running"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-05T03:04:05+00:00",
+    "id": "20260105-030405-000000-aaaaaaaaaaa5",
+    "argv": [
+      "job"
+    ],
+    "label": "",
+    "pid": <a pid of no process>,
+    "status": "running"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "another-host",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-04T03:04:05+00:00",
+    "id": "20260104-030405-000000-aaaaaaaaaaa4",
+    "argv": [
+      "job"
+    ],
+    "label": "",
+    "pid": <a pid that is alive: this test's>,
+    "status": "running"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-03T03:04:05+00:00",
+    "id": "20260103-030405-000000-aaaaaaaaaaa3",
+    "argv": [
+      "job"
+    ],
+    "label": "",
+    "pid": 4242,
+    "status": "finished",
+    "exit_code": -15,
+    "duration": 240.04,
+    "ended": "2026-01-03T03:04:07+00:00"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": true,
+    "started": "2026-01-02T03:04:05+00:00",
+    "id": "20260102-030405-000000-aaaaaaaaaaa2",
+    "argv": [
+      "mise",
+      "run",
+      "test suite",
+      "it's"
+    ],
+    "label": "Nightly",
+    "pid": 4242,
+    "status": "finished",
+    "exit_code": 3,
+    "duration": 300.456,
+    "ended": "2026-01-02T03:04:07+00:00"
+  },
+  {
+    "cwd": "<ROOT>/home/work",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-01T03:04:05+00:00",
+    "id": "20260101-030405-000000-aaaaaaaaaaa1",
+    "argv": [
+      "job"
+    ],
+    "label": "",
+    "pid": 4242,
+    "status": "finished",
+    "exit_code": 0,
+    "duration": 125.5,
+    "ended": "2026-01-01T03:04:07+00:00"
+  }
+]

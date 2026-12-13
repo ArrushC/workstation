@@ -1,0 +1,4 @@
+# ws "bench" "compare" "2026"
+exit: 1
+--- stderr
+ws: '2026': expected one bench record, found 2

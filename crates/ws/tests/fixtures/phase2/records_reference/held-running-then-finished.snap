@@ -1,0 +1,94 @@
+# ws "runs" "start" "--label" "held" "--" "<PY>" "<W>" "out:started\\n" "who:child" "ready" "linger"
+# held: the workload is released only after the commands under `while it ran`
+exit: 0
+--- stdout
+ws runs: <id 1>
+started
+--- started: git
+-C	<ROOT>/home/projects/alpha	rev-parse	HEAD	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+-C	<ROOT>/home/projects/alpha	branch	--show-current	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- written: state/runs/ (mode 700)
+--- written: state/runs/<id 1>/ (mode 700)
+--- written: state/runs/<id 1>/output.log (mode 600)
+started
+--- written: state/runs/<id 1>/record.json (mode 600)
+{
+  "cwd": "<ROOT>/home/projects/alpha",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "<PYTHON>",
+    "<ROOT>/work/w.py",
+    "out:started\\n",
+    "who:child",
+    "ready",
+    "linger"
+  ],
+  "label": "held",
+  "pid": <the pid ws had>,
+  "status": "finished",
+  "exit_code": 0,
+  "duration": <seconds, with a fraction>,
+  "ended": "<now, UTC to the second>"
+}
+--- the workload's processes when ws returned
+child: gone
+--- while it ran: ws "runs" "list"
+exit: 0
+--- stdout
+<id 1>	    running   <n.n>s  held <PYTHON> <ROOT>/work/w.py 'out:started\n' who:child ready linger  <ROOT>/home/projects/alpha
+--- while it ran: ws "runs" "show" "latest"
+exit: 0
+--- stdout
+<id 1>  exit=running  <ROOT>/home/projects/alpha
+$ <PYTHON> <ROOT>/work/w.py 'out:started\n' who:child ready linger
+
+started
+--- while it ran: ws "resume" "--json"
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "<now, UTC to the second>",
+    "note": "",
+    "failed_run": "",
+    "running": [
+      "<id 1>"
+    ]
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- then: ws "resume" "--json"
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "<now, UTC to the second>",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha

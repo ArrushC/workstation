@@ -1,0 +1,5 @@
+# ws "runs" "search" "fin"
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1:7: ﬁn
+20260101-030405-000000-aaaaaaaaaaa1:8: FIN

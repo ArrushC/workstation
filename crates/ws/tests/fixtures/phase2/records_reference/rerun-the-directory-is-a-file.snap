@@ -1,0 +1,4 @@
+# ws "runs" "rerun" "latest"
+exit: 1
+--- stderr
+ws: working directory no longer exists: <ROOT>/home/afile

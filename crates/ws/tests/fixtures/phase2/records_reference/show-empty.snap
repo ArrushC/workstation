@@ -1,0 +1,4 @@
+# ws "runs" "show" ""
+exit: 1
+--- stderr
+ws: invalid record id

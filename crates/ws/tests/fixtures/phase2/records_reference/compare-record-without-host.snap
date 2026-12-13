@@ -1,0 +1,4 @@
+# ws "bench" "compare" "20260101"
+exit: 1
+--- stderr
+ws: 'host'
