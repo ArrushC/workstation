@@ -9,6 +9,7 @@ pub mod dotfiles;
 pub mod forward;
 pub mod palette;
 pub mod pointer;
+pub mod records;
 pub mod shell;
 pub mod ui;
 pub mod version;

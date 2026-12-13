@@ -3,6 +3,7 @@
 
 pub mod fs;
 pub mod handback;
+pub mod json;
 pub mod paths;
 pub mod process;
 pub mod term;
