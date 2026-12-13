@@ -1556,6 +1556,11 @@ const CASES: &[Case] = &[
 const STAGE_2_3_CASES: usize = 87;
 const STAGE_2_3_RECORDS: usize = 156;
 const USAGE_CASES: usize = 2;
+/// How many cases of `ws open` were compared with the Python while it had `open`
+/// (`open_cases::CASES`: stages 2.4a and 2.4b), and how many snapshots it wrote for them
+/// (`none_of_the_open_cases_or_their_records_has_been_dropped`).
+const STAGE_2_4_CASES: usize = 88;
+const STAGE_2_4_RECORDS: usize = 173;
 
 /// Every case: the first stages' table and stage 2.3's.
 fn cases() -> impl Iterator<Item = &'static Case> + Clone {
@@ -1838,8 +1843,16 @@ fn snapshot_file(case: &Case) -> PathBuf {
 /// only those, each checked for its exact shape before it is excused (`COULD_NOT_START`,
 /// `NOT_OFFERED`, the three picker options of `settle_picker_calls`). One case still
 /// starts a Python on purpose: see `FORWARDS_WHAT_WAS_PICKED`.
+///
+/// `open`: native whole from 0.1.16; its Python (the parser, the dispatcher's branch and
+/// everything in `workspace.py` that opened, listed, previewed, laid out, typed or edited
+/// preferences) removed at stage 2.4c, after 0.1.16 was pinned, deployed and accepted
+/// (2026-12-13). Its cases (`open_cases::CASES`) keep the snapshots the Python wrote for
+/// the forms that only read and for the help, usage errors and a name that matches
+/// nothing. What `open` does when it acts is on record elsewhere, as transcripts
+/// (`tests/open_reference.rs`).
 const RECORDED: &[&str] = &[
-    "complete", "help", "actions", "health", "palette", "_preview", "usage",
+    "complete", "help", "actions", "health", "palette", "_preview", "usage", "open",
 ];
 
 /// The stderr section of a rendered run, with the TOML parser's reason replaced.
@@ -1863,11 +1876,18 @@ fn run_recorded(case: &Case) -> Vec<String> {
         return problems;
     }
     let pristine = World::build(case.name, "pristine", &case.setup);
-    let before = pristine.binary_alone(case.shell, &["--version"]).state;
+    let mut before = pristine.binary_alone(case.shell, &["--version"]).state;
     let world = World::build(case.name, "rust", &case.setup);
     let mut seen = world.binary_alone(case.shell, case.args);
     settle_simultaneous_calls(&mut seen);
     settle_picker_calls(&mut seen);
+    if route(case.args) == "open" {
+        // As when the two were compared live: a session name's six digits are a hash of the
+        // world's own path, so they differ between the two worlds here and from the world
+        // the record was made in. Settled in what is compared, never on disk.
+        settle_session_digits(&mut seen);
+        settle_state_digits(&mut before);
+    }
     if FORWARDS_WHAT_WAS_PICKED.contains(&case.name) {
         // The palette is the Rust's; what was picked is a command the binary forwards. With
         // only the trap to start, it must have started it once, for that command alone.
@@ -1993,6 +2013,33 @@ fn run_recorded(case: &Case) -> Vec<String> {
     if TOML_REASON.contains(&case.name) {
         for (who, text) in [("the record", &mut kept), ("the Rust", &mut now)] {
             match render_without_toml_reason(text) {
+                Ok(masked) => *text = masked,
+                Err(why) => problems.push(format!("{}: {who}'s stderr is {why}", case.name)),
+            }
+        }
+    }
+    // The same allowance where `ws open` says the line more than once (see
+    // `TOML_REASON_REPEATED`): the record and the Rust must each have exactly that many
+    // lines of the one shape; only the parser's wording in them is excused.
+    if let Some((_, count)) = TOML_REASON_REPEATED
+        .iter()
+        .find(|(name, _)| *name == case.name)
+    {
+        for (who, text) in [("the record", &mut kept), ("the Rust", &mut now)] {
+            let masked = text
+                .split_once("--- stderr\n")
+                .and_then(|(before, rest)| {
+                    let (stderr, after) = rest.split_once("--- hand-back\n")?;
+                    Some((before, stderr, after))
+                })
+                .ok_or_else(|| "missing its stderr section".to_string())
+                .and_then(|(before, stderr, after)| {
+                    Ok(format!(
+                        "{before}--- stderr\n{}--- hand-back\n{after}",
+                        without_toml_reasons(stderr, *count)?
+                    ))
+                });
+            match masked {
                 Ok(masked) => *text = masked,
                 Err(why) => problems.push(format!("{}: {who}'s stderr is {why}", case.name)),
             }
@@ -2420,6 +2467,64 @@ fn open_previews_what_the_python_previews() {
 fn open_answers_what_it_used_to_forward() {
     assert!(cases().filter(|c| c.name.starts_with("open-fwd-")).count() >= 20);
     run_all("open-fwd-");
+}
+
+/// Stage 2.4c removed the Python these cases were compared with. None of them is gone:
+/// each is still run, by one of the four tests above, as the Rust against the snapshot the
+/// Python wrote (or the two, one an operating system), and no snapshot was rewritten.
+#[test]
+fn none_of_the_open_cases_or_their_records_has_been_dropped() {
+    let ours: Vec<&Case> = open_cases::CASES.iter().collect();
+    assert_eq!(ours.len(), STAGE_2_4_CASES);
+    let prefixes = [
+        "open-ro-list",
+        "open-ro-names",
+        "open-ro-preview",
+        "open-fwd-",
+    ];
+    for case in &ours {
+        assert_eq!(route(case.args), "open", "{}", case.name);
+        assert!(
+            prefixes.iter().any(|prefix| case.name.starts_with(prefix)),
+            "{}: run by none of the four tests",
+            case.name
+        );
+    }
+    assert!(RECORDED.contains(&"open"));
+    // No case of `open` is anywhere else (completion of `ws open …` is `complete`'s).
+    assert!(
+        CASES
+            .iter()
+            .chain(palette_cases::CASES)
+            .all(|case| route(case.args) != "open")
+    );
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/snapshots");
+    let mut records = 0;
+    for case in &ours {
+        assert!(case.snapshot != Snapshot::None, "{}: no record", case.name);
+        let mut files = vec![format!("{}.snap", case.name)];
+        if case.snapshot == Snapshot::PerOs && !UNIX_ONLY.contains(&case.name) {
+            files.push(format!("{}.windows.snap", case.name));
+        }
+        for file in files {
+            assert!(dir.join(&file).is_file(), "{file}: the record is gone");
+            records += 1;
+        }
+    }
+    assert_eq!(records, STAGE_2_4_RECORDS);
+    // And nothing in that directory named for `open` belongs to no case.
+    let kept = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("open-")
+        })
+        .count();
+    assert_eq!(kept, STAGE_2_4_RECORDS);
 }
 
 /// `ws actions` is the binary's alone (stage 2.2).

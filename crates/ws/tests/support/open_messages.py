@@ -16,6 +16,11 @@ The text is the pinned Python's (3.14), at 80 columns and uncoloured (the owner'
 H2): argparse wraps to the terminal's width and other versions word some messages
 differently, so this refuses to write under any other version. It is written by the Python
 and never by the Rust. The first line of the file names the Python that wrote it.
+
+The parser this recorded (`wslib.cli._open_parser`) was removed at stage 2.4c: `ws open` is
+the ws binary's alone from 0.1.16. This file is kept as the provenance of
+`fixtures/phase2/open_messages.json`, which is frozen (crates/ws/tests/open.rs holds it to a digest);
+it cannot run against a tree later than that stage.
 """
 import contextlib
 import io

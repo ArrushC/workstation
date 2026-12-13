@@ -1,0 +1,8 @@
+{
+  "preview": "-- call 1\n<ROOT>/home/projects/main\nsession: main-<digits> (none yet: create)\nbranch:  feature/x\nheld by: none (cd only)   editor: hx\n\nmise tasks (run one with ws open --run <task>, or from the palette):\n  build            compile it\n",
+  "rows": "-- call 1\n         main                         ~/projects/main  feature/x\n         other                        ~/projects/other  main\n",
+  "code": 0,
+  "out": "main: <ROOT>/home/projects/main  (no hc or zellij here; this shell is now in the project)\n  editor for this project: hx\n  tasks: build  (mise run <task>)\n",
+  "err": "",
+  "hand_back": "cd\t<ROOT>/home/projects/main\n"
+}

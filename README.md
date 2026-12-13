@@ -611,9 +611,10 @@ refuse different hosts, platforms, directories or commands unless `--allow-misma
 explicit. They do not claim statistical significance or check out old revisions.
 
 **Resume.** `ws resume` lists recent projects with branch, dirty state, session state, running
-journal commands, last failed run and a personal note. Enter reopens through `ws open`'s
-existing machinery. `ws resume --list` prints the overview plus pueue's queue when available;
-`--json` returns workspace records. `ws resume <project> --cd` and `--tab` work like `ws open`.
+journal commands, last failed run and a personal note. Enter opens the row you picked with
+`ws open` (exactly that directory, or nothing if it has gone since the list was made). `ws resume --list` prints the overview plus pueue's queue when available;
+`--json` returns workspace records. `ws resume <project> --cd` and `--tab` are `ws open <project>`
+with those flags.
 Leave a note with `ws resume --note 'Next: reproduce the flaky test'` in the project, or supply
 its name/path. An empty note clears it. Notes are host-local, outside the repository.
 

@@ -229,7 +229,10 @@ class Pickers(Isolated):
         self.assertEqual(t.wait(), 0)
         self.assertEqual(((self.home / ".rc").read_text(), (self.repo / "dotfiles/rc").read_text()), ("live\n", "repo\n"))
 
+    @needs_binary
     def test_open_picks_a_project(self) -> None:
+        # `ws open` is the binary's (0.1.16): its own picker, with real fzf at a terminal
+        # of the test's, in the scratch home. (Until stage 2.4c this ran the Python's.)
         proj = self.home / "projects/my app"
         proj.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", str(proj)], check=True)

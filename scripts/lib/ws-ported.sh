@@ -39,7 +39,9 @@ bad() {
 
 ported=$(sed -n 's/^PORTED = frozenset({\(.*\)})$/\1/p' "$core" | tr -d '" ' | tr ',' '\n' | sed '/^$/d' | sort)
 # COMPLETED and SUBCOMMANDS, each `NAME = ( … )` over one or more lines, taken together.
-subcommands=$(sed -n '/^\(COMPLETED\|SUBCOMMANDS\) = (/,/)$/p' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort -u)
+# A declaration ends on the line that ends with `)`, its first line included: read past
+# that, a one-line SUBCOMMANDS would take in whatever follows it (cli.py's ROUTES, say).
+subcommands=$(awk '/^(COMPLETED|SUBCOMMANDS) = \(/ { on = 1 } on { print } on && /\)$/ { on = 0 }' "$cli" | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort -u)
 native=$(sed -n '/^pub const NATIVE: &\[&str\] = &\[$/,/^\];$/p' "$rust" | grep -vE '^\s*//' | grep -oE '"[A-Za-z0-9_-]+"' | tr -d '"' | sort)
 # `pub const ROUTES: &[&str] = &[ ... ];`, on one line or several (a binary before 0.1.14
 # has none). A declaration that is there and gives no name is a failure, not "no routes".

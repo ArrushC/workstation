@@ -66,6 +66,12 @@ expect 0 "" "the routes, ported, and the binary's by the same names"
 PY_ROUTES=$THREE files "edit,status,palette,_preview,usage" "edit status" "$BRANCHES"
 printf 'pub const ROUTES: &[&str] = &[\n    "palette", // the picker\n    "_preview",\n    "usage",\n];\n' >>"$T/cli.rs"
 expect 0 "" "...written over several lines, with a comment"
+# cli.py's ROUTES right after a one-line SUBCOMMANDS (as it is once nothing stands between
+# them): the routes are not read as subcommands.
+PY_ROUTES=$THREE files "edit,status,palette,_preview,usage" "edit status" ""
+printf 'COMPLETED = ("edit", "status", "help", "runs",\n             "bench", "actions")\nSUBCOMMANDS = (*COMPLETED, "complete")\n\n\n# The routes that are not command names.\nROUTES = (%s)\n%s\n' "$THREE" "$BRANCHES" >"$T/cli.py"
+echo "pub const ROUTES: &[&str] = &[$THREE];" >>"$T/cli.rs"
+expect 0 "" "...and cli.py's ROUTES directly after its SUBCOMMANDS are not taken for subcommands"
 PY_ROUTES='"palette", "_preview"' files "edit,status,palette,_preview,usage" "edit status" "$BRANCHES"
 echo 'pub const ROUTES: &[&str] = &["palette", "_preview"];' >>"$T/cli.rs"
 expect 1 'PORTED names `usage`' "a route the binary does not list"
