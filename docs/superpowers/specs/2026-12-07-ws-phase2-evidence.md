@@ -5109,3 +5109,27 @@ the release boundary changed; the fixtures' diff is three added files.
   reachable with released binaries, which refuse the pinned tree first.
 - `Project.score`, `Project.sources` and `ui.choose` are unread and left.
 - The registry is still not locked (the follow-up after 2.6 stands).
+
+### Stage 2.4c complete: `main` after the merge (2026-12-13)
+
+The owner accepted the cleanup with one correction (the nested row's name: above) and
+approved the merge. #234 was merged as `05db09f` after its checks passed on the
+corrected commit (`95a80e0`: Rust natively on Windows and on Linux, the suites through
+the built binary, lint, version-rule, the pinned-binary jobs).
+
+| On `main` at `05db09f` | |
+|---|---|
+| Declares and pins | 0.1.16, 0.1.16 |
+| Release state | `duplicate`: nothing to publish |
+| Release inputs changed since the pin (`4bcc2a7`) | none |
+| The released 0.1.16's gate | "ws 0.1.16 can operate" (exit 0) |
+| The released 0.1.15's gate | refuses (exit 1): "ws 0.1.15 is older than this checkout's pin 0.1.16: run mise -C ~ run update" |
+| The six forwarded commands, through the released 0.1.16 (help, a scratch home and state) | `runs`, `bench`, `resume`, `backup`, `services`, `debug`: each exit 0 with its usage |
+| Both of `resume`'s openings | reach the binary: the recorder tests, and the released binary itself opening an explicit word, a picked worktree, a plain directory and a nested row, each recorded as itself |
+| A binary too old for `open`; a shell from before the wrappers; a missing active binary | refused with the update named; reaches the active binary; the update named (`ResumeOpens`, `OldWrappers`: 27 tests run on `main`) |
+| The update task | `tasks/update` present and executable; `update` still goes to the binary from an old shell function |
+| `main`'s own runs | lint, ws-ci, ws-compat: passed |
+
+No executable was released, pinned or deployed, and nothing was repeated on the hosts.
+Stage 2.4c is complete. The plan for stage 2.5 is in the phase 2 plan ("2.5: the
+plan"), for the owner's decisions; no production Rust for it exists.
