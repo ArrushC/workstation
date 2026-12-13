@@ -317,10 +317,9 @@ class OldWrappers(Scratch):
         rust = (REPO / "crates/ws/src/cli.rs").read_text()
         native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
         assert native
-        # (`open` is the binary's from 0.1.16 and still has its branch here until that
-        # binary is deployed and accepted: it is not PORTED yet.)
-        self.assertEqual((set(core.PORTED) - set(cli.ROUTES)) | {"open"}, set(re.findall(r'"([a-z_-]+)"', native.group(1))))
-        self.assertNotIn("open", core.PORTED)
+        # (`open` among them from stage 2.4c: the binary's since 0.1.16, its Python gone.)
+        self.assertEqual(set(core.PORTED) - set(cli.ROUTES), set(re.findall(r'"([a-z_-]+)"', native.group(1))))
+        self.assertIn("open", core.PORTED)
 
     def test_an_old_wrapper_sends_the_palette_the_usage_text_previews_and_health_to_the_binary(self) -> None:
         # Stage 2.3's routes (plan, section 6b), their Python deleted: a shell still running
@@ -359,7 +358,7 @@ class OldWrappers(Scratch):
         for shell in self.shells():
             with self.subTest(shell):
                 self.forget()
-                for command in ("backup", "bench", "debug", "open", "resume", "runs", "services"):
+                for command in ("backup", "bench", "debug", "resume", "runs", "services"):
                     p = self.run_old(shell, f"ws {command} --help | head -n 3; echo rc=${{PIPESTATUS[0]:-$pipestatus[1]}}")
                     self.assertIn(f"usage: ws {command}", p.stdout, p.stderr)
                 self.assertEqual(self.binary_calls(), [], "a forwarded command went to the binary")

@@ -1,20 +1,27 @@
-//! Stage 2.4b, step 0: what the Python's `ws open` does when it does something, written
-//! down before any of it is ported.
+//! What the Python's `ws open` did when it did something, on record, and the binary held
+//! to it.
 //!
-//! `phase2.rs` compares two runs and requires that neither leaves anything behind, so it
-//! can hold only the forms of `open` that write nothing. The forms here write the
+//! `phase2.rs` compares a run with a snapshot and requires that it leaves nothing behind,
+//! so it can hold only the forms of `open` that write nothing. The forms here write the
 //! registry, hand a `cd` back, write a layout, and start `hc`, `zellij`, `wezterm`, `wt`,
-//! `fzf` and an editor. Each case is the Python started by itself in a closed world where
+//! `fzf` and an editor. Each case was the Python started by itself in a closed world where
 //! every one of those is a stand-in that records how it was started and does nothing; what
-//! is observed is written as a transcript and held to a record of it
-//! (`fixtures/phase2/open_reference/<case>.snap`, and `.windows.snap` on Windows).
+//! was observed is a transcript (`fixtures/phase2/open_reference/<case>.snap`, and
+//! `.windows.snap` on Windows).
 //!
-//! The records are the Python's and are written only by the Python
-//! (`WS_BLESS_REFERENCE=1`, the snapshot of the OS it runs on); nothing here runs the Rust
-//! `open`. They are the reference the implementation is later compared with, with one
-//! thing said plainly in each record that needs it: a case marked `historical` records a
-//! behaviour of the Python's that the Rust is **not** to reproduce (the owner's decisions,
-//! plan section I). The record says what the Python did; the note says what was decided.
+//! The records were written only by the Python (stage 2.4b, step 0) and are frozen: the
+//! Python that wrote them was removed at stage 2.4c, after the binary that does all of
+//! `open` (0.1.16) was deployed and accepted, so nothing can write them again and nothing
+//! here does. `the_records_are_the_ones_the_python_wrote` holds every one of them to a
+//! digest. Until 2.4c a test here ran the Python at each run and compared it with its own
+//! records (`the_python_opens_as_its_records_say`); that test went with the Python, and
+//! what it guarded (that the records are the Python's and unchanged) is now the digest.
+//!
+//! The binary is held to each record (`the_rust_opens_as_the_records_say_or_as_was_decided`),
+//! with one thing said plainly in each record that needs it: a case marked `historical`
+//! records a behaviour of the Python's that the Rust is **not** to reproduce (the owner's
+//! decisions, plan section I). The record says what the Python did; the note says what
+//! was decided, and the Rust is then held to the decision by an assertion of its own.
 //!
 //! No test here reaches a program of the machine's: every world keeps the machine's PATH
 //! out, and `World::seen` refuses to start `open` from a world that is not closed off.
@@ -1907,15 +1914,6 @@ fn here(case: &Case) -> bool {
     }
 }
 
-/// The interpreter's own path is in what a picker is told to run for a preview: it is
-/// the machine's, not the Python's behaviour.
-fn settle_interpreter(seen: &mut Seen, python: &Path) {
-    let python = python.display().to_string();
-    for record in seen.calls.values_mut() {
-        *record = record.replace(&python, "<python>");
-    }
-}
-
 /// A case's words, with what only a built world knows put in: `<ROOT>` is the world's
 /// directory, `<ALPHA>` the session name of its project `alpha`.
 fn words(case: &Case, world: &World) -> Vec<String> {
@@ -1965,69 +1963,71 @@ fn refuse_a_misleading_place(case: &Case, world: &World) {
     }
 }
 
-fn observe(case: &Case, python: &Path) -> String {
-    let pristine = World::build(case.name, "pristine", &case.setup);
-    // (`--version` is the binary's and touches nothing: the state it is given is the
-    // world as the fixture made it.)
-    let before = Observed {
-        known: digits_of(&pristine),
-        hand_back_there: false,
-        seen: pristine.binary_alone("zsh", &["--version"]),
-    };
-    let world = World::build(case.name, "python", &case.setup);
-    assert!(
-        world.root.join("only-world-path").exists(),
-        "{}: the machine's PATH must be kept out",
-        case.name
-    );
-    refuse_a_misleading_place(case, &world);
-    let words = words(case, &world);
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let known = digits_of(&world);
-    let mut seen = world.python(python, "zsh", &words);
-    settle_interpreter(&mut seen, python);
-    let after = Observed {
-        // (Again afterwards: a directory the run made is a directory of the world too.)
-        known: known.union(&digits_of(&world)).cloned().collect(),
-        hand_back_there: world.root.join("out").join("ws-out").exists(),
-        seen,
-    };
-    transcript(case, &before, &after)
-}
-
-/// Every case, against its record. With `WS_BLESS_REFERENCE=1` the records of this OS are
-/// written instead, by the Python's own run: a rewritten record is a reviewed change.
+/// The records are the ones the Python wrote: every transcript here, the registry record
+/// and the layout fixture, by a digest of their names and contents (as git holds them: a
+/// Windows checkout's line endings do not count). A record cannot be rewritten from the
+/// Python any more; a change to one is a change to what the binary is required to do, and
+/// is the owner's to approve, with this digest.
 #[test]
-fn the_python_opens_as_its_records_say() {
-    let Some(python) = python() else {
-        eprintln!("no Python: the reference cases were not run");
-        return;
+fn the_records_are_the_ones_the_python_wrote() {
+    use sha2::{Digest, Sha256};
+    let hex = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     };
-    let bless = std::env::var_os("WS_BLESS_REFERENCE").is_some();
-    let mut problems = Vec::new();
-    for case in CASES.iter().filter(|case| here(case)) {
-        let now = observe(case, &python);
-        let file = record_of(case);
-        if bless {
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(&file, &now).unwrap();
-            continue;
+    let manifest = |dir: &Path, wanted: &dyn Fn(&str) -> bool| -> (usize, String) {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| wanted(name))
+            .collect();
+        names.sort();
+        let mut all = Vec::new();
+        for name in &names {
+            let bytes: Vec<u8> = std::fs::read(dir.join(name))
+                .unwrap()
+                .into_iter()
+                .filter(|byte| *byte != b'\r')
+                .collect();
+            all.extend_from_slice(name.as_bytes());
+            all.push(0);
+            all.extend_from_slice(hex(&bytes).as_bytes());
+            all.push(b'\n');
         }
-        match std::fs::read_to_string(&file) {
-            Ok(kept) if kept.replace("\r\n", "\n") == now => {}
-            Ok(kept) => problems.push(format!(
-                "{}: the Python no longer does what its record says ({}).\n--- record\n{kept}\n--- now\n{now}",
-                case.name,
-                file.display()
-            )),
-            Err(_) => problems.push(format!(
-                "{}: no record at {} (WS_BLESS_REFERENCE=1 writes it, from the Python, for review)\n--- now\n{now}",
-                case.name,
-                file.display()
-            )),
-        }
-    }
-    assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
+        (names.len(), hex(&all))
+    };
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2");
+    assert_eq!(
+        manifest(&fixtures.join("open_reference"), &|name| name
+            .ends_with(".snap")),
+        (
+            199,
+            "62f3b027a06692af20a2759486e4ed8bedbdb12d4ce011409a34dba4d317e050".to_string()
+        ),
+        "a transcript of the Python's open was added, removed or changed"
+    );
+    assert_eq!(
+        manifest(&fixtures.join("snapshots"), &|name| {
+            name.starts_with("open-") && name.ends_with(".snap")
+        }),
+        (
+            173,
+            "7f9dc0d0e823be6f3d65ad4bf4659cb6175ab996201a38b3eba91acc0e7f81cd".to_string()
+        ),
+        "a snapshot of the Python's open (phase2.rs) was added, removed or changed"
+    );
+    assert_eq!(
+        manifest(&fixtures, &|name| {
+            name == "registry_reference.json" || name == "dev-layout.kdl"
+        }),
+        (
+            2,
+            "c929d9d7cfb7608513b0eeb486bdb2e5207d04b478711b5d558c723cd927bb67".to_string()
+        ),
+        "the registry record or the layout fixture was changed"
+    );
 }
 
 /// What the binary does for a case: the same world, the same words, the same transcript.

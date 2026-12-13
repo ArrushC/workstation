@@ -56,28 +56,71 @@ fn record(name: &str) -> Vec<serde_json::Value> {
 
 // --- the argument parser and the partial-routing boundary ----------------------------------
 
-/// Stage 2.4b, step 0. The record of the Python's parser is the one that was accepted with
-/// 0.1.15, byte for byte: 20,477 command lines and what each parses to. It is extended by
-/// a second record beside it (`open_messages.json`) and is itself never rewritten.
+/// The records of what the Python's `ws open` did are the ones that were accepted, byte
+/// for byte. The Python they were made from was removed at stage 2.4c, so nothing can
+/// write them again: each is held here to its digest, and a changed record is a changed
+/// requirement, which is the owner's to approve.
+///
+/// - `open_args.json`: 20,477 command lines and what each parses to (accepted with 0.1.15);
+/// - `open_messages.json`: the message for each error among them, the usage line and the
+///   help, as Python 3.14 words them at 80 columns (stage 2.4b, step 0);
+/// - `open_args_beyond.json`: 72 more command lines (clusters, quoting, digits of other
+///   scripts, what `repr` escapes), which were compared with the Python live until 2.4c;
+/// - `prefs_template.toml`: the template `ws open --prefs` wrote;
+/// - `open_picker_python.json`: what the Python's picker offered, previewed and opened in
+///   one fixture (Unix), compared live until 2.4c.
 #[test]
-fn the_parser_record_is_the_one_that_was_accepted() {
+fn the_records_of_the_python_are_the_ones_that_were_accepted() {
     use sha2::{Digest, Sha256};
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/open_args.json");
-    // (As git holds it: a Windows checkout may give the file CRLF line endings.)
-    let bytes: Vec<u8> = std::fs::read(file)
-        .unwrap()
-        .into_iter()
-        .filter(|byte| *byte != b'\r')
-        .collect();
-    let digest: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    assert_eq!(
-        digest, "9cc74d33490cfd5bfa3aaa30a8b1862aad9378ade2b5643ad151f1bc4b67a051",
-        "open_args.json is not the record accepted at stage 2.4a"
-    );
+    for (name, accepted) in [
+        (
+            "open_args.json",
+            "9cc74d33490cfd5bfa3aaa30a8b1862aad9378ade2b5643ad151f1bc4b67a051",
+        ),
+        (
+            "open_messages.json",
+            "598746c23a09da8929ea39702fd8c1d5bfdc7c70a694a92fb67f327610655373",
+        ),
+        (
+            "open_args_beyond.json",
+            "39b849dcbf548592fb3e56e6a24106169fc484faeb169998c599fec3c94bc03c",
+        ),
+        (
+            "prefs_template.toml",
+            "0f7eda523a9d33432e0ee54b10ca33ade4ac48354fbc28116719d2875ca79e5a",
+        ),
+        (
+            "open_picker_python.json",
+            "f7fb6dda00d9efc9b434d4dcdf07bd3b18b3666e3879f09f561ba847f26395ad",
+        ),
+    ] {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/phase2")
+            .join(name);
+        // (As git holds it: a Windows checkout may give the file CRLF line endings.)
+        let bytes: Vec<u8> = std::fs::read(file)
+            .unwrap()
+            .into_iter()
+            .filter(|byte| *byte != b'\r')
+            .collect();
+        let digest: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            digest, accepted,
+            "{name} is not the record that was accepted"
+        );
+    }
     assert_eq!(record("open_args.json").len(), 20477);
+}
+
+/// A record of the Python's, as text, whatever line endings the checkout gave it.
+fn kept(name: &str) -> String {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/phase2")
+        .join(name);
+    std::fs::read_to_string(file).unwrap().replace('\r', "")
 }
 
 /// What the Python's parser says for every command line it refuses, its usage line and
@@ -264,121 +307,42 @@ fn the_character_tables_are_the_pinned_pythons() {
     );
 }
 
-/// Command lines the record does not hold (clusters of one-letter options, values that
-/// need quoting in the message, words that are not ASCII), asked of the Python's parser
-/// now and of the Rust: the same answer, the message included. Only under the pinned
-/// Python, whose wording the messages are.
+/// Command lines the big record does not hold (clusters of one-letter options, values
+/// that need quoting in the message, words that are not ASCII, digits of other scripts,
+/// what `repr` escapes): what the Python's parser answered for each, the message included,
+/// and the Rust's the same. The answers are a record (`open_args_beyond.json`, written by
+/// `tests/support/open_args_beyond.py` under the pinned Python while that parser existed);
+/// until stage 2.4c they were asked of the Python at each run.
 #[test]
 fn the_whole_parser_agrees_with_the_python_beyond_the_record() {
     use ws::workspace::args::Parsed;
-    let Some(python) = python() else { return };
-    let version = std::process::Command::new(&python)
-        .args(["-c", "import sys; print('%d.%d' % sys.version_info[:2])"])
-        .output()
-        .unwrap();
-    if String::from_utf8_lossy(&version.stdout).trim() != "3.14" {
-        eprintln!("not the pinned Python (3.14): the extra command lines were not compared");
-        return;
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(&kept("open_args_beyond.json")).unwrap();
+    assert_eq!(cases.len(), 72);
+    let lines: Vec<Vec<String>> = cases
+        .iter()
+        .map(|case| serde_json::from_value(case["argv"].clone()).unwrap())
+        .collect();
+    let theirs: Vec<serde_json::Value> = cases.iter().map(|case| case["answer"].clone()).collect();
+    // The kinds of line it must hold, so that a record cut short is seen.
+    for must in [
+        vec!["-hx"],
+        vec!["--list=it's \"both\""],
+        vec!["-\u{967}"],
+        vec!["--list=a\u{e0001}b"],
+        vec!["", ""],
+    ] {
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.iter().map(String::as_str).eq(must.iter().copied())),
+            "{must:?} is not in the record"
+        );
     }
-    let lines: &[&[&str]] = &[
-        &["-hx"],
-        &["-h=x"],
-        &["-hh"],
-        &["-h-x"],
-        &["-xh"],
-        &["--=x"],
-        &["---"],
-        &["--"],
-        &["--list=it's"],
-        &["--list=say \"hi\""],
-        &["--list=it's \"both\""],
-        &["--cd=a\\b"],
-        &["--tab=caf\u{e9}"],
-        &["--names=\u{1f600}"],
-        &["--list=a\tb"],
-        &["--list=a\nb"],
-        &["--layout", "--", "x"],
-        &["--layout=--x"],
-        &["--layout=", "p"],
-        &["--run", "a b"],
-        &["--run", "-1"],
-        &["--run", "-.5"],
-        &["--run", "-x y"],
-        &["-1", "--list"],
-        &["-.5"],
-        &["-1x"],
-        &["- x"],
-        &["--unknown thing"],
-        &["--un=x y"],
-        &["caf\u{e9}", "--cd"],
-        &["p", "--", "--list"],
-        &["--", "p", "--list"],
-        &["p", "--"],
-        &["--", "p"],
-        &["--", "--"],
-        &["--", "--", "--"],
-        &["p", "q"],
-        &["p", "--cd", "q"],
-        &["--cd", "p", "--tab", "q", "r"],
-        &["--preview", "--prefs"],
-        &["--prefs", "--preview"],
-        &["--e", "hx", "--la", "dev", "--ru", "t", "p"],
-        &["--l=x"],
-        &["--pre=x"],
-        &["--h=x"],
-        &["--help=x"],
-        &["--he"],
-        &["-h", "--unknown"],
-        &["--unknown", "-h"],
-        &["--layout", "-h"],
-        &["x", "-h", "y", "z"],
-        &["--li", "--na", "--cd", "--t"],
-        &["--LIST"],
-        &["--list", "--list=x"],
-        &["--editor=a=b=c"],
-        &["--editor", ""],
-        &["", ""],
-        // A negative number is a positional, and a digit is one of any script (the
-        // independent review of the implementation: these were read as options).
-        &["-\u{967}"],
-        &["-\u{967}", "--list"],
-        &["-.\u{663}"],
-        &["-\u{ff11}x"],
-        &["--run", "-\u{ff11}"],
-        &["-\u{b2}"],
-        &["-\u{2460}"],
-        // What `repr` escapes: everything that is not printable, by its code point.
-        &["--list=a\u{200b}b"],
-        &["--list=a\u{a0}b"],
-        &["--list=a\u{2028}b"],
-        &["--list=a\u{e000}b"],
-        &["--list=a\u{e0001}b"],
-        &["--list=\u{ad}\u{7f}\u{1b}\u{85}"],
-        &["--list=\u{3000} \u{feff}"],
-        &["--list=\u{378}"],
-    ];
-    let code = "import sys, json, io, contextlib; sys.path.insert(0, sys.argv[1])\n\
-                import os; os.environ['COLUMNS'] = '80'; os.environ['NO_COLOR'] = '1'\n\
-                from wslib.cli import _open_parser\n\
-                out = []\n\
-                for argv in json.loads(sys.argv[2]):\n\
-                \x20   o, e = io.StringIO(), io.StringIO()\n\
-                \x20   with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):\n\
-                \x20       try:\n\
-                \x20           a = _open_parser().parse_args(argv)\n\
-                \x20           out.append([a.project, a.layout, a.editor, a.run, a.cd, a.tab, a.list, a.names, a.prefs, a.preview])\n\
-                \x20       except SystemExit as stop:\n\
-                \x20           out.append('help' if stop.code == 0 else e.getvalue().rsplit('ws open: error: ', 1)[1].rstrip('\\n'))\n\
-                print(json.dumps(out))\n";
-    let world = World::build("open-parser", "beyond", &isolated);
-    let asked = serde_json::to_string(lines).unwrap();
-    let theirs = world.python_code(&python, code, &[&asked]);
-    assert_eq!(theirs.code, 0, "{theirs:#?}");
-    let theirs: Vec<serde_json::Value> = serde_json::from_str(&theirs.out).unwrap();
-    assert_eq!(theirs.len(), lines.len());
     let mut wrong = Vec::new();
     for (argv, theirs) in lines.iter().zip(&theirs) {
-        let ours = args::parse(&words(argv));
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let ours = args::parse(&words(&argv));
         let same = match theirs {
             serde_json::Value::Array(v) => {
                 let text = |at: usize| v[at].as_str().map(str::to_string);
@@ -456,48 +420,13 @@ fn what_the_python_stops_on_or_carries_on_with_is_a_usage_error() {
 }
 
 /// What `ws open --prefs` writes for a first `projects.toml` is the Python's template,
-/// byte for byte, while there is a Python to have one.
+/// byte for byte: the record of it, now that the Python has none (stage 2.4c). The Python
+/// that is left (`ws resume`) still reads the file this makes, with a TOML 1.0 parser:
+/// `scripts/ws/tests/test_workspace.py` holds the same record to that.
 #[test]
 fn the_preferences_template_is_the_pythons() {
-    let Some(python) = python() else { return };
-    let world = World::build("open-prefs", "template", &isolated);
-    let theirs = world.python_code(
-        &python,
-        "import sys; sys.path.insert(0, sys.argv[1])\nfrom wslib import workspace\nsys.stdout.write(workspace.PREFS_TEMPLATE)\n",
-        &[],
-    );
-    assert_eq!(theirs.code, 0, "{theirs:#?}");
-    assert_eq!(ws::workspace::prefs::TEMPLATE, theirs.out);
+    assert_eq!(ws::workspace::prefs::TEMPLATE, kept("prefs_template.toml"));
     assert!(ws::workspace::prefs::TEMPLATE.is_ascii());
-}
-
-/// The message record is what the pinned Python says now (when that Python is the one at
-/// hand: under another version the wording differs and this says so instead of comparing).
-#[test]
-fn the_message_record_is_what_the_pinned_python_says() {
-    let Some(python) = python() else { return };
-    let version = std::process::Command::new(&python)
-        .args(["-c", "import sys; print('%d.%d' % sys.version_info[:2])"])
-        .output()
-        .unwrap();
-    if String::from_utf8_lossy(&version.stdout).trim() != "3.14" {
-        eprintln!("not the pinned Python (3.14): the message record was not compared");
-        return;
-    }
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/open_messages.py");
-    let checked = std::process::Command::new(&python)
-        .arg(script)
-        .arg("--check")
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .env("PYTHONUTF8", "1")
-        .output()
-        .unwrap();
-    assert!(
-        checked.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&checked.stdout),
-        String::from_utf8_lossy(&checked.stderr)
-    );
 }
 
 fn pristine(setup: &dyn Fn(&World)) -> Seen {
@@ -1305,31 +1234,61 @@ fn shapes(world: &World) {
 }
 
 /// The Python and the Rust, in one world: both only read it, one after the other, and the
-/// whole listing (every session name with its digits, every label, the order) is the same
-/// text. The world is as it was afterwards.
+/// two find the same projects and give each the same session name (digits included) and
+/// label. The world is as it was afterwards.
 #[test]
 fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
     let Some(python) = python() else { return };
     let world = World::build("open-identity", "both", &shapes);
     let before = world.binary_alone("zsh", &["--version"]).state;
+    // What the Python finds in this world, by its own discovery (which `ws resume` still
+    // uses): each project's session name, with its digits. The listing itself was the
+    // Python's until stage 2.4c and was compared whole here; its text and order are held
+    // by the records (`phase2.rs`, `open-ro-list-*`), and what is still asked live is
+    // that the two programs find the same projects and give each the same name.
+    let found = world.python_code(
+        &python,
+        "import sys, json; sys.path.insert(0, sys.argv[1])\n\
+         from wslib import workspace\n\
+         print(json.dumps(sorted([p.session, p.label] for p in workspace.discover())))\n",
+        &[],
+    );
+    assert_eq!(found.code, 0, "{found:#?}");
+    let found: Vec<(String, String)> = serde_json::from_str(&found.out).unwrap();
+    // (Nine everywhere, and on Unix the one reached through a link. The directory whose
+    // name begins with a dot is not found by looking under a root, here or by the
+    // Python: it is asked about by path below.)
+    assert!(found.len() >= if cfg!(unix) { 10 } else { 9 }, "{found:?}");
     for form in ["--list", "--names"] {
-        let theirs = world.python(&python, "zsh", &["open", form]);
         let ours = world.binary_alone("zsh", &["open", form]);
-        assert_eq!(theirs.code, 0, "{theirs:#?}");
         assert!(!ours.calls.contains_key("python-trap"));
+        assert_eq!((ours.code, ours.err.as_str()), (0, ""), "{form}");
         assert_eq!(
-            (ours.code, &ours.out, &ours.err),
-            (0, &theirs.out, &theirs.err),
-            "{form}"
+            ours.out.lines().count(),
+            found.len(),
+            "{form}: {}",
+            ours.out
         );
-        // (Nine everywhere, and on Unix the one reached through a link. The directory
-        // whose name begins with a dot is not found by looking under a root, here or by
-        // the Python: it is asked about by path below.)
-        assert!(
-            theirs.out.lines().count() >= if cfg!(unix) { 10 } else { 9 },
-            "{}",
-            theirs.out
-        );
+        if form == "--list" {
+            let mut listed: Vec<&str> = ours
+                .out
+                .lines()
+                .filter_map(|line| {
+                    line.split_whitespace()
+                        .find(|word| found.iter().any(|(session, _)| session == word))
+                })
+                .collect();
+            listed.sort_unstable();
+            let mut theirs: Vec<&str> = found.iter().map(|(session, _)| session.as_str()).collect();
+            theirs.sort_unstable();
+            assert_eq!(listed, theirs, "{}", ours.out);
+        } else {
+            let mut named: Vec<&str> = ours.out.lines().collect();
+            named.sort_unstable();
+            let mut theirs: Vec<&str> = found.iter().map(|(_, label)| label.as_str()).collect();
+            theirs.sort_unstable();
+            assert_eq!(named, theirs);
+        }
         assert_eq!(ours.state, before, "{form}: something was written");
     }
     // And each name, asked of the Python's own function for each path: the label it is
@@ -1847,11 +1806,10 @@ fn a_word_resolves_to_what_the_python_resolves_it_to() {
 /// numbered and its preview is `ws _preview <dir> <row>`: the row's project is read from
 /// a file the picker wrote under that number, and its preview is worked out then. What a
 /// person sees is what the Python's picker showed them: the same rows, the same preview
-/// for the row chosen (the Python's own, asked of the Python alone), and the same open.
+/// for the row chosen, and the same open (from the record of the Python's own).
 /// The picker's scratch directory is gone before anything is opened.
 #[test]
 fn the_picker_shows_what_the_pythons_showed_and_its_preview_is_by_row_number() {
-    let Some(python) = python() else { return };
     let setup = |world: &World| {
         isolated(world);
         world.project("home/projects/main");
@@ -1888,24 +1846,27 @@ fn the_picker_shows_what_the_pythons_showed_and_its_preview_is_by_row_number() {
         }
         out + rest
     };
-    let alone = World::build("open-picker", "python", &setup).python(&python, "zsh", &["open"]);
     let world = World::build("open-picker", "binary", &setup);
     let ours = world.binary_alone("zsh", &["open"]);
     assert!(!ours.calls.contains_key("python-trap"));
     let preview = "fzf (preview of the pick)";
     let rows = "fzf (rows offered)";
+    assert!(ours.calls.contains_key(preview), "{ours:#?}");
+    let shown = digits(&ours.calls[preview]);
     assert!(
-        alone.calls.contains_key(preview) && ours.calls.contains_key(preview),
-        "alone: {alone:#?}\nours: {ours:#?}"
+        shown.contains("branch:  feature/x") && shown.contains("  build            compile it"),
+        "{shown}"
     );
-    let theirs = digits(&alone.calls[preview]);
-    assert!(
-        theirs.contains("branch:  feature/x") && theirs.contains("  build            compile it"),
-        "{theirs}"
-    );
-    assert!(theirs.contains("editor: hx"), "{theirs}");
-    assert_eq!(digits(&ours.calls[preview]), theirs);
-    assert_eq!(ours.calls[rows], alone.calls[rows]);
+    assert!(shown.contains("editor: hx"), "{shown}");
+    // What the Python's picker showed for this same fixture, from the record of it (made
+    // on Unix, where its paths and words are these; until stage 2.4c the Python was asked
+    // at each run, on Windows too: there the listing's and the preview's text are still
+    // held by the Windows snapshots of `phase2.rs`).
+    let theirs: serde_json::Value = serde_json::from_str(&kept("open_picker_python.json")).unwrap();
+    if cfg!(unix) {
+        assert_eq!(shown, theirs["preview"].as_str().unwrap());
+        assert_eq!(ours.calls[rows], theirs["rows"].as_str().unwrap());
+    }
     // The preview is asked for by the row's number, of this binary: no path, no
     // interpreter, nothing a row itself says.
     let asked = &ours.calls["fzf"];
@@ -1922,10 +1883,24 @@ fn the_picker_shows_what_the_pythons_showed_and_its_preview_is_by_row_number() {
     }
     // What a person then saw and got is the same from both: the directory handed back,
     // the registry written.
-    assert_eq!(
-        (ours.code, digits(&ours.out), ours.hand_back.as_str()),
-        (alone.code, digits(&alone.out), alone.hand_back.as_str())
-    );
+    if cfg!(unix) {
+        assert_eq!(
+            (
+                i64::from(ours.code),
+                digits(&ours.out).as_str(),
+                ours.hand_back.as_str()
+            ),
+            (
+                theirs["code"].as_i64().unwrap(),
+                theirs["out"].as_str().unwrap(),
+                theirs["hand_back"].as_str().unwrap()
+            )
+        );
+        assert_eq!(ours.err, theirs["err"].as_str().unwrap());
+    } else {
+        assert_eq!(ours.code, 0, "{ours:#?}");
+        assert!(ours.hand_back.starts_with("cd\t"), "{ours:#?}");
+    }
     // The picker's scratch directory did not outlive it.
     assert!(
         !ours

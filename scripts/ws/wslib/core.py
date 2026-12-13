@@ -205,9 +205,10 @@ def self_argv(*args: str) -> list[str]:
 # too old to have one of these, which is told so. Every name here is in cli.rs's NATIVE or
 # ROUTES (scripts/lib/ws-ported.sh): a name joins this list when its Python is deleted,
 # after the binary that has it is pinned and deployed (`complete`: 0.1.12; `help`,
-# `actions`: 0.1.13; `health` and the routes `palette`, `_preview`, `usage`: 0.1.14).
+# `actions`: 0.1.13; `health` and the routes `palette`, `_preview`, `usage`: 0.1.14;
+# `open`: 0.1.16, which `ws resume` hands its openings to through `owned`).
 # (One line: scripts/lib/ws-ported.sh and the binary's own check-repo read it as text.)
-PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions", "health", "palette", "_preview", "usage"})
+PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions", "health", "palette", "_preview", "usage", "open"})
 # What puts this host's ws binary back, or brings it up to date.
 UPDATE = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
 # One more hand-off than any real chain has (the palette, a native command, fzf's preview).
@@ -222,11 +223,33 @@ def pointer() -> Path:
     return Path.home() / ".local" / "bin" / "ws"
 
 
+def owned(cmd: str, argv: list[str], said: str) -> int:
+    """Hand a route the ws binary owns (`cmd`: a name in BINARY_NATIVE or PORTED) to the
+    binary that serves it, with exactly `argv`, and return its exit status. Who serves it:
+
+    - The binary started this program and lists the route as its own (BINARY_NATIVE): it
+      goes back to that binary, which does not forward what it lists.
+    - The binary started this program, does not list the route, and this program no
+      longer has it (PORTED): that binary is too old to have it. Sending it there would
+      only bring it back here, and it is not quietly given to another binary on that
+      one's behalf: it stops, with the way to a newer one.
+    - No binary started this program (a shell opened before the wrappers switched still
+      runs ws.py itself): what this program no longer has goes to this host's active
+      binary, and with none there it fails with the way to get one.
+
+    Every hand-over in this program goes through here: the dispatcher's (cli.main) and
+    `ws resume`'s openings of a workspace. There is no Python to fall back to."""
+    if BINARY and cmd not in BINARY_NATIVE:
+        return die(f"{said} is the ws program's now, and the one that started this ({BINARY}) is "
+                   f"too old to have it: {UPDATE} brings it up to date", 127)
+    return native(argv, said)
+
+
 def native(argv: list[str], said: str) -> int:
     """Run what the ws binary owns there, with exactly these arguments (none, for the bare
     palette), and return its exit status: in the binary that started this program, or, when
     none did (a shell still running ws.py itself), in this host's active one. `said` names
-    it to a person. The one way Python reaches anything ported; cli.main is the only
+    it to a person. The one way Python reaches anything ported; `owned` is the only
     caller. There is nothing to fall back to: the Python has no copy of it. The environment
     goes on as it is (WS_OUT and WS_SHELL with it), so what the binary hands back to the
     shell reaches the wrapper that started this program."""
@@ -317,18 +340,6 @@ def _release_interrupt(held: object) -> None:
     """Put back what handled an interrupt before `_hold_interrupt`."""
     if held is not _NOT_HELD:
         signal.signal(signal.SIGINT, held)  # type: ignore[arg-type]
-
-
-def emit(kind: str, value: str) -> bool:
-    """Ask the calling shell's `ws` wrapper to do what a child process can't: `cd` (change
-    the shell's directory) or `insert` (put a command on the prompt for the user to run).
-    The wrapper passes a file in WS_OUT and reads it back; without one, say what to do."""
-    out = os.environ.get("WS_OUT")
-    if not out:
-        return False
-    with open(out, "a", encoding="utf-8") as fh:
-        fh.write(f"{kind}\t{value}\n")
-    return True
 
 
 def die(msg: str, code: int = 1) -> int:

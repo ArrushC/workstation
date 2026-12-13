@@ -270,7 +270,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   runs `hcs --new` (`ssh_again(argv, true)`), a reconnect keeps `hcs main`. Change them together
   (`test-ssh-launchers.ps1`, `check_wezterm_config`).
 - herdr-core draws nothing and passes OSC 52/7/2/777 through (measured); a terminal's environment is the core's, not
-  the caller's, so `ws open` types an editor export and `--run` into a new shell (`workspace._open_hc`). `HC_TERMINAL_ID`
+  the caller's, so `ws open` types an editor export and `--run` into a new shell (`plan::execute::hc_create`). `HC_TERMINAL_ID`
   marks "inside": no nested attach. `ws open` picks hc, then zellij (`workspace.mux`: `WS_MUX`, projects.toml `mux`);
   ws tests that fake zellij set `WS_MUX=zellij`.
 - Scrollback is `history_mb` (megabytes of a terminal's memory; no setting in lines, and none in the app), read when
@@ -374,9 +374,19 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
   (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to:
   `runs`/`bench`/`resume`/`backup`/`services`/`debug`. `open` is native, all of it, from 0.1.16
-  (stage 2.4b; `crates/ws/src/workspace/`): it is in `NATIVE` and `WS_NATIVE` and not yet in
-  `PORTED` (the Python keeps its `open` branch and all of `workspace.py` until 2.4c: `resume` calls
-  into them). Its parser is argparse's procedure for that one parser, held to the Python's answer
+  (stage 2.4b; `crates/ws/src/workspace/`), and its Python is gone (stage 2.4c: `open` is in
+  `PORTED`; `cli.py` has no parser or branch for it; `workspace.py` keeps only what `resume`,
+  `services` and `debug` use: discovery, `describe`, identity, `resolve`, the registry's reader
+  and writer, `mux`/`sessions`, `toplevel`, and nothing that opens, lays out, types, previews or
+  edits preferences). `ws resume` hands both of its openings to the binary through the one
+  hand-over (`core.owned`, which the dispatcher uses too): an explicit project is `open [--cd]
+  [--tab] -- <word>`; a picked row must be one of the rows offered and still a directory, and
+  goes as its absolute path, or as its session name when the path would resolve to an enclosing
+  worktree and exactly one discovered project answers to that name (`resume._word_for`: an
+  exact, unique match; never the general resolver's partial, directory or zoxide steps);
+  otherwise nothing is opened. The binary resolves the word again itself: two lookups until
+  `resume` is native, which must pass the selected project straight to `plan::validate`. Never give `open` a Python
+  fallback. Its parser is argparse's procedure for that one parser, held to the Python's answer
   for 20,477 command lines and its message for 12,834 (`tests/fixtures/phase2/open_args.json`,
   never rewritten: its digest is pinned; `open_messages.json`, written by `tests/support/open_messages.py`
   under the pinned Python only); the help and usage text are fixed (3.14 at 80 columns) and are
@@ -407,8 +417,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   never guessed. `workspace/unicode.rs` is generated (`tests/support/unicode_tables.py`). Windows: a path is
   opened only inside `identity::windows_boundary` (local drive, under 260 UTF-16 units, not asked
   for as `\\?\`). The Python's behaviour is on record (`tests/open_reference.rs`: 136 cases,
-  `fixtures/phase2/open_reference/*.snap` written only by `WS_BLESS_REFERENCE=1` from the
-  Python; `expectation()` says for each whether the Rust is held to the record or to a decision
+  `fixtures/phase2/open_reference/*.snap`, written by the Python while it had `open` and frozen
+  since 2.4c: `the_records_are_the_ones_the_python_wrote` and
+  `the_records_of_the_python_are_the_ones_that_were_accepted` hold every record to a digest, and
+  nothing can regenerate them; `expectation()` says for each whether the Rust is held to the record or to a decision
   of the owner's that the record is marked against). An
   workspace command (`open`, `resume`) is started by a test only from a world closed off from the
   machine: `World::refuse_unless_isolated` (`tests/support/worlds.rs`, called by the one function

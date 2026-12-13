@@ -153,10 +153,12 @@ if [ -n "$WSPY" ]; then
   ln -sfn "$ROOT" "$HOMEDIR/.config/mise" # WORKSTATION_REPO, as on Windows
   # The active copy, where config.nu looks for it. With WS_BIN, a script that starts that
   # binary (never a link to it: nothing here may write through to the binary), telling it
-  # which Python and ws.py to forward to. Without, a stand-in that hands every command to
-  # this tree's ws.py: enough for what the Python serves (open), and the checks of what
-  # only the binary has (the dotfile commands, completion, the cheatsheet) are skipped and
-  # counted.
+  # which Python and ws.py to forward to. Without, a stand-in: `open <words> <dir>` (the
+  # binary's own since 0.1.16, its Python gone) hands back a `cd` to its last word the way
+  # the binary does (one line, `cd<TAB><dir>`, in the file WS_OUT names), which is all the
+  # shell's own part of it needs; everything else goes to this tree's ws.py. The checks of
+  # what only the binary has (the dotfile commands, completion, the cheatsheet, an open
+  # that is refused) are skipped and counted.
   mkdir -p "$LOCALAPPDATA/workstation/bin"
   # Either way it first records the arguments it was started with, each as [argument], when
   # WS_ARGS names a file: what Nushell's completion hands it is checked below.
@@ -164,7 +166,7 @@ if [ -n "$WSPY" ]; then
   if [ -n "${WS_BIN:-}" ]; then
     printf '#!/bin/sh\n%s\nWS_PYTHON="%s" WS_FORWARD_SCRIPT="%s/scripts/ws/ws.py" exec "%s" "$@"\n' "$RECORD" "$WSPY" "$ROOT" "$WS_BIN" >"$LOCALAPPDATA/workstation/bin/ws.exe"
   else
-    printf '#!/bin/sh\n%s\nWS_SELF="$0" WS_NATIVE="" exec "%s" "%s/scripts/ws/ws.py" "$@"\n' "$RECORD" "$WSPY" "$ROOT" >"$LOCALAPPDATA/workstation/bin/ws.exe"
+    printf '#!/bin/sh\n%s\nif [ "${1:-}" = open ]; then for last in "$@"; do :; done; printf "cd\\t%%s\\n" "$last" >"$WS_OUT"; exit 0; fi\nWS_SELF="$0" WS_NATIVE="" exec "%s" "%s/scripts/ws/ws.py" "$@"\n' "$RECORD" "$WSPY" "$ROOT" >"$LOCALAPPDATA/workstation/bin/ws.exe"
   fi
   chmod +x "$LOCALAPPDATA/workstation/bin/ws.exe"
   : >"$LOG"

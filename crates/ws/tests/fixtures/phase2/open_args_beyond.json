@@ -1,0 +1,789 @@
+[
+ {
+  "argv": [
+   "-hx"
+  ],
+  "answer": "help"
+ },
+ {
+  "argv": [
+   "-h=x"
+  ],
+  "answer": "argument -h/--help: ignored explicit argument 'x'"
+ },
+ {
+  "argv": [
+   "-hh"
+  ],
+  "answer": "help"
+ },
+ {
+  "argv": [
+   "-h-x"
+  ],
+  "answer": "argument -h/--help: ignored explicit argument '-x'"
+ },
+ {
+  "argv": [
+   "-xh"
+  ],
+  "answer": "unrecognized arguments: -xh"
+ },
+ {
+  "argv": [
+   "--=x"
+  ],
+  "answer": "ambiguous option: --=x could match --help, --layout, --editor, --run, --cd, --tab, --list, --names, --prefs, --preview"
+ },
+ {
+  "argv": [
+   "---"
+  ],
+  "answer": "unrecognized arguments: ---"
+ },
+ {
+  "argv": [
+   "--"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--list=it's"
+  ],
+  "answer": "argument --list: ignored explicit argument \"it's\""
+ },
+ {
+  "argv": [
+   "--list=say \"hi\""
+  ],
+  "answer": "argument --list: ignored explicit argument 'say \"hi\"'"
+ },
+ {
+  "argv": [
+   "--list=it's \"both\""
+  ],
+  "answer": "argument --list: ignored explicit argument 'it\\'s \"both\"'"
+ },
+ {
+  "argv": [
+   "--cd=a\\b"
+  ],
+  "answer": "argument --cd: ignored explicit argument 'a\\\\b'"
+ },
+ {
+  "argv": [
+   "--tab=caf\u00e9"
+  ],
+  "answer": "argument --tab: ignored explicit argument 'caf\u00e9'"
+ },
+ {
+  "argv": [
+   "--names=\ud83d\ude00"
+  ],
+  "answer": "argument --names: ignored explicit argument '\ud83d\ude00'"
+ },
+ {
+  "argv": [
+   "--list=a\tb"
+  ],
+  "answer": "argument --list: ignored explicit argument 'a\\tb'"
+ },
+ {
+  "argv": [
+   "--list=a\nb"
+  ],
+  "answer": "argument --list: ignored explicit argument 'a\\nb'"
+ },
+ {
+  "argv": [
+   "--layout",
+   "--",
+   "x"
+  ],
+  "answer": "argument --layout: expected one argument"
+ },
+ {
+  "argv": [
+   "--layout=--x"
+  ],
+  "answer": [
+   null,
+   "--x",
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--layout=",
+   "p"
+  ],
+  "answer": [
+   "p",
+   "",
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--run",
+   "a b"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   "a b",
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--run",
+   "-1"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   "-1",
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--run",
+   "-.5"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   "-.5",
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--run",
+   "-x y"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   "-x y",
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "-1",
+   "--list"
+  ],
+  "answer": [
+   "-1",
+   null,
+   null,
+   null,
+   false,
+   false,
+   true,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "-.5"
+  ],
+  "answer": [
+   "-.5",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "-1x"
+  ],
+  "answer": [
+   "-1x",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "- x"
+  ],
+  "answer": [
+   "- x",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--unknown thing"
+  ],
+  "answer": [
+   "--unknown thing",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--un=x y"
+  ],
+  "answer": [
+   "--un=x y",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "caf\u00e9",
+   "--cd"
+  ],
+  "answer": [
+   "caf\u00e9",
+   null,
+   null,
+   null,
+   true,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "p",
+   "--",
+   "--list"
+  ],
+  "answer": "unrecognized arguments: --list"
+ },
+ {
+  "argv": [
+   "--",
+   "p",
+   "--list"
+  ],
+  "answer": "unrecognized arguments: --list"
+ },
+ {
+  "argv": [
+   "p",
+   "--"
+  ],
+  "answer": [
+   "p",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--",
+   "p"
+  ],
+  "answer": [
+   "p",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--",
+   "--"
+  ],
+  "answer": [
+   "--",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--",
+   "--",
+   "--"
+  ],
+  "answer": "unrecognized arguments: --"
+ },
+ {
+  "argv": [
+   "p",
+   "q"
+  ],
+  "answer": "unrecognized arguments: q"
+ },
+ {
+  "argv": [
+   "p",
+   "--cd",
+   "q"
+  ],
+  "answer": "unrecognized arguments: q"
+ },
+ {
+  "argv": [
+   "--cd",
+   "p",
+   "--tab",
+   "q",
+   "r"
+  ],
+  "answer": "unrecognized arguments: q r"
+ },
+ {
+  "argv": [
+   "--preview",
+   "--prefs"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   true,
+   true
+  ]
+ },
+ {
+  "argv": [
+   "--prefs",
+   "--preview"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   true,
+   true
+  ]
+ },
+ {
+  "argv": [
+   "--e",
+   "hx",
+   "--la",
+   "dev",
+   "--ru",
+   "t",
+   "p"
+  ],
+  "answer": [
+   "p",
+   "dev",
+   "hx",
+   "t",
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--l=x"
+  ],
+  "answer": "ambiguous option: --l=x could match --layout, --list"
+ },
+ {
+  "argv": [
+   "--pre=x"
+  ],
+  "answer": "ambiguous option: --pre=x could match --prefs, --preview"
+ },
+ {
+  "argv": [
+   "--h=x"
+  ],
+  "answer": "argument -h/--help: ignored explicit argument 'x'"
+ },
+ {
+  "argv": [
+   "--help=x"
+  ],
+  "answer": "argument -h/--help: ignored explicit argument 'x'"
+ },
+ {
+  "argv": [
+   "--he"
+  ],
+  "answer": "help"
+ },
+ {
+  "argv": [
+   "-h",
+   "--unknown"
+  ],
+  "answer": "help"
+ },
+ {
+  "argv": [
+   "--unknown",
+   "-h"
+  ],
+  "answer": "help"
+ },
+ {
+  "argv": [
+   "--layout",
+   "-h"
+  ],
+  "answer": "argument --layout: expected one argument"
+ },
+ {
+  "argv": [
+   "x",
+   "-h",
+   "y",
+   "z"
+  ],
+  "answer": "help"
+ },
+ {
+  "argv": [
+   "--li",
+   "--na",
+   "--cd",
+   "--t"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   null,
+   true,
+   true,
+   true,
+   true,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--LIST"
+  ],
+  "answer": "unrecognized arguments: --LIST"
+ },
+ {
+  "argv": [
+   "--list",
+   "--list=x"
+  ],
+  "answer": "argument --list: ignored explicit argument 'x'"
+ },
+ {
+  "argv": [
+   "--editor=a=b=c"
+  ],
+  "answer": [
+   null,
+   null,
+   "a=b=c",
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--editor",
+   ""
+  ],
+  "answer": [
+   null,
+   null,
+   "",
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "",
+   ""
+  ],
+  "answer": "unrecognized arguments: "
+ },
+ {
+  "argv": [
+   "-\u0967"
+  ],
+  "answer": [
+   "-\u0967",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "-\u0967",
+   "--list"
+  ],
+  "answer": [
+   "-\u0967",
+   null,
+   null,
+   null,
+   false,
+   false,
+   true,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "-.\u0663"
+  ],
+  "answer": [
+   "-.\u0663",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "-\uff11x"
+  ],
+  "answer": [
+   "-\uff11x",
+   null,
+   null,
+   null,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "--run",
+   "-\uff11"
+  ],
+  "answer": [
+   null,
+   null,
+   null,
+   "-\uff11",
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "argv": [
+   "-\u00b2"
+  ],
+  "answer": "unrecognized arguments: -\u00b2"
+ },
+ {
+  "argv": [
+   "-\u2460"
+  ],
+  "answer": "unrecognized arguments: -\u2460"
+ },
+ {
+  "argv": [
+   "--list=a\u200bb"
+  ],
+  "answer": "argument --list: ignored explicit argument 'a\\u200bb'"
+ },
+ {
+  "argv": [
+   "--list=a\u00a0b"
+  ],
+  "answer": "argument --list: ignored explicit argument 'a\\xa0b'"
+ },
+ {
+  "argv": [
+   "--list=a\u2028b"
+  ],
+  "answer": "argument --list: ignored explicit argument 'a\\u2028b'"
+ },
+ {
+  "argv": [
+   "--list=a\ue000b"
+  ],
+  "answer": "argument --list: ignored explicit argument 'a\\ue000b'"
+ },
+ {
+  "argv": [
+   "--list=a\udb40\udc01b"
+  ],
+  "answer": "argument --list: ignored explicit argument 'a\\U000e0001b'"
+ },
+ {
+  "argv": [
+   "--list=\u00ad\u007f\u001b\u0085"
+  ],
+  "answer": "argument --list: ignored explicit argument '\\xad\\x7f\\x1b\\x85'"
+ },
+ {
+  "argv": [
+   "--list=\u3000 \ufeff"
+  ],
+  "answer": "argument --list: ignored explicit argument '\\u3000 \\ufeff'"
+ },
+ {
+  "argv": [
+   "--list=\u0378"
+  ],
+  "answer": "argument --list: ignored explicit argument '\\u0378'"
+ }
+]

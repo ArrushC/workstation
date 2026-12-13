@@ -1,9 +1,13 @@
-"""Recent workspace context, using the existing workspace discovery and opener."""
+"""Recent workspace context: what was opened, unfinished work, notes and failed runs, from
+the workspace discovery and registry this package keeps. Opening a workspace is the ws
+binary's (`ws open`, native from 0.1.16): both ways this command opens one hand it over
+(`_open`), and nothing here creates, attaches to or changes directory itself."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from . import core, history, ui, workspace
@@ -42,6 +46,65 @@ def rows() -> list[dict]:
     return sorted(result, key=lambda r: r["opened"], reverse=True)
 
 
+def _open(words: list[str]) -> int:
+    """`ws open <words>` in the ws binary, through the one hand-over there is (`core.owned`):
+    the binary that started this program when it has `open`, a refusal naming the update
+    when it is too old to, this host's active binary for a shell that still runs ws.py
+    itself. The environment goes on as it is, so the `cd` the binary hands back reaches the
+    shell function that started `ws resume`; the exit status is the binary's."""
+    return core.owned("open", ["open", *words], "ws open")
+
+
+def _word_for(path: Path) -> str | None:
+    """The word that makes `ws open` open exactly the directory `path`, or None when there is
+    none. Worked out here from what is on disk and what discovery finds, never by asking the
+    general resolver: its partial matches, its "a directory of that name here" and its
+    zoxide lookup are ways of guessing at a word a person typed, and none of them is
+    evidence that a word names this row.
+
+    - Its path, when the directory is its own worktree's top or lies in no repository:
+      `ws open <path>` opens the worktree a path lies in, so the path names it only then.
+    - Its session name, for a directory recorded as a workspace of its own inside another
+      worktree (an entry older than the repository around it, say): only when exactly one
+      discovered project answers to that name by any of the three things `ws open` matches
+      a name against exactly (a label, a directory's name, a session name), and that one
+      is this directory.
+
+    The binary resolves the word again by itself, from its own look at the disk, zoxide and
+    the registry, a moment later: this check and that resolution are two lookups, and
+    something that changes discovery or the registry between them can make them differ.
+    That window stays while `resume` is Python and `open` is the binary's."""
+    real = os.path.realpath(path)
+    top = workspace._project_root(path.resolve()) or path.resolve()
+    if os.path.realpath(top) == real:
+        return str(path)
+    name = workspace.describe(path).session
+    low = name.lower()
+    exact = [p for p in workspace.discover() if low in (p.label.lower(), p.path.name.lower(), p.session.lower())]
+    if len(exact) == 1 and os.path.realpath(exact[0].path) == real:
+        return name
+    return None
+
+
+def _open_picked(chosen: list[str], offered: list[str], flags: list[str]) -> int:
+    """Open the row a person picked: one of the rows that were offered, and exactly the
+    directory it names. What the picker answers is never taken for a search word or for a
+    path nobody was shown: an answer that is no offered row, a directory that has gone
+    since the list was made, and a directory `ws open` cannot be told exactly, are each
+    said and nothing is opened."""
+    if len(chosen) != 1 or chosen[0] not in offered:
+        return core.die("the picker answered with something that is not one of the rows it was given; "
+                        "nothing was opened")
+    path = Path(chosen[0])
+    if not path.is_dir():
+        return core.die(f"{path} is no longer a directory; nothing was opened")
+    word = _word_for(path)
+    if word is None:
+        return core.die(f"ws open has no word that names exactly {path} (it lies inside another worktree, and "
+                        "its own name is not one discovered project's alone); nothing was opened")
+    return _open([*flags, "--", word])
+
+
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="ws resume", description="Recent projects, unfinished work, notes and failed runs.")
     p.add_argument("project", nargs="?")
@@ -61,11 +124,11 @@ def main(argv: list[str]) -> int:
         workspace.remember(project)
         print(f"Note saved for {project.label}")
         return 0
+    flags = [*(["--cd"] if a.cd else []), *(["--tab"] if a.tab else [])]
     if a.project:
-        from .cli import _open_parser
-
-        return workspace.main(_open_parser().parse_args(
-            [a.project, *(["--cd"] if a.cd else []), *(["--tab"] if a.tab else [])]))
+        # The word as it was given, whole and after `--`: `ws open` resolves it (a name, a
+        # session name, a path), and a word beginning with `-` is still the project.
+        return _open([*flags, "--", a.project])
     items = rows()
     if a.json:
         print(json.dumps(items, indent=2))
@@ -76,7 +139,7 @@ def main(argv: list[str]) -> int:
     if not a.list and core.interactive() and core.which("fzf"):
         pick = ui.fzf(lines, prompt="resume>", header="Enter: reopen workspace; notes: ws resume <project> --note TEXT")
         if pick:
-            return workspace.open_project(workspace.describe(Path(pick.ids[0])), cd_only=a.cd, tab=a.tab)
+            return _open_picked(pick.ids, [r["path"] for r in items], flags)
     else:
         print("\n".join(lines) or "No recent projects. Open one with ws open <path>.")
         if core.which("pueue"):

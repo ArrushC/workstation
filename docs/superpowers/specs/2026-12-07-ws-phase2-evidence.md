@@ -4868,3 +4868,244 @@ scratch directories is a real herdr-core terminal; step 15 ends it.
 
 Not asked for: a task typed successfully on Linux (it needs the shell setting), and
 zellij (not installed).
+
+## Stage 2.4b accepted (2026-12-13)
+
+The owner accepted stage 2.4b and `ws` 0.1.16 on the three hosts. The manual checklist
+above was **performed by the owner personally**, not by this work and not by any
+automated test: all 21 checks, with no failure, none skipped and nothing unexpected.
+
+| Where | Checks passed |
+|---|---|
+| Windows, PowerShell 7 | 6 of 6 |
+| Windows, Nushell | 5 of 5 |
+| Windows Terminal, WezTerm and the fallback | 3 of 3 |
+| WSL, herdr-core | 7 of 7 |
+
+As the owner reported them: real workspace creation, the terminal's identity, attaching,
+no startup command executed on an attach, cleanup, the refusal where the shell is not
+established, and the scratch registry left as it was, all passed. This is also the first
+observation of `hc run --json` against a real herdr-core, made by the owner, and it passed.
+
+## Stage 2.4c: the Python's `open` removed (repository only) (2026-12-13)
+
+PR #234, authorised by the owner with the acceptance above. No release: the binary
+stays 0.1.16 and the pin with it; nothing under `crates/ws/src`, no manifest, lock,
+toolchain, release workflow, configuration, dotfile or registry schema is changed.
+Stage 2.5 is not started.
+
+### The audit, and what was removed
+
+`ws open` has been the binary's alone since 0.1.16. What the Python still had of it:
+
+| File | Before | After | Removed |
+|---|---|---|---|
+| `wslib/workspace.py` | 673 lines | 315 | `open_project`, `_exec`, `_open_hc`, `_fallback`, `_pick`, `main` (the command), `preview`, `_state_words`, `project_tasks`, `startup_commands`, `inject`, `layout_file`, `kdl_str`, `project_prefs`, `ordered`, `_neg`, `state_of`, `PREFS_TEMPLATE`, `DEFAULT_LAYOUT` |
+| `wslib/cli.py` | 126 | 88 | `_open_parser` and the dispatcher's `open` branch (and `argparse` with them) |
+| `wslib/core.py` | 336 | 347 | `emit` (the `cd` hand-back; its last caller was the directory form of `open`). Added: `open` in `PORTED`; `owned` |
+| `wslib/resume.py` | 85 | 136 | its two calls into the removed code. Added: `_open`, `_word_for`, `_open_picked` |
+
+The package as a whole: 420 lines removed and about 100 added (the hand-over and its
+checks in `resume.py`, `owned` in `core.py`). `SUBCOMMANDS` and `COMPLETED` are as they
+were, name for name.
+
+Kept in `workspace.py`, each with who still calls it:
+
+| Kept | Called by |
+|---|---|
+| `Project`, `describe`, `session_name`, `_gitdir`, `linked_worktrees` | `resume` (rows, notes), `discover` |
+| `toplevel` | `resume`, `services` and `debug` (`workflows.py`), `_project_root` |
+| `discover`, `zoxide_dirs`, `_project_root`, `_children`, `roots`, `load_prefs`, `prefs_path`, `MARKERS` | `resume` (rows, notes, the picked row's name) |
+| `resolve` | `resume --note`, and the check of a picked row |
+| `load_registry`, `remember`, `registry_path` | `resume` (times; a note records the project) |
+| `mux`, `sessions` | `resume` (the state beside each row) |
+| `hc_name` | no caller in the Python: kept as the identity herdr-core is given, which the Rust tests compare with |
+
+Left as they were though nothing reads them now: `Project.score` and `Project.sources`
+(set by discovery; the ordering that read them was `open`'s), and `ui.choose`, which had
+no caller before this stage either.
+
+### `ws resume`'s two openings
+
+Before, an explicit project went through the Python's own parser and `open`; a picked
+row was opened directly as `describe(<that path>)`. Both now go to the binary through
+one hand-over, `core.owned("open", …)`, which is the decision the dispatcher makes for
+every route the binary owns, moved into a function the two share: back to the binary
+that started this program when it lists `open`; **refused, naming the update, when that
+binary is too old to have it** (never handed to the active binary on its behalf, never
+looped, and there is no Python to fall back to); the active binary for a shell that
+still runs `ws.py` itself, or the update when there is none. `native()` is untouched
+(the interrupt handling with it); the hand-off count still bounds it; `WS_OUT` and
+`WS_SHELL` go on in the environment; the exit status is the binary's.
+
+- **An explicit project:** `ws resume <word> [--cd] [--tab]` is `ws open [--cd] [--tab]
+  -- <word>`: the word whole, after `--`.
+- **A picked row:** what the picker answers must be exactly one of the rows that were
+  offered, and still a directory; then the word is chosen so that `ws open` opens that
+  directory and no other (below); otherwise nothing is opened and the reason is said.
+
+**The identity question the owner raised.** A row's path given to `ws open` is resolved
+to the worktree it lies in. Established with the released 0.1.16, in isolation
+(a scratch world, `--cd` only):
+
+| The row names | `ws open -- <its absolute path>` opens | |
+|---|---|---|
+| a repository's root; a linked worktree; a name with a space, a letter that is not ASCII, a leading dash; a directory in no repository | that directory, recorded under its own session name | the same identity |
+| a directory **nested in another repository** and recorded as a workspace of its own | the enclosing repository | **a different identity** |
+| the same nested directory, by its session name (`ws open -- <name>`) | the nested directory | the same identity |
+| a path that has gone, whose text is inside other projects' paths | nothing at once: the word is taken for a search | not acceptable for a pick |
+
+So the released interface can name the row, and no production change is needed: a row
+goes as its absolute path when it is its own worktree's top or lies in no repository,
+and as its session name when it is nested in another worktree and that name is one
+discovered project's alone. A row that neither names is refused with the reason; a
+directory that has gone since the list was made is refused and never becomes a search
+word.
+
+**How the name is established (corrected at the owner's review of `7805d0a`).** The
+first version asked the Python's general resolver whether the session name resolved to
+the row. That resolver also answers by a partial match, by a directory of that name and
+by zoxide: ways of guessing at a typed word, none of them evidence that a name is this
+row's. `_word_for` now asks it nothing. The name is handed over only when exactly one
+discovered project answers to it by any of the three things `ws open` matches a name
+against exactly (a label, a directory's name, a session name, compared without case)
+and that one is the row; a second project called that by any of the three is a
+collision and nothing is opened.
+`test_only_an_exact_unique_match_lets_a_name_stand_for_a_nested_row` holds it: the
+resolver and zoxide are traps that are never reached; a project that only partially
+matches the name and leads to the very same directory (which the old check accepted)
+does not authorise it; nor does zoxide knowing the directory; a collision by label and
+one by directory name each refuse. Put back, the old check fails that test.
+
+**What this does not guarantee.** The Python decides the word from its own look at the
+disk, zoxide and the registry; the binary then resolves that word again, by itself, a
+moment later. They are two lookups. If discovery or the registry changes between them
+(a project of the same name appears, the directory is replaced, an entry is rewritten)
+the binary can resolve the word to something else, or to nothing. So what is held is
+that the hand-over is made only for a word that named exactly the picked row when it
+was checked, not that the binary opens that row whatever happens meanwhile. The owner
+accepted this as a limitation of the time in which `resume` is Python and `open` is
+the binary's. It ends with native `resume` (stage 2.6), which must pass the selected
+project itself into the shared, validated execution path and make no second lookup
+(recorded in the plan).
+
+### Deliberate differences
+
+| Before | Now |
+|---|---|
+| `ws resume -- -x` gave the word to the Python's `open` parser, which rejected it as an option | `-x` is the project's word (it goes after `--`) |
+| a picked row was opened as its path whatever it was | a row whose directory has gone, an answer that is no offered row, and a nested row that no word names alone, are each refused, with the reason |
+| a row whose path holds a tab was opened by the part before the tab | refused as "not one of the rows" (the picker's answer is the part before the tab, which no row is) |
+| a directory in no repository reached through a link was recorded under the linked spelling | under its resolved path (the same directory and the same session name) |
+| started by a binary too old for `open`: opened by the Python | refused (127), after the pick for the picker route. In practice that binary refuses the pinned tree before it forwards anything |
+| every opening had the Python's behaviour | the binary's: the approved safety behaviour of 2.4b (registry evidence for an attach, by address, refusals before effects) applies to what `ws resume` opens |
+
+### Records and regression coverage
+
+**No accepted record changed.** `git diff --stat` for the fixtures shows three files
+added and none modified; every record is now also held to a digest, because the Python
+that could have rewritten them is gone:
+
+| Records | Held by |
+|---|---|
+| 199 transcripts of the Python's `open` (`open_reference/*.snap`), 173 snapshots (`snapshots/open-*.snap`), `registry_reference.json`, `dev-layout.kdl` | `the_records_are_the_ones_the_python_wrote` (a digest of names and contents) |
+| `open_args.json`, `open_messages.json` and the three new records | `the_records_of_the_python_are_the_ones_that_were_accepted` |
+
+New records, each written from the Python before it was removed (the pinned 3.14, the
+tree at `eeb3f8d`): `open_args_beyond.json` (72 command lines and the parser's answers),
+`prefs_template.toml` (the template), `open_picker_python.json` (what its picker
+offered, previewed and opened in one fixture, on Unix).
+
+Every live comparison with the deleted Python, and what holds its guarantee now:
+
+| Was | Now |
+|---|---|
+| `phase2.rs`: 88 `open-*` cases, the binary against the Python at each run | the same 88 cases against the 173 snapshots the Python wrote (`open` joins `RECORDED`; `none_of_the_open_cases_or_their_records_has_been_dropped` counts both). The session-digit settling and the allowance for the TOML parser's wording are the ones the live comparison had |
+| `open_reference.rs` `the_python_opens_as_its_records_say`: the Python replayed against its own 135 Unix and 64 Windows records | removed with the Python; what it guarded (the records are the Python's, unchanged) is the digest. The binary is still held to every record |
+| `open.rs`: 72 extra command lines asked of the Python's parser | the same 72 against the record |
+| `open.rs`: the message record regenerated and compared | removed; the record is held to its digest |
+| `open.rs`: the preferences template against the Python's constant | against the record |
+| `open.rs`: the picker's rows, preview and open against the Python's picker | against the record, **on Unix**. On Windows this equality is no longer made (no record was made there); the Windows listing and preview texts are still held by the Windows snapshots, and the picker's own assertions (by row number, one row read back, the scratch directory gone) run on both |
+| `open.rs`: the whole listing against the Python's listing | the same projects, session names (digits included) and labels, asked live of the Python's `discover`, which is kept; the listing's text and order are held by the snapshots |
+| `test_fzf.py`: the Python's picker with real fzf at a terminal | the binary's picker, the same test (`@needs_binary`) |
+
+The eleven Python tests of the removed code, and the test that holds each guarantee:
+
+| Removed | Held by |
+|---|---|
+| `test_inject_into_the_dev_layout` | `open_layout.rs` `a_layout_is_transformed_as_the_python_transformed_it`, `words_are_written_as_kdl_strings` |
+| `test_create_attach_resurrect` | reference `zellij-create`, `zellij-attach-running`, `zellij-resurrect-exited`; `attaching_and_resurrecting_cannot_start_anything` |
+| `test_inside_zellij_switches` | reference `zellij-inside-switch`, `zellij-inside-create` |
+| `test_prefs_editor_layout_and_opt_in_startup` | reference `zellij-create-startup`, `zellij-layout-preference`; `a_zellij_session_is_created_with_its_layout_and_nothing_else_starts_anything` |
+| `test_the_editor_survives_the_panes_shell_startup` | **had no Rust equivalent** (found here and by the reviewer): kept, as a test of the binary among stand-ins (`test_workspace.py` `OpenKeepsItsPromisesToTheShell`) |
+| `test_project_config_is_never_run` | **had none either**: kept the same way |
+| `test_hc_creates_then_attaches` | reference `hc-create-editor-and-task`, `hc-attach`; `a_herdr_core_shell_is_made_then_typed_into_by_its_address_then_attached` |
+| `test_hc_from_inside_a_terminal` | reference `hc-already-in-it`, `hc-inside-another-terminal` |
+| `test_no_mux_changes_directory`, `test_cd_fallback` | reference `cd-no-mux`, `mux-named-and-not-installed`, `cd-flag` |
+| `test_list` | `phase2.rs` `open-ro-list-*` |
+
+Added (`test_commands.py` `ResumeOpens`, 13 tests): an explicit project's exact argv
+(spaces, a quote, a leading dash, both flags); every kind of picked row; the nested row
+by its name, and refused when the name is another project's too; cancellation; eight
+malformed answers, none opened; a directory gone after the list; a binary too old for
+`open`, refused on both routes; a shell from before the wrappers reaching the active
+binary, and the update named when there is none; the hand-off bound; listing, JSON and
+notes handing nothing over; that nothing in the package opens a workspace any more; and
+the same two routes with **the released binary itself** in place of the recorder
+(`--cd`: the directory handed back and the registry entry, the nested row recorded as
+itself). Also: the dispatcher refuses `open` for a binary that lists what 0.1.15 listed;
+the six forwarded commands are still served here whoever asks; an old shell function
+still reaches the binary for every ported command, `open` now among them.
+
+`scripts/lib/ws-ported.sh` (lint) read a one-line `SUBCOMMANDS` on into whatever
+followed it, which is now `ROUTES`: it ends a declaration where it ends, with a case in
+its own tests. The Nushell test's binary-less stand-in sent `open --cd` to the Python:
+it now hands the directory back the way the binary does.
+
+### Results
+
+| | |
+|---|---|
+| Rust, WSL | 28 test binaries, 536 tests, none failed; fmt; clippy for the host and Windows targets |
+| Python and Nushell, through the **released** 0.1.16 | 119 Python tests and 56 Nushell checks, nothing skipped |
+| Lint | passes |
+| The released 0.1.16's gate on this tree | "ws 0.1.16 can operate"; 0.1.15 refuses it (older than the pin), as it should |
+| Release state | `duplicate`: no release input changed, nothing to publish |
+| CI at `1958f83` | every check passes. Rust natively on Windows (the image without `unzip`, through the corrected setup): 28 test binaries, 498 tests, none failed. Rust on Linux: 28 binaries, 536 tests; then the Python suite (118 tests) and Nushell's 56 checks through the binary just built, nothing skipped. `version-rule`, invariants, templates, `windows-http` and the three pinned-binary jobs pass. At the first push (`3bf4e58`) the `templates` job failed on the Nushell stand-in (above); everything else passed |
+
+### Independent review
+
+A reviewer with no part in the work, given the diff, the owner's requirements and the
+safety rules. It ran the suites in its own copy, reproduced one failure, and proved six
+of the new assertions by mutating the production Python (each mutation made a named
+test fail), and two of the snapshots by changing them. Verdict: **"acceptable with named
+small corrections"**; "I could not make a pick open a directory other than the row's."
+
+| Finding | Resolution |
+|---|---|
+| High: the Nushell test's binary-less stand-in still sent `open --cd` to the Python (CI's `templates` job fails) | found in CI at the same time; the stand-in hands the `cd` back itself |
+| Medium: two removed Python tests had no Rust equivalent (the editor through the shells' startup files; a project's own files never run) | both kept as tests of the binary |
+| Stale text in the README, `CLAUDE.md` and a test's comment | corrected |
+| `core.emit` lost its last caller | removed |
+| Differences not stated (a too-old binary refuses after the pick; an ambiguous nested row is refused; a path with a tab; a linked non-repository row) | stated above; the README says a row is refused when no word names it alone |
+| No Python test drove the real binary with these arguments | `test_the_real_binary_opens_what_was_asked_for_and_what_was_picked` |
+
+The owner's review of `7805d0a` then required the nested row's name to be established by
+an exact, unique match and not through the general resolver (above). That correction was
+not reviewed by another reviewer: it is one function, and its test fails on the old code.
+| The Windows half of the picker equality is gone | stated above |
+
+It confirmed: all six surviving commands import and run; no reference to a removed name
+is left outside the provenance scripts; `owned` is a literal move of the dispatcher's
+two lines; no loop, no fallback, the depth bound and the environment kept; nothing in
+the release boundary changed; the fixtures' diff is three added files.
+
+### Limits
+
+- A picked row is checked by the Python and resolved again by the binary: two lookups,
+  with a window between them (above), until `resume` is native.
+- The picker's equality with the Python's is on Unix only.
+- `ws resume`'s refusal for a too-old binary comes after the pick; that state is not
+  reachable with released binaries, which refuse the pinned tree first.
+- `Project.score`, `Project.sources` and `ui.choose` are unread and left.
+- The registry is still not locked (the follow-up after 2.6 stands).
