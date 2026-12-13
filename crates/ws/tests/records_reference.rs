@@ -147,6 +147,9 @@ struct Facts {
     platform: String,
     /// The pid of a process of this test's that has ended and been waited for.
     dead: u32,
+    /// That process, kept: on Windows its number is not given to another process while
+    /// this handle is open (seen in CI: without it, a `ws` started later had the number).
+    _gone: std::sync::Mutex<Child>,
 }
 
 fn facts() -> Option<&'static Facts> {
@@ -177,6 +180,7 @@ fn facts() -> Option<&'static Facts> {
                 host,
                 platform,
                 dead,
+                _gone: std::sync::Mutex::new(gone),
             })
         })
         .as_ref()
