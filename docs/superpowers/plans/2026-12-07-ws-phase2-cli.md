@@ -1065,7 +1065,7 @@ worlds. No speculative optimisation.
   running; Windows `tasklist` path.
 - Measure: `ws runs list`, `ws runs start -- true` (the overhead added to a command).
 
-### 2.5: the plan (for the owner's decisions; **no production Rust until it is approved**)
+### 2.5: the plan (approved by the owner on 2026-12-13 with the decisions and amendments in L, which supersede the text of A to K where they differ; **only step 0 is authorised: references, tests and documentation, no production Rust**)
 
 Authorised for planning only (2026-12-13), target 0.1.17. Read from the tree at
 `05db09f`. What is measured is said to be; everything else is from reading the Python.
@@ -1344,6 +1344,156 @@ picker; `bench`; the routing.
 Not in 2.5: `resume` (2.6), which keeps reading the store through `history.py`; any
 change to the record schema (H6); a lock (there is nothing shared to lock); a redesign
 of the benchmark scripts; a process supervisor beyond the one child of D.
+
+#### L. The owner's decisions and amendments (2026-12-13)
+
+The owner approved the architecture and the target, 0.1.17. Where this section and the
+text above differ, this section is what is to be built.
+
+**The decisions.**
+
+| # | Decided |
+|---|---|
+| H1 | The existing identifier format, a 48-bit suffix and exclusive directory creation, from the standard library. `RandomState` is not a contractual cryptographic randomness API and is not to be described as one; these identifiers are not security credentials; the exclusive `mkdir` is what makes a record unique. **Three creation attempts in total**, retrying only `AlreadyExists`; any other error is returned at once; an existing record directory is never reused |
+| H2 | The native platform description, with legacy compatibility **conservatively**: the original strings stay in the records as they are; only the **recognised** legacy Python libc suffix is set aside, and only where a legacy record is compared with a native one: text after `-with-` is not stripped in general. A real difference of operating system, kernel, architecture or host is never hidden. Where a comparison rests on ignoring the interpreter's suffix it says so, and does not imply the two environments were identical. Host-name equivalence and the Windows platform string are measured on the three hosts in step 0 |
+| H3 | Both hyperfine formats are read: the legacy top-level statistics and hyperfine 2.0's `summary.time_wall_clock`. Field names, units and number forms are established from real recorded outputs. `results[0]` is kept whole; existing records are not migrated and no statistic is made up. A measurement that is invalid, not finite or otherwise unusable is refused with a clear message; a zero baseline does not divide by zero. Where records of different hyperfine formats or versions are compared, the possible difference of method is said; the warning that this is not a significance test stays |
+| H4 | `setsid` on Unix: the Python's separate session |
+| H5 | `libc` as a direct, Unix-only dependency: its maintained declarations, no hand-declared signal structures |
+| H6 | The record schema is kept; pid reuse and host-name limits are documented. **Required for stage 2.6:** design a stronger identity for the supervisor, compatible with the records that exist |
+| H7 | The generated Unicode case-folding table, held to the pinned Python's. Lower-casing for `list`'s query and full case folding for `search` stay two different things |
+| H8 | Numbered picker rows, native preview, validated selection |
+| H9 | A separate reference PR; one release, 0.1.17, with `runs` and `bench`; then a repository-only cleanup |
+
+**Persistence and failure ordering.** Paths, the identifier format, member order,
+indentation, ASCII escaping, timestamp precision, the trailing newline, number forms and
+Unix permissions are preserved, with the existing serializer and filesystem primitives
+where practical. Moving shared JSON or path helpers must not change the accepted
+workspace registry's behaviour: its regression suite is run. Then:
+
+- The first save of the record and the exclusive creation of `output.log` both succeed
+  before a workload is started. No workload starts twice.
+- If `output.log` cannot be written or flushed once the workload is running, the journal
+  failure is reported and the owned workload is safely stopped: it does not go on
+  running unrecorded. A broken **stdout** pipe is a different thing: capture goes on
+  into the log.
+- A failed final save is visible. A non-zero child status is preserved; if the child
+  succeeded and the required record could not be saved, the command returns non-zero,
+  not success. The child's observed status is kept wherever it can be persisted
+  faithfully.
+- Incomplete record directories and interrupted records are documented. No automatic
+  cleanup or repair of historical data.
+
+**Process lifecycle.** The one-child model is accepted with its cancellation and cleanup
+made explicit. This is not authorisation for a general-purpose supervisor: if closing a
+containment gap needs substantial new machinery or a material change to how a normal
+workload behaves, that decision is presented separately. The accepted Python
+forwarding interrupt bridge is not touched.
+
+- *Unix.* The separate session and the inherited stdin stay. Notification from the
+  signal handler is signal-safe: no allocation, no lock, nothing complex in the
+  handler. A blocking read of the output must not keep an interrupt from being
+  handled. Interruption is handled during spawn, output streaming, waiting and
+  finalisation. Signals go only to the process or group this invocation established;
+  never to a recycled process identity or an unverified group. Five seconds of grace,
+  then escalation where needed.
+- *Windows.* The existing Job Object infrastructure where it suits, accounting for the
+  race between spawning and assigning and for a failed assignment; a job assigned after
+  the spawn is not claimed to hold descendants made before it. A console handler that
+  merely discards interrupts is not reused where the supervisor must act on them.
+  Successful completion, interruption, a failed wait and failed containment stay
+  distinct. Background processes a workload leaves on purpose after completing
+  normally are preserved where the existing behaviour permits them.
+- *Both.* stdout and stderr are combined without changing their bytes. No deadlock when
+  the child writes nothing, writes a great deal, or a descendant keeps an inherited
+  pipe open; cancellation stays bounded even then. A process whose termination cannot
+  be established is reported. Output already captured is kept. Records are finalised
+  only with truthful status. Nothing is promised about SIGKILL, power loss or the like.
+  Detached descendants are documented as a containment limit unless their termination
+  is really established.
+
+**Exit statuses and liveness.**
+
+- A child ended by a Unix signal: the Python stores the **negative** signal number in
+  `exit_code` and returns **128 plus** the number to the shell. Both are preserved, as
+  two different things. A Ctrl-C the supervisor handled is recorded and returned as 130.
+- Windows: full process exit codes are kept distinct from Unix signal-derived statuses;
+  a non-zero result is never truncated to success.
+- The recorded pid is the supervisor's.
+- A pid that is invalid, zero, negative or out of range is refused **before** any
+  operating-system call; a zero or negative value from a record is never passed to
+  `kill`, not even with signal 0. Liveness is asked only for records that are running
+  and of this host.
+- Windows: an exited process is told from an active one through a proper handle and
+  query; a process that really exited with the code `STILL_ACTIVE` is not taken for a
+  running one; every handle is closed.
+- What permission-denied and an indeterminate answer mean is documented. Pid reuse is
+  tested as the known limit of the schema it is, not as proof of ownership.
+
+**Rerun, records and the picker.**
+
+- The recorded `argv` is a vector, never a rebuilt command line. Dropping one leading
+  `--` belongs to parsing `runs start`: a recorded `argv` loses nothing on rerun.
+- A record's members are validated before they are used to start anything: a malformed
+  `argv`, a working directory that is not one, an argument that cannot be represented,
+  are refused; a different command is never started in their place.
+- Read-only commands meet damaged or incomplete records and logs without a panic and
+  without writing. When a record is skipped, and when one asked for by name is refused,
+  is defined.
+- The picker accepts one offered, numbered row and an action it supports: Enter shows,
+  Ctrl-R reruns. A malformed, multi-row or unoffered answer and an unexpected key are
+  refused. The selected record's identity is kept: a record that has gone is not looked
+  for again as a prefix or as `latest`. The native preview is confined to its scratch
+  data and the offered record.
+- No automated test starts a real recorded workload.
+
+**`bench`.** hyperfine's shell-command semantics, the exact command argument, `--runs`
+and `--warmup` are preserved. Numeric bounds and overflow are checked before a record
+is made. A non-zero hyperfine exit never produces a successful result. If hyperfine
+exits 0 and its export is missing, malformed or without the expected result, that is a
+command-level failure: the observed exit status and the fact that no usable result was
+recorded are both kept, and no misleading successful measurement is left. Interruption
+and finalisation are established for `bench run` as for `runs start`. The benchmark
+scripts keep their containment rules, with the narrow extension planned (G); and since
+a `runs start` or `rerun` child is in a session of its own, ending the outer benchmark
+process group is **not** containment of it: the isolated harness accounts for the
+workloads it started by itself. The harness is not redesigned without a concrete
+blocker presented for approval.
+
+**Step 0, in addition to I.** Parser precedence, argument errors and help for every
+form of `runs` and `bench`; exact bytes for binary output, mixed streams, a missing
+final newline and Windows newlines; normal completion, a child ended by a signal and an
+interrupt the supervisor handled, as three cases; a child that cannot be started, a log
+that cannot be written, a final save that fails; cancelling a silent child and one whose
+descendant holds the output pipe; a child that exits leaving a background process on
+purpose; malformed, incomplete and foreign-host records; invalid pids; host-name
+equivalence on WSL, RHEL and Windows; legacy and hyperfine 2.0 result records, malformed
+exports and zero baselines; rerun's argument boundaries and a missing working directory;
+the exact Unix permissions and record-creation rules; the Python `resume` reading a
+record that is running and then finished.
+
+Step 0 records what the **Python** does. Rust regressions and mixed Python and Rust
+verification belong to the implementation. A behaviour that is unsafe or was decided
+against is marked so in its record, not blessed as a requirement. No existing workspace
+or earlier-stage fixture is changed. Every process a test starts is uniquely
+identified and the test's own, with time and containment limits independent of what is
+under test; nothing is ever ended by name or by command-line pattern. External tools
+and project workloads are stand-ins: no live project command, no live session
+operation, no automated live key press.
+
+**Performance.** The workloads of J are accepted. Native storage and process-management
+overhead are kept apart from git's start, the workload, terminal handling and
+hyperfine's timing; outputs and state changes are shown equivalent before anything is
+timed; `runs start` is timed only with a harmless, controlled workload in a fully
+isolated world. No speculative optimisation, no change of output semantics, no relaxing
+of persistence for a number. Released, cross-platform measurements come after
+deployment.
+
+**Boundary.** After this plan is merged and `main` verified: step 0 only, presented for
+the owner's review and separate merge decision. No production Rust before the
+references are accepted; no release, deployment or host configuration change. Stage 2.6
+is not started. Still recorded and required: the registry lock after 2.6, the direct
+passing of the selected project by native `resume`, and (H6) a stronger supervisor
+identity designed in 2.6.
 
 ### 2.6 `resume`, `backup`, `services`, `debug` (release)
 
