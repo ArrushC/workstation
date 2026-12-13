@@ -1,0 +1,5 @@
+# ws "runs" "list"
+# not a requirement on the Rust: the Python gives this value to the operating system as a process to ask after. Decided: a pid that is invalid, zero, negative or out of range is refused before any operating-system call, and such a record is not running
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaaa1	    running     0.0s   job  <ROOT>/home/work

@@ -1,5 +1,6 @@
 # ws "runs" "start" "--" "<PY>" "<W>" "who:child" "flood:8192" "linger"
 # with a limit on the size of any file ws writes (RLIMIT_FSIZE)
+# not a requirement on the Rust: the Python records and returns 127, the placeholder it started with, for a command that ran and that it killed without grace, and its message does not name the log. Decided: the journal failure is reported, the owned workload is safely stopped, and records are finalised only with truthful status
 exit: 127
 --- stdout
 ws runs: <id 1>

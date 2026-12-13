@@ -25,7 +25,9 @@
 //! signals only that group, which the test made and whose leader it holds unreaped. The
 //! workloads are the test's own script: each ends when the test says so and ends by
 //! itself after 30 seconds whatever happens; the test asks after them by pid **and** start
-//! time and never ends anything by name. Every start has a deadline of its own.
+//! time and never ends anything by name. Every start of `ws` and of a workload has a
+//! deadline of its own (the small questions asked of the interpreter itself, what it
+//! calls this machine, a signal sent, a record checked, are plain waits).
 
 #[path = "support/worlds.rs"]
 mod worlds;
@@ -605,7 +607,7 @@ fn tasklist(world: &World) {
     world.write(
         "fake/tasklist.rules",
         &format!(
-            "PID eq {}\ttasklist.live\t0\n\ttasklist.none\t0\n",
+            "PID eq {} /FO\ttasklist.live\t0\n\ttasklist.none\t0\n",
             std::process::id()
         ),
     );
@@ -815,6 +817,12 @@ fn pid_text(world: &World) {
 }
 fn pid_number_as_text(world: &World) {
     pid(world, "\"<DEAD>\"");
+}
+fn pid_live_as_text(world: &World) {
+    pid(world, "\"<LIVE>\"");
+}
+fn pid_live_fraction(world: &World) {
+    pid(world, "<LIVE>.9");
 }
 fn pid_fraction(world: &World) {
     pid(world, "<DEAD>.9");
@@ -1162,6 +1170,11 @@ const TRACEBACK: &str = "the Python ends in a traceback. Decided: read-only comm
 const H3: &str = "the Python reads only the legacy top-level statistics, so a record made with the pinned hyperfine (2.0) has no mean it can find. Decided (H3): both formats are read";
 const UNUSABLE: &str = "decided (H3): a measurement that is invalid, not finite or otherwise unusable is refused with a clear message";
 const ONE_SPOILS_ALL: &str = "one record's member makes the whole listing fail. Decided: read-only commands meet damaged or incomplete records without a panic and without writing, and when a record is skipped is defined";
+const BROKEN_PIPE: &str = "the Python ends with status 120 and the interpreter's complaint about its stdout, not with the command's status (which the record does keep). Decided: a broken stdout pipe is not a failure of the journal; capture goes on into the log, and a non-zero child status is preserved";
+const LOG_FAILED: &str = "the Python records and returns 127, the placeholder it started with, for a command that ran and that it killed without grace, and its message does not name the log. Decided: the journal failure is reported, the owned workload is safely stopped, and records are finalised only with truthful status";
+const SPLIT: &str = "the Python shows a text argv as its characters. Decided: a malformed argv is never read as another command; what a read-only command shows for such a record is to be defined";
+const MEMBER: &str = "a missing member is reported as its bare name, in one case after the comparison was printed. Decided: a record asked for by name that cannot be used is refused with a clear message";
+const WAITS: &str = "the Python waits for as long as anything holds the output open: a descendant that never closes it would hold ws for good. Decided: no deadlock when a descendant keeps an inherited pipe open; that it waits here is not the requirement";
 const UNOFFERED: &str = "decided (H8): the picker accepts one offered, numbered row and an action it supports; a malformed, multi-row or unoffered answer and an unexpected key are refused, and the selected record is not looked for again as a prefix or as latest";
 const NO_RESULT: &str = "the Python reports the failure but leaves the record saying `running` (shown as interrupted), with no exit status. Decided: the observed exit status and the fact that no usable result was recorded are both kept, and no misleading successful measurement is left";
 
@@ -1304,7 +1317,8 @@ const CASES: &[Case] = &[
     )
     .on(On::Linux)
     .act(Act::FileLimit(2048))
-    .then(&[&["runs", "show", "latest"]]),
+    .then(&[&["runs", "show", "latest"]])
+    .not_required(LOG_FAILED),
     case(
         "start-the-reader-goes-away",
         &[
@@ -1314,7 +1328,8 @@ const CASES: &[Case] = &[
         start_workload,
     )
     .on(On::Unix)
-    .act(Act::ReaderLeaves),
+    .act(Act::ReaderLeaves)
+    .not_required(BROKEN_PIPE),
     // --- runs start: interruption, with held processes ---
     case("interrupt", W_READY, start_workload)
         .on(On::Linux)
@@ -1374,7 +1389,7 @@ const CASES: &[Case] = &[
         .on(On::Linux)
         .act(Act::Terminate(Until::Logged(8)))
         .then(&[&["runs", "list"], &["runs", "show", "latest"]])
-        .not_required("SIGTERM ends the Python where it stands: the record says `running` for good and the workload goes on, unrecorded. Decided: signals other than an interrupt are not promised (nothing is promised about SIGKILL or the like), but a record is finalised only with truthful status; what the Rust does on SIGTERM is its own decision to record"),
+        .not_required("SIGTERM ends the Python where it stands: the record says `running` for good and the workload goes on, unrecorded. Not decided: section L promises nothing about SIGKILL and the like and does not speak of SIGTERM, which can be caught; what the Rust does on it is a question for the owner, and records are finalised only with truthful status"),
     case("kill", W_READY, start_workload)
         .on(On::Linux)
         .act(Act::Kill(Until::Logged(8)))
@@ -1387,7 +1402,8 @@ const CASES: &[Case] = &[
         ],
         start_workload,
     )
-    .on(On::Linux),
+    .on(On::Linux)
+    .not_required(WAITS),
     case(
         "the-child-leaves-a-background-process",
         &[
@@ -1419,7 +1435,8 @@ const CASES: &[Case] = &[
         .not_required(REBUILT),
     case("rerun-argv-holds-a-list", &["runs", "rerun", "latest"], rerun_argv_nested)
         .not_required(REBUILT),
-    case("rerun-argv-holds-a-nul", &["runs", "rerun", "latest"], rerun_argv_nul),
+    case("rerun-argv-holds-a-nul", &["runs", "rerun", "latest"], rerun_argv_nul)
+    .not_required(REBUILT),
     case("rerun-argv-not-unicode", &["runs", "rerun", "latest"], rerun_argv_surrogate)
         .on(On::Unix),
     case("rerun-no-argv", &["runs", "rerun", "latest"], rerun_no_argv).not_required(TRACEBACK),
@@ -1445,7 +1462,8 @@ const CASES: &[Case] = &[
     case("list-damaged", &["runs", "list"], damaged),
     case("list-record-without-argv", &["runs", "list"], one_no_argv).not_required(TRACEBACK),
     case("list-record-without-cwd", &["runs", "list"], one_no_cwd).not_required(TRACEBACK),
-    case("list-argv-is-text", &["runs", "list"], one_argv_text),
+    case("list-argv-is-text", &["runs", "list"], one_argv_text)
+    .not_required(SPLIT),
     case("list-argv-holds-numbers", &["runs", "list"], one_argv_numbers).not_required(TRACEBACK),
     case("list-duration-is-text", &["runs", "list"], one_duration_text).not_required(ONE_SPOILS_ALL),
     case("list-duration-is-null", &["runs", "list"], one_duration_null).not_required(TRACEBACK),
@@ -1460,6 +1478,10 @@ const CASES: &[Case] = &[
     case("pid-text", &["runs", "list"], pid_text),
     case("pid-a-number-as-text", &["runs", "list"], pid_number_as_text),
     case("pid-a-fraction", &["runs", "list"], pid_fraction),
+    case("pid-of-a-live-process-as-text", &["runs", "list"], pid_live_as_text)
+        .not_required(UNSAFE_PID),
+    case("pid-of-a-live-process-as-a-fraction", &["runs", "list"], pid_live_fraction)
+        .not_required(UNSAFE_PID),
     case("pid-beyond-any-pid", &["runs", "list"], pid_huge).not_required(TRACEBACK),
     case("pid-beyond-32-bits", &["runs", "list"], pid_beyond_32_bits).not_required(TRACEBACK),
     case("pid-null", &["runs", "list"], pid_null).not_required(TRACEBACK),
@@ -1487,7 +1509,8 @@ const CASES: &[Case] = &[
     case("show-log-is-a-directory", &["runs", "show", "latest"], one_log_a_directory),
     case("show-record-without-argv", &["runs", "show", "latest"], one_no_argv)
         .not_required(TRACEBACK),
-    case("show-argv-is-text", &["runs", "show", "latest"], one_argv_text),
+    case("show-argv-is-text", &["runs", "show", "latest"], one_argv_text)
+    .not_required(SPLIT),
     case("show-two-alike-latest", &["runs", "show", "latest"], two_alike),
     // --- search ---
     case("search", &["runs", "search", "failed"], several),
@@ -1596,7 +1619,7 @@ const CASES: &[Case] = &[
     case("bench-list", &["bench", "list"], benches).not_required(H3),
     case("bench-list-json", &["bench", "list", "--json"], benches),
     case("bench-list-record-without-command", &["bench", "list"], bench_no_command)
-        .not_required(TRACEBACK),
+        .not_required(ONE_SPOILS_ALL),
     case("bench-list-mean-is-text", &["bench", "list"], bench_mean_text).not_required(UNUSABLE),
     case("bench-list-result-is-text", &["bench", "list"], bench_result_text)
         .not_required(TRACEBACK),
@@ -1633,8 +1656,10 @@ const CASES: &[Case] = &[
     case("compare-result-is-text", &["bench", "compare", "20260101"], compare_result_text)
         .not_required(UNUSABLE),
     case("compare-no-stddev", &["bench", "compare", "20260101"], compare_no_stddev),
-    case("compare-record-without-host", &["bench", "compare", "20260101"], compare_no_host),
-    case("compare-record-without-revision", &["bench", "compare", "20260101"], compare_no_revision),
+    case("compare-record-without-host", &["bench", "compare", "20260101"], compare_no_host)
+    .not_required(MEMBER),
+    case("compare-record-without-revision", &["bench", "compare", "20260101"], compare_no_revision)
+    .not_required(MEMBER),
     case("compare-ambiguous", &["bench", "compare", "2026"], compare_alike),
     case("compare-no-such", &["bench", "compare", "2027"], compare_alike),
     case("compare-none", &["bench", "compare", "latest"], none),
@@ -2033,7 +2058,7 @@ impl Hidden<'_> {
             let pid = pid.to_string();
             for (before, after) in [
                 ("\"", "\""),
-                ("PID eq ", ""),
+                ("PID eq ", "\t"),
                 ("\": ", ".9"),
                 ("\",\"", "\""),
             ] {

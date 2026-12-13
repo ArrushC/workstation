@@ -47,6 +47,8 @@ LIMIT = 30
 
 def limit():
     if hasattr(signal, "alarm"):
+        # (Its default action, whatever this process was started with.)
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
         signal.alarm(LIMIT)
     else:
         timer = threading.Timer(LIMIT, lambda: os._exit(99))

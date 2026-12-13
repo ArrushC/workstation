@@ -1,6 +1,6 @@
 # ws "runs" "start" "--" "<PY>" "<W>" "on-int:polite" "out:started\\n" "who:child" "ready" "linger" "out:finished\\n"
 # SIGTERM to ws alone
-# not a requirement on the Rust: SIGTERM ends the Python where it stands: the record says `running` for good and the workload goes on, unrecorded. Decided: signals other than an interrupt are not promised (nothing is promised about SIGKILL or the like), but a record is finalised only with truthful status; what the Rust does on SIGTERM is its own decision to record
+# not a requirement on the Rust: SIGTERM ends the Python where it stands: the record says `running` for good and the workload goes on, unrecorded. Not decided: section L promises nothing about SIGKILL and the like and does not speak of SIGTERM, which can be caught; what the Rust does on it is a question for the owner, and records are finalised only with truthful status
 ended by a signal: 15
 --- stdout
 ws runs: <id 1>

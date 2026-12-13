@@ -1,5 +1,6 @@
 # ws "runs" "start" "--" "<PY>" "<W>" "out:first\\n" "who:child" "ready" "linger" "out:second\\n" "exit:5"
 # the reader of ws's stdout goes away after the workload's first line
+# not a requirement on the Rust: the Python ends with status 120 and the interpreter's complaint about its stdout, not with the command's status (which the record does keep). Decided: a broken stdout pipe is not a failure of the journal; capture goes on into the log, and a non-zero child status is preserved
 --- what the reader had read when it went away
 ws runs: <id 1>
 first

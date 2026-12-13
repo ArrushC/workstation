@@ -1,4 +1,5 @@
 # ws "bench" "compare" "20260101"
+# not a requirement on the Rust: a missing member is reported as its bare name, in one case after the comparison was printed. Decided: a record asked for by name that cannot be used is refused with a clear message
 exit: 1
 --- stderr
 ws: 'host'
