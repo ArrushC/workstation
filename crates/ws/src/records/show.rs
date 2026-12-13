@@ -29,6 +29,13 @@ pub fn die(message: &str, code: u8) -> std::process::ExitCode {
     std::process::ExitCode::from(code)
 }
 
+/// `ws: <message>` on stderr, without ending anything.
+pub fn warn(message: &str) {
+    let mut err = io::stderr().lock();
+    let _ = write!(err, "ws: {message}{NL}");
+    let _ = err.flush();
+}
+
 /// A value as the Python's `str()` writes it.
 pub fn python_str(value: &Json) -> String {
     match value {

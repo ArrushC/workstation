@@ -7,6 +7,8 @@
 //!   `lower()` makes ASCII (`runs list <query>`), generated from the pinned Python.
 //! - `show`: values, line endings and failures, written as the Python writes them.
 //! - `runs`: the command `ws runs`.
+//! - `signals`, `supervise`: the one command a run or benchmark starts, watched until it
+//!   ends, interrupts acted on, its status recorded truthfully.
 //! - `store`: where records are, how one is made (an exclusive directory, its name the
 //!   time and a suffix), saved (whole, by a temporary file and a rename, 0600) and read
 //!   back (strictly: what cannot be read is said to be so and never taken for another).
@@ -26,4 +28,6 @@ pub mod context;
 pub mod live;
 pub mod runs;
 pub mod show;
+pub mod signals;
 pub mod store;
+pub mod supervise;

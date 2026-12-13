@@ -16,6 +16,7 @@ use super::casefold;
 use super::live::{self, Live};
 use super::show::{self, NL, die, python_str};
 use super::store::{self, Kind, Record};
+use super::{context, signals, supervise};
 use crate::core::json::{self, Json};
 use crate::core::process::shell_join;
 
@@ -41,7 +42,19 @@ pub fn main(words: &[std::ffi::OsString]) -> ExitCode {
         Some("show") => show_record(&root, namespace.text("id").unwrap_or_default()),
         Some("search") => search(&root, &namespace),
         Some("list") => list(&root, &namespace),
-        Some(other) => Err(Failure::Said(format!("{other}: not this program's yet"))),
+        Some("start") => {
+            let argv = match namespace.get("command") {
+                args::Value::List(words) => words.clone(),
+                _ => Vec::new(),
+            };
+            let label = namespace.text("label").unwrap_or_default().to_string();
+            return match std::env::current_dir() {
+                Ok(cwd) => start(argv, &cwd, label, true, &root),
+                Err(error) => die(&error.to_string(), 1),
+            };
+        }
+        Some("rerun") => return rerun(&root, namespace.text("id").unwrap_or_default()),
+        Some(other) => Err(Failure::Said(format!("{other}: no such action"))),
         None => list(&root, &namespace),
     };
     match ran {
@@ -271,4 +284,234 @@ fn search(root: &Path, namespace: &Namespace) -> Result<ExitCode, Failure> {
     }
     out.flush()?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// A whole exit status as this process's own: one byte where it fits, the whole 32 bits
+/// on Windows (where a status beyond a byte is a status of its own, `0xC000013A`).
+fn leave(code: i64) -> ExitCode {
+    match u8::try_from(code) {
+        Ok(byte) => ExitCode::from(byte),
+        Err(_) => {
+            let _ = io::stdout().flush();
+            std::process::exit(code as i32)
+        }
+    }
+}
+
+/// `ws runs rerun <id>`: the recorded command, as it was recorded, in its recorded
+/// directory with its recorded label. What a record holds is checked before anything is
+/// made or started: a command that is not a list of text, a label that is not text, a
+/// directory that is not text, are refused, and nothing else is run in their place (the
+/// owner's decisions L and N.4). A leading `--` in the recorded command is the command's
+/// (only `start`'s own command line drops one).
+fn rerun(root: &Path, ident: &str) -> ExitCode {
+    let entries = store::entries(root);
+    let record = match store::find(Kind::Runs, &entries, ident) {
+        Ok(record) => record,
+        Err(message) => return die(&message, 1),
+    };
+    let refuse = |what: &str| {
+        die(
+            &format!("{}: the record's {what}; nothing was started", record.id),
+            1,
+        )
+    };
+    let Some(argv) = show::texts(record.get("argv")) else {
+        return refuse("command (argv) is not a list of text");
+    };
+    let label = match record.get("label") {
+        None => String::new(),
+        Some(Json::String(label)) => label.clone(),
+        Some(_) => return refuse("label is not text"),
+    };
+    let Some(cwd) = record.text("cwd") else {
+        return refuse("working directory (cwd) is not text");
+    };
+    if !python_path(cwd).is_absolute() {
+        return refuse("working directory (cwd) is not an absolute path");
+    }
+    start(argv, &python_path(cwd), label, false, root)
+}
+
+/// `ws runs start [--label L] [--] <command>`, and a rerun's start.
+fn start(
+    mut argv: Vec<String>,
+    cwd: &Path,
+    label: String,
+    from_line: bool,
+    root: &Path,
+) -> ExitCode {
+    if from_line && argv.first().map(String::as_str) == Some("--") {
+        argv.remove(0);
+    }
+    if argv.is_empty() {
+        return die(
+            "supply a command after --, for example: ws runs start -- mise run test",
+            2,
+        );
+    }
+    if argv.iter().any(|word| word.contains('\0')) {
+        return die(
+            "an argument of the command holds a NUL character, which no program can be \
+             given; nothing was started",
+            1,
+        );
+    }
+    if !cwd.is_dir() {
+        return die(
+            &format!("working directory no longer exists: {}", cwd.display()),
+            1,
+        );
+    }
+    if let Err(why) = signals::catch() {
+        show::warn(&format!(
+            "interrupts could not be caught ({why}): an interrupt may leave this run's record \
+             unfinished"
+        ));
+    }
+    let place = match context::place(cwd) {
+        Ok(place) => place,
+        Err(message) => return die(&format!("{message}; nothing was started"), 1),
+    };
+    if let Some(signal) = signals::noted() {
+        return die("interrupted; nothing was started", signal.status() as u8);
+    }
+    let made = match store::create(root) {
+        Ok(made) => made,
+        Err(not_made) => return die(&not_made.said(), 1),
+    };
+    let mut record = Json::Object(context::with_git(place, cwd));
+    record.set("id", Json::text(&made.id));
+    record.set(
+        "argv",
+        Json::Array(argv.iter().map(|word| Json::text(word.as_str())).collect()),
+    );
+    record.set("label", Json::text(label));
+    record.set("pid", Json::Number(std::process::id().to_string()));
+    record.set("status", Json::text("running"));
+    if let Err(error) = store::save(&made.dir, &record) {
+        let temp = made
+            .dir
+            .join(format!(".record.json.ws-tmp-{}", std::process::id()));
+        return die(&show::os_error(&error, &temp), 1);
+    }
+    {
+        let mut out = io::stdout().lock();
+        let _ = write!(out, "ws runs: {}{NL}", made.id);
+        let _ = out.flush();
+    }
+    let started = std::time::Instant::now();
+    let log_path = made.dir.join("output.log");
+    let supervised = match open_log(&log_path) {
+        Ok(mut log) => supervise::run_captured(&argv, cwd, &mut log, &log_path),
+        Err(error) => supervise::Supervised {
+            recorded: Some(127),
+            returned: 127,
+            error: Some(show::os_error(&error, &log_path)),
+            said: Vec::new(),
+            showing: None,
+        },
+    };
+    let mut supervised = supervised;
+    if let Some(error) = &supervised.error {
+        let _ = die(error, 1);
+    }
+    for said in &supervised.said {
+        show::warn(said);
+    }
+    record.set("status", Json::text("finished"));
+    if let Some(error) = &supervised.error {
+        record.set("error", Json::text(error.as_str()));
+    }
+    record.set(
+        "exit_code",
+        supervised
+            .recorded
+            .map_or(Json::Null, |code| Json::Number(code.to_string())),
+    );
+    let seconds = started.elapsed().as_secs_f64();
+    record.set("duration", Json::float(seconds).unwrap_or(Json::int(0)));
+    record.set("ended", Json::text(crate::core::time::now_iso()));
+    if let Err(error) = store::save(&made.dir, &record) {
+        let temp = made
+            .dir
+            .join(format!(".record.json.ws-tmp-{}", std::process::id()));
+        let _ = die(
+            &format!(
+                "the run's record could not be finished: {}; it still says the run is \
+                 running",
+                show::os_error(&error, &temp)
+            ),
+            1,
+        );
+        supervised.finish_showing();
+        // The command's own failure is kept; a success that could not be recorded is not
+        // reported as one.
+        return leave(if supervised.returned != 0 {
+            supervised.returned
+        } else {
+            1
+        });
+    }
+    supervised.finish_showing();
+    leave(supervised.returned)
+}
+
+/// The run's log, made new (never one that is there), private from its first byte.
+fn open_log(path: &Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// A recorded directory as the Python's `Path(text)` makes it: on Windows its separators
+/// are `\\` (`/` is one too), repeated ones and `.` parts are dropped, and a trailing one
+/// goes (but a drive's root keeps its own). Elsewhere the text as it is.
+pub fn python_path(text: &str) -> std::path::PathBuf {
+    if cfg!(not(windows)) {
+        return std::path::PathBuf::from(text);
+    }
+    let unified = text.replace('/', "\\");
+    let (prefix, rest) = if let Some(rest) = unified.strip_prefix("\\\\") {
+        ("\\\\", rest)
+    } else {
+        ("", unified.as_str())
+    };
+    let rooted = rest.starts_with('\\') || rest.get(1..3) == Some(":\\");
+    let parts: Vec<&str> = rest
+        .split('\\')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    let mut out = String::from(prefix);
+    if rest.starts_with('\\') {
+        out.push('\\');
+    }
+    out.push_str(&parts.join("\\"));
+    if rooted && parts.len() == 1 && parts[0].ends_with(':') {
+        out.push('\\');
+    }
+    std::path::PathBuf::from(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn a_recorded_directory_is_put_as_the_pythons_path_puts_it() {
+        use super::python_path;
+        for (text, want) in [
+            ("C:/Users/a/work", "C:\\Users\\a\\work"),
+            ("C:\\Users\\a\\work\\", "C:\\Users\\a\\work"),
+            ("C:/Users//a/./work", "C:\\Users\\a\\work"),
+            ("C:/", "C:\\"),
+            ("//server/share/x", "\\\\server\\share\\x"),
+        ] {
+            assert_eq!(python_path(text), std::path::PathBuf::from(want), "{text}");
+        }
+    }
 }

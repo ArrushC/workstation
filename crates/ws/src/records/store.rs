@@ -62,14 +62,35 @@ pub struct Made {
     pub id: String,
 }
 
+/// Why a record could not be made: the failure, and the path it was about.
+#[derive(Debug)]
+pub struct NotMade {
+    pub error: io::Error,
+    pub path: PathBuf,
+}
+
+impl NotMade {
+    /// As the Python's `OSError` reads.
+    pub fn said(&self) -> String {
+        if self.error.raw_os_error().is_some() {
+            super::show::os_error(&self.error, &self.path)
+        } else {
+            self.error.to_string()
+        }
+    }
+}
+
 /// Make a new record's directory under `root` (made private, as are its parents' last).
-pub fn create(root: &Path) -> io::Result<Made> {
+pub fn create(root: &Path) -> Result<Made, NotMade> {
     create_with(root, &mut || id_at(chrono::Utc::now(), &suffix()))
 }
 
 /// `create`, with the names to try given: so a test can make them collide.
-pub fn create_with(root: &Path, next_id: &mut dyn FnMut() -> String) -> io::Result<Made> {
-    fs::private_dir(root)?;
+pub fn create_with(root: &Path, next_id: &mut dyn FnMut() -> String) -> Result<Made, NotMade> {
+    fs::private_dir(root).map_err(|error| NotMade {
+        error,
+        path: root.to_path_buf(),
+    })?;
     let mut taken = Vec::new();
     for _ in 0..ATTEMPTS {
         let id = next_id();
@@ -77,18 +98,21 @@ pub fn create_with(root: &Path, next_id: &mut dyn FnMut() -> String) -> io::Resu
         match fs::make_private(&dir) {
             Ok(()) => return Ok(Made { dir, id }),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => taken.push(id),
-            Err(error) => return Err(error),
+            Err(error) => return Err(NotMade { error, path: dir }),
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        format!(
-            "no new record could be made in {}: each of {} names was taken ({})",
-            root.display(),
-            ATTEMPTS,
-            taken.join(", ")
+    Err(NotMade {
+        error: io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "no new record could be made in {}: each of {} names was taken ({})",
+                root.display(),
+                ATTEMPTS,
+                taken.join(", ")
+            ),
         ),
-    ))
+        path: root.to_path_buf(),
+    })
 }
 
 /// An id for a record made at `now`: `YYYYMMDD-HHMMSS-ffffff-<suffix>`.
@@ -322,7 +346,7 @@ mod tests {
             "x".to_string()
         })
         .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(error.error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(asked, ATTEMPTS);
         // A name that cannot be a directory at all is not tried again.
         let mut asked = 0;
@@ -331,7 +355,7 @@ mod tests {
             "no/such/parent".to_string()
         })
         .unwrap_err();
-        assert_ne!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_ne!(error.error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(asked, 1);
         #[cfg(unix)]
         {
