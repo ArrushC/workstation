@@ -5482,6 +5482,7 @@ corrections to the harness, made in #236:
 | Liveness | On Unix the Python's `os.kill` is watched for the four fixture pids that are not the test's (0, -1, -4194304, and 1 from `true`): the question does not reach the operating system, the exact arguments are recorded, and the answer given is the one the system gave when the case was first recorded. Real questions go only to the test's own processes: this test (alive) and its ended child, whose number is checked to be unused before each case on Linux (its handle is kept on Windows) | four Linux records gain a section "asked of the operating system by the Python; intercepted: the answers are the test's, not the system's"; nothing else in them changes |
 | Collection | Reading a program's output has its own bound (15 s after the program ends); a test that fails or times out ends its own child (`Drop`) and tells its workloads to end (`Leaving`), and a reader thread still blocked is left to end with its stream. `collecting_output_is_bounded_and_nothing_is_left` holds it: a program that ends while its descendant holds the stream fails at the bound, and the descendant is gone afterwards | none |
 | Machines | Root, a umask other than 022 or 002, and a process that ignores SIGINT are refused by name before anything is compared (an ignored SIGINT was skipped quietly before) | none |
+| Reaped `ws` processes | A record `ws` left `running` (killed, ended by SIGTERM, a last save that failed) names `ws`'s own pid, and the commands run after it ask about it. Before each of them every such number is checked to be unused on Linux (found by the focused confirmation). It is a check just before the question, not a reservation: should the number be given out in between, signal 0 reaches that process and delivers nothing, and the record says `running`, so the case fails rather than passes | none |
 
 The markings follow the decisions: 63 of 207 Linux records were marked before, and 75 of
 208 are now: eleven more (`rerun-argv-not-unicode`, the empty filtered result
@@ -5491,7 +5492,22 @@ in `kill`, `list-query-not-ascii` and `list-exit-code-null`, `rerun-label-is-a-n
 and `terminate` marked again against the decision on SIGTERM; 64 of the 186 Windows
 records are marked, by the same cases. Only the lines that begin `# ` at the head of a
 record were rewritten for that (`WS_REMARK_RECORDS_REFERENCE=1`, which writes nothing
-below them); every observed line is as it was. One case was added on Unix,
+below them); every observed line is as it was. Three cases were added on Unix, unmarked:
+`list-query-not-ascii-json` and `list-failed-json`, each showing a rule the owner kept
+(a word as typed is not found in the escaped JSON text; a run with no observed non-zero
+status is not among `--failed`) where the case that showed it before is now marked for
+its message; and, marked,
 `rerun-latest-cannot-be-read`: the newest record cannot be read and the Python reruns
-the one before it (marked: the native rerun refuses). It has no Windows record (those
-were written on a runner before it existed).
+the one before it (marked: the native rerun refuses). None of the three has a Windows
+record (those were written on a runner before they existed). 210 Linux records, 75
+marked; 186 Windows records, 64 marked.
+
+A focused confirmation of these corrections: confirmed with one named correction (the
+reaped `ws` processes, above, now guarded), and smaller ones made: the machine checks
+fail closed where `/proc` cannot say, read the effective user, and refuse an ignored
+SIGINT before any case is run; a case cannot be given two wrappers so that one is lost
+unsaid; `Held`'s drop is exercised by a test of its own
+(`a_program_the_test_did_not_finish_is_ended_when_it_leaves`). Left as it is: the two pid
+cases whose printed outcome already agrees with the decision stay marked, because what
+the Python did to reach it (coerce the value and ask the system) is what was decided
+against.

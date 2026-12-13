@@ -1498,6 +1498,13 @@ const CASES: &[Case] = &[
     case("list-query-as-json-escapes-it", &["runs", "list", "caf\\u00e9"], several),
     case("list-query-and-failed-json", &["runs", "list", "--json", "--failed", "SUITE"], several),
     case("list-query-empty", &["runs", "list", ""], several),
+    // (These two on Unix only: added after the Windows records had been written on a
+    // runner. Each shows, unmarked, a rule the owner kept: a word as typed is not looked
+    // for in the JSON's escaped text, and a run with no observed non-zero status is not
+    // among --failed.)
+    case("list-query-not-ascii-json", &["runs", "list", "--json", "caf\u{e9}"], several)
+        .on(On::Unix),
+    case("list-failed-json", &["runs", "list", "--failed", "--json"], several).on(On::Unix),
     case("list-damaged", &["runs", "list"], damaged)
     .not_required(SILENT_SKIP),
     case("list-record-without-argv", &["runs", "list"], one_no_argv).not_required(TRACEBACK),
@@ -2509,6 +2516,11 @@ fn command(world: &World, args: &[&str], limit: Option<u64>) -> Command {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let command = world.python_command(&facts.python, "zsh", &words);
     let watched = cfg!(unix) && world.root.join("liveness").exists();
+    assert!(
+        !(watched && (limit.is_some() || world.at_a_terminal())),
+        "a case whose liveness questions are intercepted cannot also be started through \
+         another wrapper: the interception would be lost"
+    );
     if limit.is_none() && !watched {
         return command;
     }
@@ -2610,31 +2622,43 @@ fn header(case: &Case) -> String {
 /// the permission cases need a user a closed directory stops (not root), and one file's
 /// mode is recorded as the rule that made it, which is told from a private mode only
 /// under an ordinary umask (022 or 002).
-fn refuse_an_unsupported_machine() {
-    if cfg!(not(unix)) {
+fn refuse_an_unsupported_machine(cases: &[&Case]) {
+    if cfg!(not(target_os = "linux")) {
         return;
     }
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let field = |name: &str| {
+    let status = std::fs::read_to_string("/proc/self/status")
+        .expect("/proc/self/status: what this process is cannot be established");
+    let field = |name: &str, at: usize| {
         status
             .lines()
             .find(|line| line.starts_with(name))
-            .and_then(|line| line.split_whitespace().nth(1).map(str::to_string))
+            .and_then(|line| line.split_whitespace().nth(at).map(str::to_string))
+            .unwrap_or_else(|| panic!("/proc/self/status has no {name}"))
     };
-    if let Some(uid) = field("Uid:") {
+    // The effective user: the one a closed directory is checked against.
+    assert!(
+        field("Uid:", 2) != "0",
+        "these records cannot be compared as root: a directory closed to writing stops \
+         nothing, so the cases of a store that cannot be written would not be the cases \
+         recorded. Run as an ordinary user."
+    );
+    let mask = field("Umask:", 1);
+    assert!(
+        mask == "0022" || mask == "0002",
+        "these records are compared under a umask of 022 or 002 (this is {mask}): under \
+         another, the mode of the one file the Python does not make private could not be \
+         told from a private one."
+    );
+    if let Some(case) = cases
+        .iter()
+        .find(|case| matches!(case.act, Act::Interrupt(_)))
+    {
         assert!(
-            uid != "0",
-            "these records cannot be compared as root: a directory closed to writing stops \
-             nothing, so the cases of a store that cannot be written would not be the cases \
-             recorded. Run as an ordinary user."
-        );
-    }
-    if let Some(mask) = field("Umask:") {
-        assert!(
-            mask == "0022" || mask == "0002",
-            "these records are compared under a umask of 022 or 002 (this is {mask}): under \
-             another, the mode of the one file the Python does not make private could not be \
-             told from a private one."
+            !interrupts_are_ignored(),
+            "{} and the other interrupt cases: this process ignores SIGINT (it was started as a \
+             background job of a shell without job control), and so would the Python it \
+             starts: an interrupt cannot be observed here. Run the tests in the foreground.",
+            case.name
         );
     }
 }
@@ -2644,14 +2668,31 @@ fn refuse_an_unsupported_machine() {
 /// to another: if it has been, nothing is run, so the question never reaches a process
 /// that is not the test's. (On Windows the test keeps the ended process's handle, and the
 /// number is not given on.)
+///
+/// The same holds for the `ws` processes a case started and has reaped: a record `ws` left
+/// `running` (it was ended by a signal, or its last save failed) names its pid, and the
+/// commands run after it ask about that pid. Before each of them, every such number is
+/// checked to be unused. It is a check made just before, not a reservation: between it
+/// and the question another process could be given the number, and the question (signal
+/// 0, which delivers nothing) would then reach it; the record would then say `running`,
+/// and the case would fail, not pass.
 fn refuse_a_reused_number(facts: &Facts) {
+    refuse_reused(&[facts.dead], "this test's ended process");
+}
+
+fn refuse_reused(pids: &[u32], whose: &str) {
     if cfg!(target_os = "linux") {
         assert!(
-            !Path::new(&format!("/proc/{}", facts.dead)).exists(),
-            "the number of this test's ended process ({}) now belongs to another process: \
-             the cases that ask about it are not run. Run the tests again.",
-            facts.dead
+            Path::new("/proc/self/stat").exists(),
+            "/proc is not there: whether a number is in use cannot be established"
         );
+        for pid in pids {
+            assert!(
+                !Path::new(&format!("/proc/{pid}")).exists(),
+                "the number of {whose} ({pid}) now belongs to another process: the commands \
+                 that would ask about it are not run. Run the tests again."
+            );
+        }
     }
 }
 
@@ -2816,6 +2857,10 @@ fn observe(case: &Case) -> String {
         transcript
             .out
             .push_str(&format!("--- then: {}\n", shown_words(args)));
+        refuse_reused(
+            &transcript.supervisors,
+            "a ws this case started and has ended",
+        );
         let one = Held::start(command(&world, args, None), typed(&world), false);
         transcript.supervisors.push(one.child.id());
         let output = one.finish(case.name);
@@ -2866,26 +2911,18 @@ fn restore_modes() {
 /// background jobs so). A Python started from it would never see one: it leaves an
 /// ignored SIGINT ignored, which is not how it runs at a terminal.
 fn interrupts_are_ignored() -> bool {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            let line = status.lines().find(|line| line.starts_with("SigIgn:"))?;
-            let mask = u64::from_str_radix(line.split_whitespace().nth(1)?, 16).ok()?;
-            Some(mask & 0b10 != 0)
-        })
-        .unwrap_or(false)
+    let status = std::fs::read_to_string("/proc/self/status")
+        .expect("/proc/self/status: whether SIGINT is ignored cannot be established");
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("SigIgn:"))
+        .expect("/proc/self/status has no SigIgn");
+    let mask = u64::from_str_radix(line.split_whitespace().nth(1).unwrap_or(""), 16)
+        .expect("SigIgn is a hexadecimal mask");
+    mask & 0b10 != 0
 }
 
 fn here(case: &Case) -> bool {
-    assert!(
-        !(matches!(case.act, Act::Interrupt(_))
-            && cfg!(target_os = "linux")
-            && interrupts_are_ignored()),
-        "{}: this process ignores SIGINT (it was started as a background job of a shell \
-         without job control), and so would the Python it starts: an interrupt cannot be \
-         observed here. Run the tests in the foreground.",
-        case.name
-    );
     match case.on {
         On::Both => true,
         On::Unix => cfg!(unix),
@@ -2936,7 +2973,14 @@ fn the_python_keeps_records_as_its_records_say() {
         }
         return;
     }
-    refuse_an_unsupported_machine();
+    let selected: Vec<&Case> = CASES
+        .iter()
+        .filter(|case| here(case))
+        .filter(|case| {
+            std::env::var("WS_RECORDS_ONLY").map_or(true, |only| case.name.contains(&only))
+        })
+        .collect();
+    refuse_an_unsupported_machine(&selected);
     let bless = std::env::var_os("WS_BLESS_RECORDS_REFERENCE").is_some();
     let only = std::env::var("WS_RECORDS_ONLY").ok();
     let mut problems = Vec::new();
@@ -3435,4 +3479,32 @@ fn collecting_output_is_bounded_and_nothing_is_left() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(roles(&world).len(), 1, "the descendant had said who it is");
+}
+
+/// A test that leaves without finishing what it started (an assertion, a deadline) does
+/// not leave it running: `Held`'s `Drop` ends its own child, which it has not waited for.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_the_test_did_not_finish_is_ended_when_it_leaves() {
+    let Some(facts) = facts() else {
+        return;
+    };
+    let world = World::build("dropped", "harness", &start_workload);
+    let _leaving = Leaving(&world);
+    let mut command = Command::new(&facts.python);
+    command
+        .arg("-I")
+        .arg(world.root.join("work/w.py"))
+        .args(["who:child", "ready", "linger"])
+        .current_dir(&world.root);
+    let mut held = Held::start(command, None, false);
+    wait_for("dropped", &mut held, |_| {
+        world.root.join("work/ready").exists()
+    });
+    assert_eq!(roles(&world).get("child"), Some(&true));
+    drop(held);
+    // Killed and reaped by the drop, not by its own limit (30 s) nor by `stop`, which has
+    // not been written.
+    assert!(!world.root.join("work/stop").exists());
+    assert_eq!(roles(&world).get("child"), Some(&false));
 }

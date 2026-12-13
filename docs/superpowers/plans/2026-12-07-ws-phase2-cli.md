@@ -1595,11 +1595,12 @@ on live shells or desktops.
 **6. The harness**, corrected and confirmed in #236: the Python's liveness question for
 fixture pids that are not the test's (0, -1, -4194304, 1) is intercepted, its exact
 arguments recorded, and the answer marked as simulated; real questions go only to the
-test's own processes (the ended one's number is checked to be unused on Linux, and its
-handle kept on Windows); output collection has its own bound and a failure on the way
+test's own processes (the numbers of the ended ones, its own child and each `ws` it
+reaped, are checked to be unused on Linux before they are asked about, and the child's
+handle is kept on Windows); output collection has its own bound and a failure on the way
 out ends the test's child and tells its workloads to end; the unsupported machines
-(root, an unusual umask, a process that ignores SIGINT) are refused by name, never
-skipped quietly.
+(root, an unusual umask, a process that ignores SIGINT, no `/proc` to tell) are refused by
+name before anything is compared, never skipped quietly.
 
 **7. Authorised after #236 is merged and `main` verified: the 2.5 implementation, for
 0.1.17**, in reviewable commits: (1) shared JSON serialisation and the record store;
