@@ -1,5 +1,6 @@
 # ws "runs" "start" "--" "<PY>" "<W>" "on-int:polite" "out:started\\n" "who:child" "ready" "linger" "out:finished\\n"
 # ws killed outright (SIGKILL), alone
+# not a requirement on the Rust: the Python says there are no recorded runs when records exist and none matched. Decided: an empty filtered result says that nothing matched, apart from there being no runs (the rule for what matches, and that an interrupted record without an observed non-zero status is not among --failed, are kept)
 ended by a signal: 9
 --- stdout
 ws runs: <id 1>

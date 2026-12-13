@@ -1,4 +1,5 @@
 # ws "bench" "compare" "20260101"
+# not a requirement on the Rust: the Python shows a missing standard deviation as `None`. Decided: an unavailable standard deviation may be shown as unavailable, and is never made up
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)

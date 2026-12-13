@@ -43,11 +43,14 @@ use worlds::{Content, World};
 
 const WORKLOAD: &str = include_str!("support/records_workload.py");
 const HYPERFINE_2: &str = include_str!("fixtures/phase2/records/hyperfine-2.0.0.json");
+/// Constructed, not recorded: see `fixtures/phase2/records/PROVENANCE.md`.
 const HYPERFINE_LEGACY: &str =
     include_str!("fixtures/phase2/records/hyperfine-legacy-constructed.json");
 
 /// How long any one start may take before the test ends it and fails.
 const DEADLINE: Duration = Duration::from_secs(60);
+/// How long, once a program has ended, its output may take to end too.
+const COLLECTING: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, PartialEq)]
 enum On {
@@ -728,6 +731,11 @@ fn damaged(world: &World) {
     private(&world.root.join("state/runs"));
 }
 
+fn rerun_latest_unreadable(world: &World) {
+    damaged(world);
+    job(world, b"hello\n", 0);
+}
+
 fn one(world: &World, over: &[(&str, &str)]) {
     base(world);
     tasklist(world);
@@ -807,14 +815,24 @@ fn pid(world: &World, value: &str) {
     running(world, 1, &[("pid", value)]);
 }
 
+/// A pid case whose value names no process of this test's: on Unix the Python's question
+/// (`os.kill(pid, 0)`) is not put to the operating system again. It is intercepted, what
+/// the Python tried to pass is written down, and the answer is the test's: the one the
+/// system gave when the case was first recorded (2026-12-13, on Linux, as an ordinary
+/// user). The record says that the answer is simulated.
+fn pid_simulated(world: &World, value: &str, pid: i64, answer: &str) {
+    self::pid(world, value);
+    world.write("liveness", &format!("{pid} {answer}\n"));
+}
+
 fn pid_zero(world: &World) {
-    pid(world, "0");
+    pid_simulated(world, "0", 0, "success");
 }
 fn pid_minus_one(world: &World) {
-    pid(world, "-1");
+    pid_simulated(world, "-1", -1, "success");
 }
 fn pid_minus_many(world: &World) {
-    pid(world, "-4194304");
+    pid_simulated(world, "-4194304", -4194304, "no-such-process");
 }
 fn pid_text(world: &World) {
     pid(world, "\"12abc\"");
@@ -841,7 +859,7 @@ fn pid_null(world: &World) {
     pid(world, "null");
 }
 fn pid_true(world: &World) {
-    pid(world, "true");
+    pid_simulated(world, "true", 1, "not-permitted");
 }
 fn pid_absent(world: &World) {
     pid(world, "<absent>");
@@ -1168,7 +1186,7 @@ fn resume_reads(world: &World) {
 
 // --- the cases ---------------------------------------------------------------------------
 
-const UNSAFE_PID: &str = "the Python gives this value to the operating system as a process to ask after. Decided: a pid that is invalid, zero, negative or out of range is refused before any operating-system call, and such a record is not running";
+const UNSAFE_PID: &str = "the Python gives this value to the operating system as a process to ask after. Decided: only a positive, representable JSON integer is a pid; a Boolean, text, a fraction, zero, a negative number, a missing or out-of-range value is rejected without calling the operating system, and such a record is not running";
 const REBUILT: &str = "decided: a record's members are validated before they are used to start anything; a malformed argv, a working directory that is not one, or an argument that cannot be represented is refused, and a different command is never started in its place";
 const TRACEBACK: &str = "the Python ends in a traceback. Decided: read-only commands meet damaged or incomplete records without a panic and without writing; a record asked for by name that cannot be used is refused with a message";
 const H3: &str = "the Python reads only the legacy top-level statistics, so a record made with the pinned hyperfine (2.0) has no mean it can find. Decided (H3): both formats are read";
@@ -1179,6 +1197,15 @@ const LOG_FAILED: &str = "the Python records and returns 127, the placeholder it
 const SPLIT: &str = "the Python shows a text argv as its characters. Decided: a malformed argv is never read as another command; what a read-only command shows for such a record is to be defined";
 const MEMBER: &str = "a missing member is reported as its bare name, in one case after the comparison was printed. Decided: a record asked for by name that cannot be used is refused with a clear message";
 const WAITS: &str = "the Python waits for as long as anything holds the output open: a descendant that never closes it would hold ws for good. Decided: no deadlock when a descendant keeps an inherited pipe open; that it waits here is not the requirement";
+const NOT_UNICODE: &str = "the Python keeps an argument that is not Unicode as a lone surrogate, records it so, and runs it again as the byte it was. Decided: native record creation and execution use strict Unicode; a non-Unicode argument, label or working directory is refused before a record is made or a workload started; an existing record that holds a lone surrogate is preserved byte for byte, never repaired, and an explicit request for it fails clearly";
+const SIGTERM: &str = "SIGTERM ends the Python where it stands: the record says `running` for good and the workload goes on, unrecorded. Decided: the native supervisor handles SIGTERM: it notifies the owned child or process group with SIGTERM, keeps the captured output, allows the five seconds of grace, escalates only against an identity it still owns, and records and returns 143";
+const EMPTY_FILTER: &str = "the Python says there are no recorded runs when records exist and none matched. Decided: an empty filtered result says that nothing matched, apart from there being no runs (the rule for what matches, and that an interrupted record without an observed non-zero status is not among --failed, are kept)";
+const NULL_EXIT: &str = "the Python shows a null exit_code as `None`, and says there are no recorded runs when none matched. Decided: a null exit_code is shown as unknown, and an empty filtered result says that nothing matched";
+const LABEL: &str = "the Python copies a label that is a number into the new record and runs. Decided: a numeric or otherwise malformed label is invalid execution metadata, refused before a record is made";
+const SILENT_SKIP: &str = "the Python passes over an unreadable record and says nothing. Decided: a listing may skip an unreadable record, with a concise diagnostic on stderr";
+const SUBSTITUTED: &str = "the newest record cannot be read, so the Python takes the one before it for `latest` and runs that. Decided: where a rerun would silently take an older record because the intended latest cannot be interpreted, it refuses";
+const UNREADABLE_NAMED: &str = "the Python cannot read the record it is asked for by its whole id and says it found none. Decided: an explicit request for a record that cannot be read or represented fails clearly, saying so";
+const NO_STDDEV: &str = "the Python shows a missing standard deviation as `None`. Decided: an unavailable standard deviation may be shown as unavailable, and is never made up";
 const UNOFFERED: &str = "decided (H8): the picker accepts one offered, numbered row and an action it supports; a malformed, multi-row or unoffered answer and an unexpected key are refused, and the selected record is not looked for again as a prefix or as latest";
 const NO_RESULT: &str = "the Python reports the failure but leaves the record saying `running` (shown as interrupted), with no exit status. Decided: the observed exit status and the fact that no usable result was recorded are both kept, and no misleading successful measurement is left";
 
@@ -1393,11 +1420,12 @@ const CASES: &[Case] = &[
         .on(On::Linux)
         .act(Act::Terminate(Until::Logged(8)))
         .then(&[&["runs", "list"], &["runs", "show", "latest"]])
-        .not_required("SIGTERM ends the Python where it stands: the record says `running` for good and the workload goes on, unrecorded. Not decided: section L promises nothing about SIGKILL and the like and does not speak of SIGTERM, which can be caught; what the Rust does on it is a question for the owner, and records are finalised only with truthful status"),
+    .not_required(SIGTERM),
     case("kill", W_READY, start_workload)
         .on(On::Linux)
         .act(Act::Kill(Until::Logged(8)))
-        .then(&[&["runs", "list"], &["runs", "show", "latest"], &["runs", "list", "--failed"]]),
+        .then(&[&["runs", "list"], &["runs", "show", "latest"], &["runs", "list", "--failed"]])
+    .not_required(EMPTY_FILTER),
     case(
         "the-child-ends-and-a-descendant-holds-the-output",
         &[
@@ -1442,14 +1470,20 @@ const CASES: &[Case] = &[
     case("rerun-argv-holds-a-nul", &["runs", "rerun", "latest"], rerun_argv_nul)
     .not_required(REBUILT),
     case("rerun-argv-not-unicode", &["runs", "rerun", "latest"], rerun_argv_surrogate)
-        .on(On::Unix),
+        .on(On::Unix)
+    .not_required(NOT_UNICODE),
     case("rerun-no-argv", &["runs", "rerun", "latest"], rerun_no_argv).not_required(TRACEBACK),
     case("rerun-no-cwd", &["runs", "rerun", "latest"], rerun_no_cwd).not_required(TRACEBACK),
     case("rerun-cwd-is-a-number", &["runs", "rerun", "latest"], rerun_cwd_number)
         .not_required(TRACEBACK),
-    case("rerun-label-is-a-number", &["runs", "rerun", "latest"], rerun_label_number),
+    case("rerun-label-is-a-number", &["runs", "rerun", "latest"], rerun_label_number)
+    .not_required(LABEL),
     case("rerun-of-one-that-is-running", &["runs", "rerun", "latest"], rerun_running),
     case("rerun-none", &["runs", "rerun", "latest"], none),
+    // (On Unix only: added after the Windows records had been written on a runner.)
+    case("rerun-latest-cannot-be-read", &["runs", "rerun", "latest"], rerun_latest_unreadable)
+        .on(On::Unix)
+        .not_required(SUBSTITUTED),
     // --- list ---
     case("list-none", &["runs", "list"], none),
     case("no-action-none", &["runs"], none),
@@ -1459,11 +1493,13 @@ const CASES: &[Case] = &[
     case("list-failed", &["runs", "list", "--failed"], several),
     case("list-query", &["runs", "list", "nightly"], several),
     case("list-query-of-a-member-name", &["runs", "list", "exit_code"], several),
-    case("list-query-not-ascii", &["runs", "list", "caf\u{e9}"], several),
+    case("list-query-not-ascii", &["runs", "list", "caf\u{e9}"], several)
+    .not_required(EMPTY_FILTER),
     case("list-query-as-json-escapes-it", &["runs", "list", "caf\\u00e9"], several),
     case("list-query-and-failed-json", &["runs", "list", "--json", "--failed", "SUITE"], several),
     case("list-query-empty", &["runs", "list", ""], several),
-    case("list-damaged", &["runs", "list"], damaged),
+    case("list-damaged", &["runs", "list"], damaged)
+    .not_required(SILENT_SKIP),
     case("list-record-without-argv", &["runs", "list"], one_no_argv).not_required(TRACEBACK),
     case("list-record-without-cwd", &["runs", "list"], one_no_cwd).not_required(TRACEBACK),
     case("list-argv-is-text", &["runs", "list"], one_argv_text)
@@ -1474,14 +1510,17 @@ const CASES: &[Case] = &[
     case("list-status-unknown", &["runs", "list"], one_status_odd),
     case("list-no-status", &["runs", "list"], one_no_status),
     case("list-exit-code-null", &["runs", "list", "--failed"], one_exit_null)
-        .then(&[&["runs", "list"]]),
+        .then(&[&["runs", "list"]])
+    .not_required(NULL_EXIT),
     // --- liveness: what is asked of the operating system ---
     case("pid-zero", &["runs", "list"], pid_zero).not_required(UNSAFE_PID),
     case("pid-minus-one", &["runs", "list"], pid_minus_one).not_required(UNSAFE_PID),
     case("pid-negative", &["runs", "list"], pid_minus_many).not_required(UNSAFE_PID),
     case("pid-text", &["runs", "list"], pid_text),
-    case("pid-a-number-as-text", &["runs", "list"], pid_number_as_text),
-    case("pid-a-fraction", &["runs", "list"], pid_fraction),
+    case("pid-a-number-as-text", &["runs", "list"], pid_number_as_text)
+    .not_required(UNSAFE_PID),
+    case("pid-a-fraction", &["runs", "list"], pid_fraction)
+    .not_required(UNSAFE_PID),
     case("pid-of-a-live-process-as-text", &["runs", "list"], pid_live_as_text)
         .not_required(UNSAFE_PID),
     case("pid-of-a-live-process-as-a-fraction", &["runs", "list"], pid_live_fraction)
@@ -1506,7 +1545,8 @@ const CASES: &[Case] = &[
     case("show-empty", &["runs", "show", ""], several),
     case("show-a-part-that-is-no-prefix", &["runs", "show", "aaaaaaaaaaa2"], several),
     case("show-upper-case", &["runs", "show", "20260102-030405-000000-AAAAAAAAAAA2"], several),
-    case("show-a-damaged-one", &["runs", "show", "20260108-030405-000000-notjson00000"], damaged),
+    case("show-a-damaged-one", &["runs", "show", "20260108-030405-000000-notjson00000"], damaged)
+    .not_required(UNREADABLE_NAMED),
     case("show-with-an-error", &["runs", "show", "latest"], one_with_error),
     case("show-no-log", &["runs", "show", "latest"], one_no_log),
     case("show-log-not-text", &["runs", "show", "latest"], one_binary_log),
@@ -1531,7 +1571,8 @@ const CASES: &[Case] = &[
     case("search-nothing-found", &["runs", "search", "no such words"], several),
     case("search-a-long-line", &["runs", "search", "needle"], search_long),
     case("search-line-ends", &["runs", "search", "e"], search_line_ends),
-    case("search-among-damaged", &["runs", "search", "good"], damaged),
+    case("search-among-damaged", &["runs", "search", "good"], damaged)
+    .not_required(SILENT_SKIP),
     case("search-log-is-a-directory", &["runs", "search", "x"], one_log_a_directory),
     case("search-none", &["runs", "search", "x"], none),
     // --- the picker ---
@@ -1659,7 +1700,8 @@ const CASES: &[Case] = &[
     case("compare-whole-numbers", &["bench", "compare", "20260101"], compare_whole_number),
     case("compare-result-is-text", &["bench", "compare", "20260101"], compare_result_text)
         .not_required(UNUSABLE),
-    case("compare-no-stddev", &["bench", "compare", "20260101"], compare_no_stddev),
+    case("compare-no-stddev", &["bench", "compare", "20260101"], compare_no_stddev)
+    .not_required(NO_STDDEV),
     case("compare-record-without-host", &["bench", "compare", "20260101"], compare_no_host)
     .not_required(MEMBER),
     case("compare-record-without-revision", &["bench", "compare", "20260101"], compare_no_revision)
@@ -1713,7 +1755,19 @@ impl Reading {
         self.so_far.lock().unwrap().len()
     }
 
-    fn all(self) -> Vec<u8> {
+    /// What it read, once the stream has ended; or, if something still holds the stream
+    /// open after `COLLECTING`, a failure that names it. The reader is then left to end
+    /// with the stream: nothing waits for it.
+    fn all(self, what: &str, within: Duration) -> Vec<u8> {
+        let until = Instant::now() + within;
+        while !self.thread.is_finished() {
+            assert!(
+                Instant::now() < until,
+                "{what}: the program has ended and something still holds its output open \
+                 after {within:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.thread.join().unwrap();
         std::mem::take(&mut *self.so_far.lock().unwrap())
     }
@@ -1754,7 +1808,11 @@ impl Held {
     }
 
     /// Wait for the end, or end it at the deadline and fail.
-    fn finish(mut self, what: &str) -> Output {
+    fn finish(self, what: &str) -> Output {
+        self.finish_within(what, COLLECTING)
+    }
+
+    fn finish_within(mut self, what: &str, collecting: Duration) -> Output {
         let until = Instant::now() + DEADLINE;
         let status = loop {
             match self
@@ -1773,9 +1831,40 @@ impl Held {
         };
         Output {
             status,
-            stdout: self.out.take().map_or(Vec::new(), Reading::all),
-            stderr: self.err.take().map_or(Vec::new(), Reading::all),
+            stdout: self
+                .out
+                .take()
+                .map_or(Vec::new(), |read| read.all(what, collecting)),
+            stderr: self
+                .err
+                .take()
+                .map_or(Vec::new(), |read| read.all(what, collecting)),
         }
+    }
+}
+
+/// However a test leaves (an assertion, a deadline): the program it started is not left
+/// running. It is the test's own child, held and not yet waited for.
+impl Drop for Held {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// However a case leaves: its workloads are told to end (each also ends by itself), and
+/// the directories it closed are opened again so its world can be removed.
+struct Leaving<'a>(&'a World);
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        if self.0.root.join("work").is_dir() {
+            self.0.write("work/stop", "");
+        }
+        private_again(&self.0.root.join("state"));
+        restore_modes();
     }
 }
 
@@ -2246,6 +2335,10 @@ fn calls_of(world: &World) -> BTreeMap<String, Vec<u8>> {
         let name = entry.file_name().to_string_lossy().into_owned();
         for (suffix, title) in [
             (".calls", ""),
+            (
+                ".asked",
+                " (asked of the operating system by the Python; intercepted: the answers are the test's, not the system's)",
+            ),
             (".offered", " (rows offered)"),
             (".preview", " (preview of the pick)"),
         ] {
@@ -2386,21 +2479,54 @@ sys.path.insert(0, sys.argv[1]); sys.argv[0] = sys.argv[1] + '/ws.py'\n\
 from wslib import cli\n\
 sys.exit(cli.main(sys.argv[3:]))\n";
 
+/// The Python with `os.kill` watched, then its own entry point. For the pids a case lists
+/// (`liveness`: a pid and an answer a line) the question never reaches the operating
+/// system: what was asked is written down and the listed answer given. Any other pid is
+/// one of this test's own processes and is asked for real. (A number no pid can be is
+/// refused by the interpreter while it converts the argument, before any call.)
+const WITH_LIVENESS_WATCHED: &str = r#"import errno, os, sys
+answers = dict(line.split() for line in open(sys.argv[2]))
+real = os.kill
+def kill(pid, sig):
+    answer = answers.get(str(pid))
+    if answer is None:
+        return real(pid, sig)
+    with open(sys.argv[3], 'a') as said:
+        said.write('os.kill(%r, %r): answered %s\n' % (pid, int(sig), answer))
+    if answer == 'no-such-process':
+        raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH))
+    if answer == 'not-permitted':
+        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+os.kill = kill
+sys.path.insert(0, sys.argv[1]); sys.argv[0] = sys.argv[1] + '/ws.py'
+from wslib import cli
+sys.exit(cli.main(sys.argv[4:]))
+"#;
+
 fn command(world: &World, args: &[&str], limit: Option<u64>) -> Command {
     let facts = facts().expect("a Python");
     let words = words(args, world);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let command = world.python_command(&facts.python, "zsh", &words);
-    let Some(limit) = limit else {
+    let watched = cfg!(unix) && world.root.join("liveness").exists();
+    if limit.is_none() && !watched {
         return command;
-    };
+    }
     // The same environment and directory, the interpreter started through the lines above.
     let mut limited = Command::new(&facts.python);
-    limited
-        .args(["-c", WITH_A_FILE_LIMIT])
-        .arg(world.ws_py().parent().unwrap())
-        .arg(limit.to_string())
-        .args(&words);
+    if let Some(limit) = limit {
+        limited
+            .args(["-c", WITH_A_FILE_LIMIT])
+            .arg(world.ws_py().parent().unwrap())
+            .arg(limit.to_string());
+    } else {
+        limited
+            .args(["-c", WITH_LIVENESS_WATCHED])
+            .arg(world.ws_py().parent().unwrap())
+            .arg(world.root.join("liveness"))
+            .arg(world.root.join("fake").join("os.kill.asked"));
+    }
+    limited.args(&words);
     if let Some(dir) = command.get_current_dir() {
         limited.current_dir(dir);
     }
@@ -2451,14 +2577,94 @@ fn refuse_a_misleading_place(case: &Case, world: &World) {
     );
 }
 
+/// The lines at the head of a record that are the test's own words about the case: what
+/// was run, how, and whether it is a requirement. Everything below them is what was
+/// observed of the Python.
+fn header(case: &Case) -> String {
+    let mut out = format!("# {}\n", shown_words(case.args));
+    out.push_str(match case.act {
+        Act::Run => "",
+        Act::FileLimit(_) => "# with a limit on the size of any file ws writes (RLIMIT_FSIZE)\n",
+        Act::Interrupt(_) => {
+            "# interrupted: SIGINT to the process group of ws, as Ctrl-C at a terminal\n"
+        }
+        Act::Terminate(_) => "# SIGTERM to ws alone\n",
+        Act::Kill(_) => "# ws killed outright (SIGKILL), alone\n",
+        Act::Hold(_) => {
+            "# held: the workload is released only after the commands under `while it ran`\n"
+        }
+        Act::ReaderLeaves => {
+            "# the reader of ws's stdout goes away after the workload's first line\n"
+        }
+    });
+    if !case.not_required.is_empty() {
+        out.push_str(&format!(
+            "# not a requirement on the Rust: {}\n",
+            case.not_required
+        ));
+    }
+    out
+}
+
+/// What can and cannot be established on this machine, said before anything is compared:
+/// the permission cases need a user a closed directory stops (not root), and one file's
+/// mode is recorded as the rule that made it, which is told from a private mode only
+/// under an ordinary umask (022 or 002).
+fn refuse_an_unsupported_machine() {
+    if cfg!(not(unix)) {
+        return;
+    }
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let field = |name: &str| {
+        status
+            .lines()
+            .find(|line| line.starts_with(name))
+            .and_then(|line| line.split_whitespace().nth(1).map(str::to_string))
+    };
+    if let Some(uid) = field("Uid:") {
+        assert!(
+            uid != "0",
+            "these records cannot be compared as root: a directory closed to writing stops \
+             nothing, so the cases of a store that cannot be written would not be the cases \
+             recorded. Run as an ordinary user."
+        );
+    }
+    if let Some(mask) = field("Umask:") {
+        assert!(
+            mask == "0022" || mask == "0002",
+            "these records are compared under a umask of 022 or 002 (this is {mask}): under \
+             another, the mode of the one file the Python does not make private could not be \
+             told from a private one."
+        );
+    }
+}
+
+/// The number of the test's ended process is asked about for real (`<DEAD>`: the answer
+/// "no such process" is what is recorded). On Linux a reaped process's number can be given
+/// to another: if it has been, nothing is run, so the question never reaches a process
+/// that is not the test's. (On Windows the test keeps the ended process's handle, and the
+/// number is not given on.)
+fn refuse_a_reused_number(facts: &Facts) {
+    if cfg!(target_os = "linux") {
+        assert!(
+            !Path::new(&format!("/proc/{}", facts.dead)).exists(),
+            "the number of this test's ended process ({}) now belongs to another process: \
+             the cases that ask about it are not run. Run the tests again.",
+            facts.dead
+        );
+    }
+}
+
 fn observe(case: &Case) -> String {
     let facts = facts().expect("a Python");
+    refuse_a_reused_number(facts);
     let world = World::build(case.name, "python", &case.setup);
     assert!(
         world.root.join("only-world-path").exists(),
         "{}: the machine's PATH must be kept out",
         case.name
     );
+    let _leaving = Leaving(&world);
     refuse_a_misleading_place(case, &world);
     let mut known = BTreeSet::new();
     for kind in ["runs", "bench"] {
@@ -2479,31 +2685,7 @@ fn observe(case: &Case) -> String {
         supervisors: Vec::new(),
         known,
     };
-    transcript
-        .out
-        .push_str(&format!("# {}\n", shown_words(case.args)));
-    let said = match case.act {
-        Act::Run => "",
-        Act::FileLimit(_) => "# with a limit on the size of any file ws writes (RLIMIT_FSIZE)\n",
-        Act::Interrupt(_) => {
-            "# interrupted: SIGINT to the process group of ws, as Ctrl-C at a terminal\n"
-        }
-        Act::Terminate(_) => "# SIGTERM to ws alone\n",
-        Act::Kill(_) => "# ws killed outright (SIGKILL), alone\n",
-        Act::Hold(_) => {
-            "# held: the workload is released only after the commands under `while it ran`\n"
-        }
-        Act::ReaderLeaves => {
-            "# the reader of ws's stdout goes away after the workload's first line\n"
-        }
-    };
-    transcript.out.push_str(said);
-    if !case.not_required.is_empty() {
-        transcript.out.push_str(&format!(
-            "# not a requirement on the Rust: {}\n",
-            case.not_required
-        ));
-    }
+    transcript.out.push_str(&header(case));
 
     let limit = match case.act {
         Act::FileLimit(limit) => Some(limit),
@@ -2639,10 +2821,7 @@ fn observe(case: &Case) -> String {
         let output = one.finish(case.name);
         transcript.ran(&output);
     }
-    let out = std::mem::take(&mut transcript.out);
-    drop(transcript);
-    restore_modes();
-    out
+    std::mem::take(&mut transcript.out)
 }
 
 /// Directories a case took write permission from, given it back (the transcript has the
@@ -2698,18 +2877,15 @@ fn interrupts_are_ignored() -> bool {
 }
 
 fn here(case: &Case) -> bool {
-    if matches!(case.act, Act::Interrupt(_)) && interrupts_are_ignored() {
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "{}: this process ignores SIGINT, so an interrupt cannot be observed: not skippable in CI",
-            case.name
-        );
-        eprintln!(
-            "skipped: {} (this process ignores SIGINT: it was started as a background job)",
-            case.name
-        );
-        return false;
-    }
+    assert!(
+        !(matches!(case.act, Act::Interrupt(_))
+            && cfg!(target_os = "linux")
+            && interrupts_are_ignored()),
+        "{}: this process ignores SIGINT (it was started as a background job of a shell \
+         without job control), and so would the Python it starts: an interrupt cannot be \
+         observed here. Run the tests in the foreground.",
+        case.name
+    );
     match case.on {
         On::Both => true,
         On::Unix => cfg!(unix),
@@ -2740,6 +2916,27 @@ fn the_python_keeps_records_as_its_records_say() {
         eprintln!("no Python: the reference cases were not run");
         return;
     }
+    // `WS_REMARK_RECORDS_REFERENCE=1`: the test's own lines at the head of every record,
+    // of both systems, are written again from the cases (a case newly marked as not a
+    // requirement, or marked against another decision), and nothing below them is
+    // touched: what was observed of the Python stays byte for byte.
+    if std::env::var_os("WS_REMARK_RECORDS_REFERENCE").is_some() {
+        for case in CASES {
+            for suffix in ["snap", "windows.snap"] {
+                let file = directory().join(format!("{}.{suffix}", case.name));
+                let Ok(kept) = std::fs::read_to_string(&file) else {
+                    continue;
+                };
+                let observed: String = kept
+                    .split_inclusive('\n')
+                    .skip_while(|line| line.starts_with("# "))
+                    .collect();
+                std::fs::write(&file, format!("{}{observed}", header(case))).unwrap();
+            }
+        }
+        return;
+    }
+    refuse_an_unsupported_machine();
     let bless = std::env::var_os("WS_BLESS_RECORDS_REFERENCE").is_some();
     let only = std::env::var("WS_RECORDS_ONLY").ok();
     let mut problems = Vec::new();
@@ -2978,7 +3175,7 @@ fn starts_at_the_same_instant_are_separate_records() {
 }
 
 /// The export the pinned hyperfine wrote (2.0.0, recorded) and the one 1.x wrote
-/// (constructed from its source at v1.20.0, see the evidence): where each keeps the mean
+/// (constructed from its source at v1.20.0: `fixtures/phase2/records/PROVENANCE.md`): where each keeps the mean
 /// of the wall-clock time, in what unit and as what kind of number.
 #[test]
 fn the_two_hyperfine_exports_are_the_shapes_the_plan_reads() {
@@ -3118,7 +3315,9 @@ fn the_bytes_record_is_whole() {
 
 /// An argument that is not Unicode is kept in the record as the Python keeps such bytes
 /// in text (a lone surrogate, `\udcff` for the byte 0xff), and reaches the command as the
-/// byte it was.
+/// byte it was. **Historical, not a requirement on the Rust** (the owner's decision of
+/// 2026-12-13): native record creation and execution use strict Unicode, and refuse such
+/// an argument before a record is made or anything is started.
 #[cfg(unix)]
 #[test]
 fn an_argument_that_is_not_unicode_is_recorded_as_a_lone_surrogate() {
@@ -3189,4 +3388,51 @@ fn on_windows_liveness_is_what_the_systems_tasklist_says() {
     };
     assert_eq!(status(1).as_deref(), Some("running"), "{out}");
     assert_eq!(status(2).as_deref(), Some("interrupted"), "{out}");
+}
+
+/// The harness's own bound, on a program that is not `ws`: one that ends while a
+/// descendant of its own keeps the stream the test reads. Collecting its output fails at
+/// the bound instead of waiting for the descendant, the program is not left running, and
+/// the descendant (the test's, identified by pid and start time) goes when it is told to.
+#[cfg(target_os = "linux")]
+#[test]
+fn collecting_output_is_bounded_and_nothing_is_left() {
+    let Some(facts) = facts() else {
+        return;
+    };
+    let world = World::build("bounded", "harness", &start_workload);
+    let mut command = Command::new(&facts.python);
+    command
+        .arg("-I")
+        .arg(world.root.join("work/w.py"))
+        .args(["holder:who:descendant,linger", "out:said\\n", "exit:0"])
+        .current_dir(&world.root);
+    let held = Held::start(command, None, false);
+    let began = Instant::now();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _leaving = Leaving(&world);
+        held.finish_within("bounded", Duration::from_secs(2))
+    }));
+    let message = failed
+        .expect_err("collection must fail while the stream is held")
+        .downcast::<String>()
+        .map(|text| *text)
+        .unwrap_or_default();
+    assert!(message.contains("still holds its output open"), "{message}");
+    assert!(
+        began.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        began.elapsed()
+    );
+    // `Leaving` told the descendant to end as the failure passed through it.
+    let until = Instant::now() + Duration::from_secs(10);
+    while roles(&world).values().any(|alive| *alive) {
+        assert!(
+            Instant::now() < until,
+            "the descendant is still there: {:?}",
+            roles(&world)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(roles(&world).len(), 1, "the descendant had said who it is");
 }

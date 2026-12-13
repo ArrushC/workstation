@@ -1,4 +1,5 @@
 # ws "runs" "rerun" "latest"
+# not a requirement on the Rust: the Python keeps an argument that is not Unicode as a lone surrogate, records it so, and runs it again as the byte it was. Decided: native record creation and execution use strict Unicode; a non-Unicode argument, label or working directory is refused before a record is made or a workload started; an existing record that holds a lone surrogate is preserved byte for byte, never repaired, and an explicit request for it fails clearly
 exit: 0
 --- stdout
 ws runs: <id 1>

@@ -1,5 +1,7 @@
 # ws "runs" "list"
-# not a requirement on the Rust: the Python gives this value to the operating system as a process to ask after. Decided: a pid that is invalid, zero, negative or out of range is refused before any operating-system call, and such a record is not running
+# not a requirement on the Rust: the Python gives this value to the operating system as a process to ask after. Decided: only a positive, representable JSON integer is a pid; a Boolean, text, a fraction, zero, a negative number, a missing or out-of-range value is rejected without calling the operating system, and such a record is not running
 exit: 0
 --- stdout
 20260101-030405-000000-aaaaaaaaaaa1	    running     0.0s   job  <ROOT>/home/work
+--- started: os.kill (asked of the operating system by the Python; intercepted: the answers are the test's, not the system's)
+os.kill(-1, 0): answered success

@@ -1,4 +1,5 @@
 # ws "runs" "show" "20260108-030405-000000-notjson00000"
+# not a requirement on the Rust: the Python cannot read the record it is asked for by its whole id and says it found none. Decided: an explicit request for a record that cannot be read or represented fails clearly, saying so
 exit: 1
 --- stderr
 ws: '20260108-030405-000000-notjson00000': expected one runs record, found 0

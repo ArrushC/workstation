@@ -5471,3 +5471,27 @@ differently and 17 bench cases would differ; run as root the four permission cas
 would not fail as recorded; no held-process case on Windows; no interrupt before the
 command exists or a second interrupt within the grace; an id collision is not exercised
 (the Python does not retry: it fails).
+
+### The owner's decisions, and the harness corrected (2026-12-13)
+
+The owner accepted the references with decisions (phase 2 plan, section N) and three
+corrections to the harness, made in #236:
+
+| | What changed | What it changes in the records |
+|---|---|---|
+| Liveness | On Unix the Python's `os.kill` is watched for the four fixture pids that are not the test's (0, -1, -4194304, and 1 from `true`): the question does not reach the operating system, the exact arguments are recorded, and the answer given is the one the system gave when the case was first recorded. Real questions go only to the test's own processes: this test (alive) and its ended child, whose number is checked to be unused before each case on Linux (its handle is kept on Windows) | four Linux records gain a section "asked of the operating system by the Python; intercepted: the answers are the test's, not the system's"; nothing else in them changes |
+| Collection | Reading a program's output has its own bound (15 s after the program ends); a test that fails or times out ends its own child (`Drop`) and tells its workloads to end (`Leaving`), and a reader thread still blocked is left to end with its stream. `collecting_output_is_bounded_and_nothing_is_left` holds it: a program that ends while its descendant holds the stream fails at the bound, and the descendant is gone afterwards | none |
+| Machines | Root, a umask other than 022 or 002, and a process that ignores SIGINT are refused by name before anything is compared (an ignored SIGINT was skipped quietly before) | none |
+
+The markings follow the decisions: 63 of 207 Linux records were marked before, and 75 of
+208 are now: eleven more (`rerun-argv-not-unicode`, the empty filtered result
+in `kill`, `list-query-not-ascii` and `list-exit-code-null`, `rerun-label-is-a-number`,
+`pid-a-number-as-text`, `pid-a-fraction`, the silent skip in `list-damaged` and
+`search-among-damaged`, `show-a-damaged-one`, `compare-no-stddev`), the new case below,
+and `terminate` marked again against the decision on SIGTERM; 64 of the 186 Windows
+records are marked, by the same cases. Only the lines that begin `# ` at the head of a
+record were rewritten for that (`WS_REMARK_RECORDS_REFERENCE=1`, which writes nothing
+below them); every observed line is as it was. One case was added on Unix,
+`rerun-latest-cannot-be-read`: the newest record cannot be read and the Python reruns
+the one before it (marked: the native rerun refuses). It has no Windows record (those
+were written on a runner before it existed).

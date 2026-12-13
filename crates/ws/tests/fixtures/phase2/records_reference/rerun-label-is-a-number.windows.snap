@@ -1,4 +1,5 @@
 # ws "runs" "rerun" "latest"
+# not a requirement on the Rust: the Python copies a label that is a number into the new record and runs. Decided: a numeric or otherwise malformed label is invalid execution metadata, refused before a record is made
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)
