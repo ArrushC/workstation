@@ -5045,7 +5045,7 @@ it now hands the directory back the way the binary does.
 | Lint | passes |
 | The released 0.1.16's gate on this tree | "ws 0.1.16 can operate"; 0.1.15 refuses it (older than the pin), as it should |
 | Release state | `duplicate`: no release input changed, nothing to publish |
-| CI | CI_RESULT |
+| CI at `1958f83` | every check passes. Rust natively on Windows (the image without `unzip`, through the corrected setup): 28 test binaries, 498 tests, none failed. Rust on Linux: 28 binaries, 536 tests; then the Python suite (118 tests) and Nushell's 56 checks through the binary just built, nothing skipped. `version-rule`, invariants, templates, `windows-http` and the three pinned-binary jobs pass. At the first push (`3bf4e58`) the `templates` job failed on the Nushell stand-in (above); everything else passed |
 
 ### Independent review
 
