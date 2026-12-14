@@ -231,6 +231,19 @@ pub fn entries(root: &Path) -> Vec<Entry> {
         .collect()
 }
 
+/// The record in `dir`, read again, as it is now: never another.
+pub fn read_at(dir: &Path) -> Result<Record, String> {
+    let name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    read_record(&name, dir).map(|value| Record {
+        id: name,
+        dir: dir.to_path_buf(),
+        value,
+    })
+}
+
 fn read_record(name: &str, dir: &Path) -> Result<Json, String> {
     let bytes =
         std::fs::read(dir.join("record.json")).map_err(|error| super::show::errno_words(&error))?;

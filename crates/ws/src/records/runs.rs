@@ -201,6 +201,14 @@ fn list(root: &Path, namespace: &Namespace) -> Result<ExitCode, Failure> {
         return Ok(ExitCode::SUCCESS);
     }
     let lines: Vec<String> = items.iter().map(|record| line(record)).collect();
+    if !listing
+        && !items.is_empty()
+        && crate::core::term::interactive()
+        && crate::core::process::which("fzf").is_some()
+    {
+        drop(out);
+        return pick(root, &items, &lines);
+    }
     let text = if !lines.is_empty() {
         lines.join("\n")
     } else if all.is_empty() {
@@ -213,11 +221,92 @@ fn list(root: &Path, namespace: &Namespace) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `ws runs` at a terminal: a picker over the list (the owner's decision H8). Its rows
+/// are numbered and only a row's number is read back (`ui::fzf_row_keyed`); Enter shows
+/// the record of that row and Ctrl-R runs its command again. The record is the one that
+/// row was made from, read again from its own directory: never looked for again by a
+/// prefix or as `latest`. The preview is `ws _preview`, reading a file this picker wrote
+/// that names the record's directory (`palette::preview`).
+fn pick(root: &Path, items: &[&Record], lines: &[String]) -> Result<ExitCode, Failure> {
+    let shown: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            line.split_once('\t')
+                .map_or(line.as_str(), |(_, rest)| rest)
+                .to_string()
+        })
+        .collect();
+    let scratch = crate::core::fs::Scratch::new("ws-runs").map_err(Failure::from)?;
+    for (n, record) in items.iter().enumerate() {
+        std::fs::write(
+            scratch.0.join(format!("{n}.run")),
+            record.dir.as_os_str().as_encoded_bytes(),
+        )
+        .map_err(Failure::from)?;
+    }
+    let preview = crate::palette::picker::preview_command(&scratch.0).unwrap_or_default();
+    let chosen = crate::ui::fzf_row_keyed(
+        &shown,
+        &crate::ui::Fzf {
+            prompt: "runs>",
+            header: "Enter: output; Ctrl-R: rerun the selected command",
+            preview: &preview,
+            preview_window: "right,60%,wrap",
+            expect: &["ctrl-r"],
+            ..Default::default()
+        },
+    );
+    drop(scratch);
+    match chosen {
+        crate::ui::KeyedRow::Nothing => Ok(ExitCode::SUCCESS),
+        crate::ui::KeyedRow::Chosen(key, n) => {
+            let record = store::read_at(&items[n].dir).map_err(|why| {
+                Failure::Said(format!(
+                    "the record {} cannot be read now ({why}); nothing was done",
+                    items[n].id
+                ))
+            })?;
+            if key == "ctrl-r" {
+                Ok(rerun_record(&record, root))
+            } else {
+                show_one(&record)
+            }
+        }
+        crate::ui::KeyedRow::NotOffered(what) => {
+            let what: String = what.chars().filter(|c| !c.is_control()).take(80).collect();
+            Err(Failure::Said(format!(
+                "the picker answered with something that is not one of the rows it was given, \
+                 with Enter or Ctrl-R ({what:?}): nothing was done"
+            )))
+        }
+    }
+}
+
 /// `ws runs show <id>`: the record's head, then its log's bytes as they are, then its
 /// error, if any.
 pub(crate) fn show_record(root: &Path, ident: &str) -> Result<ExitCode, Failure> {
     let entries = store::entries(root);
     let record = store::find(Kind::Runs, &entries, ident).map_err(Failure::Said)?;
+    show_one(&record)
+}
+
+/// What a picker's preview shows for the record in `dir` (`ws _preview`): that record as
+/// `show` shows it, or why it cannot be. Always exit 0: fzf shows whatever is printed.
+pub fn preview(dir: &Path) -> ExitCode {
+    match store::read_at(dir) {
+        Ok(record) => {
+            if let Err(Failure::Said(message)) = show_one(&record) {
+                let _ = write!(io::stdout(), "ws: {message}{NL}");
+            }
+        }
+        Err(why) => {
+            let _ = write!(io::stdout(), "(this record cannot be read: {why}){NL}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn show_one(record: &Record) -> Result<ExitCode, Failure> {
     let cwd = record
         .get("cwd")
         .map_or_else(|| "None".to_string(), python_str);
@@ -226,8 +315,8 @@ pub(crate) fn show_record(root: &Path, ident: &str) -> Result<ExitCode, Failure>
         format!(
             "{}  exit={}  {cwd}{NL}$ {}{NL}{NL}",
             record.id,
-            status(&record),
-            command_shown(&record)
+            status(record),
+            command_shown(record)
         )
         .as_bytes(),
     )?;
@@ -306,10 +395,13 @@ fn leave(code: i64) -> ExitCode {
 /// (only `start`'s own command line drops one).
 fn rerun(root: &Path, ident: &str) -> ExitCode {
     let entries = store::entries(root);
-    let record = match store::find(Kind::Runs, &entries, ident) {
-        Ok(record) => record,
-        Err(message) => return die(&message, 1),
-    };
+    match store::find(Kind::Runs, &entries, ident) {
+        Ok(record) => rerun_record(&record, root),
+        Err(message) => die(&message, 1),
+    }
+}
+
+fn rerun_record(record: &Record, root: &Path) -> ExitCode {
     let refuse = |what: &str| {
         die(
             &format!("{}: the record's {what}; nothing was started", record.id),
