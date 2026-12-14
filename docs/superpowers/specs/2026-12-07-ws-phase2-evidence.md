@@ -5714,3 +5714,309 @@ isolation from the terminal's SIGHUP was new. The Python's `runs start` already 
 | CI | On the corrections' first full run (`8cf2748d`): Linux (Rust, lint, compatibility, the pinned-binary gates) passed. On Windows the console test failed: the console delivers Ctrl-C to the command as it does to `ws`, and the command's first words after it were shown before `ws`'s loop had acted on its own note. Corrected: nothing is shown once a signal is noted, and the test asserts on what the command writes 300 and 600 ms after Ctrl-C (its first words may still be shown: the console decides that order). In the same run `windows-http` failed one case of `scripts/test-ws-bench.ps1` that passed before ("a found process is stopped only through a handle to the same process": a stand-in that should still have been running had ended). Neither `Stop-Found` nor that case is changed here (`ws-bench.ps1`'s help text only), and the case cannot tell a stand-in stopped by `Stop-Found` from one that ended by itself. The final commit's runs are recorded with the release |
 | Independent review | one focused review of the corrections (the reviewer of the earlier rounds, briefed again with the safety rules; scratch worlds and its own bounded workloads). First verdict: acceptable with one named correction: a member of the command's group whose first thread has ended shows `Z` in `/proc` and was taken for gone, so `ws` ended at once, with neither the grace nor the kill, while it ran on (reproduced end to end: 130 after 0.02 s). Corrected as above, with its test. Two of its considerations taken: the incomplete log said in the record too, and the command's exit looked at again just before a signal is acted on (so a signal in the moment before the exit was seen does not reach what a successful command left). Not taken: a rate limit on the `/proc` look during a stop (no measured problem; no speculative optimisation), and `bench list` showing a time beside contradictory metadata (`compare` refuses such a record; O.3C asks no more). Confirmed: acceptable, no must-fix; the `Z` member now ended 5.06 s after the signal |
 | `runs start -- true`, again (WSL, isolated, release build; the other measurements stand) | stand-in git: Python 63.6 ± 7.8 ms, 0.1.16 → Python 56.4 ± 7.3, 0.1.17 29.4 ± 1.0; real git: 59.9 ± 5.9, 61.0 ± 3.3, 29.5 ± 1.6. The 20 ms regression fixed earlier has not come back |
+
+## Stage 2.5 deployed: 0.1.17 (2026-12-14)
+
+The owner approved merging #237 and publishing 0.1.17 once the corrections, the focused
+review and CI had passed, then (after independently checking the release) merging the pin
+at `f49a871` and deploying. Every check on a real host is the ordinary update, or reads
+only. Nothing was typed into a shell or a console; no real herdr-core or zellij was asked
+anything; nothing was run from a real record store; every compatibility check and
+measurement ran in a scratch world of its own, with test-owned workloads that end by
+themselves. **Manual acceptance has not been performed**: it is the owner's (the checklist is
+`docs/superpowers/acceptance/stage2.5-manual.md`).
+
+### The implementation, as merged
+
+#237 was merged as `8b4df7bf` (a merge commit; its tree is the reviewed head `51fc45cb`'s,
+checked). Its eighth commit holds the owner's corrections on #237 and the focused review's,
+recorded above ("Stage 2.5: the owner's corrections on #237"). `main`'s runs on `8b4df7bf`:
+lint, ws-ci, ws-compat and ws-release all passed.
+
+### Release (verified before the pin was merged)
+
+| | |
+|---|---|
+| Tag and target | `ws-v0.1.17` at `8b4df7bf`, the merge commit of #237; the binary says `ws 0.1.17 (8b4df7bf66a4)` |
+| Immutable | yes; not a draft or a prerelease |
+| Assets (SHA-256) | `ws-0.1.17-x86_64-unknown-linux-musl.tar.gz` `d5fca5342e66b20a…`, `ws-0.1.17-x86_64-pc-windows-msvc.zip` `c1916f3baa9d3e83…` |
+| Attestations | both assets verify against `.github/workflows/ws-release.yml`, `refs/heads/main` and `8b4df7bf`; a control against the commit before (`bc0da730`) fails for both |
+| Archives | `ws` alone; `ws.exe` alone |
+| SHA-256 of the executables | Linux `3a8906686c17754b…`, Windows `b6ac1d40a0cc5f31…` |
+| Pin PR (#238, by the release workflow) | three files: the version in `config.toml`, the two entries of `mise.lock` (their checksums are the assets' digests), and the generated inventory line |
+| The released gate on the pin's tree | "ws 0.1.17 can operate" (exit 0), on a scratch checkout of the pin PR's head |
+| Pin PR checks | all green: `production-pin`, cold installs on AlmaLinux 8 and 9 and from Windows PowerShell 5.1, the pinned-binary gates, Rust on Linux and Windows |
+
+### The pin
+
+#238 merged as `001167f9` (at `f49a871`, as approved). `main`'s runs on `001167f9`: lint,
+ws-ci (Rust on Linux and Windows), ws-compat and disk-budget, all passed, before any host
+was updated.
+
+### Deployment
+
+Before each update, a read-only preflight: no unfinished mise dotfile operation
+(`operation.json` absent, "no history checkpoints recorded", `mise dot status` up to date on
+RHEL and Windows), no mise operation running (WSL: only tools mise installed, such as the
+pueue daemon and a language server; Windows: two `mise x` shims, one of an open Nushell
+session and one of this work's own PowerShell), the tree at the 0.1.16 pin (WSL with its
+two local changes, equal to their backup), and the backup sets, registries and (WSL) shell
+history noted. The preflight was looked at again immediately before each update.
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Update | `mise run update`, exit 0 (with `pull.rebase` off for that process, as before) | `mise run update`, exit 0 | `mise run update-windows`, exit 0 (in a PowerShell whose own PATH lacks the Store alias directory, as before) |
+| Pre-apply backup hook | "nothing to back up" (109 checked) | the same (109) | the same (120) |
+| Baseline hook | baselines updated (1) | the same | the same |
+| Activation | "now names ws 0.1.17" | the same | the same |
+| Tree after | `001167f9`; ` M .gitignore`, `?? .ignore`, both equal to the backup's hashes | `001167f9`, clean | `001167f9`, clean |
+| Declaration and pin | 0.1.17, 0.1.17 | 0.1.17, 0.1.17 | 0.1.17, 0.1.17 |
+| Backup sets before, after | 3, 3 | 5, 5 | 9, 9 |
+| Active = installed = released (SHA-256) | yes | yes | yes |
+| `ws check-repo` on the live tree | can operate | can operate | can operate |
+| `ws status`, `reconcile --list` | 0; all 109 match | 0; all 109 match | 0; all 120 match |
+| Native commands (completion, help, actions, listing, `--help`, `health --help`, `_preview`, a usage error) | as before; no Python started (trace) | the same (trace) | as before |
+| `runs` and `bench` (list, `--help`; a scratch state directory) | native: exit 0, no Python started (trace) | the same (trace) | native: exit 0 with no Python to be had (`WS_PYTHON` naming nothing) |
+| The four forwarded commands' help (`resume`, `backup`, `services`, `debug`) | all exit 0 (15, 18, 4, 10 lines); each started its Python (trace) | the same | all exit 0, the same line counts |
+| `open --help`, an `open` usage error | 0 (24 lines), 2; nothing started but the binary | the same | 0 (24 lines), 2 |
+| An old shell function (fixture) | answers | answers | not run |
+| The update task (the way back) | present | present | present |
+| State directory's fingerprint before and after the checks | the same | the same | the same |
+| Registry, history | unchanged across the update and every check | registry unchanged | registry unchanged |
+
+On Windows the pre-dotfiles hook printed `mise ERROR github:ArrushC/workstation@0.1.17 not
+installed` and then installed it: the hook asking where the pin is before it is there, as in
+the 0.1.15 and 0.1.16 logs. The process-local workarounds (`pull.rebase` off for one process
+on WSL; the Store alias directory left out of one process's PATH on Windows) changed no
+persistent Git or Windows setting.
+
+Kept as they were, looked at afterwards: the WSL local changes and their backup, both
+incident evidence directories, the RHEL recovery evidence (its `SHA256SUMS` verify; mode
+0700), the three `ws-palette-*` directories in the Windows `%TEMP%`, `/tmp/ws-test-a9csojp8`,
+the zsh history (hash unchanged), the real registries on all three hosts, and #164 (open).
+
+Two slips of this work, neither touching host state: on RHEL a copy of the update's log was
+left in `/tmp` and removed once read (this work's own file, checked as such before removal);
+on WSL a scratch path written with zsh's `echo` had its `\U` turned into a NUL, so the first
+Windows measurement attempt did not start (nothing ran; the path was written again with
+`printf`).
+
+### Stage 2.5 compatibility, in isolation, with the released binary
+
+On each host the released 0.1.17 (by its release SHA-256), a copy of `main`'s tree, and a world
+of its own: home, state, configuration, working, temporary and runtime directories, and a
+PATH of recording stand-ins (`git`, `zoxide`, `mise`, and `hc`, `zellij`, `fzf` that refuse)
+before the system's own directories; refused unless all of those resolve to the stand-ins.
+Every workload is the repository's bounded test workload (`records_workload.py`: it ends
+when its `stop` file appears, and by itself within 30 s); signals went only to the `ws` the
+script started, by its pid. The world was removed afterwards (nothing was left running).
+Linux: `compat0117.py` (the same on WSL and RHEL); Windows: its own script, with the
+repository's argv recorders as stand-ins and a trap interpreter that records any start.
+
+| | WSL | RHEL | Windows |
+|---|---|---|---|
+| Native routing: `runs start`, `runs list`, `runs show`, `bench list` start no Python (Linux: traced; Windows: the trap never started) | yes | yes | yes |
+| Record paths, ids, schema: the Python's id shape, the directory's name; the fifteen members in the Python's order; `json.dumps(indent=2)` and a newline | yes | yes | yes |
+| Permissions: store and record directories 0700, `record.json` and `output.log` 0600 | yes | yes | not applicable |
+| Exact arguments (spaces, an empty one, leading dashes, non-ASCII, `$HOME`, quotes; Windows: an embedded quote, trailing backslashes, `%PATH%`) and the working directory, recorded and received | yes | yes | yes (the record keeps the directory as the Python's `Path.resolve()` puts it: short names made long) |
+| Binary output and stderr captured merged, in order, and shown as they are | yes | yes | yes |
+| Exit statuses: 0, 7; ended by its own SIGTERM (recorded -15, returned 143); Windows: `0xC000013A` recorded and returned whole (3221225786) | yes | yes | yes |
+| Rerun by id: the same argv, directory, label and output; an ambiguous part refused, nothing started | yes | yes | yes |
+| Malformed execution metadata (argv as text) refused, nothing started | yes | yes | yes |
+| `rerun latest` refused when the newest record is incomplete, or cannot be read (and a listing says so) | yes, yes | yes, yes | incomplete: yes; unreadable: not tried (no ACL changes) |
+| A log that cannot be written (a file-size limit): the command stopped, the record says why; a final save that fails: said, not a success, the record says `running` | yes | yes | not tried (Linux and CI) |
+| SIGINT (a cleanup over 600 ms, all of it logged), SIGTERM, SIGHUP: 130, 143, 129, recorded and returned, the command gone, under 1 s | yes | yes | console cancellation: CI and the owner |
+| What a successful command left running on purpose stays | yes | yes | yes (the job lets it go) |
+| The Python's `resume` (forwarded) sees a native run running, then finished | yes | yes | yes |
+| `bench run` keeps hyperfine 2.0's `results[0]` whole (a stand-in `mise` writing the recorded export) | yes | yes | not tried (no stand-in there can write an export) |
+| Both hyperfine forms listed and compared, the difference said; a run that left no usable result fails and is listed `exit=0 (no usable result)` | yes | yes | listed and compared: yes; a seeded record without a result listed as such: yes |
+| Workspace and palette as accepted before: `open --help`, `open --list`, `complete re`, `help`, `actions --json`, the listing | yes | yes | yes |
+| Only stand-ins asked; no picker opened | yes (`hc` stand-in asked `ls --json` by `open --list`) | the same | yes |
+| Checks passed | 38 of 38 | 38 of 38 | 27 of 27 |
+
+Corrections to the checks themselves while they were written, before their final runs: the
+first RHEL run refused at once because that host has an `fzf` of its own in `/usr/bin` (nothing
+had started), so every one of the five tools got a stand-in; a check that took any call to
+the `hc` stand-in for a failure was corrected to "only stand-ins were asked, and no picker
+was opened" (the stand-in shadows the real one by construction); on Windows the recorded
+working directory was first compared with the unresolved short path, and is now compared with
+the Python's own `Path.resolve()` of it, which is what the Python records.
+
+### Performance, released (WSL, RHEL 8.10, Windows 11)
+
+A scratch home, configuration and state, made by the Python's own record store (`make.py`: 200
+run records, 50 bench records, one 10 MiB log); no mise on PATH; `WS_NONINTERACTIVE=1`, input
+closed, output to a pipe; hyperfine 2.0.0 `-N`, 5 warm-ups, 40 runs, its wall clock read with
+its unit checked. **The Python is supplied explicitly** (the pinned 3.14.8): as the interpreter
+of `ws.py` for the direct column, and to 0.1.16's forwarding as `WS_PYTHON`; ordinary
+resolution was not measured (the scratch PATH has no mise to resolve it through). The
+binaries are the released ones, by their release SHA-256. Before anything was timed, the three
+gave the same bytes and status for every read-only workload, and for `runs start` the same
+record (members, directory, argv, label, status, exit code, git's answers), log and output,
+apart from the platform string (the approved difference H2). Every `runs start` wrote into a
+store emptied before each run (hyperfine's `--prepare`), so records did not accumulate. Its
+workload ends by itself: `/usr/bin/true` (Linux), `cmd.exe /d /c exit 0` (Windows); the
+stand-in `git` answers "not a repository" at once (Linux: a shell script; Windows: the
+repository's argv recorder, a .NET program); the real git ran in a scratch directory that is
+not a repository (`GIT_CEILING_DIRECTORIES` at the world). Milliseconds, mean ± standard
+deviation; "saved" is the difference of the means, the speedup their ratio, the reduction
+the share of the latency removed.
+
+#### WSL (AlmaLinux 9)
+
+| Workload | Python | 0.1.16 → Python | 0.1.17 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.16 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| `runs list`, no records | 43.5 ± 4.6 | 45.3 ± 4.2 | 0.6 ± 0.2 | 42.9 | 76.2× | 99% | 44.7 | 79.4× | 99% |
+| `runs list`, 200 records | 53.7 ± 6.9 | 48.9 ± 7.1 | 4.8 ± 0.9 | 48.9 | 11.3× | 91% | 44.1 | 10.3× | 90% |
+| `runs list --failed --json`, 200 records | 57.7 ± 10.8 | 51.9 ± 5.1 | 5.6 ± 1.4 | 52.1 | 10.4× | 90% | 46.4 | 9.3× | 89% |
+| `runs show latest`, a 10 MiB log | 57.3 ± 8.2 | 57.4 ± 4.8 | 6.6 ± 0.9 | 50.7 | 8.7× | 88% | 50.8 | 8.7× | 88% |
+| `bench list`, 50 records | 47.0 ± 7.5 | 44.7 ± 4.5 | 1.9 ± 0.2 | 45.0 | 24.2× | 96% | 42.8 | 23.0× | 96% |
+| `runs start`, stand-in git | 50.8 ± 2.7 | 51.3 ± 3.3 | 31.4 ± 4.0 | 19.4 | 1.6× | 38% | 19.8 | 1.6× | 39% |
+| `runs start`, real git, not a repository | 52.2 ± 3.5 | 53.4 ± 2.9 | 30.7 ± 3.9 | 21.5 | 1.7× | 41% | 22.7 | 1.7× | 43% |
+
+start-stand-in: the workload alone 0.5 ± 0.1 ms
+
+start-real: the workload alone 0.5 ± 0.1 ms
+
+| Component | mean ± sd (ms) |
+|---|---|
+| true | 0.53 ± 0.10 |
+| git stand-in, one call | 1.10 ± 0.29 |
+| real git, one call, not a repository | 1.24 ± 0.25 |
+| python -I -c pass | 11.13 ± 2.05 |
+| python ws.py runs --help | 45.17 ± 3.73 |
+| ws 0.1.16 --version | 0.48 ± 0.13 |
+| ws 0.1.17 --version | 0.59 ± 0.14 |
+
+#### RHEL 8.10
+
+| Workload | Python | 0.1.16 → Python | 0.1.17 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.16 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| `runs list`, no records | 89.3 ± 10.2 | 92.3 ± 13.4 | 1.5 ± 0.2 | 87.8 | 59.5× | 98% | 90.8 | 61.5× | 98% |
+| `runs list`, 200 records | 102.4 ± 10.2 | 102.3 ± 13.6 | 16.7 ± 4.1 | 85.7 | 6.1× | 84% | 85.6 | 6.1× | 84% |
+| `runs list --failed --json`, 200 records | 100.1 ± 11.3 | 98.4 ± 11.8 | 14.4 ± 6.7 | 85.7 | 6.9× | 86% | 84.0 | 6.8× | 85% |
+| `runs show latest`, a 10 MiB log | 109.9 ± 11.9 | 115.7 ± 13.1 | 13.9 ± 2.3 | 96.0 | 7.9× | 87% | 101.8 | 8.3× | 88% |
+| `bench list`, 50 records | 95.2 ± 13.2 | 91.2 ± 11.6 | 6.1 ± 1.5 | 89.1 | 15.6× | 94% | 85.1 | 14.9× | 93% |
+| `runs start`, stand-in git | 116.3 ± 11.7 | 117.4 ± 13.1 | 31.9 ± 14.2 | 84.4 | 3.6× | 73% | 85.5 | 3.7× | 73% |
+| `runs start`, real git, not a repository | 121.9 ± 11.6 | 121.4 ± 12.4 | 28.5 ± 3.3 | 93.4 | 4.3× | 77% | 92.9 | 4.3× | 77% |
+
+start-stand-in: the workload alone 1.6 ± 0.3 ms
+
+start-real: the workload alone 1.5 ± 0.3 ms
+
+| Component | mean ± sd (ms) |
+|---|---|
+| true | 2.46 ± 3.09 |
+| git stand-in, one call | 2.86 ± 1.28 |
+| real git, one call, not a repository | 4.20 ± 0.95 |
+| python -I -c pass | 26.12 ± 8.42 |
+| python ws.py runs --help | 89.57 ± 14.08 |
+| ws 0.1.16 --version | 1.20 ± 0.16 |
+| ws 0.1.17 --version | 1.41 ± 0.25 |
+
+#### Windows 11
+
+| Workload | Python | 0.1.16 → Python | 0.1.17 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.16 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| `runs list`, no records | 113.7 ± 11.6 | 139.4 ± 16.1 | 25.4 ± 3.0 | 88.3 | 4.5× | 78% | 114.0 | 5.5× | 82% |
+| `runs list`, 200 records | 129.1 ± 8.1 | 155.7 ± 9.7 | 43.8 ± 4.6 | 85.3 | 2.9× | 66% | 111.9 | 3.6× | 72% |
+| `runs list --failed --json`, 200 records | 167.7 ± 41.5 | 151.8 ± 9.5 | 44.1 ± 4.3 | 123.6 | 3.8× | 74% | 107.7 | 3.4× | 71% |
+| `runs show latest`, a 10 MiB log | 181.6 ± 61.5 | 153.9 ± 27.6 | 32.8 ± 3.1 | 148.8 | 5.5× | 82% | 121.1 | 4.7× | 79% |
+| `bench list`, 50 records | 129.9 ± 23.5 | 142.8 ± 12.1 | 33.7 ± 3.7 | 96.2 | 3.9× | 74% | 109.1 | 4.2× | 76% |
+| `runs start`, stand-in git | 408.0 ± 21.8 | 430.2 ± 34.6 | 290.3 ± 33.8 | 117.7 | 1.4× | 29% | 139.9 | 1.5× | 33% |
+| `runs start`, real git, not a repository | 485.6 ± 61.5 | 454.5 ± 63.0 | 303.9 ± 56.8 | 181.7 | 1.6× | 37% | 150.6 | 1.5× | 33% |
+
+start-stand-in: the workload alone 25.7 ± 2.4 ms
+
+start-real: the workload alone 24.4 ± 5.0 ms
+
+| Component | mean ± sd (ms) |
+|---|---|
+| cmd /c exit 0 | 29.2 ± 5.1 |
+| git stand-in, one call | 64.4 ± 8.8 |
+| real git, one call, not a repository | 74.4 ± 14.9 |
+| python -I -c pass | 50.4 ± 6.1 |
+| python ws.py runs --help | 117.1 ± 19.9 |
+| ws 0.1.16 --version | 30.1 ± 5.4 |
+| ws 0.1.17 --version | 29.5 ± 4.4 |
+
+**Where the time goes** (from the component timings; what they do not separate is said so):
+
+- **Read-only commands** (`list`, `show`, `bench list`): the Python's cost is mostly its own
+  start (`python ws.py runs --help`: 45 ms on WSL, 90 ms on RHEL, 117 ms on Windows) against a
+  binary start of 0.6, 1.4 and 30 ms; what remains of 0.1.17's time is reading the records
+  (200 of them: 4.8 ms on WSL, 17 ms on RHEL, 44 ms on Windows). 0.1.16's forwarding adds its
+  own start to the Python's, within the spread.
+- **`runs start`**: the workload's own start (0.5 ms on WSL, 1.5 to 2.5 ms on RHEL, 24 to 29 ms
+  on Windows) and three questions to git (one call: 1.1 to 1.2 ms on WSL, 2.9 to 4.2 ms on
+  RHEL, 64 ms for the stand-in and 74 ms for the real git on Windows) are paid by every
+  implementation. With the binary's start that accounts for about 4.5 ms of 0.1.17's 31 ms on
+  WSL and about 10 to 15 ms of its 28 to 32 ms on RHEL; on Windows about 250 to 280 ms of its
+  290 to 304 ms. The rest is `ws`'s own record-keeping and waiting, which these timings do not
+  separate; from the code, the three git questions are each awaited by the existing
+  `run_within`, which looks every 5 ms, and the supervisor looks at the command and its output
+  every 20 ms at most. The Python pays its own start (45, 90, 117 ms) on top of the same work.
+  On Windows the stand-in git is a .NET program (64 ms a start), so the stand-in row there
+  mostly measures the stand-in; the real-git row is the representative one.
+- The development measurement's 20 ms regression has not returned: 0.1.17's `runs start` on
+  WSL is 31 ms (stand-in) and 31 ms (real git) here, against 28 to 30 ms measured on the
+  development build after the fix (about 53 ms before it).
+
+The first two Windows attempts did not measure anything: the first was given a path that
+zsh's `echo` had corrupted (above); in the second, hyperfine's `-N` split each command the POSIX
+way, so every backslash of a Windows path was taken for an escape ("program not found"). The
+script then gave hyperfine each backslash doubled, and a path with a space in quotes, which
+is what its splitting expects; the equivalence checks, which do not go through hyperfine,
+were the same in every attempt.
+
+### Manual acceptance (the owner's; not performed here)
+
+`docs/superpowers/acceptance/stage2.5-manual.md` is a step-by-step list for WSL and Windows:
+native listing; the picker's preview, Enter, cancellation and Ctrl-R (on one harmless scratch
+record named by its id); recording a harmless command's output and status, showing and
+searching it; a rerun by that exact id keeping argument boundaries; Ctrl-C during a uniquely
+marked workload that ends by itself within 20 seconds, with the required outcome (130, the
+record, the log) told apart from the cleanup output that depends on the workload's own
+handler (which leaves a marker file when it runs); hyperfine 2.0 benchmarks of a harmless
+command, listed and compared; the refusal of `latest` when the newest scratch record is
+incomplete, on a store shown to hold only the list's records; and the production store's
+fingerprint before and after.
+
+It runs in a child shell of its own that keeps no history file, so leaving it restores the
+owner's shell (and whether `WS_STATE_DIR` was set) whatever happened. Setup fails closed before
+anything is exported or run: a new, empty, plain scratch directory of the owner's, files made
+there, the working directory moved there, an empty scratch store, the active `ws` 0.1.17, and
+(Windows) the pinned Python found and running. The production store is found by
+`core/paths.rs`'s own rules before the override is set, and fingerprinted read-only by
+relative path and content hash; "unchanged" is said only when both fingerprints were
+collected whole and are equal. Every step checks the setup is still in place, and every
+record is selected by the exact id it printed. Cleanup checks it is in the very directory
+setup made and that no workload is still running, deletes only the known files by name inside
+the known record directories, removes directories only once empty, and keeps and reports
+anything unexpected. No closed terminal is asked for: the isolated tests cover SIGHUP. Every
+step is marked by whether it makes a record, starts processes or writes files.
+
+### Limits, as before
+
+- A process that leaves the command's session (`setsid`, a daemon) is beyond the group: not
+  signalled, not waited for. What a successful command leaves running on purpose is kept.
+- Abrupt termination: SIGKILL of `ws` itself or power loss leaves the record `running`, shown
+  `interrupted` once `ws` has gone.
+- Windows: the command is put in its job after it has started, so a process it starts in that
+  moment can be outside the job; a failed assignment is said, and was tested only by a
+  simulation in debug builds (`WS_DEBUG_NO_JOB`), never by a real failure.
+- Liveness of a record is read from its supervisor's pid: a pid that has passed to another
+  process can make an old record look `running`. Stronger supervisor identity is stage 2.6's.
+- On a Unix that is not Linux, what is left of the command's group is not observed (no `/proc`);
+  `ws` says it could not be established. A look through `/proc` that fails is never "nothing
+  left".
+- `bench run`: hyperfine is signalled by its pid; what it started is its own to end (said).
+- `scripts/test-ws-bench.ps1`'s case "a found process is stopped only through a handle to the
+  same process" failed once in CI on a commit of #237 and passed on the next run; neither the
+  case nor `Stop-Found` was changed. Recorded as a flake, not investigated here (unrelated to
+  this stage).
+
+Kept for later, as the owner requires: stronger supervisor identity (2.6), the native `resume`
+passing its selected project straight into validated workspace execution (2.6), and registry
+concurrency safety after 2.6. Stage 2.5c is not started: it removes the Python's `runs.py` and
+`bench.py`; `history.py` stays, reduced to what the Python's `resume` needs, until stage 2.6.
