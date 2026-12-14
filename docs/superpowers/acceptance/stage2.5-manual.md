@@ -14,10 +14,15 @@ shell) and Windows (PowerShell 7, in a child shell). Nothing here is run by an a
   directory moves there; its store holds no records), checks that the active `ws` is 0.1.17
   (and on Windows that the pinned Python exists and runs), and only then points
   `WS_STATE_DIR` at it. If any check fails, nothing is exported or run: `exit` the child shell.
-  Every later step first checks that this setup is still in place.
-- **The production store** is found by the binary's own rules (`core/paths.rs`) before the
-  override is set, and fingerprinted read-only: every entry under `runs` and `bench` with its
-  relative path, and each file's content hash. "Unchanged" is said only when both
+  Every later step, and the cleanup, first checks that this setup is still in place: the scratch
+  root, its `state` and its `work` are each the very directory setup made (by device, inode and
+  birth time, or volume, file id and creation time), none a link or reparse point. Each guard answers with one yes or no
+  (bash: its status; PowerShell: exactly one Boolean), its STOP message going to the screen,
+  never into the answer.
+- **The production store** is found by the binary's own rules (`core/paths.rs`), made absolute
+  before anything changes directory, before the override is set, and fingerprinted read-only: every entry under `runs` and `bench` with its
+  relative path, and each file's content hash. Only "not there" counts as absent; any other
+  error means the fingerprint was not collected. "Unchanged" is said only when both
   fingerprints were collected whole and are equal.
 - **Harmless, bounded workloads.** Every workload carries the marker `ws-manual-0117` and
   ends by itself within 20 seconds even if `ws` fails to stop it (`sleep 20`, or a 20-second
@@ -51,10 +56,22 @@ unset HISTFILE                                     # this child shell keeps no h
 WSB=$HOME/.local/bin/ws                            # the active ws (the pointer)
 WSM_RE='^[0-9]{8}-[0-9]{6}-[0-9]{6}-[0-9a-f]{12}$'
 WSM_OK=0
-wsm_ready() {   # every step starts with it
-  if [ "${WSM_OK-}" = 1 ] && [ "${WS_STATE_DIR-}" = "$WSM/state" ] && [ -d "$WSM" ] && [ ! -L "$WSM" ] &&
-    [ "$(stat -c %d:%i -- "$WSM")" = "$WSM_ID" ]; then return 0; fi
-  echo "STOP: the scratch setup is not in place; exit this shell"; return 1
+wsm_abs() {     # a path as ws would take it from here: a relative one is under this shell's directory
+  case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" "$1" ;; esac
+}
+wsm_ids() {     # device, inode and birth time of the scratch root, state and work; fails if any is missing,
+  local p ids=  # not a directory, or a link (an inode can be reused at once; its birth time cannot)
+  for p in "$WSM" "$WSM/state" "$WSM/work"; do
+    if [ -L "$p" ] || [ ! -d "$p" ]; then return 1; fi
+    ids="$ids|$(stat -c '%d:%i:%w' -- "$p")" || return 1
+  done
+  printf '%s\n' "${ids#|}"
+}
+wsm_ready() {   # every step starts with it: the status is the answer; the diagnostic goes to stderr
+  local now
+  if [ "${WSM_OK-}" = 1 ] && [ -n "${WSM-}" ] && [ -n "${WSM_IDS-}" ] && [ "${WS_STATE_DIR-}" = "$WSM/state" ] &&
+    now=$(wsm_ids) && [ "$now" = "$WSM_IDS" ]; then return 0; fi
+  echo "STOP: the scratch setup is not in place; exit this shell" >&2; return 1
 }
 wsm_list() {    # what the scratch store holds, as kind/name lines
   local k e
@@ -72,14 +89,15 @@ wsm_note() {    # $1: wsm_list from before a step; notes what the step made, in 
 wsm_fingerprint() { "$WSM_PY" -I "$WSM/work/fp.py" "$1"; }   # read only; status 1 if not collected whole
 wsm_setup() {
   local v default
-  WSM_OK=0
+  WSM_OK=0; WSM_IDS=
   v=$("$WSB" --version) || { echo "STOP: $WSB does not answer"; return 1; }
   case "$v" in "ws 0.1.17 "*) echo "binary: $v" ;; *) echo "STOP: the active ws is not 0.1.17: $v"; return 1 ;; esac
   WSM_PY=$(mise -C ~ which python) && [ -x "$WSM_PY" ] && "$WSM_PY" -I -c 'import sys; assert sys.version_info >= (3, 11)' ||
     { echo "STOP: the pinned Python is not usable: $WSM_PY"; return 1; }
-  # The production store, by core/paths.rs: a non-empty WS_STATE_DIR, else XDG_STATE_HOME, else ~/.local/state.
-  default=${XDG_STATE_HOME:-$HOME/.local/state}/workstation
-  if [ -n "${WS_STATE_DIR-}" ]; then WSM_PROD=$WS_STATE_DIR; WSM_PROD_RULE="WS_STATE_DIR, set before this list"
+  # The production store, by core/paths.rs: a non-empty WS_STATE_DIR, else XDG_STATE_HOME, else ~/.local/state;
+  # made absolute here, before anything changes directory (ws would take a relative one from here).
+  default=$(wsm_abs "${XDG_STATE_HOME:-$HOME/.local/state}/workstation")
+  if [ -n "${WS_STATE_DIR-}" ]; then WSM_PROD=$(wsm_abs "$WS_STATE_DIR"); WSM_PROD_RULE="WS_STATE_DIR, set before this list"
   else WSM_PROD=$default; WSM_PROD_RULE=${XDG_STATE_HOME:+XDG_STATE_HOME}; WSM_PROD_RULE=${WSM_PROD_RULE:-the default under HOME}; fi
   echo "production store: $WSM_PROD (by $WSM_PROD_RULE)"
   [ "$WSM_PROD" != "$default" ] && echo "  (the default store, $default, is not the one ws uses here: it is not fingerprinted)"
@@ -87,11 +105,14 @@ wsm_setup() {
   WSM=$(mktemp -d /tmp/ws-manual-0117.XXXXXX) && [ -n "$WSM" ] || { WSM=; echo "STOP: mktemp failed"; return 1; }
   if [ -L "$WSM" ] || [ ! -d "$WSM" ] || [ ! -O "$WSM" ] || [ -n "$(ls -A -- "$WSM")" ] ||
     [ "$(cd -- "$WSM" && pwd -P)" != "$WSM" ]; then echo "STOP: $WSM is not a new, empty directory of yours"; return 1; fi
-  WSM_ID=$(stat -c %d:%i -- "$WSM")
   mkdir -- "$WSM/state" "$WSM/work" || { echo "STOP: could not make state and work"; return 1; }   # (F)
+  WSM_IDS=$(wsm_ids) || { WSM_IDS=; echo "STOP: the scratch root, state or work is not a plain directory"; return 1; }
   cat > "$WSM/work/fp.py" <<'PY' || { echo "STOP: could not write a file"; return 1; }                # (F)
 import hashlib, os, stat, sys
 store = sys.argv[1]
+if not os.path.isabs(store):
+    print("NOT COLLECTED: not an absolute path: " + store)
+    sys.exit(1)
 try:
     top = os.lstat(store)
 except FileNotFoundError:
@@ -121,8 +142,11 @@ def walk(rel):
         rows.append(("other", rel, oct(mode)))
 try:
     for kind in ("runs", "bench"):
-        if os.path.lexists(os.path.join(store, kind)):
-            walk(kind)
+        try:
+            os.lstat(os.path.join(store, kind))
+        except FileNotFoundError:
+            continue  # only "not there" is absence; any other error is not collected
+        walk(kind)
 except OSError as error:
     print(f"NOT COLLECTED: {error}")
     sys.exit(1)
@@ -134,6 +158,7 @@ PY
   cd -- "$WSM/work" && [ "$(pwd -P)" = "$WSM/work" ] || { echo "STOP: could not change to $WSM/work"; return 1; }
   [ "$(WS_STATE_DIR=$WSM/state "$WSB" runs list 2>&1)" = "No recorded runs. Start one with: ws runs start -- mise run <task>" ] &&
     [ -z "$(WS_STATE_DIR=$WSM/state "$WSB" bench list 2>&1)" ] || { echo "STOP: the scratch store is not empty"; return 1; }
+  [ "$(wsm_ids)" = "$WSM_IDS" ] || { echo "STOP: the scratch root, state or work changed during setup"; return 1; }
   export WS_STATE_DIR=$WSM/state
   WSM_KNOWN=; WSM_OK=1
   echo "ready: scratch $WSM, store $WS_STATE_DIR"
@@ -235,8 +260,8 @@ note to compare the spread as well.
 ### 9. The production store is as it was
 
 ```bash
-WSM_PROD_AFTER=$(wsm_fingerprint "$WSM_PROD"); rc=$?; echo "before: $WSM_PROD_BEFORE"; echo "after:  $WSM_PROD_AFTER"
-if [ "$rc" = 0 ] && [ "$WSM_PROD_BEFORE" = "$WSM_PROD_AFTER" ]; then echo "production store unchanged"; else echo "NOT shown to be unchanged"; fi
+wsm_ready && { WSM_PROD_AFTER=$(wsm_fingerprint "$WSM_PROD"); rc=$?; echo "before: $WSM_PROD_BEFORE"; echo "after:  $WSM_PROD_AFTER"; }
+wsm_ready && { if [ "$rc" = 0 ] && [ "$WSM_PROD_BEFORE" = "$WSM_PROD_AFTER" ]; then echo "production store unchanged"; else echo "NOT shown to be unchanged"; fi; }
 ```
 
 (Anything `ws` you ran elsewhere meanwhile, against the production store, changes it
@@ -250,8 +275,9 @@ Paste, then run `wsm_cleanup`:
 wsm_cleanup() {
   local k d r f name kept=0
   cd -- "$HOME" || return 1
-  [ -d "$WSM" ] && [ ! -L "$WSM" ] && [ "$(stat -c %d:%i -- "$WSM")" = "$WSM_ID" ] ||
-    { echo "REFUSED: $WSM is not the directory setup made"; return 1; }
+  local now
+  [ -n "${WSM_IDS-}" ] && now=$(wsm_ids) && [ "$now" = "$WSM_IDS" ] ||
+    { echo "REFUSED: the scratch root, state or work is not what setup made (or is a link)"; return 1; }
   if pgrep -f ws-manual-0117 >/dev/null; then echo "a workload is still running; wait, then try again:"; pgrep -af ws-manual-0117; return 1; fi
   for k in runs bench; do
     d=$WSM/state/$k
@@ -303,15 +329,39 @@ In that child shell, paste this block (it defines helpers and sets nothing up ye
 Set-PSReadLineOption -HistorySaveStyle SaveNothing     # this child shell keeps no history file (this session only)
 $WSB = "$env:LOCALAPPDATA\workstation\bin\ws.exe"      # the active ws
 $wsmIdRe = '^\d{8}-\d{6}-\d{6}-[0-9a-f]{12}$'
-$wsmOk = $false
-function wsm-same {
-    if (-not $WSM -or -not (Test-Path -LiteralPath $WSM -PathType Container)) { return $false }
-    $i = Get-Item -LiteralPath $WSM -Force
-    -not ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $i.CreationTimeUtc.Ticks -eq $wsmBorn
+$wsmOk = $false; $wsmIds = $null
+$wsmIdCode = @'
+import os, stat, sys
+def one(path):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode) or (getattr(st, "st_file_attributes", 0) & 0x400):
+        return None
+    return f"{st.st_dev}:{st.st_ino}:{getattr(st, 'st_birthtime_ns', '')}"
+ids = [one(path) for path in sys.argv[1:]]
+if None in ids:
+    sys.exit(1)
+print(" ".join(ids))
+'@
+function wsm-abs([string]$path) {   # a path as ws would take it from here: a relative one is under this shell's location
+    [IO.Path]::GetFullPath($path, (Get-Location).ProviderPath)
 }
-function wsm-ready {
-    if ($wsmOk -and $env:WS_STATE_DIR -eq "$WSM\state" -and (wsm-same)) { return $true }
-    'STOP: the scratch setup is not in place; exit this shell'; $false
+function wsm-ids {   # volume, file id and creation time of the scratch root, state and work, or $null if any is missing, not a directory, or a reparse point
+    if (-not $WSM -or -not $wsmPy) { return $null }
+    $ids = (& $wsmPy -I -c $wsmIdCode $WSM "$WSM\state" "$WSM\work" | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $ids) { return $null }
+    return $ids
+}
+function wsm-same {    # exactly one Boolean: the root, state and work are the very directories setup made
+    $now = wsm-ids
+    return [bool]($wsmIds -and $now -and $now -eq $wsmIds)
+}
+function wsm-ready {   # exactly one Boolean; the diagnostic goes to the host, never to the output
+    $ok = [bool]($wsmOk -and $WSM -and $env:WS_STATE_DIR -eq "$WSM\state" -and (wsm-same))
+    if (-not $ok) { Write-Host 'STOP: the scratch setup is not in place; exit this shell' }
+    return $ok
 }
 function wsm-list {
     @(foreach ($k in 'runs', 'bench') {
@@ -325,7 +375,7 @@ function wsm-note($before) {
 }
 function wsm-fingerprint($store) { & $wsmPy -I "$WSM\work\fp.py" $store }   # read only; exit 1 if not collected whole
 function wsm-setup {
-    $script:wsmOk = $false
+    $script:wsmOk = $false; $script:wsmIds = $null
     $v = & $WSB --version
     if ($LASTEXITCODE -ne 0 -or $v -notlike 'ws 0.1.17 *') { "STOP: the active ws is not 0.1.17: $v"; return }
     "binary: $v"
@@ -333,9 +383,11 @@ function wsm-setup {
     if (-not $wsmPy -or -not (Test-Path -LiteralPath $wsmPy -PathType Leaf)) { "STOP: the pinned Python was not found: $wsmPy"; return }
     & $wsmPy -I -c 'import sys; assert sys.version_info >= (3, 11)'
     if ($LASTEXITCODE -ne 0) { "STOP: the pinned Python does not run: $wsmPy"; return }
-    # The production store, by core/paths.rs: a non-empty WS_STATE_DIR, else LOCALAPPDATA, else USERPROFILE\AppData\Local.
-    $default = Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { "$env:USERPROFILE\AppData\Local" }) 'workstation'
-    if ($env:WS_STATE_DIR) { $script:wsmProd = $env:WS_STATE_DIR; $rule = 'WS_STATE_DIR, set before this list' }
+    # The production store, by core/paths.rs: a non-empty WS_STATE_DIR, else LOCALAPPDATA, else USERPROFILE\AppData\Local;
+    # made absolute here, before anything changes location (ws would take a relative one from here).
+    if ((Get-Location).Provider.Name -ne 'FileSystem') { 'STOP: start this from a file-system location'; return }
+    $default = wsm-abs (Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { "$env:USERPROFILE\AppData\Local" }) 'workstation')
+    if ($env:WS_STATE_DIR) { $script:wsmProd = wsm-abs $env:WS_STATE_DIR; $rule = 'WS_STATE_DIR, set before this list' }
     else { $script:wsmProd = $default; $rule = $(if ($env:LOCALAPPDATA) { 'LOCALAPPDATA' } else { 'the fallback under USERPROFILE' }) }
     "production store: $wsmProd (by $rule)"
     if ($wsmProd -ne $default) { "  (the default store, $default, is not the one ws uses here: it is not fingerprinted)" }
@@ -343,13 +395,17 @@ function wsm-setup {
     $script:WSM = Join-Path $env:TEMP ('ws-manual-0117-' + [guid]::NewGuid().ToString('N'))
     try { $made = New-Item -ItemType Directory -Path $WSM -ErrorAction Stop } catch { "STOP: could not make $WSM`: $_"; $script:WSM = $null; return }
     if ($made.Attributes -band [IO.FileAttributes]::ReparsePoint -or @(Get-ChildItem -LiteralPath $WSM -Force).Count -ne 0) { "STOP: $WSM is not a new, empty, plain directory"; return }
-    $script:wsmBorn = $made.CreationTimeUtc.Ticks
     try {
         New-Item -ItemType Directory -Path "$WSM\state", "$WSM\work" -ErrorAction Stop | Out-Null                       # (F)
+        $script:wsmIds = wsm-ids
+        if (-not $wsmIds) { 'STOP: the scratch root, state or work is not a plain directory'; return }
         # (F) the fingerprint script, then the time-limited workload
         Set-Content -LiteralPath "$WSM\work\fp.py" -ErrorAction Stop -Value @'
 import hashlib, os, stat, sys
 store = sys.argv[1]
+if not os.path.isabs(store):
+    print("NOT COLLECTED: not an absolute path: " + store)
+    sys.exit(1)
 try:
     top = os.lstat(store)
 except FileNotFoundError:
@@ -381,8 +437,11 @@ def walk(rel):
         rows.append(("other", rel, oct(st.st_mode)))
 try:
     for kind in ("runs", "bench"):
-        if os.path.lexists(os.path.join(store, kind)):
-            walk(kind)
+        try:
+            os.lstat(os.path.join(store, kind))
+        except FileNotFoundError:
+            continue  # only "not there" is absence; any other error is not collected
+        walk(kind)
 except OSError as error:
     print(f"NOT COLLECTED: {error}")
     sys.exit(1)
@@ -408,6 +467,7 @@ except KeyboardInterrupt:
     $env:WS_STATE_DIR = "$WSM\state"
     $runs = (& $WSB runs list 2>&1 | Out-String).Trim(); $bench = (& $WSB bench list 2>&1 | Out-String).Trim()
     if ($runs -ne 'No recorded runs. Start one with: ws runs start -- mise run <task>' -or $bench) { 'STOP: the scratch store is not empty; exit this shell'; return }
+    if (-not (wsm-same)) { 'STOP: the scratch root, state or work changed during setup; exit this shell'; return }
     $script:wsmKnown = @(); $script:wsmOk = $true
     "ready: scratch $WSM, store $env:WS_STATE_DIR"
 }
@@ -490,8 +550,8 @@ Expect two runs with `exit: 0`, two times in `list`, and a comparison with a per
 ### 9. The production store is as it was
 
 ```powershell
-$wsmProdAfter = wsm-fingerprint $wsmProd; $rc = $LASTEXITCODE; "before: $wsmProdBefore"; "after:  $wsmProdAfter"
-if ($rc -eq 0 -and $wsmProdBefore -eq $wsmProdAfter) { 'production store unchanged' } else { 'NOT shown to be unchanged' }
+if (wsm-ready) { $wsmProdAfter = wsm-fingerprint $wsmProd; $rc = $LASTEXITCODE; "before: $wsmProdBefore"; "after:  $wsmProdAfter" }
+if (wsm-ready) { if ($rc -eq 0 -and $wsmProdBefore -eq $wsmProdAfter) { 'production store unchanged' } else { 'NOT shown to be unchanged' } }
 ```
 
 ### 10. Clean up, then leave the child shell
@@ -501,7 +561,7 @@ Paste, then run `wsm-cleanup`:
 ```powershell
 function wsm-cleanup {
     Set-Location -LiteralPath $env:USERPROFILE
-    if (-not (wsm-same)) { "REFUSED: $WSM is not the directory setup made"; return }
+    if (-not (wsm-same)) { "REFUSED: the scratch root, state or work is not what setup made (or is a reparse point)"; return }
     $running = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine.Contains('ws-manual-0117') -or $_.CommandLine.Contains($WSM)) })
     if ($running) { 'a workload is still running; wait, then try again:'; $running | ForEach-Object { "  $($_.ProcessId) $($_.CommandLine)" }; return }
     $kept = $false
