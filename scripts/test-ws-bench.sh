@@ -107,6 +107,19 @@ for odd in 'x| open --list' "x|open$(printf '\t')--list" 'x|  resume'; do
 done
 bench --label x --out "$T/not-ws-case" --runs 3 -- 'c|complete open' 'o|opener' >/dev/null 2>&1
 check "a case whose first word is another command is not a workspace case" [ $? -eq 0 ]
+# A case that starts a workload and writes a record: a scratch state directory, and stand-ins.
+: >"$T/ws.seen"
+for workload in 'w|runs start -- true' 'w|runs rerun latest' 'w|bench run true'; do
+  out=$(env -u WS_STATE_DIR HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" \
+    --label x --out "$T/workload-case" --runs 3 --stand-ins "$T/bin" -- "$workload" 2>&1)
+  check "a workload case with no scratch state directory is refused ($workload)" [ $? -eq 2 ] && grep -q "starts a workload and writes a record" <<<"$out"
+  out=$(WS_STATE_DIR="$T" HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" bash "$ROOT/scripts/ws-bench.sh" \
+    --label x --out "$T/workload-case" --runs 3 -- "$workload" 2>&1)
+  check "...and one with no stand-ins named ($workload)" [ $? -eq 2 ] && grep -q "timed only among stand-ins" <<<"$out"
+done
+check "...and nothing was started or written" [ ! -s "$T/ws.seen" ] && [ ! -e "$T/workload-case" ]
+bench --label x --out "$T/not-workload" --runs 3 -- 'l|runs list' 'b|bench list' >/dev/null 2>&1
+check "a runs or bench case that starts nothing is not a workload case" [ $? -eq 0 ]
 : >"$T/ws.seen"
 rm -f "$T/hf.log"
 mkdir -p "$T/standins-first" && cp "$T/bin/mise" "$T/standins-first/hc"

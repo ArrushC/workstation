@@ -430,6 +430,16 @@ impl World {
         self.write("fake/fzf.pick", &(picks.join("\n") + "\n"));
     }
 
+    /// `binary`'s command line, not yet started.
+    pub fn binary_command(&self, python: &Path, shell: &str, args: &[&str]) -> Command {
+        let mut command = Command::new(WS);
+        command.args(args);
+        self.env(&mut command, shell);
+        command.env("WS_PYTHON", python);
+        self.refuse_unless_isolated(&command);
+        command
+    }
+
     /// The binary, forwarding what it has not ported to this world's Python.
     pub fn binary(&self, python: &Path, shell: &str, args: &[&str]) -> Seen {
         let mut command = Command::new(WS);

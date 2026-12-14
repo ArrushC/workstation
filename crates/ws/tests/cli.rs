@@ -119,13 +119,13 @@ fn forwarding_passes_arguments_and_exit_code() {
         // (A command this binary only forwards, and no workspace command: `open` and
         // `resume` are started by tests only from a world closed off from the machine,
         // `tests/support/worlds.rs`.)
-        .args(["runs", "my project", "--tab"]));
+        .args(["backup", "my project", "--tab"]));
     assert_eq!(out.status.code(), Some(7));
     assert_eq!(text(&out.stdout), "from python\n");
     let script = s.dir.join("ws.py");
     assert_eq!(
         s.calls("python"),
-        [format!("{}\truns\tmy project\t--tab", script.display())]
+        [format!("{}\tbackup\tmy project\t--tab", script.display())]
     );
 }
 
@@ -171,7 +171,7 @@ fn forwarding_sets_ws_self_and_counts_the_hand_off() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WSFAKE_RECORD_ENV", "WS_SELF,WS_DISPATCH_DEPTH")
-        .arg("runs"));
+        .arg("backup"));
     assert!(out.status.success());
     let call = s.calls("python").pop().unwrap();
     let me = std::fs::canonicalize(WS).unwrap();
@@ -191,7 +191,7 @@ fn a_dispatch_chain_deeper_than_eight_is_refused() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WS_DISPATCH_DEPTH", "8")
-        .arg("runs"));
+        .arg("backup"));
     assert_eq!(out.status.code(), Some(70));
     assert!(text(&out.stderr).contains("refusing to hand a command over again"));
     assert!(s.calls("python").is_empty());
@@ -205,7 +205,7 @@ fn forwarding_without_python_says_so_and_exits_127() {
         .ws()
         .env_remove("WS_PYTHON")
         .env("PATH", s.dir.join("empty"))
-        .arg("runs"));
+        .arg("backup"));
     assert_eq!(out.status.code(), Some(127));
     assert!(
         text(&out.stderr).contains("run mise -C ~ run update"),
@@ -219,7 +219,7 @@ fn forwarding_without_the_script_says_so_and_exits_127() {
     let s = Scratch::new("noscript");
     let python = s.fake("python");
     std::fs::remove_file(s.dir.join("ws.py")).unwrap();
-    let out = run(s.ws().env("WS_PYTHON", &python).arg("runs"));
+    let out = run(s.ws().env("WS_PYTHON", &python).arg("backup"));
     assert_eq!(out.status.code(), Some(127));
     assert!(s.calls("python").is_empty());
 }
@@ -234,7 +234,7 @@ fn python_is_found_through_mise_for_the_home_directory() {
         .ws()
         .env_remove("WS_PYTHON")
         .env("PATH", &s.dir)
-        .arg("runs"));
+        .arg("backup"));
     assert!(out.status.success(), "{}", text(&out.stderr));
     let name = if cfg!(windows) { "python" } else { "python3" };
     let home = s.dir.join("home");
@@ -255,7 +255,7 @@ fn home_unset_is_an_error_not_a_lookup() {
         .env_remove("WS_FORWARD_SCRIPT")
         .env_remove("HOME")
         .env_remove("USERPROFILE")
-        .arg("runs"));
+        .arg("backup"));
     assert_eq!(out.status.code(), Some(2));
     assert!(
         text(&out.stderr).contains("is not set"),
@@ -321,7 +321,7 @@ fn the_forward_list_is_exactly_this() {
         .into_iter()
         .filter(|name| !native.contains(name.as_str()))
         .collect();
-    let want = ["backup", "bench", "debug", "resume", "runs", "services"];
+    let want = ["backup", "debug", "resume", "services"];
     assert_eq!(
         forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
         want
@@ -345,7 +345,9 @@ fn the_forward_list_is_exactly_this() {
             "help",
             "actions",
             "health",
-            "open"
+            "open",
+            "runs",
+            "bench"
         ]
     );
     assert_eq!(ws::cli::ROUTES, ["palette", "_preview", "usage"]);
@@ -360,7 +362,7 @@ fn forwarding_names_the_native_commands() {
         .ws()
         .env("WS_PYTHON", &python)
         .env("WSFAKE_RECORD_ENV", "WS_NATIVE")
-        .arg("runs"));
+        .arg("backup"));
     assert!(out.status.success());
     let call = s.calls("python").pop().unwrap();
     assert!(

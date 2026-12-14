@@ -317,8 +317,14 @@ class OldWrappers(Scratch):
         rust = (REPO / "crates/ws/src/cli.rs").read_text()
         native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
         assert native
-        # (`open` among them from stage 2.4c: the binary's since 0.1.16, its Python gone.)
-        self.assertEqual(set(core.PORTED) - set(cli.ROUTES), set(re.findall(r'"([a-z_-]+)"', native.group(1))))
+        # (`open` among them from stage 2.4c: the binary's since 0.1.16, its Python gone.
+        # `runs` and `bench` are the binary's from 0.1.17 and their Python stays until
+        # stage 2.5c: a shell running ws.py still runs them here, as
+        # test_an_old_wrapper_runs_a_forwarded_command_in_python holds.)
+        on_their_way = {"runs", "bench"}
+        self.assertEqual(set(core.PORTED) - set(cli.ROUTES),
+                         set(re.findall(r'"([a-z_-]+)"', native.group(1))) - on_their_way)
+        self.assertFalse(on_their_way & set(core.PORTED))
         self.assertIn("open", core.PORTED)
 
     def test_an_old_wrapper_sends_the_palette_the_usage_text_previews_and_health_to_the_binary(self) -> None:

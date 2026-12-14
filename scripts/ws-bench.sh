@@ -43,7 +43,8 @@
 #
 # What this does not reach, and so does not claim: a descendant that makes a session of its
 # own (setsid, a daemon) is in none of the above: it is not seen, not waited for and not
-# stopped. Nothing ws starts does that. Run anything that could open a picker only in a
+# stopped. Nothing ws starts does that but the command of `runs start` and `runs rerun`
+# (below). Run anything that could open a picker only in a
 # scratch environment (home, checkout, state, configuration, working directory, tools'
 # data), never against a live home: these are safeguards, not a licence.
 #
@@ -52,6 +53,12 @@
 # directory, and hc, zellij, zoxide, mise and fzf must each be found there or nowhere. This
 # is checked on the PATH the cases would run with, before anything is started; the machine's
 # own herdr-core, zoxide or mise must never be what a measurement asks.
+#
+# A case of `runs start`, `runs rerun` or `bench run` starts a workload and writes a record:
+# it is held to the same rule (stand-ins, named and nowhere else), and also to a scratch
+# state directory (WS_STATE_DIR set, to a directory that is there). A command `runs start`
+# runs is in a session of its own: if it outlives its deadline, stopping this script's start
+# does not reach it, so time only a harmless command that ends by itself (`true`).
 #
 # The method (hyperfine -N, 5 warm-ups, 40 runs, the output read from a pipe and discarded)
 # is otherwise the one the phase 1 measurements used. scripts/ws-bench-report.py turns the
@@ -94,6 +101,7 @@ for c in "$@"; do
     die "not a case ('name|ws arguments', the arguments plain words): $c"
 done
 workspace_case=""
+workload_case=""
 for c in "$@"; do
   # The first word as the case will be run with it: split as the run splits it below.
   first=$(
@@ -102,8 +110,20 @@ for c in "$@"; do
     set -- ${c#*|}
     printf '%s' "${1-}"
   )
+  second=$(
+    set -f
+    # shellcheck disable=SC2086
+    set -- ${c#*|}
+    printf '%s' "${2-}"
+  )
   case $first in open | resume) workspace_case=${c%%|*} ;; esac
+  case "$first $second" in "runs start" | "runs rerun" | "bench run") workload_case=${c%%|*} ;; esac
 done
+if [ -n "$workload_case" ]; then
+  [ -n "${WS_STATE_DIR-}" ] && [ -d "$WS_STATE_DIR" ] ||
+    die "case $workload_case starts a workload and writes a record: it is timed only with a scratch state directory (WS_STATE_DIR) and among stand-ins (--stand-ins <their directory>)"
+  [ -n "$workspace_case" ] || workspace_case=$workload_case
+fi
 if [ -n "$workspace_case" ]; then
   [ -n "$standins" ] && [ -d "$standins" ] ||
     die "case $workspace_case is a workspace command: it is timed only among stand-ins (--stand-ins <their directory>)"

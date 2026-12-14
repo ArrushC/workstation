@@ -12,6 +12,10 @@
 //!   Two more fields may follow: a file whose content goes to stderr, and milliseconds to
 //!   wait before answering (a program that is slow, or that does not answer in time).
 //!
+//! Before it answers, when `<name>.spawn` exists: each line is a program and its arguments,
+//! tab-separated, started with no stream of this one's and not waited for (a program that
+//! leaves something running on purpose).
+//!
 //! Before it answers, when `<name>.copy` exists: each line is `VARIABLE<TAB>file`, and the
 //! file (in `WSFAKE_DIR`) is copied to the path that variable holds, when it is set. That is
 //! a program that writes a report where it was told to (`WS_HEALTH_ROWS`).
@@ -28,6 +32,9 @@
 //! - `!none`: exit 1, as when nothing matches;
 //! - `!print:<text>`: print that text (`\t` for a tab, `\n` for a line break) whatever the
 //!   rows were, as a picker that has been tampered with, or given other options, might;
+//! - `!key:<key>:<text>`: as `<text>` below, with the name of the key that ended the
+//!   picker printed on the line before the row (empty for Enter), as fzf does when it is
+//!   given `--expect`;
 //! - anything else: the first row whose shown part (after the first tab) contains that
 //!   text is printed whole; none is exit 1.
 //!
@@ -37,6 +44,15 @@
 //! `<name>.preview`.
 //!
 //! `<name>` is its own file name without an extension.
+//!
+//! Named `wsconsole` (Windows), it is something else: the controlled helper of a test that
+//! interrupts a program in a console of the test's own (`wsconsole <ready-file> <seconds>
+//! -- <program> <args…>`). Started by the test in a new console without a window, it
+//! starts the program in that console, then makes itself ignore Ctrl-C (after the start,
+//! so the program does not inherit that), waits for the ready file, sends Ctrl-C to its
+//! console (every process in it, and nothing outside it: the test's own console is
+//! another), and ends with the program's status; a program still running after `seconds`
+//! is ended through the handle it was started with, and the status is 99.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -49,6 +65,9 @@ fn main() -> ExitCode {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if name == "wsconsole" {
+        return console(args.collect());
+    }
     let Some(dir) = std::env::var_os("WSFAKE_DIR").map(PathBuf::from) else {
         eprintln!("{name} (stand-in): WSFAKE_DIR is not set");
         return ExitCode::from(99);
@@ -75,6 +94,20 @@ fn main() -> ExitCode {
         .open(&record);
     if let Ok(mut calls) = calls {
         let _ = calls.write_all(line.as_bytes());
+    }
+
+    if let Ok(spawns) = std::fs::read_to_string(dir.join(format!("{name}.spawn"))) {
+        for line in spawns.lines() {
+            let mut words = line.split('\t');
+            if let Some(program) = words.next() {
+                let _ = std::process::Command::new(program)
+                    .args(words)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            }
+        }
     }
 
     if let Ok(copies) = std::fs::read_to_string(dir.join(format!("{name}.copy"))) {
@@ -187,6 +220,13 @@ fn pick(dir: &std::path::Path, name: &str, answer: &str, nth: usize) -> ExitCode
         println!("{}", text.replace("\\t", "\t").replace("\\n", "\n"));
         return ExitCode::SUCCESS;
     }
+    let (key, answer) = match answer
+        .strip_prefix("!key:")
+        .and_then(|rest| rest.split_once(':'))
+    {
+        Some((key, text)) => (Some(key), text),
+        None => (None, answer),
+    };
     let Some(row) = rows.lines().find(|row| shown(row).contains(answer)) else {
         return ExitCode::from(1);
     };
@@ -211,6 +251,9 @@ fn pick(dir: &std::path::Path, name: &str, answer: &str, nth: usize) -> ExitCode
             ),
         };
         append(dir.join(format!("{name}.preview")), &text);
+    }
+    if let Some(key) = key {
+        println!("{key}");
     }
     println!("{row}");
     ExitCode::SUCCESS
@@ -239,4 +282,88 @@ fn shell(command: &str) -> std::process::Command {
     let mut shell = std::process::Command::new("cmd");
     shell.raw_arg(format!("/S /C \"{command}\""));
     shell
+}
+
+#[cfg(not(windows))]
+fn console(_: Vec<String>) -> ExitCode {
+    eprintln!("wsconsole is for Windows");
+    ExitCode::from(2)
+}
+
+#[cfg(windows)]
+fn console(args: Vec<String>) -> ExitCode {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+        fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> i32;
+        fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
+    }
+    // Only in a console of its own with no window, which nothing but this helper and what
+    // it starts is attached to: otherwise Ctrl-C would reach a console it does not own.
+    // SAFETY: plain calls; the list is as long as said.
+    let (window, attached) = unsafe {
+        let mut list = [0u32; 64];
+        let count = GetConsoleProcessList(list.as_mut_ptr(), list.len() as u32);
+        (
+            GetConsoleWindow(),
+            list[..(count as usize).min(64)].to_vec(),
+        )
+    };
+    if !window.is_null() || attached != [std::process::id()] {
+        eprintln!(
+            "wsconsole: not in a console of its own with no window ({} attached): refused",
+            attached.len()
+        );
+        return ExitCode::from(97);
+    }
+    let [ready, seconds, dashes, program, rest @ ..] = args.as_slice() else {
+        eprintln!("usage: wsconsole <ready-file> <seconds> -- <program> <args...>");
+        return ExitCode::from(2);
+    };
+    if dashes != "--" {
+        return ExitCode::from(2);
+    }
+    let limit = std::time::Duration::from_secs(seconds.parse().unwrap_or(30));
+    let began = std::time::Instant::now();
+    let mut child = match std::process::Command::new(program).args(rest).spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("wsconsole: {program}: {error}");
+            return ExitCode::from(98);
+        }
+    };
+    // SAFETY: a null handler with TRUE: this process ignores Ctrl-C from here on.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 1) };
+    while !std::path::Path::new(ready).exists() && began.elapsed() < limit {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // SAFETY: Ctrl-C to every process attached to this console (group 0).
+    if unsafe { GenerateConsoleCtrlEvent(0, 0) } == 0 {
+        eprintln!(
+            "wsconsole: Ctrl-C could not be sent: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let code = status.code().unwrap_or(1);
+                return match u8::try_from(code) {
+                    Ok(code) => ExitCode::from(code),
+                    Err(_) => std::process::exit(code),
+                };
+            }
+            _ if began.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return ExitCode::from(99);
+            }
+            _ => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
 }

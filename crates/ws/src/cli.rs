@@ -26,6 +26,8 @@ pub const NATIVE: &[&str] = &[
     "actions",
     "health",
     "open",
+    "runs",
+    "bench",
 ];
 
 /// What this program serves that is not a command name: the palette (no words, or words
@@ -40,7 +42,7 @@ pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
 /// list: each must be in the tree's Python, and anything else a tree runs must be native.
 /// Nothing else is forwarded: a first word that is no command at all is the palette's
 /// search, which is this program's own.
-pub const FORWARDED: &[&str] = &["backup", "bench", "debug", "resume", "runs", "services"];
+pub const FORWARDED: &[&str] = &["backup", "debug", "resume", "services"];
 
 /// `ws -h`, `ws --help`: the Python's text, word for word.
 const USAGE: &str = "\
@@ -97,10 +99,35 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
                 guarded(None, || crate::workspace::open::run(&open))
             }
         },
+        // `ws runs`, `ws bench` (stage 2.5): the record store, natively. Their help and
+        // usage errors are answered whatever the checkout pins (they say nothing about the
+        // host); everything else reads or writes this host's records: held to the pin.
+        "runs" => records_command(
+            &args[1..],
+            crate::records::args::runs,
+            crate::records::runs::main,
+        ),
+        "bench" => records_command(
+            &args[1..],
+            crate::records::args::bench,
+            crate::records::bench::main,
+        ),
         // The Python's, until each is ported.
         _ if FORWARDED.contains(&first) => forward::to_python(&args),
         // No words, or words that begin with no command: the palette, searching for them.
         _ => guarded(None, || crate::palette::picker::main(&args)),
+    }
+}
+
+/// `ws runs` or `ws bench`: the help or a usage error at once, anything else held to the pin.
+fn records_command(
+    words: &[OsString],
+    parse: fn(&[OsString]) -> crate::records::args::Parsed,
+    run: fn(&[OsString]) -> ExitCode,
+) -> ExitCode {
+    match parse(words) {
+        crate::records::args::Parsed::Exit { .. } => run(words),
+        crate::records::args::Parsed::Namespace(_) => guarded(None, || run(words)),
     }
 }
 

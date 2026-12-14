@@ -5513,3 +5513,162 @@ unsaid; `Held`'s drop is exercised by a test of its own
 cases whose printed outcome already agrees with the decision stay marked, because what
 the Python did to reach it (coerce the value and ask the system) is what was decided
 against.
+
+## Stage 2.5: the record store, `ws runs` and `ws bench`, natively (0.1.17) (2026-12-14)
+
+The implementation the owner authorised after #236 (plan, "2.5: the plan", L and N), in #237,
+presented for the owner's merge decision. Nothing was merged, released, pinned or deployed;
+the Python's `history.py`, `runs.py` and `bench.py` are unchanged; stage 2.6 is not started.
+
+### `main` before it
+
+#236 was merged as `bc0da73` once its corrections were confirmed and its checks had passed
+on Linux and Windows (`6eaead0`). On `main` at `bc0da73`: declares and pins 0.1.16; release
+inputs changed since the pin: none; the released 0.1.16's gate: "ws 0.1.16 can operate";
+release state `duplicate`.
+
+### What was built, commit by commit
+
+| | Commit | What |
+|---|---|---|
+| 1 | shared JSON and the store | `core::json` (moved from `workspace`, re-exported there; the registry's suites unchanged) writes `json.dumps` for any indent and on one line; `records::store`: a record's directory made exclusively, three names at most, only "already exists" tried again, never an existing directory; saved as the Python saves it into a directory it never makes again; entries read strictly; `find` never lets an unreadable record stand for another (`latest` included). Version 0.1.17 |
+| 2 | context and liveness | `records::context`: the seven members, the host as the Python names it (`gethostname`; on Windows CPython's own `GetComputerNameExW(ComputerNamePhysicalDnsHostname)`), the native platform (H2), git asked three things with five seconds each; `same_platform` sets the Python's `-with-glibc<version>` aside only between a legacy and a native string. `records::live`: a pid is only a positive representable whole number, asked of the system only then (`kill(pid, 0)`; on Windows a limited handle waited on for no time, closed). `libc`, Unix only (H5) |
+| 3 | list, show, search | `records::args`: argparse's procedure for both parsers and their nine subparsers; `records::casefold`: the pinned Python's full case folding, generated and held to its generator; `records::show`: the Python's `str`, its line endings (CRLF on Windows for its own lines; a log's bytes unchanged), its file errors, its text mode's lines |
+| 4 | the supervisor, start, rerun | `records::signals` and `records::supervise` (below); `start` checks the directory, host and platform before anything is made, makes and saves the record before the command starts, finishes it on every path; `rerun` validates argv, label and directory (absolute) first and runs the argv exactly as recorded |
+| 5 | the picker | numbered rows, Enter or Ctrl-R and exactly one offered row (`ui::fzf_row_keyed`), the record re-read from its own directory; the preview `ws _preview` from a file naming that directory |
+| 6 | bench | both hyperfine forms (2.0's unit checked), unusable statistics never a time, a run with no usable result a failure that keeps hyperfine's status, counts bounded |
+| 7 | routing | `runs`, `bench` in `NATIVE`; `FORWARDED` is `backup`, `debug`, `resume`, `services`; the Python hands them back to a binary that lists them and keeps serving them for a binary that does not, and for a shell still running `ws.py`, until 2.5c. The benchmark scripts hold `runs start`, `rerun` and `bench run` cases to stand-ins and a scratch state directory. README (what is native, the supervisor's limits, record directories left incomplete) |
+
+Each commit builds for Linux and Windows on its own.
+
+### The supervisor
+
+As the owner decided (L, N.2), narrow:
+
+- **Unix.** The command in a session of its own (`setsid`). A reader thread takes its output
+  into a bounded channel; the supervising loop appends each piece to the log and flushes it
+  on receipt, then hands it to a display thread that writes stdout. A slow or stalled reader
+  of stdout holds neither the log nor a signal: while the display is behind, reading
+  pauses (as any pipe would make the command wait), and a reader that goes away stops
+  nothing. SIGINT and SIGTERM are noted by a handler that only stores to an atomic
+  (installed only where the signal was not ignored at start); the loop looks at the note
+  between waits of at most 20 ms. A SIGCHLD ignored at start is set to its default for `ws`
+  (and put back for the command), so the command is never reaped by the kernel behind
+  `ws`'s back; if its status is ever lost, nothing is signalled again.
+- **A signal while the command runs.** What the reader had already taken from the pipe is
+  logged (at most the channel's eight pieces and the one the reader holds), then nothing
+  more is shown or logged; the same signal goes to the command's group; the grace of five
+  seconds is counted once, from the first signal; then SIGKILL to the group. The command
+  is never reaped until the end (its exit is seen with `waitid(..., WNOWAIT)`), so its
+  number, and its group's, cannot pass to another process while they are signalled. What
+  is left of the group is found through `/proc` (Linux). Handled SIGINT is 130, SIGTERM
+  143, recorded and returned; a command ended by its own signal is recorded as minus it and
+  returns 128 plus it. An interrupt before the command starts starts nothing and is
+  recorded so.
+- **Normal completion** keeps what the command left running. If such a process holds the
+  output open five seconds after the command exited with nothing written, `ws` stops
+  waiting, says so, and leaves it. A signal after the command has exited ends only the
+  waiting: what the command wrote and is not yet logged is logged, until its output ends,
+  nothing comes for 500 ms, or five seconds from the signal; nothing is signalled, the
+  command's own status is recorded and returned, and what was done is said.
+- **A log that cannot be written** stops the command the same way (SIGTERM, grace,
+  SIGKILL); the record says why, naming the log, and `ws` returns 1. A status that cannot
+  then be read is recorded as `null` (shown as `unknown`), and the record says the end
+  could not be established.
+- **A final save that fails** is said; a command that failed keeps its status, one that
+  succeeded makes `ws` return 1.
+- **Windows.** A job object as soon as the command has started; a failed assignment is
+  said, and the command is still interrupted. The console's Ctrl-C reaches the command; the
+  handler notes it for `ws`, which waits five seconds and ends the job (or the command
+  alone, without a job). Whether anything is left is read from the job's accounting.
+  After a normal completion the job's kill-on-close rule is taken off (`runs start` and
+  `bench run` alike), so what the command left running stays. Exit codes are kept whole
+  (32 bits, unsigned).
+- **`bench run`** passes hyperfine its streams; a signal goes to hyperfine (by pid), and
+  what hyperfine had started is said to be hyperfine's to end.
+
+### Held to the references
+
+| | Result |
+|---|---|
+| The parser: 17,541 command lines | every namespace, status and word equal to the Python's (`every_command_line_is_read_as_the_pythons_parser_read_it`) |
+| The transcripts: 210 Linux, 186 Windows | every unmarked case equal to the Python's record after the decided normalisations (the native platform in the place of the Python's, Windows' `tasklist` questions, the picker's preview command and one-row options); the picker's answers given in the numbered protocol for the two that the Python showed or reran, with the native preview of the chosen row checked to be that record; every case marked as not a requirement held to a check of the decision it is marked against (`rust_expectation`), on Linux here and in CI and on Windows in CI |
+| Interoperability | a record either program writes is read alike by both (`list --json`, `list`, `show`, `search`); the Python's `resume` sees a record the binary wrote as running, then as finished (`held-running-then-finished`) |
+| hyperfine | both forms compared, the difference said; a legacy platform beside a native one, said |
+| Processes, Linux | an interrupt before the command starts; a second interrupt does not extend the grace (killed 5 s after the first); a descendant that keeps the output does not hold `ws`; a slow reader of stdout loses nothing; a stalled reader of stdout does not hold off SIGTERM; a command that closes its output does not spin; SIGCHLD ignored at start; an interrupt after the end while the display is behind loses nothing; an interrupt after the end is bounded while something keeps writing; an interrupt while the display is behind keeps what was read (the test's own pipe shrunk to one page, nineteen separate pieces: the log exact) |
+| Processes, Windows (CI) | Ctrl-C in a console of the test's own (`wsconsole`: a new console without a window; it refuses to send unless its console has no window and only itself is attached; nothing of the runner's console); what a finished command left running stays (`runs start` and `bench run`); a command with no job is said and still interrupted (the failed assignment is simulated in debug builds only, `WS_DEBUG_NO_JOB=1`; a released binary always asks for a job); a descendant that keeps the output does not hold `ws`; the whole 32-bit exit code |
+| The Python suite and Nushell's `ws`, through this build | 120 tests (none skipped), 56 Nushell cases |
+| The whole Rust suite | 534 tests on Linux here; Linux and Windows in CI |
+
+### Independent review
+
+One reviewer, briefed with the permanent safety rules, on process ownership, signalling,
+output streaming, finalisation, Windows containment and malformed records, and confirming
+each correction afterwards. Every reproduction it ran used scratch worlds and test-owned
+workloads.
+
+| Round | Verdict | Found | Done |
+|---|---|---|---|
+| 1 | acceptable with named corrections | (1) a slow or stalled reader of stdout cut the log short and held off SIGTERM (`write` blocked under `SA_RESTART`); (2) 100% CPU once the command closed its output before exiting; (3) with SIGCHLD ignored at start, the kernel reaped the command and `ws` signalled a pid and group no longer its own; (4) Windows `bench run` never released the job's kill-on-close rule; (5) no Windows test of a failed job assignment or of a descendant holding the output. To consider: (6) output after a signal not logged; (7) an interrupt in the held-open wait killed what a finished command left; (8) a journal failure with an unreadable status recorded 127; (9) `wsconsole` not checked at run time; (10) Windows always said termination could not be established; (11) bench's signal by pid not said; (12) incomplete record directories not in the README; (13) a 40-digit negative `--runs` answered with the upper bound, a relative recorded `cwd` accepted; (14) SIGHUP | 1 to 5 corrected, each with a test; 7 to 13 corrected; 6 in part (next rows); 14 for the owner |
+| 2 | acceptable with one correction | an interrupt after the command had exited while the display was behind lost output | logged until the output ends (`drain`) |
+| 3 | acceptable with one correction | that drain had no overall bound: something that keeps writing held `ws` after Ctrl-C | bounded by the grace, counted from the signal |
+| 4 | acceptable | (6, first part) pieces already read from the pipe were dropped at a signal: against "Preserve captured output" | logged (at most nine pieces, no waiting beyond one tick); the reviewer gave the deterministic test now in the suite |
+| 5 | acceptable | the finish of the display polled with a 20 ms sleep (found by measurement, below) | waits for the display's end directly |
+
+### For the owner's decision
+
+1. **Output written after a signal** (review item 6, second part). After a handled signal,
+   what the command writes during the grace (a cleanup message, a summary) is read and
+   let go, not logged. The Python does the same: at `KeyboardInterrupt` it stops reading.
+   Logging it (never showing it) would keep such summaries, and the logs would then differ
+   from the Python's recorded ones. Not done; the decision is the owner's.
+2. **SIGHUP** (review item 14). Not handled, as the owner's decision leaves unhandled
+   conditions documented. One consequence is new: the command runs in a session of its own,
+   so when the terminal closes it no longer receives the terminal's SIGHUP as it did under
+   the Python. `ws` ends, the command runs on, and the record says `running` (shown as
+   `interrupted` once `ws` has gone). Handling SIGHUP as SIGTERM is handled (forwarded to
+   the group, the same grace, 129) would close that gap. Not done; the decision is the owner's.
+
+### Limits
+
+- Not reached: a process that leaves the command's session (`setsid`, a daemon); SIGKILL of
+  `ws` and power loss (the record stays `running`, shown as `interrupted` once `ws` has
+  gone); a pid reused by an unrelated process after `ws` ended (liveness of an old record,
+  as the Python).
+- On a Unix that is not Linux, whether the group still has members is not read (no
+  `/proc`); `ws` says it could not be established.
+- Windows: between the start and the job assignment a fast command could start a process
+  outside the job (a race `std::process` leaves open); a failed assignment is said.
+- Windows: only a simulated failure of the job assignment was tested (debug builds only).
+  Real console acceptance is the owner's.
+- `bench run`: hyperfine is signalled by pid; what it started is its to end (said).
+- `runs start` asks git three things, each waited for by the existing `run_within`, which
+  looks every 5 ms: most of the time `ws` adds to a command. Not optimised.
+- `scripts/test-mise-install.sh`'s disk-check case failed twice under load in the
+  pre-commit hook and passed alone; it is unrelated to this stage.
+
+### Performance (WSL, isolated)
+
+A scratch home, state and configuration; no mise on `PATH`; `WS_NONINTERACTIVE=1`, a closed
+input, output to a pipe, a deadline; hyperfine 2.0.0 `-N`, 5 warm-ups, 40 runs (its wall
+clock, unit "second", read from `time_wall_clock`). The three programs were first shown to
+print the same bytes for each read-only workload. The binaries: the released 0.1.16
+(forwarding to the Python) and this branch built in release mode on this machine (not the
+released musl build: released measurements on the three hosts come after deployment).
+Milliseconds, mean ± standard deviation.
+
+| Workload | Python | 0.1.16 → Python | 0.1.17 |
+|---|---|---|---|
+| `runs list`, no records | 47.6 ± 2.8 | 46.2 ± 4.4 | 0.7 ± 0.1 |
+| `runs list`, 200 records | 47.5 ± 1.9 | 51.5 ± 4.2 | 3.0 ± 0.6 |
+| `runs list --failed --json`, 200 records | 47.5 ± 2.1 | 50.9 ± 2.3 | 2.9 ± 0.3 |
+| `bench list`, 50 records | 44.9 ± 2.4 | 45.9 ± 2.8 | 1.3 ± 0.1 |
+| `runs show latest`, a 10 MiB log, to a pipe | 52.4 ± 2.3 | 55.7 ± 4.8 | 7.9 ± 1.0 |
+| `runs start -- true`, a stand-in git (`true` alone: 0.4) | 51.3 ± 3.8 | 50.5 ± 2.8 | 28.1 ± 0.9 |
+| `runs start -- true`, the real git, not a repository (`true` alone: 0.4) | 57.0 ± 5.1 | 56.3 ± 4.9 | 29.6 ± 3.9 |
+
+Measuring again after the review's corrections found one regression they had brought:
+`runs start -- true` had gone from 24.6 ms (the first measurement) to about 53 ms. A trace
+of one run showed the display's finish sleeping a whole 20 ms tick after the record was
+saved; it now waits for the display's end as it happens (still looking at signals every
+tick). That is the only change made for time.

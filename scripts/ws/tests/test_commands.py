@@ -56,6 +56,9 @@ LISTED_0_1_14 = (*COMMANDS_0_1_13, "health", "palette", "_preview", "usage")
 # 0.1.15 listed the same (it forwarded `open` here, and answered three read-only forms of it
 # itself without listing it); 0.1.16 runs all of `open`.
 LISTED_0_1_16 = (*LISTED_0_1_14, "open")
+# 0.1.17 runs `runs` and `bench` itself (stage 2.5); their Python stays until stage 2.5c, for
+# a binary that still forwards them and for a shell still running ws.py.
+LISTED_0_1_17 = (*LISTED_0_1_16, "runs", "bench")
 # Every kind of invocation, with the route it must take (phase 2 plan, section 6b). The
 # words are chosen to be awkward: a search word that is a route's name, a search word that
 # is a command's name in another case, a command after a search word, an empty word, spaces.
@@ -86,7 +89,11 @@ INVOCATIONS = (
     (["open", "a project", "--cd"], "open"),
     (["open", "--", "-dash"], "open"),
 )
+# What this program still has, and of it what the current binary forwards to it.
 STILL_PYTHON = ("backup", "bench", "debug", "resume", "runs", "services")
+FORWARDED = ("backup", "debug", "resume", "services")
+# Native in the binary, still served here for whoever forwards them (until stage 2.5c).
+MOVING = ("bench", "runs")
 
 
 class BinaryRecorder(Scratch):
@@ -107,7 +114,7 @@ class BinaryRecorder(Scratch):
             "sys.exit(int(os.environ.get('RECORDER_EXIT', '5')))\n"))
         self.binary = str(self.fake("ws-binary", f'exec "{sys.executable}" "{recorder}" "$@"'))
 
-    def started_by_the_binary(self, native=LISTED_0_1_16, depth: int = 1):
+    def started_by_the_binary(self, native=LISTED_0_1_17, depth: int = 1):
         return mock.patch.multiple(core, BINARY=self.binary, BINARY_NATIVE=frozenset(native), DEPTH=depth)
 
     def started_by_nothing(self):
@@ -183,12 +190,15 @@ class NativeDispatch(BinaryRecorder):
         listed = lambda name: tuple(re.findall(r'"([^"]+)"', re.search(rf"pub const {name}: &\[&str\] = &\[(.*?)\];", rust, re.S).group(1)))  # noqa: E731
         native, routes, forwarded = listed("NATIVE"), listed("ROUTES"), listed("FORWARDED")
         self.assertEqual(cli.ROUTES, routes)
-        self.assertEqual(set(core.PORTED), set(native) | set(routes))
-        self.assertEqual(set(LISTED_0_1_16), set(native) | set(routes))
+        # A command on its way (native, its Python not yet deleted) is not PORTED.
+        self.assertEqual(set(core.PORTED), (set(native) - set(MOVING)) | set(routes))
+        self.assertEqual(set(LISTED_0_1_17), set(native) | set(routes))
         self.assertFalse(set(cli.ROUTES) & set(cli.SUBCOMMANDS))
         self.assertEqual(set(cli.SUBCOMMANDS), set(native) | set(forwarded))
-        # What the binary forwards is what this program still serves, and nothing else is.
-        self.assertEqual(tuple(sorted(forwarded)), STILL_PYTHON)
+        # What the binary forwards, and what is on its way, is what this program still
+        # serves, and nothing else is.
+        self.assertEqual(tuple(sorted(forwarded)), FORWARDED)
+        self.assertEqual(tuple(sorted({*forwarded, *MOVING})), STILL_PYTHON)
         self.assertFalse(set(STILL_PYTHON) & set(core.PORTED))
         # The usage text and the palette's own words are not in this program any more.
         self.assertFalse(hasattr(cli, "USAGE"))
@@ -509,8 +519,11 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
         # The six commands this program still has are never handed over: started by the
         # current binary, by an older one, or by nothing, with a pointer present.
         self.a_pointer()
-        for how in (self.started_by_the_binary, lambda: self.started_by_the_binary(native=COMMANDS_0_1_13), self.started_by_nothing):
-            for command in STILL_PYTHON:
+        for how, commands in ((self.started_by_the_binary, FORWARDED),
+                              (lambda: self.started_by_the_binary(native=LISTED_0_1_16), STILL_PYTHON),
+                              (lambda: self.started_by_the_binary(native=COMMANDS_0_1_13), STILL_PYTHON),
+                              (self.started_by_nothing, STILL_PYTHON)):
+            for command in commands:
                 with how(), mock.patch.object(core, "run", side_effect=AssertionError("help ran a command")):
                     rc, out, _ = self.quietly([command, "--help"])
                 self.assertEqual(rc, 0, command)
@@ -518,8 +531,18 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
         self.assertEqual(self.seen(), [])
         # Its own picker callbacks name the program that started this one, which forwards
         # the command here again (`runs show`).
-        with self.started_by_the_binary():
+        with self.started_by_the_binary(native=LISTED_0_1_16):
             self.assertEqual(core.self_argv("runs", "show", "x"), [self.binary, "runs", "show", "x"])
+
+    def test_runs_and_bench_go_back_to_a_binary_that_runs_them(self):
+        # Started by 0.1.17, which lists them as its own: handed back, arguments and exit
+        # status as they are, and nothing of this program's `runs` or `bench` runs.
+        for argv in (["runs", "list", "--json"], ["bench", "compare", "a b", "--", "-x"], ["runs"]):
+            with self.started_by_the_binary(), mock.patch.object(core, "run", side_effect=AssertionError("ran here")):
+                rc, _, _ = self.quietly(argv)
+            self.assertEqual(rc, 5, argv)
+        self.assertEqual([call["argv"] for call in self.seen()],
+                         [["runs", "list", "--json"], ["bench", "compare", "a b", "--", "-x"], ["runs"]])
 
     def test_health_and_the_usage_text_are_not_served_here(self):
         # Their Python is gone: no branch answers `health --help`, `health --report` or

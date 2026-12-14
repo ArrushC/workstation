@@ -1655,7 +1655,11 @@ const NOT_OFFERED: &[(&str, &str, &str)] = &[(
 
 /// Cases where the palette itself is the Rust's and the action picked is a `ws` command
 /// the binary still forwards: a Python is started, on purpose, for that command alone.
-const FORWARDS_WHAT_WAS_PICKED: &[&str] = &["palette-pick-forwarded-command"];
+///
+/// None from 0.1.17: the one case (`palette-pick-forwarded-command`, named when `runs`
+/// was forwarded) picks `ws runs list`, which the binary now answers itself, and it is
+/// held to the same record as every other palette case.
+const FORWARDS_WHAT_WAS_PICKED: &[&str] = &[];
 
 const ONE_ROW: [&str; 3] = ["--no-print-query", "--no-multi", "--no-print0"];
 
@@ -2933,10 +2937,10 @@ fn which_implementation_answered_can_be_told() {
     assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
     // Forwarded: the trap is what answers, with its own exit status.
     let world = World::build("which", "forwarded", &nothing);
-    let seen = world.binary_alone("zsh", &["runs", "list"]);
+    let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
     assert_eq!(seen.code, 97, "{seen:#?}");
     let trap = &seen.calls["python-trap"];
-    assert!(trap.contains("ws.py\truns\tlist"), "{trap}");
+    assert!(trap.contains("ws.py\tbackup\tsnapshots"), "{trap}");
     // The Python by itself, for a command only the binary has: it hands it on, and with no
     // pointer in a scratch home that is a refusal. It never looks like an answer.
     let world = World::build("which", "ported", &nothing);
@@ -2981,7 +2985,7 @@ fn which_implementation_answered_can_be_told() {
     }
     // And for what it still has (a command the binary forwards), it is the Python that
     // answers: no binary is anywhere.
-    let seen = world.python(&python, "zsh", &["runs", "--help"]);
+    let seen = world.python(&python, "zsh", &["backup", "--help"]);
     assert_eq!(seen.code, 0, "{seen:#?}");
-    assert!(seen.out.starts_with("usage: ws runs") && !seen.err.contains(HANDED_ON));
+    assert!(seen.out.starts_with("usage: ws backup") && !seen.err.contains(HANDED_ON));
 }
