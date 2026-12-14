@@ -610,9 +610,9 @@ fn each_broken_contract_is_named() {
         (
             "forwarding target",
             false,
-            |t| t.replace("scripts/ws/wslib/cli.py", "\"runs\", ", ""),
+            |t| t.replace("scripts/ws/wslib/cli.py", "\"services\", ", ""),
             "scripts/ws/wslib/cli.py",
-            "forwards `ws runs`",
+            "forwards `ws services`",
         ),
         // The blind spot of every release before 0.1.14: the name is still declared (so
         // that it is a command and not search words), but the Python has given the command
@@ -624,11 +624,11 @@ fn each_broken_contract_is_named() {
                 t.replace(
                     "scripts/ws/wslib/core.py",
                     "\"actions\"})",
-                    "\"actions\", \"runs\"})",
+                    "\"actions\", \"services\"})",
                 )
             },
             "scripts/ws/wslib/core.py",
-            "forwards `ws runs` to the tree's Python, which no longer has it",
+            "forwards `ws services` to the tree's Python, which no longer has it",
         ),
         // A route or command the tree's Python hands over that this binary has never had.
         (

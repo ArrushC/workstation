@@ -1,6 +1,6 @@
 [package]
 name = "ws"
-version = "0.1.16"
+version = "0.1.17"
 edition.workspace = true
 publish.workspace = true
 build = "build.rs"
@@ -43,3 +43,10 @@ sha2 = "0.10"
 # (the catalogue's synonyms and groups are used in that order, as the Python reads them);
 # it adds no crate that serde_json's own preserve_order does not already bring.
 toml = { version = "0.9", features = ["preserve_order"] }
+
+# Unix only: the signal handling, process groups and sessions of `ws runs start` and
+# `ws bench run` (sigaction, kill, setsid), and this host's name and system (gethostname,
+# uname): the maintained declarations of those calls, rather than structures declared by
+# hand (the owner's decision H5, 2026-12-13).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

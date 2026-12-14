@@ -140,7 +140,7 @@ pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
 /// What is checked: that the handler was registered, and that the rule really was taken
 /// off. Either failing is said on stderr; neither is passed over as if the guarantee held.
 #[cfg(windows)]
-mod waiting {
+pub(crate) mod waiting {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
 
@@ -191,6 +191,14 @@ mod waiting {
             length: u32,
         ) -> i32;
         fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+        fn TerminateJobObject(job: *mut c_void, exit_code: u32) -> i32;
+        fn QueryInformationJobObject(
+            job: *mut c_void,
+            class: i32,
+            information: *mut c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
     }
 
@@ -237,6 +245,53 @@ mod waiting {
 
         pub fn made(&self) -> bool {
             !self.0.is_null()
+        }
+
+        /// No job: what is used where one could not be made.
+        pub fn none() -> Tie {
+            Tie(std::ptr::null_mut())
+        }
+
+        /// How many processes are in the job now, as the job counts them; `None` with no
+        /// job or when the system does not say.
+        pub fn active(&self) -> Option<u32> {
+            if self.0.is_null() {
+                return None;
+            }
+            /// `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION`.
+            #[repr(C)]
+            #[derive(Default)]
+            struct Accounting {
+                total_user_time: i64,
+                total_kernel_time: i64,
+                this_period_user_time: i64,
+                this_period_kernel_time: i64,
+                total_page_faults: u32,
+                total_processes: u32,
+                active_processes: u32,
+                total_terminated: u32,
+            }
+            /// `JobObjectBasicAccountingInformation`.
+            const BASIC_ACCOUNTING: i32 = 1;
+            let mut info = Accounting::default();
+            // SAFETY: the job handle made above, and a struct of the size passed.
+            let done = unsafe {
+                QueryInformationJobObject(
+                    self.0,
+                    BASIC_ACCOUNTING,
+                    (&raw mut info).cast(),
+                    std::mem::size_of::<Accounting>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            (done != 0).then_some(info.active_processes)
+        }
+
+        /// End every process in the job (the child, and what it started after it was
+        /// put in the job), with `code`. Whether the system did it; `false` with no job.
+        pub fn terminate(&self, code: u32) -> bool {
+            // SAFETY: the job handle made above, still open.
+            !self.0.is_null() && unsafe { TerminateJobObject(self.0, code) != 0 }
         }
 
         /// Take the rule off, so what the child left running stays when the handle closes.

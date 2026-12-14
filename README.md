@@ -566,6 +566,36 @@ normally. History is opt-in, may contain whatever the command prints, and is kep
 remove its record directory. On Linux, directories are 0700 and records/logs 0600. No shared
 index is rewritten, so concurrent runs have separate records.
 
+From 0.1.17 `ws runs` is the ws program's own. Ctrl-C or SIGTERM ends a recorded command the
+same way: the same signal goes to the command's process group (on Windows the console's Ctrl-C
+reaches it, and it runs in a job object), five seconds of grace, then whatever is left is
+killed; the run is recorded and returned as 130 (Ctrl-C) or 143 (SIGTERM). A command that
+ended by a signal of its own is recorded as minus that signal and returns 128 plus it. Something
+a finished command started and left running is left so; if it still holds the output open five
+seconds after the command ended, `ws` stops waiting and says so. Ctrl-C after the command has
+ended only stops that waiting: nothing is signalled, and the command's own status stands. A
+hangup (SIGHUP: the terminal closed, the SSH connection dropped) is handled as SIGTERM is,
+passed to the command's process group and recorded and returned as 129, unless SIGHUP was
+already ignored when `ws` started (`nohup`), when it stays ignored. The first signal decides the
+end; more signals, or more output, never extend the grace. After the signal nothing more is
+shown, but what the command writes in its grace (its cleanup, its summary) is still logged,
+until it ends; output that something beyond the command's process group still holds open when
+the grace is over is said to be incomplete (on stderr and in the record's `error`), and that
+process is left. A failed read of the
+command's output is said as a failure, never taken for its end. If the log cannot be written,
+the command is stopped and the record says why; if the record cannot be finished, `ws` says so
+and does not return success. Arguments, labels and directories that are not Unicode are refused
+before anything is made; a rerun uses the recorded argv exactly (a leading `--` included) and
+refuses a record whose command, label or directory is malformed. A record that cannot be read
+(or whose file cannot be looked at) is passed over by `list` and `search` with a word on
+stderr, and refused by name (`latest` included: a rerun never falls back to an older record).
+A store that cannot be listed is said to be so, never shown as empty. The picker reads back only one of the
+rows it offered. A process killed outright (SIGKILL) or a power cut leaves a record saying
+`running`, shown as `interrupted` once its `ws` has gone. A record directory with no `record.json`
+(ws was killed, or the disk filled, between making the directory and the first save) is not a record:
+`list`, `search` and `show` pass it over, and nothing removes it; but `rerun latest` refuses
+while the newest directory is one (name the record to rerun), rather than run an older record.
+
 **Project services.** Place a `process-compose.yaml` in your project and use its commands:
 
 ```sh
@@ -609,6 +639,15 @@ Commands here are quoted shell commands, as in hyperfine. Each measurement keeps
 JSON and metadata under `workstation/bench`. Comparisons report mean time and spread, and
 refuse different hosts, platforms, directories or commands unless `--allow-mismatch` is
 explicit. They do not claim statistical significance or check out old revisions.
+
+From 0.1.17 `ws bench` is the ws program's own and reads both hyperfine result forms (1.x's
+and the pinned 2.0's `summary.time_wall_clock`), so `list` and `compare` work with the pinned
+hyperfine; comparing one of each says their methods may differ. A run that leaves no usable
+result is a failure, not a measurement: `list` shows it as `exit=0 (no usable result)`, and
+`compare` takes only records that finished with status 0 and hold a usable result. A record the Python made on the same host compares
+with one the ws program made: the Python's `-with-glibc…` part of the platform (its own C
+library) is set aside, and the comparison says so. `--runs` and `--warmup` are at most
+4294967295.
 
 **Resume.** `ws resume` lists recent projects with branch, dirty state, session state, running
 journal commands, last failed run and a personal note. Enter opens the row you picked with
@@ -726,7 +765,7 @@ CI runs only the jobs a change can affect. `scripts/ci-scope.sh` maps the change
 - **Run your build**: `WS_REPO=$PWD crates/target/debug/ws <command>`. It reports a `-dev` version and is never installed anywhere.
 - **The Python suite through the binary**: `WS_BIN=$PWD/crates/target/debug/ws bash scripts/test-ws.sh`. Without `WS_BIN` the tests that run a dotfile command are skipped (the Python cannot run one), and the run says how many; CI's `ws-ci` runs them all through the binary it builds.
 - **Comparing with the Python** (while both exist): `cargo test -p ws --test phase2` runs each case in two separate scratch worlds, the Python started by itself in one and the binary in the other, and compares output, exit status, the calls made to stand-in tools, the shell hand-back and the files left behind. The Python's behaviour is also held to snapshots in `crates/ws/tests/fixtures/phase2/snapshots`; `WS_BLESS=1` rewrites them, for review.
-- **Timing**: `scripts/ws-bench.sh --label <name> --out <dir> -- 'usage|--help' 'health|health --help'` (add `--python-ws scripts/ws/ws.py` with a case such as `'runs|runs --help'` to time the Python beside it) (Windows: `scripts/ws-bench.ps1`; the Python has only `runs`, `bench`, `resume`, `backup`, `services` and `debug` now), then `scripts/ws-bench-report.py <dir>…` for the table. hyperfine, no shell in between, 5 warm-ups, 40 runs; a case whose two sides do not exit alike and write the same stdout and stderr is not timed, and the run fails (on Windows the two are started without PowerShell rewriting their arguments, and line endings alone, CR LF from the Python and LF from the binary, are not a difference). Use a scratch home, or read-only commands with `WS_STATE_DIR` on a copy. Every program it starts is given `WS_NONINTERACTIVE=1`, a closed input and a pipe for its output, and a deadline (`--deadline`/`-Deadline`, 300 s): one that has not finished ends the run there: it is stopped with what was found under it, nothing more is started, and the script says whether everything it found has ended or names what has not (it does not see a process that detached itself into a session of its own, or on Windows one whose parent has already ended). Time only commands that end by themselves, never a picker, and never against a home you care about for a command that could open one.
+- **Timing**: `scripts/ws-bench.sh --label <name> --out <dir> -- 'usage|--help' 'health|health --help'` (add `--python-ws scripts/ws/ws.py` with a case such as `'runs|runs --help'` to time the Python beside it) (Windows: `scripts/ws-bench.ps1`; the Python has only `runs`, `bench`, `resume`, `backup`, `services` and `debug` now, and the ws program runs `runs` and `bench` itself from 0.1.17), then `scripts/ws-bench-report.py <dir>…` for the table. hyperfine, no shell in between, 5 warm-ups, 40 runs; a case whose two sides do not exit alike and write the same stdout and stderr is not timed, and the run fails (on Windows the two are started without PowerShell rewriting their arguments, and line endings alone, CR LF from the Python and LF from the binary, are not a difference). Use a scratch home, or read-only commands with `WS_STATE_DIR` on a copy. Every program it starts is given `WS_NONINTERACTIVE=1`, a closed input and a pipe for its output, and a deadline (`--deadline`/`-Deadline`, 300 s): one that has not finished ends the run there: it is stopped with what was found under it, nothing more is started, and the script says whether everything it found has ended or names what has not (it does not see a process that detached itself into a session of its own, or on Windows one whose parent has already ended: the command `runs start` runs is one, so time only a harmless command that ends by itself there). Time only commands that end by themselves, never a picker, and never against a home you care about for a command that could open one. Its scratch-state and stand-in checks are safeguards, not a sandbox.
 - **Can a binary operate a tree?** `ws check-repo <dir>` (add `--json`) checks what the binary relies on in that tree: the pin, every `ws` command the tasks, hooks, action catalogue and shell wrappers run, the Python it still forwards to, that both dotfile hooks lead to `ws baseline`, the update tasks, the kinds of dotfile entry, and the baseline format. CI runs the pinned binary's `check-repo` on every pull request's tree. The pre-apply hook and its task are compared exactly with the forms the binary knows, so changing them needs a release that knows the new form first.
 - **The pointer**: `ws activate` makes the binary it is run from this host's `ws`: the link `~/.local/bin/ws` on Linux, a copy at `%LOCALAPPDATA%\workstation\bin\ws.exe` on Windows (a copy holds no path, so a profile directory with spaces or non-ASCII characters is like any other). It activates only the version the checkout pins, replaces only a pointer it wrote, and never a file or link of yours. Every bootstrap and update runs it last in the tools phase (`tasks/ws-activate`, `scripts/ws-activate.ps1`), always from the release mise installed, never from the pointer itself; it never fails a bootstrap. Every shell's `ws` starts that pointer.
 - **Releasing**: a change that can affect the shipped executable (`crates/ws/src/**`, which holds everything the program embeds; `crates/ws/build.rs`; `crates/ws/Cargo.toml`; `Cargo.toml`; `Cargo.lock`; `rust-toolchain.toml`; `.cargo/config.toml`; `.github/workflows/ws-release.yml`) must raise the version in `crates/ws/Cargo.toml`; CI's `version-rule` check says so if it doesn't. A change only under `crates/ws/tests` needs no version and publishes nothing; CI still runs every test. A test module inside a file in `src` counts as that file. Nothing in `src` may embed a file from outside it (`crates/wsdev/tests/boundary.rs`). Merging it publishes the release and opens a pull request that pins it (`automation/ws-pin`). `crates/wsdev` holds these rules and is never released.

@@ -132,6 +132,51 @@ fn chosen_row(lines: &[String], printed: &str) -> Row {
     }
 }
 
+/// What came back from a picker of numbered rows that ends on a key (`--expect`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeyedRow {
+    /// Cancelled, nothing matched, or no fzf.
+    Nothing,
+    /// The key that ended the picker (empty for Enter) and the row chosen.
+    Chosen(String, usize),
+    /// Anything else: not acted on.
+    NotOffered(String),
+}
+
+/// `fzf_row`, for a picker that ends on one of `how.expect` or on Enter. fzf then prints
+/// the key's name (an empty line for Enter) and then the row: what comes back is acted on
+/// only when it is exactly those two lines, the key one of `how.expect` or none, and the
+/// row whole and to the letter one of the rows sent.
+pub fn fzf_row_keyed(rows: &[String], how: &Fzf) -> KeyedRow {
+    let lines: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .map(|(n, text)| format!("{n}\t{}", plain_row(text)))
+        .collect();
+    let Some(printed) = fzf_output(&lines, how, ONE_ROW) else {
+        return KeyedRow::Nothing;
+    };
+    chosen_keyed(&lines, how.expect, &printed)
+}
+
+fn chosen_keyed(lines: &[String], expect: &[&str], printed: &str) -> KeyedRow {
+    let body = printed.strip_suffix('\n').unwrap_or(printed);
+    let body = body.strip_suffix('\r').unwrap_or(body);
+    let refused = || KeyedRow::NotOffered(printed.lines().take(2).collect::<Vec<_>>().join(" | "));
+    let Some((key, row)) = body.split_once('\n') else {
+        return refused();
+    };
+    let key = key.strip_suffix('\r').unwrap_or(key);
+    if !(key.is_empty() || expect.contains(&key)) {
+        return refused();
+    }
+    match chosen_row(lines, row) {
+        Row::Chosen(n) => KeyedRow::Chosen(key.to_string(), n),
+        Row::Nothing => KeyedRow::Nothing,
+        Row::NotOffered(_) => refused(),
+    }
+}
+
 /// Run fzf over `id<TAB>display` lines. Only the id comes back, so nothing the picker shows
 /// is ever executed. `None` when cancelled (Esc, Ctrl-C), nothing matched, or fzf is missing.
 pub fn fzf(lines: &[String], how: &Fzf) -> Option<Pick> {
@@ -433,6 +478,39 @@ pub fn pager(content: &str) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(content.as_bytes());
     let _ = out.flush();
+}
+
+#[cfg(test)]
+mod keyed_tests {
+    use super::*;
+
+    #[test]
+    fn only_two_lines_a_known_key_and_an_offered_row_are_an_answer() {
+        let lines = vec!["0\tone".to_string(), "1\ttwo".to_string()];
+        let keys = ["ctrl-r"];
+        assert_eq!(
+            chosen_keyed(&lines, &keys, "\n1\ttwo\n"),
+            KeyedRow::Chosen(String::new(), 1)
+        );
+        assert_eq!(
+            chosen_keyed(&lines, &keys, "ctrl-r\n0\tone\n"),
+            KeyedRow::Chosen("ctrl-r".into(), 0)
+        );
+        for wrong in [
+            "1\ttwo\n",
+            "ctrl-x\n0\tone\n",
+            "\n0\tone\n1\ttwo\n",
+            "\n2\tthree\n",
+            "\n0\tonE\n",
+            "\n20260101-030405-000000-aaaaaaaaaaa1\tshown\n",
+            "\nlatest\tshown\n",
+        ] {
+            assert!(
+                matches!(chosen_keyed(&lines, &keys, wrong), KeyedRow::NotOffered(_)),
+                "{wrong:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

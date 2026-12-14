@@ -1,16 +1,18 @@
-//! JSON as the workspace registry needs it read and written.
+//! JSON as the files the Python reads and writes need it: the workspace registry and the
+//! records of runs and benchmarks.
 //!
 //! **Read strictly.** The registry is rewritten whole by whoever opens a workspace, so
-//! whatever a reader drops or changes is lost for good. This reader keeps everything or
-//! refuses: an object's members in their order, a number as the text it was written
-//! with, and it refuses what a lenient reader would quietly resolve: a name written twice
-//! in one object, a lone surrogate (text that is not Unicode), `NaN` and `Infinity`, a
-//! byte order mark, anything after the value.
+//! whatever a reader drops or changes is lost for good; a record is read to start a
+//! command again. This reader keeps everything or refuses: an object's members in their
+//! order, a number as the text it was written with, and it refuses what a lenient reader
+//! would quietly resolve: a name written twice in one object, a lone surrogate (text that
+//! is not Unicode), `NaN` and `Infinity`, a byte order mark, anything after the value.
 //!
-//! **Written as the Python writes it** (`json.dumps(doc, indent=1) + "\n"`), byte for
-//! byte, because the Python goes on reading and writing the same file: one space of
-//! indent a level, `": "` after a name, ASCII only (everything outside space to `~` as
-//! `\uXXXX`, lower-case, pairs beyond the BMP), `{}` and `[]` for empty ones.
+//! **Written as the Python writes it** (`json.dumps(doc, indent=N)`), byte for byte,
+//! because the Python goes on reading and writing the same files: `indent` spaces a level
+//! (1 for the registry, 2 for a record), `": "` after a name, ASCII only (everything
+//! outside space to `~` as `\uXXXX`, lower-case, pairs beyond the BMP), `{}` and `[]` for
+//! empty ones; or on one line with `", "` and `": "` (`json.dumps(doc)`).
 //!
 //! **Numbers** in members this program does not know keep their value exactly. The
 //! Python reads a number and writes it back in its own spelling (`2.50` as `2.5`, `1e3`
@@ -351,7 +353,7 @@ fn decimal(raw: &str) -> (bool, String, i64) {
 /// A float as Python's `repr` writes it: the shortest digits that read back as the same
 /// float; plain notation from 1e-4 up to 1e16, otherwise `d.ddde±XX` with at least two
 /// exponent digits; always a `.0` or an exponent.
-fn python_float(value: f64) -> String {
+pub fn python_float(value: f64) -> String {
     let sign = if value.is_sign_negative() { "-" } else { "" };
     let shortest = format!("{:e}", value.abs());
     let (mantissa, exponent) = shortest.split_once('e').expect("an exponent");
@@ -429,12 +431,23 @@ fn write_string(text: &str, out: &mut String) {
     out.push('"');
 }
 
-fn write_value(value: &Json, level: usize, out: &mut String) -> Result<(), String> {
-    let indent = |level: usize, out: &mut String| {
-        out.push('\n');
-        for _ in 0..level {
-            out.push(' ');
+/// How a value is laid out: `Some(n)` is `indent=n` (a line a member, `n` spaces a
+/// level), `None` is one line with `", "` between members.
+fn write_value(
+    value: &Json,
+    level: usize,
+    indent: Option<usize>,
+    out: &mut String,
+) -> Result<(), String> {
+    let next = |level: usize, out: &mut String, first: bool| match indent {
+        Some(width) => {
+            out.push('\n');
+            for _ in 0..level * width {
+                out.push(' ');
+            }
         }
+        None if first => {}
+        None => out.push(' '),
     };
     match value {
         Json::Null => out.push_str("null"),
@@ -449,10 +462,12 @@ fn write_value(value: &Json, level: usize, out: &mut String) -> Result<(), Strin
                 if at > 0 {
                     out.push(',');
                 }
-                indent(level + 1, out);
-                write_value(item, level + 1, out)?;
+                next(level + 1, out, at == 0);
+                write_value(item, level + 1, indent, out)?;
             }
-            indent(level, out);
+            if indent.is_some() {
+                next(level, out, false);
+            }
             out.push(']');
         }
         Json::Object(members) if members.is_empty() => out.push_str("{}"),
@@ -462,29 +477,88 @@ fn write_value(value: &Json, level: usize, out: &mut String) -> Result<(), Strin
                 if at > 0 {
                     out.push(',');
                 }
-                indent(level + 1, out);
+                next(level + 1, out, at == 0);
                 write_string(name, out);
                 out.push_str(": ");
-                write_value(member, level + 1, out)?;
+                write_value(member, level + 1, indent, out)?;
             }
-            indent(level, out);
+            if indent.is_some() {
+                next(level, out, false);
+            }
             out.push('}');
         }
     }
     Ok(())
 }
 
-/// `value` as `json.dumps(value, indent=1) + "\n"` writes it.
+/// `value` as `json.dumps(value, indent=1) + "\n"` writes it: the registry.
 pub fn write(value: &Json) -> Result<String, String> {
+    write_indented(value, 1)
+}
+
+/// `value` as `json.dumps(value, indent=<indent>) + "\n"` writes it.
+pub fn write_indented(value: &Json, indent: usize) -> Result<String, String> {
     let mut out = String::new();
-    write_value(value, 0, &mut out)?;
+    write_value(value, 0, Some(indent), &mut out)?;
     out.push('\n');
     Ok(out)
+}
+
+/// `value` as `json.dumps(value)` writes it: one line, no line break at its end.
+pub fn write_compact(value: &Json) -> Result<String, String> {
+    let mut out = String::new();
+    write_value(value, 0, None, &mut out)?;
+    Ok(out)
+}
+
+impl Json {
+    /// A whole number, as the Python writes one.
+    pub fn int(value: i64) -> Json {
+        Json::Number(value.to_string())
+    }
+
+    /// A float, spelled as the Python's `repr` spells it; `None` for one that is not
+    /// finite, which JSON cannot hold.
+    pub fn float(value: f64) -> Option<Json> {
+        value.is_finite().then(|| Json::Number(python_float(value)))
+    }
+
+    pub fn text(value: impl Into<String>) -> Json {
+        Json::String(value.into())
+    }
+
+    /// The member `name`, replaced where it is, or added at the end (as a Python dict's
+    /// `update` does).
+    pub fn set(&mut self, name: &str, value: Json) {
+        if let Json::Object(members) = self {
+            match members.iter_mut().find(|(n, _)| n == name) {
+                Some((_, slot)) => *slot = value,
+                None => members.push((name.to_string(), value)),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each from the Python: `json.dumps(v, indent=2) + "\n"` and `json.dumps(v)`.
+    #[test]
+    fn the_other_layouts_are_the_pythons() {
+        let value = read("{\"a\": [1, {\"b\": []}, {}], \"c\": \"\\u00e9\", \"d\": {\"e\": null}}")
+            .unwrap();
+        assert_eq!(
+            write_indented(&value, 2).unwrap(),
+            "{\n  \"a\": [\n    1,\n    {\n      \"b\": []\n    },\n    {}\n  ],\n  \"c\": \"\\u00e9\",\n  \"d\": {\n    \"e\": null\n  }\n}\n"
+        );
+        assert_eq!(
+            write_compact(&value).unwrap(),
+            "{\"a\": [1, {\"b\": []}, {}], \"c\": \"\\u00e9\", \"d\": {\"e\": null}}"
+        );
+        assert_eq!(write_compact(&Json::Array(vec![])).unwrap(), "[]");
+        assert_eq!(write_indented(&Json::Array(vec![]), 2).unwrap(), "[]\n");
+    }
 
     #[test]
     fn a_float_is_spelled_as_python_spells_it() {

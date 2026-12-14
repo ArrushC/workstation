@@ -124,6 +124,18 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<(
     result
 }
 
+/// `atomic_write` into a directory that must already be there: a file whose directory has
+/// gone is an error, and the directory is not made again (a run's record is never written
+/// into a directory it did not make).
+pub fn atomic_write_existing(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<()> {
+    let tmp = temp_for(path);
+    let result = write_then_rename(&tmp, path, data, mode);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// `atomic_write`, with one question asked at the last moment: the temporary file is
 /// written and flushed first, then `still` is asked, and only on `true` is it renamed
 /// into place. On `false` the temporary file is removed and nothing has changed

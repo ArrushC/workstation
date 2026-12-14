@@ -150,6 +150,8 @@ struct Facts {
     platform: String,
     /// The pid of a process of this test's that has ended and been waited for.
     dead: u32,
+    /// This program's own description of the platform (the Rust writes this).
+    native_platform: String,
     /// That process, kept: on Windows its number is not given to another process while
     /// this handle is open (seen in CI: without it, a `ws` started later had the number).
     _gone: std::sync::Mutex<Child>,
@@ -183,6 +185,7 @@ fn facts() -> Option<&'static Facts> {
                 host,
                 platform,
                 dead,
+                native_platform: ws::records::context::platform().ok()?,
                 _gone: std::sync::Mutex::new(gone),
             })
         })
@@ -2110,6 +2113,9 @@ impl Hidden<'_> {
             ("platform", Some(platform)) if platform == facts.platform => {
                 "\"<this platform, as the Python names it>\"".to_string()
             }
+            ("platform", Some(platform)) if platform == facts.native_platform => {
+                "\"<this platform, natively>\"".to_string()
+            }
             ("duration", None)
                 if (value.contains('.') || value.contains('e'))
                     && value
@@ -2510,7 +2516,19 @@ from wslib import cli
 sys.exit(cli.main(sys.argv[4:]))
 "#;
 
-fn command(world: &World, args: &[&str], limit: Option<u64>) -> Command {
+/// Which program a case is run with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side {
+    Python,
+    /// The ws binary, with no Python but the trap; `resume` (the Python's still) goes
+    /// through the binary to this world's Python, which reads what the binary wrote.
+    Rust,
+}
+
+fn command(world: &World, args: &[&str], limit: Option<u64>, side: Side) -> Command {
+    if side == Side::Rust {
+        return rust_command(world, args, limit);
+    }
     let facts = facts().expect("a Python");
     let words = words(args, world);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -2550,6 +2568,44 @@ fn command(world: &World, args: &[&str], limit: Option<u64>) -> Command {
         };
     }
     limited
+}
+
+fn rust_command(world: &World, args: &[&str], limit: Option<u64>) -> Command {
+    let facts = facts().expect("a Python");
+    let words = words(args, world);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    #[allow(unused_mut)]
+    let mut command = if args.first() == Some(&"resume") {
+        world.binary_command(&facts.python, "zsh", &words)
+    } else {
+        world.command("zsh", &words)
+    };
+    if let Some(limit) = limit {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // As the Python ran under it: a limit on the size of a file, and SIGXFSZ
+            // ignored (the Python ignores it from its start), so a write past the limit
+            // fails instead of ending the program.
+            // SAFETY: two async-signal-safe calls between fork and exec.
+            unsafe {
+                command.pre_exec(move || {
+                    let bound = libc::rlimit {
+                        rlim_cur: limit as libc::rlim_t,
+                        rlim_max: limit as libc::rlim_t,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_FSIZE, &bound) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                    Ok(())
+                });
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = limit;
+    }
+    command
 }
 
 fn typed(world: &World) -> Option<Vec<u8>> {
@@ -2698,15 +2754,30 @@ fn refuse_reused(pids: &[u32], whose: &str) {
 }
 
 fn observe(case: &Case) -> String {
+    observe_as(case, Side::Python)
+}
+
+fn observe_as(case: &Case, side: Side) -> String {
     let facts = facts().expect("a Python");
     refuse_a_reused_number(facts);
-    let world = World::build(case.name, "python", &case.setup);
+    let world = World::build(
+        case.name,
+        if side == Side::Python {
+            "python"
+        } else {
+            "rust"
+        },
+        &case.setup,
+    );
     assert!(
         world.root.join("only-world-path").exists(),
         "{}: the machine's PATH must be kept out",
         case.name
     );
     let _leaving = Leaving(&world);
+    if side == Side::Rust {
+        numbered_picks(&world);
+    }
     refuse_a_misleading_place(case, &world);
     let mut known = BTreeSet::new();
     for kind in ["runs", "bench"] {
@@ -2734,7 +2805,7 @@ fn observe(case: &Case) -> String {
         _ => None,
     };
     let mut held = Held::start(
-        command(&world, case.args, limit),
+        command(&world, case.args, limit, side),
         typed(&world),
         case.act == Act::ReaderLeaves,
     );
@@ -2797,7 +2868,7 @@ fn observe(case: &Case) -> String {
                 while_held
                     .out
                     .push_str(&format!("--- while it ran: {}\n", shown_words(args)));
-                let one = Held::start(command(&world, args, None), typed(&world), false);
+                let one = Held::start(command(&world, args, None, side), typed(&world), false);
                 let output = one.finish(case.name);
                 while_held.ran(&output);
             }
@@ -2862,7 +2933,7 @@ fn observe(case: &Case) -> String {
             &transcript.supervisors,
             "a ws this case started and has ended",
         );
-        let one = Held::start(command(&world, args, None), typed(&world), false);
+        let one = Held::start(command(&world, args, None, side), typed(&world), false);
         transcript.supervisors.push(one.child.id());
         let output = one.finish(case.name);
         transcript.ran(&output);
@@ -3508,4 +3579,2038 @@ fn a_program_the_test_did_not_finish_is_ended_when_it_leaves() {
     // not been written.
     assert!(!world.root.join("work/stop").exists());
     assert_eq!(roles(&world).get("child"), Some(&false));
+}
+
+// --- the Rust, held to the records ----------------------------------------------------------
+
+/// The picker cases' answers are in the Python's protocol: a line whose first field is a
+/// record's id, after the line of the key (`!print:<key>\n<id>\t…`). The binary offers
+/// numbered rows and reads back only one of them (H8), so for the binary an answer that
+/// names a record the Python would have shown or rerun is given as fzf would give it:
+/// that record's row, chosen with the same key. Every other answer is left as it is: it
+/// is one the binary must refuse.
+fn numbered_picks(world: &World) {
+    let file = world.root.join("fake/fzf.pick");
+    let Ok(picks) = std::fs::read_to_string(&file) else {
+        return;
+    };
+    let rows = [(id(1), "          0   125.5s"), (id(2), "Nightly")];
+    let translated: Vec<String> = picks
+        .lines()
+        .map(|pick| {
+            let Some(rest) = pick.strip_prefix("!print:") else {
+                return pick.to_string();
+            };
+            let Some((key, row)) = rest.split_once("\\n") else {
+                return pick.to_string();
+            };
+            let picked = row.split("\\t").next().unwrap_or_default();
+            match rows.iter().find(|(id, _)| id == picked) {
+                Some((_, shown)) if row.ends_with("\\tshown") && !row.contains("\\n") => {
+                    format!("!key:{key}:{shown}")
+                }
+                _ => pick.to_string(),
+            }
+        })
+        .collect();
+    world.write("fake/fzf.pick", &(translated.join("\n") + "\n"));
+}
+
+/// A transcript with what is not the same on purpose put as the record has it: the
+/// platform the binary writes is its native description (H2), named in the same place;
+/// and on Windows the Python's questions to `tasklist` (the binary asks the system itself,
+/// decision E) are not compared.
+fn comparable(transcript: &str, ours: bool) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    let mut in_fzf = false;
+    for line in transcript.split_inclusive('\n') {
+        if line.starts_with("--- ") {
+            skipping = line.starts_with("--- started: tasklist")
+                || (ours && line.starts_with("--- started: fzf (preview of the pick)"));
+            in_fzf = line == "--- started: fzf\n";
+        }
+        if skipping {
+            continue;
+        }
+        let mut line = line.to_string();
+        if in_fzf && !line.starts_with("--- ") {
+            line = picker_options(&line);
+        }
+        if ours {
+            line = line.replace(
+                "\"<this platform, natively>\"",
+                "\"<this platform, as the Python names it>\"",
+            );
+        }
+        out.push_str(&line);
+    }
+    out
+}
+
+/// fzf's arguments with the two things the owner decided differ (H8) put as one: the
+/// preview command (the Python's `ws.py runs show`, the binary's own `_preview` of a file
+/// it wrote) and the three options that keep the binary's answer one row.
+fn picker_options(line: &str) -> String {
+    let mut words: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+    if let Some(at) = words.iter().position(|word| *word == "--preview")
+        && at + 1 < words.len()
+    {
+        words[at + 1] = "<the preview command>";
+    }
+    let words: Vec<&str> = words
+        .into_iter()
+        .filter(|word| !["--no-print-query", "--no-multi", "--no-print0"].contains(word))
+        .collect();
+    format!("{}\n", words.join("\t"))
+}
+
+/// A transcript as text, for the checks of a decision: the bytes `exact` writes out for a
+/// stream that is not plain text (Windows' `\r` before a line's end, a tab) put back.
+fn plain(transcript: &str) -> String {
+    transcript
+        .lines()
+        .filter(|line| !line.starts_with("(bytes, with \\r \\t"))
+        .map(|line| {
+            let line = line.strip_suffix("\\r").unwrap_or(line);
+            format!("{}\n", line.replace("\\t", "\t"))
+        })
+        .collect()
+}
+
+/// What the Rust is held to for a case.
+enum Expect {
+    /// What the Python's record says, after `comparable`.
+    Record,
+    /// The record, with the picker's answer given in the binary's protocol
+    /// (`numbered_picks`): and the native preview of the chosen row shows that record.
+    PickedAs(&'static str),
+    /// A decision of the owner's that the record is marked against, checked on its own
+    /// (what the Rust prints, and the record's own transcript for what is kept).
+    Decided(fn(&str, &str) -> Result<(), String>),
+}
+
+fn rust_expectation(case: &Case) -> Expect {
+    match case.name {
+        "picker-enter" => return Expect::PickedAs("20260102-030405-000000-aaaaaaaaaaa2  exit=3"),
+        "picker-rerun" => return Expect::PickedAs("20260101-030405-000000-aaaaaaaaaaa1  exit=0"),
+        // Not marked in the record: the Python took a first line that was no key for the
+        // key, found no row, and did nothing. The binary refuses it (H8).
+        "picker-no-key-line" => return Expect::Decided(refused_by_the_picker),
+        // Not marked in the record: an approved improvement over the Python's interruption
+        // (the owner's decision on #237). What the command writes in its grace, after the
+        // signal, is logged: here its own "interrupted". Everything else is the record's.
+        "interrupt"
+        | "interrupt-a-descendant-holds-the-output"
+        | "interrupt-a-descendant-in-its-own-session" => {
+            return Expect::Decided(logs_its_last_words);
+        }
+        _ => {}
+    }
+    if case.not_required.is_empty() {
+        return Expect::Record;
+    }
+    Expect::Decided(match case.name {
+        "start-the-final-save-fails" => |ours, _| {
+            exit(ours, 1)?;
+            has(
+                ours,
+                "ws: the run's record could not be finished: [Errno 13]",
+            )?;
+            has(ours, "<id 1>\tinterrupted")
+        },
+        "start-the-final-save-fails-after-a-failure" => |ours, _| {
+            exit(ours, 7)?;
+            has(ours, "ws: the run's record could not be finished")
+        },
+        "start-the-log-cannot-be-written" => |ours, _| {
+            exit(ours, 1)?;
+            has(
+                ours,
+                "ws: the output could not be written to the run's log: [Errno 27] File too large: '<ROOT>/state/runs/<id 1>/output.log'; the command was stopped",
+            )?;
+            has(ours, "\"status\": \"finished\",\n  \"error\": ")?;
+            has(ours, "\"exit_code\": -15,")?;
+            has(ours, "child: gone")
+        },
+        "start-the-reader-goes-away" => |ours, _| {
+            exit(ours, 5)?;
+            lacks(ours, "Exception ignored")?;
+            has(ours, "output.log (mode 600)\nfirst\nsecond\n")
+        },
+        "interrupt-a-descendant-ignores-it" => |ours, _| {
+            exit(ours, 130)?;
+            has(ours, "after its five seconds of grace")?;
+            has(ours, "descendant: gone")
+        },
+        "terminate" => |ours, _| {
+            exit(ours, 143)?;
+            has(ours, "\"status\": \"finished\",\n  \"exit_code\": 143,")?;
+            has(ours, "child: gone")?;
+            has(ours, "<id 1>  exit=143")
+        },
+        "kill" | "list-query-not-ascii" => |ours, _| has(ours, "No recorded runs match.\n"),
+        "list-exit-code-null" => |ours, _| {
+            has(ours, "No recorded runs match.\n")?;
+            has(ours, "\t    unknown   125.5s")
+        },
+        "the-child-ends-and-a-descendant-holds-the-output" => |ours, _| {
+            exit(ours, 6)?;
+            has(ours, "output.log (mode 600)\nearly\nlate\n")?;
+            has(ours, "descendant: gone")
+        },
+        "rerun-argv-begins-with-dashes" => |ours, _| {
+            has(
+                ours,
+                if cfg!(windows) {
+                    "ws: [WinError 2] The system cannot find the file specified"
+                } else {
+                    "ws: [Errno 2] No such file or directory: '--'"
+                },
+            )?;
+            has(ours, "\"argv\": [\n    \"--\",\n    \"job\",\n    \"--\",")
+        },
+        "rerun-argv-is-text"
+        | "rerun-argv-holds-a-number"
+        | "rerun-argv-holds-a-list"
+        | "rerun-no-argv" => |ours, _| {
+            refused_with(
+                ours,
+                "the record's command (argv) is not a list of text; nothing was started",
+            )
+        },
+        "rerun-no-cwd" | "rerun-cwd-is-a-number" => |ours, _| {
+            refused_with(
+                ours,
+                "the record's working directory (cwd) is not text; nothing was started",
+            )
+        },
+        "rerun-label-is-a-number" => {
+            |ours, _| refused_with(ours, "the record's label is not text; nothing was started")
+        }
+        "rerun-argv-holds-a-nul" => |ours, _| refused_with(ours, "holds a NUL character"),
+        "rerun-argv-not-unicode" => {
+            |ours, _| refused_with(ours, "cannot be read (it holds text that is not Unicode")
+        }
+        "rerun-latest-cannot-be-read" => |ours, _| {
+            refused_with(
+                ours,
+                "'latest': the runs record 20260108-030405-000000-recorddir000 cannot be read",
+            )
+        },
+        "list-damaged" | "search-among-damaged" => |ours, theirs| {
+            same_part(ours, theirs, "--- stdout")?;
+            for name in [
+                "recorddir000",
+                "otherid00000",
+                "notutf800000",
+                "notjson00000",
+                "empty0000000",
+                "alist0000000",
+            ] {
+                has(
+                    ours,
+                    &format!("ws: passed over the runs record 20260108-030405-000000-{name}: "),
+                )?;
+            }
+            Ok(())
+        },
+        "list-record-without-argv" | "list-argv-is-text" | "list-argv-holds-numbers" => {
+            |ours, _| {
+                exit(ours, 0)?;
+                has(ours, "125.5s   (no command recorded)  <ROOT>/home/work\n")
+            }
+        }
+        "list-record-without-cwd" => |ours, _| has(ours, "125.5s   job  (no directory recorded)\n"),
+        "list-duration-is-text" | "list-duration-is-null" => |ours, _| {
+            exit(ours, 0)?;
+            has(ours, "          0       ?s   job  <ROOT>/home/work\n")
+        },
+        name if name.starts_with("pid-") => |ours, _| {
+            exit(ours, 0)?;
+            let shown = part(ours, "--- stdout").unwrap_or_default();
+            has(&shown, "\tinterrupted     0.0s   job")?;
+            lacks(&shown, "running")?;
+            lacks(ours, "os.kill")
+        },
+        "show-a-damaged-one" => |ours, _| {
+            refused_with(
+                ours,
+                "the runs record 20260108-030405-000000-notjson00000 cannot be read",
+            )
+        },
+        "show-record-without-argv" | "show-argv-is-text" => |ours, _| {
+            exit(ours, 0)?;
+            has(ours, "$ (no command recorded)\n\nits output\n")
+        },
+        "picker-an-answer-never-offered"
+        | "picker-latest-never-offered"
+        | "picker-another-key"
+        | "picker-two-rows" => refused_by_the_picker,
+        "bench-run" => |ours, _| {
+            exit(ours, 0)?;
+            has(
+                ours,
+                "\"result\": {\n    \"command\": \"sleep 0.01\",\n    \"measurements\": [",
+            )?;
+            has(ours, "<id 1>  0.0143s  0123456789")?;
+            has(ours, "Mean elapsed time: +0.00% (negative is faster)")
+        },
+        name if name.starts_with("bench-run-export-") || name == "bench-run-no-export" => {
+            |ours, _| {
+                exit(ours, 1)?;
+                has(ours, "ws: hyperfine exited 0 but left no usable result (")?;
+                has(
+                    ours,
+                    "\"status\": \"finished\",\n  \"exit_code\": 0,\n  \"ended\": ",
+                )?;
+                lacks(ours, "\"result\":")
+            }
+        }
+        "bench-run-runs-beyond-any-count" => {
+            |ours, _| refused_with_code(ours, "--runs and --warmup must be at most 4294967295", 2)
+        }
+        "bench-interrupt" => |ours, _| {
+            exit(ours, 130)?;
+            has(ours, "\"status\": \"finished\",\n  \"exit_code\": 130,")
+        },
+        "bench-list" => |ours, theirs| {
+            has(ours, "20260103-030405-000000-aaaaaaaaaaa3  0.0143s ")?;
+            has(theirs, "20260103-030405-000000-aaaaaaaaaaa3  exit=0 ")
+        },
+        "bench-list-record-without-command" => |ours, _| has(ours, "  (no command recorded)\n"),
+        // hyperfine's 0 with no usable result is not shown as if it were a measurement
+        // (the owner's decision on #237).
+        "bench-list-mean-is-text" | "bench-list-result-is-text" => |ours, _| {
+            exit(ours, 0)?;
+            has(
+                ours,
+                "20260101-030405-000000-aaaaaaaaaaa1  exit=0 (no usable result)  ",
+            )
+        },
+        "compare-hyperfine-2" => |ours, _| {
+            exit(ours, 0)?;
+            has(ours, "Mean elapsed time: +0.00% (negative is faster)")?;
+            lacks(ours, "different versions of hyperfine")
+        },
+        "compare-one-of-each-hyperfine" => |ours, _| {
+            exit(ours, 0)?;
+            has(
+                ours,
+                "The two were measured by different versions of hyperfine (1.x and 2.0): their methods may differ.",
+            )?;
+            has(ours, "this is not a significance test")
+        },
+        // Two strings the Python wrote, differing in its libc suffix alone: not set aside.
+        "compare-another-platform" => |ours, theirs| {
+            same_part(ours, theirs, "--- stderr")?;
+            exit(ours, 2)
+        },
+        "compare-negative-baseline" | "compare-mean-is-null" | "compare-mean-is-text" => {
+            |ours, _| {
+                refused_with_code(
+                    ours,
+                    "20260101-030405-000000-aaaaaaaaaaa1: its result is not usable: it has no mean that is a time",
+                    2,
+                )
+            }
+        }
+        "compare-result-is-text" => |ours, _| {
+            refused_with_code(
+                ours,
+                "its result is not usable: the result is not an object",
+                2,
+            )
+        },
+        "compare-not-finite" => |ours, _| {
+            refused_with(
+                ours,
+                "cannot be read (it is not JSON: NaN and Infinity are not JSON",
+            )
+        },
+        "compare-no-stddev" => |ours, _| {
+            has(
+                ours,
+                "  20260101-030405-000000-aaaaaaaaaaa1: stddev=unavailable  ",
+            )?;
+            lacks(&part(ours, "--- stdout").unwrap_or_default(), "None")
+        },
+        "compare-record-without-host" => |ours, _| {
+            refused_with_code(
+                ours,
+                "20260101-030405-000000-aaaaaaaaaaa1: the record has no host, so it cannot be compared",
+                2,
+            )
+        },
+        "compare-record-without-revision" => |ours, _| {
+            exit(ours, 0)?;
+            has(ours, "revision=(not recorded)")
+        },
+        _ => no_check,
+    })
+}
+
+/// The record exactly, but for the command's last words, written after the signal, in the
+/// log (and so in what `show` prints of it).
+fn logs_its_last_words(ours: &str, theirs: &str) -> Result<(), String> {
+    has(ours, "output.log (mode 600)\nstarted\ninterrupted\n")?;
+    (ours.replace("started\ninterrupted\n", "started\n") == theirs)
+        .then_some(())
+        .ok_or_else(|| "beside the command's last words, it is not the record's".to_string())
+}
+
+fn no_check(_: &str, _: &str) -> Result<(), String> {
+    Err("marked as not a requirement, and no check of the decision is written".to_string())
+}
+
+fn has(transcript: &str, text: &str) -> Result<(), String> {
+    transcript
+        .contains(text)
+        .then_some(())
+        .ok_or_else(|| format!("expected {text:?}"))
+}
+
+fn lacks(transcript: &str, text: &str) -> Result<(), String> {
+    (!transcript.contains(text))
+        .then_some(())
+        .ok_or_else(|| format!("did not expect {text:?}"))
+}
+
+fn exit(transcript: &str, code: i32) -> Result<(), String> {
+    let first = transcript
+        .lines()
+        .find(|line| line.starts_with("exit: ") || line.starts_with("ended by a signal"));
+    (first == Some(&format!("exit: {code}")))
+        .then_some(())
+        .ok_or_else(|| format!("expected exit {code}, the Rust's: {first:?}"))
+}
+
+/// Refused with `words`, exit 1, and nothing made or started.
+fn refused_with(transcript: &str, words: &str) -> Result<(), String> {
+    refused_with_code(transcript, words, 1)
+}
+
+fn refused_with_code(transcript: &str, words: &str, code: i32) -> Result<(), String> {
+    exit(transcript, code)?;
+    has(transcript, words)?;
+    lacks(transcript, "--- written: ")?;
+    lacks(transcript, "--- started: job")?;
+    lacks(transcript, "--- started: mise")
+}
+
+fn refused_by_the_picker(ours: &str, _: &str) -> Result<(), String> {
+    refused_with(
+        ours,
+        "ws: the picker answered with something that is not one of the rows it was given, with Enter or Ctrl-R",
+    )
+}
+
+/// The first part of a transcript under `title`, up to the next part.
+fn part(text: &str, title: &str) -> Option<String> {
+    let at = text.find(&format!("{title}\n"))?;
+    let rest = &text[at + title.len() + 1..];
+    let end = rest.find("\n--- ").map_or(rest.len(), |end| end + 1);
+    Some(rest[..end].to_string())
+}
+
+/// The part of two transcripts that follows `title`, up to the next part: the same.
+fn same_part(ours: &str, theirs: &str, title: &str) -> Result<(), String> {
+    (part(ours, title) == part(theirs, title))
+        .then_some(())
+        .ok_or_else(|| format!("{title} is not the record's"))
+}
+
+/// Every case, the Rust against the Python's record (or the decision it is marked against).
+#[test]
+fn the_rust_keeps_records_as_the_records_say_or_as_was_decided() {
+    if facts().is_none() {
+        eprintln!("no Python: the reference cases were not run");
+        return;
+    }
+    let only = std::env::var("WS_RECORDS_ONLY").ok();
+    let selected: Vec<&Case> = CASES
+        .iter()
+        .filter(|case| here(case))
+        .filter(|case| only.as_deref().is_none_or(|only| case.name.contains(only)))
+        .collect();
+    refuse_an_unsupported_machine(&selected);
+    let mut problems = Vec::new();
+    for case in selected {
+        let ours = observe_as(case, Side::Rust);
+        let Ok(kept) = std::fs::read_to_string(record_of(case)) else {
+            problems.push(format!("{}: no record", case.name));
+            continue;
+        };
+        let theirs = comparable(&kept.replace("\r\n", "\n"), false);
+        let ours_shown = comparable(&ours, true);
+        let differs = || {
+            format!(
+                "{}: the Rust does not do what the Python's record says.\n--- record\n{theirs}\n--- the Rust\n{ours_shown}",
+                case.name
+            )
+        };
+        match rust_expectation(case) {
+            Expect::Record if ours_shown == theirs => {}
+            Expect::Record => problems.push(differs()),
+            Expect::PickedAs(head) => {
+                if ours_shown != theirs {
+                    problems.push(differs());
+                }
+                let preview = format!("--- started: fzf (preview of the pick)\n-- call 1\n{head}");
+                if !ours.contains(&preview) {
+                    problems.push(format!(
+                        "{}: the native preview of the chosen row is not that record's ({head:?})\n{ours}",
+                        case.name
+                    ));
+                }
+            }
+            Expect::Decided(check) => {
+                if let Err(why) = check(&plain(&ours_shown), &plain(&theirs)) {
+                    problems.push(format!(
+                        "{}: {why}\n--- record\n{theirs}\n--- the Rust\n{ours_shown}",
+                        case.name
+                    ));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
+}
+
+// --- the Rust: what the records could not show ------------------------------------------------
+
+/// A record either program writes is read by the other as by itself: the Python's `runs
+/// list --json`, `list`, `show` and `search` and the binary's give the same bytes over a
+/// store holding one record of each.
+#[test]
+fn a_record_either_writes_the_other_reads_alike() {
+    let Some(_) = facts() else { return };
+    let world = World::build("interop", "both", &start_workload);
+    let _leaving = Leaving(&world);
+    for (side, said) in [
+        (Side::Python, "out:from the python\\n"),
+        (Side::Rust, "out:from the binary\\n"),
+    ] {
+        let started = Held::start(
+            command(
+                &world,
+                &[
+                    "runs", "start", "--label", "both", "--", "<PY>", "<W>", said,
+                ],
+                None,
+                side,
+            ),
+            None,
+            false,
+        )
+        .finish("interop");
+        assert_eq!(started.status.code(), Some(0), "{side:?}: {started:?}");
+    }
+    for args in [
+        &["runs", "list", "--json"][..],
+        &["runs", "list"],
+        &["runs", "show", "latest"],
+        &["runs", "search", "FROM THE"],
+    ] {
+        let mut seen = Vec::new();
+        for side in [Side::Python, Side::Rust] {
+            let output =
+                Held::start(command(&world, args, None, side), None, false).finish("interop");
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{side:?} {args:?}: {output:?}"
+            );
+            assert!(output.stderr.is_empty(), "{side:?} {args:?}: {output:?}");
+            seen.push(output.stdout);
+        }
+        assert_eq!(
+            String::from_utf8_lossy(&seen[0]),
+            String::from_utf8_lossy(&seen[1]),
+            "{args:?}: the Python and the binary read the store differently"
+        );
+    }
+    // Each record is its writer's: the binary's names its platform natively, the
+    // Python's as the Python does (H2), and both name this host as the Python names it.
+    let facts = facts().unwrap();
+    let mut platforms = BTreeSet::new();
+    for entry in std::fs::read_dir(world.root.join("state/runs"))
+        .unwrap()
+        .flatten()
+    {
+        let record: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(entry.path().join("record.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(record["host"], facts.host.as_str());
+        platforms.insert(record["platform"].as_str().unwrap().to_string());
+    }
+    assert_eq!(
+        platforms,
+        BTreeSet::from([facts.platform.clone(), facts.native_platform.clone()])
+    );
+}
+
+/// The case `bench-run-legacy` records a hyperfine 1.x result; the binary reads the
+/// pinned hyperfine's (2.0) too, and the two compare, saying their forms differ.
+#[test]
+fn both_hyperfine_forms_are_read_and_compared() {
+    let Some(_) = facts() else { return };
+    fn both(world: &World) {
+        bench_pair(world, &[], &[("result", NEW_RESULT)]);
+    }
+    let world = World::build("forms", "rust", &both);
+    let _leaving = Leaving(&world);
+    let run = |args: &[&str]| {
+        Held::start(command(&world, args, None, Side::Rust), None, false).finish("forms")
+    };
+    let listed = String::from_utf8_lossy(&run(&["bench", "list"]).stdout).replace("\\r\\n", "\\n");
+    assert!(
+        listed.contains(&format!("{}  0.0143s  ", id(2))),
+        "{listed}"
+    );
+    assert!(
+        listed.contains(&format!("{}  0.0143s  ", id(1))),
+        "{listed}"
+    );
+    let compared = run(&["bench", "compare", "20260101", "20260102"]);
+    let said = String::from_utf8_lossy(&compared.stdout).replace("\\r\\n", "\\n");
+    assert_eq!(compared.status.code(), Some(0), "{compared:?}");
+    assert!(
+        said.contains("Mean elapsed time: +0.00% (negative is faster)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("different versions of hyperfine (1.x and 2.0)"),
+        "{said}"
+    );
+    assert!(said.contains("this is not a significance test"), "{said}");
+}
+
+/// A legacy record and a native one of this host compare, the Python's libc suffix set
+/// aside and said to be (H2); a native one of another release does not.
+#[test]
+fn a_legacy_platform_compares_with_a_native_one_saying_so() {
+    let Some(known) = facts() else { return };
+    if !known
+        .platform
+        .starts_with(&format!("{}-with-glibc", known.native_platform))
+    {
+        eprintln!("this Python's platform is not the native one with a glibc suffix: not run");
+        return;
+    }
+    fn pair(world: &World) {
+        let facts = facts().unwrap();
+        let native = format!("\"{}\"", facts.native_platform);
+        bench_pair(world, &[], &[("platform", native.as_str())]);
+    }
+    let world = World::build("platforms", "rust", &pair);
+    let _leaving = Leaving(&world);
+    let compared = Held::start(
+        command(
+            &world,
+            &["bench", "compare", "20260101", "20260102"],
+            None,
+            Side::Rust,
+        ),
+        None,
+        false,
+    )
+    .finish("platforms");
+    let said = String::from_utf8_lossy(&compared.stdout).replace("\\r\\n", "\\n");
+    assert_eq!(compared.status.code(), Some(0), "{compared:?}");
+    assert!(
+        said.contains("compared without the Python's C library suffix"),
+        "{said}"
+    );
+}
+
+/// Interrupted while git is asked (before the command can start): the record is
+/// finished saying so, as handled (130), and nothing is started.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interrupt_before_the_command_starts_starts_nothing_and_says_so() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("early", "rust", &start_git_slow);
+    let _leaving = Leaving(&world);
+    let mut held = Held::start(command(&world, START, None, Side::Rust), None, false);
+    wait_for("early", &mut held, |_| {
+        world.root.join("fake/git.calls").exists()
+    });
+    signal(&facts.python, "SIGINT", held.child.id(), true);
+    let output = held.finish("early");
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    assert!(
+        !world.root.join("fake/job.calls").exists(),
+        "the command was started"
+    );
+    // (git is asked after the record's directory is made, as the Python asked it.)
+    let dir = std::fs::read_dir(world.root.join("state/runs"))
+        .unwrap()
+        .flatten()
+        .next()
+        .expect("the record's directory");
+    let record = std::fs::read_to_string(dir.path().join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 130"), "{record}");
+    assert!(record.contains("it was not started"), "{record}");
+    assert!(record.contains("\"status\": \"finished\""), "{record}");
+    let log = std::fs::read(dir.path().join("output.log")).unwrap_or_default();
+    assert!(log.is_empty(), "{log:?}");
+}
+
+/// A second interrupt during the grace does not begin it again: a command that ignores
+/// SIGINT is killed five seconds after the first, not after the last.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_second_interrupt_does_not_extend_the_grace() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("twice", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "on-int:deaf",
+        "out:started\\n",
+        "who:child",
+        "ready",
+        "linger",
+    ];
+    let mut held = Held::start(command(&world, &args, None, Side::Rust), None, false);
+    wait_for("twice", &mut held, |held| {
+        world.root.join("work/ready").exists() && held.printed() >= 45 + 8
+    });
+    let first = Instant::now();
+    signal(&facts.python, "SIGINT", held.child.id(), true);
+    std::thread::sleep(Duration::from_secs(3));
+    signal(&facts.python, "SIGINT", held.child.id(), true);
+    let output = held.finish("twice");
+    let took = first.elapsed();
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    assert!(
+        took < Duration::from_millis(7500),
+        "{took:?}: the grace began again"
+    );
+    assert!(
+        took >= Duration::from_millis(4500),
+        "{took:?}: the grace was cut short"
+    );
+    assert_eq!(roles(&world).get("child"), Some(&false));
+}
+
+/// After a normal completion, something the command started that keeps the output open
+/// for good does not hold `ws` for good: it stops waiting after five seconds, says so,
+/// keeps what was captured and the command's own status, and leaves the process running.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_descendant_that_keeps_the_output_does_not_hold_ws() {
+    let Some(_) = facts() else { return };
+    let world = World::build("held-open", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "holder:who:descendant,linger",
+        "out:said\\n",
+        "exit:4",
+    ];
+    let began = Instant::now();
+    let output =
+        Held::start(command(&world, &args, None, Side::Rust), None, false).finish("held-open");
+    let took = began.elapsed();
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(
+        took >= Duration::from_millis(4500) && took < Duration::from_secs(15),
+        "{took:?}"
+    );
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("still holds its output open"), "{err}");
+    assert_eq!(roles(&world).get("descendant"), Some(&true), "it was ended");
+    let dir = std::fs::read_dir(world.root.join("state/runs"))
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("output.log")).unwrap(),
+        b"said\n"
+    );
+    let record = std::fs::read_to_string(dir.path().join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 4,"), "{record}");
+}
+
+/// Windows: Ctrl-C, in a console of the test's own (`wsconsole`, a controlled helper: a new
+/// console without a window, nothing of the test's own console). The console sends it to
+/// `ws` and to the command alike; `ws` acts on its own note of it: it waits for the command
+/// (which ends politely here), ends its job, records and returns 130, and the command is
+/// gone. Never a key pressed, never a console that is not the test's.
+#[cfg(windows)]
+#[test]
+fn on_windows_an_interrupt_in_a_console_of_its_own_is_handled() {
+    let Some(_) = facts() else { return };
+    let world = World::build("console", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    // A cleanup that takes 600 ms: the console's Ctrl-C reaches the command as it reaches
+    // `ws`, so what the command writes at once may come before `ws` has noted it; what it
+    // writes later must be logged and not shown.
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "on-int:cleanup",
+        "out:started\\n",
+        "who:child",
+        "ready",
+        "linger",
+    ];
+    let output = in_a_console_of_its_own(&world, rust_command(&world, &args, None));
+    let out = String::from_utf8_lossy(&output.stdout);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(130), "{out}{err}");
+    let dir = std::fs::read_dir(world.root.join("state").join("runs"))
+        .unwrap()
+        .flatten()
+        .next()
+        .expect("a record");
+    let record = std::fs::read_to_string(dir.path().join("record.json")).unwrap();
+    assert!(record.contains("\"status\": \"finished\""), "{record}");
+    assert!(record.contains("\"exit_code\": 130,"), "{record}");
+    // What the command wrote in its grace, after Ctrl-C, is logged (the owner's decision
+    // on #237), and what came once `ws` had noted it is not shown.
+    let log = std::fs::read(dir.path().join("output.log")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&log).replace("\r\n", "\n"),
+        "started\ncleaning 1\ncleaning 2\ncleaned\n"
+    );
+    assert!(
+        !out.contains("cleaning 2") && !out.contains("cleaned"),
+        "shown after the signal: {out}"
+    );
+    let child =
+        std::fs::read_to_string(world.root.join("work").join("pids").join("child")).unwrap();
+    let pid: u32 = child.split_whitespace().next().unwrap().parse().unwrap();
+    assert_eq!(
+        ws::records::live::ask(pid),
+        ws::records::live::Live::NotThere,
+        "the command is still there"
+    );
+}
+
+/// Windows: what a command left running on purpose when it finished normally stays (the
+/// job's kill-on-close rule is taken off), and the full 32-bit status is kept elsewhere
+/// (`start-windows-status`).
+#[cfg(windows)]
+#[test]
+fn on_windows_what_a_finished_command_left_running_stays() {
+    let Some(_) = facts() else { return };
+    let world = World::build("left", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "detached:who:descendant,linger",
+        "out:left one behind\\n",
+        "exit:0",
+    ];
+    let output = Held::start(rust_command(&world, &args, None), None, false).finish("left");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let said =
+        std::fs::read_to_string(world.root.join("work").join("pids").join("descendant")).unwrap();
+    let pid: u32 = said.split_whitespace().next().unwrap().parse().unwrap();
+    assert_eq!(
+        ws::records::live::ask(pid),
+        ws::records::live::Live::There,
+        "it was ended with ws"
+    );
+    world.write("work/stop", "");
+    let until = Instant::now() + Duration::from_secs(20);
+    while ws::records::live::ask(pid) == ws::records::live::Live::There {
+        assert!(
+            Instant::now() < until,
+            "the descendant did not end when told to"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A reader of stdout that is slow, or stops reading for a while, holds the command back
+/// as a pipe does, but never the log: all of the output is logged and shown, and nothing
+/// is taken for something left holding the output.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_slow_reader_of_stdout_loses_nothing() {
+    let Some(_) = facts() else { return };
+    let world = World::build("slow-reader", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "flood:1000000",
+        "exit:0",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, true);
+    let mut reader = held.child.stdout.take().unwrap();
+    // Nothing read for seven seconds: longer than the five that a process left holding
+    // the output is waited for.
+    std::thread::sleep(Duration::from_secs(7));
+    let reading = std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    all.extend_from_slice(&chunk[..n]);
+                    std::thread::sleep(Duration::from_micros(200));
+                }
+            }
+        }
+        all
+    });
+    let output = held.finish("slow-reader");
+    let shown = reading.join().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(!err.contains("still holds its output open"), "{err}");
+    let dir = std::fs::read_dir(world.root.join("state/runs"))
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap();
+    let logged = std::fs::read(dir.path().join("output.log")).unwrap();
+    assert_eq!(logged.len(), 1_000_000);
+    assert!(shown.ends_with(&logged), "not everything logged was shown");
+}
+
+/// A reader of stdout that never reads does not keep a signal from being acted on.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stalled_reader_of_stdout_does_not_hold_off_sigterm() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("stalled", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "who:child",
+        "flood:1000000",
+        "ready",
+        "linger",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, true);
+    let reader = held.child.stdout.take().unwrap();
+    wait_for("stalled", &mut held, |_| {
+        world.root.join("work/ready").exists()
+    });
+    let began = Instant::now();
+    signal(&facts.python, "SIGTERM", held.child.id(), false);
+    let output = held.finish("stalled");
+    drop(reader);
+    assert_eq!(output.status.code(), Some(143), "{output:?}");
+    assert!(
+        began.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(roles(&world).get("child"), Some(&false));
+    let dir = std::fs::read_dir(world.root.join("state/runs"))
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap();
+    let record = std::fs::read_to_string(dir.path().join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 143,"), "{record}");
+}
+
+/// A command that closes its own output early does not make `ws` spin while it runs.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_that_closes_its_output_does_not_spin() {
+    let Some(_) = facts() else { return };
+    let world = World::build("closed", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "sh",
+        "-c",
+        "exec >/dev/null 2>&1; sleep 2",
+    ];
+    let mut command = rust_command(&world, &args, None);
+    command.env("PATH", "/usr/bin:/bin");
+    let held = Held::start(command, None, false);
+    std::thread::sleep(Duration::from_millis(1500));
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", held.child.id())).unwrap();
+    let fields: Vec<&str> = stat
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .collect();
+    let ticks: u64 = fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap();
+    let output = held.finish("closed");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    // At 100 ticks a second: well under a third of the time spent waiting.
+    assert!(ticks < 40, "ws used {ticks} ticks of CPU in 1.5 s");
+}
+
+/// Started with SIGCHLD ignored (the system would reap the command at once), `ws` still
+/// sees the command end, records its status, and the command inherits SIGCHLD ignored as
+/// it would have.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sigchld_ignored_at_start_does_not_lose_the_command() {
+    use std::os::unix::process::CommandExt;
+    let Some(_) = facts() else { return };
+    let world = World::build("sigchld", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    // (grep, started by ws itself: a shell may reset SIGCHLD for its own waiting.)
+    let args = ["runs", "start", "--", "grep", "SigIgn", "/proc/self/status"];
+    let mut command = rust_command(&world, &args, None);
+    command.env("PATH", "/usr/bin:/bin");
+    // SAFETY: one async-signal-safe call between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let began = Instant::now();
+    let output = Held::start(command, None, false).finish("sigchld");
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let out = String::from_utf8_lossy(&output.stdout);
+    let mask = out
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .map(|hex| u64::from_str_radix(hex.trim(), 16).unwrap())
+        .expect("the command's SigIgn");
+    assert_ne!(
+        mask & (1 << 16),
+        0,
+        "the command did not inherit SIGCHLD ignored: {out}"
+    );
+}
+
+/// Windows: a command that could not be put in a job (a debug build told not to make one,
+/// `WS_DEBUG_NO_JOB`) is said to be so, and an interrupt is still handled: 130, recorded,
+/// and the command gone.
+#[cfg(windows)]
+#[test]
+fn on_windows_a_command_with_no_job_is_said_and_still_interrupted() {
+    let Some(_) = facts() else { return };
+    let world = World::build("nojob", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let mut inner = rust_command(&world, W_READY, None);
+    inner.env("WS_DEBUG_NO_JOB", "1");
+    let output = in_a_console_of_its_own(&world, inner);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(130), "{err}");
+    assert!(
+        err.contains("could not be put in a job of its own"),
+        "{err}"
+    );
+    let child =
+        std::fs::read_to_string(world.root.join("work").join("pids").join("child")).unwrap();
+    let pid: u32 = child.split_whitespace().next().unwrap().parse().unwrap();
+    assert_eq!(
+        ws::records::live::ask(pid),
+        ws::records::live::Live::NotThere
+    );
+}
+
+/// Windows: something the command started that keeps the output open does not hold `ws`
+/// after the command has ended: five seconds, said, and it is left running.
+#[cfg(windows)]
+#[test]
+fn on_windows_a_descendant_that_keeps_the_output_does_not_hold_ws() {
+    let Some(_) = facts() else { return };
+    let world = World::build("held-open", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "holder:who:descendant,linger",
+        "out:said\\n",
+        "exit:4",
+    ];
+    let began = Instant::now();
+    let output = Held::start(rust_command(&world, &args, None), None, false).finish("held-open");
+    let took = began.elapsed();
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(
+        took >= Duration::from_millis(4500) && took < Duration::from_secs(20),
+        "{took:?}"
+    );
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("still holds its output open"), "{err}");
+    let said =
+        std::fs::read_to_string(world.root.join("work").join("pids").join("descendant")).unwrap();
+    let pid: u32 = said.split_whitespace().next().unwrap().parse().unwrap();
+    assert_eq!(
+        ws::records::live::ask(pid),
+        ws::records::live::Live::There,
+        "it was ended"
+    );
+    world.write("work/stop", "");
+    let until = Instant::now() + Duration::from_secs(20);
+    while ws::records::live::ask(pid) == ws::records::live::Live::There {
+        assert!(
+            Instant::now() < until,
+            "the descendant did not end when told to"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Windows: what a benchmark left running on purpose (here hyperfine's stand-in starts it)
+/// stays after `bench run` ended normally.
+#[cfg(windows)]
+#[test]
+fn on_windows_what_a_benchmark_left_running_stays() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("bench-left", "rust", &bench_legacy);
+    let _leaving = Leaving(&world);
+    workload(&world);
+    world.write(
+        "fake/mise.spawn",
+        &format!(
+            "{}\t{}\twho:descendant\tlinger\n",
+            facts.python.display(),
+            world.root.join("work").join("w.py").display()
+        ),
+    );
+    // The stand-in's process inherits what it inherited (Windows passes inheritable
+    // handles on), so `ws`'s output goes to files, not to pipes that would stay open.
+    let mut command = rust_command(&world, &["bench", "run", "sleep 0.01"], None);
+    command
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(world.root.join("out").join("bench.out")).unwrap())
+        .stderr(std::fs::File::create(world.root.join("out").join("bench.err")).unwrap());
+    let mut child = command.spawn().unwrap();
+    let until = Instant::now() + DEADLINE;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("bench-left: not ended after {DEADLINE:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let err = std::fs::read_to_string(world.root.join("out").join("bench.err")).unwrap_or_default();
+    assert_eq!(status.code(), Some(0), "{err}");
+    let pids = world.root.join("work").join("pids").join("descendant");
+    let until = Instant::now() + Duration::from_secs(10);
+    while !pids.exists() {
+        assert!(
+            Instant::now() < until,
+            "the descendant never said who it is"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let pid: u32 = std::fs::read_to_string(&pids)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        ws::records::live::ask(pid),
+        ws::records::live::Live::There,
+        "it was ended with ws"
+    );
+    world.write("work/stop", "");
+    let until = Instant::now() + Duration::from_secs(20);
+    while ws::records::live::ask(pid) == ws::records::live::Live::There {
+        assert!(
+            Instant::now() < until,
+            "the descendant did not end when told to"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `inner` started by `wsconsole` in a console of its own with no window.
+#[cfg(windows)]
+fn in_a_console_of_its_own(world: &World, inner: Command) -> Output {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let console = world.stand_in("wsconsole");
+    let mut outer = Command::new(console);
+    outer
+        .arg(world.root.join("work").join("ready"))
+        .arg("30")
+        .arg("--")
+        .arg(inner.get_program())
+        .args(inner.get_args())
+        .creation_flags(CREATE_NO_WINDOW);
+    if let Some(dir) = inner.get_current_dir() {
+        outer.current_dir(dir);
+    }
+    for (name, value) in inner.get_envs() {
+        match value {
+            Some(value) => outer.env(name, value),
+            None => outer.env_remove(name),
+        };
+    }
+    Held::start(outer, None, false).finish("console")
+}
+
+/// Interrupted after the command has ended while the display is behind (a reader of stdout
+/// that paused): what the command wrote is all logged, the record keeps its own status,
+/// and nothing is said to be left running when nothing is.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interrupt_after_the_end_while_the_display_is_behind_loses_nothing() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("behind", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "who:child",
+        "flood:1048576",
+        "exit:0",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, true);
+    let reader = held.child.stdout.take().unwrap();
+    // The command has written everything and ended; stdout has not been read.
+    let until = Instant::now() + DEADLINE;
+    while roles(&world).get("child") != Some(&false) {
+        assert!(Instant::now() < until, "the command did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    signal(&facts.python, "SIGINT", held.child.id(), false);
+    let output = held.finish("behind");
+    drop(reader);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(!err.contains("left running"), "{err}");
+    assert!(err.contains("the run's log has all of it"), "{err}");
+    let dir = std::fs::read_dir(world.root.join("state/runs"))
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(dir.path().join("output.log"))
+            .unwrap()
+            .len(),
+        1_048_576
+    );
+    let record = std::fs::read_to_string(dir.path().join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 0,"), "{record}");
+}
+
+/// Interrupted after the command has ended while something it left keeps writing to the
+/// output more often than the drain's quiet moment: `ws` stops within the grace from the
+/// signal, says it left that running (not that the log has all of it), and does leave it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interrupt_after_the_end_is_bounded_while_something_keeps_writing() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("chatty", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let chatty = std::iter::once("who:descendant".to_string())
+        .chain((0..200).map(|_| "out:tick\\n,sleep:100".to_string()))
+        .collect::<Vec<_>>()
+        .join(",");
+    let holder = format!("holder:{chatty}");
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        holder.as_str(),
+        "who:child",
+        "exit:0",
+    ];
+    let held = Held::start(rust_command(&world, &args, None), None, false);
+    let until = Instant::now() + DEADLINE;
+    while roles(&world).get("child") != Some(&false) {
+        assert!(Instant::now() < until, "the command did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let signalled = Instant::now();
+    signal(&facts.python, "SIGINT", held.child.id(), false);
+    let output = held.finish("chatty");
+    let took = signalled.elapsed();
+    assert!(
+        took < Duration::from_millis(7500),
+        "{took:?}: something that keeps writing held ws after the signal"
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("left it running"), "{err}");
+    assert!(!err.contains("the run's log has all of it"), "{err}");
+    assert_eq!(roles(&world).get("descendant"), Some(&true), "it was ended");
+}
+
+/// Interrupted while the command runs and the display is behind: what `ws` had already
+/// read from the command (the display's ten pieces, the eight waiting to be logged and
+/// the one the reader holds) is all in the log. The test's own stdout pipe is shrunk to
+/// one page and never read, and each piece is written on its own, so each read is one
+/// piece: the count is exact.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interrupt_while_the_display_is_behind_keeps_what_was_read() {
+    use std::os::fd::AsRawFd;
+    const PIECE: usize = 4096;
+    const PIECES: usize = 19;
+    let Some(facts) = facts() else { return };
+    let world = World::build("read-ahead", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let mut args = vec![
+        "runs".to_string(),
+        "start".into(),
+        "--".into(),
+        "<PY>".into(),
+        "<W>".into(),
+        "on-int:polite".into(),
+        "who:child".into(),
+    ];
+    for _ in 0..PIECES {
+        args.push(format!("flood:{PIECE}"));
+        args.push("sleep:30".into());
+    }
+    args.extend(["ready".into(), "linger".into()]);
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut held = Held::start(rust_command(&world, &args, None), None, true);
+    let reader = held.child.stdout.take().unwrap();
+    // SAFETY: a pipe this test owns; F_SETPIPE_SZ takes and returns an int.
+    let size = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_SETPIPE_SZ, PIECE as libc::c_int) };
+    assert_eq!(
+        size, PIECE as libc::c_int,
+        "the test's pipe could not be made one page: this case is not covered here"
+    );
+    let until = Instant::now() + DEADLINE;
+    while !world.root.join("work/ready").exists() {
+        assert!(
+            Instant::now() < until,
+            "the command did not write its pieces"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    signal(&facts.python, "SIGINT", held.child.id(), false);
+    let output = held.finish("read-ahead");
+    drop(reader);
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    let dir = std::fs::read_dir(world.root.join("state/runs"))
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap();
+    let log = std::fs::read(dir.path().join("output.log")).unwrap();
+    let mut expected = b"0123456789abcdef".repeat(PIECE / 16 * PIECES);
+    // What it wrote in its grace, after the signal, is logged as well.
+    expected.extend_from_slice(b"interrupted\n");
+    assert_eq!(log, expected, "{} bytes logged", log.len());
+    let record = std::fs::read_to_string(dir.path().join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 130,"), "{record}");
+}
+
+// --- the owner's decisions on #237: the grace logged, SIGHUP, failures said -------------------
+
+#[cfg(target_os = "linux")]
+/// The record directories of `kind`, oldest first.
+fn records_in(world: &World, kind: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(world.root.join("state").join(kind))
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default();
+    dirs.sort();
+    dirs
+}
+
+#[cfg(target_os = "linux")]
+/// The pid a workload's role said it has.
+fn pid_of_role(world: &World, role: &str) -> u32 {
+    let said = std::fs::read_to_string(world.root.join("work/pids").join(role)).unwrap();
+    said.split_whitespace().next().unwrap().parse().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+const SAID: usize = 45; // "ws runs: <id>\n"
+
+/// What the command writes in its grace after a signal (its cleanup) is logged as it comes,
+/// and not shown, until it ends: the whole of it (the owner's decision on #237).
+#[cfg(target_os = "linux")]
+#[test]
+fn what_the_command_writes_in_its_grace_is_logged_and_not_shown() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("cleanup", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "on-int:cleanup",
+        "out:started\\n",
+        "who:child",
+        "ready",
+        "linger",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, false);
+    wait_for("cleanup", &mut held, |held| {
+        world.root.join("work/ready").exists() && held.printed() >= SAID + 8
+    });
+    let signalled = Instant::now();
+    signal(&facts.python, "SIGINT", held.child.id(), false);
+    let output = held.finish("cleanup");
+    let took = signalled.elapsed();
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        out.ends_with("started\n"),
+        "shown after the signal: {out:?}"
+    );
+    let dir = &records_in(&world, "runs")[0];
+    assert_eq!(
+        std::fs::read(dir.join("output.log")).unwrap(),
+        b"started\ncleaning 1\ncleaning 2\ncleaned\n"
+    );
+    let record = std::fs::read_to_string(dir.join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 130,"), "{record}");
+    assert_eq!(roles(&world).get("child"), Some(&false));
+}
+
+/// A descendant in the command's group that ignores the signal and keeps writing: what it
+/// writes in the grace is logged, it is killed when the grace is over (never later: more
+/// output does not extend it), and the run ends.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_descendant_that_keeps_writing_is_ended_with_the_grace_and_its_words_kept() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("chatty-group", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "on-int:polite",
+        "holder:on-int:deaf,who:descendant,chatter:50",
+        "out:started\\n",
+        "who:child",
+        "ready",
+        "linger",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, false);
+    wait_for("chatty-group", &mut held, |held| {
+        world.root.join("work/ready").exists() && held.printed() >= SAID + 8
+    });
+    let signalled = Instant::now();
+    signal(&facts.python, "SIGINT", held.child.id(), false);
+    let output = held.finish("chatty-group");
+    let took = signalled.elapsed();
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    assert!(
+        took >= Duration::from_millis(4500) && took < Duration::from_millis(7500),
+        "{took:?}"
+    );
+    assert_eq!(
+        roles(&world).get("descendant"),
+        Some(&false),
+        "it was not ended"
+    );
+    let log = std::fs::read_to_string(records_in(&world, "runs")[0].join("output.log")).unwrap();
+    let after = log
+        .split_once("interrupted\n")
+        .map_or(0, |(_, after)| after.matches("tick").count());
+    let shown = String::from_utf8_lossy(&output.stdout)
+        .matches("tick")
+        .count();
+    assert!(after >= 20, "{after} ticks logged after the signal:\n{log}");
+    assert!(
+        log.matches("tick").count() >= shown + 20,
+        "what came after the signal was shown"
+    );
+}
+
+/// Something beyond the command's process group (a session of its own) that keeps its
+/// output open and keeps writing does not hold `ws` past the grace: `ws` says the output
+/// was incomplete, and leaves that process running (it is not the command's group's).
+#[cfg(target_os = "linux")]
+#[test]
+fn something_beyond_the_group_that_keeps_writing_does_not_hold_ws_past_the_grace() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("chatty-escapee", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "on-int:polite",
+        "escaped:who:escapee,chatter:50",
+        "out:started\\n",
+        "who:child",
+        "ready",
+        "linger",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, false);
+    wait_for("chatty-escapee", &mut held, |held| {
+        world.root.join("work/ready").exists() && held.printed() >= SAID + 8
+    });
+    let signalled = Instant::now();
+    signal(&facts.python, "SIGINT", held.child.id(), false);
+    let output = held.finish("chatty-escapee");
+    let took = signalled.elapsed();
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    assert!(
+        took >= Duration::from_millis(4500) && took < Duration::from_millis(7500),
+        "{took:?}"
+    );
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        err.contains(
+            "the run's log is incomplete: something beyond the command's process group still \
+             held its output open"
+        ),
+        "{err}"
+    );
+    assert_eq!(roles(&world).get("child"), Some(&false));
+    assert_eq!(roles(&world).get("escapee"), Some(&true), "it was ended");
+    let log = std::fs::read_to_string(records_in(&world, "runs")[0].join("output.log")).unwrap();
+    assert!(log.contains("interrupted\n"), "{log}");
+    // Said in the record as well, so `show` says the log is short.
+    let record =
+        std::fs::read_to_string(records_in(&world, "runs")[0].join("record.json")).unwrap();
+    assert!(
+        record.contains("\"error\": \"the run's log is incomplete: something beyond"),
+        "{record}"
+    );
+}
+
+/// Reading the command's output fails (a failure made up in a debug build): that is said
+/// as a failure, never as a complete log; the command, still running, is stopped as for
+/// a log that cannot be written; `ws` returns 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_read_of_the_output_is_a_failure_and_stops_the_command() {
+    let Some(_) = facts() else { return };
+    let world = World::build("read-fails", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "who:child",
+        "out:first\\n",
+        "ready",
+        "linger",
+    ];
+    let mut command = rust_command(&world, &args, None);
+    command.env("WS_DEBUG_FAIL_READING_AFTER", "1");
+    let output = Held::start(command, None, false).finish("read-fails");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        err.contains("the command's output could not be read (a failure made up for a test"),
+        "{err}"
+    );
+    let dir = &records_in(&world, "runs")[0];
+    assert_eq!(std::fs::read(dir.join("output.log")).unwrap(), b"first\n");
+    let record = std::fs::read_to_string(dir.join("record.json")).unwrap();
+    assert!(
+        record.contains("the run's log has what was read before; the command was stopped"),
+        "{record}"
+    );
+    assert!(record.contains("\"exit_code\": -15,"), "{record}");
+    assert_eq!(roles(&world).get("child"), Some(&false));
+}
+
+/// SIGHUP (the terminal went away) is handled as SIGINT and SIGTERM are: passed to the
+/// command's group, its last words logged, recorded and returned as 129.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hangup_is_passed_on_recorded_and_returned_as_129() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("hangup", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "on-hup:polite",
+        "out:started\\n",
+        "who:child",
+        "ready",
+        "linger",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, false);
+    wait_for("hangup", &mut held, |held| {
+        world.root.join("work/ready").exists() && held.printed() >= SAID + 8
+    });
+    let signalled = Instant::now();
+    signal(&facts.python, "SIGHUP", held.child.id(), false);
+    let output = held.finish("hangup");
+    assert!(signalled.elapsed() < Duration::from_secs(3));
+    assert_eq!(output.status.code(), Some(129), "{output:?}");
+    let dir = &records_in(&world, "runs")[0];
+    assert_eq!(
+        std::fs::read(dir.join("output.log")).unwrap(),
+        b"started\nhung up\n"
+    );
+    let record = std::fs::read_to_string(dir.join("record.json")).unwrap();
+    assert!(
+        record.contains("\"status\": \"finished\",\n  \"exit_code\": 129,"),
+        "{record}"
+    );
+    assert_eq!(roles(&world).get("child"), Some(&false));
+}
+
+/// The first signal decides the end, and its grace is not begun again: a SIGTERM after a
+/// SIGHUP is not passed on (the command would end at once by it), the command, deaf to
+/// SIGHUP, is killed five seconds after the first, and the run is 129.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hangup_then_a_terminate_keep_the_first_and_its_grace() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("hup-term", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "on-hup:deaf",
+        "out:started\\n",
+        "who:child",
+        "ready",
+        "linger",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, false);
+    wait_for("hup-term", &mut held, |held| {
+        world.root.join("work/ready").exists() && held.printed() >= SAID + 8
+    });
+    let first = Instant::now();
+    signal(&facts.python, "SIGHUP", held.child.id(), false);
+    std::thread::sleep(Duration::from_millis(2500));
+    signal(&facts.python, "SIGTERM", held.child.id(), false);
+    let output = held.finish("hup-term");
+    let took = first.elapsed();
+    assert_eq!(output.status.code(), Some(129), "{output:?}");
+    assert!(
+        took >= Duration::from_millis(4500),
+        "{took:?}: the second signal was passed on"
+    );
+    assert!(
+        took < Duration::from_millis(7500),
+        "{took:?}: the grace began again"
+    );
+    let record =
+        std::fs::read_to_string(records_in(&world, "runs")[0].join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 129,"), "{record}");
+    assert_eq!(roles(&world).get("child"), Some(&false));
+}
+
+/// A SIGHUP that was ignored when `ws` started (`nohup`) stays ignored: `ws` does not catch
+/// it, the command inherits it ignored, and a hangup changes nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hangup_ignored_at_the_start_stays_ignored() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("nohup", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "who:child",
+        "out:started\\n",
+        "ready",
+        "linger",
+    ];
+    let mut command = rust_command(&world, &args, None);
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: one async-signal-safe call between fork and exec, in the test's child.
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+    }
+    let mut held = Held::start(command, None, false);
+    wait_for("nohup", &mut held, |held| {
+        world.root.join("work/ready").exists() && held.printed() >= SAID + 8
+    });
+    let status =
+        std::fs::read_to_string(format!("/proc/{}/status", pid_of_role(&world, "child"))).unwrap();
+    let ignored = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .unwrap();
+    assert_eq!(
+        ignored & 1,
+        1,
+        "the command does not ignore SIGHUP: {ignored:x}"
+    );
+    signal(&facts.python, "SIGHUP", held.child.id(), false);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        held.child.try_wait().unwrap().is_none(),
+        "ws ended by the hangup"
+    );
+    assert_eq!(roles(&world).get("child"), Some(&true));
+    world.write("work/stop", "");
+    let output = held.finish("nohup");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let record =
+        std::fs::read_to_string(records_in(&world, "runs")[0].join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 0,"), "{record}");
+}
+
+#[cfg(target_os = "linux")]
+fn rerun_hangup(world: &World) {
+    start_workload(world);
+    seed(
+        world,
+        "runs",
+        1,
+        &[(
+            "argv",
+            "[\n    \"<PYJSON>\",\n    \"<ROOTJSON>/work/w.py\",\n    \"on-hup:polite\",\n    \"out:started\\\\n\",\n    \"who:child\",\n    \"ready\",\n    \"linger\"\n  ]",
+        )],
+    );
+}
+
+/// A rerun is supervised as a start is: a hangup is 129.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rerun_handles_a_hangup_as_a_start_does() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("rerun-hup", "rust", &rerun_hangup);
+    let _leaving = Leaving(&world);
+    let mut held = Held::start(
+        rust_command(&world, &["runs", "rerun", "latest"], None),
+        None,
+        false,
+    );
+    wait_for("rerun-hup", &mut held, |held| {
+        world.root.join("work/ready").exists() && held.printed() >= SAID + 8
+    });
+    signal(&facts.python, "SIGHUP", held.child.id(), false);
+    let output = held.finish("rerun-hup");
+    assert_eq!(output.status.code(), Some(129), "{output:?}");
+    let dirs = records_in(&world, "runs");
+    assert_eq!(dirs.len(), 2);
+    let record = std::fs::read_to_string(dirs[1].join("record.json")).unwrap();
+    assert!(record.contains("\"exit_code\": 129,"), "{record}");
+    assert_eq!(
+        std::fs::read(dirs[1].join("output.log")).unwrap(),
+        b"started\nhung up\n"
+    );
+}
+
+/// `bench run`: a hangup goes to hyperfine (by its pid), and the run is 129; what hyperfine
+/// started is said to be its own to end (the documented limit).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_bench_run_handles_a_hangup() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("bench-hup", "rust", &bench_slow);
+    let _leaving = Leaving(&world);
+    let mut held = Held::start(
+        rust_command(&world, &["bench", "run", "sleep 0.01"], None),
+        None,
+        false,
+    );
+    wait_for("bench-hup", &mut held, |_| {
+        world.root.join("fake/mise.calls").exists()
+    });
+    let signalled = Instant::now();
+    signal(&facts.python, "SIGHUP", held.child.id(), false);
+    let output = held.finish("bench-hup");
+    assert!(signalled.elapsed() < Duration::from_secs(4));
+    assert_eq!(output.status.code(), Some(129), "{output:?}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("the signal went to hyperfine"), "{err}");
+    let record =
+        std::fs::read_to_string(records_in(&world, "bench")[0].join("record.json")).unwrap();
+    assert!(
+        record.contains("\"status\": \"finished\",\n  \"exit_code\": 129,"),
+        "{record}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn incomplete_newest(world: &World) {
+    start_workload(world);
+    seed(
+        world,
+        "runs",
+        1,
+        &[(
+            "argv",
+            "[\n    \"<PYJSON>\",\n    \"<ROOTJSON>/work/w.py\",\n    \"who:older\",\n    \"out:the older record ran\\\\n\"\n  ]",
+        )],
+    );
+    // Made, never saved: newer than the record, with a record's name.
+    std::fs::create_dir_all(world.root.join("state/runs").join(id(2))).unwrap();
+    private(&world.root.join("state/runs"));
+}
+
+/// The newest record cannot be established (made and never saved, or not to be looked
+/// at): `rerun latest` refuses, and never runs an older record in its place; a store that
+/// cannot be listed is said to be so, never taken for an empty one.
+#[cfg(target_os = "linux")]
+#[test]
+fn rerun_latest_never_runs_an_older_record_for_a_newest_it_cannot_establish() {
+    let Some(_) = facts() else { return };
+    // SAFETY: a plain query.
+    assert_ne!(
+        unsafe { libc::geteuid() },
+        0,
+        "these cases need a user that permissions apply to: not covered as root"
+    );
+    let world = World::build("newest", "rust", &incomplete_newest);
+    let _leaving = Leaving(&world);
+    let run =
+        |args: &[&str]| Held::start(rust_command(&world, args, None), None, false).finish("newest");
+    let refused = run(&["runs", "rerun", "latest"]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let err = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        err.contains(&format!("the runs record {} is incomplete", id(2)))
+            && err.contains("nothing was started"),
+        "{err}"
+    );
+    assert_eq!(records_in(&world, "runs").len(), 2, "a record was made");
+    assert!(roles(&world).is_empty(), "something was started");
+    // What is only read passes it over, as the Python did.
+    let shown = run(&["runs", "show", "latest"]);
+    assert!(
+        String::from_utf8_lossy(&shown.stdout).starts_with(&id(1)),
+        "{shown:?}"
+    );
+    // The newest record's file cannot be looked at: said by a listing, refused by name.
+    let newest = world.root.join("state/runs").join(id(2));
+    std::fs::write(newest.join("record.json"), "{}").unwrap();
+    mode(&newest, 0o000);
+    let listed = run(&["runs", "list"]);
+    mode(&newest, 0o700);
+    assert!(
+        String::from_utf8_lossy(&listed.stderr).contains(&format!(
+            "passed over the runs record {}: its record.json cannot be looked at ([Errno 13]",
+            id(2)
+        )),
+        "{listed:?}"
+    );
+    // The store cannot be listed: never "no records", never an older one run.
+    let store = world.root.join("state/runs");
+    mode(&store, 0o000);
+    let listed = run(&["runs", "list"]);
+    let rerun = run(&["runs", "rerun", "latest"]);
+    mode(&store, 0o700);
+    assert_eq!(listed.status.code(), Some(1), "{listed:?}");
+    assert!(
+        String::from_utf8_lossy(&listed.stderr)
+            .contains("ws: the runs records cannot be listed: [Errno 13] Permission denied"),
+        "{listed:?}"
+    );
+    assert_eq!(rerun.status.code(), Some(1), "{rerun:?}");
+    assert!(
+        String::from_utf8_lossy(&rerun.stderr).contains("cannot be listed"),
+        "{rerun:?}"
+    );
+    assert!(roles(&world).is_empty(), "something was started");
+}
+
+#[cfg(target_os = "linux")]
+fn benches_unfinished(world: &World) {
+    base(world);
+    // 1: hyperfine exited 0 and left no result.
+    seed(world, "bench", 1, &[("result", "<absent>")]);
+    // 2: a result beside a failed end.
+    seed(world, "bench", 2, &[("exit_code", "1")]);
+    // 3: a result beside an unfinished one.
+    seed(
+        world,
+        "bench",
+        3,
+        &[("status", "\"running\""), ("exit_code", "<absent>")],
+    );
+    // 4: as it should be.
+    seed(world, "bench", 4, &[]);
+    // 5 and 6: a baseline whose mean is too small for a percentage.
+    seed(
+        world,
+        "bench",
+        5,
+        &[(
+            "result",
+            "{\n    \"command\": \"sleep 0.01\",\n    \"mean\": 5e-324,\n    \"stddev\": 0.0\n  }",
+        )],
+    );
+    seed(world, "bench", 6, &[]);
+}
+
+/// hyperfine's 0 is no measurement: a benchmark without a usable result is said to have
+/// none, never shown or compared as if it had one; a record holding a result beside a
+/// failed or unfinished end is refused by `compare`; a percentage that comes out not
+/// finite is not given as one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_benchmark_without_a_usable_result_is_never_shown_or_compared_as_one() {
+    let Some(_) = facts() else { return };
+    let world = World::build("bench-unfinished", "rust", &benches_unfinished);
+    let _leaving = Leaving(&world);
+    let run = |args: &[&str]| {
+        Held::start(rust_command(&world, args, None), None, false).finish("bench-unfinished")
+    };
+    let listed = run(&["bench", "list"]);
+    let out = String::from_utf8_lossy(&listed.stdout);
+    assert!(
+        out.contains(&format!("{}  exit=0 (no usable result)  ", id(1))),
+        "{out}"
+    );
+    for (baseline, said) in [(2, "exit_code 1,"), (3, "status running,")] {
+        let refused = run(&["bench", "compare", &id(baseline), &id(4)]);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        let err = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            err.contains(&format!(
+                "{}: its record holds a result but says ",
+                id(baseline)
+            )) && err.contains(said)
+                && err.contains("nothing was compared"),
+            "{err}"
+        );
+        assert!(refused.stdout.is_empty(), "{refused:?}");
+    }
+    let compared = run(&["bench", "compare", &id(5), &id(6)]);
+    assert_eq!(compared.status.code(), Some(0), "{compared:?}");
+    let out = String::from_utf8_lossy(&compared.stdout);
+    assert!(
+        out.contains("Mean elapsed time: the change cannot be given as a percentage"),
+        "{out}"
+    );
+    assert!(!out.contains("inf%") && !out.contains("NaN"), "{out}");
+}
+
+/// Whether the process a role names is still running: the same pid and start time, and,
+/// where `/proc` shows it as `Z`, a thread of it left (`Threads:` above 1).
+#[cfg(target_os = "linux")]
+fn still_running(world: &World, role: &str) -> (bool, String) {
+    let said = std::fs::read_to_string(world.root.join("work/pids").join(role)).unwrap();
+    let mut words = said.split_whitespace();
+    let (pid, start) = (words.next().unwrap(), words.next().unwrap());
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return (false, "gone".into());
+    };
+    let rest = stat.rsplit_once(')').unwrap().1.to_string();
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    if fields[19] != start {
+        return (false, "another process now".into());
+    }
+    let state = fields[0].to_string();
+    if state != "Z" && state != "X" {
+        return (true, state);
+    }
+    let threads = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("Threads:"))
+                .and_then(|n| n.trim().parse::<u64>().ok())
+        })
+        .unwrap_or(0);
+    (threads > 1, format!("{state} with {threads} thread(s)"))
+}
+
+/// A member of the command's group whose first thread has ended while another runs shows
+/// as `Z` in `/proc`; it is not taken for gone: `ws` waits out the grace and kills the
+/// group, and only then is the run over.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_member_whose_first_thread_ended_is_not_taken_for_gone() {
+    let Some(facts) = facts() else { return };
+    let world = World::build("zleader", "rust", &start_workload);
+    let _leaving = Leaving(&world);
+    let args = [
+        "runs",
+        "start",
+        "--",
+        "<PY>",
+        "<W>",
+        "on-int:polite",
+        "holder:on-int:deaf,who:zl,zleader:20",
+        "out:started\\n",
+        "who:child",
+        "ready",
+        "linger",
+    ];
+    let mut held = Held::start(rust_command(&world, &args, None), None, false);
+    wait_for("zleader", &mut held, |held| {
+        world.root.join("work/ready").exists()
+            && held.printed() >= SAID + 8
+            && still_running(&world, "zl").1.starts_with('Z')
+    });
+    let (running, how) = still_running(&world, "zl");
+    assert!(
+        running,
+        "the member is not running before the signal: {how}"
+    );
+    let signalled = Instant::now();
+    signal(&facts.python, "SIGINT", held.child.id(), false);
+    let output = held.finish("zleader");
+    let took = signalled.elapsed();
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    assert!(
+        took >= Duration::from_millis(4500) && took < Duration::from_millis(7500),
+        "{took:?}: the member was taken for gone"
+    );
+    let (running, how) = still_running(&world, "zl");
+    assert!(!running, "the member outlived the kill: {how}");
 }

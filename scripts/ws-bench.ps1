@@ -51,6 +51,11 @@
     zoxide and mise things. A case of one is timed only among stand-ins: -StandIns names
     their directory, and hc, zellij, zoxide, mise and fzf must each be found there or
     nowhere, on the PATH the cases would run with. Checked before anything is started.
+    A case of runs start, runs rerun or bench run starts a workload and writes a record:
+    it is held to the same rule, and also to a scratch state directory (WS_STATE_DIR set,
+    to a directory that is there). Time only a harmless command that ends by itself: the
+    workload must be bounded by itself. The scratch-state and stand-in checks are
+    safeguards, not a sandbox.
 
     How processes are stopped, and what is not claimed. The program itself is stopped
     through the handle it was started with. Anything found under it (by parent id, never
@@ -92,9 +97,15 @@ function Assert-PlainPath([string]$path) {
     }
 }
 foreach ($c in $Case) {
-    $first = (($c -split '\|', 2)[1] -split ' ' | Where-Object { $_ -ne '' } | Select-Object -First 1)
-    if ($first -notin 'open', 'resume') { continue }
+    $words = @((($c -split '\|', 2)[1] -split ' ') | Where-Object { $_ -ne '' })
+    $first = $words | Select-Object -First 1
+    $second = $words | Select-Object -Skip 1 -First 1
     $caseName = ($c -split '\|', 2)[0]
+    $workload = ("$first $second") -in 'runs start', 'runs rerun', 'bench run'
+    if ($workload -and (-not $env:WS_STATE_DIR -or -not (Test-Path -LiteralPath $env:WS_STATE_DIR -PathType Container))) {
+        throw "case $caseName starts a workload and writes a record: it is timed only with a scratch state directory (WS_STATE_DIR) and among stand-ins (-StandIns <their directory>)"
+    }
+    if ($first -notin 'open', 'resume' -and -not $workload) { continue }
     if (-not $StandIns -or -not (Test-Path -LiteralPath $StandIns -PathType Container)) {
         throw "case $caseName is a workspace command: it is timed only among stand-ins (-StandIns <their directory>)"
     }

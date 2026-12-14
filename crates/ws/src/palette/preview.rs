@@ -191,6 +191,24 @@ fn workspace_for(directory: &str, id: &str, safe: bool) -> Option<Vec<u8>> {
     crate::workspace::open::preview(&path).ok()
 }
 
+/// The record a `ws runs` picker's row is of: that picker writes, for each row, the
+/// record's directory in a file named by the row's number (`<n>.run`), and the preview is
+/// that record as `ws runs show` shows it, read when the row is looked at (a running
+/// command's log grows). Only that file says which record: nothing the row shows is read,
+/// and no id is looked up.
+fn run_for(directory: &str, id: &str, safe: bool) -> Option<std::path::PathBuf> {
+    if safe || crate::ui::row_number(id, usize::MAX).is_none() {
+        return None;
+    }
+    let file = Path::new(directory).join(format!("{id}.run"));
+    if !file.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    String::from_utf8(std::fs::read(file).ok()?)
+        .ok()
+        .map(std::path::PathBuf::from)
+}
+
 /// `ws _preview <dir> [--safe] <id>`: print that row's preview. Always exit 0 with
 /// something to show: fzf puts whatever this prints in its preview pane.
 pub fn main(args: &[OsString]) -> ExitCode {
@@ -202,6 +220,9 @@ pub fn main(args: &[OsString]) -> ExitCode {
     let rest: Vec<&String> = args.iter().skip(1).filter(|arg| *arg != "--safe").collect();
     let safe = args.iter().skip(1).any(|arg| arg == "--safe");
     let id = rest.first().map(|id| id.as_str()).unwrap_or_default();
+    if let Some(record) = run_for(directory, id, safe) {
+        return crate::records::runs::preview(&record);
+    }
     let found = file_for(directory, id, safe)
         .and_then(|file| std::fs::read(file).ok())
         .or_else(|| workspace_for(directory, id, safe));

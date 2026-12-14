@@ -187,6 +187,22 @@ Test-Case 'a workspace command is timed only among stand-ins: refused before any
     Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
 }
 
+Test-Case 'a case that starts a workload is timed only with a scratch state directory and among stand-ins' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine
+    $kept = $env:WS_STATE_DIR
+    try {
+        $env:WS_STATE_DIR = $null
+        foreach ($case in 'w|runs start -- true', 'w|runs rerun latest', 'w|bench run true') {
+            $r = Invoke-Bench $case
+            Assert ($r.Exit -ne 0) "$case was run: exit $($r.Exit)"
+            Assert ($r.Said -match 'starts a workload and writes a record') "said: $($r.Said)"
+            Assert (@(Get-Calls 'ws').Count -eq 0 -and @(Get-Calls 'hyperfine').Count -eq 0) "${case}: something was started"
+        }
+    } finally { $env:WS_STATE_DIR = $kept }
+    $r = Invoke-Bench 'l|runs list'
+    Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
+}
+
 Test-Case 'a hyperfine that fails fails the run and is named' {
     Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine -Exit 3
     $r = Invoke-Bench 'static|complete re'
