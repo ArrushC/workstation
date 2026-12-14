@@ -5972,16 +5972,29 @@ were the same in every attempt.
 ### Manual acceptance (the owner's; not performed here)
 
 `docs/superpowers/acceptance/stage2.5-manual.md` is a step-by-step list for WSL and Windows:
-native listing; the picker's preview, Enter, cancellation and Ctrl-R (on one named harmless
-scratch record only); recording a harmless command's output and status, showing and
-searching it; a rerun keeping argument boundaries; Ctrl-C during a uniquely marked workload
-that ends by itself within 20 seconds, and the interrupted record's status and kept output;
-hyperfine 2.0 benchmarks of a harmless command, listed and compared; the refusal of `latest`
-when the newest scratch record is incomplete; and the production store's fingerprint before
-and after. A scratch store throughout (`WS_STATE_DIR`, saved and put back), every step marked
-by whether it makes a record, starts processes or writes files, and a cleanup that removes
-only the scratch directory it made (checked by name) and one empty directory it made. No
-closed terminal is asked for: the isolated tests cover SIGHUP.
+native listing; the picker's preview, Enter, cancellation and Ctrl-R (on one harmless scratch
+record named by its id); recording a harmless command's output and status, showing and
+searching it; a rerun by that exact id keeping argument boundaries; Ctrl-C during a uniquely
+marked workload that ends by itself within 20 seconds, with the required outcome (130, the
+record, the log) told apart from the cleanup output that depends on the workload's own
+handler (which leaves a marker file when it runs); hyperfine 2.0 benchmarks of a harmless
+command, listed and compared; the refusal of `latest` when the newest scratch record is
+incomplete, on a store shown to hold only the list's records; and the production store's
+fingerprint before and after.
+
+It runs in a child shell of its own that keeps no history file, so leaving it restores the
+owner's shell (and whether `WS_STATE_DIR` was set) whatever happened. Setup fails closed before
+anything is exported or run: a new, empty, plain scratch directory of the owner's, files made
+there, the working directory moved there, an empty scratch store, the active `ws` 0.1.17, and
+(Windows) the pinned Python found and running. The production store is found by
+`core/paths.rs`'s own rules before the override is set, and fingerprinted read-only by
+relative path and content hash; "unchanged" is said only when both fingerprints were
+collected whole and are equal. Every step checks the setup is still in place, and every
+record is selected by the exact id it printed. Cleanup checks it is in the very directory
+setup made and that no workload is still running, deletes only the known files by name inside
+the known record directories, removes directories only once empty, and keeps and reports
+anything unexpected. No closed terminal is asked for: the isolated tests cover SIGHUP. Every
+step is marked by whether it makes a record, starts processes or writes files.
 
 ### Limits, as before
 
@@ -6005,5 +6018,5 @@ closed terminal is asked for: the isolated tests cover SIGHUP.
 
 Kept for later, as the owner requires: stronger supervisor identity (2.6), the native `resume`
 passing its selected project straight into validated workspace execution (2.6), and registry
-concurrency safety after 2.6. Stage 2.5c (the Python's `runs`, `bench`, `history` removed) is
-not started.
+concurrency safety after 2.6. Stage 2.5c is not started: it removes the Python's `runs.py` and
+`bench.py`; `history.py` stays, reduced to what the Python's `resume` needs, until stage 2.6.
