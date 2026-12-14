@@ -9,6 +9,7 @@
 //! - `runs`: the command `ws runs`.
 //! - `signals`, `supervise`: the one command a run or benchmark starts, watched until it
 //!   ends, interrupts acted on, its status recorded truthfully.
+//! - `bench`: the command `ws bench`.
 //! - `store`: where records are, how one is made (an exclusive directory, its name the
 //!   time and a suffix), saved (whole, by a temporary file and a rename, 0600) and read
 //!   back (strictly: what cannot be read is said to be so and never taken for another).
@@ -21,6 +22,7 @@
 //! reading them while `ws resume` is its own: what is written here is what it writes.
 
 pub mod args;
+pub mod bench;
 // Generated (`tests/support/casefold_table.py`): kept as the generator prints it.
 #[rustfmt::skip]
 pub mod casefold;
