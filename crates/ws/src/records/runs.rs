@@ -82,9 +82,14 @@ impl From<io::Error> for Failure {
     }
 }
 
-/// The records, newest first, each unreadable one said on stderr.
-fn records(root: &Path) -> Vec<Record> {
-    store::readable(Kind::Runs, store::entries(root))
+/// The records, newest first, each unreadable one said on stderr; a store that cannot be
+/// listed is a failure, never no records.
+fn records(root: &Path) -> Result<Vec<Record>, Failure> {
+    Ok(store::readable(Kind::Runs, entries(root)?))
+}
+
+fn entries(root: &Path) -> Result<Vec<store::Entry>, Failure> {
+    store::entries(Kind::Runs, root).map_err(|unlisted| Failure::Said(unlisted.said()))
 }
 
 /// What a record's status is shown as: `running` while its supervisor is, `interrupted`
@@ -184,7 +189,7 @@ fn matches(record: &Record, query: &str) -> bool {
 const NONE: &str = "No recorded runs. Start one with: ws runs start -- mise run <task>";
 
 fn list(root: &Path, namespace: &Namespace) -> Result<ExitCode, Failure> {
-    let all = records(root);
+    let all = records(root)?;
     let listing = namespace.text("action") == Some("list");
     let query = namespace.text("query").unwrap_or_default();
     let only_failed = namespace.flag("failed");
@@ -285,8 +290,9 @@ fn pick(root: &Path, items: &[&Record], lines: &[String]) -> Result<ExitCode, Fa
 /// `ws runs show <id>`: the record's head, then its log's bytes as they are, then its
 /// error, if any.
 pub(crate) fn show_record(root: &Path, ident: &str) -> Result<ExitCode, Failure> {
-    let entries = store::entries(root);
-    let record = store::find(Kind::Runs, &entries, ident).map_err(Failure::Said)?;
+    let entries = entries(root)?;
+    let record =
+        store::find(Kind::Runs, &entries, ident, store::Purpose::Read).map_err(Failure::Said)?;
     show_one(&record)
 }
 
@@ -350,9 +356,12 @@ fn search(root: &Path, namespace: &Namespace) -> Result<ExitCode, Failure> {
     let wanted = casefold::casefold(namespace.text("text").unwrap_or_default());
     let chosen: Vec<Record> = match namespace.text("id").filter(|id| !id.is_empty()) {
         Some(ident) => {
-            vec![store::find(Kind::Runs, &store::entries(root), ident).map_err(Failure::Said)?]
+            vec![
+                store::find(Kind::Runs, &entries(root)?, ident, store::Purpose::Read)
+                    .map_err(Failure::Said)?,
+            ]
         }
-        None => records(root),
+        None => records(root)?,
     };
     let mut out = io::stdout().lock();
     for record in &chosen {
@@ -394,8 +403,11 @@ fn leave(code: i64) -> ExitCode {
 /// owner's decisions L and N.4). A leading `--` in the recorded command is the command's
 /// (only `start`'s own command line drops one).
 fn rerun(root: &Path, ident: &str) -> ExitCode {
-    let entries = store::entries(root);
-    match store::find(Kind::Runs, &entries, ident) {
+    let entries = match store::entries(Kind::Runs, root) {
+        Ok(entries) => entries,
+        Err(unlisted) => return die(&format!("{}; nothing was started", unlisted.said()), 1),
+    };
+    match store::find(Kind::Runs, &entries, ident, store::Purpose::Run) {
         Ok(record) => rerun_record(&record, root),
         Err(message) => die(&message, 1),
     }

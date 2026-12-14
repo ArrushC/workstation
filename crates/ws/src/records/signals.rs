@@ -1,9 +1,10 @@
 //! The interrupts `ws runs start` and `ws bench run` act on, so that a run is finished
 //! truthfully instead of being left `running` (the owner's decisions L and N.2).
 //!
-//! **Unix.** SIGINT and SIGTERM are caught, each only where it was not being ignored when
-//! this program started (a job a shell started in the background ignores SIGINT, and its
-//! children must go on ignoring it; the Python behaves so too). The handler does one thing,
+//! **Unix.** SIGINT, SIGTERM and SIGHUP are caught, each only where it was not being
+//! ignored when this program started (a job a shell started in the background ignores
+//! SIGINT, `nohup` ignores SIGHUP, and the command must go on ignoring them; the Python
+//! behaves so too). The handler does one thing,
 //! which is safe in a signal handler: it notes the first signal in an atomic number. No
 //! allocation, no lock, no output. The supervisor looks at the number between the short
 //! waits of its loop, so a blocking read of the command's output never delays it.
@@ -14,7 +15,8 @@
 //! the note: see `supervise`.) Closing the window, logging off and shutting down are left
 //! to the system's default.
 //!
-//! Repeated signals change nothing: the first is the one acted on.
+//! Repeated signals change nothing: the first is the one acted on, and it decides what is
+//! recorded (130, 143 or 129).
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -28,6 +30,8 @@ pub enum Signal {
     Interrupt,
     /// SIGTERM: recorded and returned as 143.
     Terminate,
+    /// SIGHUP (the terminal went away): recorded and returned as 129.
+    Hangup,
 }
 
 impl Signal {
@@ -35,6 +39,7 @@ impl Signal {
         match self {
             Signal::Interrupt => 2,
             Signal::Terminate => 15,
+            Signal::Hangup => 1,
         }
     }
 
@@ -49,6 +54,7 @@ pub fn noted() -> Option<Signal> {
     match NOTED.load(Ordering::SeqCst) {
         2 => Some(Signal::Interrupt),
         15 => Some(Signal::Terminate),
+        1 => Some(Signal::Hangup),
         _ => None,
     }
 }
@@ -95,7 +101,7 @@ mod os {
                 libc::signal(libc::SIGCHLD, libc::SIG_DFL);
             }
         }
-        for number in [libc::SIGINT, libc::SIGTERM] {
+        for number in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
             // SAFETY: plain calls with zeroed structures; the handler only stores to an
             // atomic, which is safe in a signal handler.
             unsafe {

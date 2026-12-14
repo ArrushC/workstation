@@ -58,7 +58,9 @@
 # it is held to the same rule (stand-ins, named and nowhere else), and also to a scratch
 # state directory (WS_STATE_DIR set, to a directory that is there). A command `runs start`
 # runs is in a session of its own: if it outlives its deadline, stopping this script's start
-# does not reach it, so time only a harmless command that ends by itself (`true`).
+# does not reach it, so time only a harmless command that ends by itself (`true`): the
+# workload must be bounded by itself. The scratch-state and stand-in checks are safeguards,
+# not a sandbox.
 #
 # The method (hyperfine -N, 5 warm-ups, 40 runs, the output read from a pipe and discarded)
 # is otherwise the one the phase 1 measurements used. scripts/ws-bench-report.py turns the

@@ -14,6 +14,12 @@
 //! - **A run that leaves no usable result is a failure**: hyperfine exited 0 and its
 //!   export is missing, not JSON, or has no usable `results[0]`. The record keeps
 //!   hyperfine's exit status and says no usable result was recorded.
+//! - **What a record says of its end is believed only whole** (the owner's decision on
+//!   #237): `list` shows a time only for a usable result, and for a run that exited 0 with
+//!   none it says no usable result was recorded, never a bare `exit=0`; `compare` takes
+//!   only records that say they finished with status 0 and hold a usable result, and
+//!   refuses one whose result is beside a failed or unfinished end; a percentage that
+//!   comes out not finite is not shown as one.
 //! - **Counts** are read as Python's `int` reads them and bounded before anything is made.
 //! - **Platforms** are compared by `context::same_platform`: the Python's libc suffix is
 //!   set aside only between a record it wrote and a native one, and the comparison says so.
@@ -253,6 +259,31 @@ fn run(root: &Path, namespace: &Namespace) -> ExitCode {
     }
 }
 
+/// Whether the record's `exit_code` is the whole number 0.
+fn exited_zero(record: &Record) -> bool {
+    matches!(record.get("exit_code"), Some(Json::Number(raw)) if raw.parse::<i64>() == Ok(0))
+}
+
+/// Why a record holding a result does not say it completed successfully, if it does not:
+/// it must say `finished`, with the exit status 0, and no error.
+fn not_completed(record: &Record) -> Option<String> {
+    let status = record
+        .get("status")
+        .map_or_else(|| "nothing".to_string(), python_str);
+    let exit = record
+        .get("exit_code")
+        .map_or_else(|| "none".to_string(), python_str);
+    let failed = record.get("error").is_some_and(show::truthy);
+    (record.text("status") != Some("finished") || !exited_zero(record) || failed).then(|| {
+        format!(
+            "{}: its record holds a result but says status {status}, exit_code {exit}{}, so it \
+             is not taken for a completed benchmark; nothing was compared",
+            record.id,
+            if failed { ", and an error" } else { "" }
+        )
+    })
+}
+
 /// `results[0]` of hyperfine's export, whole, when it holds a usable measurement.
 fn usable_result(export: &Path) -> Result<Json, String> {
     let bytes = std::fs::read(export).map_err(|error| show::os_error(&error, export))?;
@@ -267,12 +298,11 @@ fn usable_result(export: &Path) -> Result<Json, String> {
     Ok(first)
 }
 
-fn records(root: &Path) -> Vec<Record> {
-    store::readable(Kind::Bench, store::entries(root))
-}
-
 fn list(root: &Path, as_json: bool) -> ExitCode {
-    let items = records(root);
+    let items = match store::entries(Kind::Bench, root) {
+        Ok(entries) => store::readable(Kind::Bench, entries),
+        Err(unlisted) => return die(&unlisted.said(), 1),
+    };
     let mut out = io::stdout().lock();
     if as_json {
         let values = Json::Array(items.iter().map(|record| record.value.clone()).collect());
@@ -287,6 +317,8 @@ fn list(root: &Path, as_json: bool) -> ExitCode {
     for record in &items {
         let timing = match record.get("result").map(stats) {
             Some(Ok(stats)) => format!("{:.4}s", stats.mean),
+            // hyperfine's 0 is not a measurement: none that can be used was recorded.
+            _ if exited_zero(record) => "exit=0 (no usable result)".to_string(),
             _ => format!(
                 "exit={}",
                 record
@@ -321,8 +353,11 @@ fn list(root: &Path, as_json: bool) -> ExitCode {
 }
 
 fn compare(root: &Path, namespace: &Namespace) -> ExitCode {
-    let entries = store::entries(root);
-    let find = |ident: &str| store::find(Kind::Bench, &entries, ident);
+    let entries = match store::entries(Kind::Bench, root) {
+        Ok(entries) => entries,
+        Err(unlisted) => return die(&unlisted.said(), 1),
+    };
+    let find = |ident: &str| store::find(Kind::Bench, &entries, ident, store::Purpose::Read);
     let (before, after) = match (
         find(namespace.text("baseline").unwrap_or_default()),
         find(namespace.text("candidate").unwrap_or("latest")),
@@ -370,6 +405,9 @@ fn compare(root: &Path, namespace: &Namespace) -> ExitCode {
     let (Some(old_result), Some(new_result)) = (before.get("result"), after.get("result")) else {
         return die("both benchmarks must have completed successfully", 2);
     };
+    if let Some(why) = not_completed(&before).or_else(|| not_completed(&after)) {
+        return die(&why, 2);
+    }
     let (old, new) = match (stats(old_result), stats(new_result)) {
         (Ok(old), Ok(new)) => (old, new),
         (Err(why), _) => {
@@ -385,10 +423,17 @@ fn compare(root: &Path, namespace: &Namespace) -> ExitCode {
         before.id, old.mean, after.id, new.mean
     );
     if old.mean > 0.0 {
-        text.push_str(&format!(
-            "Mean elapsed time: {:+.2}% (negative is faster)\n",
-            (new.mean / old.mean - 1.0) * 100.0
-        ));
+        let change = (new.mean / old.mean - 1.0) * 100.0;
+        if change.is_finite() {
+            text.push_str(&format!(
+                "Mean elapsed time: {change:+.2}% (negative is faster)\n"
+            ));
+        } else {
+            text.push_str(
+                "Mean elapsed time: the change cannot be given as a percentage (the baseline's \
+                 mean is too small for it)\n",
+            );
+        }
     }
     if old.form != new.form {
         text.push_str(

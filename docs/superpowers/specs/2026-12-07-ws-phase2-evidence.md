@@ -5623,11 +5623,17 @@ workloads.
    Logging it (never showing it) would keep such summaries, and the logs would then differ
    from the Python's recorded ones. Not done; the decision is the owner's.
 2. **SIGHUP** (review item 14). Not handled, as the owner's decision leaves unhandled
-   conditions documented. One consequence is new: the command runs in a session of its own,
-   so when the terminal closes it no longer receives the terminal's SIGHUP as it did under
-   the Python. `ws` ends, the command runs on, and the record says `running` (shown as
-   `interrupted` once `ws` has gone). Handling SIGHUP as SIGTERM is handled (forwarded to
-   the group, the same grace, 129) would close that gap. Not done; the decision is the owner's.
+   conditions documented. When the terminal closes, `ws` ends, the command runs on in its
+   own session, and the record says `running` (shown as `interrupted` once `ws` has gone).
+   Handling SIGHUP as SIGTERM is handled (forwarded to the group, the same grace, 129)
+   would close that. Not done; the decision is the owner's.
+
+   **Corrected (2026-12-14, the owner's review):** this item first said the command's
+   isolation from the terminal's SIGHUP was new, that the command "no longer receives the
+   terminal's SIGHUP as it did under the Python". That was wrong: the Python's `runs start`
+   already started the command with `start_new_session=True` on Unix
+   (`scripts/ws/wslib/runs.py`), so it was in a session of its own there too. Both decided
+   below ("Stage 2.5: the owner's corrections on #237").
 
 ### Limits
 
@@ -5672,3 +5678,39 @@ Measuring again after the review's corrections found one regression they had bro
 of one run showed the display's finish sleeping a whole 20 ms tick after the record was
 saved; it now waits for the display's end as it happens (still looking at signals every
 tick). That is the only change made for time.
+
+## Stage 2.5: the owner's corrections on #237 (2026-12-14)
+
+The owner reviewed #237 at `ec71fb81`, accepted the implementation, and decided the two
+questions it put, with three narrow corrections besides (plan, "2.5: the plan", O). They
+are one commit of their own on the branch, after the seven ("the owner's corrections on #237").
+
+### What changed
+
+| Decision | Done | Held to |
+|---|---|---|
+| 1. The grace is logged | Once a signal is noted nothing more is shown (even before the loop acts on the note: on Windows the console's Ctrl-C reaches the command as it reaches `ws`), but everything read (what the reader had already taken first) is logged until the command's output ends, within the five seconds of grace and, after a kill, the two of confirmation; more output never moves them. When everything of the command's has ended and its output has ended, the run is over. Output still held open by something beyond the command's group (or job) at those deadlines is said to be incomplete, on stderr and in the record's `error` ("the run's log is incomplete: …"), and that process is left; so is a drain cut short after the command had ended (its own status stands). A log failure in the grace keeps the signal's ending and says why in the record. The separate "log what was read" step went: logging through the grace covers it | `what_the_command_writes_in_its_grace_is_logged_and_not_shown` (a cleanup over 600 ms, all of it logged, none of it shown); `a_descendant_that_keeps_writing_is_ended_with_the_grace_and_its_words_kept` (killed 4.5 to 7.5 s after the signal, over twenty lines logged after it); `something_beyond_the_group_that_keeps_writing_does_not_hold_ws_past_the_grace` (ws ends with the grace, says so, the writer is left); `an_interrupt_while_the_display_is_behind_keeps_what_was_read` (the nineteen pieces exact, then the last words); on Windows (CI) the console test's log holds the command's whole cleanup, and what it wrote 300 and 600 ms after Ctrl-C is not shown. The three reference cases this changes (`interrupt`, `interrupt-a-descendant-holds-the-output`, `interrupt-a-descendant-in-its-own-session`) are held to the Python's record apart from the command's own `interrupted` in the log (`logs_its_last_words`); no fixture was rewritten |
+| 2. SIGHUP | Caught where it was not ignored at start, as SIGINT and SIGTERM are; the first signal decides the end (130, 143 or 129) and its grace; passed to the command's group, or to hyperfine for `bench run` | `a_hangup_is_passed_on_recorded_and_returned_as_129`; `a_hangup_then_a_terminate_keep_the_first_and_its_grace` (the SIGTERM 2.5 s later is not passed on; killed 4.5 to 7.5 s after the first; 129); `a_hangup_ignored_at_the_start_stays_ignored` (the command's `SigIgn` holds SIGHUP; a hangup changes nothing); `a_rerun_handles_a_hangup_as_a_start_does`; `a_bench_run_handles_a_hangup` |
+| 3A. A failed read | The reader hands a failure over as one (`Piece::Failed`), never as the end. A command still running is stopped as for a log that cannot be written; the record says what was read is in the log and why the rest is not; `ws` never returns success. A failure made up in debug builds only (`WS_DEBUG_FAIL_READING_AFTER`) tests it | `a_failed_read_of_the_output_is_a_failure_and_stops_the_command` (exit 1, the record's error, `exit_code` -15, the log `first`); unit tests of the reader |
+| 3B. The store | `entries` tells an absent store (no records) from one that cannot be listed, in whole or part (an error, said); a `record.json` that cannot be looked at makes its entry unreadable (listings say so and pass it over, lookups refuse); a directory with a record's name and no `record.json` is incomplete: listings and `show` pass it over as the Python did, `rerun` counts it, so `rerun latest` refuses while the newest is incomplete | `rerun_latest_never_runs_an_older_record_for_a_newest_it_cannot_establish` (incomplete newest refused and nothing started; `show latest` still the older; an inaccessible newest said by `list`; a store that cannot be listed: `list` exits 1 saying so, `rerun` refuses); store unit tests |
+| 3C. Bench | `list` shows `exit=0 (no usable result)` for a run that exited 0 with none; `compare` refuses a record whose result is beside a status other than `finished`, an `exit_code` other than 0, or an error; a percentage that is not finite is said not to be one | `a_benchmark_without_a_usable_result_is_never_shown_or_compared_as_one`; the reference cases `bench-list-mean-is-text` and `bench-list-result-is-text` now held to `exit=0 (no usable result)` |
+| 4. `/proc` | A listing, an entry or a process's state that cannot be read makes "anything left?" unknown (and so the group is killed when the grace is over, and the end said not established), never "none left"; a process that ended while being looked at is no failure. A member shown as `Z` is gone only when no thread of it is left (`Threads:` at most 1): a process whose first thread has ended while another runs shows `Z` too (found by the review) | `a_member_whose_first_thread_ended_is_not_taken_for_gone` (a member in `Z` with two threads: killed with the grace, 130); a failed look not provoked (a `/proc` that fails could not be made safely) |
+
+The README says what is new (the grace logged, SIGHUP, an unlistable store, `rerun
+latest` and incomplete directories, `exit=0 (no usable result)`) and, with the benchmark
+scripts, that a `runs start` workload is beyond the scripts' reach and their checks are
+safeguards, not a sandbox.
+
+**A correction to this record.** The implementation's evidence first said the command's
+isolation from the terminal's SIGHUP was new. The Python's `runs start` already used
+`start_new_session=True` on Unix; that statement is corrected where it was made.
+
+### Checks
+
+| | |
+|---|---|
+| Mutations (a scratch copy; the live worktree untouched) | each correction undone in turn, and its test fails: the grace not logged; SIGHUP not caught; a failed read taken for the end, in the reader (unit test) and in the supervisor (integration); an incomplete newest passed over for a rerun; a store that cannot be listed taken for an empty one; `compare` without the completion check; a `Z` member taken for gone (fails in 0.27 s) |
+| Linux, here | 548 Rust tests; the Python suite (120, none skipped) and Nushell's `ws` (56) through this build; clippy on Linux and Windows; the repository lint |
+| CI | On the corrections' first full run (`8cf2748d`): Linux (Rust, lint, compatibility, the pinned-binary gates) passed. On Windows the console test failed: the console delivers Ctrl-C to the command as it does to `ws`, and the command's first words after it were shown before `ws`'s loop had acted on its own note. Corrected: nothing is shown once a signal is noted, and the test asserts on what the command writes 300 and 600 ms after Ctrl-C (its first words may still be shown: the console decides that order). In the same run `windows-http` failed one case of `scripts/test-ws-bench.ps1` that passed before ("a found process is stopped only through a handle to the same process": a stand-in that should still have been running had ended). Neither `Stop-Found` nor that case is changed here (`ws-bench.ps1`'s help text only), and the case cannot tell a stand-in stopped by `Stop-Found` from one that ended by itself. The final commit's runs are recorded with the release |
+| Independent review | one focused review of the corrections (the reviewer of the earlier rounds, briefed again with the safety rules; scratch worlds and its own bounded workloads). First verdict: acceptable with one named correction: a member of the command's group whose first thread has ended shows `Z` in `/proc` and was taken for gone, so `ws` ended at once, with neither the grace nor the kill, while it ran on (reproduced end to end: 130 after 0.02 s). Corrected as above, with its test. Two of its considerations taken: the incomplete log said in the record too, and the command's exit looked at again just before a signal is acted on (so a signal in the moment before the exit was seen does not reach what a successful command left). Not taken: a rate limit on the `/proc` look during a stop (no measured problem; no speculative optimisation), and `bench list` showing a time beside contradictory metadata (`compare` refuses such a record; O.3C asks no more). Confirmed: acceptable, no must-fix; the `Z` member now ended 5.06 s after the signal |
+| `runs start -- true`, again (WSL, isolated, release build; the other measurements stand) | stand-in git: Python 63.6 ± 7.8 ms, 0.1.16 → Python 56.4 ± 7.3, 0.1.17 29.4 ± 1.0; real git: 59.9 ± 5.9, 61.0 ± 3.3, 29.5 ± 1.6. The 20 ms regression fixed earlier has not come back |

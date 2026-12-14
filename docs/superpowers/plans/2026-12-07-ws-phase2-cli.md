@@ -1627,6 +1627,67 @@ the approved isolated workloads measured, without speculative optimisation. The
 finished PR is presented for the owner's merge decision: no automatic merge, release,
 pin, deployment or removal of the Python. Stage 2.6 is not started.
 
+#### O. The owner's decisions on #237 (2026-12-14)
+
+The owner reviewed #237 at `ec71fb81` and accepted the implementation, its seven
+commits, the reference results, the five review rounds and the development measurements,
+and decided the two questions it put, before 0.1.17 is released:
+
+**1. What a command writes in its grace is logged.** After a handled signal the command's
+output is still recorded (never shown) until it ends, within the existing five seconds
+of grace and two of confirmation after a kill, which more output never extends; what the
+reader had already taken is logged; a descendant that keeps the output open is not
+waited for past those deadlines, and output collection cut short is said to be
+incomplete; journal failures are handled as before; a stalled reader of stdout delays
+nothing. An approved improvement over the Python's interruption, which kept nothing
+after the signal: the native assertions say so (`records_reference.rs`,
+`logs_its_last_words`), and the Python's recorded outputs are not rewritten.
+
+**2. SIGHUP is handled on Unix** as SIGINT and SIGTERM are, through the same narrow
+supervision: passed to the command's group (`bench run`: to hyperfine, whose own
+workloads stay its to end, the documented limit), the same ownership checks, grace,
+escalation and output rules, recorded and returned as 129. A SIGHUP ignored at start
+stays ignored. The first handled signal decides the end; later ones do not extend it.
+`runs start`, `runs rerun`, `bench run`. No Windows window-close, logoff or shutdown
+handling. The history, corrected: the Python's `runs start` already ran the command in
+a session of its own on Unix (`start_new_session=True`), so its isolation from the
+terminal's SIGHUP is not new in the binary.
+
+**3. Corrections enforcing what was already decided.** (A) A failed read of the
+command's output is a failure, never the end of the output: what was read is kept, the
+failure is said, a command still running is stopped as for a log that cannot be written,
+and the statuses are truthful; tested through a failure made up in debug builds only.
+(B) A store that cannot be listed is told from one that is not there; a record whose file
+cannot be looked at is unreadable; a newer directory with a record's name and no
+`record.json` is never stood in for by an older record when the newest is to be run
+(`rerun latest` refuses); listings still pass over what they cannot read, and nothing is
+repaired, removed or migrated. (C) `bench list` says when a run that exited 0 left no
+usable result; `compare` refuses a record whose result sits beside a failed, unfinished
+or erroneous end, and never gives a percentage that is not finite; the result object and
+hyperfine's status are kept.
+
+**4. Accepted limits.** The Windows job assignment after the start, and its simulated
+failure in debug builds; the isolated console tests; whole unsigned exit codes. Kept:
+what a successful command leaves running. Not claimed: detached descendants, process
+groups that cannot be observed (a failed look through `/proc` is never "none left"),
+SIGKILL, power loss. Benchmark workloads stay bounded and test-owned on their own: a
+`runs start` workload's session is beyond the benchmark script's process group, and the
+script's scratch-state and stand-in checks are safeguards, not a sandbox. No benchmark
+infrastructure redesign.
+
+**5–6. Then:** focused regressions, one focused independent review, native Linux and
+Windows CI on the final code; the affected `runs start` measurement repeated only to
+show the earlier 20 ms regression has not come back. Once those pass, #237 may be merged
+and 0.1.17 published without another request; the release is verified (the merged
+commit, immutability, both assets' attestations against the workflow and commit, each
+archive holding only its executable, the released gate accepting the pin tree, a pin PR
+changing only the version, the lock entries and the generated inventory, production-pin
+and cold-install checks on every platform), and the pin PR is presented for the owner's
+separate merge decision: no automatic pin merge or deployment. Not 2.5c, not 2.6; the
+Python's `runs`, `bench` and `history` stay; no record schema, registry locking or
+herdr-core configuration change. The 2.6 follow-ups (stronger process identity, running
+resume's selected project directly) and the registry-locking follow-up after 2.6 remain.
+
 ### 2.6 `resume`, `backup`, `services`, `debug` (release)
 
 - `ws resume` (list, json, note, cd, tab, the picker); `ws backup config|init|run|snapshots|

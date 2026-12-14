@@ -53,7 +53,9 @@
     nowhere, on the PATH the cases would run with. Checked before anything is started.
     A case of runs start, runs rerun or bench run starts a workload and writes a record:
     it is held to the same rule, and also to a scratch state directory (WS_STATE_DIR set,
-    to a directory that is there). Time only a harmless command that ends by itself.
+    to a directory that is there). Time only a harmless command that ends by itself: the
+    workload must be bounded by itself. The scratch-state and stand-in checks are
+    safeguards, not a sandbox.
 
     How processes are stopped, and what is not claimed. The program itself is stopped
     through the handle it was started with. Anything found under it (by parent id, never

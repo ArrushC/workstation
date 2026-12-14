@@ -19,25 +19,36 @@
 //!   coming, this side stops waiting for it and says so. A signal noted then stops that
 //!   wait the same way: the command has ended, its own status is recorded, and nothing it
 //!   left is ended. Nothing is ended as a side effect of a success.
-//! - **SIGINT and SIGTERM** (`signals`). The first one noted while the command runs ends
-//!   copying; the same signal goes to the command's process group (the one its session
-//!   made: on Unix the group's number is the command's pid, and the command is not waited
-//!   for, so not reaped, until the end: the number stays the group's and cannot pass to
-//!   anything else); after five seconds of grace, counted once from the first signal,
-//!   whatever of the group is left is killed (SIGKILL). The run is recorded and returned as
-//!   130 (SIGINT) or 143 (SIGTERM). Output that reaches the pipe after the signal is read
-//!   and discarded, so a command that writes a great deal cannot block on a full pipe while
-//!   it is ending.
+//! - **SIGINT, SIGTERM and SIGHUP** (`signals`). The first one noted while the command
+//!   runs decides the run's end; nothing more is shown; the same signal goes to the
+//!   command's process group (the one its session made: on Unix the group's number is the
+//!   command's pid, and the command is not waited for, so not reaped, until the end: the
+//!   number stays the group's and cannot pass to anything else); after five seconds of
+//!   grace, counted once from the first signal and never extended (not by more signals,
+//!   not by more output), whatever of the group is left is killed (SIGKILL), and its end
+//!   is looked for two seconds more. The run is recorded and returned as 130 (SIGINT), 143
+//!   (SIGTERM) or 129 (SIGHUP). What the command writes meanwhile, its last words, is
+//!   still logged (the owner's decision on #237: more than the Python kept), and read as
+//!   it comes, so it cannot block on a full pipe; a stalled reader of stdout holds nothing
+//!   back. Once everything of the command's has ended and its output has ended, the run
+//!   is over; output still held open by something beyond the group when those deadlines
+//!   pass is said to be incomplete, and what holds it is left.
 //! - **A log that cannot be written.** The command is stopped the same way (SIGTERM,
 //!   grace, SIGKILL): it does not go on running unrecorded. The record says why, and says
-//!   whether the end of the command was established.
+//!   whether the end of the command was established. In a signal's grace the signal still
+//!   decides the end, and the record says why the log is short.
+//! - **Output that cannot be read** (a failed read, never taken for the end of the
+//!   output): said in the record as a failure, never as a complete log; a command still
+//!   running is stopped as for a log that cannot be written, one that had ended keeps its
+//!   own status, and `ws` does not return success.
 //! - **Ownership.** A SIGCHLD that was ignored when this program started would let the
 //!   system reap the command at once, and its number could pass to another process: so
 //!   it is not ignored here (and is ignored again in the command, as it inherited it). If
 //!   the command's status cannot be read all the same, nothing more is sent to it, and the
 //!   record says its status is unknown.
 //! - **What is not established is said**: a process of the group still there after the
-//!   kill, or (Windows) a command that could not be put in a job. A process that left the
+//!   kill, a look through `/proc` that could not be made whole (never taken for "nothing
+//!   left"), or (Windows) a command that could not be put in a job. A process that left the
 //!   command's session (`setsid`, a daemon) is beyond the group and is not reached: a
 //!   documented limit. SIGKILL of `ws` itself and power loss are beyond this program.
 //!
@@ -594,27 +605,47 @@ impl Owned {
         #[cfg(target_os = "linux")]
         {
             let _ = command_exited;
+            // "None left" only from a whole look: a listing or a process's state that could
+            // not be read makes the answer unknown, never "none". (A process that ended
+            // while it was being looked at is gone: that is no failure.)
             let leader = self.child.id();
             let entries = std::fs::read_dir("/proc").ok()?;
-            for entry in entries.flatten() {
+            for entry in entries {
+                let entry = entry.ok()?;
                 let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
                     continue;
                 };
                 if pid == leader {
                     continue;
                 }
-                let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-                    continue;
+                let stat = match std::fs::read_to_string(entry.path().join("stat")) {
+                    Ok(stat) => stat,
+                    Err(error)
+                        if error.kind() == io::ErrorKind::NotFound
+                            || error.raw_os_error() == Some(libc::ESRCH) =>
+                    {
+                        continue;
+                    }
+                    Err(_) => return None,
                 };
-                let Some((_, rest)) = stat.rsplit_once(')') else {
-                    continue;
-                };
+                let (_, rest) = stat.rsplit_once(')')?;
                 let fields: Vec<&str> = rest.split_whitespace().collect();
-                let (Some(state), Some(group)) = (fields.first(), fields.get(2)) else {
+                let (state, group) = (fields.first()?, fields.get(2)?);
+                if group.parse::<u32>().ok()? != leader {
                     continue;
-                };
-                if group.parse::<u32>().ok() == Some(leader) && *state != "Z" && *state != "X" {
+                }
+                if *state != "Z" && *state != "X" {
                     return Some(true);
+                }
+                // `Z` is also what a process shows whose first thread has ended while
+                // others still run: it is gone only when no thread of it is left.
+                match threads_left(&entry.path()) {
+                    Ok(0 | 1) => {}
+                    Ok(_) => return Some(true),
+                    Err(error)
+                        if error.kind() == io::ErrorKind::NotFound
+                            || error.raw_os_error() == Some(libc::ESRCH) => {}
+                    Err(_) => return None,
                 }
             }
             Some(false)
@@ -671,73 +702,68 @@ impl Owned {
         log: &mut std::fs::File,
         log_path: &Path,
     ) -> Supervised {
-        let (sender, chunks) = mpsc::sync_channel::<Vec<u8>>(READ_AHEAD);
-        std::thread::spawn(move || {
-            let mut reader = reader;
-            let mut buffer = vec![0u8; 65536];
-            loop {
-                match reader.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(read) => {
-                        if sender.send(buffer[..read].to_vec()).is_err() {
-                            break;
-                        }
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
-            }
-        });
+        let (sender, pieces) = mpsc::sync_channel::<Piece>(READ_AHEAD);
+        std::thread::spawn(move || read_pieces(reader, &sender, debug_fail_reading_after()));
         let mut showing = Showing::start();
+        // The output has ended (all of it was read, or reading failed).
         let mut ended = false;
+        let mut read_failed: Option<io::Error> = None;
+        // Whether what is read goes to the log: until the log fails.
+        let mut logging = true;
         let mut exited_at: Option<Instant> = None;
         // From when the command has exited and nothing has come since (and nothing is
         // waiting to be shown): what `HELD_OPEN` counts.
         let mut quiet_since: Option<Instant> = None;
         let mut stopping: Option<Stopping> = None;
         let mut journal: Option<String> = None;
-        let mut waited_out = false;
+        // The log is short of the command's output: why, for the record as well as stderr.
+        let mut incomplete: Option<String> = None;
+        let journal_failed = |error: &io::Error| {
+            format!(
+                "the output could not be written to the run's log: {}",
+                super::show::os_error(error, log_path)
+            )
+        };
         loop {
             if stopping.is_none()
                 && !self.lost
                 && let Some(signal) = signals::noted()
             {
+                // Nothing more is shown; what was read and what comes is still logged.
+                showing.stop();
+                // Looked at again now: a signal in the moment before the command's exit was
+                // seen must not reach what it left running on purpose.
+                if exited_at.is_none() && self.exited() == Seen::Exited {
+                    exited_at = Some(Instant::now());
+                }
                 if exited_at.is_some() {
-                    // The command has ended: nothing more is shown, and nothing it left is
-                    // ended. What it wrote and is not yet logged (the display was behind,
-                    // so reading had paused) is logged now, until its output ends, nothing
-                    // more comes for a moment, or the grace from the signal is over.
-                    showing.stop();
-                    match drain(&chunks, log, Instant::now() + GRACE) {
-                        Drained::Ended => self.said.push(
-                            "interrupted after the command had ended: the rest of its output \
-                             was not shown; the run's log has all of it"
-                                .to_string(),
-                        ),
-                        Drained::StillHeld => self.said.push(
-                            "interrupted while waiting for the output of what the command left \
-                             running: ws stopped waiting, and left it running"
-                                .to_string(),
-                        ),
-                        Drained::Failed(error) => {
-                            journal = Some(format!(
-                                "the output could not be written to the run's log: {}",
-                                super::show::os_error(&error, log_path)
-                            ));
+                    // The command has ended: only the wait for its output ends, and
+                    // nothing it left is ended. What it wrote and is not yet logged (the
+                    // display was behind, so reading had paused) is logged now, until its
+                    // output ends, nothing more comes for a moment, or the grace from the
+                    // signal is over.
+                    // (A read that already failed has nothing more to give: what that means
+                    // is said below.)
+                    if read_failed.is_none() {
+                        match drain(&pieces, log, Instant::now() + GRACE) {
+                            Drained::Ended => self.said.push(
+                                "interrupted after the command had ended: the rest of its output \
+                                 was not shown; the run's log has all of it"
+                                    .to_string(),
+                            ),
+                            Drained::StillHeld => {
+                                incomplete = Some(
+                                    "the run's log is incomplete: interrupted while waiting for \
+                                     the output of what the command left running; ws stopped \
+                                     waiting, and left it running"
+                                        .to_string(),
+                                );
+                            }
+                            Drained::LogFailed(error) => journal = Some(journal_failed(&error)),
+                            Drained::ReadFailed(error) => read_failed = Some(error),
                         }
                     }
-                    waited_out = true;
                     break;
-                }
-                showing.stop();
-                // What the reader had already taken from the pipe (the display was
-                // behind, or it had not yet been looked at) was captured before the
-                // signal: it is logged, not shown. What comes after is read and let go.
-                if let Err(error) = log_what_was_read(&chunks, log) {
-                    journal = Some(format!(
-                        "the output could not be written to the run's log: {}",
-                        super::show::os_error(&error, log_path)
-                    ));
                 }
                 stopping = Some(self.begin(Reason::Signal(signal)));
             }
@@ -751,22 +777,40 @@ impl Owned {
             } else if ended {
                 std::thread::sleep(TICK);
             } else {
-                match chunks.recv_timeout(TICK) {
-                    Ok(chunk) if stopping.is_none() => {
+                match pieces.recv_timeout(TICK) {
+                    Ok(Piece::Data(chunk)) => {
                         quiet_since = None;
-                        if let Err(error) = log.write_all(&chunk).and_then(|()| log.flush()) {
-                            journal = Some(format!(
-                                "the output could not be written to the run's log: {}",
-                                super::show::os_error(&error, log_path)
-                            ));
-                            showing.stop();
-                            stopping = Some(self.begin(Reason::Journal));
-                        } else {
-                            showing.offer(chunk);
+                        // Logged while the log can be written: after a signal too, through
+                        // the grace (a command's last words are part of its run), but no
+                        // longer shown.
+                        if logging {
+                            if let Err(error) = log.write_all(&chunk).and_then(|()| log.flush()) {
+                                logging = false;
+                                journal = Some(journal_failed(&error));
+                                showing.stop();
+                                // During a signal's grace the signal's ending stands; the
+                                // record says why the log is short.
+                                if stopping.is_none() {
+                                    stopping = Some(self.begin(Reason::Journal));
+                                }
+                            } else if stopping.is_none() && signals::noted().is_none() {
+                                // (Not once a signal is noted, even before this loop acts on
+                                // it: on Windows the console's Ctrl-C reaches the command as
+                                // it reaches `ws`, so its last words can come first.)
+                                showing.offer(chunk);
+                            }
                         }
                     }
-                    // After a signal or a journal failure: read and let go.
-                    Ok(_) => {}
+                    Ok(Piece::Failed(error)) => {
+                        // Not the end of the output: a failure, said as one. A command still
+                        // running is stopped, as when the log fails: what it writes now
+                        // reaches nobody.
+                        ended = true;
+                        read_failed = Some(error);
+                        if stopping.is_none() && exited_at.is_none() {
+                            stopping = Some(self.begin(Reason::Reading));
+                        }
+                    }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => ended = true,
                 }
@@ -798,6 +842,8 @@ impl Owned {
                     }
                 }
                 Some(stop) => {
+                    // Everything of the command's has ended: only an observation says so;
+                    // one that could not be made is not taken for "nothing left".
                     let alone = exited_at.is_some()
                         && match self.others_alive(true) {
                             Some(any) => !any,
@@ -805,16 +851,38 @@ impl Owned {
                             // reached (and that was said).
                             None => cfg!(windows),
                         };
-                    if alone {
+                    // Once the output is not being logged there is none to wait for.
+                    let collected = ended || !logging;
+                    if alone && collected {
                         break;
                     }
                     if Instant::now() >= stop.until {
+                        if alone {
+                            incomplete = Some(format!(
+                                "the run's log is incomplete: something beyond the command's {} \
+                                 still held its output open when ws stopped waiting, and was \
+                                 left running",
+                                if cfg!(windows) {
+                                    "job"
+                                } else {
+                                    "process group"
+                                }
+                            ));
+                            break;
+                        }
                         if stop.killed {
                             self.said.push(
                                 "it could not be established that every process of the \
                                  command ended"
                                     .to_string(),
                             );
+                            if !collected {
+                                incomplete = Some(
+                                    "the run's log is incomplete: the command's output was still \
+                                     open when ws stopped waiting"
+                                        .to_string(),
+                                );
+                            }
                             break;
                         }
                         self.kill();
@@ -829,42 +897,60 @@ impl Owned {
             self.let_go();
         }
         let said = std::mem::take(&mut self.said);
-        if stopping.is_none()
-            && let Some(journal) = journal.take()
-        {
-            // (A log that failed while what was written after the command ended was
-            // being logged: the command's own status stands, and the record says so.)
-            let mut supervised = Supervised::of(status, said);
-            supervised.error = Some(journal);
-            supervised.returned = if supervised.returned != 0 {
-                supervised.returned
-            } else {
-                1
-            };
-            supervised.showing = Some(showing);
-            return supervised;
-        }
-        let mut supervised = match (stopping.map(|stop| stop.reason), status) {
-            // (A log that failed as what was read before the signal was being logged:
-            // the run still ends as the signal says, and the record says why.)
-            (Some(Reason::Signal(signal)), _) => Supervised::handled(signal, journal, said),
-            (Some(Reason::Journal), status) => Supervised {
-                recorded: status.map(|status| codes(status).0),
-                returned: 1,
-                error: journal.map(|journal| match status {
-                    Some(_) => format!("{journal}; the command was stopped"),
-                    None => format!(
-                        "{journal}; ws tried to stop the command, and its end could not be \
-                         established"
-                    ),
-                }),
-                said,
-                showing: None,
-            },
-            (None, status) => Supervised::of(status, said),
+        let failed_reading = read_failed.map(|error| {
+            format!(
+                "the command's output could not be read ({}); the run's log has what was read \
+                 before",
+                super::show::errno_words(&error)
+            )
+        });
+        let mut supervised = match stopping.map(|stop| stop.reason) {
+            // A signal decides the run's end; a log or a read that failed in its grace is
+            // said in the record as well.
+            Some(Reason::Signal(signal)) => {
+                let error = [journal, failed_reading, incomplete]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>();
+                Supervised::handled(signal, (!error.is_empty()).then(|| error.join("; ")), said)
+            }
+            Some(reason @ (Reason::Journal | Reason::Reading)) => {
+                let why = match reason {
+                    Reason::Journal => journal,
+                    _ => failed_reading,
+                };
+                Supervised {
+                    recorded: status.map(|status| codes(status).0),
+                    returned: 1,
+                    error: why.map(|why| match status {
+                        Some(_) => format!("{why}; the command was stopped"),
+                        None => format!(
+                            "{why}; ws tried to stop the command, and its end could not be \
+                             established"
+                        ),
+                    }),
+                    said,
+                    showing: None,
+                }
+            }
+            // The command had ended by itself: its own status stands. A log or a read that
+            // failed after it ended is said in the record, and is not a success.
+            None => {
+                let mut supervised = Supervised::of(status, said);
+                if let Some(why) = journal.or(failed_reading) {
+                    supervised.error = Some(why);
+                    if supervised.returned == 0 {
+                        supervised.returned = 1;
+                    }
+                } else if let Some(why) = incomplete {
+                    // (Interrupted while waiting for what the command left: its own status
+                    // stands; the record says the log is short.)
+                    supervised.error = Some(why);
+                }
+                supervised
+            }
         };
         // (After a signal it shows nothing more: `finish_showing` sees the note.)
-        let _ = waited_out;
         supervised.showing = Some(showing);
         supervised
     }
@@ -874,12 +960,12 @@ impl Owned {
         {
             let number = match reason {
                 Reason::Signal(signal) => signal.number(),
-                Reason::Journal => libc::SIGTERM,
+                Reason::Journal | Reason::Reading => libc::SIGTERM,
             };
             self.send(number, true);
         }
         #[cfg(windows)]
-        if matches!(reason, Reason::Journal) {
+        if matches!(reason, Reason::Journal | Reason::Reading) {
             // No signal to ask a Windows program to end by: it is ended now.
             self.kill();
             return Stopping {
@@ -923,8 +1009,8 @@ impl Owned {
         }
         let status = self.reap();
         // A signal this side noted is the run's end, even when the command it reached on
-        // its own (hyperfine shares the terminal's interrupt) ended before this side
-        // passed it on: it is recorded and returned as handled (130, 143).
+        // its own (hyperfine shares the terminal's interrupt and hangup) ended before this
+        // side passed it on: it is recorded and returned as handled (130, 143, 129).
         let stopping = stopping.or_else(|| signals::noted().map(|s| (s, Instant::now(), false)));
         match stopping {
             Some((signal, _, _)) => {
@@ -947,26 +1033,73 @@ impl Owned {
     }
 }
 
+/// How many threads `/proc/<pid>` (`dir`) says the process has (`Threads:` in its
+/// `status`). A status without that line is an error, never a count.
+#[cfg(target_os = "linux")]
+fn threads_left(dir: &Path) -> io::Result<u64> {
+    let status = std::fs::read_to_string(dir.join("status"))?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Threads:"))
+        .and_then(|count| count.trim().parse().ok())
+        .ok_or_else(|| io::Error::other("no thread count"))
+}
+
 /// How many pieces the reader may have taken from the pipe that are not yet logged.
 const READ_AHEAD: usize = 8;
 
-/// Log the pieces the reader had already taken when a signal was noted: those in the
-/// channel, and, when it was full, the one the reader was waiting to put in (waited for
-/// one `TICK` at most). Never more than that, so a command that keeps writing cannot
-/// keep it here.
-fn log_what_was_read(chunks: &mpsc::Receiver<Vec<u8>>, log: &mut std::fs::File) -> io::Result<()> {
-    let mut taken = 0;
-    while taken < READ_AHEAD {
-        let Ok(chunk) = chunks.try_recv() else {
-            return Ok(());
-        };
-        log.write_all(&chunk).and_then(|()| log.flush())?;
-        taken += 1;
+/// What the reader hands over.
+enum Piece {
+    Data(Vec<u8>),
+    /// Reading failed (not the end of the output): nothing more comes.
+    Failed(io::Error),
+}
+
+/// Read the command's output and hand it over piece by piece, until it ends, reading
+/// fails (said as a failure, never as an end), or nobody takes it any more.
+/// `fail_after`: debug builds only (the tests'), a failure made up once that many bytes
+/// have been handed over.
+fn read_pieces(mut reader: impl Read, sender: &mpsc::SyncSender<Piece>, fail_after: Option<u64>) {
+    let mut buffer = vec![0u8; 65536];
+    let mut handed: u64 = 0;
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(read) => {
+                if sender.send(Piece::Data(buffer[..read].to_vec())).is_err() {
+                    return;
+                }
+                handed += read as u64;
+                if fail_after.is_some_and(|after| handed >= after) {
+                    let _ = sender.send(Piece::Failed(io::Error::other(
+                        "a failure made up for a test (WS_DEBUG_FAIL_READING_AFTER)",
+                    )));
+                    return;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => {
+                let _ = sender.send(Piece::Failed(error));
+                return;
+            }
+        }
     }
-    if let Ok(chunk) = chunks.recv_timeout(TICK) {
-        log.write_all(&chunk).and_then(|()| log.flush())?;
+}
+
+/// Debug builds only (the tests'): `WS_DEBUG_FAIL_READING_AFTER=<bytes>` makes reading the
+/// command's output fail once that many bytes were read. A released binary never fails
+/// reading on purpose.
+fn debug_fail_reading_after() -> Option<u64> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("WS_DEBUG_FAIL_READING_AFTER")
+            .ok()
+            .and_then(|value| value.parse().ok())
     }
-    Ok(())
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
 }
 
 /// How long the output is read, once the command has ended and a signal says to stop,
@@ -979,23 +1112,25 @@ enum Drained {
     /// Nothing came for `DRAIN_QUIET`, or output still came at `until`: something the
     /// command left still holds it.
     StillHeld,
-    Failed(io::Error),
+    LogFailed(io::Error),
+    ReadFailed(io::Error),
 }
 
 /// Log what the reader has, and what comes, until the output ends, stays quiet, or
 /// `until` (so something that keeps writing cannot hold `ws` after a signal).
-fn drain(chunks: &mpsc::Receiver<Vec<u8>>, log: &mut std::fs::File, until: Instant) -> Drained {
+fn drain(pieces: &mpsc::Receiver<Piece>, log: &mut std::fs::File, until: Instant) -> Drained {
     loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Drained::StillHeld;
         }
-        match chunks.recv_timeout(left.min(DRAIN_QUIET)) {
-            Ok(chunk) => {
+        match pieces.recv_timeout(left.min(DRAIN_QUIET)) {
+            Ok(Piece::Data(chunk)) => {
                 if let Err(error) = log.write_all(&chunk).and_then(|()| log.flush()) {
-                    return Drained::Failed(error);
+                    return Drained::LogFailed(error);
                 }
             }
+            Ok(Piece::Failed(error)) => return Drained::ReadFailed(error),
             Err(mpsc::RecvTimeoutError::Disconnected) => return Drained::Ended,
             Err(mpsc::RecvTimeoutError::Timeout) => return Drained::StillHeld,
         }
@@ -1005,7 +1140,10 @@ fn drain(chunks: &mpsc::Receiver<Vec<u8>>, log: &mut std::fs::File, until: Insta
 #[derive(Clone, Copy)]
 enum Reason {
     Signal(Signal),
+    /// The log could not be written.
     Journal,
+    /// The command's output could not be read.
+    Reading,
 }
 
 struct Stopping {
@@ -1018,67 +1156,61 @@ struct Stopping {
 mod tests {
     use super::*;
 
-    fn scratch_log(name: &str) -> (std::path::PathBuf, std::fs::File) {
-        let path =
-            std::env::temp_dir().join(format!("ws-supervise-{}-{name}.log", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let file = std::fs::File::create(&path).unwrap();
-        (path, file)
+    /// Reads that fail after some bytes.
+    struct Failing {
+        first: Option<Vec<u8>>,
     }
 
-    /// At a signal, what the reader had already taken is logged in order: a full channel
-    /// and the piece the reader was waiting to put in, and nothing it read afterwards.
-    #[test]
-    fn what_was_read_before_a_signal_is_logged_and_no_more() {
-        let (sender, chunks) = mpsc::sync_channel::<Vec<u8>>(READ_AHEAD);
-        for n in 0..READ_AHEAD {
-            sender.send(vec![b'a' + n as u8]).unwrap();
-        }
-        // The reader, waiting to put in the piece it read before the signal, then reading
-        // one more after it.
-        let ready = std::sync::Arc::new(std::sync::Barrier::new(2));
-        let reader = std::thread::spawn({
-            let ready = ready.clone();
-            move || {
-                ready.wait();
-                sender.send(b"9".to_vec()).unwrap();
-                sender.send(b"after".to_vec()).unwrap();
+    impl Read for Failing {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            match self.first.take() {
+                Some(bytes) => {
+                    buffer[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+                None => Err(io::Error::from_raw_os_error(5)),
             }
-        });
-        ready.wait();
-        // (So that it is waiting in `send` when the signal is looked at.)
-        std::thread::sleep(Duration::from_millis(100));
-        let (path, mut log) = scratch_log("read");
-        log_what_was_read(&chunks, &mut log).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"abcdefgh9");
-        assert_eq!(chunks.recv().unwrap(), b"after");
-        reader.join().unwrap();
-        std::fs::remove_file(&path).unwrap();
+        }
     }
 
-    /// A channel that was not full is logged without waiting for more.
+    /// A read that fails is handed over as a failure after what was read: never as the
+    /// end of the output.
     #[test]
-    fn a_channel_that_was_not_full_is_logged_as_it_is() {
-        let (sender, chunks) = mpsc::sync_channel::<Vec<u8>>(READ_AHEAD);
-        sender.send(b"one ".to_vec()).unwrap();
-        sender.send(b"two".to_vec()).unwrap();
-        let (path, mut log) = scratch_log("partial");
-        log_what_was_read(&chunks, &mut log).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"one two");
-        sender.send(b"later".to_vec()).unwrap();
-        assert_eq!(chunks.recv().unwrap(), b"later");
-        std::fs::remove_file(&path).unwrap();
+    fn a_failed_read_is_handed_over_as_a_failure() {
+        let (sender, pieces) = mpsc::sync_channel::<Piece>(READ_AHEAD);
+        read_pieces(
+            Failing {
+                first: Some(b"before".to_vec()),
+            },
+            &sender,
+            None,
+        );
+        drop(sender);
+        assert!(matches!(pieces.recv(), Ok(Piece::Data(data)) if data == b"before"));
+        assert!(
+            matches!(pieces.recv(), Ok(Piece::Failed(error)) if error.raw_os_error() == Some(5))
+        );
+        assert!(pieces.recv().is_err());
     }
 
-    /// A log that cannot be written is said, not passed over.
+    /// The end of the output is only the end: no failure is made up.
     #[test]
-    fn a_log_that_cannot_be_written_is_said() {
-        let (sender, chunks) = mpsc::sync_channel::<Vec<u8>>(READ_AHEAD);
-        sender.send(b"lost?".to_vec()).unwrap();
-        let (path, log) = scratch_log("readonly");
-        drop(log);
-        let mut read_only = std::fs::File::open(&path).unwrap();
-        assert!(log_what_was_read(&chunks, &mut read_only).is_err());
-        std::fs::remove_file(&path).unwrap();
+    fn the_end_of_the_output_is_no_failure() {
+        let (sender, pieces) = mpsc::sync_channel::<Piece>(READ_AHEAD);
+        read_pieces(&b"all of it"[..], &sender, None);
+        drop(sender);
+        assert!(matches!(pieces.recv(), Ok(Piece::Data(data)) if data == b"all of it"));
+        assert!(pieces.recv().is_err());
+    }
+
+    /// The tests' made-up failure comes once that many bytes were handed over.
+    #[test]
+    fn a_made_up_failure_comes_after_the_bytes_asked_for() {
+        let (sender, pieces) = mpsc::sync_channel::<Piece>(READ_AHEAD);
+        read_pieces(&b"0123456789"[..], &sender, Some(4));
+        drop(sender);
+        assert!(matches!(pieces.recv(), Ok(Piece::Data(data)) if data == b"0123456789"));
+        assert!(matches!(pieces.recv(), Ok(Piece::Failed(_))));
+        assert!(pieces.recv().is_err());
     }
 }
