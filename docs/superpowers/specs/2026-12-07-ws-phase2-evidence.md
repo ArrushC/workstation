@@ -5996,6 +5996,19 @@ the known record directories, removes directories only once empty, and keeps and
 anything unexpected. No closed terminal is asked for: the isolated tests cover SIGHUP. Every
 step is marked by whether it makes a record, starts processes or writes files.
 
+**Corrected after #239 was merged (the owner's review of `ceeeefac`):** the PowerShell guard
+`wsm-ready` wrote its STOP message and `$false` into its output, and two objects are true in
+PowerShell's `if`, so a guarded step could run with setup not in place. The guards now answer
+with exactly one Boolean and write the message to the host; the scratch root, `state` and
+`work` are each checked by identity (device, inode and birth time on WSL; volume, file id and
+creation time on Windows; birth time because a removed directory's inode can be reused at
+once) and refused if any is a link or reparse point, before every step and before cleanup;
+the production store is made absolute before anything changes directory; and the fingerprint
+takes only "not there" for absence. Checked in isolation, with the checklist's own helpers in
+directories of the test's own (no `ws`, no workload, no picker, no console): 18 of 18 on WSL,
+21 of 21 on Windows, the latter including the merged guard's defect reproduced (two objects
+out, the guarded command run).
+
 ### Limits, as before
 
 - A process that leaves the command's session (`setsid`, a daemon) is beyond the group: not
