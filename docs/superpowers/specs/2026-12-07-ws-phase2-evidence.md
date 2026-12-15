@@ -6191,7 +6191,7 @@ containment tests are untouched.
 | | |
 |---|---|
 | Linux, here | the Rust workspace's 597 tests (30 test binaries), none failed; the Python suite (123, none skipped) and Nushell's `ws` (56) through the released 0.1.17; clippy on Linux and the Windows target; the repository lint |
-| CI | first run (`9a192bff`): everything passed but the Windows Rust job, where the workspace guard refused the converted liveness test (below); after the fixes: CI_SECOND |
+| CI | first run (`9a192bff`): everything passed but the Windows Rust job, where the workspace guard refused the converted liveness test (below); the run on `31ab8e09` was superseded by the next push; on `c328c47d` (the last code change) every job passed: Rust on Linux and Windows (on Windows, `on_windows_liveness_is_what_the_systems_tasklist_says`, `the_store_reads_and_writes_the_bytes_record_as_recorded` and the digest among them), the invariants, templates and `windows-http` jobs, and the released binary's gate on AlmaLinux 8, 9 and Windows |
 | The released 0.1.17's gate on the tree | "ws 0.1.17 can operate", exit 0 |
 | The released 0.1.16's gate | refuses: the tree's pin is newer. On a scratch copy pinned at 0.1.16 it refuses for the cleanup itself ("forwarding target: … this binary forwards `ws runs` [and `ws bench`] to the tree's Python, which no longer has it"); the same copy with `main`'s Python is accepted (the control) |
 | Release inputs changed | none; release state `duplicate` |
