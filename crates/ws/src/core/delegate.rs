@@ -12,7 +12,10 @@
 //!   tool with `Command::status`, by its source, so it ends only after the tool.) Unlike
 //!   `process::hand_over`, the tool is **not** put in a job that ends it when `ws.exe`
 //!   ends: a `ws.exe` that is killed leaves the tool running, which is the tool's to
-//!   finish.
+//!   finish. Where a question is asked before the tool is started (`ws backup` asks mise
+//!   where restic is), it is asked under a watch (below) held until the hand-over
+//!   (`hand_over_under`): an interrupt while it is answered means the tool is not started
+//!   (130). On Unix the watch is put away just before this process becomes the tool.
 //! - **A step with more after it** (`run_and_wait`): `backup verify` removes its directory
 //!   once restic has ended; `debug check` replays only after a record that was not
 //!   cancelled. This process stays as the tool's parent. The terminal's Ctrl-C reaches the
@@ -20,7 +23,9 @@
 //!   it saw one and goes on waiting: on Unix with a handler that does nothing else (never by
 //!   ignoring the signal, which the tool would inherit; an interrupt that was already
 //!   ignored when `ws` started is left so, and the tool inherits that as it would have);
-//!   on Windows with a console handler that does the same. A termination or hang-up of
+//!   on Windows with a console handler that does the same. Once one has been seen, no step
+//!   is started (`Step::Cancelled`, 130), whether it came while an earlier step ran or
+//!   before the first. A termination or hang-up of
 //!   this process alone keeps its default: this process ends, and the tool, which did not
 //!   receive it, goes on (no supervisor of the tool's processes). SIGKILL, a host's shutdown
 //!   and a terminal that vanishes are limits: nothing here can run after them.
@@ -59,49 +64,91 @@ pub fn hand_over(command: Command, program: &Path) -> ExitCode {
 
 /// `hand_over`, with `also` said after the message when the tool cannot be started (what
 /// was left for it, say).
-#[cfg_attr(windows, allow(unused_mut))]
-pub fn hand_over_saying(mut command: Command, program: &Path, also: &str) -> ExitCode {
+pub fn hand_over_saying(command: Command, program: &Path, also: &str) -> ExitCode {
+    #[cfg(windows)]
+    {
+        // Windows waits for the tool: under a watch, as `run_and_wait` does.
+        match Watch::start() {
+            Ok(watch) => hand_over_under(watch, command, program, also),
+            Err(step) => said(step, program, also),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        start_for_good(command, program, also)
+    }
+}
+
+/// `hand_over_saying` under a watch put in place for a question asked first (mise asked
+/// where the tool is, say), so that an interrupt then is not lost: if one has been seen,
+/// the tool is not started (130, and `also` said). On Unix the watch is put away first
+/// (what was in place before is back) and this process becomes the tool; on Windows the
+/// tool is run and waited for under the same watch.
+pub fn hand_over_under(watch: Watch, command: Command, program: &Path, also: &str) -> ExitCode {
+    if watch.seen() {
+        return said(Step::Cancelled, program, also);
+    }
+    #[cfg(windows)]
+    {
+        match watch.run(command) {
+            Ok(finished) => leave(finished.status()),
+            Err(step) => said(step, program, also),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        drop(watch);
+        start_for_good(command, program, also)
+    }
+}
+
+/// What is said, and the status, when a hand-over has no status of the tool's.
+fn said(step: Step, program: &Path, also: &str) -> ExitCode {
     let also = if also.is_empty() {
         String::new()
     } else {
         format!(" {also}")
     };
+    match step {
+        Step::NotStarted(error) => {
+            eprintln!("ws: could not start {}: {error}{also}", program.display());
+            ExitCode::from(NOT_FOUND)
+        }
+        Step::NotWaited(error) => {
+            eprintln!(
+                "ws: could not wait for {} ({error}); it may still be running",
+                program.display()
+            );
+            ExitCode::FAILURE
+        }
+        Step::NotWatched(error) => {
+            eprintln!("ws: {}{also}", not_watched(&error, program));
+            ExitCode::FAILURE
+        }
+        Step::Cancelled => {
+            if !also.is_empty() {
+                eprintln!("ws: {} was not started:{also}", program.display());
+            }
+            ExitCode::from(130)
+        }
+    }
+}
+
+/// This process becomes the tool (Unix: exec); returns only if it could not.
+#[cfg(not(windows))]
+#[cfg_attr(not(unix), allow(unused_mut))]
+fn start_for_good(mut command: Command, program: &Path, also: &str) -> ExitCode {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         let error = command.exec(); // returns only if it could not start
-        eprintln!("ws: could not start {}: {error}{also}", program.display());
-        ExitCode::from(NOT_FOUND)
+        said(Step::NotStarted(error), program, also)
     }
-    #[cfg(windows)]
-    {
-        match run_and_wait(command) {
-            Ok(finished) => leave(finished.status()),
-            Err(Step::NotStarted(error)) => {
-                eprintln!("ws: could not start {}: {error}{also}", program.display());
-                ExitCode::from(NOT_FOUND)
-            }
-            Err(Step::NotWaited(error)) => {
-                eprintln!(
-                    "ws: could not wait for {} ({error}); it may still be running",
-                    program.display()
-                );
-                ExitCode::FAILURE
-            }
-            Err(Step::NotWatched(error)) => {
-                eprintln!("ws: {}{also}", not_watched(&error, program));
-                ExitCode::FAILURE
-            }
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     {
         match command.status() {
             Ok(status) => std::process::exit(status.code().unwrap_or(1)),
-            Err(error) => {
-                eprintln!("ws: could not start {}: {error}", program.display());
-                ExitCode::from(NOT_FOUND)
-            }
+            Err(error) => said(Step::NotStarted(error), program, also),
         }
     }
 }
@@ -117,6 +164,10 @@ pub enum Step {
     /// The handling of an interrupt this process needs while it waits could not be put in
     /// place: the tool was not started (the owner's decision on #244, item 4).
     NotWatched(std::io::Error),
+    /// An interrupt was seen before the tool would have started: it was not started, and
+    /// the status is 130, as for an observed cancellation (the owner's decision on #244,
+    /// item 4).
+    Cancelled,
 }
 
 /// What is said when the interrupt handling could not be put in place.
@@ -155,8 +206,13 @@ impl Watch {
         SEEN.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Run `command` to its end under this watch.
+    /// Run `command` to its end under this watch; never once an interrupt has been seen
+    /// (`Step::Cancelled`: it was not started). One that comes between that look and the
+    /// start is noted all the same, and counts as seen while the tool ran.
     pub fn run(&self, mut command: Command) -> Result<Finished, Step> {
+        if self.seen() {
+            return Err(Step::Cancelled);
+        }
         let mut child = command.spawn().map_err(Step::NotStarted)?;
         let waited = child.wait().map_err(Step::NotWaited)?;
         Ok(Finished {
@@ -326,6 +382,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_step_gives_the_tools_status_and_a_missing_tool_is_an_error() {
+        let _alone = ALONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut ok = Command::new("/bin/sh");
         ok.args(["-c", "exit 5"]);
         assert_eq!(
@@ -344,6 +403,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_step_gives_the_tools_whole_status_and_a_missing_tool_is_an_error() {
+        let _alone = ALONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut big = Command::new("cmd");
         big.args(["/c", "exit -1073741510"]);
         assert_eq!(run_and_wait(big).unwrap().code, -1_073_741_510);
@@ -355,9 +417,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn no_tool_is_started_without_the_interrupt_handling() {
-        let dir = std::env::temp_dir().join(format!("ws-delegate-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let marker = dir.join("started");
+        let _alone = ALONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = crate::core::owned::OwnedDir::make("ws-delegate-test-").unwrap();
+        let marker = dir.path().join("started");
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "echo > \"$0\""]).arg(&marker);
         FAIL_TO_NOTE.with(|fail| fail.set(true));
@@ -375,7 +439,41 @@ mod tests {
         command.args(["-c", "echo > \"$0\""]).arg(&marker);
         assert_eq!(run_and_wait(command).unwrap().code, 0);
         assert!(marker.exists());
-        std::fs::remove_file(&marker).unwrap();
-        std::fs::remove_dir(&dir).unwrap();
+        assert!(dir.remove().complete());
     }
+
+    /// Once an interrupt has been seen, no step is started under that watch (the first
+    /// or a later one): `Step::Cancelled`, and nothing ran.
+    #[cfg(unix)]
+    #[test]
+    fn no_step_is_started_after_an_interrupt_was_seen() {
+        let _alone = ALONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = crate::core::owned::OwnedDir::make("ws-delegate-test-").unwrap();
+        let marker = dir.path().join("started");
+        let step = || {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", "echo > \"$0\""]).arg(&marker);
+            command
+        };
+        let watch = Watch::start().unwrap();
+        assert!(!watch.seen());
+        // (What the handler does on an interrupt; raised for real only where SIGINT is not
+        // ignored, which a test cannot count on.)
+        SEEN.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = watch.run(step());
+        assert!(matches!(refused, Err(Step::Cancelled)), "{refused:?}");
+        assert!(!marker.exists(), "a step was started after the interrupt");
+        drop(watch);
+        // A new watch starts with nothing seen.
+        let watch = Watch::start().unwrap();
+        assert_eq!(watch.run(step()).unwrap().code, 0);
+        assert!(marker.exists());
+        drop(watch);
+        assert!(dir.remove().complete());
+    }
+
+    /// The watch is process-wide (one handler, one flag): its tests run one at a time.
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 }

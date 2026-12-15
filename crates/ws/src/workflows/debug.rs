@@ -7,7 +7,8 @@
 //!   directory made for it, given as `_RR_TRACE_DIR`), then replays it. `ws` stays rr's
 //!   parent for this: an interrupt is rr's, `ws` waits for rr to end, and once one was
 //!   seen the replay is never started, whatever the record returned (130 when it returned
-//!   0). The directory is removed once rr has ended; what could not be removed is said,
+//!   0), and one seen before the record would start means no record either (130). The
+//!   directory is removed once rr has ended; what could not be removed is said,
 //!   and a check that otherwise passed then fails.
 
 use std::ffi::{OsStr, OsString};
@@ -122,6 +123,9 @@ fn check() -> ExitCode {
             i32::from(crate::core::process::NOT_FOUND)
         }
         Err(Step::NotWatched(_)) => unreachable!("the watch is in place"),
+        // An interrupt seen before rr would have started (the record, or the replay):
+        // that step was not started.
+        Err(Step::Cancelled) => 130,
         Err(Step::NotWaited(error)) => {
             // rr may still be using the trace store: it is left as it is.
             show::warn(&format!(

@@ -711,8 +711,8 @@ From 0.1.18 `ws backup` is the ws program's own:
   mise configuration's `[env]` over what it inherits; so ws checks the environment restic is
   given, after mise has set it, and refuses (starting nothing) when it names another
   repository than ws chose, a second one, or none. The restic run is the one your mise
-  configuration pins (`mise -C ~ which restic`), never another found on `PATH`; one mise has
-  not installed is refused rather than installed.
+  configuration pins (`mise -C ~ which --tool restic restic`), never another found on `PATH`;
+  one mise has not installed is refused rather than installed.
 - **`backup.toml`** is read as TOML 1.1 (before 0.1.18, 1.0): `\e` and `\xHH` escapes, line
   breaks and a trailing comma in inline tables, and times without seconds are accepted. A
   file that is there but cannot be read is refused, never treated as absent; one that is not
@@ -725,10 +725,12 @@ From 0.1.18 `ws backup` is the ws program's own:
   parent does not exist; on Windows an extended or device path (`\\?\…`, `\\.\…`: give the
   ordinary form). It makes an absent target itself (private, and only if nothing appears
   there first), says where links higher up the path lead (`Restoring into …`), and looks at
-  the target again just before restic starts. restic still gets `--overwrite never
-  --verify`. These checks narrow, and cannot close, the window in which another process of
-  yours could change the path before restic uses it; they are not a sandbox. A restore that
-  fails leaves what it restored.
+  the target again just before it starts mise (mise and ws's check of mise's environment
+  then run before restic). restic still gets `--overwrite never --verify`. These checks
+  narrow, and cannot close, the window in which another process of yours could change the
+  path before restic uses it; they are not a sandbox. A restore that fails leaves what it
+  restored, and a target ws made is left; ws says it made it when ws itself then refuses,
+  not when mise, its environment check or restic fails.
 - **`verify`** restores into a new private directory of its own, removed once restic has
   ended: links and junctions are removed as themselves, never followed, and nothing outside
   it is changed (a read-only file is unlinked without its mode or attributes being changed,
@@ -741,7 +743,9 @@ shutdown: ws never ends it (before 0.1.18 it was killed a quarter of a second af
 Ctrl-C, which could leave a restic lock behind). Where ws becomes the tool (Linux: everything
 but `backup verify` and `debug check`), its status and signals are the tool's own. Where ws
 waits for it (those two, and everything on Windows), Ctrl-C reaches the tool, ws waits for it
-to finish and reports its status, or 130 if it finished with 0 after the interrupt. A tool
+to finish and reports its status, or 130 if it finished with 0 after the interrupt. A
+Ctrl-C before the tool starts (while `ws backup` asks mise where restic is, say) starts
+nothing and reports 130. A tool
 ended by a signal reports 128 plus the signal; Windows statuses are kept whole; a program
 that cannot be started is named, with status 127. If ws itself is killed while it waits (by
 SIGKILL, or a termination or hang-up sent to ws alone), the tool goes on, its temporary

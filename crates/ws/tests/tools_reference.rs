@@ -251,7 +251,7 @@ fn tool_script(world: &World, name: &str, steps: &str) {
     // (Asked where the pinned restic is, as the binary asks mise first: answered at once,
     // and not counted as the tool's start. The Python never asks.)
     let script = format!(
-        "#!/bin/sh\n[ \"$3\" = which ] && [ \"$4\" = restic ] && {{ printf '%s\\n' '{root}/bin/restic'; exit 0; }}\n\
+        "#!/bin/sh\n[ \"$3\" = which ] && [ \"$4\" = --tool ] && [ \"$5 $6\" = 'restic restic' ] && {{ printf '%s\\n' '{root}/bin/restic'; exit 0; }}\n\
          printf '%s\\n' \"$@\" > '{root}/work/{name}-args'\n\
          prev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --target ] && [ -d \"$a\" ]; then printf 'partly restored\\n' > \"$a/partial\"; fi\n  prev=$a\ndone\n\
          exec '{}' '{root}/work/w.py' {steps}\n",
@@ -1714,7 +1714,7 @@ fn observe(case: &Case, side: Side) -> String {
         let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
         world.write(
             "fake/mise.rules",
-            &format!("which restic\trestic-path\t0\n{rules}"),
+            &format!("which --tool restic restic\trestic-path\t0\n{rules}"),
         );
     }
     // (Made before the world is looked at: the binary's command line puts the trap for a
@@ -2567,7 +2567,9 @@ fn as_the_binary_calls_restic(record: &str) -> String {
 fn without_asking_for_restic(transcript: &str) -> String {
     let lines: Vec<&str> = transcript
         .split_inclusive('\n')
-        .filter(|line| !(line.starts_with("-C\t") && line.contains("\twhich\trestic\t")))
+        .filter(|line| {
+            !(line.starts_with("-C\t") && line.contains("\twhich\t--tool\trestic\trestic\t"))
+        })
         .collect();
     // A call section left empty (mise was asked nothing else) goes with it.
     lines
@@ -3046,14 +3048,14 @@ fn the_binary_does_as_the_records_say() {
 /// mise's stand-in in `world` says where the pinned restic is, as the binary asks it first.
 fn restic_pinned_by_mise(world: &World) {
     let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
-    if !rules.contains("which restic\t") {
+    if !rules.contains("which --tool restic restic\t") {
         world.write(
             "fake/restic-path",
             &format!("{}\n", pinned_restic(world).display()),
         );
         world.write(
             "fake/mise.rules",
-            &format!("which restic\trestic-path\t0\n{rules}"),
+            &format!("which --tool restic restic\trestic-path\t0\n{rules}"),
         );
     }
 }
@@ -3348,6 +3350,89 @@ fn a_tool_with_the_default_interrupt_handling_ends_at_ctrl_c() {
     }
 }
 
+/// An interrupt while mise is asked where the pinned restic is, before anything is made
+/// or started (the owner's item 4 on #244): `backup verify` and `backup snapshots` (a
+/// hand-over) make no directory, start nothing, and report 130. mise's answer is held back
+/// until the test releases it (it ignores the interrupt), so the interrupt certainly comes
+/// first.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interrupt_before_the_tool_starts_starts_nothing() {
+    let python = python().expect("a Python");
+    for args in [&["backup", "verify"][..], &["backup", "snapshots"]] {
+        let world = World::build("early-int", args[1], &|world: &World| {
+            backup_configured(world);
+            world.write("work/w.py", WORKLOAD);
+            let root = world.root.display().to_string();
+            assert!(!root.contains('\'') && !python.display().to_string().contains('\''));
+            let script = format!(
+                "#!/bin/sh\nif [ \"$3\" = which ]; then\n  '{py}' '{root}/work/w.py' who:mise on-int:deaf ready linger\n  printf '%s\\n' '{root}/bin/restic'\n  exit 0\nfi\nprintf '%s\\n' \"$@\" > '{root}/work/mise-started'\n",
+                py = python.display()
+            );
+            without(world, "mise");
+            let path = world.root.join("bin").join("mise");
+            std::fs::write(&path, script).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        });
+        let mut held = Held::start(world.command("zsh", args), None, false);
+        wait_for("early-int", &mut held, |_| {
+            world.root.join("work/ready").exists()
+        });
+        signal(python, "SIGINT", held.child.id(), true);
+        world.write("work/stop", "");
+        let output = held.finish("early-int");
+        assert_eq!(
+            output.status.code(),
+            Some(130),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !world.root.join("work/mise-started").exists(),
+            "{args:?}: something was started after the interrupt"
+        );
+        let left: Vec<_> = std::fs::read_dir(world.root.join("tmp")).unwrap().collect();
+        assert!(left.is_empty(), "{args:?}: a directory was made: {left:?}");
+        release("early-int", &world);
+    }
+}
+
+/// Windows: the same, with Ctrl-C sent to a console of the test's own while mise (which
+/// ignores it, then answers) is asked where restic is: 130, and mise asked nothing else.
+#[cfg(windows)]
+#[test]
+fn an_interrupt_while_mise_is_asked_starts_nothing() {
+    for args in [&["backup", "snapshots"][..], &["backup", "verify"]] {
+        let world = World::build("early-int", args[1], &|world: &World| {
+            backup_configured(world);
+            // No rule: every call waits deaf (5 s, inside the helper's 30), then answers
+            // with the pinned restic's path.
+            world.write(
+                "fake/mise.stdout",
+                &format!("{}\n", pinned_restic(world).display()),
+            );
+            world.write("fake/mise.deaf", "5\n");
+            world.write("work/.keep", "");
+        });
+        let output = in_a_console_of_its_own(&world, world.command("zsh", args));
+        assert_eq!(
+            output.status.code(),
+            Some(130),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let calls = std::fs::read_to_string(world.root.join("fake/mise.calls")).unwrap_or_default();
+        assert_eq!(calls.lines().count(), 1, "{args:?}: {calls}");
+        assert!(
+            calls.contains("\twhich\t--tool\trestic\trestic"),
+            "{args:?}: {calls}"
+        );
+        let left: Vec<_> = std::fs::read_dir(world.root.join("tmp")).unwrap().collect();
+        assert!(left.is_empty(), "{args:?}: a directory was made: {left:?}");
+    }
+}
+
 /// A tool killed by a signal while `ws` waits for it: 128 plus the signal, nothing after it,
 /// and its directory removed (L19).
 #[cfg(target_os = "linux")]
@@ -3500,6 +3585,9 @@ fn a_killed_ws_leaves_the_tool_running() {
     for args in [&["services", "up"][..], &["backup", "verify"]] {
         let world = World::build("no-job", args[0], &|world: &World| {
             backup_configured(world);
+            // (mise's answer to where the pinned restic is comes at once: the call that
+            // waits, and that outlives ws.exe, is the one that starts the tool.)
+            restic_pinned_by_mise(world);
             world.write("fake/mise.deaf", "30\n");
             world.write("work/.keep", "");
         });
@@ -3507,6 +3595,15 @@ fn a_killed_ws_leaves_the_tool_running() {
         wait_for("no-job", &mut held, |_| {
             world.root.join("work/ready").exists()
         });
+        // What waits is mise starting the tool, not mise answering a question.
+        let calls = std::fs::read_to_string(world.root.join("fake/mise.calls")).unwrap_or_default();
+        assert!(
+            calls
+                .lines()
+                .last()
+                .is_some_and(|line| line.contains("\texec\t")),
+            "{args:?}: {calls}"
+        );
         // The test's own child, by its handle: `ws.exe`, never the tool.
         held.child.kill().unwrap();
         let _ = held.child.wait();
@@ -3528,7 +3625,7 @@ fn a_killed_ws_leaves_the_tool_running() {
 
 // --- mise's environment, checked where restic is given it (the owner's item 1 on #244) --------
 
-/// A world whose mise behaves as `mise exec` does: asked `which restic` it names the pinned
+/// A world whose mise behaves as `mise exec` does: asked `which --tool restic restic` it names the pinned
 /// restic (a stand-in in a directory of its own); asked to `exec` it puts that directory on
 /// `PATH`, sets over what it inherits what `changes` say (as a configuration's `[env]`
 /// would: `set<TAB>NAME<TAB>VALUE`, `unset<TAB>NAME`, `prepend-path<TAB>DIR`, `<ROOT>` the
@@ -3549,7 +3646,7 @@ fn through_mise(world: &World, changes: &[&str]) -> PathBuf {
     let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
     world.write(
         "fake/mise.rules",
-        &format!("which restic\trestic-path\t0\n{rules}"),
+        &format!("which --tool restic restic\trestic-path\t0\n{rules}"),
     );
     let root = world.root.display().to_string();
     let mut lines = vec![format!("prepend-path\t{}", installs.display())];
@@ -3757,7 +3854,7 @@ fn the_pinned_restic_is_asked_of_mise_first_and_no_other_is_run() {
     let mise: Vec<&str> = seen.calls["mise"].lines().collect();
     assert_eq!(mise.len(), 2, "{mise:?}");
     assert!(
-        mise[0].starts_with("-C\t<ROOT>/home\twhich\trestic\t"),
+        mise[0].starts_with("-C\t<ROOT>/home\twhich\t--tool\trestic\trestic\t"),
         "{mise:?}"
     );
     assert!(
@@ -3790,7 +3887,7 @@ fn the_pinned_restic_is_asked_of_mise_first_and_no_other_is_run() {
     let world = World::build("pinned", "none", &|world: &World| {
         backup_configured(world);
         through_mise(world, &[]);
-        world.write("fake/mise.rules", "which restic\t\t1\n");
+        world.write("fake/mise.rules", "which --tool restic restic\t\t1\n");
     });
     let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
     assert_eq!(seen.code, 127, "{seen:#?}");

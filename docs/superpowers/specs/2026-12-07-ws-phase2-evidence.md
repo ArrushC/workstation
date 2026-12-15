@@ -6719,8 +6719,10 @@ order of its own (command wrappers, then what mise added with configured `_.path
 ahead of tool paths, then the inherited `PATH` less shims), not by the plain `PATH` it hands
 the program; its configured `[env]` is set over what it inherits.
 
-So restic is not started by mise directly. `ws` asks `mise -C <home> which restic` for the
-pinned restic's path, then runs `mise -C <home> exec restic -- <ws> _restic <that path>
+So restic is not started by mise directly. `ws` asks `mise -C <home> which --tool restic
+restic` for the pinned restic's path (the restic tool alone, at the version the
+configuration asks for: `--tool` with no version, by `src/cli/which.rs` at 2026.12.0; it
+installs nothing), then runs `mise -C <home> exec restic -- <ws> _restic <that path>
 <restic's arguments>`, with the repository it chose in restic's variable (where it sets
 one) and `WS_RESTIC_INTENT` (which variable, and the SHA-256 of the value; never the
 value). `_restic` is internal: in no usage text, completion or catalogue, refused without
@@ -6733,8 +6735,9 @@ resolved, the one restic is then given (only `WS_RESTIC_INTENT` taken out), it c
   variables, never values, and says mise sets its configured environment in between without
   claiming to know what changed it;
 - the restic is the pinned one: absolute, named as restic, a file that can be run, in a
-  directory on the `PATH` mise resolved; never found by a search (a restic mise puts ahead
-  of it is never run).
+  directory on the `PATH` mise resolved (which shows that the directory is on it, not that
+  mise put it there); never found by a search (a restic mise puts ahead of it is never
+  run).
 
 Everything else mise sets (credential helpers, restic's other variables) reaches restic
 unchanged. Unix: ws → mise → the guard → restic, each by exec, so a signal to the first pid
@@ -6778,7 +6781,9 @@ sharing, so no one can rename or delete it). Unix: it is emptied through that de
 wherever it now is; a directory moved away and replaced, removed and made again, or replaced
 by a link at its path is never touched (refused, and said), and while the descriptor is held
 its inode cannot be given to another directory. It is removed by name only while the name
-is still it. Windows: held for the whole run, then std's handle-relative removal, then the
+is still it. What could not be removed from a directory that has since moved is said once,
+of its path, with how many entries there were, not as paths under a name that may now lead
+elsewhere. Windows: held for the whole run, then std's handle-relative removal, then the
 hold let go and the root deleted through a handle opened to delete, whose identity is
 checked first: another directory at the path is refused. A listing that fails is never taken
 for an empty directory. Held by the `core::owned` tests (a root moved and replaced, removed
@@ -6789,8 +6794,21 @@ or removed; a deletion that refuses another directory; and those before).
 
 A failure to put the interrupt handling in place is an error: nothing that `ws` would wait
 for is started (`debug check`, `backup verify`, and every hand-over on Windows), and that is
-said. An interrupt `ws` was started with ignored is left so on purpose, as before. Held by
-`no_tool_is_started_without_the_interrupt_handling` (a test's seam).
+said. An interrupt `ws` was started with ignored is left so on purpose, as before. Once an
+interrupt has been seen, no step is started under that watch (the first one or a later one:
+130, with what was made removed). Every `backup` action that starts restic asks mise where
+restic is under a watch held until the hand-over (`delegate::hand_over_under`; on Unix put
+away just before `ws` becomes mise): an interrupt then (one that ends mise included) means
+nothing is made or started, 130. One that comes between the last look and the start is
+still noted, and counts as seen while the tool ran. Held by
+`no_tool_is_started_without_the_interrupt_handling` (a test's seam),
+`no_step_is_started_after_an_interrupt_was_seen` (unit),
+`an_interrupt_before_the_tool_starts_starts_nothing` (Linux, `backup verify` and `backup
+snapshots`: a real SIGINT to the binary's process group while mise's answer is held back;
+130, no directory made, mise asked to start nothing) and
+`an_interrupt_while_mise_is_asked_starts_nothing` (Windows: Ctrl-C in a console of the
+test's own). With the checks removed in a scratch copy, the Linux test fails for both
+actions.
 
 ### 5. Records
 
@@ -6816,3 +6834,42 @@ restic). The extra time is one stand-in mise start (1.1 ± 0.2 ms) and one ws st
 A test world of mine, left behind when a test failed with a directory closed (mode 000),
 was looked at, then that directory opened and the world removed: it was in the short
 temporary directory I had made, and held nothing else.
+
+### Focused review of the corrections
+
+One reviewer, given the corrections' diff (`ded80906..22bafda0`) and the owner's items, not
+my conclusions. Found, and what was done:
+
+1. `core::fs::is_executable` is false on Windows, so the guard refused every restic there.
+   Fixed before the review's report (`13031b33`): a file named `restic.exe` is the program.
+2. An interrupt that came before the first step (in `backup verify`, while mise was asked
+   where restic is; in `debug check`, before the record) was noted but did not stop the start.
+   Fixed: item 4 above.
+3. The Windows stand-in mise played deaf before answering its rules, so in
+   `a_killed_ws_leaves_the_tool_running` the call that outlived `ws.exe` was the question of
+   where restic is, not the start of the tool. Fixed: the stand-in answers its rules first,
+   that world has mise's answer, and the test asserts the waiting call is `exec`.
+4. `mise which restic` is asked of every tool in the configuration. Now `mise which --tool
+   restic restic`; the claim about the `PATH` check is narrowed to what it shows.
+5. The restore's documentation said the target is looked at again just before restic starts
+   (mise and the guard now come between), and that a target `ws` made is said to be left on
+   every failure (only on `ws`'s own refusals and a failure to start mise). Corrected in the
+   module, the README and here.
+6. The records comparison sets aside the new question to mise also for cases refused before
+   restic would start (the target's refusals): such a case's transcript has one more mise
+   call than the record. Reported here, not changed: the question is held by its own test,
+   and the accepted records stay as they are.
+7. Kept paths of a moved root were named under its original path. Fixed: item 3 above.
+8. The delegate test made its directory with `create_dir_all` at a fixed name. Now an
+   exclusively made `OwnedDir`, and the tests of the process-wide watch run one at a time.
+
+Windows CI at `13031b33` found one more, which the review had not: in `backup run`, mise's
+answer to where restic is was waited for with no Ctrl-C handler in place, so an interrupt
+then ended `ws.exe` with the console's own status (-1073741510) rather than 130
+(`the_binary_does_as_the_records_say`, case `backup-run-interrupted`, where the Windows
+stand-in played deaf on that question). Fixed with item 4's watch, held from the question to
+the hand-over for every action that starts restic.
+
+The reviewer listed files from `/` with `fd` while looking for std's source, which walked
+mounted drives under `/mnt` (a read-only listing: nothing was opened, run or changed). It is
+reported here; later briefs name the paths a search may cover.

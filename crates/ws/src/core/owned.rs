@@ -236,6 +236,24 @@ const NOT_AT_ITS_PATH: &str = "is no longer the directory made for this run (mov
      or replaced by another process): what was in the directory made was removed through \
      the descriptor held since it was made, and what is at this path now is left as it is";
 
+/// The entries kept since `before`, named under `root`, which no longer leads to the
+/// directory made: said instead as one entry of `root`, with how many there were (their
+/// paths under `root` may now lead elsewhere, or nowhere).
+#[cfg_attr(not(unix), allow(dead_code))]
+fn moved_with_some_kept(root: &Path, before: usize, cleanup: &mut Cleanup) {
+    let kept = cleanup.kept.drain(before..).count();
+    let entries = if kept == 1 { "entry" } else { "entries" };
+    cleanup.keep(
+        root,
+        format!(
+            "is no longer the directory made for this run (moved, removed or replaced by \
+             another process), and {kept} {entries} in the directory made could not be \
+             removed: they are wherever that directory now is, and what is at this path now \
+             is left as it is"
+        ),
+    );
+}
+
 #[cfg(unix)]
 mod unix_walk {
     use std::ffi::{CStr, CString, OsStr, OsString};
@@ -263,6 +281,11 @@ mod unix_walk {
         let before = cleanup.kept.len();
         empty(held, root, made.device, cleanup);
         if cleanup.kept.len() != before {
+            // What was kept is named under the path the directory was made at, which is
+            // true only while it is still there.
+            if !matches!(super::identity(root), Ok(now) if now == made) {
+                super::moved_with_some_kept(root, before, cleanup);
+            }
             return;
         }
         // The directory itself goes by name, and only while the name is still it (the held
@@ -866,6 +889,36 @@ mod tests {
         std::fs::remove_file(root.join("somebody else's")).unwrap();
         std::fs::remove_dir(&root).unwrap();
         std::fs::remove_dir(&aside).unwrap();
+    }
+
+    /// What could not be removed from a root that has moved is not named under the path it
+    /// was made at (which may now lead elsewhere): it is said once, of that path, with how
+    /// many entries there were. Entries kept before are left as they were. (A regular user
+    /// cannot make an entry its owner cannot remove, so this is the step itself.)
+    #[test]
+    fn what_a_moved_root_kept_is_said_of_its_path_once() {
+        let root = Path::new("/scratch/ws-owned-test-moved");
+        let mut cleanup = Cleanup::default();
+        cleanup.keep(Path::new("/scratch/earlier"), "an earlier one");
+        cleanup.keep(&root.join("a"), "could not be removed: x");
+        cleanup.keep(&root.join("b/c"), "is on another file system: not entered");
+        moved_with_some_kept(root, 1, &mut cleanup);
+        assert_eq!(cleanup.kept.len(), 2, "{cleanup:?}");
+        assert_eq!(cleanup.kept[0].0, Path::new("/scratch/earlier"));
+        assert_eq!(cleanup.kept[1].0, root);
+        assert!(
+            cleanup.kept[1]
+                .1
+                .starts_with("is no longer the directory made for this run")
+                && cleanup.kept[1]
+                    .1
+                    .contains("2 entries in the directory made could not be removed"),
+            "{cleanup:?}"
+        );
+        let mut one = Cleanup::default();
+        one.keep(&root.join("a"), "could not be removed: x");
+        moved_with_some_kept(root, 0, &mut one);
+        assert!(one.kept[0].1.contains("1 entry in"), "{one:?}");
     }
 
     /// The root removed and made again at its path: the new one is another directory (the

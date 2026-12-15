@@ -379,7 +379,7 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   (`tools_reference.rs` `the_binary_does_as_the_records_say`); their Python stays, as `MOVING`
   in its tests, until stage 2.6c. restic is started as `mise -C <home> exec restic -- <ws>
   _restic <the pinned restic> …`: `_restic` is internal (no usage, completion or catalogue;
-  refused without `WS_RESTIC_INTENT`), runs only the restic `mise which restic` named, and
+  refused without `WS_RESTIC_INTENT`), runs only the restic `mise which --tool restic restic` named, and
   holds the environment mise resolved to the repository ws chose (by SHA-256, never the
   value). Never give it another program to run or turn it into a general launcher. `runs` and `bench` are native from 0.1.17 and their
   Python is gone (stage 2.5c: both in `PORTED`, no branch in `cli.py`; `history.py` keeps only

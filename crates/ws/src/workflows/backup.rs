@@ -36,15 +36,18 @@
 //! `ws` (private on Unix, exclusively: one that appears first is not used). Links higher up
 //! the path are followed; the destination they lead to is said before restic starts, and
 //! must be the same directory (by identity) as the target checked. Immediately before
-//! restic starts, the target is looked at again: still not a link, still that directory,
-//! still empty. restic then gets `--overwrite never --verify`. A restore that fails leaves
+//! mise is started, the target is looked at again: still not a link, still that directory,
+//! still empty (mise and the guard then run before restic does, and nothing looks again
+//! after them). restic then gets `--overwrite never --verify`. A restore that fails leaves
 //! the target and what was restored. What remains: between the last look and restic's own
-//! use of the path, another process that can write there (of the same user, or of anyone
-//! the permissions of an existing target or of the directories above it let in: they are
-//! not checked) could put something else there; these checks narrow that, they are not a
-//! sandbox, and `--overwrite never` does not establish that the destination is the one
-//! intended. A target `ws` made and then refused (it changed, or has no ordinary form) is
-//! left, and the refusal says `ws` made it; so is one made when mise then cannot be started.
+//! use of the path (mise's start and the guard's among it), another process that can write
+//! there (of the same user, or of anyone the permissions of an existing target or of the
+//! directories above it let in: they are not checked) could put something else there; these
+//! checks narrow that, they are not a sandbox, and `--overwrite never` does not establish
+//! that the destination is the one intended. A target `ws` made is left whatever happens
+//! next. Where `ws` itself refuses after making it (it changed, or has no ordinary form), or
+//! cannot start mise, it says it made it; a refusal of the guard's, or mise's or restic's
+//! own failure, comes from another process and does not say so.
 //!
 //! **mise's own environment** (the owner's correction on #244, item 1). restic is started
 //! through `mise -C <home> exec restic --`, and mise sets what the home's configuration
@@ -54,10 +57,13 @@
 //! is then given unchanged, to the repository `ws` chose: the same variable, the same value
 //! (compared by SHA-256, handed over in `WS_RESTIC_INTENT`, never the value), and no other
 //! source; a value mise replaced, a source it added, took away, emptied or exchanged is
-//! refused (2) and restic is never started. The restic the guard runs is the pinned one
-//! mise names (`mise -C <home> which restic`, asked first), by its path, never found by a
-//! search of `PATH`, and only if its directory is on the `PATH` mise resolved. What is
-//! said names variables, never values, and does not claim to know what changed them.
+//! refused (2) and restic is never started. The restic the guard runs is the one mise
+//! names when asked of the restic tool alone (`mise -C <home> which --tool restic restic`,
+//! asked first: the configuration's version of that tool, and no other tool's program of
+//! that name), by its path, never found by a search of `PATH`, and only if its directory
+//! is on the `PATH` mise resolved (which shows that the directory is on it, not that mise
+//! put it there). What is said names variables, never values, and does not claim to know
+//! what changed them.
 //!
 //! **`verify`** restores into a directory of its own (`core::owned`), with `--verify`, and
 //! removes it once restic has ended (O.3). Restic's nonzero status is kept; when restic
@@ -537,7 +543,8 @@ pub const GUARD: &str = "_restic";
 const INTENT: &str = "WS_RESTIC_INTENT";
 
 /// What starts restic: the pinned restic (mise's own answer to `mise -C <home> which
-/// restic`, the tool its configuration pins, never a search of a `PATH`), and this program,
+/// --tool restic restic`, the restic tool its configuration pins, never a search of a
+/// `PATH`), and this program,
 /// whose guard `mise -C <home> exec restic --` starts in the environment it has resolved.
 struct Runner {
     restic: PathBuf,
@@ -548,8 +555,8 @@ impl Runner {
     /// Asks mise where the pinned restic is. Said, with 127 (a program that cannot be
     /// started): mise not started, or naming no restic. mise's own words on stderr are its.
     fn find() -> Result<Runner, (String, u8)> {
-        let argv =
-            process::mise_argv(["which", "restic"]).map_err(|error| (error.to_string(), 2))?;
+        let argv = process::mise_argv(["which", "--tool", "restic", "restic"])
+            .map_err(|error| (error.to_string(), 2))?;
         let out = Command::new(&argv[0])
             .args(&argv[1..])
             .stdin(std::process::Stdio::null())
@@ -564,8 +571,8 @@ impl Runner {
             (true, Some(restic)) => restic,
             _ => {
                 return Err((
-                    "mise names no restic for this home (mise -C ~ which restic): is restic \
-                     installed (mise -C ~ install)?"
+                    "mise names no restic for this home (mise -C ~ which --tool restic \
+                     restic): is restic installed (mise -C ~ install)?"
                         .into(),
                     process::NOT_FOUND,
                 ));
@@ -624,13 +631,38 @@ fn is_restic(path: &Path) -> bool {
 }
 
 fn restic(settings: &Settings, more: &[OsString]) -> ExitCode {
-    let runner = match Runner::find() {
-        Ok(runner) => runner,
-        Err((why, code)) => return show::die(&why, code),
+    let (watch, runner) = match watched_find() {
+        Ok(found) => found,
+        Err(status) => return status,
     };
     match runner.command(settings, more) {
-        Ok(command) => delegate::hand_over(command, Path::new("mise")),
+        Ok(command) => delegate::hand_over_under(watch, command, Path::new("mise"), ""),
         Err(why) => show::die(&why, 2),
+    }
+}
+
+/// mise asked where the pinned restic is, under a watch held until restic is handed over
+/// (the owner's item 4 on #244): an interrupt while mise answers (one that ends it included)
+/// is an observed cancellation, 130, and nothing is made or started after it. Without the
+/// watch in place, nothing is asked or started.
+fn watched_find() -> Result<(delegate::Watch, Runner), ExitCode> {
+    let watch = match delegate::Watch::start() {
+        Ok(watch) => watch,
+        Err(Step::NotWatched(error)) => {
+            return Err(show::die(
+                &delegate::not_watched(&error, Path::new("mise")),
+                1,
+            ));
+        }
+        Err(other) => return Err(show::die(&format!("{other:?}"), 1)),
+    };
+    let found = Runner::find();
+    if watch.seen() {
+        return Err(ExitCode::from(130));
+    }
+    match found {
+        Ok(runner) => Ok((watch, runner)),
+        Err((why, code)) => Err(show::die(&why, code)),
     }
 }
 
@@ -639,8 +671,8 @@ fn restic(settings: &Settings, more: &[OsString]) -> ExitCode {
 /// given, unchanged but for `INTENT` taken out. Before restic is started (status 2 and
 /// nothing started otherwise): the environment must name the repository `ws` chose, in the
 /// variable it chose, with the same value (by SHA-256), and no other; and the restic must
-/// be the pinned one `ws` was told of, a program named as restic whose directory mise put
-/// on this `PATH`. It is never looked for on `PATH`. On Unix this process then becomes it.
+/// be the pinned one `ws` was told of, a program named as restic whose directory is on this
+/// `PATH`. It is never looked for on `PATH`. On Unix this process then becomes it.
 pub fn guard(words: &[OsString]) -> ExitCode {
     let not_started = |why: String| show::die(&format!("{why}: restic was not started"), 2);
     let Some((source, hash)) = std::env::var(INTENT).ok().and_then(|intent| {
@@ -798,18 +830,11 @@ fn run(settings: &Settings, dry_run: bool) -> ExitCode {
 
 /// `ws backup verify [snapshot] [--include …]`: a restore drill in a directory of its own.
 fn verify(settings: &Settings, snapshot: &str, includes: &[OsString]) -> ExitCode {
-    // In place before anything is made or started, and held until the directory is
+    // In place before anything is asked, made or started, and held until the directory is
     // removed: a second Ctrl-C then does not stop the removal.
-    let watch = match delegate::Watch::start() {
-        Ok(watch) => watch,
-        Err(Step::NotWatched(error)) => {
-            return show::die(&delegate::not_watched(&error, Path::new("restic")), 1);
-        }
-        Err(other) => return show::die(&format!("{other:?}"), 1),
-    };
-    let runner = match Runner::find() {
-        Ok(runner) => runner,
-        Err((why, code)) => return show::die(&why, code),
+    let (watch, runner) = match watched_find() {
+        Ok(found) => found,
+        Err(status) => return status,
     };
     let dir = match OwnedDir::make("ws-restore-check-") {
         Ok(dir) => dir,
@@ -844,6 +869,8 @@ fn verify(settings: &Settings, snapshot: &str, includes: &[OsString]) -> ExitCod
             i32::from(process::NOT_FOUND)
         }
         Err(Step::NotWatched(_)) => unreachable!("the watch is in place"),
+        // An interrupt seen before mise would have started: nothing was started.
+        Err(Step::Cancelled) => 130,
         Err(Step::NotWaited(error)) => {
             // restic may still be restoring into it: it is left as it is.
             show::warn(&format!(
@@ -876,9 +903,9 @@ fn verify(settings: &Settings, snapshot: &str, includes: &[OsString]) -> ExitCod
 fn restore(settings: &Settings, snapshot: &str, target: &str, includes: &[OsString]) -> ExitCode {
     // restic is found, and its command line known to be makeable, before a target is made
     // for it.
-    let runner = match Runner::find() {
-        Ok(runner) => runner,
-        Err((why, code)) => return show::die(&why, code),
+    let (watch, runner) = match watched_find() {
+        Ok(found) => found,
+        Err(status) => return status,
     };
     if let Err(why) = runner.command(settings, &[]) {
         return show::die(&why, 2);
@@ -911,7 +938,7 @@ fn restore(settings: &Settings, snapshot: &str, target: &str, includes: &[OsStri
         return show::die(&checked.left(why), 2);
     }
     let after = checked.left(String::new());
-    delegate::hand_over_saying(command, Path::new("mise"), after.trim_start())
+    delegate::hand_over_under(watch, command, Path::new("mise"), after.trim_start())
 }
 
 /// A restore target, checked: the path as given (made absolute, trailing separators

@@ -29,7 +29,8 @@
 //! appended to `<name>.made`, a line each (`path<TAB>kind<TAB>mode`), so a test can show it
 //! was there even when it is gone afterwards.
 //!
-//! Before it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
+//! After its rules (a call one of them answers is answered at once, never kept waiting) and
+//! before anything else it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
 //! interrupt), makes the file `ready` beside `WSFAKE_DIR`'s world (`work/ready`) and waits
 //! for `work/stop`, or for as many seconds as `<name>.deaf` holds (30 when it holds none);
 //! it then writes `<name>.ended` (`released`, or `at its own limit`) and goes on to answer.
@@ -166,11 +167,6 @@ fn main() -> ExitCode {
         }
     }
 
-    #[cfg(windows)]
-    if dir.join(format!("{name}.deaf")).exists() {
-        deaf(&dir, &name);
-    }
-
     if let Ok(spawns) = std::fs::read_to_string(dir.join(format!("{name}.spawn"))) {
         for line in spawns.lines() {
             let mut words = line.split('\t');
@@ -243,6 +239,13 @@ fn main() -> ExitCode {
                 return ExitCode::from(exit.trim().parse::<u8>().unwrap_or(0));
             }
         }
+    }
+
+    // (After the rules: a question they answer, such as where the pinned restic is, is
+    // answered at once, and only what follows waits.)
+    #[cfg(windows)]
+    if dir.join(format!("{name}.deaf")).exists() {
+        deaf(&dir, &name);
     }
 
     // As `mise exec` does: when `<name>.exec-env` exists, the program after the first `--`
