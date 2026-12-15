@@ -1750,7 +1750,7 @@ no release, pin, deployment or change to a release input; the production binary 
   evidence, "Registry interoperability"). No lock protocol and no registry schema
   change before that point.
 
-### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; **only step 0a is authorised**: test infrastructure, references for `services`, `debug` and `backup`, tests, documentation and read-only host observations; no production Rust)
+### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; step 0a merged as #243; 2.6a's implementation, authorised in O, is #244 (0.1.18), presented for the owner's merge decision: not merged, released, pinned or deployed by me; step 0b, native `resume`, supervisor identity, registry locking and 2.7 not begun)
 
 The owner accepted stage 2.5c and authorised planning stage 2.6 (2026-12-15). They set its
 terms: reuse the native infrastructure that already exists and build no parallel framework;
