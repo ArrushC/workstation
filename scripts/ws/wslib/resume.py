@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 
 from . import core, history, ui, workspace
@@ -17,10 +18,27 @@ def note_path(project: workspace.Project) -> Path:
     return core.state_dir() / "notes" / (project.session + ".txt")
 
 
+def _runs() -> list[dict]:
+    """The run records, newest first, that this command can read: a record whose directory
+    (`cwd`) is not text naming one by its whole path is passed over, and said so on stderr,
+    rather than guessed at, taken from wherever `ws resume` was started, or allowed to stop
+    the listing (stage 2.5c). Nothing in a record is converted: what is used is used as the
+    record holds it."""
+    usable = []
+    for record in history.records("runs"):
+        cwd = record.get("cwd")
+        if isinstance(cwd, str) and cwd and "\0" not in cwd and os.path.isabs(cwd):
+            usable.append(record)
+        else:
+            print(f"ws resume: passed over the runs record {record['id']}: its directory (cwd) is not text naming one by its whole path",
+                  file=sys.stderr)
+    return usable
+
+
 def rows() -> list[dict]:
     registry = workspace.load_registry()
     live = workspace.sessions()
-    runs = history.records("runs")
+    runs = _runs()
     projects = {str(p.path): p for p in workspace.discover()}
     for r in runs:
         path = Path(r["cwd"])
@@ -31,8 +49,10 @@ def rows() -> list[dict]:
     for p in projects.values():
         related = [r for r in runs if Path(r["cwd"]).is_relative_to(p.path)]
         recent = registry.get(p.session, {}).get("opened", "")
-        if related:
-            recent = max(recent, related[0]["started"])
+        # (A start time that is not text says nothing about when.)
+        started = related[0].get("started") if related else None
+        if isinstance(started, str):
+            recent = max(recent, started)
         try:
             note = note_path(p).read_text(encoding="utf-8")
         except FileNotFoundError:

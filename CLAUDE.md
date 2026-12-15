@@ -70,7 +70,7 @@ Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
 `%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
-`scripts/ws/` (Python 3.11+ stdlib on mise's Python: `runs`, `bench`, `resume`, `backup`, `services`, `debug`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16); `actions.toml` is the one catalogue (palette and `wsh`).
+`scripts/ws/` (Python 3.11+ stdlib on mise's Python: `resume`, `backup`, `services`, `debug`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17); `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -373,7 +373,12 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   releases before it read only `SUBCOMMANDS`. The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
   (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to:
-  `runs`/`bench`/`resume`/`backup`/`services`/`debug`. `open` is native, all of it, from 0.1.16
+  `resume`/`backup`/`services`/`debug`. `runs` and `bench` are native from 0.1.17 and their
+  Python is gone (stage 2.5c: both in `PORTED`, no branch in `cli.py`; `history.py` keeps only
+  what `resume` reads, `records` and `running`, until 2.6, and `running` asks the system only
+  about a pid that is a positive JSON integer a pid can be: never coerced, never 0 or below;
+  the records of the Python's `runs`, `bench` and store are frozen behind a digest,
+  `records_reference.rs` `the_records_are_the_ones_the_python_wrote`). `open` is native, all of it, from 0.1.16
   (stage 2.4b; `crates/ws/src/workspace/`), and its Python is gone (stage 2.4c: `open` is in
   `PORTED`; `cli.py` has no parser or branch for it; `workspace.py` keeps only what `resume`,
   `services` and `debug` use: discovery, `describe`, identity, `resolve`, the registry's reader

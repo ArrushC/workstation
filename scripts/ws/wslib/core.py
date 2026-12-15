@@ -15,7 +15,6 @@ IS_WINDOWS = os.name == "nt"
 OS = "windows" if IS_WINDOWS else "linux"
 
 WS_DIR = Path(__file__).resolve().parent.parent  # scripts/ws
-WS_PY = WS_DIR / "ws.py"
 
 
 def home() -> Path:
@@ -168,7 +167,7 @@ def interactive() -> bool:
 
 
 def shell_join(argv: list[str]) -> str:
-    """An argv as the user would type it (for display, and for fzf's preview commands)."""
+    """An argv as the user would type it, for display."""
     if IS_WINDOWS:
         return subprocess.list2cmdline(argv)
     return shlex.join(argv)
@@ -189,14 +188,6 @@ except ValueError:
     DEPTH = 0
 
 
-def self_argv(*args: str) -> list[str]:
-    """This program, as the caller started it (fzf previews call back in): the ws binary when
-    it handed this command to Python (it sets WS_SELF), else this interpreter and ws.py."""
-    if BINARY:
-        return [BINARY, *args]
-    return [sys.executable, str(WS_PY), *args]
-
-
 # What the ws binary owns and this package has no copy of: commands, and the three routes
 # that are not command names (cli.ROUTES). When the binary started this program it says
 # which are its own itself (BINARY_NATIVE, whatever its version). This list is for the two
@@ -206,9 +197,10 @@ def self_argv(*args: str) -> list[str]:
 # ROUTES (scripts/lib/ws-ported.sh): a name joins this list when its Python is deleted,
 # after the binary that has it is pinned and deployed (`complete`: 0.1.12; `help`,
 # `actions`: 0.1.13; `health` and the routes `palette`, `_preview`, `usage`: 0.1.14;
-# `open`: 0.1.16, which `ws resume` hands its openings to through `owned`).
+# `open`: 0.1.16, which `ws resume` hands its openings to through `owned`; `runs` and
+# `bench`: 0.1.17).
 # (One line: scripts/lib/ws-ported.sh and the binary's own check-repo read it as text.)
-PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions", "health", "palette", "_preview", "usage", "open"})
+PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions", "health", "palette", "_preview", "usage", "open", "runs", "bench"})
 # What puts this host's ws binary back, or brings it up to date.
 UPDATE = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
 # One more hand-off than any real chain has (the palette, a native command, fzf's preview).

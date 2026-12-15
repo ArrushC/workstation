@@ -9,7 +9,8 @@ from __future__ import annotations
 # program knows each command it is handed. Completion, `help` and `actions` are the
 # binary's (crates/ws/src/complete.rs, palette/catalog.rs); their names stay here so that
 # each is a command, not the palette's search words, and core.PORTED sends it on. `health`
-# is the binary's too (0.1.14), and `open` (0.1.16). No name is ever added or removed here while ws.py exists:
+# is the binary's too (0.1.14), `open` (0.1.16), and `runs` and `bench` (0.1.17). No name is
+# ever added or removed here while ws.py exists:
 # both programs must agree on which first words are commands.
 COMPLETED = ("reconcile", "open", "apply", "help", "health", "actions", "edit", "diff", "status",
              "record", "update", "runs", "services", "debug", "bench", "resume", "backup")
@@ -80,7 +81,7 @@ def _main(argv: list[str]) -> int:
         from .workflows import main as workflows
 
         return workflows(rest, command=cmd)
-    if cmd in ("runs", "bench", "resume", "backup"):
+    if cmd in ("resume", "backup"):
         from importlib import import_module
 
         return import_module(f".{cmd}", __package__).main(rest)

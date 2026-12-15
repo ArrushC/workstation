@@ -1,6 +1,8 @@
-//! What the Python's record store, `ws runs` and `ws bench` do, on record (stage 2.5,
-//! step 0: references only; nothing here is held against the Rust yet, because the Rust
-//! has none of it).
+//! What the Python's record store, `ws runs` and `ws bench` did, on record (stage 2.5,
+//! step 0), and the ws binary held to it (stage 2.5). The Python's `runs` and `bench` are
+//! gone (stage 2.5c): the records are frozen, held to a digest
+//! (`the_records_are_the_ones_the_python_wrote`), and nothing writes them any more. What
+//! follows describes how they were made.
 //!
 //! Each case is the Python started by itself in a closed world (`support/worlds.rs`) whose
 //! PATH holds only that world's stand-ins: `git`, `mise` (which is how hyperfine is
@@ -12,10 +14,9 @@
 //! was started in, every file written, changed or removed with its Unix mode, and for the
 //! cases that hold processes, which of them were left when `ws` returned.
 //!
-//! The records are written only by `WS_BLESS_RECORDS_REFERENCE=1`, from the Python's own
-//! run, for the OS it runs on; without it every case is compared with its record. That
-//! variable is this file's alone: no other suite reads it, and this file writes nowhere
-//! but its own directory.
+//! The records were written by the Python's own run, for the OS it ran on, and reviewed;
+//! the way to write them went with the Python (stage 2.5c). Every case is compared with its
+//! record.
 //!
 //! A case marked `not a requirement` records something the Python does that the Rust is
 //! not to reproduce (the owner's decisions of 2026-12-13, phase 2 plan, "2.5: the plan",
@@ -2485,91 +2486,6 @@ fn shown_words(args: &[&str]) -> String {
     format!("ws {}", args.join(" "))
 }
 
-/// The Python with a limit on the size of the files it writes, then its own entry point.
-const WITH_A_FILE_LIMIT: &str = "import resource, sys\n\
-resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[2]), int(sys.argv[2])))\n\
-sys.path.insert(0, sys.argv[1]); sys.argv[0] = sys.argv[1] + '/ws.py'\n\
-from wslib import cli\n\
-sys.exit(cli.main(sys.argv[3:]))\n";
-
-/// The Python with `os.kill` watched, then its own entry point. For the pids a case lists
-/// (`liveness`: a pid and an answer a line) the question never reaches the operating
-/// system: what was asked is written down and the listed answer given. Any other pid is
-/// one of this test's own processes and is asked for real. (A number no pid can be is
-/// refused by the interpreter while it converts the argument, before any call.)
-const WITH_LIVENESS_WATCHED: &str = r#"import errno, os, sys
-answers = dict(line.split() for line in open(sys.argv[2]))
-real = os.kill
-def kill(pid, sig):
-    answer = answers.get(str(pid))
-    if answer is None:
-        return real(pid, sig)
-    with open(sys.argv[3], 'a') as said:
-        said.write('os.kill(%r, %r): answered %s\n' % (pid, int(sig), answer))
-    if answer == 'no-such-process':
-        raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH))
-    if answer == 'not-permitted':
-        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
-os.kill = kill
-sys.path.insert(0, sys.argv[1]); sys.argv[0] = sys.argv[1] + '/ws.py'
-from wslib import cli
-sys.exit(cli.main(sys.argv[4:]))
-"#;
-
-/// Which program a case is run with.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Side {
-    Python,
-    /// The ws binary, with no Python but the trap; `resume` (the Python's still) goes
-    /// through the binary to this world's Python, which reads what the binary wrote.
-    Rust,
-}
-
-fn command(world: &World, args: &[&str], limit: Option<u64>, side: Side) -> Command {
-    if side == Side::Rust {
-        return rust_command(world, args, limit);
-    }
-    let facts = facts().expect("a Python");
-    let words = words(args, world);
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let command = world.python_command(&facts.python, "zsh", &words);
-    let watched = cfg!(unix) && world.root.join("liveness").exists();
-    let wrappers = [watched, limit.is_some(), world.at_a_terminal()];
-    assert!(
-        wrappers.iter().filter(|on| **on).count() <= 1,
-        "a case is started through one wrapper at most (intercepted liveness, a file-size \
-         limit, a terminal): with two, one would be lost unsaid"
-    );
-    if limit.is_none() && !watched {
-        return command;
-    }
-    // The same environment and directory, the interpreter started through the lines above.
-    let mut limited = Command::new(&facts.python);
-    if let Some(limit) = limit {
-        limited
-            .args(["-c", WITH_A_FILE_LIMIT])
-            .arg(world.ws_py().parent().unwrap())
-            .arg(limit.to_string());
-    } else {
-        limited
-            .args(["-c", WITH_LIVENESS_WATCHED])
-            .arg(world.ws_py().parent().unwrap())
-            .arg(world.root.join("liveness"))
-            .arg(world.root.join("fake").join("os.kill.asked"));
-    }
-    limited.args(&words);
-    if let Some(dir) = command.get_current_dir() {
-        limited.current_dir(dir);
-    }
-    for (name, value) in command.get_envs() {
-        match value {
-            Some(value) => limited.env(name, value),
-            None => limited.env_remove(name),
-        };
-    }
-    limited
-}
-
 fn rust_command(world: &World, args: &[&str], limit: Option<u64>) -> Command {
     let facts = facts().expect("a Python");
     let words = words(args, world);
@@ -2753,31 +2669,18 @@ fn refuse_reused(pids: &[u32], whose: &str) {
     }
 }
 
-fn observe(case: &Case) -> String {
-    observe_as(case, Side::Python)
-}
-
-fn observe_as(case: &Case, side: Side) -> String {
+/// What the binary does with a case, as a transcript of the record's shape.
+fn observe_as(case: &Case) -> String {
     let facts = facts().expect("a Python");
     refuse_a_reused_number(facts);
-    let world = World::build(
-        case.name,
-        if side == Side::Python {
-            "python"
-        } else {
-            "rust"
-        },
-        &case.setup,
-    );
+    let world = World::build(case.name, "rust", &case.setup);
     assert!(
         world.root.join("only-world-path").exists(),
         "{}: the machine's PATH must be kept out",
         case.name
     );
     let _leaving = Leaving(&world);
-    if side == Side::Rust {
-        numbered_picks(&world);
-    }
+    numbered_picks(&world);
     refuse_a_misleading_place(case, &world);
     let mut known = BTreeSet::new();
     for kind in ["runs", "bench"] {
@@ -2805,7 +2708,7 @@ fn observe_as(case: &Case, side: Side) -> String {
         _ => None,
     };
     let mut held = Held::start(
-        command(&world, case.args, limit, side),
+        rust_command(&world, case.args, limit),
         typed(&world),
         case.act == Act::ReaderLeaves,
     );
@@ -2868,7 +2771,7 @@ fn observe_as(case: &Case, side: Side) -> String {
                 while_held
                     .out
                     .push_str(&format!("--- while it ran: {}\n", shown_words(args)));
-                let one = Held::start(command(&world, args, None, side), typed(&world), false);
+                let one = Held::start(rust_command(&world, args, None), typed(&world), false);
                 let output = one.finish(case.name);
                 while_held.ran(&output);
             }
@@ -2933,7 +2836,7 @@ fn observe_as(case: &Case, side: Side) -> String {
             &transcript.supervisors,
             "a ws this case started and has ended",
         );
-        let one = Held::start(command(&world, args, None, side), typed(&world), false);
+        let one = Held::start(rust_command(&world, args, None), typed(&world), false);
         transcript.supervisors.push(one.child.id());
         let output = one.finish(case.name);
         transcript.ran(&output);
@@ -3016,75 +2919,76 @@ fn record_of(case: &Case) -> PathBuf {
     directory().join(format!("{}.{suffix}", case.name))
 }
 
-/// Every case, against its record. With `WS_BLESS_RECORDS_REFERENCE=1` the records of
-/// this OS are written instead, by the Python's own run: a rewritten record is a reviewed
-/// change.
+/// The records of the Python's `runs`, `bench` and record store are the ones that were
+/// accepted: its Python is gone (stage 2.5c), nothing writes them, and a change to any of
+/// them (added, removed or edited) is caught here. The binary is still held to every
+/// transcript (`the_rust_keeps_records_as_the_records_say_or_as_was_decided`), to the
+/// parser record (`records.rs`) and the bytes record (`the_bytes_record_is_whole`, and the
+/// writer's own tests).
 #[test]
-fn the_python_keeps_records_as_its_records_say() {
-    if facts().is_none() {
-        eprintln!("no Python: the reference cases were not run");
-        return;
-    }
-    // `WS_REMARK_RECORDS_REFERENCE=1`: the test's own lines at the head of every record,
-    // of both systems, are written again from the cases (a case newly marked as not a
-    // requirement, or marked against another decision), and nothing below them is
-    // touched: what was observed of the Python stays byte for byte.
-    if std::env::var_os("WS_REMARK_RECORDS_REFERENCE").is_some() {
-        for case in CASES {
-            for suffix in ["snap", "windows.snap"] {
-                let file = directory().join(format!("{}.{suffix}", case.name));
-                let Ok(kept) = std::fs::read_to_string(&file) else {
-                    continue;
-                };
-                let observed: String = kept
-                    .split_inclusive('\n')
-                    .skip_while(|line| line.starts_with("# "))
-                    .collect();
-                std::fs::write(&file, format!("{}{observed}", header(case))).unwrap();
+fn the_records_are_the_ones_the_python_wrote() {
+    use sha2::{Digest, Sha256};
+    let hex = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let manifest = |dir: &Path, wanted: &dyn Fn(&str) -> bool| -> (usize, String) {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| wanted(name))
+            .collect();
+        names.sort();
+        let mut all = Vec::new();
+        for name in &names {
+            // No frozen record holds a carriage return. A Windows checkout may put one before
+            // each line feed: only that is undone, and only there.
+            let raw = std::fs::read(dir.join(name)).unwrap();
+            let mut bytes = Vec::with_capacity(raw.len());
+            for (at, byte) in raw.iter().enumerate() {
+                if !(cfg!(windows) && *byte == b'\r' && raw.get(at + 1) == Some(&b'\n')) {
+                    bytes.push(*byte);
+                }
             }
+            assert!(
+                !bytes.contains(&b'\r'),
+                "{name}: a carriage return in a frozen record"
+            );
+            all.extend_from_slice(name.as_bytes());
+            all.push(0);
+            all.extend_from_slice(hex(&bytes).as_bytes());
+            all.push(b'\n');
         }
-        return;
-    }
-    let selected: Vec<&Case> = CASES
-        .iter()
-        .filter(|case| here(case))
-        .filter(|case| {
-            std::env::var("WS_RECORDS_ONLY").map_or(true, |only| case.name.contains(&only))
-        })
-        .collect();
-    refuse_an_unsupported_machine(&selected);
-    let bless = std::env::var_os("WS_BLESS_RECORDS_REFERENCE").is_some();
-    let only = std::env::var("WS_RECORDS_ONLY").ok();
-    let mut problems = Vec::new();
-    for case in CASES.iter().filter(|case| here(case)) {
-        if only
-            .as_deref()
-            .is_some_and(|only| !case.name.contains(only))
-        {
-            continue;
-        }
-        let now = observe(case);
-        let file = record_of(case);
-        if bless {
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(&file, &now).unwrap();
-            continue;
-        }
-        match std::fs::read_to_string(&file) {
-            Ok(kept) if kept.replace("\r\n", "\n") == now => {}
-            Ok(kept) => problems.push(format!(
-                "{}: the Python no longer does what its record says ({}).\n--- record\n{kept}\n--- now\n{now}",
-                case.name,
-                file.display()
-            )),
-            Err(_) => problems.push(format!(
-                "{}: no record at {} (WS_BLESS_RECORDS_REFERENCE=1 writes it, from the Python, for review)\n--- now\n{now}",
-                case.name,
-                file.display()
-            )),
-        }
-    }
-    assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
+        (names.len(), hex(&all))
+    };
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2");
+    assert_eq!(
+        manifest(&directory(), &|name| name.ends_with(".snap")),
+        (
+            396,
+            "bac030ad4eb482565af72464bd8bddb558b87ae95a31a0541f21fd6524dc3296".to_string()
+        ),
+        "a transcript of the Python's runs, bench or record store was added, removed or changed"
+    );
+    assert_eq!(
+        manifest(&fixtures.join("records"), &|_| true),
+        (
+            3,
+            "a17910497783792b4c448d142d685db510b8eba4667bec66cf9980ec74c15259".to_string()
+        ),
+        "a hyperfine export or its provenance was added, removed or changed"
+    );
+    assert_eq!(
+        manifest(&fixtures, &|name| name == "records_args.json"
+            || name == "records_bytes.json"),
+        (
+            2,
+            "bf46375a8b80934713083cfea3bbb6219bfb8666e2c6d865c85cd21efe7e9cc7".to_string()
+        ),
+        "the parser record or the bytes record was changed"
+    );
 }
 
 /// Every record is some case's, on the OS it is for, and every case's name is its own.
@@ -3244,12 +3148,12 @@ fn starts_at_the_same_instant_are_separate_records() {
     let Some(facts) = facts() else {
         return;
     };
-    let world = World::build("together", "python", &start_hello);
+    let _ = facts;
+    let world = World::build("together", "rust", &start_hello);
     let started: Vec<Held> = (0..8)
         .map(|_| {
-            let words = ["runs", "start", "--", "job"];
             Held::start(
-                world.python_command(&facts.python, "zsh", &words),
+                rust_command(&world, &["runs", "start", "--", "job"], None),
                 None,
                 false,
             )
@@ -3340,57 +3244,6 @@ fn the_two_hyperfine_exports_are_the_shapes_the_plan_reads() {
     assert!(result.get("summary").is_none());
 }
 
-fn support(script: &str, fixture: &str) -> Option<Output> {
-    let facts = facts()?;
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    Some(
-        Command::new(&facts.python)
-            .arg("-I")
-            .arg(dir.join("support").join(script))
-            .arg("--check")
-            .arg(dir.join("fixtures/phase2").join(fixture))
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .env("PYTHONUTF8", "1")
-            .output()
-            .expect("the Python starts"),
-    )
-}
-
-/// The parsers of `ws runs` and `ws bench`: 17,541 command lines, each parsed again by the
-/// Python at hand and compared with the record (`support/records_args.py`: what a line
-/// parses to and its exit status under any Python; the words printed only under the
-/// Python that wrote them, and the check prints which it did).
-#[test]
-fn the_parser_record_is_what_the_python_says() {
-    let Some(checked) = support("records_args.py", "records_args.json") else {
-        return;
-    };
-    let said = String::from_utf8_lossy(&checked.stdout);
-    assert!(
-        checked.status.success(),
-        "{said}{}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
-    assert!(said.contains("17541 command lines"), "{said}");
-    eprintln!("{}", said.trim());
-}
-
-/// The bytes of a record: each is what the Python's writer makes of the value, and what
-/// it makes again of what its reader read (`support/records_bytes.py`).
-#[test]
-fn the_bytes_record_is_what_the_python_writes() {
-    let Some(checked) = support("records_bytes.py", "records_bytes.json") else {
-        return;
-    };
-    let said = String::from_utf8_lossy(&checked.stdout);
-    assert!(
-        checked.status.success(),
-        "{said}{}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
-    assert!(said.contains("39 records"), "{said}");
-}
-
 /// The bytes record as a reader that is not the Python sees it: every case is ASCII,
 /// two-space indented and ends in one line break; all are JSON to a strict reader but the
 /// two marked `not_json` (`NaN`, `Infinity`) and the one marked `lone_surrogate` (text
@@ -3429,51 +3282,74 @@ fn the_bytes_record_is_whole() {
     assert_eq!((not_json, lone), (2, 1));
 }
 
-/// An argument that is not Unicode is kept in the record as the Python keeps such bytes
-/// in text (a lone surrogate, `\udcff` for the byte 0xff), and reaches the command as the
-/// byte it was. **Historical, not a requirement on the Rust** (the owner's decision of
-/// 2026-12-13): native record creation and execution use strict Unicode, and refuse such
-/// an argument before a record is made or anything is started.
-#[cfg(unix)]
+/// The bytes record is what the binary's store reads and writes: each case put in a store
+/// of its own as `record.json`, read by the store's reader (`store::read_at`: UTF-8, strict
+/// JSON, an object whose id is its directory's name), which refuses exactly the three marked
+/// cases (text that was not Unicode, `NaN`, `Infinity`), and what it read written again by the
+/// store's writer (`store::save`), byte for byte. Before stage 2.5c the Python's writer was
+/// held to these bytes (`the_bytes_record_is_what_the_python_writes`); this holds the writer
+/// that remains. The Python's reader, which `resume` uses, is held to all 39 in
+/// `scripts/ws/tests/test_commands.py` (`SurvivingHistory`).
 #[test]
-fn an_argument_that_is_not_unicode_is_recorded_as_a_lone_surrogate() {
-    use std::os::unix::ffi::OsStrExt;
-    let Some(facts) = facts() else {
-        return;
-    };
-    let world = World::build("notunicode", "python", &start_workload);
-    let script = world.root.join("work/w.py").display().to_string();
-    let python = facts.python.display().to_string();
-    let mut command = world.python_command(
-        &facts.python,
-        "zsh",
-        &["runs", "start", "--", &python, &script, "args"],
-    );
-    command.arg(std::ffi::OsStr::from_bytes(b"a\xffb"));
-    let output = Held::start(command, None, false).finish("notunicode");
-    assert_eq!(output.status.code(), Some(0));
-    assert!(
-        output.stdout.ends_with(b"b'a\\xffb'\n"),
-        "{:?}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let made = std::fs::read_dir(world.root.join("state/runs"))
+fn the_store_reads_and_writes_the_bytes_record_as_recorded() {
+    const ID: &str = "20260102-030405-000001-0123456789ab";
+    let kept: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/phase2/records_bytes.json")).unwrap();
+    let nanos = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
         .unwrap()
-        .flatten()
-        .next()
-        .expect("a record was made")
-        .path();
-    let record = std::fs::read_to_string(made.join("record.json")).unwrap();
-    assert!(record.contains("\"a\\udcffb\""), "{record}");
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!("ws-bytes-record-{}-{nanos}", std::process::id()));
+    std::fs::create_dir(&base).unwrap(); // this test's own: never one that was there
+    let (mut same, mut refused, mut differ) = (0, Vec::new(), Vec::new());
+    for (n, row) in kept.as_array().unwrap().iter().enumerate() {
+        let name = row["name"].as_str().unwrap();
+        let bytes = row["bytes"].as_str().unwrap();
+        assert!(
+            bytes.contains(&format!("\n  \"id\": \"{ID}\",\n")),
+            "{name}"
+        );
+        let dir = base.join(n.to_string()).join(ID);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("record.json"), bytes).unwrap();
+        match ws::records::store::read_at(&dir) {
+            Err(why) => refused.push((name.to_string(), why)),
+            Ok(record) => {
+                std::fs::remove_file(dir.join("record.json")).unwrap();
+                ws::records::store::save(&dir, &record.value).unwrap();
+                if std::fs::read_to_string(dir.join("record.json")).unwrap() == bytes {
+                    same += 1;
+                } else {
+                    differ.push(name.to_string());
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&base).unwrap();
+    assert_eq!(differ, Vec::<String>::new(), "written again differently");
     assert_eq!(
-        std::fs::read(made.join("output.log")).unwrap(),
-        b"b'a\\xffb'\n"
+        refused
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["argv not unicode", "not a number", "infinite"],
+        "{refused:?}"
     );
+    assert!(
+        refused.iter().all(|(_, why)| !why.contains("id")),
+        "refused for its id, not its content: {refused:?}"
+    );
+    assert_eq!(same, 36);
 }
 
-/// On Windows the Python asks `tasklist` whether a record's pid is alive. Here it is the
-/// system's own (this world's PATH is its stand-ins and the system directory, nothing
-/// else), asked about two processes of this test's: itself, and one that has ended.
+/// On Windows the Python asks `tasklist` whether a record's pid is alive: what `ws resume`
+/// (the Python's still) shows as running, through `history.running`. Here it is the
+/// system's own (PATH is the system directory, nothing else), asked about two processes of
+/// this test's: itself, and one that has ended. The Python's module is asked directly, as
+/// the Python's `runs list` was before stage 2.5c: `ws resume` is a workspace command, which
+/// a test starts only from a world that reaches nothing of the machine's (the system's
+/// `tasklist` included), and its rows' `running` is `history.running` of each record
+/// (`resume.rows`; `ResumeReadsRecords` in scripts/ws/tests/test_commands.py).
 #[cfg(windows)]
 #[test]
 fn on_windows_liveness_is_what_the_systems_tasklist_says() {
@@ -3484,26 +3360,27 @@ fn on_windows_liveness_is_what_the_systems_tasklist_says() {
         base(world);
         running(world, 1, &[("pid", "<LIVE>")]);
         running(world, 2, &[("pid", "<DEAD>")]);
-        let system = std::env::var("SystemRoot").expect("SystemRoot");
-        world.write("env", &format!("PATH=<ROOT>\\bin;{system}\\System32\n"));
     }
     let world = World::build("tasklist", "python", &two);
-    let output = Held::start(
-        world.python_command(&facts.python, "zsh", &["runs", "list"]),
-        None,
-        false,
-    )
-    .finish("tasklist");
-    let out = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-    assert_eq!(output.status.code(), Some(0), "{out}");
-    let status = |n: u32| {
-        out.lines()
-            .find(|line| line.starts_with(&id(n)))
-            .and_then(|line| line.split('\t').nth(1))
-            .map(|rest| rest.split_whitespace().next().unwrap_or("").to_string())
-    };
-    assert_eq!(status(1).as_deref(), Some("running"), "{out}");
-    assert_eq!(status(2).as_deref(), Some("interrupted"), "{out}");
+    let system = std::env::var("SystemRoot").expect("SystemRoot");
+    let python = Command::new(&facts.python)
+        .args([
+            "-I",
+            "-B",
+            "-c",
+            "import json, sys; sys.path.insert(0, sys.argv[1]); from wslib import history; \
+             print(json.dumps([r['id'] for r in history.records('runs') if history.running(r)]))",
+        ])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws"))
+        .env("WS_STATE_DIR", world.root.join("state"))
+        .env("PATH", format!("{system}\\System32"))
+        .current_dir(&world.root)
+        .output()
+        .expect("the Python starts");
+    let out = String::from_utf8_lossy(&python.stdout);
+    assert!(python.status.success(), "{python:?}");
+    let running: Vec<String> = serde_json::from_str(out.trim()).expect("a list of ids");
+    assert_eq!(running, vec![id(1)], "{out}");
 }
 
 /// The harness's own bound, on a program that is not `ws`: one that ends while a
@@ -4036,7 +3913,7 @@ fn the_rust_keeps_records_as_the_records_say_or_as_was_decided() {
     refuse_an_unsupported_machine(&selected);
     let mut problems = Vec::new();
     for case in selected {
-        let ours = observe_as(case, Side::Rust);
+        let ours = observe_as(case);
         let Ok(kept) = std::fs::read_to_string(record_of(case)) else {
             problems.push(format!("{}: no record", case.name));
             continue;
@@ -4084,71 +3961,75 @@ fn the_rust_keeps_records_as_the_records_say_or_as_was_decided() {
 /// store holding one record of each.
 #[test]
 fn a_record_either_writes_the_other_reads_alike() {
-    let Some(_) = facts() else { return };
-    let world = World::build("interop", "both", &start_workload);
+    let Some(facts) = facts() else { return };
+    // A record as the Python wrote it (the case's own template), and two the binary writes.
+    fn both(world: &World) {
+        start_workload(world);
+        seed(world, "runs", 1, &[("label", "\"from the python\"")]);
+    }
+    let world = World::build("interop", "rust", &both);
     let _leaving = Leaving(&world);
-    for (side, said) in [
-        (Side::Python, "out:from the python\\n"),
-        (Side::Rust, "out:from the binary\\n"),
-    ] {
+    for said in ["out:from the binary\\n", "exit:3"] {
         let started = Held::start(
-            command(
+            rust_command(
                 &world,
                 &[
                     "runs", "start", "--label", "both", "--", "<PY>", "<W>", said,
                 ],
                 None,
-                side,
             ),
             None,
             false,
         )
         .finish("interop");
-        assert_eq!(started.status.code(), Some(0), "{side:?}: {started:?}");
+        assert!(matches!(started.status.code(), Some(0 | 3)), "{started:?}");
     }
-    for args in [
-        &["runs", "list", "--json"][..],
-        &["runs", "list"],
-        &["runs", "show", "latest"],
-        &["runs", "search", "FROM THE"],
-    ] {
-        let mut seen = Vec::new();
-        for side in [Side::Python, Side::Rust] {
-            let output =
-                Held::start(command(&world, args, None, side), None, false).finish("interop");
-            assert_eq!(
-                output.status.code(),
-                Some(0),
-                "{side:?} {args:?}: {output:?}"
-            );
-            assert!(output.stderr.is_empty(), "{side:?} {args:?}: {output:?}");
-            seen.push(output.stdout);
-        }
-        assert_eq!(
-            String::from_utf8_lossy(&seen[0]),
-            String::from_utf8_lossy(&seen[1]),
-            "{args:?}: the Python and the binary read the store differently"
-        );
-    }
-    // Each record is its writer's: the binary's names its platform natively, the
-    // Python's as the Python does (H2), and both name this host as the Python names it.
-    let facts = facts().unwrap();
-    let mut platforms = BTreeSet::new();
-    for entry in std::fs::read_dir(world.root.join("state/runs"))
-        .unwrap()
-        .flatten()
-    {
-        let record: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(entry.path().join("record.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(record["host"], facts.host.as_str());
-        platforms.insert(record["platform"].as_str().unwrap().to_string());
-    }
+    // What the binary lists and what the Python's reader (history.records, all that is
+    // left of the Python's store: `ws resume` reads through it) reads are the same records,
+    // member for member, in the same order.
+    let listed = Held::start(
+        rust_command(&world, &["runs", "list", "--json"], None),
+        None,
+        false,
+    )
+    .finish("interop");
+    assert_eq!(listed.status.code(), Some(0), "{listed:?}");
+    let python = Command::new(&facts.python)
+        .args([
+            "-I",
+            "-B",
+            "-c",
+            "import json, sys; sys.path.insert(0, sys.argv[1]); from wslib import history; \
+             print(json.dumps(history.records('runs'), indent=2))",
+        ])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws"))
+        .env("WS_STATE_DIR", world.root.join("state"))
+        .output()
+        .expect("the Python starts");
+    assert!(python.status.success(), "{python:?}");
+    let ours: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let theirs: serde_json::Value = serde_json::from_slice(&python.stdout).unwrap();
     assert_eq!(
-        platforms,
-        BTreeSet::from([facts.platform.clone(), facts.native_platform.clone()])
+        ours, theirs,
+        "the binary and the Python read the store differently"
     );
+    assert_eq!(ours.as_array().unwrap().len(), 3);
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout).replace("\r\n", "\n"),
+        String::from_utf8_lossy(&python.stdout).replace("\r\n", "\n"),
+        "the same records, written alike"
+    );
+    // The binary's records name their platform natively and this host as the Python names
+    // it (H2); the Python's names its platform as the Python does.
+    for record in ours.as_array().unwrap() {
+        assert_eq!(record["host"], facts.host.as_str(), "{record}");
+        let platform = record["platform"].as_str().unwrap();
+        if record["label"] == "from the python" {
+            assert_eq!(platform, facts.platform, "{record}");
+        } else {
+            assert_eq!(platform, facts.native_platform, "{record}");
+        }
+    }
 }
 
 /// The case `bench-run-legacy` records a hyperfine 1.x result; the binary reads the
@@ -4161,9 +4042,8 @@ fn both_hyperfine_forms_are_read_and_compared() {
     }
     let world = World::build("forms", "rust", &both);
     let _leaving = Leaving(&world);
-    let run = |args: &[&str]| {
-        Held::start(command(&world, args, None, Side::Rust), None, false).finish("forms")
-    };
+    let run =
+        |args: &[&str]| Held::start(rust_command(&world, args, None), None, false).finish("forms");
     let listed = String::from_utf8_lossy(&run(&["bench", "list"]).stdout).replace("\\r\\n", "\\n");
     assert!(
         listed.contains(&format!("{}  0.0143s  ", id(2))),
@@ -4207,12 +4087,7 @@ fn a_legacy_platform_compares_with_a_native_one_saying_so() {
     let world = World::build("platforms", "rust", &pair);
     let _leaving = Leaving(&world);
     let compared = Held::start(
-        command(
-            &world,
-            &["bench", "compare", "20260101", "20260102"],
-            None,
-            Side::Rust,
-        ),
+        rust_command(&world, &["bench", "compare", "20260101", "20260102"], None),
         None,
         false,
     )
@@ -4233,7 +4108,7 @@ fn an_interrupt_before_the_command_starts_starts_nothing_and_says_so() {
     let Some(facts) = facts() else { return };
     let world = World::build("early", "rust", &start_git_slow);
     let _leaving = Leaving(&world);
-    let mut held = Held::start(command(&world, START, None, Side::Rust), None, false);
+    let mut held = Held::start(rust_command(&world, START, None), None, false);
     wait_for("early", &mut held, |_| {
         world.root.join("fake/git.calls").exists()
     });
@@ -4278,7 +4153,7 @@ fn a_second_interrupt_does_not_extend_the_grace() {
         "ready",
         "linger",
     ];
-    let mut held = Held::start(command(&world, &args, None, Side::Rust), None, false);
+    let mut held = Held::start(rust_command(&world, &args, None), None, false);
     wait_for("twice", &mut held, |held| {
         world.root.join("work/ready").exists() && held.printed() >= 45 + 8
     });
@@ -4320,8 +4195,7 @@ fn a_descendant_that_keeps_the_output_does_not_hold_ws() {
         "exit:4",
     ];
     let began = Instant::now();
-    let output =
-        Held::start(command(&world, &args, None, Side::Rust), None, false).finish("held-open");
+    let output = Held::start(rust_command(&world, &args, None), None, false).finish("held-open");
     let took = began.elapsed();
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     assert!(
