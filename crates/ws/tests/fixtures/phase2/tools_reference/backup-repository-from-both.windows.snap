@@ -1,0 +1,5 @@
+# ws "backup" "snapshots"
+# historical (L11): the file's repository wins, silently
+exit: 0
+--- started: mise
+-C	<ROOT>\\home	exec	restic	--	restic	--repo	<ROOT>/repository	snapshots	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<set>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	cwd=<ROOT>\\home\\projects\\alpha

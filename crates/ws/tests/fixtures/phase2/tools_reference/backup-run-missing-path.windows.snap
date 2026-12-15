@@ -1,0 +1,5 @@
+# ws "backup" "run"
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: backup paths are missing: <ROOT>\\home\\gone\r

@@ -1,0 +1,6 @@
+# ws "backup" "snapshots"
+# TOML 1.1 (an `\e` escape) refused by the Python's TOML 1.0 parser (L21)
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: Unescaped '\\' in a string (at line 1, column 17)\r

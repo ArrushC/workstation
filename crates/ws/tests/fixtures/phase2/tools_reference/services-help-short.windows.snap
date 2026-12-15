@@ -1,0 +1,8 @@
+# ws "services" "-h"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+usage: ws services [process-compose arguments...]\r
+Defaults to up in the current project. Uses process-compose.yaml and mise's environment.\r
+Examples: ws services up -D; ws services attach; ws services process restart api\r
+Each project has its own local control socket/port. Tool help: ws services up --help\r

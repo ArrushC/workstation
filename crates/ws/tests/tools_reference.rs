@@ -1515,6 +1515,71 @@ fn the_python_does_as_its_records_say() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The records, frozen: what the Python wrote, held to a digest, so that none is changed,
+/// added or removed by accident (the parser record and the transcripts of both systems).
+/// A record holds no carriage return; a Windows checkout may put one before each line
+/// feed, and only that is undone, and only there.
+#[test]
+fn the_records_are_the_ones_the_python_wrote() {
+    use sha2::{Digest, Sha256};
+    if blessing() {
+        return;
+    }
+    let hex = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let manifest = |files: Vec<PathBuf>| -> (usize, String) {
+        let mut files = files;
+        files.sort_by_key(|file| file.file_name().unwrap().to_os_string());
+        let mut all = Vec::new();
+        for file in &files {
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            let raw = std::fs::read(file).unwrap();
+            let mut bytes = Vec::with_capacity(raw.len());
+            for (at, byte) in raw.iter().enumerate() {
+                if !(cfg!(windows) && *byte == b'\r' && raw.get(at + 1) == Some(&b'\n')) {
+                    bytes.push(*byte);
+                }
+            }
+            assert!(
+                !bytes.contains(&b'\r'),
+                "{name}: a carriage return in a frozen record"
+            );
+            all.extend_from_slice(name.as_bytes());
+            all.push(0);
+            all.extend_from_slice(hex(&bytes).as_bytes());
+            all.push(b'\n');
+        }
+        (files.len(), hex(&all))
+    };
+    let transcripts = std::fs::read_dir(directory())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "snap"))
+        .collect();
+    assert_eq!(
+        manifest(transcripts),
+        (
+            176,
+            "4d0c4d5235b2a08f0660d5e918ecb4f94734454e1b1a3b860510c8d69d2dcef2".to_string()
+        ),
+        "a transcript of the Python's services, debug or backup was added, removed or changed"
+    );
+    let parser =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/tools_args.json");
+    assert_eq!(
+        manifest(vec![parser]),
+        (
+            1,
+            "1c8278f26365be2a053622040e5aede0d3e2b1c91812ab701fedf380bc4c8e75".to_string()
+        ),
+        "the parser record was changed"
+    );
+}
+
 /// A record names a case, a case that runs here has its record, and every name is once.
 #[test]
 fn every_record_has_its_case() {
@@ -1553,10 +1618,14 @@ fn every_record_has_its_case() {
 }
 
 /// The parser record: what the Python's own parsers of `backup` and `debug` answer for
-/// 11,080 command lines (`support/tools_args.py`), compared with the Python again (written
-/// instead under `WS_BLESS_TOOLS_REFERENCE=1`).
+/// 11,080 command lines (`support/tools_args.py`), compared with the Python at hand. What a
+/// line parses to and its exit status are compared under any Python; the words argparse
+/// prints (usage, help, errors) change between Python versions and are compared only under
+/// the Python that wrote the record (3.14, the pinned one; CI's is another). Written instead
+/// under `WS_BLESS_TOOLS_REFERENCE=1`, by that Python only.
 #[test]
 fn the_parser_record_is_what_the_python_says() {
+    const PINNED: &str = "3.14";
     let Some(python) = python() else {
         return;
     };
@@ -1570,20 +1639,54 @@ fn the_parser_record_is_what_the_python_says() {
         .output()
         .expect("the Python starts");
     assert!(made.status.success(), "{made:?}");
-    let now = String::from_utf8(made.stdout)
+    let now_text = String::from_utf8(made.stdout)
         .unwrap()
         .replace("\r\n", "\n");
+    let now: serde_json::Value = serde_json::from_str(&now_text).unwrap();
     let file = tests.join("fixtures/phase2/tools_args.json");
     if blessing() {
-        std::fs::write(&file, &now).unwrap();
+        assert_eq!(
+            now["python"], PINNED,
+            "the parser record is written only by Python {PINNED}"
+        );
+        std::fs::write(&file, &now_text).unwrap();
         return;
     }
-    let kept = std::fs::read_to_string(&file)
+    let kept_text = std::fs::read_to_string(&file)
         .unwrap()
         .replace("\r\n", "\n");
-    assert!(
-        kept == now,
-        "the parser record differs from what the Python says now"
+    if now["python"] == PINNED {
+        assert!(
+            kept_text == now_text,
+            "the parser record differs from what Python {PINNED} says now"
+        );
+        return;
+    }
+    let kept: serde_json::Value = serde_json::from_str(&kept_text).unwrap();
+    let outcome = |record: &serde_json::Value, case: &serde_json::Value| {
+        let found = &record["outcomes"][case[2].as_u64().unwrap() as usize];
+        match found.get("parsed") {
+            Some(parsed) => format!("parsed {parsed}"),
+            None => format!("exit {}", found["exit"]),
+        }
+    };
+    let (kept_cases, now_cases) = (
+        kept["cases"].as_array().unwrap(),
+        now["cases"].as_array().unwrap(),
+    );
+    assert_eq!(kept_cases.len(), now_cases.len());
+    let mut wrong = Vec::new();
+    for (k, n) in kept_cases.iter().zip(now_cases) {
+        assert_eq!((&k[0], &k[1]), (&n[0], &n[1]), "the command lines differ");
+        let (was, is) = (outcome(&kept, k), outcome(&now, n));
+        if was != is {
+            wrong.push(format!("{} {}: recorded {was}, now {is}", k[0], k[1]));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    eprintln!(
+        "compared what each line parses to and its exit status; the words only under Python {PINNED} (this is {})",
+        now["python"]
     );
 }
 

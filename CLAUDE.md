@@ -432,7 +432,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   that starts anything) checks the environment the program would really get (every `PATH`
   directory, the working directory, home, state, config, temp and `XDG_RUNTIME_DIR` inside the
   world; no session variable inherited) and panics before the start; never weaken it or mark a
-  workspace test as exempt. `ws-bench.{sh,ps1}` refuse an `open`/`resume` case unless
+  workspace test as exempt. The same holds for `backup`, `services` and `debug` (stage 2.6a): mise,
+  restic, process-compose, rr, pueue and the editor are the world's or nothing (on Windows also the
+  starting program's and the system's directories), and no `RESTIC_*`, `PC_*`, `RR_*`, `_RR_*` or
+  `PUEUE_*` setting is inherited (`INHERITED_TOOL_SETTINGS`, removed from every world). `ws-bench.{sh,ps1}` refuse an `open`/`resume` case unless
   `--stand-ins`/`-StandIns` names where `hc`, `zellij`, `zoxide`, `mise` and `fzf` come from. A
   resolved Windows path is put as Python's `realpath` puts it (`discover::plain_windows_path`);
   `\` below the home becomes `/` on Windows only (`discover::as_posix`). A change that can affect the

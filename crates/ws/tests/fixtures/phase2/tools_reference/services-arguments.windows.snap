@@ -1,0 +1,5 @@
+# ws "services" "up" "-D" "--" "two words" "--flag=a b" "tab\there"
+exit: 0
+--- started: mise
+exec	process-compose	--	process-compose	--port	<the port of ROOT/home/projects/alpha>	--log-file	<ROOT>\\state\\services\\<the key of ROOT/home/projects/alpha>.log	up	-D	--	two words	--flag=a b	tab\there	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	cwd=<ROOT>\\home\\projects\\alpha
+--- written: state/services/

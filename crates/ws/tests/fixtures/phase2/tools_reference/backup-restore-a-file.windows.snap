@@ -1,0 +1,5 @@
+# ws "backup" "restore" "latest" "--target" "~/restored"
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: restore target must be a new or empty directory\r

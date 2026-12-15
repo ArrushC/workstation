@@ -1,0 +1,6 @@
+# ws "debug" "bogus"
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+usage: ws debug [-h] {check,record,replay} ...\r
+ws debug: error: argument action: invalid choice: 'bogus' (choose from 'check', 'record', 'replay')\r

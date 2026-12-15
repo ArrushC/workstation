@@ -2501,6 +2501,34 @@ authorised: production Rust, step 0b, native `resume`, the supervisor identity's
 implementation, registry locking, 2.7; any release, pin, deployment or host configuration
 change.
 
+#### N. Step 0a: the references (2026-12-15, presented in #243 for the owner's decision)
+
+What the Python's `services`, `debug` and `backup` do, on record before any of them is
+ported (evidence, "Stage 2.6a, step 0"): 106 cases, 97 transcripts on Linux and 79 on
+Windows (`tests/tools_reference.rs`, `fixtures/phase2/tools_reference/`), and the outcomes
+of the Python's own parsers of `backup` and `debug` for 11,080 command lines
+(`fixtures/phase2/tools_args.json`). Tests, fixtures and documentation only: no
+production Rust, no release input.
+
+The harness (M7): worlds never inherit restic's, process-compose's, rr's or pueue's
+settings; `backup`, `services` and `debug` are refused before anything starts unless every
+program they could start, the editor included, is the world's or nothing
+(`refuse_unless_isolated`, extended, unchanged for `open` and `resume`); `wsfake` escapes
+arguments, records a credential's presence and never its value, and makes the read-only
+tree a restore leaves; the generic helpers of `records_reference.rs` moved unchanged to
+`support/transcript.rs`. Interrupts are recorded on Linux with the test's own workload in
+a process group of the test's; no console is driven.
+
+Each historical behaviour the owner's decisions depart from is marked in its case
+(L11 to L13, L16, L18 to L21): the quarter-second kill on an interrupt, mise missing said
+nowhere, `PC_PORT_NUM` passed as it is, a socket path beyond the limit, a path that is not
+UTF-8, the environment's repository in the argument list, the file's repository winning
+silently, a relative backup path, a restore through a link or junction, TOML 1.1 refused.
+What the plan says of restic, process-compose and rr themselves is from their
+documentation and source, not observed, and is said to be. On the owner's acceptance the
+records are the requirement for 2.6a's implementation, except where a decision is marked;
+they are frozen by digest from now on.
+
 ### 2.7 The binary that forwards nothing (release)
 
 - `FORWARDED` is empty; `forward.rs`, the Python lookup (`WS_PYTHON`, `mise which python3`)
