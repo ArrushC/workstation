@@ -6222,6 +6222,17 @@ dispatch test covers 0.1.16, no pointer and a pointer; only a `type(pid) is int`
 reaches `os.kill` or `tasklist`; `rows()` survived a 5,000-character `cwd` and a lone
 surrogate; the regeneration paths are gone and no fixture changed.
 
+The same reviewer looked again at the corrections (`31ab8e09`): sound, no must-fix. It ran
+the records tests and Windows clippy and checked every figure and name in this section
+against the code; the converted Windows liveness test starts no workspace command, so the
+guard does not apply and is not weakened, and it still holds the Python's Windows path end
+to end (`pid_of` with Windows' range, the system's `tasklist`, its CSV read for that pid
+only); that `resume.rows()` asks `history.running` is the same code on both systems, held on
+Linux by `ResumeReadsRecords`. Two should-fixes, both taken: the CI line above was still a
+placeholder; and the two tests that start the Python with `-I` wrote its bytecode into the
+checkout's (ignored) `__pycache__`, because `-I` ignores `PYTHONDONTWRITEBYTECODE`: they pass
+`-B` now.
+
 Kept for later, as the owner requires: stronger supervisor identity (2.6), the native
 `resume` passing its selected project straight into validated workspace execution (2.6),
 and registry concurrency safety after 2.6.

@@ -3366,6 +3366,7 @@ fn on_windows_liveness_is_what_the_systems_tasklist_says() {
     let python = Command::new(&facts.python)
         .args([
             "-I",
+            "-B",
             "-c",
             "import json, sys; sys.path.insert(0, sys.argv[1]); from wslib import history; \
              print(json.dumps([r['id'] for r in history.records('runs') if history.running(r)]))",
@@ -3373,7 +3374,6 @@ fn on_windows_liveness_is_what_the_systems_tasklist_says() {
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws"))
         .env("WS_STATE_DIR", world.root.join("state"))
         .env("PATH", format!("{system}\\System32"))
-        .env("PYTHONDONTWRITEBYTECODE", "1")
         .current_dir(&world.root)
         .output()
         .expect("the Python starts");
@@ -3997,13 +3997,13 @@ fn a_record_either_writes_the_other_reads_alike() {
     let python = Command::new(&facts.python)
         .args([
             "-I",
+            "-B",
             "-c",
             "import json, sys; sys.path.insert(0, sys.argv[1]); from wslib import history; \
              print(json.dumps(history.records('runs'), indent=2))",
         ])
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws"))
         .env("WS_STATE_DIR", world.root.join("state"))
-        .env("PYTHONDONTWRITEBYTECODE", "1")
         .output()
         .expect("the Python starts");
     assert!(python.status.success(), "{python:?}");
