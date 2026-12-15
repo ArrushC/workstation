@@ -6432,7 +6432,7 @@ The records show what the Python does around the tools. The stand-ins do not imi
 | A file outside a restored tree changed through a hard link | `backup-verify-hard-link` | L14, M4 |
 | TOML 1.1 refused; the parser's own wording for malformed TOML | `backup-config-toml-1-1`, `backup-config-malformed` | L21, M4 |
 
-**For the owner to decide** (marked, and held to nothing until decided):
+**For the owner to decide** (as presented; all decided on 2026-12-15, below):
 
 | Question | Records |
 |---|---|
@@ -6469,3 +6469,37 @@ this step's Windows records, ran from the checkout's root and deleted every trac
 `records_reference`, `snapshots`). They were restored from git, exactly those files, before
 anything was committed; the reviewer verified that no accepted fixture differs from `main`.
 Nothing reached a commit, the remote or the live checkout.
+
+### The owner's decisions on the references (2026-12-15)
+
+The owner accepted the references (#243 at `279cbf1c`) and decided every question left
+open (phase 2 plan, "2.6: the plan", O). The table above names **11 cases**: 10 Linux and
+5 Windows transcripts (15 in all; `backup-restore-extended-form` is Windows only, and six
+others are Linux only). The summary that said "ten records" counted the Linux transcripts
+alone. Each decision is recorded in its cases' headers; only those lines change, and the
+observed output below them is byte for byte as it was (checked on both systems).
+
+| Case | Decided | Now |
+|---|---|---|
+| `backup-repository-empty-in-file` | an empty `repository` in the file is absent | a requirement (with L20) |
+| `backup-restore-trailing-separator` | accepted; no way round the final-component refusal | a requirement (with L20) |
+| `backup-restore-through-a-link-above` | accepted when the destination's identity can be established | a requirement (with L20) |
+| `backup-restore-extended-form` (Windows) | refused, never translated | not a requirement |
+| `backup-verify-read-only` | a file unlinked without changing its permissions; only owned directories made writable where needed | not a requirement |
+| `backup-config-a-directory`, `backup-config-closed` | the native wording; the refusal, its information, order and status 2 held | not a requirement in their wording |
+| `backup-verify-terminated`, `backup-verify-hung-up` | the tool left running, the directory and its partial restore kept, no later recovery | a requirement |
+| `services-terminated`, `services-hung-up` | natively an exec hand-over on Unix: a signal to that pid reaches the tool | not a requirement |
+
+Two classifications were refined by the same decisions: `services-port-zero-first` (a
+leading zero accepted and passed as given) is now a requirement; the L18 note says that
+natively a nonzero status of the tool is kept and 130 is returned when it returned 0 after
+an observed interrupt.
+
+**The worktree incident, as the owner recorded it.** The owner inspected #243's changed
+files and accepted the restored state, without authorising in retrospect either the
+deletion or the restoration. The restoration was done at once, before stopping and
+reporting: that departed from the permanent rule, which stands (an accidental destructive
+operation is followed by stopping, preserving evidence and reporting, before any corrective
+change). Fixture searches are scoped to the intended directory, with read-only listing kept
+apart from any deletion. Accepted records stay immutable.
+

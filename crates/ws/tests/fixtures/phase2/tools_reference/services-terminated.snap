@@ -1,5 +1,5 @@
 # ws "services" "up"
-# for the owner to decide: M4 (L14), M6: what an abrupt end of ws itself leaves: the tool is not ended with it, and nothing ws made is removed
+# not a native requirement: decided 2026-12-15: natively `ws services` hands over to process-compose by exec on Unix, so a signal to that pid reaches the tool itself: there is no separate ws parent
 ended by a signal: 15
 --- the stand-in for mise was started with (one argument a line)
 exec

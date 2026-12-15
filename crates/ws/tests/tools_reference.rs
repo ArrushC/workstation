@@ -125,6 +125,8 @@ impl Case {
         self.departs = departs;
         self
     }
+    // (No case is open now: every question the owner was asked was decided on 2026-12-15.)
+    #[allow(dead_code)]
     const fn open(mut self, open: &'static str) -> Case {
         self.open = open;
         self
@@ -685,12 +687,12 @@ fn verify_read_only(world: &World) {
 }
 
 const SERVICES_LIMIT: &str = "L16, M5: the socket path is passed on whatever its length (a Unix socket path holds 107 bytes and a terminating NUL; natively refused before process-compose starts)";
-const KILLED: &str = "L18, M6: the interrupt reaches the tool and ws alike. On Linux the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it; on Windows its wait for the tool is not interrupted, so it waits for the tool to end. Either way it then returns 130, whatever the tool returned. Natively the interrupt is the tool's, ws waits for it, and its status is kept";
-const PORT: &str =
-    "L16, M5: PC_PORT_NUM is passed as it is; natively it must be an explicit valid port";
+const KILLED: &str = "L18, M6, decided 2026-12-15: the interrupt reaches the tool and ws alike. On Linux the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it; on Windows its wait for the tool is not interrupted, so it waits for the tool to end. Either way it then returns 130, whatever the tool returned. Natively the interrupt is the tool's and ws waits for it: a nonzero status of the tool is kept, and 130 if it returned 0 after the interrupt was observed";
+const PORT: &str = "L16, M5, decided 2026-12-15: PC_PORT_NUM is passed as it is; natively it must be ASCII decimal digits naming a port from 1 to 65535 (leading zeros accepted, the value passed as given); empty, whitespace, a sign, zero, other text and overflow are refused";
 const SIGNALLED: &str = "L19, M6: a tool ended by a signal: the Python returns 256 less the signal's number (247 for a kill); natively 128 plus it (137)";
-const ABRUPT: &str = "M4 (L14), M6: what an abrupt end of ws itself leaves: the tool is not ended with it, and nothing ws made is removed";
-const SYSTEM_WORDS: &str = "the system's error as the Python words it (`[Errno N]`, a temporary file's name): proposed not held; the refusal and its status 2 are";
+const EXEC: &str = "decided 2026-12-15: natively `ws services` hands over to process-compose by exec on Unix, so a signal to that pid reaches the tool itself: there is no separate ws parent";
+const LEFT: &str = "decided 2026-12-15: ws ended alone leaves the tool running and its directory with what was restored; ws neither ends the tool nor removes the directory, and no later run recovers it";
+const SYSTEM_WORDS: &str = "decided 2026-12-15: the system's error as the Python words it (`[Errno N]`, a temporary file's name) is not held; the refusal, its relevant information, its order and status 2 are";
 
 const CASES: &[Case] = &[
     // --- services ---
@@ -741,7 +743,7 @@ const CASES: &[Case] = &[
     case("services-port-sign", &["services", "up"], port_sign)
     .departs(PORT).on(On::Windows),
     case("services-port-zero-first", &["services", "up"], port_zero_first)
-    .departs(PORT).on(On::Windows),
+    .note("decided 2026-12-15: a leading zero is accepted and the value passed as given").on(On::Windows),
     case("services-port-too-big", &["services", "up"], port_too_big)
     .departs(PORT).on(On::Windows),
     case("services-long-socket", &["services", "up"], services_long_state)
@@ -862,7 +864,7 @@ const CASES: &[Case] = &[
     .departs("L19, M6: an editor that cannot be started is 127 and nothing said; natively said, with 127")
         .note("no editor named and none found: `vi`, which is nowhere"),
     case("backup-config-closed", &["backup", "config"], config_closed)
-    .open(SYSTEM_WORDS).on(On::Unix),
+    .departs(SYSTEM_WORDS).on(On::Unix),
     case("backup-no-repository", &["backup", "snapshots"], backup),
     case(
         "backup-repository-from-file",
@@ -903,7 +905,7 @@ const CASES: &[Case] = &[
         &["backup", "snapshots"],
         repository_empty_in_file,
     )
-    .open("L11, M4: whether an empty `repository` in the file counts as a source"),
+    .note("decided 2026-12-15: an empty `repository` in the file is absent; the environment's is then the one source"),
     case(
         "backup-repository-empty-environment",
         &["backup", "snapshots"],
@@ -953,7 +955,7 @@ const CASES: &[Case] = &[
         &["backup", "snapshots"],
         config_a_directory,
     )
-    .open(SYSTEM_WORDS),
+    .departs(SYSTEM_WORDS),
     case("backup-credentials", &["backup", "snapshots"], credentials)
         .note("fake credentials in the environment: where they went"),
     case(
@@ -1077,7 +1079,7 @@ const CASES: &[Case] = &[
         &["backup", "restore", "latest", "--target", "~/restored/"],
         restore_empty,
     )
-    .open("M4: a trailing separator, considered in validating the target"),
+    .note("decided 2026-12-15: a trailing separator is accepted, and does not bypass the refusal of a link as the final component"),
     case(
         "backup-restore-includes",
         &[
@@ -1108,7 +1110,7 @@ const CASES: &[Case] = &[
     ),
     case("backup-verify-fails", &["backup", "verify"], verify_fails),
     case("backup-verify-read-only", &["backup", "verify"], verify_read_only)
-    .open("L14, M4: the Python makes read-only entries writable to remove them; whether the native removal does so inside the tree it owns")
+    .departs("L14, M4, decided 2026-12-15: the Python makes read-only entries writable, files included, to remove them; natively a file is unlinked without changing its permissions, and only an owned directory is made writable where that is needed")
         .note("a restore that leaves read-only files and directories: removed all the same"),
     case(
         "backup-verify-interrupted",
@@ -1128,11 +1130,11 @@ const CASES: &[Case] = &[
     case("services-terminated", &["services", "up"], services_interrupted)
         .on(On::Linux)
         .act(Act::Terminate)
-        .open(ABRUPT),
+        .departs(EXEC),
     case("services-hung-up", &["services", "up"], services_interrupted)
         .on(On::Linux)
         .act(Act::HangUp)
-        .open(ABRUPT),
+        .departs(EXEC),
     case("services-tool-killed", &["services", "up"], services_tool_killed)
         .on(On::Linux)
         .departs(SIGNALLED),
@@ -1164,11 +1166,11 @@ const CASES: &[Case] = &[
     case("backup-verify-terminated", &["backup", "verify"], verify_interrupted)
         .on(On::Linux)
         .act(Act::Terminate)
-        .open(ABRUPT),
+        .note(LEFT),
     case("backup-verify-hung-up", &["backup", "verify"], verify_interrupted)
         .on(On::Linux)
         .act(Act::HangUp)
-        .open(ABRUPT),
+        .note(LEFT),
     case("backup-verify-hard-link", &["backup", "verify"], verify_hard_link)
         .on(On::Unix)
         .departs("L14, M4: to remove a read-only restored tree the Python changes the mode of a file outside it, through a hard link (`home/outside`); natively nothing outside the tree it owns is changed"),
@@ -1178,7 +1180,7 @@ const CASES: &[Case] = &[
         restore_link_above,
     )
     .on(On::Unix)
-    .open("L13, M4: a link higher up the path is followed (the plan allows such links and says the resolved target before restic starts)"),
+    .note("decided 2026-12-15: a link higher up the path is accepted when the resolved destination's identity can be established; the final component must be a plain directory or absent"),
     case(
         "backup-restore-link-to-a-file",
         &["backup", "restore", "latest", "--target", "~/restored"],
@@ -1192,7 +1194,7 @@ const CASES: &[Case] = &[
         backup_configured,
     )
     .on(On::Windows)
-    .open("M4: a Windows extended form of the target, considered in validating it"),
+    .departs("decided 2026-12-15: an extended or device namespace form of the target is refused, never translated into another destination"),
 ];
 
 // --- running a case ---------------------------------------------------------------------

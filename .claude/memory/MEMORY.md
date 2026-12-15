@@ -41,3 +41,4 @@
 - [ws Rust migration](project-ws-rust-migration.md) — phase 1 (dotfile core) done with stage 9.2, 2026-12-06; phase 2 needs explicit approval; what can affect the executable needs a version bump, release, pin; `crates/ws/tests` alone does not.
 - [No sd with $ in the replacement](feedback-no-sd-with-dollar-replacements.md) — sd turned `rm -rf "${T:?}/…"` into `rm -rf "/"`; edit shell text with Edit or Python, and read an rm line back before running.
 - [Conditional authorisation: premises changed means stop](feedback-conditional-authorisation-premises.md) — re-ask when a condition can no longer be met as written; never continue on my own reading of its purpose
+- [Destructive mistakes](feedback-destructive-mistakes.md) — stop, preserve, report before correcting; scope fixture searches

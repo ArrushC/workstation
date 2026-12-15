@@ -1,6 +1,6 @@
 # ws "backup" "verify"
+# decided 2026-12-15: ws ended alone leaves the tool running and its directory with what was restored; ws neither ends the tool nor removes the directory, and no later run recovers it
 # not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment
-# for the owner to decide: M4 (L14), M6: what an abrupt end of ws itself leaves: the tool is not ended with it, and nothing ws made is removed
 ended by a signal: 1
 --- the stand-in for mise was started with (one argument a line)
 -C

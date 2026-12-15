@@ -2531,6 +2531,106 @@ process-compose and rr themselves is from their documentation and source, not ob
 is said to be. On the owner's acceptance the unmarked records are the requirement for
 2.6a's implementation; all are frozen by digest.
 
+#### O. The owner's decisions on the references, and 2.6a's terms (2026-12-15)
+
+The owner reviewed #243 at `279cbf1c` and accepted the step 0a strategy, the 122 cases,
+196 transcripts, 11,080 parser lines, their provenance and every resolved review finding.
+These decide the questions the references left open (11 cases: 10 Linux and 5 Windows
+transcripts), and they are recorded against those cases: the headers' classification only;
+no observed output is rewritten.
+
+1. **An empty repository** in `backup.toml` is absent, not a source (as the Python and
+   restic's empty variables have it). An empty value, in the file or the environment,
+   establishes no source; exactly one non-empty effective source is required; several are
+   refused; a value of only whitespace is neither trimmed nor taken as absent; a wrong type
+   stays an error; diagnostics name sources, never values. The environment hand-over (L20)
+   stays.
+2. **Restore targets.** (A) A trailing separator is accepted: removed for validation where
+   that keeps the path's identity and root, never a way round the refusal of a link as the
+   final component (tested with directories and links). (B) An extended or device
+   namespace form given by the person is refused, never translated into another
+   destination; told apart from canonical forms ws itself meets in resolving a path. (C) A
+   link or junction higher up the path is accepted when the resolved destination can be
+   represented and its identity established; a relative `--target` stays accepted, from
+   the working directory (the refusal of relative paths is of `backup.toml`'s `paths`);
+   the final component is a plain directory or absent; the original and resolved
+   destination are checked again just before restic starts. Kept: an existing directory
+   empty; a missing one made exclusively, its parent existing, private on Unix;
+   `--overwrite never`; `--verify`; nothing removed after a failed restore. The resolved
+   destination is said, without credentials. The remaining pathname races are documented;
+   this is not a sandbox.
+3. **`verify`'s cleanup.** Permissions or attributes change only where needed to remove an
+   entry of the invocation's own tree, and only where no external object can be affected.
+   Unix: files unlinked without changing their permissions; an owned directory made
+   traversable and writable only where needed; never a file's mode because it is
+   read-only; no link followed. Windows: no junction or other reparse point followed; a
+   read-only attribute cleared only where needed and only when its identity and link count
+   show no external hard-linked object would change; otherwise the entry is kept and the
+   failure said. Both: the root's identity established when made, cleanup refused if it was
+   replaced, no unverified directory traversed, unexpected or unsafe entries kept, every
+   kept path and failure said, a nonzero tool status kept, nonzero when restic succeeded
+   but cleanup failed; never an older `verify` directory by its prefix; only after restic
+   has definitely ended. No general sandbox: a blocker is presented instead. Native
+   regressions show an external hard-linked file's contents, permissions and attributes
+   unchanged.
+4. **Wording.** The native operating-system and parser wording is accepted; the Python's
+   `OSError` text, errno formatting and temporary names are not requirements. The refusal,
+   its relevant information, its order and status 2 are. No secret in a message,
+   including one from parsing a credential-bearing configuration. Approved help and usage
+   texts stay exact.
+5. **Interrupts and abrupt ends.** The delegation policy (L18) is confirmed. A waiting
+   parent that observes Ctrl-C keeps the tool's nonzero status, and returns 130 if the tool
+   returned 0 after the observed cancellation; `debug check` starts no replay after an
+   observed cancellation, even if the record returned 0; an owned directory may be removed
+   after a cancellation once the tool has definitely ended. `ws` ended alone: no forced end
+   of a surviving tool, no cleanup while the tool may use the directory, partial restore or
+   trace directories kept, their location said where it still can be, no recovery by a
+   later run. Where a single-step Unix hand-over replaces `ws` with the tool by exec, a
+   signal to that pid reaches the tool: documented. Where a parent remains, a signal to the
+   parent alone and a terminal's signal to the foreground group stay distinct. Windows Job
+   Object policy reviewed: no kill-on-close against this policy. SIGKILL, host shutdown and
+   a vanished terminal are documented limits. No SIGHUP or SIGTERM process-tree supervisor
+   for these commands. Automated interruption tests stay bounded, isolated and test-owned.
+6. **`PC_PORT_NUM`.** Absent: the formula. Present: only ASCII decimal digits, a port from
+   1 to 65535; empty, whitespace, signs, zero, other text and overflow refused; leading
+   zeros accepted; the valid value passed exactly as given. Hash, socket names, log paths
+   and the formula kept. The excluded Windows ranges are evidence that the formula does not
+   promise a free port; `PC_PORT_NUM` is documented as the override; no port is changed,
+   scanned for or reserved. The native Unix socket bound is tested directly, at exactly 107
+   path bytes and beyond, with no live socket.
+7. **The worktree incident.** The owner inspected #243's changed files and accepted the
+   restored state, without authorising in retrospect either the deletion or the
+   restoration. The permanent rule stands: an accidental destructive operation is followed
+   by stopping, preserving evidence and reporting, before any corrective change. A fixture
+   search is scoped to the intended directory, and read-only listing is kept apart from any
+   deletion. Accepted records stay immutable.
+8. **Acceptance and merge.** The decisions are recorded against the cases; #243 may be
+   merged once its checks pass; then main verified (0.1.17 declared and pinned, the released
+   0.1.17 accepting it, no release input changed, no earlier fixture changed, release state
+   `duplicate`). No release, deployment or host change.
+9. **2.6a's implementation (0.1.18), authorised after the merge is verified,** in this
+   order: the shared parser and a narrowly scoped delegated-tool execution; `debug`;
+   `services`; `backup` with target validation and the temporary tree's cleanup; the three
+   routed natively. The production Python unchanged; established Rust reused; no new crate
+   or parallel framework; every accepted guarantee kept; the parser extraction held to all
+   accepted parser records; a native assertion for every approved departure.
+10. **What it must show,** besides the plan and the references: exact argv, working
+    directory and environment; no credential in `ws`'s diagnostics or recorded arguments;
+    every approved repository-source combination; refusal before a tool starts where
+    validation fails; restore-target identity and link checks; exclusive creation of a
+    missing target; read-only and hard-linked restored files handled safely; a partial
+    restore kept after failure; cleanup failures reported; interruption without a premature
+    forced end; cancellation stopping `debug check`'s later steps; Linux and Windows
+    statuses; service identities and ports kept; compatibility with 0.1.17's tree and the
+    Python `resume`; help and usage starting no tool. Stand-ins and bounded test-owned
+    workloads only; no real repository, service, recording, trace or session. An
+    independent review on filesystem ownership, credentials, process lifecycle, path
+    validation, parser compatibility and the delegated tools' safety; only the approved
+    isolated measurements. The PR presented for the owner's separate merge decision; never
+    merged, released, pinned or deployed automatically.
+11. **Boundaries.** No Python command removed; no step 0b, native `resume`, supervisor
+    identity, registry locking or 2.7. The release and acceptance boundaries of #242 stand.
+
 ### 2.7 The binary that forwards nothing (release)
 
 - `FORWARDED` is empty; `forward.rs`, the Python lookup (`WS_PYTHON`, `mise which python3`)

@@ -1,6 +1,6 @@
 # ws "backup" "restore" "latest" "--target" "~/via/restored"
+# decided 2026-12-15: a link higher up the path is accepted when the resolved destination's identity can be established; the final component must be a plain directory or absent
 # not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment
-# for the owner to decide: L13, M4: a link higher up the path is followed (the plan allows such links and says the resolved target before restic starts)
 exit: 0
 --- started: mise
 -C	<ROOT>/home	exec	restic	--	restic	--repo	<ROOT>/repository	restore	--target	<ROOT>/home/elsewhere/restored	--overwrite	never	--verify	--	latest	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>/home/projects/alpha
