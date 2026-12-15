@@ -21,12 +21,15 @@
 
 #![cfg(windows)]
 
+#[path = "support/worlds.rs"]
+mod worlds;
+
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-const WS: &str = env!("CARGO_BIN_EXE_ws");
+use worlds::World;
 /// A process group of its own: a console event can then be sent to it and to nothing else
 /// (not to the test, not to cargo).
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -60,31 +63,35 @@ fn python() -> Option<PathBuf> {
     found
 }
 
+/// A world closed off from the machine (`support/worlds.rs`): the one command still handed
+/// to the Python is `resume`, a workspace command, which a test starts only from such a
+/// world (`World::refuse_unless_isolated`). `dir` is where the stand-in writes.
 struct Scratch {
+    world: World,
     dir: PathBuf,
 }
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("ws-forward-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let world = World::build(name, "rust", &|world| world.write("only-world-path", ""));
+        let dir = world.root.join("box");
         std::fs::create_dir_all(&dir).unwrap();
-        Scratch { dir }
+        Scratch { world, dir }
     }
 
-    /// `ws <a forwarded command> <this directory>`, with `script` standing for `ws.py`.
+    /// `ws resume <this directory>`, with `script` standing for `ws.py`.
     fn forward(&self, python: &Path, script: &str) -> Child {
         let path = self.dir.join("stand-in.py");
         std::fs::write(&path, script).unwrap();
-        Command::new(WS)
-            .arg("backup")
-            .arg(&self.dir)
+        let mut command = self
+            .world
+            .command("zsh", &["resume", self.dir.to_str().unwrap()]);
+        command
             .env("WS_PYTHON", python)
             .env("WS_FORWARD_SCRIPT", &path)
-            .env("WS_REPO", &self.dir)
-            .creation_flags(CREATE_NEW_PROCESS_GROUP)
-            .spawn()
-            .unwrap()
+            .creation_flags(CREATE_NEW_PROCESS_GROUP);
+        self.world.refuse_unless_isolated(&command);
+        command.spawn().unwrap()
     }
 
     /// Wait for the stand-in to write `name`, and give what it wrote.
@@ -96,18 +103,14 @@ impl Scratch {
             {
                 return text;
             }
+            // (In a closed world on a Windows runner the Python's first start was seen to
+            // take half a minute, 2026-12-15: hence two minutes, not thirty seconds.)
             assert!(
-                started.elapsed() < Duration::from_secs(30),
+                started.elapsed() < Duration::from_secs(120),
                 "the stand-in never wrote {name}"
             );
             std::thread::sleep(Duration::from_millis(50));
         }
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

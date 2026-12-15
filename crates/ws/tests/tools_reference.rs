@@ -42,9 +42,10 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use transcript::{Held, exact, mode_words, replace, roles, settle_interpreter, signal_of};
 #[cfg(not(windows))]
-use transcript::{signal, wait_for};
+use transcript::signal;
+use transcript::wait_for;
+use transcript::{Held, exact, mode_words, replace, roles, settle_interpreter, signal_of};
 use worlds::{Content, World};
 
 const WORKLOAD: &str = include_str!("support/records_workload.py");
@@ -72,6 +73,20 @@ enum Act {
     /// SIGHUP to `ws` alone once the tool has said it is ready (Linux).
     HangUp,
 }
+
+/// Which implementation a transcript is of: the Python's (what the records are), or the
+/// binary's (held to them, and to the owner's decisions where they depart: stage 2.6a).
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Python,
+    Rust,
+}
+
+/// How long the binary's interrupt cases leave the tool running after the interrupt before
+/// the test releases it: four times the quarter of a second the Python gave a tool before
+/// killing it, so a tool killed early is seen gone.
+#[cfg(not(windows))]
+const GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Case {
     name: &'static str,
@@ -233,8 +248,11 @@ fn tool_script(world: &World, name: &str, steps: &str) {
         !root.contains('\'') && !python.display().to_string().contains('\''),
         "a quote in a path the stand-in's script names"
     );
+    // (Asked where the pinned restic is, as the binary asks mise first: answered at once,
+    // and not counted as the tool's start. The Python never asks.)
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{root}/work/{name}-args'\n\
+        "#!/bin/sh\n[ \"$3\" = which ] && [ \"$4\" = --tool ] && [ \"$5 $6\" = 'restic restic' ] && {{ printf '%s\\n' '{root}/bin/restic'; exit 0; }}\n\
+         printf '%s\\n' \"$@\" > '{root}/work/{name}-args'\n\
          prev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --target ] && [ -d \"$a\" ]; then printf 'partly restored\\n' > \"$a/partial\"; fi\n  prev=$a\ndone\n\
          exec '{}' '{root}/work/w.py' {steps}\n",
         python.display()
@@ -1340,11 +1358,46 @@ fn key_and_port(path: &str) -> (String, u64) {
     (key, port)
 }
 
+/// Where mise's stand-in says the pinned restic is, in the binary's worlds.
+fn pinned_restic(world: &World) -> PathBuf {
+    world.root.join("bin").join(if cfg!(windows) {
+        "restic.exe"
+    } else {
+        "restic"
+    })
+}
+
 /// Everything that differs between two correct runs, and nothing else, hidden.
 fn hidden(world: &World, python: &Path, names: &[Vec<u8>], bytes: &[u8]) -> Vec<u8> {
-    let mut out = world.rooted(bytes);
+    let mut out = bytes.to_vec();
+    // The binary itself, which the guard's call names (outside the world).
+    let me = Path::new(worlds::WS);
+    let canonical = me.canonicalize().unwrap_or_default().display().to_string();
+    let plain = canonical
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&canonical)
+        .to_string();
+    let as_given = me.display().to_string();
+    for path in [
+        as_given.clone(),
+        as_given.replace('/', "\\"),
+        canonical.clone(),
+        plain,
+    ] {
+        if path.is_empty() {
+            continue;
+        }
+        for spelling in [path.replace('\\', "\\\\"), path] {
+            out = replace(&out, spelling.as_bytes(), b"<WS>");
+        }
+    }
+    let mut out = world.rooted(&out);
     for (n, name) in names.iter().enumerate() {
-        let prefix = &name[..name.len() - 8];
+        let prefix: &[u8] = MADE_UP
+            .iter()
+            .map(|prefix| prefix.as_bytes())
+            .find(|prefix| name.starts_with(prefix))
+            .unwrap_or(&name[..0]);
         let mut shown = prefix.to_vec();
         shown.extend_from_slice(format!("<made up {}>", n + 1).as_bytes());
         out = replace(&out, name, &shown);
@@ -1375,7 +1428,7 @@ fn hidden(world: &World, python: &Path, names: &[Vec<u8>], bytes: &[u8]) -> Vec<
     }
     // The names Python's `tempfile` makes up (eight letters, digits or `_`), and the pid
     // in the name of a temporary file a write goes through.
-    for prefix in ["ws-restore-check-", "ws-rr-check-"] {
+    for prefix in MADE_UP {
         out = made_up(&out, prefix.as_bytes(), 8, |b| {
             b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
         });
@@ -1406,27 +1459,54 @@ fn position_hidden(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The names Python's `tempfile` made in these bytes (a prefix and eight letters, digits
-/// or `_`), in the order they first appear, each once.
+/// The prefixes of the temporary directories the commands make.
+const MADE_UP: [&str; 2] = ["ws-restore-check-", "ws-rr-check-"];
+
+/// The names made in these bytes, in the order they first appear, each once: a prefix and
+/// what Python's `tempfile` makes up (eight letters, digits or `_`), or what the binary's
+/// `core::owned` does (its pid, `-` and a number).
 fn names_made_up(bytes: &[u8], into: &mut Vec<Vec<u8>>) {
-    for prefix in [&b"ws-restore-check-"[..], b"ws-rr-check-"] {
+    for prefix in MADE_UP.map(str::as_bytes) {
         let mut at = 0;
-        while at + prefix.len() + 8 <= bytes.len() {
-            if bytes[at..].starts_with(prefix)
-                && bytes[at + prefix.len()..at + prefix.len() + 8]
-                    .iter()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
-            {
-                let name = bytes[at..at + prefix.len() + 8].to_vec();
-                if !into.contains(&name) {
-                    into.push(name);
-                }
-                at += prefix.len() + 8;
+        while at + prefix.len() < bytes.len() {
+            let rest = &bytes[at + prefix.len()..];
+            let length = if bytes[at..].starts_with(prefix) {
+                native_name(rest).or_else(|| {
+                    (rest.len() >= 8
+                        && rest[..8]
+                            .iter()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_'))
+                    .then_some(8)
+                })
             } else {
-                at += 1;
+                None
+            };
+            match length {
+                Some(length) => {
+                    let name = bytes[at..at + prefix.len() + length].to_vec();
+                    if !into.contains(&name) {
+                        into.push(name);
+                    }
+                    at += prefix.len() + length;
+                }
+                None => at += 1,
             }
         }
     }
+}
+
+/// The length of a name `core::owned` makes after its prefix (digits, `-`, digits), if
+/// `rest` begins with one. (A name of Python's never holds `-`.)
+fn native_name(rest: &[u8]) -> Option<usize> {
+    let pid = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if pid == 0 || rest.get(pid) != Some(&b'-') {
+        return None;
+    }
+    let n = rest[pid + 1..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    (n > 0).then_some(pid + 1 + n)
 }
 
 /// `prefix` followed by `length` bytes that pass `fits` (any number of them when `length`
@@ -1606,10 +1686,15 @@ fn deaf_ones(world: &World) -> BTreeMap<String, String> {
     found
 }
 
-/// What the Python did in a case, as its record shows it.
-fn observe(case: &Case) -> String {
+/// What an implementation did in a case, as a record shows it (the Python's is the
+/// record).
+fn observe(case: &Case, side: Side) -> String {
     let python = python().expect("a Python");
-    let world = World::build(case.name, "python", &case.setup);
+    let world = World::build(
+        &world_name(case, side),
+        if side == Side::Rust { "rust" } else { "python" },
+        &case.setup,
+    );
     assert!(
         world.root.join("only-world-path").exists(),
         "{}: the machine's PATH must be kept out",
@@ -1617,18 +1702,36 @@ fn observe(case: &Case) -> String {
     );
     let _leaving = Leaving(&world);
     refuse_a_misleading_place(&world);
-    let state = state_of(&world);
-    let calls = calls_of(&world);
     let args = words(case.args, &world);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // The binary asks mise where the pinned restic is before it starts it (the owner's
+    // decision on #244, item 1): mise's stand-in answers that the restic is the world's.
+    if side == Side::Rust {
+        world.write(
+            "fake/restic-path",
+            &format!("{}\n", pinned_restic(&world).display()),
+        );
+        let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
+        world.write(
+            "fake/mise.rules",
+            &format!("which --tool restic restic\trestic-path\t0\n{rules}"),
+        );
+    }
+    // (Made before the world is looked at: the binary's command line puts the trap for a
+    // Python in the world, which is then part of what was there before.)
     #[allow(unused_mut)]
-    let mut command = world.python_command(python, "zsh", &args);
+    let mut command = match side {
+        Side::Python => world.python_command(python, "zsh", &args),
+        Side::Rust => world.command("zsh", &args),
+    };
     #[cfg(unix)]
     if case.odd_cwd {
         use std::os::unix::ffi::OsStrExt;
         command.current_dir(world.root.join(std::ffi::OsStr::from_bytes(ODD)));
         world.refuse_unless_isolated(&command);
     }
+    let state = state_of(&world);
+    let calls = calls_of(&world);
     // (On Windows the console's helper decides when Ctrl-C is sent: no time is taken.)
     #[cfg(windows)]
     let (output, took, seen_left): (
@@ -1644,6 +1747,10 @@ fn observe(case: &Case) -> String {
             None,
         )
     };
+    #[cfg(not(windows))]
+    let mut after_grace: Option<BTreeMap<String, bool>> = None;
+    #[cfg(windows)]
+    let after_grace: Option<BTreeMap<String, bool>> = None;
     #[cfg(not(windows))]
     let (output, took, seen_left) = {
         let mut held = Held::start(command, None, false);
@@ -1664,6 +1771,13 @@ fn observe(case: &Case) -> String {
             });
             signal(python, name, held.child.id(), group);
             signalled = Some(Instant::now());
+            // The binary leaves an interrupt to the tool and waits for it: the tool is
+            // looked at after a grace far longer than the Python gave it, then released.
+            if side == Side::Rust && case.act == Act::Interrupt {
+                std::thread::sleep(GRACE);
+                after_grace = Some(roles(&world));
+                world.write("work/stop", "");
+            }
         }
         // A tool `ws` was ended without (a termination or hang-up of `ws` alone) still holds
         // its output: what is left is looked at, then let go, before the output is read.
@@ -1835,7 +1949,23 @@ fn observe(case: &Case) -> String {
             .collect();
         part("the fake credentials", lines.concat());
     }
-    if case.act != Act::Run {
+    if let Some(seen) = after_grace {
+        // The binary's interrupt cases (Linux): what became of the tool, which ignores the
+        // interrupt, a second after it; then it was released, and ws returned after it.
+        let lines: Vec<String> = words(seen)
+            .iter()
+            .map(|(role, state)| format!("{role}: {state}\n"))
+            .collect();
+        part(
+            "the tool's process a second after the interrupt (then released)",
+            lines.concat(),
+        );
+        let lines: Vec<String> = left
+            .iter()
+            .map(|(role, state)| format!("{role}: {state}\n"))
+            .collect();
+        part("the tool's process when ws returned", lines.concat());
+    } else if case.act != Act::Run {
         // Not a measurement: whether ws waited for the tool, which would have gone on until
         // the test released it.
         let ended_by_itself = left
@@ -1863,6 +1993,48 @@ fn observe(case: &Case) -> String {
         part("the tool's process when ws returned", lines.concat());
     }
     out
+}
+
+/// A world's name for a case: the case's own, as the records were made (a stand-in's
+/// rules match text in its arguments, and the world's path is among them: in
+/// `debug-check-replay-fails` the rule `replay` matched the world's name, so the record step
+/// failed there, and the binary is held to that record in the same world). The binary's
+/// services cases are the exception: short (`t` and the case's place in `CASES`), so that
+/// a socket's path under it fits a Unix socket's 107 bytes (their records hold nothing of
+/// the world's name: its path is hidden, and their stand-ins have no rules).
+fn world_name(case: &Case, side: Side) -> String {
+    if side == Side::Rust && case.name.starts_with("services") {
+        let at = CASES
+            .iter()
+            .position(|each| each.name == case.name)
+            .expect("a case of CASES");
+        format!("t{at}")
+    } else {
+        case.name.to_string()
+    }
+}
+
+/// Refuse to hold the binary to the services records where a world's socket path could not
+/// fit (the binary refuses such a path before starting anything: L16, O.6).
+#[cfg(unix)]
+fn refuse_a_long_temporary_directory() {
+    let base = std::env::temp_dir();
+    let base = base.canonicalize().unwrap_or(base);
+    // The longest a world's socket can be: its name with the longest pid and clock a
+    // world's name holds, the longest case number, and the key.
+    let socket = base.join(format!(
+        "ws-worlds-{}-999999999-t{}-rust/state/services/0123456789ab.sock",
+        u32::MAX,
+        CASES.len()
+    ));
+    let length = socket.as_os_str().len();
+    assert!(
+        length <= 107,
+        "a world's control socket here could be {length} bytes, and a Unix socket's path holds \
+         107: the binary would refuse every services case. Set TMPDIR to a shorter directory \
+         (at most {} bytes)",
+        base.as_os_str().len() + 107 - length
+    );
 }
 
 fn here(case: &Case) -> bool {
@@ -1903,7 +2075,7 @@ fn the_python_does_as_its_records_say() {
     refuse_an_unsupported_machine(python().unwrap());
     let mut wrong = Vec::new();
     for case in CASES.iter().filter(|case| here(case)) {
-        let seen = observe(case);
+        let seen = observe(case, Side::Python);
         let file = record_of(case);
         if blessing() {
             std::fs::create_dir_all(directory()).unwrap();
@@ -2157,9 +2329,20 @@ fn a_tool_command_is_not_started_from_a_world_that_is_not_closed_off() {
     }
     // `ws complete backup` completes a word: not one of them.
     assert!(!refused(&open, &["complete", "backup"]));
+    // The binary's command lines are held to the same guard (stage 2.6a: it runs them).
+    let binary_refused = |world: &World, args: &[&str]| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = world.command("zsh", args);
+        }))
+        .is_err()
+    };
+    for args in [&["backup", "run"][..], &["services"], &["debug", "check"]] {
+        assert!(binary_refused(&open, args), "{args:?} was not refused");
+    }
     // Closed: allowed.
     let closed = World::build("guard", "closed", &base);
     assert!(!refused(&closed, &["backup", "run"]));
+    assert!(!binary_refused(&closed, &["backup", "run"]));
     // An editor named by a path outside the world, by either variable: refused.
     for variable in ["EDITOR", "VISUAL"] {
         let outside = World::build("guard", variable, &|world: &World| {
@@ -2314,4 +2497,1466 @@ fn the_stand_in_records_what_it_must_and_nothing_more() {
         assert!(!away.exists(), "made through a link out of its world");
     }
     opened_again(&world.root);
+}
+
+// --- the binary, held to the records (stage 2.6a) ---------------------------------------
+
+/// A record as the binary is held to it where the owner decided L20 (the repository goes
+/// to restic in its environment, never in its argument list): `--repo <repository>` taken
+/// out of each argument list, `RESTIC_REPOSITORY` then present for restic, the fake user
+/// information in no argument list, and the header's note of that decision gone.
+fn repository_in_the_environment(record: &str) -> String {
+    const L20: &str = "# not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment\n";
+    let mut out = String::new();
+    let mut listed_one_a_line = false;
+    let mut its_value = false;
+    for line in record.split_inclusive('\n') {
+        if line == L20 {
+            continue;
+        }
+        if line.starts_with("--- ") {
+            listed_one_a_line = line.starts_with("--- the stand-in for mise was started with");
+        } else if listed_one_a_line {
+            if its_value {
+                its_value = false;
+                continue;
+            }
+            if line == "--repo\n" {
+                its_value = true;
+                continue;
+            }
+        }
+        let mut line = line.to_string();
+        if let Some(at) = line.find("\t--repo\t") {
+            let end = line[at + 8..]
+                .find('\t')
+                .map_or(line.len(), |end| at + 8 + end);
+            line.replace_range(at..end, "");
+            line = line.replace("RESTIC_REPOSITORY=<unset>", "RESTIC_REPOSITORY=<set>");
+        }
+        out.push_str(&line.replace(
+            "a repository's user information: in an argument list: yes",
+            "a repository's user information: in an argument list: no",
+        ));
+    }
+    out
+}
+
+/// A record as the binary calls mise for restic (the owner's decision on #244, item 1):
+/// `mise -C <home> exec restic -- <the binary> _restic <the pinned restic> <arguments>`,
+/// where the Python called `… -- restic <arguments>`.
+fn as_the_binary_calls_restic(record: &str) -> String {
+    let restic = spelled(if cfg!(windows) {
+        "<ROOT>/bin/restic.exe"
+    } else {
+        "<ROOT>/bin/restic"
+    });
+    record
+        .replace(
+            "\texec\trestic\t--\trestic\t",
+            &format!("\texec\trestic\t--\t<WS>\t_restic\t{restic}\t"),
+        )
+        .replace(
+            "\nexec\nrestic\n--\nrestic\n",
+            &format!("\nexec\nrestic\n--\n<WS>\n_restic\n{restic}\n"),
+        )
+}
+
+/// The binary's transcript without its question to mise of where the pinned restic is
+/// (held on its own: `the_pinned_restic_is_asked_of_mise_first`).
+fn without_asking_for_restic(transcript: &str) -> String {
+    let lines: Vec<&str> = transcript
+        .split_inclusive('\n')
+        .filter(|line| {
+            !(line.starts_with("-C\t") && line.contains("\twhich\t--tool\trestic\trestic\t"))
+        })
+        .collect();
+    // A call section left empty (mise was asked nothing else) goes with it.
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(at, line)| {
+            !(line.starts_with("--- started: ")
+                && lines
+                    .get(at + 1)
+                    .is_none_or(|next| next.starts_with("--- ")))
+        })
+        .map(|(_, line)| *line)
+        .collect()
+}
+
+/// What the binary is held to in a case.
+enum Expect {
+    /// The record (after `repository_in_the_environment`), exactly.
+    Record,
+    /// A decision of the owner's the record is marked against (or a native addition it
+    /// made, such as the restore's destination said), checked on its own: the binary's
+    /// transcript, and the record as above.
+    Decided(fn(&str, &str) -> Result<(), String>),
+}
+
+fn has(ours: &str, text: &str) -> Result<(), String> {
+    if ours.contains(text) {
+        Ok(())
+    } else {
+        Err(format!("the binary's transcript lacks {text:?}"))
+    }
+}
+
+fn lacks(ours: &str, text: &str) -> Result<(), String> {
+    if ours.contains(text) {
+        Err(format!("the binary's transcript holds {text:?}"))
+    } else {
+        Ok(())
+    }
+}
+
+fn exit(ours: &str, code: i32) -> Result<(), String> {
+    has(ours, &format!("\nexit: {code}\n"))
+}
+
+/// A section of a transcript (`--- <title>` to the next), when there is one.
+fn section<'a>(transcript: &'a str, title: &str) -> Option<&'a str> {
+    let start = transcript.find(&format!("--- {title}"))?;
+    let body = &transcript[start..];
+    let body = &body[body.find('\n').map_or(body.len(), |n| n + 1)..];
+    Some(&body[..body.find("\n--- ").map_or(body.len(), |n| n + 1)])
+}
+
+/// The same section in both, and present.
+fn same_section(ours: &str, record: &str, title: &str) -> Result<(), String> {
+    match (section(ours, title), section(record, title)) {
+        (Some(a), Some(b)) if a == b => Ok(()),
+        (a, b) => Err(format!(
+            "--- {title}:\n  the binary's: {a:?}\n  the record's: {b:?}"
+        )),
+    }
+}
+
+/// A path under the world as a transcript spells it here: `/` on Unix; on Windows `\`,
+/// which `exact` writes escaped (`\\`).
+fn spelled(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\\\")
+    } else {
+        path.to_string()
+    }
+}
+
+/// The heading of a directory `ws` made private (Windows shows no mode).
+fn made_private(path: &str) -> String {
+    if cfg!(windows) {
+        format!("--- written: {path}\n")
+    } else {
+        format!("--- written: {path} (mode 700)\n")
+    }
+}
+
+/// A line of a stream, as `exact` wrote it: on Windows a line may end in `\r`.
+fn a_line(transcript: &str, stream: &str, begins: &str) -> Result<(), String> {
+    let lines = section(transcript, stream).ok_or(format!("nothing on {stream}"))?;
+    if lines.lines().any(|line| line.starts_with(begins)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{stream} has no line beginning {begins:?}: {lines:?}"
+        ))
+    }
+}
+
+/// Refused by `ws` itself with status 2, saying `what`, before anything was started.
+fn refused_with(ours: &str, what: &str) -> Result<(), String> {
+    exit(ours, 2)?;
+    a_line(ours, "stderr", &format!("ws: {what}"))?;
+    lacks(ours, "--- started:")?;
+    lacks(ours, "--- the stand-in for")
+}
+
+/// The record's call of the tool and its status, with the destination said before it.
+fn restored_into(ours: &str, record: &str, destination: &str) -> Result<(), String> {
+    a_line(
+        ours,
+        "stdout",
+        &format!("Restoring into {}", spelled(destination)),
+    )?;
+    same_section(ours, record, "started: mise")?;
+    let status = |transcript: &str| {
+        transcript
+            .lines()
+            .find(|l| l.starts_with("exit: "))
+            .map(str::to_string)
+    };
+    if status(ours) != status(record) {
+        return Err(format!(
+            "status {:?}, the record's {:?}",
+            status(ours),
+            status(record)
+        ));
+    }
+    if section(record, "made by the stand-in").is_some() {
+        same_section(ours, record, "made by the stand-in for mise while it ran")?;
+    }
+    Ok(())
+}
+
+/// What the binary's interrupt cases show (L18, O.5). Linux: the tool, which ignores the
+/// interrupt, is still running a second after it (the Python's had been killed after a
+/// quarter of one); it is then released and ends with 0, which `ws` reports as the tool's
+/// own status where it became the tool (exec), and as 130 where it waited for it. Windows:
+/// `ws` waits for the tool (it ends by itself at its limit, with 0) and, having seen the
+/// interrupt, reports 130.
+fn interrupted(ours: &str, tool: &str, waited: bool) -> Result<(), String> {
+    if cfg!(windows) {
+        exit(ours, 130)?;
+        return has(ours, &format!("{tool}: ended by itself"));
+    }
+    has(
+        ours,
+        &format!(
+            "--- the tool's process a second after the interrupt (then released)\n{tool}: still running\n"
+        ),
+    )?;
+    exit(ours, if waited { 130 } else { 0 })
+}
+
+/// The tool's call as the record has it: one argument a line on Linux (the test's own
+/// workload), the stand-in's own line on Windows.
+fn same_call(ours: &str, record: &str, tool: &str) -> Result<(), String> {
+    if cfg!(windows) {
+        same_section(ours, record, &format!("started: {tool}"))
+    } else {
+        same_section(
+            ours,
+            record,
+            &format!("the stand-in for {tool} was started with"),
+        )
+    }
+}
+
+/// A tool killed by a signal where `ws` became it (exec): the shell sees what any killed
+/// program gives, 128 plus the signal (137).
+fn killed(ours: &str) -> Result<(), String> {
+    has(ours, "\nended by a signal: 9\n")
+}
+
+const PASSED: &str = "Restore check passed; temporary restored files removed.";
+
+fn rust_expectation(case: &Case) -> Expect {
+    Expect::Decided(match case.name {
+        // --- services (L16, L18, L19, O.5, O.6) ---
+        "services-no-mise" | "backup-run-no-mise" => |ours, _| {
+            exit(ours, 127)?;
+            a_line(ours, "stderr", "ws: could not start mise: ")
+        },
+        "services-port-text"
+        | "services-port-empty"
+        | "services-port-space"
+        | "services-port-sign"
+        | "services-port-too-big" => |ours, _| {
+            refused_with(
+                ours,
+                "PC_PORT_NUM must be a port from 1 to 65535 in decimal digits (it is ",
+            )?;
+            lacks(ours, "--- written: state/services/")
+        },
+        "services-long-socket" => |ours, _| {
+            refused_with(
+                ours,
+                "the services' control socket would be <ROOT>/state/dddd",
+            )?;
+            has(
+                ours,
+                " bytes), and a Unix socket's path holds at most 107: process-compose was not started\n",
+            )?;
+            lacks(ours, "--- written: state/")
+        },
+        "services-path-not-utf8" => |ours, _| {
+            refused_with(ours, "the project's directory is not UTF-8 text (")?;
+            lacks(ours, "--- written: state/")
+        },
+        "services-interrupted" => |ours, record| {
+            interrupted(ours, "mise", false)?;
+            same_call(ours, record, "mise")
+        },
+        // exec: the signal to that pid is the tool's own (it ends of it, ws being it).
+        "services-terminated" => |ours, record| {
+            has(ours, "\nended by a signal: 15\n")?;
+            has(
+                ours,
+                "--- the tool's process when ws returned\nmise: gone\n",
+            )?;
+            same_call(ours, record, "mise")
+        },
+        "services-hung-up" => |ours, record| {
+            has(ours, "\nended by a signal: 1\n")?;
+            has(
+                ours,
+                "--- the tool's process when ws returned\nmise: gone\n",
+            )?;
+            same_call(ours, record, "mise")
+        },
+        "services-tool-killed" | "debug-record-tool-killed" | "backup-run-tool-killed" => {
+            |ours, _| killed(ours)
+        }
+        // --- debug ---
+        "debug-record-interrupted" => |ours, record| {
+            interrupted(ours, "rr", false)?;
+            same_call(ours, record, "rr")
+        },
+        // A cancellation seen while recording: the replay is never started, the record's
+        // 0 notwithstanding, and the trace store is removed once rr has ended.
+        "debug-check-interrupted" => |ours, record| {
+            interrupted(ours, "rr", true)?;
+            same_call(ours, record, "rr")?;
+            has(
+                ours,
+                "--- the stand-in for rr was started with (one argument a line)\nrecord\n-o\n",
+            )?;
+            lacks(ours, "\nreplay")?;
+            lacks(ours, "--- written: tmp/")
+        },
+        // --- backup: configuration (L11, L19, L20, L21, O.1, O.4) ---
+        "backup-config-no-editor" => |ours, record| {
+            exit(ours, 127)?;
+            a_line(
+                ours,
+                "stdout",
+                &format!("$ vi {}", spelled("<ROOT>/cfg/backup.toml")),
+            )?;
+            a_line(ours, "stderr", "ws: could not start vi: ")?;
+            same_section(ours, record, "written: cfg/backup.toml")
+        },
+        "backup-config-closed" => |ours, _| {
+            refused_with(
+                ours,
+                "could not write <ROOT>/cfg/backup.toml: Permission denied",
+            )
+        },
+        "backup-config-a-directory" => |ours, _| {
+            refused_with(
+                ours,
+                &format!("could not read {}: ", spelled("<ROOT>/cfg/backup.toml")),
+            )
+        },
+        "backup-repository-from-environment" => |ours, record| {
+            // The record, with the repository in restic's environment and not its arguments.
+            if ours != record {
+                return Err("not the record (with L20)".into());
+            }
+            lacks(ours, "--repo")?;
+            has(ours, "\tRESTIC_REPOSITORY=<set>\t")
+        },
+        "backup-repository-from-both" => |ours, _| {
+            refused_with(
+                ours,
+                &format!(
+                    "a repository is named in more than one place (repository in {} and RESTIC_REPOSITORY): name it in one only",
+                    spelled("<ROOT>/cfg/backup.toml")
+                ),
+            )?;
+            lacks(ours, "<ROOT>/repository")
+        },
+        "backup-repository-file-and-config" => |ours, _| {
+            refused_with(
+                ours,
+                &format!(
+                    "a repository is named in more than one place (repository in {} and RESTIC_REPOSITORY_FILE): name it in one only",
+                    spelled("<ROOT>/cfg/backup.toml")
+                ),
+            )?;
+            lacks(ours, "<ROOT>/repository")
+        },
+        "backup-repository-both-environment" => |ours, _| {
+            refused_with(
+                ours,
+                "a repository is named in more than one place (RESTIC_REPOSITORY and RESTIC_REPOSITORY_FILE): name it in one only",
+            )?;
+            lacks(ours, "<ROOT>/repository")
+        },
+        "backup-config-malformed" => |ours, _| {
+            refused_with(
+                ours,
+                &format!(
+                    "{} is not valid TOML at line 1, column 14 (string values must be quoted)",
+                    spelled("<ROOT>/cfg/backup.toml")
+                ),
+            )
+        },
+        // TOML 1.1: `\e` is an escape, and the command goes on (documented in the README).
+        "backup-config-toml-1-1" => |ours, _| {
+            // On Windows the world's path, written into the TOML string, begins `C:\Users`:
+            // `\U` begins an escape of eight hex digits in both versions, and `sers` is none,
+            // so both refuse there (the record's own artifact); `\e` itself is held by a unit
+            // test of `backup`.
+            if cfg!(windows) {
+                return refused_with(
+                    ours,
+                    &format!(
+                        "{} is not valid TOML at line 1, column ",
+                        spelled("<ROOT>/cfg/backup.toml")
+                    ),
+                );
+            }
+            exit(ours, 0)?;
+            has(
+                ours,
+                &format!(
+                    "--- started: mise\n-C\t{}\texec\trestic\t--\t<WS>\t_restic\t{}\tsnapshots\t",
+                    spelled("<ROOT>/home"),
+                    spelled("<ROOT>/bin/restic")
+                ),
+            )?;
+            has(ours, "\tRESTIC_REPOSITORY=<set>\t")
+        },
+        // --- backup: run (L12, L18) ---
+        "backup-run-relative-path" => |ours, _| {
+            refused_with(
+                ours,
+                "backup.toml: paths must be absolute or begin with ~ (relative: notes)",
+            )
+        },
+        "backup-run-interrupted" => |ours, record| {
+            interrupted(ours, "mise", false)?;
+            same_call(ours, record, "mise")
+        },
+        // --- backup: restore (L13, O.2): the destination said before restic starts ---
+        "backup-restore-absent" | "backup-restore-includes" => |ours, record| {
+            restored_into(ours, record, "<ROOT>/home/restored")?;
+            has(ours, &made_private("home/restored/"))
+        },
+        "backup-restore-empty" | "backup-restore-trailing-separator" => {
+            |ours, record| restored_into(ours, record, "<ROOT>/home/restored")
+        }
+        "backup-restore-status" => |ours, record| {
+            // restic's status; what it restored before failing stays, as it was.
+            restored_into(ours, record, "<ROOT>/home/restored")?;
+            same_section(ours, record, "written: home/restored/notes/a")?;
+            lacks(ours, "removed: home/restored")
+        },
+        "backup-restore-relative" => |ours, record| {
+            restored_into(ours, record, "<ROOT>/home/projects/alpha/restored")?;
+            has(ours, &made_private("home/projects/alpha/restored/"))
+        },
+        "backup-restore-through-a-link-above" => |ours, record| {
+            restored_into(ours, record, "<ROOT>/home/elsewhere/restored")?;
+            has(ours, &made_private("home/elsewhere/restored/"))
+        },
+        "backup-restore-link-to-empty"
+        | "backup-restore-link-to-full"
+        | "backup-restore-dangling"
+        | "backup-restore-link-to-a-file"
+        | "backup-restore-junction" => |ours, _| {
+            refused_with(
+                ours,
+                &format!(
+                    "restore target {} is a link (a symbolic link, junction or other reparse point): give the directory itself",
+                    spelled("<ROOT>/home/restored")
+                ),
+            )?;
+            lacks(ours, "--- written:")
+        },
+        "backup-restore-missing-parent" => |ours, _| {
+            refused_with(
+                ours,
+                &format!(
+                    "restore target {}: its parent {} is not a directory that exists (ws makes only the target itself)",
+                    spelled("<ROOT>/home/not/yet/restored"),
+                    spelled("<ROOT>/home/not/yet")
+                ),
+            )?;
+            lacks(ours, "--- written:")
+        },
+        "backup-restore-extended-form" => |ours, _| {
+            refused_with(
+                ours,
+                "restore target \\\\\\\\?\\\\<ROOT>\\\\home\\\\restored: an extended or device path",
+            )?;
+            lacks(ours, "--- written:")
+        },
+        // --- backup: verify (L14, L18, O.3, O.5) ---
+        "backup-verify-read-only" => |ours, record| {
+            // A restored tree of read-only files and directories: removed all the same (a
+            // file unlinked, its mode untouched; only the tree's directories opened up).
+            if ours != record {
+                return Err("not the record".into());
+            }
+            exit(ours, 0)?;
+            has(ours, PASSED)?;
+            lacks(ours, "ws: kept")
+        },
+        "backup-verify-hard-link" => |ours, record| {
+            // Nothing outside the tree is changed: the Python made `home/outside` 0700.
+            exit(ours, 0)?;
+            has(ours, PASSED)?;
+            has(record, "--- changed: home/outside")?;
+            lacks(ours, "--- changed: home/outside")?;
+            same_section(ours, record, "made by the stand-in for mise while it ran")
+        },
+        "backup-verify-interrupted" => |ours, record| {
+            interrupted(ours, "mise", true)?;
+            lacks(ours, "Restore check passed")?;
+            lacks(ours, "--- written: tmp/")?;
+            same_call(ours, record, "mise")
+        },
+        _ if case.departs.is_empty() => return Expect::Record,
+        other => panic!("{other}: a departure from its record with no check of its own"),
+    })
+}
+
+/// Every case, the binary run in the same closed world and compared with the Python's
+/// record as the owner's decisions have it.
+#[test]
+fn the_binary_does_as_the_records_say() {
+    let Some(python) = python() else {
+        return;
+    };
+    if blessing() {
+        return;
+    }
+    refuse_an_unsupported_machine(python);
+    #[cfg(unix)]
+    refuse_a_long_temporary_directory();
+    let mut wrong = Vec::new();
+    for case in CASES.iter().filter(|case| here(case)) {
+        let ours = without_asking_for_restic(&observe(case, Side::Rust));
+        let record = std::fs::read_to_string(record_of(case))
+            .map(|text| text.replace("\r\n", "\n"))
+            .unwrap_or_else(|_| format!("(no record at {})", record_of(case).display()));
+        let record = as_the_binary_calls_restic(&repository_in_the_environment(&record));
+        let result = match rust_expectation(case) {
+            Expect::Record if ours == record => Ok(()),
+            Expect::Record => Err("not the record".to_string()),
+            Expect::Decided(check) => check(&ours, &record),
+        };
+        if let Err(why) = result {
+            wrong.push(format!(
+                "{}: {why}\n--- the binary\n{ours}--- the record\n{record}",
+                case.name
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of the cases:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+// --- the binary alone: what no record shows (stage 2.6a) ------------------------------------
+
+/// mise's stand-in in `world` says where the pinned restic is, as the binary asks it first.
+fn restic_pinned_by_mise(world: &World) {
+    let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
+    if !rules.contains("which --tool restic restic\t") {
+        world.write(
+            "fake/restic-path",
+            &format!("{}\n", pinned_restic(world).display()),
+        );
+        world.write(
+            "fake/mise.rules",
+            &format!("which --tool restic restic\trestic-path\t0\n{rules}"),
+        );
+    }
+}
+
+/// The binary in `world`, with `<ROOT>` in its arguments the world's path.
+fn native(world: &World, args: &[&str]) -> worlds::Seen {
+    restic_pinned_by_mise(world);
+    let args = words(args, world);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    world.binary_alone("zsh", &args)
+}
+
+/// The one call of the stand-in `tool`, or a failure naming what was seen.
+#[cfg(unix)]
+fn the_call(seen: &worlds::Seen, tool: &str) -> String {
+    // (mise is first asked where the pinned restic is: that question is set aside here.)
+    let calls = without_asking_for_restic(&seen.calls.get(tool).cloned().unwrap_or_default());
+    assert_eq!(calls.lines().count(), 1, "{tool}: {seen:#?}");
+    calls
+}
+
+/// Whether mise was asked to start anything (`exec`), its question of where the pinned
+/// restic is aside.
+fn started_through_mise(seen: &worlds::Seen) -> bool {
+    seen.calls.get("mise").is_some_and(|calls| {
+        calls
+            .lines()
+            .any(|line| line.split('\t').any(|word| word == "exec"))
+    })
+}
+
+/// The repository goes to restic in its environment, with the value the Python gave it
+/// (`~` expanded; spaces kept as they are), and in no argument list and nothing `ws` says
+/// (L20, O.1). One non-empty source only; empty values are no source.
+#[cfg(unix)]
+#[test]
+fn the_repository_reaches_restic_in_its_environment_and_in_no_argument() {
+    let values = "WSFAKE_RECORD_ENV=RESTIC_REPOSITORY,RESTIC_REPOSITORY_FILE";
+    let scenario = |name: &str, toml: Option<&'static str>, lines: &[&str]| {
+        let lines: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+        let world = World::build("repository", name, &move |world: &World| {
+            backup(world);
+            if let Some(text) = toml {
+                config(world, text);
+            }
+            let mut all: Vec<&str> = lines.iter().map(String::as_str).collect();
+            all.push(values);
+            env(world, &all);
+        });
+        let seen = native(&world, &["backup", "snapshots"]);
+        (world, seen)
+    };
+    let tail = |call: &str| call.split("\tsnapshots\t").nth(1).unwrap_or("").to_string();
+    // From the file, `~` expanded.
+    let (_world, seen) = scenario("tilde", Some("repository = '~/backups'\n"), &[]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let call = the_call(&seen, "mise");
+    assert!(
+        call.starts_with("-C\t<ROOT>/home\texec\trestic\t--\t")
+            && call.contains("\t_restic\t<ROOT>/bin/restic\tsnapshots\t"),
+        "{call}"
+    );
+    assert!(
+        tail(&call).starts_with("RESTIC_REPOSITORY=<ROOT>/home/backups\tRESTIC_REPOSITORY_FILE=\t"),
+        "{call}"
+    );
+    // From the file, spaces as they are.
+    let (_world, seen) = scenario("spaces", Some("repository = ' '\n"), &[]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(tail(&the_call(&seen, "mise")).starts_with("RESTIC_REPOSITORY= \t"));
+    // From the environment: inherited as it is; `~` expanded as the Python did.
+    let url = "rest:https://sentinel-user:sentinel-secret@example.invalid/r";
+    let (_world, seen) = scenario("url", None, &[&format!("RESTIC_REPOSITORY={url}")]);
+    let call = the_call(&seen, "mise");
+    assert!(
+        tail(&call).starts_with(&format!("RESTIC_REPOSITORY={url}\t")),
+        "{call}"
+    );
+    // (What precedes the recorded variables is the argument list.)
+    let arguments = call.split("\tRESTIC_REPOSITORY=").next().unwrap();
+    assert!(!arguments.contains("sentinel"), "{call}");
+    assert!(!seen.out.contains("sentinel") && !seen.err.contains("sentinel"));
+    let (_world, seen) = scenario("env-tilde", None, &["RESTIC_REPOSITORY=~/r"]);
+    assert!(tail(&the_call(&seen, "mise")).starts_with("RESTIC_REPOSITORY=<ROOT>/home/r\t"));
+    // A repository file: restic reads it; nothing is set for it.
+    let (_world, seen) = scenario(
+        "file",
+        Some("repository = ''\n"),
+        &["RESTIC_REPOSITORY=", "RESTIC_REPOSITORY_FILE=<ROOT>/name"],
+    );
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(
+        tail(&the_call(&seen, "mise"))
+            .starts_with("RESTIC_REPOSITORY=\tRESTIC_REPOSITORY_FILE=<ROOT>/name\t")
+    );
+    // Two sources of spaces are two sources: refused, naming them, never their values.
+    let (_world, seen) = scenario(
+        "two-blank",
+        Some("repository = ' '\n"),
+        &["RESTIC_REPOSITORY=  "],
+    );
+    assert_eq!(seen.code, 2, "{seen:#?}");
+    assert!(seen.calls.is_empty(), "{seen:#?}");
+    assert!(
+        seen.err
+            .contains("(repository in <ROOT>/cfg/backup.toml and RESTIC_REPOSITORY)")
+    );
+    // Every source empty: none.
+    let (_world, seen) = scenario(
+        "all-empty",
+        Some("repository = ''\n"),
+        &["RESTIC_REPOSITORY=", "RESTIC_REPOSITORY_FILE="],
+    );
+    assert_eq!(seen.code, 2, "{seen:#?}");
+    assert_eq!(
+        seen.err,
+        "ws: choose a repository with ws backup config, or set RESTIC_REPOSITORY\n"
+    );
+    assert!(seen.calls.is_empty());
+}
+
+/// A trailing separator does not get a link through as the final component, and a
+/// directory given with trailing separators is that directory (O.2).
+#[cfg(unix)]
+#[test]
+fn a_trailing_separator_neither_hides_a_link_nor_changes_the_destination() {
+    for target in [
+        "~/restored/",
+        "~/restored//",
+        "~/restored/.",
+        "~/./restored/./",
+    ] {
+        let world = World::build("trailing", "link", &restore_link_to_empty);
+        let seen = native(&world, &["backup", "restore", "latest", "--target", target]);
+        assert_eq!(seen.code, 2, "{target}: {seen:#?}");
+        assert!(seen.err.contains("is a link"), "{}", seen.err);
+        assert!(!started_through_mise(&seen), "{seen:#?}");
+        let world = World::build("trailing", "dir", &restore_empty);
+        let seen = native(&world, &["backup", "restore", "latest", "--target", target]);
+        assert_eq!(seen.code, 0, "{target}: {seen:#?}");
+        assert_eq!(seen.out, "Restoring into <ROOT>/home/restored\n");
+        assert!(
+            the_call(&seen, "mise")
+                .contains("\t--target\t<ROOT>/home/restored\t--overwrite\tnever\t--verify\t")
+        );
+    }
+}
+
+/// Windows: a junction is refused with a trailing separator as without one.
+#[cfg(windows)]
+#[test]
+fn a_trailing_separator_does_not_hide_a_junction() {
+    for target in ["~/restored/", "~\\restored\\"] {
+        let world = World::build("trailing", "junction", &restore_junction);
+        let seen = native(&world, &["backup", "restore", "latest", "--target", target]);
+        assert_eq!(seen.code, 2, "{target}: {seen:#?}");
+        assert!(seen.err.contains("is a link"), "{}", seen.err);
+        assert!(!started_through_mise(&seen), "{seen:#?}");
+    }
+}
+
+/// `verify`'s directory replaced while restic ran: nothing in what is there now is removed,
+/// the place is said, and a restore check that restic passed fails (O.3).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_replaced_temporary_directory_is_kept_said_and_fails_the_check() {
+    let world = World::build("replaced", "rust", &|world: &World| {
+        backup_configured(world);
+        tool_script(world, "mise", "who:mise ready linger");
+    });
+    let mut held = Held::start(world.command("zsh", &["backup", "verify"]), None, false);
+    wait_for("replaced", &mut held, |_| {
+        world.root.join("work/ready").exists()
+    });
+    let args = std::fs::read_to_string(world.root.join("work/mise-args")).unwrap();
+    let target = args
+        .lines()
+        .skip_while(|line| *line != "--target")
+        .nth(1)
+        .map(PathBuf::from)
+        .expect("the restore's target");
+    std::fs::rename(&target, target.with_extension("moved")).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("somebody else's"), "x").unwrap();
+    world.write("work/stop", "");
+    let output = held.finish("replaced");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(&format!(
+            "ws: kept {}: is no longer the directory made for this run",
+            target.display()
+        )),
+        "{err}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Restore check passed"));
+    assert!(
+        target.join("somebody else's").exists(),
+        "a replaced directory was emptied"
+    );
+    // The directory made, moved away, was emptied through its held descriptor.
+    assert!(target.with_extension("moved").is_dir());
+    assert_eq!(
+        std::fs::read_dir(target.with_extension("moved"))
+            .unwrap()
+            .count(),
+        0,
+        "the directory made was not emptied"
+    );
+}
+
+/// A tool that tidies up when interrupted is given all the time it takes, and its status is
+/// kept; nothing comes after it (no replay), and the directory goes once it has ended (O.5).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tool_that_tidies_up_on_an_interrupt_is_waited_for_and_its_status_kept() {
+    let python = python().expect("a Python");
+    for (tool, args) in [
+        ("mise", &["backup", "verify"][..]),
+        ("rr", &["debug", "check"]),
+    ] {
+        let world = World::build("tidies", tool, &|world: &World| {
+            backup_configured(world);
+            tool_script(
+                world,
+                tool,
+                &format!("who:{tool} on-int:cleanup ready linger"),
+            );
+        });
+        let mut held = Held::start(world.command("zsh", args), None, false);
+        wait_for("tidies", &mut held, |_| {
+            world.root.join("work/ready").exists()
+        });
+        signal(python, "SIGINT", held.child.id(), true);
+        let output = held.finish("tidies");
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(7), "{tool}: {out}");
+        assert!(
+            out.ends_with("cleaning 1\ncleaning 2\ncleaned\n"),
+            "{tool}: {out}"
+        );
+        assert!(!out.contains("Restore check passed"));
+        let started =
+            std::fs::read_to_string(world.root.join(format!("work/{tool}-args"))).unwrap();
+        assert!(!started.contains("replay"), "{started}");
+        let left: Vec<_> = std::fs::read_dir(world.root.join("tmp")).unwrap().collect();
+        assert!(left.is_empty(), "{tool}: its directory was left: {left:?}");
+    }
+}
+
+/// A tool that keeps the default handling of an interrupt (it sets none of its own: so a
+/// tool that inherited an ignored interrupt would go on) is ended by Ctrl-C at once: `ws`
+/// waited for it and reports 130, nothing comes after it, its directory goes. Nothing in
+/// `ws` makes the tool ignore an interrupt.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tool_with_the_default_interrupt_handling_ends_at_ctrl_c() {
+    let python = python().expect("a Python");
+    assert!(
+        !interrupts_are_ignored(),
+        "this test process ignores interrupts (a shell's background job?): what it starts \
+         inherits that, and the test could not tell"
+    );
+    for (tool, args) in [
+        ("mise", &["backup", "verify"][..]),
+        ("rr", &["debug", "check"]),
+    ] {
+        let world = World::build("default-int", tool, &|world: &World| {
+            backup_configured(world);
+            tool_script(world, tool, &format!("who:{tool} ready linger"));
+        });
+        let mut held = Held::start(world.command("zsh", args), None, false);
+        wait_for("default-int", &mut held, |_| {
+            world.root.join("work/ready").exists()
+        });
+        signal(python, "SIGINT", held.child.id(), true);
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        while held.child.try_wait().ok().flatten().is_none() && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let ended_by_itself = held.child.try_wait().ok().flatten().is_some();
+        world.write("work/stop", "");
+        let output = held.finish("default-int");
+        assert!(
+            ended_by_itself,
+            "{tool}: the tool did not end at Ctrl-C: it was given an ignored interrupt"
+        );
+        assert_eq!(output.status.code(), Some(130), "{tool}");
+        let started =
+            std::fs::read_to_string(world.root.join(format!("work/{tool}-args"))).unwrap();
+        assert!(!started.contains("replay"), "{started}");
+        let left: Vec<_> = std::fs::read_dir(world.root.join("tmp")).unwrap().collect();
+        assert!(left.is_empty(), "{tool}: its directory was left: {left:?}");
+    }
+}
+
+/// An interrupt while mise is asked where the pinned restic is, before anything is made
+/// or started (the owner's item 4 on #244): `backup verify` and `backup snapshots` (a
+/// hand-over) make no directory, start nothing, and report 130. mise's answer is held back
+/// until the test releases it, and mise ignores the interrupt (its shell too: dash would
+/// otherwise end), so the interrupt certainly comes first and mise does answer after it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interrupt_before_the_tool_starts_starts_nothing() {
+    let python = python().expect("a Python");
+    for args in [&["backup", "verify"][..], &["backup", "snapshots"]] {
+        let world = World::build("early-int", args[1], &|world: &World| {
+            backup_configured(world);
+            world.write("work/w.py", WORKLOAD);
+            let root = world.root.display().to_string();
+            assert!(!root.contains('\'') && !python.display().to_string().contains('\''));
+            let script = format!(
+                "#!/bin/sh\ntrap '' INT\nif [ \"$3\" = which ]; then\n  '{py}' '{root}/work/w.py' who:mise on-int:deaf ready linger\n  printf '%s\\n' '{root}/bin/restic'\n  exit 0\nfi\nprintf '%s\\n' \"$@\" > '{root}/work/mise-started'\n",
+                py = python.display()
+            );
+            without(world, "mise");
+            let path = world.root.join("bin").join("mise");
+            std::fs::write(&path, script).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        });
+        let mut held = Held::start(world.command("zsh", args), None, false);
+        wait_for("early-int", &mut held, |_| {
+            world.root.join("work/ready").exists()
+        });
+        signal(python, "SIGINT", held.child.id(), true);
+        world.write("work/stop", "");
+        let output = held.finish("early-int");
+        assert_eq!(
+            output.status.code(),
+            Some(130),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !world.root.join("work/mise-started").exists(),
+            "{args:?}: something was started after the interrupt"
+        );
+        let left: Vec<_> = std::fs::read_dir(world.root.join("tmp")).unwrap().collect();
+        assert!(left.is_empty(), "{args:?}: a directory was made: {left:?}");
+        release("early-int", &world);
+    }
+}
+
+/// Windows: the same, with Ctrl-C sent to a console of the test's own while mise (which
+/// ignores it, then answers) is asked where restic is: 130, and mise asked nothing else.
+#[cfg(windows)]
+#[test]
+fn an_interrupt_while_mise_is_asked_starts_nothing() {
+    for args in [&["backup", "snapshots"][..], &["backup", "verify"]] {
+        let world = World::build("early-int", args[1], &|world: &World| {
+            backup_configured(world);
+            // No rule: every call waits deaf (10 s, inside the helper's 30: room for the
+            // helper to send Ctrl-C while the first call waits), then answers with the
+            // pinned restic's path.
+            world.write(
+                "fake/mise.stdout",
+                &format!("{}\n", pinned_restic(world).display()),
+            );
+            world.write("fake/mise.deaf", "10\n");
+            world.write("work/.keep", "");
+        });
+        let output = in_a_console_of_its_own(&world, world.command("zsh", args));
+        assert_eq!(
+            output.status.code(),
+            Some(130),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let calls = std::fs::read_to_string(world.root.join("fake/mise.calls")).unwrap_or_default();
+        assert_eq!(calls.lines().count(), 1, "{args:?}: {calls}");
+        assert!(
+            calls.contains("\twhich\t--tool\trestic\trestic"),
+            "{args:?}: {calls}"
+        );
+        let left: Vec<_> = std::fs::read_dir(world.root.join("tmp")).unwrap().collect();
+        assert!(left.is_empty(), "{args:?}: a directory was made: {left:?}");
+    }
+}
+
+/// A tool killed by a signal while `ws` waits for it: 128 plus the signal, nothing after it,
+/// and its directory removed (L19).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_killed_tool_that_ws_waited_for_is_137() {
+    for (tool, args) in [
+        ("mise", &["backup", "verify"][..]),
+        ("rr", &["debug", "check"]),
+    ] {
+        let world = World::build("killed", tool, &|world: &World| {
+            backup_configured(world);
+            dies(world, tool, "KILL");
+        });
+        let seen = native(&world, args);
+        assert_eq!(seen.code, 137, "{tool}: {seen:#?}");
+        assert!(!seen.out.contains("Restore check passed"));
+        assert!(
+            !seen
+                .state
+                .keys()
+                .any(|path| path.starts_with("tmp/") && path != "tmp/"),
+            "{tool}: {seen:#?}"
+        );
+    }
+}
+
+/// `debug check` whose replay fails (its record does not show that: there the stand-in's
+/// rule matched the world's name, and the record step failed): both steps, the replay's
+/// status, the trace store removed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_whose_replay_fails_has_the_replays_status() {
+    let world = World::build("check", "replay", &|world: &World| {
+        debug(world);
+        world.write("fake/rr.rules", "replay -a\t\t4\n");
+    });
+    let seen = native(&world, &["debug", "check"]);
+    assert_eq!(seen.code, 4, "{seen:#?}");
+    let calls: Vec<&str> = seen.calls["rr"].lines().collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].starts_with("record\t-o\t<ROOT>/tmp/ws-rr-check-"));
+    assert!(calls[1].starts_with("replay\t-a\t<ROOT>/tmp/ws-rr-check-"));
+    assert!(
+        !seen
+            .state
+            .keys()
+            .any(|path| path.starts_with("tmp/") && path != "tmp/"),
+        "{seen:#?}"
+    );
+}
+
+/// A Unix socket's path of exactly 107 bytes is used; one of 108 is refused before
+/// process-compose starts or anything is made (O.6).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_socket_path_of_107_bytes_is_used_and_108_is_refused() {
+    for (length, used) in [(107usize, true), (108, false)] {
+        let world = World::build("socket", &length.to_string(), &base);
+        // <state>/services/<key>.sock: the state directory is what is left of the length.
+        let fixed = "/services/".len() + 12 + ".sock".len();
+        let root = world.root.display().to_string();
+        let pad = length - fixed - root.len() - 1;
+        assert!(
+            pad >= 1,
+            "the world's path is too long for this test: {root}"
+        );
+        let state = format!("{root}/{}", "s".repeat(pad));
+        assert_eq!(state.len() + fixed, length);
+        env(&world, &[&format!("WS_STATE_DIR={state}")]);
+        let seen = native(&world, &["services", "up"]);
+        if used {
+            assert_eq!(seen.code, 0, "{seen:#?}");
+            let call = the_call(&seen, "mise");
+            let socket = call.split('\t').nth(6).unwrap().replace("<ROOT>", &root);
+            assert_eq!(socket.len(), 107, "{call}");
+        } else {
+            assert_eq!(seen.code, 2, "{seen:#?}");
+            assert!(
+                seen.err
+                    .contains("(108 bytes), and a Unix socket's path holds at most 107"),
+                "{}",
+                seen.err
+            );
+            assert!(seen.calls.is_empty());
+            assert!(
+                !seen.state.keys().any(|path| path.ends_with("/services/")),
+                "{seen:#?}"
+            );
+        }
+    }
+}
+
+/// An older binary than the checkout pins answers `backup`, `debug` and `services` help and
+/// usage errors, which say nothing about the host, and refuses everything else before
+/// reading or starting anything.
+#[test]
+fn an_older_binary_than_the_pin_still_answers_help_and_nothing_else() {
+    let pinned = |world: &World| {
+        backup_configured(world);
+        world.stand_in("rr");
+        world.write(
+            "home/.config/mise/config.toml",
+            "[tools]\n\"github:ArrushC/workstation\" = { version = \"999.0.0\", version_prefix = \"ws-v\" }\n",
+        );
+    };
+    let release = [("WS_ASSUME_RELEASE", "1")];
+    for (args, code) in [
+        (&["backup", "--help"][..], 0),
+        (&["backup", "restore", "--help"], 0),
+        (&["backup"], 2),
+        (&["backup", "bogus"], 2),
+        (&["debug", "--help"], 0),
+        (&["debug", "bogus"], 2),
+        (&["services", "--help"], 0),
+        (&["services", "-h", "up"], 0),
+    ] {
+        let world = World::build("pin", "answered", &pinned);
+        let seen = world.binary_alone_with("zsh", args, &release);
+        assert_eq!(seen.code, code, "{args:?}: {seen:#?}");
+        assert!(seen.calls.is_empty(), "{args:?}: {seen:#?}");
+        assert!(!seen.err.contains("pin"), "{args:?}: {}", seen.err);
+    }
+    for args in [
+        &["backup", "snapshots"][..],
+        &["backup", "config"],
+        &["backup", "verify"],
+        &["debug", "check"],
+        &["services"],
+        &["services", "up", "--help"],
+    ] {
+        let world = World::build("pin", "refused", &pinned);
+        let seen = world.binary_alone_with("zsh", args, &release);
+        assert_eq!(seen.code, 1, "{args:?}: {seen:#?}");
+        assert!(
+            seen.err
+                .contains("is older than this checkout's pin 999.0.0"),
+            "{}",
+            seen.err
+        );
+        assert!(seen.calls.is_empty(), "{args:?}: {seen:#?}");
+        assert_eq!(seen.out, "");
+    }
+}
+
+/// Windows: the tool is in no job that ends it with `ws.exe` (the owner's decision O.5):
+/// `ws.exe` killed while it waits leaves the tool running, which then ends when it is done.
+#[cfg(windows)]
+#[test]
+fn a_killed_ws_leaves_the_tool_running() {
+    for args in [&["services", "up"][..], &["backup", "verify"]] {
+        let world = World::build("no-job", args[0], &|world: &World| {
+            backup_configured(world);
+            // (mise's answer to where the pinned restic is comes at once: the call that
+            // waits, and that outlives ws.exe, is the one that starts the tool.)
+            restic_pinned_by_mise(world);
+            world.write("fake/mise.deaf", "30\n");
+            world.write("work/.keep", "");
+        });
+        let mut held = Held::start(world.command("zsh", args), None, false);
+        wait_for("no-job", &mut held, |_| {
+            world.root.join("work/ready").exists()
+        });
+        // What waits is mise starting the tool, not mise answering a question.
+        let calls = std::fs::read_to_string(world.root.join("fake/mise.calls")).unwrap_or_default();
+        assert!(
+            calls
+                .lines()
+                .last()
+                .is_some_and(|line| line.split('\t').any(|word| word == "exec")),
+            "{args:?}: {calls}"
+        );
+        // The test's own child, by its handle: `ws.exe`, never the tool.
+        held.child.kill().unwrap();
+        let _ = held.child.wait();
+        let ended = world.root.join("fake").join("mise.ended");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!ended.exists(), "{args:?}: the tool ended with ws.exe");
+        world.write("work/stop", "");
+        let until = Instant::now() + std::time::Duration::from_secs(20);
+        while !ended.exists() && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&ended).unwrap_or_default().trim(),
+            "released",
+            "{args:?}: the tool did not outlive ws.exe"
+        );
+    }
+}
+
+// --- mise's environment, checked where restic is given it (the owner's item 1 on #244) --------
+
+/// A world whose mise behaves as `mise exec` does: asked `which --tool restic restic` it names the pinned
+/// restic (a stand-in in a directory of its own); asked to `exec` it puts that directory on
+/// `PATH`, sets over what it inherits what `changes` say (as a configuration's `[env]`
+/// would: `set<TAB>NAME<TAB>VALUE`, `unset<TAB>NAME`, `prepend-path<TAB>DIR`, `<ROOT>` the
+/// world's path) and runs what follows `--`: the binary's guard, which runs the restic.
+fn through_mise(world: &World, changes: &[&str]) -> PathBuf {
+    let installs = world.root.join("installs");
+    std::fs::create_dir_all(&installs).unwrap();
+    let restic = installs.join(if cfg!(windows) {
+        "restic.exe"
+    } else {
+        "restic"
+    });
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(worlds::FAKE, &restic).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(worlds::FAKE, &restic).unwrap();
+    world.write("fake/restic-path", &format!("{}\n", restic.display()));
+    let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
+    world.write(
+        "fake/mise.rules",
+        &format!("which --tool restic restic\trestic-path\t0\n{rules}"),
+    );
+    let root = world.root.display().to_string();
+    let mut lines = vec![format!("prepend-path\t{}", installs.display())];
+    lines.extend(changes.iter().map(|change| change.replace("<ROOT>", &root)));
+    world.write("fake/mise.exec-env", &(lines.join("\n") + "\n"));
+    restic
+}
+
+/// The binary's `backup snapshots` through such a mise, with these lines in the world's
+/// `env` (the values recorded are fake, and named so).
+fn snapshots_through_mise(
+    name: &str,
+    toml: Option<&'static str>,
+    env_lines: &[&str],
+    changes: &[&str],
+) -> (World, worlds::Seen) {
+    let env_lines: Vec<String> = env_lines.iter().map(|line| line.to_string()).collect();
+    let changes: Vec<String> = changes.iter().map(|line| line.to_string()).collect();
+    let world = World::build("through-mise", name, &move |world: &World| {
+        backup(world);
+        if let Some(text) = toml {
+            config(world, text);
+        }
+        let mut all: Vec<&str> = env_lines.iter().map(String::as_str).collect();
+        all.push(
+            "WSFAKE_RECORD_ENV=RESTIC_REPOSITORY,RESTIC_REPOSITORY_FILE,WS_RESTIC_INTENT,RESTIC_PASSWORD_COMMAND",
+        );
+        env(world, &all);
+        let changes: Vec<&str> = changes.iter().map(String::as_str).collect();
+        through_mise(world, &changes);
+    });
+    let args = words(&["backup", "snapshots"], &world);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let seen = world.binary_alone("zsh", &args);
+    (world, seen)
+}
+
+/// The repository mise's environment would give restic is checked in that environment
+/// itself, as restic is given it: unchanged, restic runs with it (and with whatever else
+/// mise sets); replaced, added to, exchanged, taken away or emptied, it is refused and
+/// restic is never started. Nothing said or put in an argument holds a value.
+#[test]
+fn mises_environment_is_checked_where_restic_is_given_it() {
+    let refused = |name: &str, seen: &worlds::Seen, said: &str| {
+        assert_eq!(seen.code, 2, "{name}: {seen:#?}");
+        assert!(
+            !seen.calls.contains_key("restic"),
+            "{name}: restic was started"
+        );
+        assert!(seen.err.contains(said), "{name}: {}", seen.err);
+        assert!(
+            seen.err.ends_with(": restic was not started\n"),
+            "{name}: {}",
+            seen.err
+        );
+        assert!(
+            !seen.err.contains("sentinel"),
+            "{name}: a value was shown: {}",
+            seen.err
+        );
+    };
+    let from_file = Some("repository = '<ROOT>/repository'\n");
+    // Unchanged: restic runs with it, the guard's word taken out, mise's other settings kept.
+    let (_world, seen) = snapshots_through_mise(
+        "unchanged",
+        from_file,
+        &[],
+        &["set\tRESTIC_PASSWORD_COMMAND\tsentinel-command"],
+    );
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let call = seen.calls["restic"].clone();
+    assert_eq!(call.lines().count(), 1, "{call}");
+    assert!(call.starts_with("snapshots\t"), "{call}");
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    assert!(
+        call.contains(&format!("\tRESTIC_REPOSITORY=<ROOT>{sep}repository\t"))
+            || call.contains("\tRESTIC_REPOSITORY=<ROOT>/repository\t"),
+        "{call}"
+    );
+    assert!(
+        call.contains("\tWS_RESTIC_INTENT=\t"),
+        "the guard's word reached restic: {call}"
+    );
+    assert!(
+        call.contains("\tRESTIC_PASSWORD_COMMAND=sentinel-command\t"),
+        "{call}"
+    );
+    // Replaced by mise.
+    let (_world, seen) = snapshots_through_mise(
+        "replaced",
+        from_file,
+        &[],
+        &["set\tRESTIC_REPOSITORY\tsentinel-other-repository"],
+    );
+    refused(
+        "replaced",
+        &seen,
+        "another value of RESTIC_REPOSITORY than ws chose",
+    );
+    // A second source brought in by mise.
+    let (_world, seen) = snapshots_through_mise(
+        "added",
+        from_file,
+        &[],
+        &["set\tRESTIC_REPOSITORY_FILE\t<ROOT>/sentinel-name"],
+    );
+    refused("added", &seen, "two repositories");
+    // Taken away, or emptied.
+    let (_world, seen) =
+        snapshots_through_mise("removed", from_file, &[], &["unset\tRESTIC_REPOSITORY"]);
+    refused("removed", &seen, "no repository");
+    let (_world, seen) =
+        snapshots_through_mise("emptied", from_file, &[], &["set\tRESTIC_REPOSITORY\t"]);
+    refused("emptied", &seen, "no repository");
+    // The environment's own repository: unchanged it runs (and is in no argument and in
+    // nothing said); exchanged for a repository file, refused.
+    let url = "RESTIC_REPOSITORY=rest:https://sentinel-user:sentinel-secret@example.invalid/r";
+    let (_world, seen) = snapshots_through_mise("inherited", None, &[url], &[]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let call = seen.calls["restic"].clone();
+    assert!(
+        call.starts_with("snapshots\tRESTIC_REPOSITORY=rest:https://sentinel-user"),
+        "{call}"
+    );
+    for (tool, calls) in &seen.calls {
+        let arguments: String = calls
+            .lines()
+            .map(|line| line.split("\tRESTIC_REPOSITORY=").next().unwrap_or(""))
+            .collect();
+        assert!(
+            !arguments.contains("sentinel"),
+            "{tool}'s arguments hold the repository"
+        );
+    }
+    assert!(!seen.out.contains("sentinel") && !seen.err.contains("sentinel"));
+    let (_world, seen) = snapshots_through_mise(
+        "exchanged",
+        None,
+        &[url],
+        &[
+            "unset\tRESTIC_REPOSITORY",
+            "set\tRESTIC_REPOSITORY_FILE\t<ROOT>/sentinel-name",
+        ],
+    );
+    refused(
+        "exchanged",
+        &seen,
+        "RESTIC_REPOSITORY_FILE in place of RESTIC_REPOSITORY",
+    );
+    // A repository file: unchanged it runs; its path changed by mise, refused.
+    let (_world, seen) = snapshots_through_mise(
+        "file-unchanged",
+        None,
+        &["RESTIC_REPOSITORY_FILE=<ROOT>/name"],
+        &[],
+    );
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(seen.calls["restic"].contains("\tRESTIC_REPOSITORY_FILE=<ROOT>"));
+    let (_world, seen) = snapshots_through_mise(
+        "file-changed",
+        None,
+        &["RESTIC_REPOSITORY_FILE=<ROOT>/name"],
+        &["set\tRESTIC_REPOSITORY_FILE\t<ROOT>/sentinel-other-name"],
+    );
+    refused(
+        "file-changed",
+        &seen,
+        "another value of RESTIC_REPOSITORY_FILE than ws chose",
+    );
+}
+
+/// mise is asked where the pinned restic is first, and only that restic is run: one mise
+/// puts ahead of it on `PATH` is never started, and one whose directory mise did not put on
+/// `PATH` is refused; a mise that names no restic stops everything (127).
+#[cfg(unix)]
+#[test]
+fn the_pinned_restic_is_asked_of_mise_first_and_no_other_is_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let decoy = |world: &World| {
+        world.write(
+            "decoy/restic",
+            &format!(
+                "#!/bin/sh\necho ran > '{}/decoy-ran'\n",
+                world.root.display()
+            ),
+        );
+        std::fs::set_permissions(
+            world.root.join("decoy/restic"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    };
+    let world = World::build("pinned", "decoy", &|world: &World| {
+        backup_configured(world);
+        decoy(world);
+        through_mise(world, &["prepend-path\t<ROOT>/decoy"]);
+    });
+    let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(
+        !world.root.join("decoy-ran").exists(),
+        "a restic other than the pinned one ran"
+    );
+    assert_eq!(seen.calls["restic"].lines().count(), 1);
+    let mise: Vec<&str> = seen.calls["mise"].lines().collect();
+    assert_eq!(mise.len(), 2, "{mise:?}");
+    assert!(
+        mise[0].starts_with("-C\t<ROOT>/home\twhich\t--tool\trestic\trestic\t"),
+        "{mise:?}"
+    );
+    assert!(
+        mise[1].starts_with("-C\t<ROOT>/home\texec\trestic\t--\t"),
+        "{mise:?}"
+    );
+    // mise's environment without the pinned restic's directory: refused, nothing run.
+    let world = World::build("pinned", "off-path", &|world: &World| {
+        backup_configured(world);
+        through_mise(world, &[]);
+        let changes = std::fs::read_to_string(world.root.join("fake/mise.exec-env")).unwrap();
+        let without: Vec<&str> = changes
+            .lines()
+            .filter(|line| !line.starts_with("prepend-path"))
+            .collect();
+        world.write(
+            "fake/mise.exec-env",
+            &(without.join("\n") + "\nunset\tWSFAKE_UNUSED\n"),
+        );
+    });
+    let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
+    assert_eq!(seen.code, 2, "{seen:#?}");
+    assert!(
+        seen.err.contains("is not on the PATH mise resolved"),
+        "{}",
+        seen.err
+    );
+    assert!(!seen.calls.contains_key("restic"));
+    // A mise that names no restic.
+    let world = World::build("pinned", "none", &|world: &World| {
+        backup_configured(world);
+        through_mise(world, &[]);
+        world.write("fake/mise.rules", "which --tool restic restic\t\t1\n");
+    });
+    let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
+    assert_eq!(seen.code, 127, "{seen:#?}");
+    assert!(seen.err.contains("mise names no restic"), "{}", seen.err);
+    assert_eq!(
+        seen.calls["mise"].lines().count(),
+        1,
+        "mise was asked to start something"
+    );
+}
+
+/// TOML 1.1, read by the binary itself (independent of any world's path): an escape of
+/// 1.1's in `backup.toml` is accepted and the command goes on.
+#[test]
+fn a_toml_1_1_configuration_is_read() {
+    let world = World::build("toml11", "native", &|world: &World| {
+        backup(world);
+        world.write(
+            "cfg/backup.toml",
+            "repository = \"r\\x65po\"\nexclude = [\n  'x',\n]\n",
+        );
+    });
+    let seen = native(&world, &["backup", "snapshots"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert_eq!(seen.err, "");
+    assert!(started_through_mise(&seen), "{seen:#?}");
+}
+
+/// A `backup.toml` that is there but cannot be looked at is refused (2) before anything is
+/// started, never taken for an absent one; and `backup config` does not write over it.
+#[cfg(unix)]
+#[test]
+fn a_configuration_that_cannot_be_looked_at_is_refused() {
+    let world = World::build("closed-config", "native", &|world: &World| {
+        backup_configured(world);
+        env(
+            world,
+            &["RESTIC_REPOSITORY=<ROOT>/repository-from-the-environment"],
+        );
+    });
+    restic_pinned_by_mise(&world);
+    mode(&world, "cfg", 0o000);
+    for args in [&["backup", "snapshots"][..], &["backup", "config"]] {
+        // (Run and read directly: the world's own listing cannot enter `cfg` either.)
+        let output = world.command("zsh", args).output().unwrap();
+        let err = String::from_utf8_lossy(&output.stderr)
+            .replace(&world.root.display().to_string(), "<ROOT>");
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {err}");
+        assert!(
+            err.starts_with("ws: could not look at <ROOT>/cfg/backup.toml: "),
+            "{err}"
+        );
+        let calls = std::fs::read_to_string(world.root.join("fake/mise.calls")).unwrap_or_default();
+        assert!(
+            calls.is_empty(),
+            "{args:?}: mise was asked something: {calls}"
+        );
+        assert!(
+            !world.root.join("fake/ws-test-editor.calls").exists(),
+            "{args:?}: the editor was started"
+        );
+    }
+    mode(&world, "cfg", 0o700);
+    let kept = std::fs::read_to_string(world.root.join("cfg/backup.toml")).unwrap();
+    assert!(
+        kept.starts_with("repository = "),
+        "the configuration was written over: {kept}"
+    );
 }

@@ -1,11 +1,13 @@
 //! The binary as a whole: what it answers itself, and how it hands the rest to the Python.
 
+#[path = "support/worlds.rs"]
+mod worlds;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const WS: &str = env!("CARGO_BIN_EXE_ws");
-const FAKE: &str = env!("CARGO_BIN_EXE_wsfake");
+use worlds::{FAKE, WS, World};
 
 /// A scratch directory with a stand-in `python` and a `ws.py` for it to be handed.
 struct Scratch {
@@ -107,25 +109,46 @@ fn check_repo_needs_one_directory() {
     );
 }
 
+/// A world closed off from the machine (`support/worlds.rs`) for a test of handing a
+/// command to the Python: the one command still handed over is `resume`, a workspace
+/// command, and a workspace command is started by a test only from such a world
+/// (`World::refuse_unless_isolated`). Its Python is the trap stand-in (`python-trap`).
+fn forwarding_world(name: &str) -> World {
+    World::build(name, "rust", &|world| world.write("only-world-path", ""))
+}
+
+/// The trap's calls in a world.
+fn trap_calls(world: &World) -> Vec<String> {
+    std::fs::read_to_string(world.root.join("fake").join("python-trap.calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// `command`, checked again for isolation after a test changed it, then run.
+fn run_in(world: &World, command: &mut Command) -> Output {
+    world.refuse_unless_isolated(command);
+    command.output().unwrap()
+}
+
 #[test]
 fn forwarding_passes_arguments_and_exit_code() {
-    let s = Scratch::new("forward");
-    let python = s.fake("python");
-    std::fs::write(s.dir.join("python.exit"), "7").unwrap();
-    std::fs::write(s.dir.join("python.stdout"), "from python\n").unwrap();
-    let out = run(s
-        .ws()
-        .env("WS_PYTHON", &python)
-        // (A command this binary only forwards, and no workspace command: `open` and
-        // `resume` are started by tests only from a world closed off from the machine,
-        // `tests/support/worlds.rs`.)
-        .args(["backup", "my project", "--tab"]));
+    let world = forwarding_world("forward");
+    let mut command = world.command("zsh", &["resume", "my project", "--tab"]);
+    world.write("fake/python-trap.exit", "7\n");
+    world.write("fake/python-trap.stdout", "from python\n");
+    let out = run_in(&world, &mut command);
     assert_eq!(out.status.code(), Some(7));
     assert_eq!(text(&out.stdout), "from python\n");
-    let script = s.dir.join("ws.py");
-    assert_eq!(
-        s.calls("python"),
-        [format!("{}\tbackup\tmy project\t--tab", script.display())]
+    let calls = trap_calls(&world);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with(&format!(
+            "{}\tresume\tmy project\t--tab\t",
+            world.ws_py().display()
+        )),
+        "{calls:?}"
     );
 }
 
@@ -165,15 +188,12 @@ fn search_words_usage_health_and_previews_never_start_the_python() {
 
 #[test]
 fn forwarding_sets_ws_self_and_counts_the_hand_off() {
-    let s = Scratch::new("self");
-    let python = s.fake("python");
-    let out = run(s
-        .ws()
-        .env("WS_PYTHON", &python)
-        .env("WSFAKE_RECORD_ENV", "WS_SELF,WS_DISPATCH_DEPTH")
-        .arg("backup"));
-    assert!(out.status.success());
-    let call = s.calls("python").pop().unwrap();
+    let world = forwarding_world("self");
+    let mut command = world.command("zsh", &["resume"]);
+    command.env("WSFAKE_RECORD_ENV", "WS_SELF,WS_DISPATCH_DEPTH");
+    let out = run_in(&world, &mut command);
+    assert_eq!(out.status.code(), Some(97), "{}", text(&out.stderr));
+    let call = trap_calls(&world).pop().unwrap();
     let me = std::fs::canonicalize(WS).unwrap();
     let recorded = call
         .split('\t')
@@ -185,83 +205,73 @@ fn forwarding_sets_ws_self_and_counts_the_hand_off() {
 
 #[test]
 fn a_dispatch_chain_deeper_than_eight_is_refused() {
-    let s = Scratch::new("depth");
-    let python = s.fake("python");
-    let out = run(s
-        .ws()
-        .env("WS_PYTHON", &python)
-        .env("WS_DISPATCH_DEPTH", "8")
-        .arg("backup"));
+    let world = forwarding_world("depth");
+    let mut command = world.command("zsh", &["resume"]);
+    command.env("WS_DISPATCH_DEPTH", "8");
+    let out = run_in(&world, &mut command);
     assert_eq!(out.status.code(), Some(70));
     assert!(text(&out.stderr).contains("refusing to hand a command over again"));
-    assert!(s.calls("python").is_empty());
+    assert!(trap_calls(&world).is_empty());
 }
 
 #[test]
 fn forwarding_without_python_says_so_and_exits_127() {
-    let s = Scratch::new("nopython");
-    // No WS_PYTHON, no mise and no python on PATH.
-    let out = run(s
-        .ws()
-        .env_remove("WS_PYTHON")
-        .env("PATH", s.dir.join("empty"))
-        .arg("backup"));
+    let world = forwarding_world("nopython");
+    // No WS_PYTHON, and nothing on the world's PATH: no mise to ask, no python3.
+    for name in ["mise", "mise.exe"] {
+        let _ = std::fs::remove_file(world.root.join("bin").join(name));
+    }
+    let mut command = world.command("zsh", &["resume"]);
+    command.env_remove("WS_PYTHON");
+    let out = run_in(&world, &mut command);
     assert_eq!(out.status.code(), Some(127));
     assert!(
         text(&out.stderr).contains("run mise -C ~ run update"),
         "{}",
         text(&out.stderr)
     );
+    assert!(trap_calls(&world).is_empty());
 }
 
 #[test]
 fn forwarding_without_the_script_says_so_and_exits_127() {
-    let s = Scratch::new("noscript");
-    let python = s.fake("python");
-    std::fs::remove_file(s.dir.join("ws.py")).unwrap();
-    let out = run(s.ws().env("WS_PYTHON", &python).arg("backup"));
+    let world = forwarding_world("noscript");
+    std::fs::remove_file(world.ws_py()).unwrap();
+    let mut command = world.command("zsh", &["resume"]);
+    let out = run_in(&world, &mut command);
     assert_eq!(out.status.code(), Some(127));
-    assert!(s.calls("python").is_empty());
+    assert!(trap_calls(&world).is_empty());
 }
 
 #[test]
 fn python_is_found_through_mise_for_the_home_directory() {
-    let s = Scratch::new("mise");
-    let python = s.fake("python");
-    s.fake("mise");
-    std::fs::write(s.dir.join("mise.stdout"), format!("{}\n", python.display())).unwrap();
-    let out = run(s
-        .ws()
-        .env_remove("WS_PYTHON")
-        .env("PATH", &s.dir)
-        .arg("backup"));
-    assert!(out.status.success(), "{}", text(&out.stderr));
+    let world = forwarding_world("mise");
+    let mut command = world.command("zsh", &["resume"]);
+    command.env_remove("WS_PYTHON");
+    // The world's mise answers `which` with the trap.
     let name = if cfg!(windows) { "python" } else { "python3" };
-    let home = s.dir.join("home");
+    let trap = world.root.join("bin").join(if cfg!(windows) {
+        "python-trap.exe"
+    } else {
+        "python-trap"
+    });
+    world.write("fake/python-path", &format!("{}\n", trap.display()));
+    world.write(
+        "fake/mise.rules",
+        &format!("which {name}\tpython-path\t0\n"),
+    );
+    let out = run_in(&world, &mut command);
+    assert_eq!(out.status.code(), Some(97), "{}", text(&out.stderr));
+    let calls = std::fs::read_to_string(world.root.join("fake").join("mise.calls")).unwrap();
+    let home = world.home();
     assert_eq!(
-        s.calls("mise"),
+        calls
+            .lines()
+            .map(|line| line.split("\tNO_COLOR=").next().unwrap())
+            .collect::<Vec<_>>(),
         [format!("-C\t{}\twhich\t{name}", home.display())]
     );
-    assert_eq!(s.calls("python").len(), 1);
-}
-
-#[test]
-fn home_unset_is_an_error_not_a_lookup() {
-    let s = Scratch::new("nohome");
-    let python = s.fake("python");
-    let out = run(s
-        .ws()
-        .env("WS_PYTHON", &python)
-        .env_remove("WS_FORWARD_SCRIPT")
-        .env_remove("HOME")
-        .env_remove("USERPROFILE")
-        .arg("backup"));
-    assert_eq!(out.status.code(), Some(2));
-    assert!(
-        text(&out.stderr).contains("is not set"),
-        "{}",
-        text(&out.stderr)
-    );
+    assert_eq!(trap_calls(&world).len(), 1);
 }
 
 /// Quoted names inside `NAME = ( … )` in the Python source, with `*OTHER` expanded.
@@ -309,7 +319,7 @@ fn native_commands_are_python_subcommands() {
     }
 }
 
-/// After phase 2's stage 2.3 exactly these are still the Python's: everything else it had
+/// After phase 2's stage 2.6a exactly this is still the Python's: everything else it had
 /// is native, the palette, `_preview` and the usage text included (`ROUTES`: they are not
 /// subcommands there).
 #[test]
@@ -321,7 +331,7 @@ fn the_forward_list_is_exactly_this() {
         .into_iter()
         .filter(|name| !native.contains(name.as_str()))
         .collect();
-    let want = ["backup", "debug", "resume", "services"];
+    let want = ["resume"];
     assert_eq!(
         forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
         want
@@ -347,7 +357,10 @@ fn the_forward_list_is_exactly_this() {
             "health",
             "open",
             "runs",
-            "bench"
+            "bench",
+            "backup",
+            "debug",
+            "services"
         ]
     );
     assert_eq!(ws::cli::ROUTES, ["palette", "_preview", "usage"]);
@@ -356,15 +369,12 @@ fn the_forward_list_is_exactly_this() {
 /// The Python hands back only what this binary says it runs itself.
 #[test]
 fn forwarding_names_the_native_commands() {
-    let s = Scratch::new("native-env");
-    let python = s.fake("python");
-    let out = run(s
-        .ws()
-        .env("WS_PYTHON", &python)
-        .env("WSFAKE_RECORD_ENV", "WS_NATIVE")
-        .arg("backup"));
-    assert!(out.status.success());
-    let call = s.calls("python").pop().unwrap();
+    let world = forwarding_world("native-env");
+    let mut command = world.command("zsh", &["resume"]);
+    command.env("WSFAKE_RECORD_ENV", "WS_NATIVE");
+    let out = run_in(&world, &mut command);
+    assert_eq!(out.status.code(), Some(97), "{}", text(&out.stderr));
+    let call = trap_calls(&world).pop().unwrap();
     assert!(
         call.ends_with(&format!(
             "\tWS_NATIVE={},palette,_preview,usage",

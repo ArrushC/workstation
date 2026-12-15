@@ -613,6 +613,15 @@ with `command: mise run <task>`. Each worktree has its own control socket on Lin
 stable derived port on Windows; `PC_PORT_NUM` overrides a Windows port collision. Logs are
 per worktree under `workstation/services`. Extra arguments go directly to Process Compose.
 
+From 0.1.18 `ws services` is the ws program's own, with the same socket, log and port names
+as before. Before anything starts it refuses a project directory whose path is not text, a
+control socket path longer than a Unix socket holds (107 bytes; the state directory decides
+it), and on Windows a `PC_PORT_NUM` that is not a port from 1 to 65535 in decimal digits
+(leading zeros are accepted, and the value is passed on as given). `PC_PORT_NUM` is the way to
+give a project another port: ws never picks or scans for one. On Linux ws becomes Process
+Compose (exec), so Ctrl-C, a signal sent to that process and the exit status are Process
+Compose's own; on Windows ws waits for it.
+
 **Record/replay debugging (Linux).** `rr` is an EPEL 8/9 system package, provisioned with the
 other mise system packages on hosts with sudo:
 
@@ -626,6 +635,12 @@ The check exercises recording and replay without changing kernel settings. CPU s
 performance-counter permissions and VM counter exposure determine whether rr can run on a
 host. rr owns its normal trace store and debugger behavior; options after record/replay pass
 through. See [rr's requirements](https://github.com/rr-debugger/rr#system-requirements).
+
+From 0.1.18 `ws debug` is the ws program's own. `record` and `replay` become rr (exec). `check`
+waits for rr: a Ctrl-C is rr's to handle, and once one has been seen the replay is not
+started, even if the recording finished well (the check then ends with rr's status, or 130).
+Its private trace store is removed once rr has ended; anything that could not be removed is
+named, and the check fails.
 
 **Performance history.** Hyperfine owns measurement; ws adds revision and host context:
 
@@ -682,6 +697,59 @@ configured paths stop the backup rather than silently dropping them. Restores re
 or empty target. `verify --include <path>` can limit a restore drill; temporary files are
 removed afterwards. Run `ws backup verify` from your existing scheduler for periodic restore
 checks. Snapshot pruning and scheduling remain explicit restic/system scheduler operations.
+
+From 0.1.18 `ws backup` is the ws program's own:
+
+- **The repository** comes from exactly one place: `repository` in `backup.toml`,
+  `RESTIC_REPOSITORY` or `RESTIC_REPOSITORY_FILE`. An empty value counts as not set; a value of
+  spaces counts as set and is passed on unchanged. Naming it in two places is refused, saying
+  which two (never their values). ws gives restic the repository in its environment
+  (`RESTIC_REPOSITORY`), not on its command line, which other local users can read; an
+  environment is not secret from every process either. ws never prints or records a
+  password, a password file's contents or a repository. `password_file` is still passed as
+  `--password-file <path>`. restic is started through `mise -C ~ exec`, which sets your
+  mise configuration's `[env]` over what it inherits; so ws checks the environment restic is
+  given, after mise has set it, and refuses (starting nothing) when it names another
+  repository than ws chose, a second one, or none. The restic run is the one your mise
+  configuration pins (`mise -C ~ which --tool restic restic`), never another found on `PATH`;
+  one mise has not installed is refused rather than installed.
+- **`backup.toml`** is read as TOML 1.1 (before 0.1.18, 1.0): `\e` and `\xHH` escapes, line
+  breaks and a trailing comma in inline tables, and times without seconds are accepted. A
+  file that is there but cannot be read is refused, never treated as absent; one that is not
+  valid TOML is refused with its line and column and the kind of error, never its text.
+- **`paths`** must be absolute or begin with `~` (`~/notes`); a relative one is refused
+  rather than taken from wherever ws was started.
+- **`restore --target`** may be relative (to the current directory) and may have trailing
+  separators. ws refuses: a target that is itself a symbolic link (dangling or not), a
+  junction or another reparse point; anything but an empty directory; an absent target whose
+  parent does not exist; on Windows an extended or device path (`\\?\…`, `\\.\…`: give the
+  ordinary form). It makes an absent target itself (private, and only if nothing appears
+  there first), says where links higher up the path lead (`Restoring into …`), and looks at
+  the target again just before it starts mise (mise and ws's check of mise's environment
+  then run before restic). restic still gets `--overwrite never --verify`. These checks
+  narrow, and cannot close, the window in which another process of yours could change the
+  path before restic uses it; they are not a sandbox. A restore that fails leaves what it
+  restored, and a target ws made is left; ws says it made it when ws itself then refuses,
+  not when mise, its environment check or restic fails.
+- **`verify`** restores into a new private directory of its own, removed once restic has
+  ended: links and junctions are removed as themselves, never followed, and nothing outside
+  it is changed (a read-only file is unlinked without its mode or attributes being changed,
+  so a file outside that shares it through a hard link keeps its contents and attributes).
+  Whatever cannot be removed is named (on Windows by what is left in the directory; on a
+  FAT drive read-only files are among it), and a check restic passed then fails.
+
+**Interrupts and statuses (`backup`, `services`, `debug`, 0.1.18).** The tool owns its
+shutdown: ws never ends it (before 0.1.18 it was killed a quarter of a second after
+Ctrl-C, which could leave a restic lock behind). Where ws becomes the tool (Linux: everything
+but `backup verify` and `debug check`), its status and signals are the tool's own. Where ws
+waits for it (those two, and everything on Windows), Ctrl-C reaches the tool, ws waits for it
+to finish and reports its status, or 130 if it finished with 0 after the interrupt. A
+Ctrl-C before the tool starts (while `ws backup` asks mise where restic is, say) starts
+nothing and reports 130. A tool
+ended by a signal reports 128 plus the signal; Windows statuses are kept whole; a program
+that cannot be started is named, with status 127. If ws itself is killed while it waits (by
+SIGKILL, or a termination or hang-up sent to ws alone), the tool goes on, its temporary
+directory is left where it is, and no later run removes it.
 
 ## Adding things
 

@@ -54,6 +54,14 @@
 # is checked on the PATH the cases would run with, before anything is started; the machine's
 # own herdr-core, zoxide or mise must never be what a measurement asks.
 #
+# A case of `backup`, `services` or `debug` (stage 2.6a) starts restic, process-compose or rr
+# through mise or directly. It is timed only among stand-ins (mise, restic, process-compose
+# and rr each found there or nowhere), with a scratch state and configuration directory
+# (WS_STATE_DIR, WS_CONFIG_DIR set, to directories that are there), and with no setting of
+# restic, process-compose, rr or pueue in the environment (RESTIC_*, PC_*, RR_*, _RR_*,
+# PUEUE_*): nothing a measurement starts may reach a repository, a service or a trace. A
+# case of `backup config` opens an editor and is never timed.
+#
 # A case of `runs start`, `runs rerun` or `bench run` starts a workload and writes a record:
 # it is held to the same rule (stand-ins, named and nowhere else), and also to a scratch
 # state directory (WS_STATE_DIR set, to a directory that is there). A command `runs start`
@@ -104,6 +112,7 @@ for c in "$@"; do
 done
 workspace_case=""
 workload_case=""
+tool_case=""
 for c in "$@"; do
   # The first word as the case will be run with it: split as the run splits it below.
   first=$(
@@ -120,7 +129,31 @@ for c in "$@"; do
   )
   case $first in open | resume) workspace_case=${c%%|*} ;; esac
   case "$first $second" in "runs start" | "runs rerun" | "bench run") workload_case=${c%%|*} ;; esac
+  case $first in backup | services | debug) tool_case=${c%%|*} ;; esac
+  [ "$first $second" != "backup config" ] || die "case ${c%%|*} opens an editor: it is never timed"
 done
+if [ -n "$tool_case" ]; then
+  [ -n "${WS_STATE_DIR-}" ] && [ -d "$WS_STATE_DIR" ] && [ -n "${WS_CONFIG_DIR-}" ] && [ -d "$WS_CONFIG_DIR" ] ||
+    die "case $tool_case starts restic, process-compose or rr: it is timed only with a scratch state and configuration directory (WS_STATE_DIR, WS_CONFIG_DIR) and among stand-ins (--stand-ins <their directory>)"
+  while IFS= read -r name; do
+    case $name in RESTIC_* | PC_* | RR_* | _RR_* | PUEUE_*)
+      die "case $tool_case starts restic, process-compose or rr, and $name is set: no setting of theirs may reach a measurement"
+      ;;
+    esac
+  done < <(compgen -e)
+  [ -n "$standins" ] && [ -d "$standins" ] ||
+    die "case $tool_case starts restic, process-compose or rr: it is timed only among stand-ins (--stand-ins <their directory>)"
+  standins=$(cd "$standins" && pwd -P) || die "cannot enter --stand-ins"
+  IFS=: read -r -a path_dirs <<<"$PATH:"
+  for tool in mise restic process-compose rr; do
+    for dir in "${path_dirs[@]}"; do
+      [ -n "$dir" ] || dir=.
+      [ -e "$dir/$tool" ] || continue
+      [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$standins" ] ||
+        die "case $tool_case starts restic, process-compose or rr, and $tool on PATH is $dir/$tool, not a stand-in in $standins: nothing is timed"
+    done
+  done
+fi
 if [ -n "$workload_case" ]; then
   [ -n "${WS_STATE_DIR-}" ] && [ -d "$WS_STATE_DIR" ] ||
     die "case $workload_case starts a workload and writes a record: it is timed only with a scratch state directory (WS_STATE_DIR) and among stand-ins (--stand-ins <their directory>)"

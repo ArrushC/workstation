@@ -51,6 +51,13 @@
     zoxide and mise things. A case of one is timed only among stand-ins: -StandIns names
     their directory, and hc, zellij, zoxide, mise and fzf must each be found there or
     nowhere, on the PATH the cases would run with. Checked before anything is started.
+    A case of backup, services or debug (stage 2.6a) starts restic, process-compose or rr
+    through mise or directly. It is timed only among stand-ins (mise, restic,
+    process-compose and rr each found there or nowhere), with a scratch state and
+    configuration directory (WS_STATE_DIR, WS_CONFIG_DIR set, to directories that are
+    there), and with no setting of restic, process-compose, rr or pueue in the environment
+    (RESTIC_*, PC_*, RR_*, _RR_*, PUEUE_*). A case of backup config opens an editor and is
+    never timed.
     A case of runs start, runs rerun or bench run starts a workload and writes a record:
     it is held to the same rule, and also to a scratch state directory (WS_STATE_DIR set,
     to a directory that is there). Time only a harmless command that ends by itself: the
@@ -104,6 +111,37 @@ foreach ($c in $Case) {
     $workload = ("$first $second") -in 'runs start', 'runs rerun', 'bench run'
     if ($workload -and (-not $env:WS_STATE_DIR -or -not (Test-Path -LiteralPath $env:WS_STATE_DIR -PathType Container))) {
         throw "case $caseName starts a workload and writes a record: it is timed only with a scratch state directory (WS_STATE_DIR) and among stand-ins (-StandIns <their directory>)"
+    }
+    if ("$first $second" -eq 'backup config') { throw "case $caseName opens an editor: it is never timed" }
+    if ($first -in 'backup', 'services', 'debug') {
+        $scratch = { param($dir) $dir -and (Test-Path -LiteralPath $dir -PathType Container) }
+        if (-not (& $scratch $env:WS_STATE_DIR) -or -not (& $scratch $env:WS_CONFIG_DIR)) {
+            throw "case $caseName starts restic, process-compose or rr: it is timed only with a scratch state and configuration directory (WS_STATE_DIR, WS_CONFIG_DIR) and among stand-ins (-StandIns <their directory>)"
+        }
+        foreach ($name in (Get-ChildItem env: | ForEach-Object Name)) {
+            $upper = $name.ToUpperInvariant()
+            if ($upper.StartsWith('RESTIC_') -or $upper.StartsWith('PC_') -or $upper.StartsWith('RR_') -or $upper.StartsWith('_RR_') -or $upper.StartsWith('PUEUE_')) {
+                throw "case $caseName starts restic, process-compose or rr, and $name is set: no setting of theirs may reach a measurement"
+            }
+        }
+        if (-not $StandIns -or -not (Test-Path -LiteralPath $StandIns -PathType Container)) {
+            throw "case $caseName starts restic, process-compose or rr: it is timed only among stand-ins (-StandIns <their directory>)"
+        }
+        $among = (Resolve-Path -LiteralPath $StandIns).ProviderPath.TrimEnd('\', '/')
+        $extensions = @('') + @(($env:PATHEXT -split ';') | Where-Object { $_ }) + @('.exe') | Select-Object -Unique
+        foreach ($dir in ($env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ })) {
+            $where = try { (Resolve-Path -LiteralPath $dir -ErrorAction Stop).ProviderPath.TrimEnd('\', '/') } catch { continue }
+            if ($where -eq $among) { continue }
+            foreach ($tool in 'mise', 'restic', 'process-compose', 'rr') {
+                foreach ($extension in $extensions) {
+                    $found = Join-Path $where "$tool$extension"
+                    if (Test-Path -LiteralPath $found -PathType Leaf) {
+                        throw "case $caseName starts restic, process-compose or rr, and $tool on PATH is $found, not a stand-in in ${among}: nothing is timed"
+                    }
+                }
+            }
+        }
+        continue
     }
     if ($first -notin 'open', 'resume' -and -not $workload) { continue }
     if (-not $StandIns -or -not (Test-Path -LiteralPath $StandIns -PathType Container)) {

@@ -120,6 +120,52 @@ done
 check "...and nothing was started or written" [ ! -s "$T/ws.seen" ] && [ ! -e "$T/workload-case" ]
 bench --label x --out "$T/not-workload" --runs 3 -- 'l|runs list' 'b|bench list' >/dev/null 2>&1
 check "a runs or bench case that starts nothing is not a workload case" [ $? -eq 0 ]
+# A case of backup, services or debug: stand-ins, a scratch state and configuration
+# directory, and no restic, process-compose, rr or pueue setting; backup config never.
+: >"$T/ws.seen"
+mkdir -p "$T/scratch-state" "$T/scratch-cfg"
+tools() { # <PATH> <env assignments...> -- <case>: the script's status and what it said
+  local path=$1
+  shift
+  local -a vars=()
+  while [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  shift
+  env -u WS_STATE_DIR -u WS_CONFIG_DIR HOME="$T/home" PATH="$path" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" "${vars[@]}" \
+    bash "$ROOT/scripts/ws-bench.sh" --label x --out "$T/tool-case" --runs 3 --stand-ins "$T/bin" -- "$@" 2>&1
+}
+for tool_case in 'b|backup snapshots' 's|services' 'd|debug record -- true'; do
+  out=$(tools "$T/bin:/usr/bin:/bin" -- "$tool_case")
+  check "a tool case with no scratch state or configuration directory is refused ($tool_case)" [ $? -eq 2 ] && grep -q "starts restic, process-compose or rr: it is timed only with a scratch state and configuration directory" <<<"$out"
+  out=$(tools "$T/bin:/usr/bin:/bin" WS_STATE_DIR="$T/scratch-state" -- "$tool_case")
+  check "...or with a state directory alone ($tool_case)" [ $? -eq 2 ]
+  out=$(tools "$T/bin:/usr/bin:/bin" WS_STATE_DIR="$T/scratch-state" WS_CONFIG_DIR="$T/scratch-cfg" RESTIC_PASSWORD=x -- "$tool_case")
+  check "...and with a restic setting in the environment ($tool_case)" [ $? -eq 2 ] && grep -q "and RESTIC_PASSWORD is set: no setting of theirs may reach a measurement" <<<"$out"
+  out=$(tools "$T/bin:/usr/bin:/bin" WS_STATE_DIR="$T/scratch-state" WS_CONFIG_DIR="$T/scratch-cfg" _RR_TRACE_DIR=/x -- "$tool_case")
+  check "...or an rr one ($tool_case)" [ $? -eq 2 ] && grep -q "_RR_TRACE_DIR is set" <<<"$out"
+done
+mkdir -p "$T/tools-elsewhere" && printf '#!/bin/sh\nexit 0\n' >"$T/tools-elsewhere/restic" && chmod +x "$T/tools-elsewhere/restic"
+out=$(tools "$T/bin:$T/tools-elsewhere:/usr/bin:/bin" WS_STATE_DIR="$T/scratch-state" WS_CONFIG_DIR="$T/scratch-cfg" -- 'b|backup snapshots')
+check "a tool case with restic outside the stand-ins is refused" [ $? -eq 2 ] && grep -q "restic on PATH is $T/tools-elsewhere/restic, not a stand-in" <<<"$out"
+out=$(env WS_STATE_DIR="$T/scratch-state" WS_CONFIG_DIR="$T/scratch-cfg" HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" HYPERFINE_LOG="$T/hf.log" WS_SEEN="$T/ws.seen" \
+  bash "$ROOT/scripts/ws-bench.sh" --label x --out "$T/tool-case" --runs 3 -- 's|services' 2>&1)
+check "...and one with no stand-ins named" [ $? -eq 2 ] && grep -q "timed only among stand-ins" <<<"$out"
+out=$(tools "$T/bin:/usr/bin:/bin" WS_STATE_DIR="$T/scratch-state" WS_CONFIG_DIR="$T/scratch-cfg" -- 'c|backup config')
+check "a case of backup config is never timed" [ $? -eq 2 ] && grep -q "opens an editor: it is never timed" <<<"$out"
+check "...and nothing was started or written" [ ! -s "$T/ws.seen" ] && [ ! -e "$T/tool-case" ]
+system_tool=""
+for f in /usr/bin/mise /usr/bin/restic /usr/bin/process-compose /usr/bin/rr /bin/mise /bin/restic /bin/process-compose /bin/rr; do
+  [ ! -e "$f" ] || system_tool=$f
+done
+if [ -n "$system_tool" ]; then
+  echo "  --  a tool case among stand-ins: not shown here ($system_tool is a system program, and rightly refused)"
+else
+  tools "$T/bin:/usr/bin:/bin" WS_STATE_DIR="$T/scratch-state" WS_CONFIG_DIR="$T/scratch-cfg" -- 'b|backup snapshots' >/dev/null
+  check "a tool case among stand-ins, with scratch directories, is timed" [ $? -eq 0 ]
+fi
+rm -rf "$T/tool-case"
 : >"$T/ws.seen"
 rm -f "$T/hf.log"
 mkdir -p "$T/standins-first" && cp "$T/bin/mise" "$T/standins-first/hc"

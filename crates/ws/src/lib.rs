@@ -13,4 +13,5 @@ pub mod records;
 pub mod shell;
 pub mod ui;
 pub mod version;
+pub mod workflows;
 pub mod workspace;

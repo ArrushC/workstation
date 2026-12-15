@@ -29,7 +29,8 @@
 //! appended to `<name>.made`, a line each (`path<TAB>kind<TAB>mode`), so a test can show it
 //! was there even when it is gone afterwards.
 //!
-//! Before it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
+//! After its rules (a call one of them answers is answered at once, never kept waiting) and
+//! before anything else it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
 //! interrupt), makes the file `ready` beside `WSFAKE_DIR`'s world (`work/ready`) and waits
 //! for `work/stop`, or for as many seconds as `<name>.deaf` holds (30 when it holds none);
 //! it then writes `<name>.ended` (`released`, or `at its own limit`) and goes on to answer.
@@ -47,6 +48,12 @@
 //! And when `<name>.export` exists: each line is `flag<TAB>file`, and the file is copied to
 //! the path that follows `flag` among the arguments. That is a program told on its command
 //! line where to write a report (hyperfine's `--export-json <path>`).
+//!
+//! As `mise exec` (after its rules, and only for a call holding `--`), when `<name>.exec-env`
+//! exists: the program after the first `--` is run with the words that follow it, its
+//! environment this one's changed as the file says, a line each (`set<TAB>NAME<TAB>VALUE`,
+//! `unset<TAB>NAME`, `prepend-path<TAB>DIR`), and its status is this one's: a stand-in for
+//! the environment mise's configuration sets over what it inherits.
 //!
 //! As a picker (fzf), when `<name>.pick` exists: it reads the rows on its standard input
 //! and answers as the line of `.pick` for this call says (the first line for the first
@@ -160,11 +167,6 @@ fn main() -> ExitCode {
         }
     }
 
-    #[cfg(windows)]
-    if dir.join(format!("{name}.deaf")).exists() {
-        deaf(&dir, &name);
-    }
-
     if let Ok(spawns) = std::fs::read_to_string(dir.join(format!("{name}.spawn"))) {
         for line in spawns.lines() {
             let mut words = line.split('\t');
@@ -236,6 +238,65 @@ fn main() -> ExitCode {
                 }
                 return ExitCode::from(exit.trim().parse::<u8>().unwrap_or(0));
             }
+        }
+    }
+
+    // (After the rules: a question they answer, such as where the pinned restic is, is
+    // answered at once, and only what follows waits.)
+    #[cfg(windows)]
+    if dir.join(format!("{name}.deaf")).exists() {
+        deaf(&dir, &name);
+    }
+
+    // As `mise exec` does: when `<name>.exec-env` exists, the program after the first `--`
+    // is run with the words that follow it, in this process's environment changed as that
+    // file says, a line each: `set<TAB>NAME<TAB>VALUE`, `unset<TAB>NAME`,
+    // `prepend-path<TAB>DIR`; its status is this one's. (A stand-in for the environment
+    // mise's configuration sets over what it inherits.)
+    if let Ok(changes) = std::fs::read_to_string(dir.join(format!("{name}.exec-env"))) {
+        let given: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(at) = given.iter().position(|arg| arg == "--")
+            && at + 1 < given.len()
+        {
+            let mut command = std::process::Command::new(&given[at + 1]);
+            command.args(&given[at + 2..]);
+            let mut path: Vec<PathBuf> =
+                std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+            for change in changes.lines() {
+                match change.split('\t').collect::<Vec<_>>().as_slice() {
+                    ["set", var, value] => {
+                        command.env(var, value);
+                    }
+                    ["unset", var] => {
+                        command.env_remove(var);
+                    }
+                    ["prepend-path", first] => {
+                        path.insert(0, PathBuf::from(first));
+                        command.env("PATH", std::env::join_paths(&path).unwrap_or_default());
+                    }
+                    _ => {}
+                }
+            }
+            let code = match command.status() {
+                Ok(status) => {
+                    #[cfg(unix)]
+                    let signalled = {
+                        use std::os::unix::process::ExitStatusExt;
+                        status.signal().map(|signal| 128 + signal)
+                    };
+                    #[cfg(not(unix))]
+                    let signalled: Option<i32> = None;
+                    status.code().or(signalled).unwrap_or(1)
+                }
+                Err(error) => {
+                    eprintln!("{name} (stand-in): {error}");
+                    127
+                }
+            };
+            return match u8::try_from(code) {
+                Ok(code) => ExitCode::from(code),
+                Err(_) => std::process::exit(code),
+            };
         }
     }
 

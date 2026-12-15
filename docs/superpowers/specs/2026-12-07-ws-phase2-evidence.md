@@ -6503,3 +6503,397 @@ operation is followed by stopping, preserving evidence and reporting, before any
 change). Fixture searches are scoped to the intended directory, with read-only listing kept
 apart from any deletion. Accepted records stay immutable.
 
+
+## Stage 2.6a: native `backup`, `services` and `debug`, 0.1.18 (2026-12-15)
+
+The owner authorised the implementation after #243 (plan, "2.6: the plan", M and O, items
+9 to 11). The binary runs the three commands itself; `resume` is the one command it still
+forwards. The Python is unchanged and keeps all three until stage 2.6c, for a binary that
+still forwards them and for a shell still running `ws.py` (`MOVING` in its tests).
+
+### What was built
+
+| Piece | Where |
+|---|---|
+| The argparse engine, shared: moved unchanged from `records/args.rs`, with `append`, a list default and `choices` added for the new parsers | `core/argparse.rs`; `workflows/args.rs` (backup, debug), held to the 11,080 recorded command lines (`tests/workflows.rs`) |
+| A tool handed its work: on Unix this process becomes it (exec); a step with more after it waits as the tool's parent, noting an interrupt without acting on it; on Windows both wait, and neither puts the tool in a job that ends it with `ws.exe` | `core/delegate.rs` |
+| A directory this invocation owns: made exclusively and private, its identity taken; removed only after the tool has ended and only while it is still that directory; Unix through directory descriptors (`O_NOFOLLOW`, `fstatat`, `unlinkat`, `fchmod` of the tree's own directories only); Windows with the root held open (no one can rename or delete it) and what is in it removed by std's `remove_dir_all`, which works relative to handles and follows no reparse point, deleting without changing any attribute; an absolute base, a random part in each name | `core/owned.rs` |
+| `debug`, `services`, `backup` | `workflows/{debug,services,backup}.rs` |
+| Routing: the three native, their help and usage errors answered before the pin guard | `cli.rs` (`tool_command`) |
+| The measurement guard: a case of the three only among stand-ins (mise, restic, process-compose, rr), with scratch state and configuration and no tool setting; `backup config` never | `scripts/ws-bench.{sh,ps1}`, `scripts/test-ws-bench.{sh,ps1}` |
+
+### The owner's decisions, and where each is held
+
+| Decision | Held by |
+|---|---|
+| O.1, L11: one non-empty repository source; spaces a value; more than one refused by name | `backup::choose` (unit test); records `backup-repository-*`; `the_repository_reaches_restic_in_its_environment_and_in_no_argument` |
+| L20: the repository in restic's environment, never its arguments; nothing secret said | records (with `--repo` taken out); the value test above (`~` expanded, spaces kept, a URL with user information inherited and in no argument or message); `a_toml_error_shows_none_of_the_file` |
+| L21, O.4: native TOML wording, status 2, no text of the file; TOML 1.1 documented | records `backup-config-malformed`, `-toml-1-1`; `the_toml_1_1_forms_the_readme_names_are_read` |
+| L12: relative backup paths refused | record `backup-run-relative-path` |
+| O.2, L13: restore targets | records `backup-restore-*` (links, a dangling link, a junction, the extended form, a missing parent, relative, trailing separator, a link above, absent made 0700, the destination said); `a_trailing_separator_neither_hides_a_link_nor_changes_the_destination`, `a_trailing_separator_does_not_hide_a_junction`; unit tests `an_absent_target_is_made_exclusively`, `a_target_changed_after_it_was_checked_is_refused`, `only_a_plain_empty_directory_or_nothing_is_a_target`, `an_extended_or_device_form_is_refused` |
+| O.3, L14: the owned directory's removal | `core::owned` unit tests (a replaced root, a root that became a link, a link never followed, directories closed to their owner, an external hard link's contents and mode unchanged; on Windows a read-only hard link kept and said); records `backup-verify-read-only`, `-hard-link`; `a_replaced_temporary_directory_is_kept_said_and_fails_the_check` |
+| O.5, L18: interrupts | records (`*-interrupted`: the tool still running a second after the interrupt, then released; 130 under a waiting parent); `a_tool_that_tidies_up_on_an_interrupt_is_waited_for_and_its_status_kept`; `debug-check-interrupted` (no replay); on Windows `a_killed_ws_leaves_the_tool_running` |
+| L19: statuses | records (`*-tool-killed`: the tool itself ends of the signal; Windows statuses beyond 255; 127 said); `a_killed_tool_that_ws_waited_for_is_137`; `core::delegate` unit tests |
+| O.6, L16, M5: services | records (`services-port-*`, `-long-socket`, `-path-not-utf8`, keys and ports checked against the formula); `a_socket_path_of_107_bytes_is_used_and_108_is_refused`; `services` unit tests |
+| Help and usage first, no tool | records (`*-help`); `an_older_binary_than_the_pin_still_answers_help_and_nothing_else` |
+| Compatibility | `check-repo` of this tree by 0.1.18-dev and by the released 0.1.17: both operate it; the Python's tests with the dev binary (`ws-suites.sh`, nothing skipped); `resume` forwarded (`tests/cli.rs`, `forward_windows.rs`, `palette.rs`, `phase2.rs`, all from closed worlds) |
+
+### Held to the records
+
+`tools_reference.rs` runs the binary in every case's own closed world (`Side::Rust`), with
+the Python's world names, and compares its transcript with the accepted record. Where L20
+applies, the record is read with `--repo <repository>` taken out of each argument list and
+`RESTIC_REPOSITORY` present for restic (`repository_in_the_environment`). On Linux, of 110
+cases, 73 are the record exactly and 37 are marked as departing (or, for the restores, add
+the destination ws now says), each held to a check of its decision (`rust_expectation`);
+a departing case with no check of its own fails the test. Windows' 86 are held the same way
+in CI.
+
+### Found on the way
+
+- **A record that does not show what its name says.** `debug-check-replay-fails` shows the
+  record step failing with 4, not the replay: its stand-in's rule (`replay`) matched text
+  anywhere in the arguments, and the world's path, named after the case, holds "replay". The
+  record is accepted and unchanged; the binary is held to it in the same world, and the
+  replay failure is a native test (`a_check_whose_replay_fails_has_the_replays_status`, rule
+  `replay -a`).
+- **A world's socket path.** The binary refuses a socket path over 107 bytes, which a world
+  under a long temporary directory gives. The services cases' worlds are named short (their
+  records hold nothing of the name), and the test refuses a temporary directory too long for
+  them (`refuse_a_long_temporary_directory`). Locally the tests ran with a short directory
+  under the session's own temporary root, removed afterwards.
+- **Windows' one-step hand-over is a waiting parent.** It waits for the tool, so decision O.5
+  applies to it: it notes Ctrl-C as the two-step path does, and a 0 after an observed
+  interrupt is 130.
+- **`~` with no home.** The shared `discover::expand` makes `~/x` relative when the home
+  cannot be found; `backup` now refuses that (status 2) and looks the home up only for a
+  value that needs it.
+- **Tests that would have started `backup` outside a closed world.** `tests/cli.rs` and
+  `forward_windows.rs` took `backup` as their forwarded command, from a scratch directory with
+  the machine's `PATH`. With `backup` native that would have run it; they were moved to
+  closed worlds with `resume` before any of them ran. ("`HOME` unset" cannot be a closed
+  world, which has a home: it is a unit test of the forwarder.)
+- **The measurement script had no guard for these commands.** `ws-bench.{sh,ps1}` would have
+  timed `backup`, `services` and `debug` with the machine's programs; they are now refused
+  unless timed among stand-ins with scratch directories and no tool setting.
+- **A palette pick is not seen by the isolation check.** `refuse_unless_isolated` reads the
+  command line's words, so `ws` with no words that then runs a `ws backup` action is not
+  recognised. Every palette test's world is closed anyway (`World::person` writes
+  `only-world-path`); the one palette test that ran a tool command now runs `resume --help`.
+  Not changed; noted for review.
+- **This host has an `rr` of its own** (`/usr/bin/rr`, a system package). No test reaches it
+  (every world's `PATH` is its own), and the measurements left it out of theirs.
+- **Not done, deliberately:** the plan's section F once proposed that a later `verify` name
+  earlier `ws-restore-check-*` directories it finds. M4 approved removal rules without it,
+  and O.5 rules out recovery in a later run: nothing looks for earlier directories.
+
+**An unintended start on the Windows host.** To run `scripts/test-ws-bench.ps1` I used a
+path recorded in the session's scratch directory that held the Windows `pwsh.exe` (through
+WSL interop), not the Linux pwsh the suites use. Windows started PowerShell with
+`-NoProfile` and refused to load the script (execution policy: not signed), so no line of
+the test ran. The testing on that path stopped there; the evidence is kept in the session's
+scratch directory; it was not retried, and the policy was not bypassed. The test then ran
+under the Linux pwsh in WSL.
+
+### Performance (isolated, development build)
+
+Plan J's workloads, as approved (M8), with `scripts/ws-bench.sh`: a scratch world made new
+for them, stand-ins for mise, restic, process-compose and rr (each a script that exits 0),
+and on `PATH` nothing of the machine's but links to its other programs (the four left out).
+The Python, the released 0.1.17 (which forwards to it) and a release-profile build of
+0.1.18; 40 runs after 5 warm-ups, `hyperfine -N --input null --output pipe`; each side's
+output and status the same before timing. Milliseconds, mean ± σ:
+
+| Case | 0.1.18 (native) | 0.1.17 (forwards) | Python |
+|---|---|---|---|
+| `backup snapshots` | 1.7 ± 0.2 | 46.1 ± 2.2 | 49.1 ± 4.6 |
+| `debug record -- true` | 1.8 ± 0.4 | 52.1 ± 6.1 | 54.3 ± 5.6 |
+| `services` | 2.2 ± 0.5 | 48.7 ± 3.2 | 48.5 ± 4.2 |
+
+A stand-in alone takes 1.2 ± 0.4 ms, so ws's own share is about 0.5 to 1 ms (an estimate
+from independently measured means, not a measurement). 0.1.18 starts mise once fewer than
+0.1.17 (no `which python3`). Linux, 14 CPUs, kernel 6.6 (WSL).
+
+### Independent review
+
+Two reviewers at `15f0e239`, read-only, each briefed with the owner's requirements and the
+permanent safety rules (no tool, test or program started; no state changed): one on
+filesystem ownership and path validation, one on process lifecycle, credentials, the
+delegated tools and the parsers. Neither reported anything unintended. What each found, and
+what was done:
+
+| Finding | Done |
+|---|---|
+| Windows: the removal checked a directory through a handle, let it go, then walked it by path: a junction swapped in meanwhile would have been followed (and what it led to removed) | every directory is held open while it is walked, with list access and no delete sharing (an attribute-only handle takes no part in sharing), after that handle shows a directory and not a reparse point with the identity listed; tests: a junction at the top and deeper removed as itself, a held directory cannot be renamed |
+| A relative `TMPDIR`: `verify` made its directory under the current directory and restic, started by `mise -C <home>`, restored under the home, while ws said "passed" | the base is made absolute (as Python's `tempfile` makes it); test |
+| Unix module docs claimed more than holds (the root looked up by name more than once; a root deleted and remade can get its inode again; a bind mount of the same file system is entered) | said as limits |
+| Windows identity: the 64-bit index is not unique on ReFS | the 128-bit `FILE_ID_INFO`, the older call where a file system gives none |
+| A target ws made, then refused (or mise not started), is left without a word | the refusal says it is left, empty; restic's command line is made before any target |
+| A discarded removal report; names others could foresee (another user could take them first) | reported; a random part in each name |
+| Windows: ws waits for `mise.exe`, not the tool | read at the pinned tag (mise 2026.12.0, `src/cli/exec.rs`): on Windows mise installs a Ctrl-C handler that does nothing and waits for the tool (`Command::status`), so it ends after the tool: documented, nothing changed (waiting for every process would hang `services up -D`, whose daemon stays by design) |
+| mise's `[env]` sets variables over what it inherits (same source): a `RESTIC_REPOSITORY` there replaces the one ws hands restic, silently | documented (README, module); **for the owner's decision** below |
+| A second Ctrl-C during the removal would end ws half-way | the interrupt watch is held until the removal is done (`delegate::Watch`) |
+| `verify`'s directory not made: status 1 (the Python's 2) | 2 |
+| A TOML error's position sliced at a byte that might not be a character's start (a panic would show the file's text) | rounded down to a character boundary |
+| No test of a tool that keeps the default interrupt handling | `a_tool_with_the_default_interrupt_handling_ends_at_ctrl_c` |
+| argparse's "uncoloured, 80 columns" sentence lost in the move; non-Unicode words for rr now refused (N.1) | restored; said |
+
+Satisfied by their reading (each listed in their reports): no kill, time limit or job on
+the delegate path; the handler records only, is installed before the spawn and put back,
+an ignored interrupt left so; no replay after an observed cancellation; statuses; the
+repository only in restic's environment and no value in any message (TOML messages contain
+no input text, checked in the parser's source); `--password-file` as approved; ports,
+sockets, keys and logs as the Python named them; argument lists as the Python's but for
+`--repo`; help and usage before the pin; the Unix fd walk; hard links and read-only files;
+restore-target forms and checks; the stand-in and measurement guards.
+
+**A second pass** (one reviewer, at `57838c66`, the same rules; nothing unintended) found:
+
+| Finding | Done |
+|---|---|
+| Windows: a held directory cannot be renamed or deleted, but once empty it can be made a junction in place (that needs only write-attribute access, which no sharing denies), and the walk by path would then follow it | the walk by path is gone: the root is held, its identity checked through that handle, and what is in it removed by std's `remove_dir_all` (1.100.1, read at its tag: the root opened as itself, everything under it relative to its parent's handle with `OBJ_DONT_REPARSE`, deletion with POSIX semantics ignoring the read-only attribute, no attribute ever changed); the root, then empty, removed by name. A read-only hard link out of the tree is now unlinked, the file outside unchanged (test). Every attribute change on Windows is gone |
+| `debug check`: with the watch held between the steps, a Ctrl-C after the record's status was read and before the replay started would not stop the replay | the replay starts only when no interrupt has been seen by the moment it is decided (a window of microseconds before its start remains; the status is then 130) |
+| "left there, empty" can be false; nothing said when mise cannot start after the target was made | "ws made it for the restore and has left it there", on the refusal and on the failure to start mise |
+| an empty `TMPDIR` refused (Python uses `/tmp`); "as Python takes it" loose about `..` | `/tmp`; the doc says what is kept |
+| `\U` is an escape in both TOML versions (eight hex digits follow it; `sers` is not) | worded so |
+| the new interrupt test could blame `ws` when the test process ignores interrupts | it refuses to run then, saying why |
+
+### Checks
+
+| | |
+|---|---|
+| Linux | the Rust workspace, every test (26 binaries), none failed, with a short `TMPDIR`; clippy on Linux and the Windows target; the Python suites through the 0.1.18-dev binary (`ws-suites.sh`), nothing skipped; `test-ws-bench.sh` and `test-ws-bench.ps1` (Linux pwsh); the repository lint at each commit |
+| CI, first round | every job passed but Rust on Windows: the tilde test expected Unix spelling (the code is the Python's); the Windows forwarding tests, now in closed worlds, waited 30 s for a Python whose start there took about 33 s (other world-based Windows binaries already took 20 to 50 s on main); `backup config` ended its `$ editor` line with `\n` where the Python wrote `\r\n`; `backup-config-toml-1-1` on Windows is another record artifact (the world's path in the TOML string begins `C:\Users`, and `\U` begins an escape of eight hex digits in both versions, which `sers` is not, so both refuse there). Each corrected; the released 0.1.17's gate passed on AlmaLinux 8, 9 and Windows |
+| Compatibility | `check-repo` of this tree by 0.1.18-dev and by the released 0.1.17: both can operate it |
+
+### For the owner's decision
+
+**mise's `[env]` and the repository (L20).** `ws` hands restic the repository in
+`RESTIC_REPOSITORY`; restic runs under `mise -C <home> exec`, and mise sets a
+`RESTIC_REPOSITORY` named in the home's mise `[env]` over it. Where `ws` runs in a
+mise-activated shell that variable is already in its environment and two sources are
+refused; outside one (cron, an IDE) the repository from `backup.toml` would be replaced
+silently. The Python's `--repo` won over any variable. Documented now; possible: ask mise
+for its environment first (`mise -C <home> env`, presence only, never a value) and refuse a
+second source found there, at the cost of one more start of mise per backup command.
+
+### Residual limitations (documented, not closed)
+
+- The checks are made by path where the system offers nothing better: on Windows the
+  removal walks by path; on Unix the owned root is looked up by name once; a restore target
+  can change between the last look and restic's own use of it. Another process of the same
+  user could act in those windows; no other user can reach the private directory. None of
+  this is a sandbox.
+- SIGKILL, a host's shutdown and a terminal that vanishes leave the tool and its directory;
+  a termination or hang-up sent to `ws` alone while it waits does the same (by design: no
+  supervisor). Nothing recovers them later.
+- Windows identity is the 128-bit file id where the file system gives one, else the volume
+  serial number and 64-bit index.
+- The root removed by name once it is empty and its hold let go (Windows), and the root's
+  name looked up again (Unix): an empty directory, or a junction (removed as itself), put
+  there in that moment by another process of the same user is what is removed.
+- Windows: the standard library's removal stops at its first error (a file another program
+  holds open for a moment; on FAT, which has no POSIX deletion, a read-only file): tried
+  five times, 200 ms apart, then the root is kept and what is left in it said by name; the
+  entry it stopped at is not named (the system's error carries no path).
+
+**A third pass** (the same reviewer, at `4a3c8765`) confirmed the corrections (the root
+cannot be swapped, nothing under it is followed, no attribute is changed, the replay
+decision, the notes, an empty `TMPDIR`) and found that the Windows removal leaves more on
+a first error, and said the root's own refused deletion: now tried again and said as
+above, the root's expected refusal dropped from the message; README and evidence worded
+as found.
+
+## Stage 2.6a: the owner's corrections on #244 (2026-12-15)
+
+The owner reviewed #244 at `ded80906`, accepted the implementation, and asked for targeted
+corrections before its merge and the release of 0.1.18.
+
+### 1. mise's environment and the repository
+
+What was measured first, from mise 2026.12.0's source (`src/cli/exec.rs`, read at its tag):
+on Unix `mise exec` sets its resolved environment in its own process and then replaces
+itself with the program (exec); on Windows it starts the program and waits, having put in
+a Ctrl-C handler that does nothing. A program named bare is looked up by mise itself in an
+order of its own (command wrappers, then what mise added with configured `_.path` entries
+ahead of tool paths, then the inherited `PATH` less shims), not by the plain `PATH` it hands
+the program; its configured `[env]` is set over what it inherits.
+
+So restic is not started by mise directly. `ws` asks `mise -C <home> which --tool restic
+restic` for the pinned restic's path (the restic tool alone, at the version the
+configuration asks for: `--tool` with no version, by `src/cli/which.rs` at 2026.12.0; it
+installs nothing), then runs `mise -C <home> exec restic -- <ws> _restic <that path>
+<restic's arguments>`, with the repository it chose in restic's variable (where it sets
+one) and `WS_RESTIC_INTENT` (which variable, and the SHA-256 of the value; never the
+value). `_restic` is internal: in no usage text, completion or catalogue, refused without
+`WS_RESTIC_INTENT`, and it runs nothing but the restic it was named. In the environment mise
+resolved, the one restic is then given (only `WS_RESTIC_INTENT` taken out), it checks:
+
+- the repository is in the variable `ws` chose, with the same value (by SHA-256), and no
+  other non-empty source: a value mise replaced, a source it added, took away, emptied or
+  exchanged for the other is refused, status 2, restic not started; what is said names
+  variables, never values, and says mise sets its configured environment in between without
+  claiming to know what changed it;
+- the restic is the pinned one: absolute, named as restic, a file that can be run, in a
+  directory on the `PATH` mise resolved (which shows that the directory is on it, not that
+  mise put it there); never found by a search (a restic mise puts ahead of it is never
+  run).
+
+Everything else mise sets (credential helpers, restic's other variables) reaches restic
+unchanged. Unix: ws → mise → the guard → restic, each by exec, so a signal to the first pid
+is the tool's as before; Windows: each waits. Nothing is evaluated twice for the
+environment; the restic's identity is mise's own answer, and the guard holds it to the
+`PATH` it resolved. A restic mise has not installed is now refused (127) rather than
+installed by `mise exec`.
+
+Held by: `the_guard_holds_the_environment_to_the_repository_chosen` and
+`the_guard_runs_only_the_pinned_restic` (unit), and with a stand-in mise that does what
+`mise exec` does (puts the pinned restic's directory on `PATH`, sets what a case's `[env]`
+would, runs the guard): `mises_environment_is_checked_where_restic_is_given_it` (unchanged
+from the file, from the environment, and a repository file; replaced; a source added;
+removed; emptied; exchanged; a file's path changed; mise's other settings kept; no value in
+an argument or a message) and `the_pinned_restic_is_asked_of_mise_first_and_no_other_is_run`
+(a decoy restic ahead on `PATH` never runs; the pinned one off `PATH` refused; a mise that
+names none: 127). The records are read as the binary now calls restic (`<WS> _restic <the
+pinned restic>` for `restic`), the question to mise set aside and held by its own test; the
+accepted records are unchanged.
+
+### 2. The configuration
+
+`backup.toml` is absent only when nothing at all is at its path; anything that stops it
+being looked at (a directory that cannot be entered, a link that leads nowhere) is refused,
+status 2, before anything is started, so a file that cannot be read never lets the
+environment's repository be used. `backup config` writes its template only where nothing is
+there. A TOML error is "not valid TOML at line L, column C", with the kind of error only when
+the parser's message is exactly one of its fixed descriptions (toml 0.9.12, toml_parser
+1.1.7, read from their source; date and time errors as one fixed kind): never the file's
+text, nor words formed from it. Held by `a_toml_error_shows_none_of_the_file` (sixteen
+malformed files holding a fake secret: in keys, duplicate keys, values, dates, syntax),
+`a_configuration_that_cannot_be_looked_at_is_not_absent` (unit) and
+`a_configuration_that_cannot_be_looked_at_is_refused` (the binary: refused, mise asked
+nothing, the editor not started, the file not written over).
+
+### 3. The owned directory
+
+It is opened as itself when made and held until it is removed: a descriptor on Unix
+(`O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`), a handle on Windows (not inheritable; no delete
+sharing, so no one can rename or delete it). Unix: it is emptied through that descriptor,
+wherever it now is; a directory moved away and replaced, removed and made again, or replaced
+by a link at its path is never touched (refused, and said), and while the descriptor is held
+its inode cannot be given to another directory. It is removed by name only while the name
+is still it. What could not be removed from a directory that has since moved is said once,
+of its path, with how many entries there were, not as paths under a name that may now lead
+elsewhere. Windows: held for the whole run, then std's handle-relative removal, then the
+hold let go and the root deleted through a handle opened to delete, whose identity is
+checked first: another directory at the path is refused. A listing that fails is never taken
+for an empty directory. Held by the `core::owned` tests (a root moved and replaced, removed
+and made again, made a link; the descriptor not inherited; a held root that cannot be renamed
+or removed; a deletion that refuses another directory; and those before).
+
+### 4. Interrupt handling
+
+A failure to put the interrupt handling in place is an error: nothing that `ws` would wait
+for is started (`debug check`, `backup verify`, and every hand-over on Windows), and that is
+said. An interrupt `ws` was started with ignored is left so on purpose, as before. Once an
+interrupt has been seen, no step is started under that watch (the first one or a later one:
+130, with what was made removed). Every `backup` action that starts restic asks mise where
+restic is under a watch held until the hand-over (`delegate::hand_over_under`; on Unix put
+away just before `ws` becomes mise): an interrupt then (one that ends mise included) means
+nothing is made or started, 130. One that comes between the last look and the start is
+still noted, and counts as seen while the tool ran. Held by
+`no_tool_is_started_without_the_interrupt_handling` (a test's seam),
+`no_step_is_started_after_an_interrupt_was_seen` (unit),
+`an_interrupt_before_the_tool_starts_starts_nothing` (Linux, `backup verify` and `backup
+snapshots`: a real SIGINT to the binary's process group while mise's answer is held back;
+130, no directory made, mise asked to start nothing) and
+`an_interrupt_while_mise_is_asked_starts_nothing` (Windows: Ctrl-C in a console of the
+test's own). With the checks removed in a scratch copy, the Linux test fails for both
+actions.
+
+### 5. Records
+
+The two anomalies are as documented, the records unchanged; TOML 1.1 is held directly by
+`a_toml_1_1_configuration_is_read` (the binary, with no world path in the file).
+
+### 6. PowerShell on Linux
+
+PowerShell tests here start only a native Linux pwsh resolved explicitly and checked first
+(not under `/mnt`, not `.exe`, ELF, the SHA-256 recorded): a launcher in the session's
+scratch directory, and the suites' script checks that the `pwsh` on its `PATH` is that
+binary before running. The incident's evidence is kept as it was.
+
+### 7. Measurement
+
+`backup snapshots`, isolated as before (a new scratch world, stand-ins that log each start,
+the machine's programs only as links), the build before this correction against the build
+with it: 4.6 ± 1.0 ms against 6.5 ± 0.9 ms (40 runs). Process starts for one command, as
+logged: before 3 (ws, mise exec, restic); now 5 (ws, mise which, mise exec, the ws guard,
+restic). The extra time is one stand-in mise start (1.1 ± 0.2 ms) and one ws start (0.9 ±
+0.2 ms); with a real mise, its own start time once more.
+
+A test world of mine, left behind when a test failed with a directory closed (mode 000),
+was looked at, then that directory opened and the world removed: it was in the short
+temporary directory I had made, and held nothing else.
+
+### Focused review of the corrections
+
+One reviewer, given the corrections' diff (`ded80906..22bafda0`) and the owner's items, not
+my conclusions. Found, and what was done:
+
+1. `core::fs::is_executable` is false on Windows, so the guard refused every restic there.
+   Fixed before the review's report (`13031b33`): a file named `restic.exe` is the program.
+2. An interrupt that came before the first step (in `backup verify`, while mise was asked
+   where restic is; in `debug check`, before the record) was noted but did not stop the start.
+   Fixed: item 4 above.
+3. The Windows stand-in mise played deaf before answering its rules, so in
+   `a_killed_ws_leaves_the_tool_running` the call that outlived `ws.exe` was the question of
+   where restic is, not the start of the tool. Fixed: the stand-in answers its rules first,
+   that world has mise's answer, and the test asserts the waiting call is `exec`.
+4. `mise which restic` is asked of every tool in the configuration. Now `mise which --tool
+   restic restic`; the claim about the `PATH` check is narrowed to what it shows.
+5. The restore's documentation said the target is looked at again just before restic starts
+   (mise and the guard now come between), and that a target `ws` made is said to be left on
+   every failure (only on `ws`'s own refusals and a failure to start mise). Corrected in the
+   module, the README and here.
+6. The records comparison sets aside the new question to mise also for cases refused before
+   restic would start (the target's refusals): such a case's transcript has one more mise
+   call than the record. Reported here, not changed: the question is held by its own test,
+   and the accepted records stay as they are.
+7. Kept paths of a moved root were named under its original path. Fixed: item 3 above.
+8. The delegate test made its directory with `create_dir_all` at a fixed name. Now an
+   exclusively made `OwnedDir`, and the tests of the process-wide watch run one at a time.
+
+Windows CI at `13031b33` found one more, which the review had not: in `backup run`, mise's
+answer to where restic is was waited for with no Ctrl-C handler in place, so an interrupt
+then ended `ws.exe` with the console's own status (-1073741510) rather than 130
+(`the_binary_does_as_the_records_say`, case `backup-run-interrupted`, where the Windows
+stand-in played deaf on that question). Fixed with item 4's watch, held from the question to
+the hand-over for every action that starts restic.
+
+The reviewer listed files from `/` with `fd` while looking for std's source, which walked
+mounted drives under `/mnt` (a read-only listing: nothing was opened, run or changed). It is
+reported here; later briefs name the paths a search may cover.
+
+A second reviewer re-checked those fixes (`22bafda0..d4c9f00a`, read-only, searches confined
+to the worktree and the toolchain's directory) and found:
+
+- **Important.** On Unix, `hand_over_under` looked at the watch and then put it away. An
+  interrupt between the two was noted and never read, and the tool was exec'd anyway. Fixed:
+  the watch is put away first (`Watch::put_away`), and only then is what it saw read. An
+  interrupt after that has the action `ws` was started with: by default it ends `ws`, which
+  has started nothing.
+- **Nits, all fixed:**
+  - On Windows the console's handler runs on a thread of its own, so a Ctrl-C that ended
+    mise could be reported as "mise names no restic" (127). mise ended by an interrupt
+    (`STATUS_CONTROL_C_EXIT`, or SIGINT on Unix) now counts as one: 130.
+  - `restore` could make its target after an interrupt had been seen; it now looks first.
+  - A moved root's own error ("could not be listed") is kept rather than counted. When
+    the root cannot be looked at, the names are left as they are, not called moved.
+  - The Linux test's mise ignores SIGINT, so dash (ubuntu-latest's `/bin/sh`) answers after
+    the interrupt as bash does.
+  - The Windows test's stand-in waits 10 s, more room for the helper's Ctrl-C.
+  - `a_hand_over_after_an_interrupt_starts_nothing` (unit) holds the hand-over's own branch.
+    Its tool cannot be started, so a wrong start shows as 127 and never replaces the test
+    process.
+- **Noted, not changed.** A watch started while another is held would clear what the first
+  had seen. Today a process holds at most one, and the delegate's tests run one at a time.

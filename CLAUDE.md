@@ -70,7 +70,7 @@ Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
 `%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
-`scripts/ws/` (Python 3.11+ stdlib on mise's Python: `resume`, `backup`, `services`, `debug`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17); `actions.toml` is the one catalogue (palette and `wsh`).
+`scripts/ws/` (Python 3.11+ stdlib on mise's Python: `resume`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, their Python kept until stage 2.6c); `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -372,8 +372,16 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   still forwards, or hands over a route it does not have, is refused (`checkrepo::forwarding_target`);
   releases before it read only `SUBCOMMANDS`. The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
-  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to:
-  `resume`/`backup`/`services`/`debug`. `runs` and `bench` are native from 0.1.17 and their
+  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: `resume`.
+  `backup`, `services` and `debug` are native from 0.1.18 (`crates/ws/src/workflows/`: the tool
+  started through `core::delegate`, never in a kill-on-close job; a temporary directory a
+  `core::owned::OwnedDir`, removed only after the tool has ended), held to the Python's records
+  (`tools_reference.rs` `the_binary_does_as_the_records_say`); their Python stays, as `MOVING`
+  in its tests, until stage 2.6c. restic is started as `mise -C <home> exec restic -- <ws>
+  _restic <the pinned restic> …`: `_restic` is internal (no usage, completion or catalogue;
+  refused without `WS_RESTIC_INTENT`), runs only the restic `mise which --tool restic restic` named, and
+  holds the environment mise resolved to the repository ws chose (by SHA-256, never the
+  value). Never give it another program to run or turn it into a general launcher. `runs` and `bench` are native from 0.1.17 and their
   Python is gone (stage 2.5c: both in `PORTED`, no branch in `cli.py`; `history.py` keeps only
   what `resume` reads, `records` and `running`, until 2.6, and `running` asks the system only
   about a pid that is a positive JSON integer a pid can be: never coerced, never 0 or below;
@@ -436,7 +444,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   restic, process-compose, rr, pueue and the editor are the world's or nothing (on Windows also the
   starting program's and the system's directories), and no `RESTIC_*`, `PC_*`, `RR_*`, `_RR_*` or
   `PUEUE_*` setting is inherited (`INHERITED_TOOL_SETTINGS`, removed from every world). `ws-bench.{sh,ps1}` refuse an `open`/`resume` case unless
-  `--stand-ins`/`-StandIns` names where `hc`, `zellij`, `zoxide`, `mise` and `fzf` come from. A
+  `--stand-ins`/`-StandIns` names where `hc`, `zellij`, `zoxide`, `mise` and `fzf` come from, and a
+  `backup`/`services`/`debug` case unless mise, restic, process-compose and rr come from there, with
+  scratch `WS_STATE_DIR` and `WS_CONFIG_DIR` and no such tool setting (`backup config` never). A
   resolved Windows path is put as Python's `realpath` puts it (`discover::plain_windows_path`);
   `\` below the home becomes `/` on Windows only (`discover::as_posix`). A change that can affect the
   executable (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain and cargo
