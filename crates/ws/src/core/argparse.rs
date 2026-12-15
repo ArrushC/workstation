@@ -14,8 +14,12 @@
 //! the new tables need: `append` (`Does::Append`), a required option (`required` on an
 //! option), and a positional's `choices`.
 //!
+//! The texts are the pinned Python's at 80 columns, uncoloured (Python 3.14 colours help at a
+//! terminal): fixed, not wrapped to the terminal (as `ws open`'s, decided for 2.4b).
+//!
 //! One answer is this program's own (the owner's decision N.1): a word that is not
-//! Unicode is a usage error before anything else (the Python carried such a word on).
+//! Unicode is a usage error before anything else (the Python carried such a word on;
+//! so does `ws debug record --` now refuse one meant for rr).
 
 use std::ffi::OsString;
 

@@ -2794,6 +2794,18 @@ fn rust_expectation(case: &Case) -> Expect {
         },
         // TOML 1.1: `\e` is an escape, and the command goes on (documented in the README).
         "backup-config-toml-1-1" => |ours, _| {
+            // On Windows the world's path, written into the TOML string, begins `C:\Users`:
+            // `\U` is an escape of neither version, so both refuse there (the record's own
+            // artifact); `\e` itself is held by a unit test of `backup`.
+            if cfg!(windows) {
+                return refused_with(
+                    ours,
+                    &format!(
+                        "{} is not valid TOML at line 1, column ",
+                        spelled("<ROOT>/cfg/backup.toml")
+                    ),
+                );
+            }
             exit(ours, 0)?;
             has(
                 ours,
@@ -3050,7 +3062,12 @@ fn the_repository_reaches_restic_in_its_environment_and_in_no_argument() {
 #[cfg(unix)]
 #[test]
 fn a_trailing_separator_neither_hides_a_link_nor_changes_the_destination() {
-    for target in ["~/restored/", "~/restored//"] {
+    for target in [
+        "~/restored/",
+        "~/restored//",
+        "~/restored/.",
+        "~/./restored/./",
+    ] {
         let world = World::build("trailing", "link", &restore_link_to_empty);
         let seen = native(&world, &["backup", "restore", "latest", "--target", target]);
         assert_eq!(seen.code, 2, "{target}: {seen:#?}");
@@ -3153,6 +3170,47 @@ fn a_tool_that_tidies_up_on_an_interrupt_is_waited_for_and_its_status_kept() {
             "{tool}: {out}"
         );
         assert!(!out.contains("Restore check passed"));
+        let started =
+            std::fs::read_to_string(world.root.join(format!("work/{tool}-args"))).unwrap();
+        assert!(!started.contains("replay"), "{started}");
+        let left: Vec<_> = std::fs::read_dir(world.root.join("tmp")).unwrap().collect();
+        assert!(left.is_empty(), "{tool}: its directory was left: {left:?}");
+    }
+}
+
+/// A tool that keeps the default handling of an interrupt (it sets none of its own: so a
+/// tool that inherited an ignored interrupt would go on) is ended by Ctrl-C at once: `ws`
+/// waited for it and reports 130, nothing comes after it, its directory goes. Nothing in
+/// `ws` makes the tool ignore an interrupt.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tool_with_the_default_interrupt_handling_ends_at_ctrl_c() {
+    let python = python().expect("a Python");
+    for (tool, args) in [
+        ("mise", &["backup", "verify"][..]),
+        ("rr", &["debug", "check"]),
+    ] {
+        let world = World::build("default-int", tool, &|world: &World| {
+            backup_configured(world);
+            tool_script(world, tool, &format!("who:{tool} ready linger"));
+        });
+        let mut held = Held::start(world.command("zsh", args), None, false);
+        wait_for("default-int", &mut held, |_| {
+            world.root.join("work/ready").exists()
+        });
+        signal(python, "SIGINT", held.child.id(), true);
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        while held.child.try_wait().ok().flatten().is_none() && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let ended_by_itself = held.child.try_wait().ok().flatten().is_some();
+        world.write("work/stop", "");
+        let output = held.finish("default-int");
+        assert!(
+            ended_by_itself,
+            "{tool}: the tool did not end at Ctrl-C: it was given an ignored interrupt"
+        );
+        assert_eq!(output.status.code(), Some(130), "{tool}");
         let started =
             std::fs::read_to_string(world.root.join(format!("work/{tool}-args"))).unwrap();
         assert!(!started.contains("replay"), "{started}");

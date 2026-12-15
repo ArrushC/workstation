@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use super::args::{self, Parsed, Value};
-use crate::core::delegate::{self, Finished, Step};
+use crate::core::delegate::{self, Finished, Step, Watch};
 use crate::core::owned::OwnedDir;
 use crate::records::show::{self, NL};
 
@@ -76,6 +76,8 @@ fn check() -> ExitCode {
             );
         }
     };
+    // Held until the trace store is removed: a second Ctrl-C then does not stop the removal.
+    let watch = Watch::start();
     let trace = dir.path().join("trace");
     let step = |action: &str, more: &[&OsStr]| {
         let mut command = Command::new("rr");
@@ -83,7 +85,7 @@ fn check() -> ExitCode {
             .arg(action)
             .args(more)
             .env("_RR_TRACE_DIR", dir.path());
-        delegate::run_and_wait(command)
+        watch.run(command)
     };
     let recorded = step(
         "record",
@@ -93,18 +95,18 @@ fn check() -> ExitCode {
             OsStr::new("/usr/bin/true"),
         ],
     );
-    let status = match recorded {
+    let ran = match recorded {
         Ok(Finished {
             code: 0,
             interrupted: false,
         }) => step("replay", &[OsStr::new("-a"), trace.as_os_str()]),
         other => other,
     };
-    match status {
-        Ok(finished) => finish(&dir, finished.status()),
+    let status = match ran {
+        Ok(finished) => finished.status(),
         Err(Step::NotStarted(error)) => {
             show::warn(&format!("could not start rr: {error}"));
-            finish(&dir, i32::from(crate::core::process::NOT_FOUND))
+            i32::from(crate::core::process::NOT_FOUND)
         }
         Err(Step::NotWaited(error)) => {
             // rr may still be using the trace store: it is left as it is.
@@ -113,14 +115,16 @@ fn check() -> ExitCode {
                  {} is kept",
                 dir.path().display()
             ));
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
         }
-    }
-}
-
-/// rr has ended: its trace store removed, what was kept said, and the status.
-fn finish(dir: &OwnedDir, status: i32) -> ExitCode {
+    };
     let cleanup = dir.remove();
     super::report(&cleanup);
+    let status = if status == 0 && watch.seen() {
+        130
+    } else {
+        status
+    };
+    drop(watch);
     delegate::leave(super::after_cleanup(status, &cleanup))
 }

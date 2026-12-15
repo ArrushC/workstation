@@ -6,7 +6,10 @@
 //!   to this pid, the terminal's Ctrl-C and the exit status are the tool's own: there is no
 //!   separate `ws` parent. On Windows, which has no exec, this process starts the tool and
 //!   waits for it as `run_and_wait` does (so it is a waiting parent, and the same rule
-//!   applies to its status), and leaves with the tool's whole 32-bit status. Unlike
+//!   applies to its status), and leaves with the tool's whole 32-bit status. (Where the
+//!   tool is started through `mise exec`, the process waited for is mise's: on Windows the
+//!   pinned mise, 2026.12.0, installs a Ctrl-C handler that does nothing and waits for the
+//!   tool with `Command::status`, by its source, so it ends only after the tool.) Unlike
 //!   `process::hand_over`, the tool is **not** put in a job that ends it when `ws.exe`
 //!   ends: a `ws.exe` that is killed leaves the tool running, which is the tool's to
 //!   finish.
@@ -100,23 +103,42 @@ pub enum Step {
 
 /// Run `command` to its end, this process staying its parent (see the module's
 /// description).
-pub fn run_and_wait(mut command: Command) -> Result<Finished, Step> {
-    let noting = Noting::start();
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
+pub fn run_and_wait(command: Command) -> Result<Finished, Step> {
+    Watch::start().run(command)
+}
+
+/// While steps run, and afterwards while what they leave is removed: an interrupt is
+/// noted, not acted on, so a second Ctrl-C during the removal does not end this process
+/// half-way through it (the tool has ended by then). What was in place before is put
+/// back when the watch is dropped.
+pub struct Watch(Option<Noting>);
+
+impl Watch {
+    pub fn start() -> Watch {
+        Watch(Some(Noting::start()))
+    }
+
+    /// Whether an interrupt has been seen since the watch started.
+    pub fn seen(&self) -> bool {
+        SEEN.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Run `command` to its end under this watch.
+    pub fn run(&self, mut command: Command) -> Result<Finished, Step> {
+        let mut child = command.spawn().map_err(Step::NotStarted)?;
+        let waited = child.wait().map_err(Step::NotWaited)?;
+        Ok(Finished {
+            code: code_of(waited),
+            interrupted: self.seen(),
+        })
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Some(noting) = self.0.take() {
             noting.stop();
-            return Err(Step::NotStarted(error));
         }
-    };
-    let waited = child.wait();
-    let interrupted = noting.stop();
-    match waited {
-        Ok(status) => Ok(Finished {
-            code: code_of(status),
-            interrupted,
-        }),
-        Err(error) => Err(Step::NotWaited(error)),
     }
 }
 

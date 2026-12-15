@@ -35,9 +35,18 @@
 //! restic starts, the target is looked at again: still not a link, still that directory,
 //! still empty. restic then gets `--overwrite never --verify`. A restore that fails leaves
 //! the target and what was restored. What remains: between the last look and restic's own
-//! use of the path, another process of the same user could put something else there; these
-//! checks narrow that, they are not a sandbox, and `--overwrite never` does not establish
-//! that the destination is the one intended.
+//! use of the path, another process that can write there (of the same user, or of anyone
+//! the permissions of an existing target or of the directories above it let in: they are
+//! not checked) could put something else there; these checks narrow that, they are not a
+//! sandbox, and `--overwrite never` does not establish that the destination is the one
+//! intended. A target `ws` made and then refused (it changed, or has no ordinary form) is
+//! said and left, empty; so is one made when mise then cannot be started.
+//!
+//! **mise's own environment.** restic is started through `mise -C <home> exec`, and mise
+//! sets what the home's configuration names in `[env]` over what it inherits (by its
+//! source, 2026.12.0). A `RESTIC_REPOSITORY` named there replaces the one `ws` hands
+//! restic, without a word; with `RESTIC_REPOSITORY_FILE` named there restic refuses the
+//! two. `ws` sees only its own environment: name the repository in one place.
 //!
 //! **`verify`** restores into a directory of its own (`core::owned`), with `--verify`, and
 //! removes it once restic has ended (O.3). Restic's nonzero status is kept; when restic
@@ -152,7 +161,7 @@ fn config() -> ExitCode {
             return show::die(&format!("could not write {}: {error}", path.display()), 2);
         }
     }
-    match crate::ui::edit(&[path], None) {
+    match crate::ui::edit_ending(&[path], None, NL) {
         Some(status) => process::exit_code(status),
         None => ExitCode::from(process::NOT_FOUND),
     }
@@ -331,7 +340,13 @@ fn parse(path: &Path) -> Result<toml::Table, String> {
     })?;
     toml::from_str::<toml::Table>(&text).map_err(|error| {
         let at = error.span().map(|span| {
-            let before = &text[..span.start.min(text.len())];
+            // (On a character's boundary: slicing inside one would panic, and a panic's
+            // message would show the file's text.)
+            let mut start = span.start.min(text.len());
+            while !text.is_char_boundary(start) {
+                start -= 1;
+            }
+            let before = &text[..start];
             let line = before.matches('\n').count() + 1;
             let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
             format!(" at line {line}, column {column}")
@@ -424,9 +439,10 @@ fn verify(settings: &Settings, snapshot: &str, includes: &[OsString]) -> ExitCod
     let dir = match OwnedDir::make("ws-restore-check-") {
         Ok(dir) => dir,
         Err(error) => {
+            // (The Python's status for an error of the system here, as for every refusal.)
             return show::die(
                 &format!("could not make a directory for the restore check: {error}"),
-                1,
+                2,
             );
         }
     };
@@ -442,11 +458,13 @@ fn verify(settings: &Settings, snapshot: &str, includes: &[OsString]) -> ExitCod
     let command = match restic_command(settings, &more) {
         Ok(command) => command,
         Err(why) => {
-            let _ = dir.remove();
+            super::report(&dir.remove());
             return show::die(&why, 2);
         }
     };
-    let status = match delegate::run_and_wait(command) {
+    // Held until the directory is removed: a second Ctrl-C then does not stop the removal.
+    let watch = delegate::Watch::start();
+    let status = match watch.run(command) {
         Ok(finished) => finished.status(),
         Err(Step::NotStarted(error)) => {
             show::warn(&format!("could not start mise: {error}"));
@@ -463,6 +481,12 @@ fn verify(settings: &Settings, snapshot: &str, includes: &[OsString]) -> ExitCod
     };
     let cleanup = dir.remove();
     super::report(&cleanup);
+    let status = if status == 0 && watch.seen() {
+        130
+    } else {
+        status
+    };
+    drop(watch);
     if status == 0 && cleanup.complete() {
         let mut out = std::io::stdout().lock();
         let _ = write!(
@@ -476,6 +500,10 @@ fn verify(settings: &Settings, snapshot: &str, includes: &[OsString]) -> ExitCod
 
 /// `ws backup restore <snapshot> --target <t> [--include …]`.
 fn restore(settings: &Settings, snapshot: &str, target: &str, includes: &[OsString]) -> ExitCode {
+    // restic's command line is known to be makeable before a target is made for it.
+    if let Err(why) = restic_command(settings, &[]) {
+        return show::die(&why, 2);
+    }
     let checked = match Target::check(target) {
         Ok(checked) => checked,
         Err(why) => return show::die(&why, 2),
@@ -501,7 +529,7 @@ fn restore(settings: &Settings, snapshot: &str, target: &str, includes: &[OsStri
         Err(why) => return show::die(&why, 2),
     };
     if let Err(why) = checked.still_the_same() {
-        return show::die(&why, 2);
+        return show::die(&checked.left(why), 2);
     }
     delegate::hand_over(command, Path::new("mise"))
 }
@@ -513,6 +541,8 @@ pub struct Target {
     pub given: PathBuf,
     pub destination: PathBuf,
     identity: owned::Identity,
+    /// `ws` made it (it was absent).
+    made: bool,
 }
 
 impl Target {
@@ -542,7 +572,7 @@ impl Target {
         // The path's parts: a trailing separator is not one, so the final component is
         // looked at as itself (a trailing separator would make the system follow a link).
         let given: PathBuf = absolute.components().collect();
-        let identity = match given.symlink_metadata() {
+        let (identity, made_here) = match given.symlink_metadata() {
             Ok(meta) if is_link(&meta) => {
                 return Err(format!(
                     "restore target {} is a link (a symbolic link, junction or other reparse \
@@ -554,33 +584,42 @@ impl Target {
                 if !empty(&given)? {
                     return Err(NOT_NEW_OR_EMPTY.into());
                 }
-                owned::identity(&given)
-                    .map_err(|error| format!("restore target {}: {error}", given.display()))?
+                let identity = owned::identity(&given)
+                    .map_err(|error| format!("restore target {}: {error}", given.display()))?;
+                (identity, false)
             }
             Ok(_) => return Err(NOT_NEW_OR_EMPTY.into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => made(&given)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (made(&given)?, true),
             Err(error) => return Err(format!("restore target {}: {error}", given.display())),
         };
+        let left = |why: String| left_note(why, &given, made_here);
         let destination = discover::resolve(&given).ok_or_else(|| {
-            format!(
+            left(format!(
                 "restore target {}: where it leads could not be established",
                 given.display()
-            )
+            ))
         })?;
         if cfg!(windows) && destination.to_string_lossy().starts_with(r"\\?\") {
-            return Err(format!(
+            return Err(left(format!(
                 "restore target {} leads to {}, which has no ordinary Windows form",
                 given.display(),
                 destination.display()
-            ));
+            )));
         }
         let checked = Target {
             given,
             destination,
             identity,
+            made: made_here,
         };
-        checked.still_the_same()?;
+        checked.still_the_same().map_err(|why| checked.left(why))?;
         Ok(checked)
+    }
+
+    /// `why`, with a word on the target when `ws` made it for this restore: it is left,
+    /// empty (nothing is removed automatically).
+    pub fn left(&self, why: String) -> String {
+        left_note(why, &self.given, self.made)
     }
 
     /// Looked at again: the target still not a link, still the directory checked, still
@@ -620,6 +659,18 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
         }
     }
     meta.file_type().is_symlink()
+}
+
+/// `why`, and when `ws` made `target` for this restore, that it is left there, empty.
+fn left_note(why: String, target: &Path, made: bool) -> String {
+    if made {
+        format!(
+            "{why} (ws made {} for the restore; it is left there, empty)",
+            target.display()
+        )
+    } else {
+        why
+    }
 }
 
 fn empty(dir: &Path) -> Result<bool, String> {
@@ -704,9 +755,19 @@ mod tests {
             PathBuf::from(tilde_expanded_from("~", home).unwrap()),
             PathBuf::from("/h")
         );
-        // Not expanded: no home is asked for.
+        // Not expanded: no home is asked for. (`~name/x` begins with `~`, so it is written
+        // as Python writes a path: on Windows with `\`.)
         let unknown = || Err("HOME is not set".to_string());
-        for text in ["~someone/x", "rest:https://h/r", "/r"] {
+        let tilde_user = if cfg!(windows) {
+            "~someone\\x"
+        } else {
+            "~someone/x"
+        };
+        assert_eq!(
+            tilde_expanded_from("~someone/x", unknown),
+            Ok(OsString::from(tilde_user))
+        );
+        for text in ["rest:https://h/r", "/r"] {
             assert_eq!(tilde_expanded_from(text, unknown), Ok(OsString::from(text)));
         }
         // Expanded, with no home: an error, never an empty home.
@@ -853,5 +914,23 @@ mod tests {
                 "{form}: {refused}"
             );
         }
+    }
+
+    /// What the README says TOML 1.1 accepts here and the Python's TOML 1.0 refused.
+    #[test]
+    fn the_toml_1_1_forms_the_readme_names_are_read() {
+        let dir = OwnedDir::make("ws-backup-test-toml11-").unwrap();
+        let path = dir.path().join("backup.toml");
+        for (text, key) in [
+            ("repository = \"\\e[x\"\n", "repository"),
+            ("repository = \"\\x41\"\n", "repository"),
+            ("t = { a = 1,\n b = 2, }\n", "t"),
+            ("t = 07:32\n", "t"),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            let table = parse(&path).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+            assert!(table.contains_key(key), "{text:?}");
+        }
+        assert!(dir.remove().complete());
     }
 }

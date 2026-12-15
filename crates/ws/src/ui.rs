@@ -431,6 +431,12 @@ pub fn editor_argv(files: &[PathBuf], editor: Option<&str>) -> Vec<String> {
 
 /// Open the files in the editor and wait for it. `None` when it could not be started.
 pub fn edit(files: &[PathBuf], editor: Option<&str>) -> Option<ExitStatus> {
+    edit_ending(files, editor, "\n")
+}
+
+/// `edit`, its `$ <command>` line ended with `end` (`ws backup config` ends it as the
+/// Python's text stream did: `\r\n` on Windows).
+pub fn edit_ending(files: &[PathBuf], editor: Option<&str>, end: &str) -> Option<ExitStatus> {
     let argv = editor_argv(files, editor);
     {
         // A reader of the output that has gone does not stop the editor from opening.
@@ -440,7 +446,7 @@ pub fn edit(files: &[PathBuf], editor: Option<&str>) -> Option<ExitStatus> {
             "2",
             term::color_on_stdout(),
         );
-        let _ = writeln!(out, "{line}");
+        let _ = write!(out, "{line}{end}");
         let _ = out.flush();
     }
     let mut command = Command::new(&argv[0]);

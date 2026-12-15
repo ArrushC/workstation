@@ -103,8 +103,10 @@ impl Scratch {
             {
                 return text;
             }
+            // (In a closed world on a Windows runner the Python's first start was seen to
+            // take half a minute, 2026-12-15: hence two minutes, not thirty seconds.)
             assert!(
-                started.elapsed() < Duration::from_secs(30),
+                started.elapsed() < Duration::from_secs(120),
                 "the stand-in never wrote {name}"
             );
             std::thread::sleep(Duration::from_millis(50));

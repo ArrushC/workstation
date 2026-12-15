@@ -3,13 +3,18 @@
 //! O.3 (stage 2.6a).
 //!
 //! **What is owned.** The directory is made exclusively (never one that was there),
-//! private (0700 on Unix), under the system's temporary directory, and its identity is
-//! taken when it is made (device and inode on Unix; volume and file index on Windows).
-//! Nothing else is ever removed: never an older directory because of its name.
+//! private (0700 on Unix), under the system's temporary directory made absolute (a
+//! relative `TMPDIR` is taken from the current directory, as Python's `tempfile` takes it:
+//! a tool started elsewhere must be given the same place), with a name no other user can
+//! foresee (the pid and a random number), and its identity is taken when it is made
+//! (device and inode on Unix; on Windows the volume and the 128-bit file id, or the 64-bit
+//! file index where the file system has no 128-bit one). Nothing else is ever removed:
+//! never an older directory because of its name.
 //!
 //! **Removal**, only after the tool has definitely ended:
 //! - The root is opened again and its identity compared with the one taken when it was
-//!   made. If it was replaced (or is now a link), nothing is removed and that is said.
+//!   made. If it was replaced by another directory (or is now a link), nothing is removed
+//!   and that is said.
 //! - Unix: the tree is walked through directory descriptors: every directory is opened
 //!   with `O_NOFOLLOW | O_DIRECTORY` from its parent's descriptor and its identity compared
 //!   with what its parent listed, so nothing is reached through a link, whatever is
@@ -21,18 +26,26 @@
 //!   link, a hard link to a file outside the tree) is unlinked by name from its parent's
 //!   descriptor, its permissions never changed: a file outside the tree that shares it
 //!   keeps its contents and its mode.
-//! - Windows: links, junctions and other reparse points are removed as themselves, never
-//!   followed or entered. A read-only attribute is cleared only where removing needs it,
-//!   through a handle opened on the entry itself (never through a reparse point) whose
-//!   link count has just been read as one; a file with more links keeps its attribute and
-//!   is kept (that attribute is the file's outside the tree too).
+//! - Windows: every directory is held open while it is walked, with a handle that lets no
+//!   one rename or delete it (no delete sharing), after that handle has shown it to be a
+//!   directory and not a reparse point; so the path walked is the directory checked, and
+//!   no junction can be put in its place meanwhile. Links, junctions and other reparse
+//!   points are removed as themselves, never followed or entered. A read-only attribute is
+//!   cleared only where removing needs it, through a handle opened on the entry itself
+//!   (never through a reparse point) whose link count has just been read as one; a file
+//!   with more links keeps its attribute and is kept (that attribute is the file's outside
+//!   the tree too).
 //! - Whatever cannot be removed is kept, with every directory above it, and said.
 //!
-//! **Limits.** On Windows the walk is by path, checked as it goes: another process of the
-//! same user could put something else at a path between a look and what follows it (the
-//! handle-based steps above narrow that, they do not close it). On Unix the root's own
-//! path is looked up by name once (its identity then checked). This is not a sandbox. A
-//! `ws` that is killed, or a host that stops, removes nothing.
+//! **Limits.** This is not a sandbox. The root's path is looked up by name: to open it,
+//! and (Unix) to look at it again and remove it once it is empty, so an empty directory put
+//! there in that moment by another process of the same user would be removed instead.
+//! "Replaced" is judged by identity: a root deleted and made again can be given its old
+//! inode (XFS and ext4 reuse freed ones), and is then taken for itself. A mount of the same
+//! file system inside the tree (a bind mount, which needs privileges) has the tree's device
+//! and is entered. On Windows a directory is removed by name once its handle is let go
+//! (a directory removes only when empty, and a junction put there is removed as itself),
+//! and so is each file. A `ws` that is killed, or a host that stops, removes nothing.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -58,8 +71,9 @@ pub fn identity(path: &Path) -> io::Result<Identity> {
     }
     #[cfg(windows)]
     {
-        let info = windows::information(&windows::open(path, false)?)?;
-        Ok(info.identity())
+        let file = windows::open(path, false)?;
+        let info = windows::information(&file)?;
+        Ok(windows::identity_of(&file, &info))
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -92,12 +106,12 @@ impl Cleanup {
 }
 
 impl OwnedDir {
-    /// A new directory `<prefix><pid>-<n>` under the system's temporary directory, made
-    /// exclusively and private.
+    /// A new directory `<prefix><pid>-<a random number>` under the system's temporary
+    /// directory (made absolute), made exclusively and private.
     pub fn make(prefix: &str) -> io::Result<OwnedDir> {
-        let base = std::env::temp_dir();
-        for n in 0..1000u32 {
-            let path = base.join(format!("{prefix}{}-{n}", std::process::id()));
+        let base = absolute(std::env::temp_dir())?;
+        for _ in 0..1000u32 {
+            let path = base.join(format!("{prefix}{}-{}", std::process::id(), random()));
             match super::fs::make_private(&path) {
                 Ok(()) => {
                     let identity = identity(&path)?;
@@ -129,6 +143,21 @@ impl OwnedDir {
         cleanup.keep(&self.path, "no removal on this system");
         cleanup
     }
+}
+
+/// `dir` absolute: a relative one is taken from the current directory (nothing is looked
+/// up or followed).
+fn absolute(dir: PathBuf) -> io::Result<PathBuf> {
+    std::path::absolute(dir)
+}
+
+/// A number another user cannot foresee: from the keys the standard library draws from the
+/// system's random source for each thread's hash maps.
+fn random() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
 }
 
 const REPLACED: &str =
@@ -416,28 +445,42 @@ mod unix_walk {
 mod windows_walk {
     use std::path::Path;
 
-    use super::windows::{self, REPARSE_POINT};
+    use super::windows::{self, DIRECTORY, REPARSE_POINT};
     use super::{Cleanup, Identity, REPLACED};
 
     pub fn remove(root: &Path, made: Identity, cleanup: &mut Cleanup) {
-        match windows::open(root, false).and_then(|file| windows::information(&file)) {
-            Ok(info) if info.attributes & REPARSE_POINT == 0 && info.identity() == made => {}
-            Ok(_) => {
-                cleanup.keep(root, REPLACED);
+        let held = match held(root, Some(made)) {
+            Ok(held) => held,
+            Err(why) => {
+                cleanup.keep(root, why);
                 return;
             }
-            Err(error) => {
-                cleanup.keep(root, format!("could not be looked at: {error}"));
-                return;
-            }
-        }
+        };
         let before = cleanup.kept.len();
         empty(root, cleanup);
+        drop(held);
         if cleanup.kept.len() == before {
             remove_dir(root, cleanup);
         }
     }
 
+    /// `dir` held open so that no one can rename or delete it while it is walked, once
+    /// that handle has shown it to be a directory, not a reparse point, and (when given)
+    /// the one identified.
+    fn held(dir: &Path, want: Option<Identity>) -> Result<std::fs::File, String> {
+        let file = windows::hold(dir).map_err(|error| format!("could not be held: {error}"))?;
+        let info = windows::information(&file)
+            .map_err(|error| format!("could not be looked at: {error}"))?;
+        if info.attributes & REPARSE_POINT != 0 || info.attributes & DIRECTORY == 0 {
+            return Err(REPLACED.into());
+        }
+        if want.is_some_and(|want| windows::identity_of(&file, &info) != want) {
+            return Err(REPLACED.into());
+        }
+        Ok(file)
+    }
+
+    /// Remove what is in `dir`, which the caller holds.
     fn empty(dir: &Path, cleanup: &mut Cleanup) {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -454,14 +497,18 @@ mod windows_walk {
                     continue;
                 }
             };
-            let info = match windows::open(&path, false).and_then(|f| windows::information(&f)) {
-                Ok(info) => info,
+            let looked = windows::open(&path, false).and_then(|file| {
+                let info = windows::information(&file)?;
+                Ok((windows::identity_of(&file, &info), info))
+            });
+            let (identity, info) = match looked {
+                Ok(looked) => looked,
                 Err(error) => {
                     cleanup.keep(&path, format!("could not be looked at: {error}"));
                     continue;
                 }
             };
-            let is_dir = info.attributes & windows::DIRECTORY != 0;
+            let is_dir = info.attributes & DIRECTORY != 0;
             if info.attributes & REPARSE_POINT != 0 {
                 // A link, junction or other reparse point: itself goes, never what it leads
                 // to, and it is never entered.
@@ -474,8 +521,18 @@ mod windows_walk {
                     cleanup.keep(&path, format!("a link that could not be removed: {error}"));
                 }
             } else if is_dir {
+                // Entered only through a handle that holds it, and shows it is still the
+                // directory looked at.
+                let held = match held(&path, Some(identity)) {
+                    Ok(held) => held,
+                    Err(why) => {
+                        cleanup.keep(&path, why);
+                        continue;
+                    }
+                };
                 let before = cleanup.kept.len();
                 empty(&path, cleanup);
+                drop(held);
                 if cleanup.kept.len() == before {
                     remove_dir(&path, cleanup);
                 }
@@ -577,6 +634,7 @@ mod windows {
     pub const READONLY: u32 = 0x1;
     pub const DIRECTORY: u32 = 0x10;
     pub const REPARSE_POINT: u32 = 0x400;
+    const FILE_LIST_DIRECTORY: u32 = 0x1;
     const FILE_READ_ATTRIBUTES: u32 = 0x80;
     const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -598,9 +656,60 @@ mod windows {
         index_low: u32,
     }
 
+    /// `FILE_ID_INFO`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileIdInfo {
+        volume: u64,
+        id: [u8; 16],
+    }
+    /// `FileIdInfo` of `FILE_INFO_BY_HANDLE_CLASS`.
+    const FILE_ID_INFO: i32 = 18;
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetFileInformationByHandle(file: *mut std::ffi::c_void, info: *mut ByHandle) -> i32;
+        fn GetFileInformationByHandleEx(
+            file: *mut std::ffi::c_void,
+            class: i32,
+            info: *mut std::ffi::c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    /// What a file is, through the handle on it: the volume and the 128-bit file id
+    /// (unique on ReFS too), or where the file system gives none, the 32-bit volume serial
+    /// and 64-bit index of `information`.
+    pub fn identity_of(file: &std::fs::File, info: &Information) -> Identity {
+        let mut id = FileIdInfo::default();
+        // SAFETY: a handle the caller holds open, and a struct of the size passed, which
+        // the call fills.
+        let got = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle().cast(),
+                FILE_ID_INFO,
+                (&raw mut id).cast(),
+                std::mem::size_of::<FileIdInfo>() as u32,
+            )
+        };
+        if got != 0 && id.id != [0; 16] {
+            return Identity {
+                device: id.volume,
+                file: u128::from_le_bytes(id.id),
+            };
+        }
+        info.identity()
+    }
+
+    /// A directory held so that no one can rename or delete it while the handle is open:
+    /// list access (an attribute-only handle takes no part in sharing) and no delete
+    /// sharing; a reparse point is opened as itself.
+    pub fn hold(path: &Path) -> io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+            .share_mode(0x1 | 0x2)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
     }
 
     pub struct Information {
@@ -652,8 +761,9 @@ mod windows {
     #[cfg(test)]
     mod tests {
         #[test]
-        fn the_information_struct_is_the_size_the_system_expects() {
+        fn the_information_structs_are_the_sizes_the_system_expects() {
             assert_eq!(std::mem::size_of::<super::ByHandle>(), 52);
+            assert_eq!(std::mem::size_of::<super::FileIdInfo>(), 24);
         }
     }
 }
@@ -822,5 +932,104 @@ mod tests {
         let _ = std::fs::remove_dir(owned.path());
         let _ = std::fs::remove_file(&outside);
         let _ = std::fs::remove_dir(outside_dir.path());
+    }
+
+    /// A relative temporary directory is made absolute (a tool started from elsewhere must
+    /// be given the same place); and two names are never the same guess.
+    #[test]
+    fn the_base_is_absolute_and_names_are_not_foreseeable() {
+        let base = absolute(PathBuf::from("relative-tmp")).unwrap();
+        assert!(base.is_absolute(), "{}", base.display());
+        assert!(base.ends_with("relative-tmp"));
+        assert_ne!(random(), random());
+        let owned = OwnedDir::make("ws-owned-test-name-").unwrap();
+        let name = owned
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let tail = name.strip_prefix("ws-owned-test-name-").unwrap();
+        let (pid, number) = tail.split_once('-').unwrap();
+        assert_eq!(pid, std::process::id().to_string());
+        assert!(number.bytes().all(|b| b.is_ascii_digit()), "{name}");
+        assert!(owned.remove().complete());
+    }
+
+    /// A link further down the tree is removed as a link too.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_deeper_in_the_tree_is_never_followed() {
+        let outside_dir = OwnedDir::make("ws-owned-test-deep-outside-").unwrap();
+        std::fs::write(outside_dir.path().join("kept"), "x").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-deep-").unwrap();
+        std::fs::create_dir_all(owned.path().join("a/b")).unwrap();
+        std::os::unix::fs::symlink(outside_dir.path(), owned.path().join("a/b/away")).unwrap();
+        std::os::unix::fs::symlink(
+            outside_dir.path().join("kept"),
+            owned.path().join("a/file-away"),
+        )
+        .unwrap();
+        assert!(owned.remove().complete());
+        assert!(!owned.path().exists());
+        assert_eq!(
+            std::fs::read_to_string(outside_dir.path().join("kept")).unwrap(),
+            "x"
+        );
+        std::fs::remove_file(outside_dir.path().join("kept")).unwrap();
+        assert!(outside_dir.remove().complete());
+    }
+
+    /// Windows: a junction in the tree, at the top and deeper, is removed as itself; what it
+    /// leads to is untouched.
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_in_the_tree_is_removed_as_itself() {
+        let outside_dir = OwnedDir::make("ws-owned-test-junction-outside-").unwrap();
+        std::fs::write(outside_dir.path().join("kept"), "x").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-junction-").unwrap();
+        std::fs::create_dir_all(owned.path().join("a")).unwrap();
+        for link in [
+            owned.path().join("away"),
+            owned.path().join("a").join("away"),
+        ] {
+            let made = std::process::Command::new("cmd")
+                .arg("/c")
+                .arg("mklink")
+                .arg("/J")
+                .arg(&link)
+                .arg(outside_dir.path())
+                .output()
+                .expect("cmd starts");
+            assert!(made.status.success(), "the junction: {made:?}");
+        }
+        let cleanup = owned.remove();
+        assert!(cleanup.complete(), "{cleanup:?}");
+        assert!(!owned.path().exists());
+        assert_eq!(
+            std::fs::read_to_string(outside_dir.path().join("kept")).unwrap(),
+            "x"
+        );
+        std::fs::remove_file(outside_dir.path().join("kept")).unwrap();
+        assert!(outside_dir.remove().complete());
+    }
+
+    /// Windows: a directory held for the walk cannot be renamed (so nothing can be put in
+    /// its place) until it is let go.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_directory_cannot_be_renamed() {
+        let owned = OwnedDir::make("ws-owned-test-held-").unwrap();
+        let dir = owned.path().join("held");
+        std::fs::create_dir(&dir).unwrap();
+        let held = windows::hold(&dir).unwrap();
+        let moved = owned.path().join("moved");
+        assert!(
+            std::fs::rename(&dir, &moved).is_err(),
+            "a held directory was renamed"
+        );
+        drop(held);
+        std::fs::rename(&dir, &moved).unwrap();
+        assert!(owned.remove().complete());
     }
 }
