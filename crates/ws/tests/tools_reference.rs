@@ -42,9 +42,9 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use transcript::{
-    Held, exact, mode_words, replace, roles, settle_interpreter, signal, signal_of, wait_for,
-};
+use transcript::{Held, exact, mode_words, replace, roles, settle_interpreter, signal_of};
+#[cfg(not(windows))]
+use transcript::{signal, wait_for};
 use worlds::{Content, World};
 
 const WORKLOAD: &str = include_str!("support/records_workload.py");
@@ -63,8 +63,14 @@ enum On {
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     Run,
-    /// SIGINT to the process group of `ws` once the tool has said it is ready (Linux).
+    /// An interrupt once the tool has said it is ready: on Linux SIGINT to the process group
+    /// of `ws`, as a terminal's Ctrl-C; on Windows Ctrl-C in a console of the test's own with
+    /// no window (`wsconsole`), to every process in it and nothing outside it.
     Interrupt,
+    /// SIGTERM to `ws` alone once the tool has said it is ready (Linux).
+    Terminate,
+    /// SIGHUP to `ws` alone once the tool has said it is ready (Linux).
+    HangUp,
 }
 
 struct Case {
@@ -75,8 +81,13 @@ struct Case {
     act: Act,
     /// Started in a directory whose name is not UTF-8 (`ODD`), Linux.
     odd_cwd: bool,
-    /// What the record shows, and where it is a historical behaviour, that it is one.
+    /// What the record shows.
     note: &'static str,
+    /// Where the record is a historical behaviour an owner's decision departs from: which,
+    /// and what (the record is then not a requirement on the native code in that).
+    departs: &'static str,
+    /// Where it is a behaviour the owner has yet to decide on.
+    open: &'static str,
 }
 
 const fn case(name: &'static str, args: &'static [&'static str], setup: fn(&World)) -> Case {
@@ -88,6 +99,8 @@ const fn case(name: &'static str, args: &'static [&'static str], setup: fn(&Worl
         act: Act::Run,
         odd_cwd: false,
         note: "",
+        departs: "",
+        open: "",
     }
 }
 
@@ -106,6 +119,14 @@ impl Case {
     }
     const fn note(mut self, note: &'static str) -> Case {
         self.note = note;
+        self
+    }
+    const fn departs(mut self, departs: &'static str) -> Case {
+        self.departs = departs;
+        self
+    }
+    const fn open(mut self, open: &'static str) -> Case {
+        self.open = open;
         self
     }
 }
@@ -162,7 +183,7 @@ fn base(world: &World) {
             "WSFAKE_ESCAPE=1",
             "WSFAKE_RECORD_ENV=NO_COLOR,_RR_TRACE_DIR",
             "WSFAKE_RECORD_PRESENCE=RESTIC_REPOSITORY,RESTIC_REPOSITORY_FILE,RESTIC_PASSWORD,\
-             RESTIC_PASSWORD_FILE,RESTIC_PASSWORD_COMMAND,PC_PORT_NUM",
+             RESTIC_PASSWORD_FILE,RESTIC_PASSWORD_COMMAND,PC_PORT_NUM,_RR_TRACE_DIR",
         ],
     );
     world.project("home/projects/alpha");
@@ -180,9 +201,28 @@ fn without(world: &World, tool: &str) {
     }
 }
 
-/// A tool that ignores an interrupt and goes on until the test says so (the workload's
-/// `on-int:deaf`), standing in for `name`: what it was started with is kept beside it.
+/// A tool that ignores an interrupt and goes on until the test says so, standing in for
+/// `name`. Linux: the test's own workload (`on-int:deaf`, set before it says it is ready),
+/// started by a script that keeps what it was started with beside it and, given `--target
+/// <dir>` of a directory that is there, first leaves a partly restored file in it (with the
+/// shell's own commands: nothing of the machine's is on the world's PATH). Windows: the
+/// stand-in's `.deaf`.
 fn deaf(world: &World, name: &str) {
+    if cfg!(windows) {
+        world.write(&format!("fake/{name}.deaf"), "");
+        world.write("work/.keep", "");
+        return;
+    }
+    tool_script(world, name, &format!("who:{name} on-int:deaf ready linger"));
+}
+
+/// A tool that the system ends with `signal` as soon as it starts (Linux).
+fn dies(world: &World, name: &str, signal: &str) {
+    tool_script(world, name, &format!("who:{name} die:{signal}"));
+}
+
+/// `name` on the world's PATH as a script that runs the test's workload with `steps`.
+fn tool_script(world: &World, name: &str, steps: &str) {
     let python = python().expect("a Python");
     world.write("work/w.py", WORKLOAD);
     let root = world.root.display().to_string();
@@ -191,7 +231,9 @@ fn deaf(world: &World, name: &str) {
         "a quote in a path the stand-in's script names"
     );
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{root}/work/{name}-args'\nexec '{}' '{root}/work/w.py' who:{name} ready on-int:deaf linger\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{root}/work/{name}-args'\n\
+         prev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --target ] && [ -d \"$a\" ]; then printf 'partly restored\\n' > \"$a/partial\"; fi\n  prev=$a\ndone\n\
+         exec '{}' '{root}/work/w.py' {steps}\n",
         python.display()
     );
     without(world, name);
@@ -303,6 +345,14 @@ fn services_interrupted(world: &World) {
     base(world);
     deaf(world, "mise");
 }
+fn services_tool_killed(world: &World) {
+    base(world);
+    dies(world, "mise", "KILL");
+}
+fn services_status_large(world: &World) {
+    base(world);
+    status(world, "mise", -1_073_741_510);
+}
 
 // debug
 
@@ -332,6 +382,10 @@ fn debug_trace_store(world: &World) {
 fn debug_interrupted(world: &World) {
     base(world);
     deaf(world, "rr");
+}
+fn debug_tool_killed(world: &World) {
+    base(world);
+    dies(world, "rr", "KILL");
 }
 
 // backup
@@ -575,13 +629,51 @@ fn restore_junction(world: &World) {
         assert!(made.status.success(), "the junction: {made:?}");
     }
 }
+/// A restore that leaves something behind in its target before it fails.
+fn partly(world: &World) {
+    world.write("fake/mise.tree", "notes\tdir\t750\nnotes/a\tfile\t640\n");
+}
 fn restore_fails(world: &World) {
     backup_configured(world);
     status(world, "mise", 1);
+    partly(world);
 }
 fn verify_fails(world: &World) {
     backup_configured(world);
     status(world, "mise", 3);
+    partly(world);
+}
+fn verify_hard_link(world: &World) {
+    backup_configured(world);
+    world.write("home/outside", "a file outside the restore\n");
+    mode(world, "home/outside", 0o444);
+    world.write(
+        "fake/mise.tree",
+        "notes\tdir\t555\nnotes/outside\thardlink\thome/outside\n",
+    );
+}
+fn restore_link_above(world: &World) {
+    backup_configured(world);
+    std::fs::create_dir_all(world.root.join("home/elsewhere")).unwrap();
+    link(world, "home/via", "elsewhere");
+}
+fn restore_link_to_a_file(world: &World) {
+    backup_configured(world);
+    world.write("home/a-file", "a file\n");
+    link(world, "home/restored", "a-file");
+}
+fn run_tool_killed(world: &World) {
+    backup_configured(world);
+    dies(world, "mise", "KILL");
+}
+fn run_status_large(world: &World) {
+    backup_configured(world);
+    // What Windows gives a program ended by Ctrl-C (STATUS_CONTROL_C_EXIT).
+    status(world, "mise", -1_073_741_510);
+}
+fn verify_interrupted(world: &World) {
+    backup_configured(world);
+    deaf(world, "mise");
 }
 fn verify_read_only(world: &World) {
     backup_configured(world);
@@ -591,8 +683,13 @@ fn verify_read_only(world: &World) {
     );
 }
 
-const SERVICES_LIMIT: &str = "the Python passes the socket path on whatever its length (a Unix socket path holds 107 bytes and a terminating NUL: L16 refuses it before process-compose starts)";
-const KILLED: &str = "historical (not a native requirement, L18): the interrupt reaches the tool and ws alike; the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it, and returns 130";
+const SERVICES_LIMIT: &str = "L16, M5: the socket path is passed on whatever its length (a Unix socket path holds 107 bytes and a terminating NUL; natively refused before process-compose starts)";
+const KILLED: &str = "L18, M6: the interrupt reaches the tool and ws alike; the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it, and returns 130; natively the interrupt is the tool's, and ws waits for it";
+const PORT: &str =
+    "L16, M5: PC_PORT_NUM is passed as it is; natively it must be an explicit valid port";
+const SIGNALLED: &str = "L19, M6: a tool ended by a signal: the Python returns 256 less the signal's number (247 for a kill); natively 128 plus it (137)";
+const ABRUPT: &str = "M4 (L14), M6: what an abrupt end of ws itself leaves: the tool is not ended with it, and nothing ws made is removed";
+const SYSTEM_WORDS: &str = "the system's error as the Python words it (`[Errno N]`, a temporary file's name): proposed not held; the refusal and its status 2 are";
 
 const CASES: &[Case] = &[
     // --- services ---
@@ -626,7 +723,7 @@ const CASES: &[Case] = &[
         .note("no worktree around it: the directory itself"),
     case("services-status", &["services", "up"], services_fails),
     case("services-no-mise", &["services", "up"], services_no_mise)
-        .note("historical (L19): mise missing is 127 and nothing said"),
+        .departs("L19, M6: mise missing is 127 and nothing said; natively a program that cannot be started is said, with 127"),
     case("services-open-state", &["services", "up"], services_open_state)
         .on(On::Unix)
         .note("an existing services directory open to others is made 0700"),
@@ -635,15 +732,20 @@ const CASES: &[Case] = &[
     ),
     case("services-port-text", &["services", "up"], port_text)
         .on(On::Windows)
-        .note("historical (L16): PC_PORT_NUM is passed as it is"),
-    case("services-port-empty", &["services", "up"], port_empty).on(On::Windows),
-    case("services-port-space", &["services", "up"], port_space).on(On::Windows),
-    case("services-port-sign", &["services", "up"], port_sign).on(On::Windows),
-    case("services-port-zero-first", &["services", "up"], port_zero_first).on(On::Windows),
-    case("services-port-too-big", &["services", "up"], port_too_big).on(On::Windows),
+        .departs(PORT),
+    case("services-port-empty", &["services", "up"], port_empty)
+    .departs(PORT).on(On::Windows),
+    case("services-port-space", &["services", "up"], port_space)
+    .departs(PORT).on(On::Windows),
+    case("services-port-sign", &["services", "up"], port_sign)
+    .departs(PORT).on(On::Windows),
+    case("services-port-zero-first", &["services", "up"], port_zero_first)
+    .departs(PORT).on(On::Windows),
+    case("services-port-too-big", &["services", "up"], port_too_big)
+    .departs(PORT).on(On::Windows),
     case("services-long-socket", &["services", "up"], services_long_state)
         .on(On::Linux)
-        .note(SERVICES_LIMIT),
+        .departs(SERVICES_LIMIT),
     case(
         "services-path-not-utf8",
         &["services", "up"],
@@ -651,15 +753,15 @@ const CASES: &[Case] = &[
     )
     .on(On::Linux)
     .odd_cwd()
-    .note("historical (L16): a directory whose path is not UTF-8 stops the Python"),
+    .departs("L16, M5: a directory whose path is not UTF-8 stops the Python; natively refused"),
     case(
         "services-interrupted",
         &["services", "up"],
         services_interrupted,
     )
-    .on(On::Linux)
+    .on(On::Both)
     .act(Act::Interrupt)
-    .note(KILLED),
+    .departs(KILLED),
     // --- debug ---
     case("debug-help", &["debug", "--help"], debug),
     case("debug-nothing", &["debug"], debug),
@@ -716,7 +818,7 @@ const CASES: &[Case] = &[
         debug_trace_store,
     )
     .on(On::Linux)
-    .note("a trace store the person set is passed on to record and replay"),
+    .note("a trace store the person set is passed on to record"),
     case(
         "debug-check-trace-store",
         &["debug", "check"],
@@ -731,7 +833,7 @@ const CASES: &[Case] = &[
     )
     .on(On::Linux)
     .act(Act::Interrupt)
-    .note(KILLED),
+    .departs(KILLED),
     case(
         "debug-check-interrupted",
         &["debug", "check"],
@@ -739,7 +841,8 @@ const CASES: &[Case] = &[
     )
     .on(On::Linux)
     .act(Act::Interrupt)
-    .note("the record is interrupted; replay is never started (and see L18)"),
+    .note("the record is interrupted; replay is never started")
+    .departs(KILLED),
     // --- backup: the command line and the configuration ---
     case("backup-help", &["backup", "--help"], backup),
     case("backup-nothing", &["backup"], backup),
@@ -755,8 +858,10 @@ const CASES: &[Case] = &[
         config_editor_fails,
     ),
     case("backup-config-no-editor", &["backup", "config"], config_no_editor)
+    .departs("L19, M6: an editor that cannot be started is 127 and nothing said; natively said, with 127")
         .note("no editor named and none found: `vi`, which is nowhere"),
-    case("backup-config-closed", &["backup", "config"], config_closed).on(On::Unix),
+    case("backup-config-closed", &["backup", "config"], config_closed)
+    .open(SYSTEM_WORDS).on(On::Unix),
     case("backup-no-repository", &["backup", "snapshots"], backup),
     case(
         "backup-repository-from-file",
@@ -768,13 +873,13 @@ const CASES: &[Case] = &[
         &["backup", "snapshots"],
         repository_from_environment,
     )
-    .note("historical (L20): the environment's repository is put in the argument list"),
+    .departs("L20, M4: the environment's repository is put in the argument list"),
     case(
         "backup-repository-from-both",
         &["backup", "snapshots"],
         repository_from_both,
     )
-    .note("historical (L11): the file's repository wins, silently"),
+    .departs("L11, M4: the file's repository wins, silently; natively refused, naming both sources"),
     case(
         "backup-repository-file-only",
         &["backup", "snapshots"],
@@ -785,17 +890,19 @@ const CASES: &[Case] = &[
         &["backup", "snapshots"],
         repository_file_and_config,
     )
-    .note("historical (L11): `--repo` beside RESTIC_REPOSITORY_FILE, which restic 0.20 refuses (by its source, not observed)"),
+    .departs("L11, M4: `--repo` beside RESTIC_REPOSITORY_FILE, which restic 0.20 refuses (by its source, not observed); natively refused, naming both sources"),
     case(
         "backup-repository-both-environment",
         &["backup", "snapshots"],
         repository_both_environment,
-    ),
+    )
+    .departs("L11, M4: two non-empty sources of a repository in the environment; natively refused, naming both"),
     case(
         "backup-repository-empty-in-file",
         &["backup", "snapshots"],
         repository_empty_in_file,
-    ),
+    )
+    .open("L11, M4: whether an empty `repository` in the file counts as a source"),
     case(
         "backup-repository-empty-environment",
         &["backup", "snapshots"],
@@ -844,7 +951,8 @@ const CASES: &[Case] = &[
         "backup-config-a-directory",
         &["backup", "snapshots"],
         config_a_directory,
-    ),
+    )
+    .open(SYSTEM_WORDS),
     case("backup-credentials", &["backup", "snapshots"], credentials)
         .note("fake credentials in the environment: where they went"),
     case(
@@ -881,7 +989,7 @@ const CASES: &[Case] = &[
     ),
     case("backup-run-status", &["backup", "run"], run_fails),
     case("backup-run-no-mise", &["backup", "run"], run_no_mise)
-        .note("historical (L19): mise missing is 127 and nothing said"),
+        .departs("L19, M6: mise missing is 127 and nothing said; natively a program that cannot be started is said, with 127"),
     case("backup-run-no-paths", &["backup", "run"], run_no_paths),
     case("backup-run-missing-path", &["backup", "run"], run_missing_path),
     case(
@@ -889,7 +997,7 @@ const CASES: &[Case] = &[
         &["backup", "run"],
         run_relative_path,
     )
-    .note("historical (L12): a relative path is taken from the current directory"),
+    .departs("L12, M4: a relative path is taken from the current directory; natively refused"),
     case("backup-run-linked-path", &["backup", "run"], run_linked_path)
         .on(On::Unix)
         .note("a path through a link is given to restic resolved"),
@@ -899,15 +1007,16 @@ const CASES: &[Case] = &[
         &["backup", "run"],
         run_interrupted,
     )
-    .on(On::Linux)
+    .on(On::Both)
     .act(Act::Interrupt)
-    .note(KILLED),
+    .departs(KILLED),
     // --- backup: restore and verify ---
     case(
         "backup-restore-absent",
         &["backup", "restore", "latest", "--target", "~/restored"],
         backup_configured,
-    ),
+    )
+    .departs("L13, M4: natively ws creates an absent target itself (its parent existing), private and exclusively"),
     case(
         "backup-restore-empty",
         &["backup", "restore", "latest", "--target", "~/restored"],
@@ -929,12 +1038,13 @@ const CASES: &[Case] = &[
         restore_link_to_empty,
     )
     .on(On::Unix)
-    .note("historical (L13): a link is followed, and the restore goes where it points"),
+    .departs("L13, M4: a link is followed, and the restore goes where it points; natively refused"),
     case(
         "backup-restore-link-to-full",
         &["backup", "restore", "latest", "--target", "~/restored"],
         restore_link_to_full,
     )
+    .departs("L13, M4: natively refused as a link, whatever it points to (the refusal is the same; its words may differ)")
     .on(On::Unix),
     case(
         "backup-restore-dangling",
@@ -942,19 +1052,20 @@ const CASES: &[Case] = &[
         restore_dangling,
     )
     .on(On::Unix)
-    .note("historical (L13): a dangling link is followed to where it points"),
+    .departs("L13, M4: a dangling link is followed to where it points; natively refused"),
     case(
         "backup-restore-junction",
         &["backup", "restore", "latest", "--target", "~/restored"],
         restore_junction,
     )
     .on(On::Windows)
-    .note("historical (L13): a junction is followed"),
+    .departs("L13, M4: a junction is followed; natively refused"),
     case(
         "backup-restore-missing-parent",
         &["backup", "restore", "latest", "--target", "~/not/yet/restored"],
         backup_configured,
-    ),
+    )
+    .departs("L13, M4: natively refused: an absent target's parent must exist"),
     case(
         "backup-restore-relative",
         &["backup", "restore", "latest", "--target", "restored"],
@@ -964,7 +1075,8 @@ const CASES: &[Case] = &[
         "backup-restore-trailing-separator",
         &["backup", "restore", "latest", "--target", "~/restored/"],
         restore_empty,
-    ),
+    )
+    .open("M4: a trailing separator, considered in validating the target"),
     case(
         "backup-restore-includes",
         &[
@@ -995,15 +1107,91 @@ const CASES: &[Case] = &[
     ),
     case("backup-verify-fails", &["backup", "verify"], verify_fails),
     case("backup-verify-read-only", &["backup", "verify"], verify_read_only)
+    .open("L14, M4: the Python makes read-only entries writable to remove them; whether the native removal does so inside the tree it owns")
         .note("a restore that leaves read-only files and directories: removed all the same"),
     case(
         "backup-verify-interrupted",
         &["backup", "verify"],
-        run_interrupted,
+        verify_interrupted,
+    )
+    .on(On::Both)
+    .act(Act::Interrupt)
+    .departs(KILLED),
+    // --- signals, statuses, odd arguments and the remaining targets ---
+    case(
+        "services-awkward-arguments",
+        &["services", "up", "", "a\"b", "trail\\", "a b\\"],
+        services,
+    )
+    .note("an empty argument, a quote, a trailing backslash: where each argument ends"),
+    case("services-terminated", &["services", "up"], services_interrupted)
+        .on(On::Linux)
+        .act(Act::Terminate)
+        .open(ABRUPT),
+    case("services-hung-up", &["services", "up"], services_interrupted)
+        .on(On::Linux)
+        .act(Act::HangUp)
+        .open(ABRUPT),
+    case("services-tool-killed", &["services", "up"], services_tool_killed)
+        .on(On::Linux)
+        .departs(SIGNALLED),
+    case("services-status-large", &["services", "up"], services_status_large)
+        .on(On::Windows)
+        .note("a Windows status beyond 255 (STATUS_CONTROL_C_EXIT)"),
+    case(
+        "debug-record-awkward-arguments",
+        &["debug", "record", "--", "prog", "", "a\"b", "trail\\"],
+        debug,
+    )
+    .on(On::Linux),
+    case(
+        "debug-record-tool-killed",
+        &["debug", "record", "--", "prog"],
+        debug_tool_killed,
     )
     .on(On::Linux)
-    .act(Act::Interrupt)
-    .note(KILLED),
+    .departs(SIGNALLED),
+    case("debug-replay-trace-store", &["debug", "replay"], debug_trace_store)
+        .on(On::Linux)
+        .note("a trace store the person set is passed on to replay"),
+    case("backup-run-tool-killed", &["backup", "run"], run_tool_killed)
+        .on(On::Linux)
+        .departs(SIGNALLED),
+    case("backup-run-status-large", &["backup", "run"], run_status_large)
+        .on(On::Windows)
+        .note("a Windows status beyond 255 (STATUS_CONTROL_C_EXIT)"),
+    case("backup-verify-terminated", &["backup", "verify"], verify_interrupted)
+        .on(On::Linux)
+        .act(Act::Terminate)
+        .open(ABRUPT),
+    case("backup-verify-hung-up", &["backup", "verify"], verify_interrupted)
+        .on(On::Linux)
+        .act(Act::HangUp)
+        .open(ABRUPT),
+    case("backup-verify-hard-link", &["backup", "verify"], verify_hard_link)
+        .on(On::Unix)
+        .departs("L14, M4: to remove a read-only restored tree the Python changes the mode of a file outside it, through a hard link (`home/outside`); natively nothing outside the tree it owns is changed"),
+    case(
+        "backup-restore-through-a-link-above",
+        &["backup", "restore", "latest", "--target", "~/via/restored"],
+        restore_link_above,
+    )
+    .on(On::Unix)
+    .open("L13, M4: a link higher up the path is followed (the plan allows such links and says the resolved target before restic starts)"),
+    case(
+        "backup-restore-link-to-a-file",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_link_to_a_file,
+    )
+    .on(On::Unix)
+    .departs("L13, M4: natively refused as a link (the refusal is the same; its words may differ)"),
+    case(
+        "backup-restore-extended-form",
+        &["backup", "restore", "latest", "--target", "\\\\?\\<ROOT>\\home\\restored"],
+        backup_configured,
+    )
+    .on(On::Windows)
+    .open("M4: a Windows extended form of the target, considered in validating it"),
 ];
 
 // --- running a case ---------------------------------------------------------------------
@@ -1067,6 +1255,7 @@ fn refuse_a_misleading_place(world: &World) {
 }
 
 /// Whether this process ignores interrupts: a Python started from it would never see one.
+#[cfg(not(windows))]
 fn interrupts_are_ignored() -> bool {
     let status = std::fs::read_to_string("/proc/self/status")
         .expect("/proc/self/status: whether SIGINT is ignored cannot be established");
@@ -1188,10 +1377,7 @@ fn hidden(world: &World, python: &Path, names: &[Vec<u8>], bytes: &[u8]) -> Vec<
             b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
         });
     }
-    out = made_up(&out, b".ws-tmp-", 0, |b| b.is_ascii_digit());
-    // Where in a path that is not UTF-8 the encoder stopped: a count that depends on how
-    // long the world's own path is.
-    position_hidden(&out)
+    made_up(&out, b".ws-tmp-", 0, |b| b.is_ascii_digit())
 }
 
 /// `in position <digits>` (a `UnicodeEncodeError`'s) written `in position <n>`.
@@ -1268,12 +1454,142 @@ fn shown_words(args: &[&str]) -> String {
     args.join(" ")
 }
 
-fn header(case: &Case) -> String {
+/// The header of a record: the command, what it shows, and where it departs from or waits
+/// on an owner's decision. `repository_in_arguments`: a tool was given `--repo` (L20).
+fn header(case: &Case, repository_in_arguments: bool) -> String {
     let mut out = format!("# ws {}\n", shown_words(case.args));
     if !case.note.is_empty() {
         out.push_str(&format!("# {}\n", case.note));
     }
+    if !case.departs.is_empty() {
+        out.push_str(&format!("# not a native requirement: {}\n", case.departs));
+    }
+    if repository_in_arguments && !case.departs.contains("L20") {
+        out.push_str(
+            "# not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment\n",
+        );
+    }
+    if !case.open.is_empty() {
+        out.push_str(&format!("# for the owner to decide: {}\n", case.open));
+    }
     out
+}
+
+/// A case's arguments, `<ROOT>` the world's own path.
+fn words(args: &[&str], world: &World) -> Vec<String> {
+    let root = world.root.display().to_string();
+    args.iter()
+        .map(|arg| arg.replace("<ROOT>", &root))
+        .collect()
+}
+
+/// Refuse what the records cannot be compared under: another Python than the two they were
+/// checked with (argparse's words change between versions), and on Linux root (a closed
+/// directory stops nothing) or a umask other than 022 or 002 (a mode would read otherwise).
+fn refuse_an_unsupported_machine(python: &Path) {
+    let asked = Command::new(python)
+        .args([
+            "-I",
+            "-c",
+            "import sys; print('%d.%d' % sys.version_info[:2])",
+        ])
+        .output()
+        .expect("the Python starts");
+    let version = String::from_utf8_lossy(&asked.stdout).trim().to_string();
+    assert!(
+        matches!(version.as_str(), "3.13" | "3.14"),
+        "these records were checked under Python 3.13 and 3.14 (this is {version}): set \
+         WS_TEST_PYTHON to one of them"
+    );
+    if cfg!(not(target_os = "linux")) {
+        return;
+    }
+    let status = std::fs::read_to_string("/proc/self/status")
+        .expect("/proc/self/status: what this process is cannot be established");
+    let field = |name: &str, at: usize| {
+        status
+            .lines()
+            .find(|line| line.starts_with(name))
+            .and_then(|line| line.split_whitespace().nth(at).map(str::to_string))
+            .unwrap_or_else(|| panic!("/proc/self/status has no {name}"))
+    };
+    assert!(
+        field("Uid:", 2) != "0",
+        "these records cannot be compared as root: a directory closed to writing stops \
+         nothing. Run as an ordinary user."
+    );
+    let mask = field("Umask:", 1);
+    assert!(
+        mask == "0022" || mask == "0002",
+        "these records are compared under a umask of 022 or 002 (this is {mask})"
+    );
+}
+
+/// `inner` started by `wsconsole` in a console of its own with no window, which sends it
+/// Ctrl-C once `work/ready` exists (Windows).
+#[cfg(windows)]
+fn in_a_console_of_its_own(world: &World, inner: Command) -> Output {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let console = world.stand_in("wsconsole");
+    let mut outer = Command::new(console);
+    outer
+        .arg(world.root.join("work").join("ready"))
+        .arg("30")
+        .arg("--")
+        .arg(inner.get_program())
+        .args(inner.get_args())
+        .creation_flags(CREATE_NO_WINDOW);
+    if let Some(dir) = inner.get_current_dir() {
+        outer.current_dir(dir);
+    }
+    for (name, value) in inner.get_envs() {
+        match value {
+            Some(value) => outer.env(name, value),
+            None => outer.env_remove(name),
+        };
+    }
+    Held::start(outer, None, false).finish("console")
+}
+
+/// What became of a stand-in told to wait (`.deaf`, Windows), once `ws` has returned:
+/// still waiting (it ends when released), or gone without reaching its end (ended by
+/// another). Then it is released.
+fn deaf_ones(world: &World) -> BTreeMap<String, bool> {
+    let deaf: Vec<String> = std::fs::read_dir(world.root.join("fake"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".deaf").map(str::to_string)
+        })
+        .collect();
+    let mut found = BTreeMap::new();
+    if deaf.is_empty() {
+        return found;
+    }
+    let ended_before: Vec<bool> = deaf
+        .iter()
+        .map(|name| {
+            world
+                .root
+                .join("fake")
+                .join(format!("{name}.ended"))
+                .exists()
+        })
+        .collect();
+    world.write("work/stop", "");
+    let until = Instant::now() + std::time::Duration::from_secs(5);
+    for (name, before) in deaf.iter().zip(ended_before) {
+        let ended = world.root.join("fake").join(format!("{name}.ended"));
+        while !ended.exists() && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Running when ws returned: it ended only once released.
+        found.insert(name.clone(), !before && ended.exists());
+    }
+    found
 }
 
 /// What the Python did in a case, as its record shows it.
@@ -1289,30 +1605,72 @@ fn observe(case: &Case) -> String {
     refuse_a_misleading_place(&world);
     let state = state_of(&world);
     let calls = calls_of(&world);
+    let args = words(case.args, &world);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     #[allow(unused_mut)]
-    let mut command = world.python_command(python, "zsh", case.args);
+    let mut command = world.python_command(python, "zsh", &args);
     #[cfg(unix)]
     if case.odd_cwd {
         use std::os::unix::ffi::OsStrExt;
         command.current_dir(world.root.join(std::ffi::OsStr::from_bytes(ODD)));
         world.refuse_unless_isolated(&command);
     }
-    let mut held = Held::start(command, None, false);
-    let mut signalled = None;
-    if case.act == Act::Interrupt {
-        assert!(
-            !interrupts_are_ignored(),
-            "this test process ignores interrupts (a shell's background job?): the Python would never see one"
-        );
-        wait_for(case.name, &mut held, |_| {
-            world.root.join("work/ready").exists()
-        });
-        signal(python, "SIGINT", held.child.id(), true);
-        signalled = Some(Instant::now());
-    }
-    let output = held.finish(case.name);
-    let took = signalled.map(|at| at.elapsed());
-    let left = roles(&world);
+    // (On Windows the console's helper decides when Ctrl-C is sent: no time is taken.)
+    #[cfg(windows)]
+    let (output, took, seen_left): (
+        Output,
+        Option<std::time::Duration>,
+        Option<BTreeMap<String, bool>>,
+    ) = if case.act == Act::Interrupt {
+        (in_a_console_of_its_own(&world, command), None, None)
+    } else {
+        (
+            Held::start(command, None, false).finish(case.name),
+            None,
+            None,
+        )
+    };
+    #[cfg(not(windows))]
+    let (output, took, seen_left) = {
+        let mut held = Held::start(command, None, false);
+        let sent = match case.act {
+            Act::Run => None,
+            Act::Interrupt => Some(("SIGINT", true)),
+            Act::Terminate => Some(("SIGTERM", false)),
+            Act::HangUp => Some(("SIGHUP", false)),
+        };
+        let mut signalled = None;
+        if let Some((name, group)) = sent {
+            assert!(
+                name != "SIGINT" || !interrupts_are_ignored(),
+                "this test process ignores interrupts (a shell's background job?): the Python would never see one"
+            );
+            wait_for(case.name, &mut held, |_| {
+                world.root.join("work/ready").exists()
+            });
+            signal(python, name, held.child.id(), group);
+            signalled = Some(Instant::now());
+        }
+        // A tool `ws` was ended without (a termination or hang-up of `ws` alone) still holds
+        // its output: what is left is looked at, then let go, before the output is read.
+        let mut seen_left = None;
+        let output = if matches!(case.act, Act::Terminate | Act::HangUp) {
+            held.finish_after(case.name, || {
+                seen_left = Some(roles(&world));
+                world.write("work/stop", "");
+            })
+        } else {
+            held.finish(case.name)
+        };
+        (output, signalled.map(|at| at.elapsed()), seen_left)
+    };
+    let mut left = seen_left.unwrap_or_else(|| roles(&world));
+    let waiting = deaf_ones(&world);
+    left.extend(
+        waiting
+            .iter()
+            .map(|(name, running)| (name.clone(), *running)),
+    );
     release(case.name, &world);
 
     let now = calls_of(&world);
@@ -1327,7 +1685,7 @@ fn observe(case: &Case) -> String {
             Some((tool, std::fs::read(entry.path()).unwrap_or_default()))
         })
         .collect();
-    let args: BTreeMap<String, Vec<u8>> = std::fs::read_dir(world.root.join("work"))
+    let started_with: BTreeMap<String, Vec<u8>> = std::fs::read_dir(world.root.join("work"))
         .into_iter()
         .flatten()
         .flatten()
@@ -1341,7 +1699,11 @@ fn observe(case: &Case) -> String {
     let mut names = Vec::new();
     names_made_up(&output.stdout, &mut names);
     names_made_up(&output.stderr, &mut names);
-    for bytes in now.values().chain(made.values()).chain(args.values()) {
+    for bytes in now
+        .values()
+        .chain(made.values())
+        .chain(started_with.values())
+    {
         names_made_up(bytes, &mut names);
     }
     for (path, (content, _)) in &after {
@@ -1351,7 +1713,27 @@ fn observe(case: &Case) -> String {
         }
     }
     let hide = |bytes: &[u8]| hidden(&world, python, &names, bytes);
-    let mut out = header(case);
+    let new_calls: BTreeMap<&String, &[u8]> = now
+        .iter()
+        .filter_map(|(name, all)| {
+            let before = calls.get(name).map_or(0, Vec::len);
+            (all.len() > before).then(|| (name, &all[before..]))
+        })
+        .collect();
+    let repository_in_arguments = new_calls
+        .values()
+        .chain(
+            started_with
+                .values()
+                .map(|bytes| &bytes[..])
+                .collect::<Vec<_>>()
+                .iter(),
+        )
+        .any(|bytes| {
+            let text = String::from_utf8_lossy(bytes);
+            text.contains("\t--repo\t") || text.lines().any(|line| line == "--repo")
+        });
+    let mut out = header(case, repository_in_arguments);
     out.push_str(&match output.status.code() {
         Some(code) => format!("exit: {code}\n"),
         None => format!("ended by a signal: {}\n", signal_of(&output.status)),
@@ -1361,13 +1743,15 @@ fn observe(case: &Case) -> String {
         part("stdout", exact(&hide(&output.stdout)));
     }
     if !output.stderr.is_empty() {
-        part("stderr", exact(&hide(&settle_interpreter(&output.stderr))));
+        // (Where an encoder stopped in a path that is not UTF-8 depends on how long the
+        // world's path is: that count alone is hidden, and only here.)
+        part(
+            "stderr",
+            exact(&position_hidden(&hide(&settle_interpreter(&output.stderr)))),
+        );
     }
-    for (name, all) in &now {
-        let before = calls.get(name).map_or(0, Vec::len);
-        if all.len() > before {
-            part(&format!("started: {name}"), exact(&hide(&all[before..])));
-        }
+    for (name, bytes) in &new_calls {
+        part(&format!("started: {name}"), exact(&hide(bytes)));
     }
     for (tool, bytes) in &made {
         part(
@@ -1375,7 +1759,7 @@ fn observe(case: &Case) -> String {
             exact(&hide(bytes)),
         );
     }
-    for (tool, bytes) in &args {
+    for (tool, bytes) in &started_with {
         part(
             &format!("the stand-in for {tool} was started with (one argument a line)"),
             exact(&hide(bytes)),
@@ -1434,16 +1818,20 @@ fn observe(case: &Case) -> String {
             .collect();
         part("the fake credentials", lines.concat());
     }
-    if let Some(took) = took {
+    if case.act != Act::Run {
         // Not a measurement: whether ws waited for the tool, which would have gone on until
         // the test released it.
-        let said = if took.as_millis() < 10_000 {
-            "before the tool would have ended (it waits to be released): it was not waited for\n"
-                .to_string()
-        } else {
-            format!("after {} ms\n", took.as_millis())
+        let waited = match took {
+            Some(took) if took.as_millis() >= 10_000 => format!("after {} ms\n", took.as_millis()),
+            _ => "before the tool would have ended (it waits to be released): it was not waited for\n"
+                .to_string(),
         };
-        part("ws returned, after the interrupt", said);
+        let what = match case.act {
+            Act::Terminate => "ws returned, after its termination",
+            Act::HangUp => "ws returned, after its hang-up",
+            _ => "ws returned, after the interrupt",
+        };
+        part(what, waited);
         let lines: Vec<String> = left
             .iter()
             .map(|(role, alive)| {
@@ -1493,6 +1881,7 @@ fn the_python_does_as_its_records_say() {
     if python().is_none() {
         return;
     }
+    refuse_an_unsupported_machine(python().unwrap());
     let mut wrong = Vec::new();
     for case in CASES.iter().filter(|case| here(case)) {
         let seen = observe(case);
@@ -1721,7 +2110,8 @@ fn the_parser_record_is_whole() {
 }
 
 /// The guard: `backup`, `services` and `debug` are not started from a world that could
-/// reach the machine's programs, or with an editor outside the world.
+/// reach the machine's programs, with an editor outside the world (named by `VISUAL` or
+/// `EDITOR`), or with a tool setting the machine has.
 #[test]
 fn a_tool_command_is_not_started_from_a_world_that_is_not_closed_off() {
     let Some(python) = python() else {
@@ -1733,13 +2123,16 @@ fn a_tool_command_is_not_started_from_a_world_that_is_not_closed_off() {
         }))
         .is_err()
     };
-    // The machine's PATH kept: refused, for each of the three.
+    // The machine's PATH kept: refused, for each of the three, wherever its word is.
     let open = World::build("guard", "open", &|_: &World| {});
     for args in [
         &["backup", "run"][..],
         &["services"],
         &["debug", "check"],
         &["--", "backup"],
+        &["services", "complete"],
+        &["services", "up", "complete"],
+        &["debug", "record", "complete"],
     ] {
         assert!(refused(&open, args), "{args:?} was not refused");
     }
@@ -1748,18 +2141,60 @@ fn a_tool_command_is_not_started_from_a_world_that_is_not_closed_off() {
     // Closed: allowed.
     let closed = World::build("guard", "closed", &base);
     assert!(!refused(&closed, &["backup", "run"]));
-    // An editor named by a path outside the world: refused.
-    let outside = World::build("guard", "editor", &|world: &World| {
-        base(world);
-        env(world, &["EDITOR=/usr/bin/vi"]);
-    });
-    assert!(refused(&outside, &["backup", "config"]));
-    // A tool setting is never inherited: the world removes what the machine has.
+    // An editor named by a path outside the world, by either variable: refused.
+    for variable in ["EDITOR", "VISUAL"] {
+        let outside = World::build("guard", variable, &|world: &World| {
+            base(world);
+            env(world, &[&format!("{variable}=/usr/bin/vi")]);
+        });
+        assert!(
+            refused(&outside, &["backup", "config"]),
+            "{variable} outside the world was not refused"
+        );
+    }
+    // Windows: an editor the system's own search would find (in its directory) is refused.
+    #[cfg(windows)]
+    {
+        let system = World::build("guard", "notepad", &|world: &World| {
+            base(world);
+            env(world, &["EDITOR=notepad"]);
+        });
+        assert!(refused(&system, &["backup", "config"]));
+    }
+    // A tool setting the machine has: refused unless the command sets or removes it (every
+    // world removes them; a fixture may set one).
+    let mut set = BTreeMap::new();
+    set.insert("RESTIC_PASSWORD".to_string(), Some("x".into()));
+    set.insert("PC_PORT_NUM".to_string(), None);
+    let machine = [
+        "RESTIC_PASSWORD".to_string(),
+        "PC_PORT_NUM".to_string(),
+        "RESTIC_REPOSITORY".to_string(),
+        "_RR_TRACE_DIR".to_string(),
+        "PUEUE_CONFIG".to_string(),
+        "HOME".to_string(),
+    ];
+    let inherited = World::tool_settings_inherited(&set, &machine);
+    assert_eq!(
+        inherited,
+        [
+            "RESTIC_REPOSITORY is inherited from the machine",
+            "_RR_TRACE_DIR is inherited from the machine",
+            "PUEUE_CONFIG is inherited from the machine",
+        ]
+    );
+    // Names are compared as the system compares them.
+    let other_case = World::tool_settings_inherited(&set, &["restic_repository".to_string()]);
+    assert_eq!(
+        other_case.len(),
+        usize::from(cfg!(windows)),
+        "{other_case:?}"
+    );
+    // And every world removes them: a command a world makes sets or removes no tool
+    // setting of the machine's that it would then inherit.
     let mut command = closed.python_command(python, "zsh", &["backup", "run"]);
     for prefix in worlds::INHERITED_TOOL_SETTINGS {
-        let name = format!("{prefix}WS_TEST_PROBE");
-        // (Set on the command, not inherited: allowed, and a fixture's to set.)
-        command.env(&name, "x");
+        command.env(format!("{prefix}WS_TEST_PROBE"), "x");
     }
     closed.refuse_unless_isolated(&command);
 }
@@ -1815,6 +2250,35 @@ fn the_stand_in_records_what_it_must_and_nothing_more() {
             .unwrap()
             .permissions()
             .readonly()
+    );
+    // A hard link to a file of the world; and nothing made outside the world.
+    world.write("home/outside", "outside\n");
+    world.write("fake/probe.tree", "c\thardlink\thome/outside\n");
+    let linked = world.root.join("tmp").join("linked");
+    let ran = Command::new(&tool)
+        .arg("--target")
+        .arg(&linked)
+        .env("WSFAKE_DIR", world.root.join("fake"))
+        .status()
+        .unwrap();
+    assert!(ran.success());
+    assert_eq!(
+        std::fs::read_to_string(linked.join("c")).unwrap(),
+        "outside\n"
+    );
+    let elsewhere = std::env::temp_dir().join(format!("ws-never-made-{}", std::process::id()));
+    let ran = Command::new(&tool)
+        .arg("--target")
+        .arg(&elsewhere)
+        .env("WSFAKE_DIR", world.root.join("fake"))
+        .status()
+        .unwrap();
+    assert!(ran.success());
+    assert!(!elsewhere.exists(), "made outside its world");
+    let made = std::fs::read_to_string(world.root.join("fake/probe.made")).unwrap();
+    assert!(
+        made.contains("(outside this world: nothing made)"),
+        "{made}"
     );
     opened_again(&world.root);
 }

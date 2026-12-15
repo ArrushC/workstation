@@ -1,5 +1,5 @@
 # ws "services" "up"
-# historical (not a native requirement, L18): the interrupt reaches the tool and ws alike; the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it, and returns 130
+# not a native requirement: L18, M6: the interrupt reaches the tool and ws alike; the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it, and returns 130; natively the interrupt is the tool's, and ws waits for it
 exit: 130
 --- stdout
 

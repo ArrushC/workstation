@@ -1,4 +1,5 @@
 # ws "backup" "restore" "latest" "--target" "~/restored"
+# not a native requirement: L13, M4: natively refused as a link, whatever it points to (the refusal is the same; its words may differ)
 exit: 2
 --- stderr
 ws: restore target must be a new or empty directory

@@ -1,4 +1,5 @@
 # ws "backup" "config"
+# for the owner to decide: the system's error as the Python words it (`[Errno N]`, a temporary file's name): proposed not held; the refusal and its status 2 are
 exit: 2
 --- stderr
 ws: [Errno 13] Permission denied: '<ROOT>/cfg/.backup.toml.ws-tmp-<made up>'

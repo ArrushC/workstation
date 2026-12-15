@@ -1,5 +1,5 @@
 # ws "services" "up"
 exit: 3
 --- started: mise
-exec	process-compose	--	process-compose	--use-uds	--unix-socket	<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.sock	--log-file	<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.log	up	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	cwd=<ROOT>/home/projects/alpha
+exec	process-compose	--	process-compose	--use-uds	--unix-socket	<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.sock	--log-file	<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.log	up	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>/home/projects/alpha
 --- written: state/services/ (mode 700)

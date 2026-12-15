@@ -167,7 +167,14 @@ impl World {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.subsec_nanos())
         ));
-        let _ = std::fs::remove_dir_all(&root);
+        // Made here and now, exclusively: a directory of that name already there is not
+        // this world's, and is neither used nor removed.
+        std::fs::create_dir(&root).unwrap_or_else(|error| {
+            panic!(
+                "{}: a world's directory must be new ({error})",
+                root.display()
+            )
+        });
         let world = World { root };
         for dir in ["home", "state", "cfg", "bin", "fake", "out", "local", "tmp"] {
             std::fs::create_dir_all(world.root.join(dir)).unwrap();
@@ -366,6 +373,11 @@ impl World {
         // sets it in its `env` file, below.
         for (name, _) in std::env::vars_os() {
             let text = name.to_string_lossy();
+            let text = if cfg!(windows) {
+                text.to_ascii_uppercase()
+            } else {
+                text.into_owned()
+            };
             if INHERITED_TOOL_SETTINGS
                 .iter()
                 .any(|prefix| text.starts_with(prefix))
@@ -524,9 +536,7 @@ impl World {
         // (`ws complete open …` completes the word. It starts one program, `zoxide query
         // --list --score`, which every world has a stand-in for ahead of anything else on
         // `PATH`, and never asks what holds workspaces. It is not a workspace command.)
-        let first: Vec<_> = command.get_args().take(4).collect();
-        (first.iter().any(|arg| *arg == "open" || *arg == "resume")
-            && !first.iter().any(|arg| *arg == "complete"))
+        Self::command_word_among(command, &["open", "resume"])
             || command
                 .get_envs()
                 .any(|(name, value)| name == "WS_TEST_WORKSPACE" && value.is_some())
@@ -535,11 +545,24 @@ impl World {
     /// Whether a command line is of `backup`, `services` or `debug`: commands that start
     /// restic, process-compose or rr (through mise, or directly) and an editor.
     fn of_a_tool(command: &Command) -> bool {
+        Self::command_word_among(command, &["backup", "services", "debug"])
+    }
+
+    /// Whether one of `words` is among the first four arguments (after the interpreter's
+    /// own, for the Python) with no `complete` before it: `ws complete backup …` completes
+    /// a word, but `ws backup … complete` is `backup`. Any later place counts too: what is
+    /// refused is a superset of what runs.
+    fn command_word_among(command: &Command, words: &[&str]) -> bool {
         let first: Vec<_> = command.get_args().take(4).collect();
-        first
+        let at = first
             .iter()
-            .any(|arg| *arg == "backup" || *arg == "services" || *arg == "debug")
-            && !first.iter().any(|arg| *arg == "complete")
+            .position(|arg| words.iter().any(|word| *arg == *word));
+        let completing = first.iter().position(|arg| *arg == "complete");
+        match (at, completing) {
+            (Some(at), Some(completing)) => at < completing,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
     }
 
     /// Refuse to start a workspace command, or `backup`, `services` or `debug`, from a
@@ -681,32 +704,45 @@ impl World {
                     .components()
                     .any(|part| part == std::path::Component::ParentDir)
         };
-        // The editor: the first word of `EDITOR`, else of `VISUAL` (as the Python reads them).
+        // The editor: whichever of `VISUAL` and `EDITOR` is set (the Python reads `VISUAL`
+        // first; both are checked, so neither order can reach the machine's).
         let mut names: Vec<String> = TOOLS.iter().map(|name| name.to_string()).collect();
-        if let Some(editor) = effective("EDITOR")
-            .filter(|value| !value.is_empty())
-            .or_else(|| effective("VISUAL").filter(|value| !value.is_empty()))
-        {
+        for variable in ["VISUAL", "EDITOR"] {
+            let Some(editor) = effective(variable).filter(|value| !value.is_empty()) else {
+                continue;
+            };
             let editor = editor.to_string_lossy().into_owned();
             let first = editor.split_whitespace().next().unwrap_or("").to_string();
             let named = Path::new(&first);
             if named.components().count() > 1 || named.is_absolute() {
                 if !inside(named) {
-                    wrong.push(format!("the editor is {first}, outside the world"));
+                    wrong.push(format!(
+                        "the editor ({variable}) is {first}, outside the world"
+                    ));
                 }
             } else if !first.is_empty() {
                 names.push(first);
             }
         }
         // Where else a program is looked for before PATH: on Windows, the directory of the
-        // program that starts it and the system's own directories.
+        // program that starts it (the binary, and the Python it forwards to) and the system's
+        // own directories. (`notepad` is one of the Python's editor candidates and is in the
+        // system's directory on every Windows host; it is not among `TOOLS` because the
+        // Python looks its candidates up on `PATH` alone, `shutil.which`. An implementation
+        // must not find a candidate through the system's own search.)
         let mut elsewhere: Vec<PathBuf> = Vec::new();
         if cfg!(windows) {
             if let Some(parent) = Path::new(command.get_program()).parent() {
                 elsewhere.push(parent.to_path_buf());
             }
+            if let Some(python) = effective("WS_PYTHON")
+                && let Some(parent) = Path::new(&python).parent()
+            {
+                elsewhere.push(parent.to_path_buf());
+            }
             if let Some(system) = std::env::var_os("SystemRoot").map(PathBuf::from) {
                 elsewhere.push(system.join("System32"));
+                elsewhere.push(system.join("System"));
                 elsewhere.push(system);
             }
         }
@@ -719,16 +755,37 @@ impl World {
                 }
             }
         }
-        for (name, _) in std::env::vars_os() {
-            let text = name.to_string_lossy().into_owned();
-            if INHERITED_TOOL_SETTINGS
-                .iter()
-                .any(|prefix| text.starts_with(prefix))
-                && !set.contains_key(&text)
-            {
-                wrong.push(format!("{text} is inherited from the machine"));
+        let machine: Vec<String> = std::env::vars_os()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        wrong.extend(Self::tool_settings_inherited(set, &machine));
+    }
+
+    /// Which of the machine's variables (`machine`, by name) are tool settings that the
+    /// command would inherit: neither set nor removed for it. Names are compared as the
+    /// system does (without regard to case on Windows).
+    pub fn tool_settings_inherited(
+        set: &BTreeMap<String, Option<std::ffi::OsString>>,
+        machine: &[String],
+    ) -> Vec<String> {
+        let fold = |text: &str| {
+            if cfg!(windows) {
+                text.to_ascii_uppercase()
+            } else {
+                text.to_string()
             }
-        }
+        };
+        let handled: Vec<String> = set.keys().map(|name| fold(name)).collect();
+        machine
+            .iter()
+            .filter(|name| {
+                INHERITED_TOOL_SETTINGS
+                    .iter()
+                    .any(|prefix| fold(name).starts_with(prefix))
+                    && !handled.contains(&fold(name))
+            })
+            .map(|name| format!("{name} is inherited from the machine"))
+            .collect()
     }
 
     fn seen(&self, mut command: Command) -> Seen {

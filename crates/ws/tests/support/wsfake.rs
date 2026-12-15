@@ -18,14 +18,22 @@
 //!   Two more fields may follow: a file whose content goes to stderr, and milliseconds to
 //!   wait before answering (a program that is slow, or that does not answer in time).
 //!
-//! Before it answers, when `<name>.tree` exists and it was given `--target <directory>`: the
-//! directory is made, with any parent it lacks (as restic 0.20's `restore` does, by its
-//! source), and each line `path<TAB>file|dir<TAB>mode` (octal) is made under it, the modes
+//! Before it answers, when `<name>.tree` exists and it was given `--target <directory>` inside
+//! its own world (the directory above `WSFAKE_DIR`; anywhere else it makes nothing and says
+//! so): the directory is made, with any parent it lacks (as restic 0.20's `restore` does, by
+//! its source), and each line `path<TAB>file|dir<TAB>mode` (octal) is made under it, or
+//! `path<TAB>hardlink<TAB>other` a hard link to `other` (a path under the world), the modes
 //! set last, deepest first, so that a read-only directory can still be filled (on Windows a
 //! mode without the owner's write bit makes a file read-only, and directories are left as
 //! they are). That is a restore that leaves read-only files behind. What it made is
 //! appended to `<name>.made`, a line each (`path<TAB>kind<TAB>mode`), so a test can show it
 //! was there even when it is gone afterwards.
+//!
+//! Before it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
+//! interrupt), makes the file `ready` beside `WSFAKE_DIR`'s world (`work/ready`) and waits
+//! for `work/stop`; it then writes `<name>.ended` and goes on to answer. It ends by itself
+//! after 30 seconds whatever happens. A stand-in that is killed while it waits never writes
+//! `<name>.ended`. (Linux tests use the test's own workload for this.)
 //!
 //! Before it answers, when `<name>.spawn` exists: each line is a program and its arguments,
 //! tab-separated, started with no stream of this one's and not waited for (a program that
@@ -136,9 +144,23 @@ fn main() -> ExitCode {
         if let Some(at) = given.iter().position(|arg| arg == "--target")
             && let Some(target) = given.get(at + 1)
         {
-            let made = make_tree(std::path::Path::new(target), &tree);
+            let world = dir
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default();
+            let made = if std::path::Path::new(target).starts_with(&world) && !target.contains("..")
+            {
+                make_tree(&world, std::path::Path::new(target), &tree)
+            } else {
+                format!("{target}\t(outside this world: nothing made)\n")
+            };
             append(dir.join(format!("{name}.made")), &made);
         }
+    }
+
+    #[cfg(windows)]
+    if dir.join(format!("{name}.deaf")).exists() {
+        deaf(&dir, &name);
     }
 
     if let Ok(spawns) = std::fs::read_to_string(dir.join(format!("{name}.spawn"))) {
@@ -231,7 +253,26 @@ fn main() -> ExitCode {
 }
 
 /// Make what a `.tree` file lists under `target` (see the module's description).
-fn make_tree(target: &std::path::Path, tree: &str) -> String {
+/// Ignore Ctrl-C, say it is ready, wait to be released (or 30 seconds), say it ended.
+#[cfg(windows)]
+fn deaf(dir: &std::path::Path, name: &str) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: a null handler with TRUE: this process ignores Ctrl-C from here on.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 1) };
+    let work = dir.parent().unwrap_or(dir).join("work");
+    let _ = std::fs::create_dir_all(&work);
+    let _ = std::fs::write(work.join("ready"), "");
+    let began = std::time::Instant::now();
+    while !work.join("stop").exists() && began.elapsed() < std::time::Duration::from_secs(30) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = std::fs::write(dir.join(format!("{name}.ended")), "");
+}
+
+fn make_tree(world: &std::path::Path, target: &std::path::Path, tree: &str) -> String {
     let _ = std::fs::create_dir_all(target);
     let mut made = String::new();
     let mut modes = Vec::new();
@@ -247,6 +288,7 @@ fn make_tree(target: &std::path::Path, tree: &str) -> String {
         }
         let done = match kind {
             "dir" => std::fs::create_dir_all(&at),
+            "hardlink" => std::fs::hard_link(world.join(mode.trim()), &at),
             _ => std::fs::write(&at, format!("restored {path}\n")),
         };
         made.push_str(&format!(
@@ -255,7 +297,9 @@ fn make_tree(target: &std::path::Path, tree: &str) -> String {
             mode.trim(),
             if done.is_ok() { "made" } else { "not made" }
         ));
-        if let Ok(mode) = u32::from_str_radix(mode.trim(), 8) {
+        if kind != "hardlink"
+            && let Ok(mode) = u32::from_str_radix(mode.trim(), 8)
+        {
             modes.push((at, kind == "dir", mode));
         }
     }

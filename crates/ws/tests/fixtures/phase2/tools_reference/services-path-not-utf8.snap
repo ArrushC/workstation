@@ -1,5 +1,5 @@
 # ws "services" "up"
-# historical (L16): a directory whose path is not UTF-8 stops the Python
+# not a native requirement: L16, M5: a directory whose path is not UTF-8 stops the Python; natively refused
 exit: 1
 --- stderr
 Traceback (most recent call last):

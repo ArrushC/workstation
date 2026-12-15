@@ -112,6 +112,40 @@ impl Held {
         self.finish_within(what, COLLECTING)
     }
 
+    /// Wait for the end (or end it at the deadline and fail); then `between`, before the
+    /// output is collected: for a case whose program leaves something running that holds
+    /// its output (a tool `ws` was ended without), which `between` looks at and lets go.
+    pub fn finish_after(mut self, what: &str, between: impl FnOnce()) -> Output {
+        let until = Instant::now() + DEADLINE;
+        let status = loop {
+            match self
+                .child
+                .try_wait()
+                .expect("the program can be waited for")
+            {
+                Some(status) => break status,
+                None if Instant::now() >= until => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    panic!("{what}: not ended after {DEADLINE:?}; the test ended it");
+                }
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        between();
+        Output {
+            status,
+            stdout: self
+                .out
+                .take()
+                .map_or(Vec::new(), |read| read.all(what, COLLECTING)),
+            stderr: self
+                .err
+                .take()
+                .map_or(Vec::new(), |read| read.all(what, COLLECTING)),
+        }
+    }
+
     pub fn finish_within(mut self, what: &str, collecting: Duration) -> Output {
         let until = Instant::now() + DEADLINE;
         let status = loop {

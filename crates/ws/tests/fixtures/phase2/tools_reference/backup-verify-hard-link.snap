@@ -1,0 +1,13 @@
+# ws "backup" "verify"
+# not a native requirement: L14, M4: to remove a read-only restored tree the Python changes the mode of a file outside it, through a hard link (`home/outside`); natively nothing outside the tree it owns is changed
+# not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment
+exit: 0
+--- stdout
+Restore check passed; temporary restored files removed.
+--- started: mise
+-C	<ROOT>/home	exec	restic	--	restic	--repo	<ROOT>/repository	restore	--target	<ROOT>/tmp/ws-restore-check-<made up 1>	--verify	--	latest	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>/home/projects/alpha
+--- made by the stand-in for mise while it ran
+<ROOT>/tmp/ws-restore-check-<made up 1>/notes	dir	555	made
+<ROOT>/tmp/ws-restore-check-<made up 1>/notes/outside	hardlink	home/outside	made
+--- changed: home/outside (mode 700)
+a file outside the restore
