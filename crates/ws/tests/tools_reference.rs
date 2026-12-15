@@ -1961,8 +1961,8 @@ fn the_records_are_the_ones_the_python_wrote() {
     assert_eq!(
         manifest(transcripts),
         (
-            176,
-            "4d0c4d5235b2a08f0660d5e918ecb4f94734454e1b1a3b860510c8d69d2dcef2".to_string()
+            196,
+            "049b0c6c60af370b65ddf52ccf72a2e4a931f34521d16e3001afa5dc81ea7b8a".to_string()
         ),
         "a transcript of the Python's services, debug or backup was added, removed or changed"
     );

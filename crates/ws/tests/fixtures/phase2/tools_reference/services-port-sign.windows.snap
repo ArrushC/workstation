@@ -1,5 +1,6 @@
 # ws "services" "up"
+# not a native requirement: L16, M5: PC_PORT_NUM is passed as it is; natively it must be an explicit valid port
 exit: 0
 --- started: mise
-exec	process-compose	--	process-compose	--port	+80	--log-file	<ROOT>\\state\\services\\<the key of ROOT/home/projects/alpha>.log	up	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<set>	cwd=<ROOT>\\home\\projects\\alpha
+exec	process-compose	--	process-compose	--port	+80	--log-file	<ROOT>\\state\\services\\<the key of ROOT/home/projects/alpha>.log	up	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<set>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>\\home\\projects\\alpha
 --- written: state/services/

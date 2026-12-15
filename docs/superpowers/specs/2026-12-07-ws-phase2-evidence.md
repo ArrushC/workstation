@@ -6294,32 +6294,41 @@ Step 0b (`resume`, liveness) is not started.
 
 | | What | Where | Held by |
 |---|---|---|---|
-| 1 | What the Python does, case by case: 106 cases, 97 transcripts on Linux and 79 on Windows. Each holds the exit status, stdout and stderr as bytes, every stand-in's arguments (escaped), the directory it was started in, the variables named for it (a credential only as present or not), what a stand-in made while it ran, every file written, changed or removed with its Unix mode, and, for an interrupt, whether the tool was waited for and whether its process was left | `fixtures/phase2/tools_reference/*.snap`, `.windows.snap` | `tools_reference.rs` `the_python_does_as_its_records_say` (the Python run again and compared); written only by `WS_BLESS_TOOLS_REFERENCE=1`, from the Python, for the OS it runs on; frozen by `the_records_are_the_ones_the_python_wrote` |
-| 2 | What the Python's own parsers of `backup` and `debug` answer for 11,080 command lines (6,589 and 4,491; 2,776 outcomes): the namespace, or the exit status with its stdout and stderr, at 80 columns. Python 3.14; the same record on both systems | `fixtures/phase2/tools_args.json`, from `support/tools_args.py` | `the_parser_record_is_what_the_python_says`, `the_parser_record_is_whole` |
+| 1 | What the Python does, case by case: 122 cases, 110 transcripts on Linux and 86 on Windows. Each holds the exit status (or the signal that ended it), stdout and stderr as bytes, every stand-in's arguments (escaped), the directory it was started in, the variables named for it (a credential, `PC_PORT_NUM` and `_RR_TRACE_DIR` as set, empty or unset), what a stand-in made while it ran, every file written, changed or removed with its Unix mode, and, where `ws` was interrupted, terminated or hung up, whether the tool was waited for and whether its process was left | `fixtures/phase2/tools_reference/*.snap`, `.windows.snap` | `tools_reference.rs` `the_python_does_as_its_records_say` (the Python run again and compared); written only by `WS_BLESS_TOOLS_REFERENCE=1` (which rewrites every record of the system it runs on), from the Python, for that system; frozen by `the_records_are_the_ones_the_python_wrote` |
+| 2 | What the Python's own parsers of `backup` and `debug` answer for 11,080 command lines (6,589 and 4,491; 2,776 outcomes): the namespace, or the exit status with its stdout and stderr, at 80 columns. Python 3.14; the same record on both systems | `fixtures/phase2/tools_args.json`, from `support/tools_args.py` | `the_parser_record_is_what_the_python_says` (the outcome under any Python, the words under 3.14 only), `the_parser_record_is_whole` |
 
 `services` has no parser (its first word is checked for `-h` and `--help`), so its forms are
-in the transcripts.
+in the transcripts. Each record's header says what it shows and, where the record departs
+from an owner's decision or waits on one, which and how: `# not a native requirement:
+<decision>: …` or `# for the owner to decide: …`. A record with neither is, on acceptance,
+a requirement on 2.6a's implementation.
 
 The transcripts, by what they cover:
 - **`services`:**
   - help, short help, and help that is not the first word;
-  - no arguments (`up`), and arguments passed with spaces, a tab, `--` and options;
-  - a subdirectory, a linked worktree, and no repository (the directory itself);
-  - the tool's status passed back, and mise missing;
+  - no arguments (`up`);
+  - arguments with spaces, a tab, `--` and options;
+  - an empty argument, a quote, and a trailing backslash;
+  - a subdirectory, a linked worktree, and no repository;
+  - the tool's status, a status beyond 255 (Windows), and a tool killed by a signal (Linux);
+  - mise missing;
   - an open services directory made 0700;
-  - `PC_PORT_NUM` valid; and on Windows as text, empty, with a space, with a sign, with a leading zero and beyond 65535;
+  - `PC_PORT_NUM` valid; and on Windows as text, empty, with a space, with a sign, with a leading zero, and beyond 65535;
   - a socket path beyond the limit, and a directory whose path is not UTF-8 (Linux);
-  - an interrupt (Linux).
+  - an interrupt (Linux, and Windows in a console of the test's own);
+  - `ws` terminated, and `ws` hung up (Linux).
 - **`debug`:**
   - help, nothing, and an unknown action;
-  - the Windows refusal (`check`, and `record`);
+  - the Windows refusal (`check`, `record`);
   - rr missing;
   - `check` succeeding, with record failing, and with replay failing;
-  - `record` with and without `--`, and with two;
-  - `record` with nothing to record and with only `--`;
-  - `replay` with and without arguments, and the tool's status;
-  - a trace store the person set, for record and for `check`;
-  - an interrupt during `record` and during `check` (Linux).
+  - `record` with and without `--`, with two `--`, and with awkward arguments;
+  - `record` with nothing to record, and with only `--`;
+  - `replay` with and without arguments;
+  - the tool's status, and a tool killed by a signal;
+  - a trace store the person set, for `record`, `replay` and `check`;
+  - an interrupt during `record` and during `check`.
+  - All but the help and the Windows refusals are Linux only, as `ws debug` is.
 - **`backup`, the command line and its configuration:**
   - help, nothing, and subcommand help;
   - `config` absent, present, with the editor failing, with no editor, and with its directory closed;
@@ -6332,42 +6341,70 @@ The transcripts, by what they cover:
 - **`backup`, the actions:**
   - `init`, `snapshots` and `--json`, `ls` and a snapshot beginning with `-`, `check` and `--read-data`;
   - `run`, and `--dry-run`;
-  - `run` with restic failing, mise missing, no paths, a missing path, a relative path, a path through a link, and unusual excludes;
-  - `run` interrupted (Linux).
+  - `run` with restic failing, a status beyond 255 (Windows), a tool killed by a signal (Linux), and mise missing;
+  - `run` with no paths, a missing path, a relative path, a path through a link, and unusual excludes;
+  - `run` interrupted.
 - **`backup restore`:**
   - into an absent target, an empty one, a non-empty one, and a file;
-  - through a link to an empty directory and to a full one, a dangling link, and a junction (Windows);
+  - through a link to an empty directory, a link to a full one, a link to a file, a dangling link, a link higher up the path, and a junction (Windows);
+  - in the extended form `\\?\` (Windows);
   - with a missing parent, a relative target, a trailing separator, and includes;
-  - with restic failing.
+  - restic failing after restoring part of it.
 - **`backup verify`:**
-  - succeeding, with includes, failing;
-  - leaving read-only files and directories;
-  - interrupted (Linux).
+  - succeeding, with includes;
+  - failing after restoring part of it;
+  - leaving read-only files and directories, and leaving a hard link to a file outside the tree;
+  - interrupted;
+  - `ws` terminated, and `ws` hung up (Linux).
 
 ### How they were made
 
 - **Closed worlds** (`support/worlds.rs`):
-  - Every world drops what the machine has set for restic, process-compose, rr and pueue (`INHERITED_TOOL_SETTINGS`: `RESTIC_`, `PC_`, `RR_`, `_RR_`, `PUEUE_`).
-  - `backup`, `services` and `debug` are refused before anything starts unless every program they could start is the world's or nothing. That covers mise, restic, process-compose, rr, pueue, the editors, and the editor `EDITOR` or `VISUAL` names. It covers each directory of `PATH`, and on Windows also the starting program's directory and the system's, which are searched first. No such setting may be inherited. This extends `refuse_unless_isolated`, which is unchanged for `open` and `resume`.
-  - Tested by `a_tool_command_is_not_started_from_a_world_that_is_not_closed_off`.
-  - The two existing tests that start `backup` in a world (`phase2.rs`, `which_implementation_answered_can_be_told`) now close their worlds. They needed nothing of the machine's.
-- **The stand-in** (`support/wsfake.rs`, three behaviours, each only when asked for, so no earlier record changes):
-  - an argument's tab, line break, carriage return or backslash is escaped (`WSFAKE_ESCAPE`);
-  - a variable is recorded as `<set>`, `<empty>` or `<unset>`, never its value (`WSFAKE_RECORD_PRESENCE`);
-  - a restore's read-only tree is made under its `--target` and listed (`.tree`, `.made`).
+  - **No inherited tool settings.** Every world drops what the machine has set for restic, process-compose, rr and pueue (`INHERITED_TOOL_SETTINGS`: `RESTIC_`, `PC_`, `RR_`, `_RR_`, `PUEUE_`; compared without regard to case on Windows).
+  - **The guard.** `backup`, `services` and `debug` are refused before anything starts unless every program they could start is the world's or nothing.
+    - Covered: mise, restic, process-compose, rr, pueue, the editors, and whatever editor `VISUAL` or `EDITOR` names (both are checked).
+    - Where: each directory of `PATH`; on Windows also the starting program's directory and the Python's it forwards to, and the system's (`System32`, `System`, the Windows directory), which are searched first.
+    - No such setting may be inherited.
+    - `complete` exempts a command line only before the command word (`ws complete backup`), never after it (`ws services up complete`). That is now so for `open` and `resume` too, which only tightens the guard there.
+  - **Worlds made exclusively.** A world's directory is made exclusively, never one that was there.
+  - **Tested** by `a_tool_command_is_not_started_from_a_world_that_is_not_closed_off`: each command, the word in any place, both editor variables, an inherited setting by name and in another case, and on Windows an editor the system's own search would find.
+  - **Existing worlds closed.** The one existing test that starts `backup` in a world (`phase2.rs`, `which_implementation_answered_can_be_told`) now closes its two worlds; they needed nothing of the machine's.
+- **The stand-in** (`support/wsfake.rs`). Each of these happens only when asked for, so no earlier record changes:
+  - An argument's tab, line break, carriage return or backslash is escaped (`WSFAKE_ESCAPE`).
+  - A variable is recorded as `<set>`, `<empty>` or `<unset>`, never its value (`WSFAKE_RECORD_PRESENCE`).
+  - A restore's tree is made under its `--target` and listed: read-only entries, and hard links to a file of the world. Only inside its own world: elsewhere it makes nothing and says so (`.tree`, `.made`).
+  - On Windows, it can ignore Ctrl-C until released or until its own limit, and say which ended it (`.deaf`, `.ended`).
 
   Tested by `the_stand_in_records_what_it_must_and_nothing_more`.
-- **Shared helpers:** the generic helpers of `records_reference.rs` (byte-exact display, the interpreter's own wording set aside, a held program with deadlines, a signal to a test-made process group, the test's workloads by pid and start time) moved unchanged to `support/transcript.rs` and are shared. That is 334 lines, with `pub` added and nothing else. The 36 tests of `records_reference.rs` pass against their frozen records.
-- **Which Python wrote them:** the Linux records by the pinned 3.14.8 here, the Windows ones by the CI runner's 3.13, through a temporary CI step. That step wrote them twice, found the two runs the same, checked them without the variable and uploaded them; it is gone from the branch. The Linux transcripts hold under both versions (CI's Ubuntu job runs 3.13), so no transcript depends on the minor version. The parser record does: argparse's words change between versions. So its outcome (what a line parses to, its exit status) is compared under any Python, its words only under 3.14, and it is written only by 3.14 (as stage 2.5's parser record was).
-- **Interrupts** (Linux):
-  - The tool is the test's own workload. It ignores an interrupt, as rr does itself, and would go on until released; it ends by itself after 30 s.
-  - `ws` runs in a process group of the test's; the interrupt goes to that group, as a terminal's Ctrl-C would.
-  - No console was driven. The Windows equivalent is not recorded: Python's `subprocess.run` is the same code there, with `kill` the process's termination. That is read, not observed.
+- **Shared helpers.** The generic helpers of `records_reference.rs` (17 blocks, 334 lines, 350 with the blank lines between them) moved to `support/transcript.rs`, unchanged but for `pub`. These are byte-exact display, the interpreter's own wording set aside, a held program with deadlines, a signal to a test-made process group, and the test's workloads asked after by pid and start time. One function was added there, `Held::finish_after`: after `ws` has ended, it looks at what is left before the output is read, which a tool `ws` was ended without still holds. The 36 tests of `records_reference.rs` pass against their frozen records.
+- **Interrupts, terminations, hang-ups.**
+  - **On Linux.** The tool is the test's own workload. It ignores an interrupt (set before it says it is ready), as rr does itself; it would go on until released, and it ends by itself after 30 s. `ws` runs in a process group of the test's. An interrupt goes to that group, as a terminal's Ctrl-C would. A termination or hang-up goes to `ws` alone.
+  - **On Windows.** The interrupt is Ctrl-C in a console of the test's own with no window (`wsconsole`, the existing helper). It reaches every process in that console and nothing outside it. The tool is the stand-in ignoring Ctrl-C, ending itself after 5 s, inside the helper's 30.
+  - No console of a person's was driven.
+- **Which Python wrote them.**
+  - The Linux records were written by the pinned 3.14.8 here. The Windows ones were written by the CI runner's 3.13, through a temporary CI step (twice, the same both times, then checked without the variable). The step is gone from the branch.
+  - The Linux transcripts hold under both versions (CI's Ubuntu job runs 3.13). The comparison refuses another Python version, root, and a umask other than 022 or 002: the records cannot be compared there.
+  - The parser record's words change between versions. So its outcome is compared under any Python, its words only under 3.14, and it is written only by 3.14, as stage 2.5's was.
 - **Hidden:**
   - the world's path, the interpreter's, and the names `tempfile` makes up (numbered, so a record shows that record and replay share a directory);
-  - a temporary file's pid, and a `UnicodeEncodeError`'s position (both depend on where the world is);
+  - a temporary file's pid;
+  - a `UnicodeEncodeError`'s position, in stderr only (it depends on where the world is);
   - each fake credential, named by what it is;
   - a service's key and port, after checking that they are the Python's formula's for that directory (`sha256(path)[:12]`, `20000 + key mod 30000`).
+
+  A wrong key would show as raw hex.
+
+### What the records show
+
+- **Interrupts.**
+  - **On Linux** the Python gives the tool a quarter of a second after Ctrl-C and kills it, then returns 130. Read in `subprocess.run`, and seen: the tool is gone when `ws` returns.
+  - **On Windows** its wait for the tool is not interrupted by Ctrl-C. It waits for the tool to end (here, the stand-in's own limit), and only then returns 130, whatever the tool returned.
+  - **`debug check`:** an interrupted record is never followed by a replay.
+- **`ws` itself terminated or hung up** (Linux): it ends by the signal, and the tool goes on. `verify`'s temporary directory and what was restored into it stay.
+- **A tool ended by a signal** (Linux): the Python returns 247 for a kill (256 less 9). A Windows status beyond 255 (`STATUS_CONTROL_C_EXIT`) is kept whole.
+- **Removing a read-only restored tree.** The Python makes entries writable to remove them. Through a hard link, that changes the mode of a file outside the tree: `home/outside` becomes 0700.
+- **Credentials.** A repository URL's user information and a password file's path appear in an argument list (`--repo`, `--password-file`). A password from the environment never does. `ws` prints none of them.
+- **The repository** is in the argument list of every `backup` action that reaches restic. 43 Linux records are marked for it (L20).
 
 ### Observed, and what is from documentation
 
@@ -6375,28 +6412,37 @@ The records show what the Python does around the tools. The stand-ins do not imi
 
 | Tool | From documentation or source, not observed |
 |---|---|
-| restic | Repository sources: `-r`/`--repo` and `RESTIC_REPOSITORY`; `--repository-file` and `RESTIC_REPOSITORY_FILE`. A flag overrides its own variable. Both kinds set: refused as mutually exclusive (by its source). An empty variable is the same as an unset one (by its source: `os.Getenv`). `restore` makes a missing target and its parents (0700 less the umask) and does not give the target the snapshot root's mode (by its source). Exit 130 for a cancelled command. Exit 11 for a lock it could not take, with `unlock` for stale locks |
-| process-compose | The variables it reads, all `PC_`-prefixed (`PC_PORT_NUM`, `PC_SOCKET_PATH`, `PC_NO_SERVER` and others). With no subcommand it runs `up`. Headless, on SIGINT/SIGTERM/SIGHUP it shuts its processes down. How it reads an invalid `PC_PORT_NUM` was not established |
+| restic | Repository sources: `-r`/`--repo` and `RESTIC_REPOSITORY`; `--repository-file` and `RESTIC_REPOSITORY_FILE`. A flag overrides its own variable. Both kinds set: refused as mutually exclusive (by its source). An empty variable is the same as an unset one (by its source: `os.Getenv`). `restore` makes a missing target and its parents (0700 less the umask) and does not give the target the snapshot root's mode (by its source). Exit 130 for a cancelled command; exit 11 for a lock it could not take, with `unlock` for stale locks |
+| process-compose | The variables it reads, all `PC_`-prefixed (`PC_PORT_NUM`, `PC_SOCKET_PATH`, `PC_NO_SERVER` and others). With no subcommand it runs `up`. Headless, on SIGINT, SIGTERM or SIGHUP it shuts its processes down. How it reads an invalid `PC_PORT_NUM` was not established |
 | rr | `record` ignores SIGINT itself (the traced program receives it). `_RR_TRACE_DIR` decides the trace store. Without performance counters, record fails with its own message (exit status not documented) |
 
-### Historical behaviours on record, not requirements
+### Marked in the records
 
-Each is marked in its case's header with the owner's decision that departs from it:
+**Not native requirements** (the owner's decisions depart from them):
 
-| Behaviour | Cases | Decision |
+| Behaviour | Records | Decision |
 |---|---|---|
-| An interrupt: the tool is given a quarter of a second and killed; `ws` returns 130 | `services-interrupted`, `debug-record-interrupted`, `debug-check-interrupted`, `backup-run-interrupted`, `backup-verify-interrupted` | L18, M6 |
-| mise missing: 127, nothing said | `services-no-mise`, `backup-run-no-mise` | L19 |
-| `PC_PORT_NUM` passed as it is | `services-port-*` (Windows) | L16, M5 |
-| A socket path beyond 107 bytes passed on; a path that is not UTF-8 stops the Python | `services-long-socket`, `services-path-not-utf8` | L16 |
-| The environment's repository put in the argument list; the file's repository winning silently; `--repo` beside `RESTIC_REPOSITORY_FILE` | `backup-repository-from-environment`, `-from-both`, `-file-and-config` | L20, L11 |
-| A relative backup path taken from the current directory | `backup-run-relative-path` | L12 |
-| A restore target through a link, a dangling link or a junction | `backup-restore-link-to-empty`, `-dangling`, `-junction` | L13 |
+| An interrupt: killed after a quarter of a second (Linux) or waited for uninterruptibly (Windows); 130 either way | `services-interrupted`, `debug-record-interrupted`, `debug-check-interrupted`, `backup-run-interrupted`, `backup-verify-interrupted` | L18, M6 |
+| A tool killed by a signal: 256 less the signal; mise or the editor missing: 127, nothing said | `*-tool-killed`, `services-no-mise`, `backup-run-no-mise`, `backup-config-no-editor` | L19, M6 |
+| `PC_PORT_NUM` passed as it is; a socket path beyond the limit; a path that is not UTF-8 | `services-port-*` (Windows), `services-long-socket`, `services-path-not-utf8` | L16, M5 |
+| The repository in the argument list | every record where `--repo` was passed (found from the recorded arguments) | L20, M4 |
+| The file's repository winning; `--repo` beside `RESTIC_REPOSITORY_FILE`; two environment sources | `backup-repository-from-both`, `-file-and-config`, `-both-environment` | L11, M4 |
+| A relative backup path | `backup-run-relative-path` | L12, M4 |
+| A restore target through a link, a dangling link, a junction, a link to a file; an absent target or its parent left to restic | `backup-restore-link-to-empty`, `-link-to-full`, `-link-to-a-file`, `-dangling`, `-junction`, `-absent`, `-missing-parent` | L13, M4 |
+| A file outside a restored tree changed through a hard link | `backup-verify-hard-link` | L14, M4 |
 | TOML 1.1 refused | `backup-config-toml-1-1` | L21 |
 
-Where fake credentials went: a repository URL's user information and a password file's path
-appear in an argument list (`--repo`, `--password-file`); a password from the environment
-never does; `ws` prints none of them.
+**For the owner to decide** (marked, and held to nothing until decided):
+
+| Question | Records |
+|---|---|
+| Whether an empty `repository` in the file is a source (L11) | `backup-repository-empty-in-file` |
+| A trailing separator, the `\\?\` form, a link higher up the path (L13, M4) | `backup-restore-trailing-separator`, `-extended-form`, `-through-a-link-above` |
+| Whether the native removal makes read-only entries writable inside the tree it owns (L14, M4) | `backup-verify-read-only` |
+| Whether the system's error as the Python words it (`[Errno N]`, a temporary file's name) is held; proposed: not held, the refusal and status 2 held | `backup-config-a-directory`, `backup-config-closed` |
+| What an abrupt end of `ws` itself leaves, and what the native does on a termination or hang-up of `ws` alone (M4 L14, M6) | `services-terminated`, `-hung-up`, `backup-verify-terminated`, `-hung-up` |
+
+Not recorded, and why: a socket path exactly at 107 bytes (the world's own path varies by machine, so no fixed record can sit at the limit; the Python checks no length, so it passes that path on as it passes the longer one, and the native limit is for 2.6a's own tests). For 2.6a's implementation: `notepad` is one of the Python's editor candidates and is in the Windows system directory. The Python looks candidates up on `PATH` alone, and the native code must not find one through the system's own search.
 
 ### Read-only host observations
 
@@ -6404,7 +6450,7 @@ never does; `ws` prints none of them.
 |---|---|
 | WSL | home path 23 bytes, `XDG_STATE_HOME` unset: the default socket path is 75 bytes (limit 107); rr 5.9.0 (EL9 package) on `PATH`; `perf_event_paranoid` 2 |
 | RHEL 8.10 | home path 23 bytes, `XDG_STATE_HOME` unset: 75 bytes; rr 5.9.0 (EL8 package); `perf_event_paranoid` 2 |
-| Windows | home path 26 bytes, `LOCALAPPDATA` 40; TCP dynamic range 49152 for 16,384 ports; 18 excluded port ranges at the time, two of them (49252–49351, 49785–49884: 200 ports) inside the services formula's range 20000–49999, so a project whose port falls there could not listen while they are excluded (they change between boots) |
+| Windows | home path 26 bytes, `LOCALAPPDATA` 40; TCP dynamic range from 49152 for 16,384 ports; 18 excluded port ranges at the time. Two of them (49252–49351, 49785–49884: 200 ports) are inside the services formula's range 20000–49999, so a project whose port falls there could not listen while they are excluded (they change between boots) |
 
 No value was recorded beyond these counts and ranges; no tool was run.
 
@@ -6412,7 +6458,7 @@ No value was recorded beyond these counts and ranges; no tool was run.
 
 | | |
 |---|---|
-| Linux | the transcripts compared three times, under a longer `TMPDIR` and under `umask 002`: the same; the Rust workspace's 604 tests (31 binaries), none failed; clippy on Linux and the Windows target; the repository lint |
-| Windows | CI_WINDOWS |
+| Linux | the transcripts compared repeatedly, under a longer `TMPDIR` and under `umask 002`: the same; the Rust workspace's 604 tests (31 binaries), none failed; clippy on Linux and the Windows target; the repository lint |
+| CI | CI_RESULT |
 | Release inputs | none changed; release state `duplicate` |
-| Independent review | REVIEW |
+| Independent review | REVIEW_RESULT |
