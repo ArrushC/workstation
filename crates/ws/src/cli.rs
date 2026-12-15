@@ -28,6 +28,9 @@ pub const NATIVE: &[&str] = &[
     "open",
     "runs",
     "bench",
+    "backup",
+    "debug",
+    "services",
 ];
 
 /// What this program serves that is not a command name: the palette (no words, or words
@@ -42,7 +45,7 @@ pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
 /// list: each must be in the tree's Python, and anything else a tree runs must be native.
 /// Nothing else is forwarded: a first word that is no command at all is the palette's
 /// search, which is this program's own.
-pub const FORWARDED: &[&str] = &["backup", "debug", "resume", "services"];
+pub const FORWARDED: &[&str] = &["resume"];
 
 /// `ws -h`, `ws --help`: the Python's text, word for word.
 const USAGE: &str = "\
@@ -112,7 +115,35 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
             crate::records::args::bench,
             crate::records::bench::main,
         ),
-        // The Python's, until each is ported.
+        // `ws backup`, `ws debug`, `ws services` (stage 2.6a): restic, rr and process-compose,
+        // natively. Their help and usage errors are answered whatever the checkout pins,
+        // before anything is read or started; everything else is held to the pin.
+        "backup" => tool_command(
+            &args[1..],
+            |words| {
+                matches!(
+                    crate::workflows::args::backup(words),
+                    crate::workflows::args::Parsed::Exit { .. }
+                )
+            },
+            crate::workflows::backup::main,
+        ),
+        "debug" => tool_command(
+            &args[1..],
+            |words| {
+                matches!(
+                    crate::workflows::args::debug(words),
+                    crate::workflows::args::Parsed::Exit { .. }
+                )
+            },
+            crate::workflows::debug::main,
+        ),
+        "services" => tool_command(
+            &args[1..],
+            crate::workflows::services::is_help,
+            crate::workflows::services::main,
+        ),
+        // The Python's, until it is ported.
         _ if FORWARDED.contains(&first) => forward::to_python(&args),
         // No words, or words that begin with no command: the palette, searching for them.
         _ => guarded(None, || crate::palette::picker::main(&args)),
@@ -128,6 +159,20 @@ fn records_command(
     match parse(words) {
         crate::records::args::Parsed::Exit { .. } => run(words),
         crate::records::args::Parsed::Namespace(_) => guarded(None, || run(words)),
+    }
+}
+
+/// `ws backup`, `ws debug` or `ws services`: what only answers the command line (its help,
+/// a usage error) at once; anything else held to the pin.
+fn tool_command(
+    words: &[OsString],
+    answers_only: fn(&[OsString]) -> bool,
+    run: fn(&[OsString]) -> ExitCode,
+) -> ExitCode {
+    if answers_only(words) {
+        run(words)
+    } else {
+        guarded(None, || run(words))
     }
 }
 

@@ -1079,13 +1079,14 @@ fn a_ws_command_told_to_answer_yes_for_the_person_is_asked_about_here() {
 /// scratch directory is gone before it starts.
 #[test]
 fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
+    // (`resume` is the one command the binary still forwards, from 0.1.18.)
     let actions = action(
-        "services",
-        "Project services",
-        "kind = \"read\"\nws = [\"services\", \"ps\"]",
+        "resume",
+        "Recent projects",
+        "kind = \"read\"\nws = [\"resume\", \"--help\"]",
     );
-    let before = untouched("forwarded", &actions, &["Project services"], "", &nothing);
-    let world_ = world("forwarded", &actions, &["Project services"], "", &nothing);
+    let before = untouched("forwarded", &actions, &["Recent projects"], "", &nothing);
+    let world_ = world("forwarded", &actions, &["Recent projects"], "", &nothing);
     let seen = world_.binary_alone_with(
         "nu",
         &[],
@@ -1097,7 +1098,7 @@ fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
     assert_eq!(seen.code, 97, "the trap's own status: {}", seen.err);
     let trap = &seen.calls["python-trap"];
     assert_eq!(trap.lines().count(), 1, "{trap}");
-    assert!(trap.contains("ws.py\tservices\tps\t"), "{trap}");
+    assert!(trap.contains("ws.py\tresume\t--help\t"), "{trap}");
     let sep = if cfg!(windows) { "\\" } else { "/" };
     assert!(
         trap.contains(&format!("\tWS_OUT=<ROOT>{sep}out{sep}ws-out\t")),
@@ -1109,7 +1110,7 @@ fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
     );
     assert!(
         trap.trim_end()
-            .ends_with(",health,open,runs,bench,palette,_preview,usage"),
+            .ends_with(",health,open,runs,bench,backup,debug,services,palette,_preview,usage"),
         "{trap}"
     );
     assert_eq!(seen.state, before.state, "a scratch directory was left");

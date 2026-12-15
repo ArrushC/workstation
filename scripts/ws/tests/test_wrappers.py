@@ -320,7 +320,13 @@ class OldWrappers(Scratch):
         # (`open` among them from stage 2.4c: the binary's since 0.1.16, its Python gone;
         # `runs` and `bench` from stage 2.5c: the binary's since 0.1.17, their Python gone.
         # A shell running ws.py sends both to the binary, as this test holds above.)
-        self.assertEqual(set(core.PORTED) - set(cli.ROUTES), set(re.findall(r'"([a-z_-]+)"', native.group(1))))
+        # `backup`, `debug` and `services` are the binary's from 0.1.18 and their Python
+        # stays until stage 2.6c: a shell running ws.py still runs them here, as
+        # test_an_old_wrapper_runs_a_forwarded_command_in_python holds.
+        on_their_way = {"backup", "debug", "services"}
+        self.assertEqual(set(core.PORTED) - set(cli.ROUTES),
+                         set(re.findall(r'"([a-z_-]+)"', native.group(1))) - on_their_way)
+        self.assertFalse(on_their_way & set(core.PORTED))
         self.assertTrue({"open", "runs", "bench"} <= set(core.PORTED))
 
     def test_an_old_wrapper_sends_the_palette_the_usage_text_previews_and_health_to_the_binary(self) -> None:

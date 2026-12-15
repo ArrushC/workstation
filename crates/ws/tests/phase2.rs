@@ -2943,10 +2943,12 @@ fn which_implementation_answered_can_be_told() {
     assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
     // Forwarded: the trap is what answers, with its own exit status.
     let world = World::build("which", "forwarded", &closed);
-    let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
+    // (`resume`, the one command the binary still forwards from 0.1.18; a workspace
+    // command, started only from a closed world.)
+    let seen = world.binary_alone("zsh", &["resume", "--help"]);
     assert_eq!(seen.code, 97, "{seen:#?}");
     let trap = &seen.calls["python-trap"];
-    assert!(trap.contains("ws.py\tbackup\tsnapshots"), "{trap}");
+    assert!(trap.contains("ws.py\tresume\t--help"), "{trap}");
     // The Python by itself, for a command only the binary has: it hands it on, and with no
     // pointer in a scratch home that is a refusal. It never looks like an answer.
     let world = World::build("which", "ported", &closed);
@@ -2991,7 +2993,7 @@ fn which_implementation_answered_can_be_told() {
     }
     // And for what it still has (a command the binary forwards), it is the Python that
     // answers: no binary is anywhere.
-    let seen = world.python(&python, "zsh", &["backup", "--help"]);
+    let seen = world.python(&python, "zsh", &["resume", "--help"]);
     assert_eq!(seen.code, 0, "{seen:#?}");
-    assert!(seen.out.starts_with("usage: ws backup") && !seen.err.contains(HANDED_ON));
+    assert!(seen.out.starts_with("usage: ws resume") && !seen.err.contains(HANDED_ON));
 }

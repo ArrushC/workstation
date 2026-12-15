@@ -5,6 +5,8 @@
 //! hands at most once per process.
 
 use std::ffi::OsString;
+#[cfg(test)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
@@ -76,10 +78,19 @@ pub fn to_python(args: &[OsString]) -> ExitCode {
 
 /// `ws.py`: in the checkout, unless a test or a development run names another.
 pub(crate) fn script() -> anyhow::Result<PathBuf> {
-    if let Some(script) = std::env::var_os("WS_FORWARD_SCRIPT").filter(|s| !s.is_empty()) {
+    script_from(std::env::var_os("WS_FORWARD_SCRIPT"), paths::repo)
+}
+
+/// `script`, given what `WS_FORWARD_SCRIPT` holds and how the checkout is found: a home or
+/// checkout that cannot be found is an error, never a search elsewhere.
+fn script_from(
+    named: Option<OsString>,
+    repo: impl FnOnce() -> anyhow::Result<PathBuf>,
+) -> anyhow::Result<PathBuf> {
+    if let Some(script) = named.filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(script));
     }
-    Ok(paths::repo()?.join("scripts").join("ws").join("ws.py"))
+    Ok(repo()?.join("scripts").join("ws").join("ws.py"))
 }
 
 /// The interpreter the shell wrappers use today: mise's Python for the home directory,
@@ -95,4 +106,30 @@ fn python() -> Option<PathBuf> {
         return Some(PathBuf::from(path));
     }
     process::which(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No home is an error with its own words, not a lookup elsewhere. (Formerly a test of
+    /// the binary with `HOME` unset; the one command still handed over, `resume`, is
+    /// started by a test only from a closed world, which has a home.)
+    #[test]
+    fn a_checkout_that_cannot_be_found_is_an_error_not_a_lookup() {
+        let unset = || anyhow::bail!("HOME is not set");
+        let refused = script_from(None, unset).unwrap_err();
+        assert_eq!(refused.to_string(), "HOME is not set");
+        assert!(
+            script_from(Some(OsString::new()), unset).is_err(),
+            "an empty WS_FORWARD_SCRIPT names nothing"
+        );
+        let named = script_from(Some(OsString::from("/x/ws.py")), || unreachable!()).unwrap();
+        assert_eq!(named, PathBuf::from("/x/ws.py"));
+        let found = script_from(None, || Ok(PathBuf::from("/c"))).unwrap();
+        assert_eq!(
+            found,
+            Path::new("/c").join("scripts").join("ws").join("ws.py")
+        );
+    }
 }

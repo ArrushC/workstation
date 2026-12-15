@@ -203,6 +203,32 @@ Test-Case 'a case that starts a workload is timed only with a scratch state dire
     Assert ($r.Exit -eq 0) "exit $($r.Exit): $($r.Said)"
 }
 
+Test-Case 'a case of backup, services or debug is timed only among stand-ins, with scratch directories and no tool setting' {
+    Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine
+    $kept = @{ S = $env:WS_STATE_DIR; C = $env:WS_CONFIG_DIR; P = $env:RESTIC_PASSWORD }
+    $state = Join-Path $tmp 'scratch-state'; $cfg = Join-Path $tmp 'scratch-cfg'
+    $null = New-Item -ItemType Directory -Force -Path $state, $cfg
+    try {
+        foreach ($case in 'b|backup snapshots', 's|services', 'd|debug record -- true') {
+            $env:WS_STATE_DIR = $null; $env:WS_CONFIG_DIR = $null
+            $r = Invoke-Bench $case
+            Assert ($r.Exit -ne 0) "$case was run: exit $($r.Exit)"
+            Assert ($r.Said -match 'starts restic, process-compose or rr: it is timed only with a scratch state and configuration directory') "said: $($r.Said)"
+            $env:WS_STATE_DIR = $state; $env:WS_CONFIG_DIR = $cfg; $env:RESTIC_PASSWORD = 'x'
+            $r = Invoke-Bench $case
+            Assert ($r.Exit -ne 0) "$case was run with a restic setting: exit $($r.Exit)"
+            Assert ($r.Said -match 'RESTIC_PASSWORD is set: no setting of theirs may reach a measurement') "said: $($r.Said)"
+            $env:RESTIC_PASSWORD = $null
+            $r = Invoke-Bench $case
+            Assert ($r.Exit -ne 0) "$case was run with no stand-ins: exit $($r.Exit)"
+            Assert ($r.Said -match 'timed only among stand-ins') "said: $($r.Said)"
+            Assert (@(Get-Calls 'ws').Count -eq 0 -and @(Get-Calls 'hyperfine').Count -eq 0) "${case}: something was started"
+        }
+        $r = Invoke-Bench 'c|backup config'
+        Assert ($r.Exit -ne 0 -and $r.Said -match 'opens an editor: it is never timed') "said: $($r.Said)"
+    } finally { $env:WS_STATE_DIR = $kept.S; $env:WS_CONFIG_DIR = $kept.C; $env:RESTIC_PASSWORD = $kept.P }
+}
+
 Test-Case 'a hyperfine that fails fails the run and is named' {
     Set-Says ws "one`n"; Set-Says py "one`n"; Set-Says hyperfine -Exit 3
     $r = Invoke-Bench 'static|complete re'
