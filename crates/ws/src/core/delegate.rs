@@ -4,11 +4,12 @@
 //!
 //! - **One step** (`hand_over`): on Unix this process becomes the tool (exec), so a signal
 //!   to this pid, the terminal's Ctrl-C and the exit status are the tool's own: there is no
-//!   separate `ws` parent. On Windows, which has no exec, this process starts the tool,
-//!   leaves Ctrl-C and Ctrl-Break to it, waits, and leaves with the tool's whole 32-bit
-//!   status. Unlike `process::hand_over`, the tool is **not** put in a job that ends it
-//!   when `ws.exe` ends: a `ws.exe` that is killed leaves the tool running, which is the
-//!   tool's to finish.
+//!   separate `ws` parent. On Windows, which has no exec, this process starts the tool and
+//!   waits for it as `run_and_wait` does (so it is a waiting parent, and the same rule
+//!   applies to its status), and leaves with the tool's whole 32-bit status. Unlike
+//!   `process::hand_over`, the tool is **not** put in a job that ends it when `ws.exe`
+//!   ends: a `ws.exe` that is killed leaves the tool running, which is the tool's to
+//!   finish.
 //! - **A step with more after it** (`run_and_wait`): `backup verify` removes its directory
 //!   once restic has ended; `debug check` replays only after a record that was not
 //!   cancelled. This process stays as the tool's parent. The terminal's Ctrl-C reaches the
@@ -49,6 +50,7 @@ impl Finished {
 
 /// Hand the rest of this process to `command` (see the module's description). `program`
 /// names it when it cannot start: a message and 127, as a shell reports it.
+#[cfg_attr(windows, allow(unused_mut))]
 pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
     #[cfg(unix)]
     {
@@ -59,24 +61,13 @@ pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
     }
     #[cfg(windows)]
     {
-        if !super::process::waiting::leave_interrupts_to_the_child() {
-            eprintln!(
-                "ws: could not take over this console's Ctrl-C handling: an interrupt may return \
-                 the shell before {} has finished",
-                program.display()
-            );
-        }
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
+        match run_and_wait(command) {
+            Ok(finished) => leave(finished.status()),
+            Err(Step::NotStarted(error)) => {
                 eprintln!("ws: could not start {}: {error}", program.display());
-                return ExitCode::from(NOT_FOUND);
+                ExitCode::from(NOT_FOUND)
             }
-        };
-        match child.wait() {
-            // Windows exit codes are 32 bits wide: leave with the tool's own.
-            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
-            Err(error) => {
+            Err(Step::NotWaited(error)) => {
                 eprintln!(
                     "ws: could not wait for {} ({error}); it may still be running",
                     program.display()
@@ -97,18 +88,52 @@ pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
     }
 }
 
+/// Why a step has no status.
+#[derive(Debug)]
+pub enum Step {
+    /// The tool could not be started: nothing ran.
+    NotStarted(std::io::Error),
+    /// The tool was started and could not be waited for: it may still be running, so
+    /// nothing that depends on its end (a cleanup, a next step) may be done.
+    NotWaited(std::io::Error),
+}
+
 /// Run `command` to its end, this process staying its parent (see the module's
-/// description). An error is a tool that could not be started, or a wait that failed (the
-/// tool may then still be running: nothing after it may be done).
-pub fn run_and_wait(mut command: Command) -> std::io::Result<Finished> {
+/// description).
+pub fn run_and_wait(mut command: Command) -> Result<Finished, Step> {
     let noting = Noting::start();
-    let result = command.spawn().and_then(|mut child| child.wait());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            noting.stop();
+            return Err(Step::NotStarted(error));
+        }
+    };
+    let waited = child.wait();
     let interrupted = noting.stop();
-    let status = result?;
-    Ok(Finished {
-        code: code_of(status),
-        interrupted,
-    })
+    match waited {
+        Ok(status) => Ok(Finished {
+            code: code_of(status),
+            interrupted,
+        }),
+        Err(error) => Err(Step::NotWaited(error)),
+    }
+}
+
+/// Leave with `code` as this process's status: on Windows the whole 32-bit code (what
+/// `ExitCode` cannot carry is given to the system directly, after the output is flushed);
+/// elsewhere its low byte, which is all a status holds.
+pub fn leave(code: i32) -> ExitCode {
+    if let Ok(byte) = u8::try_from(code) {
+        return ExitCode::from(byte);
+    }
+    if cfg!(windows) {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        std::process::exit(code);
+    }
+    ExitCode::from(code.to_le_bytes()[0])
 }
 
 /// A status as a shell reports it: the code, or 128 plus the signal that ended the tool.

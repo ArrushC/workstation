@@ -664,7 +664,7 @@ mod tests {
 
     #[test]
     fn a_tree_is_removed_and_only_the_tree() {
-        let owned = OwnedDir::make("ws-owned-test-").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-tree-").unwrap();
         let root = owned.path().to_path_buf();
         assert!(root.starts_with(std::env::temp_dir()));
         std::fs::create_dir_all(root.join("a/b")).unwrap();
@@ -676,7 +676,7 @@ mod tests {
 
     #[test]
     fn a_replaced_root_is_left_whole() {
-        let owned = OwnedDir::make("ws-owned-test-").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-replaced-").unwrap();
         let root = owned.path().to_path_buf();
         // The original is moved aside, not removed, so the replacement cannot be given its
         // identity again (a file system reuses a freed inode).
@@ -699,11 +699,11 @@ mod tests {
     #[test]
     fn a_hard_link_out_of_the_tree_changes_nothing_outside() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let outside_dir = OwnedDir::make("ws-owned-test-outside-").unwrap();
+        let outside_dir = OwnedDir::make("ws-owned-test-hard-link-outside-").unwrap();
         let outside = outside_dir.path().join("outside");
         std::fs::write(&outside, "outside\n").unwrap();
         std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o444)).unwrap();
-        let owned = OwnedDir::make("ws-owned-test-").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-hard-link-").unwrap();
         let inner = owned.path().join("ro");
         std::fs::create_dir(&inner).unwrap();
         std::fs::hard_link(&outside, inner.join("link")).unwrap();
@@ -728,7 +728,7 @@ mod tests {
     #[test]
     fn directories_closed_to_their_owner_are_opened_up_and_removed() {
         use std::os::unix::fs::PermissionsExt;
-        let owned = OwnedDir::make("ws-owned-test-").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-closed-").unwrap();
         for (name, mode) in [("none", 0o000), ("x", 0o100), ("r", 0o400), ("wx", 0o300)] {
             let dir = owned.path().join(name);
             std::fs::create_dir(&dir).unwrap();
@@ -745,11 +745,11 @@ mod tests {
     #[test]
     fn a_link_is_never_followed() {
         use std::os::unix::fs::PermissionsExt;
-        let outside_dir = OwnedDir::make("ws-owned-test-outside-").unwrap();
+        let outside_dir = OwnedDir::make("ws-owned-test-link-outside-").unwrap();
         std::fs::write(outside_dir.path().join("kept"), "x").unwrap();
         std::fs::set_permissions(outside_dir.path(), std::fs::Permissions::from_mode(0o500))
             .unwrap();
-        let owned = OwnedDir::make("ws-owned-test-").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-link-").unwrap();
         std::os::unix::fs::symlink(outside_dir.path(), owned.path().join("away")).unwrap();
         assert!(owned.remove().complete());
         assert!(outside_dir.path().join("kept").exists());
@@ -772,9 +772,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_root_that_became_a_link_is_not_followed() {
-        let outside_dir = OwnedDir::make("ws-owned-test-outside-").unwrap();
+        let outside_dir = OwnedDir::make("ws-owned-test-link-root-outside-").unwrap();
         std::fs::write(outside_dir.path().join("kept"), "x").unwrap();
-        let owned = OwnedDir::make("ws-owned-test-").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-link-root-").unwrap();
         std::fs::remove_dir(owned.path()).unwrap();
         std::os::unix::fs::symlink(outside_dir.path(), owned.path()).unwrap();
         let cleanup = owned.remove();
@@ -790,13 +790,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_read_only_hard_link_is_kept_and_the_file_outside_is_unchanged() {
-        let outside_dir = OwnedDir::make("ws-owned-test-outside-").unwrap();
+        let outside_dir = OwnedDir::make("ws-owned-test-windows-hard-link-outside-").unwrap();
         let outside = outside_dir.path().join("outside");
         std::fs::write(&outside, "outside\n").unwrap();
         let mut ro = std::fs::metadata(&outside).unwrap().permissions();
         ro.set_readonly(true);
         std::fs::set_permissions(&outside, ro.clone()).unwrap();
-        let owned = OwnedDir::make("ws-owned-test-").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-windows-hard-link-").unwrap();
         std::fs::hard_link(&outside, owned.path().join("link")).unwrap();
         std::fs::write(owned.path().join("file"), "x").unwrap();
         std::fs::set_permissions(owned.path().join("file"), ro).unwrap();
