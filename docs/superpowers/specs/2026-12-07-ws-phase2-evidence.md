@@ -6264,3 +6264,21 @@ Verified on `main` at `b94f58a8`:
 
 Nothing was written to the scratch world's state or configuration directories. **Stage
 2.5c is complete.** Stage 2.6 is authorised for planning only (plan, "2.6: the plan").
+
+## Stage 2.6 planning: read-only observations (2026-12-15)
+
+What the plan's section E says was observed. Read-only commands, run once on each host, of
+this account's own shell; no value was recorded: whether
+`/proc/sys/kernel/random/boot_id` is readable, the number of fields in `/proc/self/stat`,
+the kernel's release and (RHEL) `getconf CLK_TCK`.
+
+| Host | Kernel | Boot id | Fields in `/proc/self/stat` | Clock ticks a second |
+|---|---|---|---|---|
+| WSL | 6.6 (WSL2) | readable | 52 | (not asked) |
+| RHEL 8.10 | 4.18 | readable | 52 | 100 |
+
+Read from source, not run: Python 3.14.8's `subprocess.run` gives a child a quarter of a
+second after Ctrl-C (`communicate`, `_sigint_wait_secs = 0.25`) and then calls
+`process.kill()` (`subprocess.py`, `run`'s bare `except`), which is how the Python's `backup`,
+`services` and `debug` end restic, process-compose and rr when interrupted.
+
