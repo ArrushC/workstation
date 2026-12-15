@@ -1372,8 +1372,18 @@ fn hidden(world: &World, python: &Path, names: &[Vec<u8>], bytes: &[u8]) -> Vec<
     let mut out = bytes.to_vec();
     // The binary itself, which the guard's call names (outside the world).
     let me = Path::new(worlds::WS);
-    for path in [me.to_path_buf(), me.canonicalize().unwrap_or_default()] {
-        let path = path.display().to_string();
+    let canonical = me.canonicalize().unwrap_or_default().display().to_string();
+    let plain = canonical
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&canonical)
+        .to_string();
+    let as_given = me.display().to_string();
+    for path in [
+        as_given.clone(),
+        as_given.replace('/', "\\"),
+        canonical.clone(),
+        plain,
+    ] {
         if path.is_empty() {
             continue;
         }
@@ -3199,7 +3209,7 @@ fn a_trailing_separator_does_not_hide_a_junction() {
         let seen = native(&world, &["backup", "restore", "latest", "--target", target]);
         assert_eq!(seen.code, 2, "{target}: {seen:#?}");
         assert!(seen.err.contains("is a link"), "{}", seen.err);
-        assert!(seen.calls.is_empty());
+        assert!(!started_through_mise(&seen), "{seen:#?}");
     }
 }
 

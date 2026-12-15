@@ -682,7 +682,9 @@ fn pinned(restic: &Path, path: Option<&OsStr>) -> Result<(), String> {
             restic.display()
         ));
     }
-    if !restic.is_file() || !crate::core::fs::is_executable(restic) {
+    // (Windows has no mode to run by: a file named `restic.exe` is the program.)
+    let runnable = cfg!(windows) || crate::core::fs::is_executable(restic);
+    if !restic.is_file() || !runnable {
         return Err(format!(
             "{} is not a program that can be run",
             restic.display()
