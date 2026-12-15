@@ -377,7 +377,11 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   started through `core::delegate`, never in a kill-on-close job; a temporary directory a
   `core::owned::OwnedDir`, removed only after the tool has ended), held to the Python's records
   (`tools_reference.rs` `the_binary_does_as_the_records_say`); their Python stays, as `MOVING`
-  in its tests, until stage 2.6c. `runs` and `bench` are native from 0.1.17 and their
+  in its tests, until stage 2.6c. restic is started as `mise -C <home> exec restic -- <ws>
+  _restic <the pinned restic> …`: `_restic` is internal (no usage, completion or catalogue;
+  refused without `WS_RESTIC_INTENT`), runs only the restic `mise which restic` named, and
+  holds the environment mise resolved to the repository ws chose (by SHA-256, never the
+  value). Never give it another program to run or turn it into a general launcher. `runs` and `bench` are native from 0.1.17 and their
   Python is gone (stage 2.5c: both in `PORTED`, no branch in `cli.py`; `history.py` keeps only
   what `resume` reads, `records` and `running`, until 2.6, and `running` asks the system only
   about a pid that is a positive JSON integer a pid can be: never coerced, never 0 or below;

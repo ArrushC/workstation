@@ -707,14 +707,16 @@ From 0.1.18 `ws backup` is the ws program's own:
   (`RESTIC_REPOSITORY`), not on its command line, which other local users can read; an
   environment is not secret from every process either. ws never prints or records a
   password, a password file's contents or a repository. `password_file` is still passed as
-  `--password-file <path>`. restic is started through `mise -C ~ exec`, and a
-  `RESTIC_REPOSITORY` set in your mise configuration's `[env]` replaces the one ws hands it,
-  without a word (ws sees only its own environment): keep the repository out of mise's
-  `[env]`.
+  `--password-file <path>`. restic is started through `mise -C ~ exec`, which sets your
+  mise configuration's `[env]` over what it inherits; so ws checks the environment restic is
+  given, after mise has set it, and refuses (starting nothing) when it names another
+  repository than ws chose, a second one, or none. The restic run is the one your mise
+  configuration pins (`mise -C ~ which restic`), never another found on `PATH`; one mise has
+  not installed is refused rather than installed.
 - **`backup.toml`** is read as TOML 1.1 (before 0.1.18, 1.0): `\e` and `\xHH` escapes, line
   breaks and a trailing comma in inline tables, and times without seconds are accepted. A
-  file that cannot be read is refused with its line and column and what is wrong, never its
-  text.
+  file that is there but cannot be read is refused, never treated as absent; one that is not
+  valid TOML is refused with its line and column and the kind of error, never its text.
 - **`paths`** must be absolute or begin with `~` (`~/notes`); a relative one is refused
   rather than taken from wherever ws was started.
 - **`restore --target`** may be relative (to the current directory) and may have trailing

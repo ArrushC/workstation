@@ -1750,7 +1750,7 @@ no release, pin, deployment or change to a release input; the production binary 
   evidence, "Registry interoperability"). No lock protocol and no registry schema
   change before that point.
 
-### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; step 0a merged as #243; 2.6a's implementation, authorised in O, is #244 (0.1.18), presented for the owner's merge decision: not merged, released, pinned or deployed by me; step 0b, native `resume`, supervisor identity, registry locking and 2.7 not begun)
+### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; step 0a merged as #243; 2.6a's implementation, authorised in O, is #244 (0.1.18); the owner accepted it on 2026-12-15 subject to targeted corrections (mise's environment checked where restic is given it, the configuration's presence and TOML diagnostics, the owned directory held from its making, a failed interrupt handler an error), after which its merge and the 0.1.18 release are approved and the pin PR is for the owner's separate decision; step 0b, native `resume`, supervisor identity, registry locking and 2.7 not begun)
 
 The owner accepted stage 2.5c and authorised planning stage 2.6 (2026-12-15). They set its
 terms: reuse the native infrastructure that already exists and build no parallel framework;

@@ -6703,3 +6703,116 @@ decision, the notes, an empty `TMPDIR`) and found that the Windows removal leave
 a first error, and said the root's own refused deletion: now tried again and said as
 above, the root's expected refusal dropped from the message; README and evidence worded
 as found.
+
+## Stage 2.6a: the owner's corrections on #244 (2026-12-15)
+
+The owner reviewed #244 at `ded80906`, accepted the implementation, and asked for targeted
+corrections before its merge and the release of 0.1.18.
+
+### 1. mise's environment and the repository
+
+What was measured first, from mise 2026.12.0's source (`src/cli/exec.rs`, read at its tag):
+on Unix `mise exec` sets its resolved environment in its own process and then replaces
+itself with the program (exec); on Windows it starts the program and waits, having put in
+a Ctrl-C handler that does nothing. A program named bare is looked up by mise itself in an
+order of its own (command wrappers, then what mise added with configured `_.path` entries
+ahead of tool paths, then the inherited `PATH` less shims), not by the plain `PATH` it hands
+the program; its configured `[env]` is set over what it inherits.
+
+So restic is not started by mise directly. `ws` asks `mise -C <home> which restic` for the
+pinned restic's path, then runs `mise -C <home> exec restic -- <ws> _restic <that path>
+<restic's arguments>`, with the repository it chose in restic's variable (where it sets
+one) and `WS_RESTIC_INTENT` (which variable, and the SHA-256 of the value; never the
+value). `_restic` is internal: in no usage text, completion or catalogue, refused without
+`WS_RESTIC_INTENT`, and it runs nothing but the restic it was named. In the environment mise
+resolved, the one restic is then given (only `WS_RESTIC_INTENT` taken out), it checks:
+
+- the repository is in the variable `ws` chose, with the same value (by SHA-256), and no
+  other non-empty source: a value mise replaced, a source it added, took away, emptied or
+  exchanged for the other is refused, status 2, restic not started; what is said names
+  variables, never values, and says mise sets its configured environment in between without
+  claiming to know what changed it;
+- the restic is the pinned one: absolute, named as restic, a file that can be run, in a
+  directory on the `PATH` mise resolved; never found by a search (a restic mise puts ahead
+  of it is never run).
+
+Everything else mise sets (credential helpers, restic's other variables) reaches restic
+unchanged. Unix: ws → mise → the guard → restic, each by exec, so a signal to the first pid
+is the tool's as before; Windows: each waits. Nothing is evaluated twice for the
+environment; the restic's identity is mise's own answer, and the guard holds it to the
+`PATH` it resolved. A restic mise has not installed is now refused (127) rather than
+installed by `mise exec`.
+
+Held by: `the_guard_holds_the_environment_to_the_repository_chosen` and
+`the_guard_runs_only_the_pinned_restic` (unit), and with a stand-in mise that does what
+`mise exec` does (puts the pinned restic's directory on `PATH`, sets what a case's `[env]`
+would, runs the guard): `mises_environment_is_checked_where_restic_is_given_it` (unchanged
+from the file, from the environment, and a repository file; replaced; a source added;
+removed; emptied; exchanged; a file's path changed; mise's other settings kept; no value in
+an argument or a message) and `the_pinned_restic_is_asked_of_mise_first_and_no_other_is_run`
+(a decoy restic ahead on `PATH` never runs; the pinned one off `PATH` refused; a mise that
+names none: 127). The records are read as the binary now calls restic (`<WS> _restic <the
+pinned restic>` for `restic`), the question to mise set aside and held by its own test; the
+accepted records are unchanged.
+
+### 2. The configuration
+
+`backup.toml` is absent only when nothing at all is at its path; anything that stops it
+being looked at (a directory that cannot be entered, a link that leads nowhere) is refused,
+status 2, before anything is started, so a file that cannot be read never lets the
+environment's repository be used. `backup config` writes its template only where nothing is
+there. A TOML error is "not valid TOML at line L, column C", with the kind of error only when
+the parser's message is exactly one of its fixed descriptions (toml 0.9.12, toml_parser
+1.1.7, read from their source; date and time errors as one fixed kind): never the file's
+text, nor words formed from it. Held by `a_toml_error_shows_none_of_the_file` (sixteen
+malformed files holding a fake secret: in keys, duplicate keys, values, dates, syntax),
+`a_configuration_that_cannot_be_looked_at_is_not_absent` (unit) and
+`a_configuration_that_cannot_be_looked_at_is_refused` (the binary: refused, mise asked
+nothing, the editor not started, the file not written over).
+
+### 3. The owned directory
+
+It is opened as itself when made and held until it is removed: a descriptor on Unix
+(`O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`), a handle on Windows (not inheritable; no delete
+sharing, so no one can rename or delete it). Unix: it is emptied through that descriptor,
+wherever it now is; a directory moved away and replaced, removed and made again, or replaced
+by a link at its path is never touched (refused, and said), and while the descriptor is held
+its inode cannot be given to another directory. It is removed by name only while the name
+is still it. Windows: held for the whole run, then std's handle-relative removal, then the
+hold let go and the root deleted through a handle opened to delete, whose identity is
+checked first: another directory at the path is refused. A listing that fails is never taken
+for an empty directory. Held by the `core::owned` tests (a root moved and replaced, removed
+and made again, made a link; the descriptor not inherited; a held root that cannot be renamed
+or removed; a deletion that refuses another directory; and those before).
+
+### 4. Interrupt handling
+
+A failure to put the interrupt handling in place is an error: nothing that `ws` would wait
+for is started (`debug check`, `backup verify`, and every hand-over on Windows), and that is
+said. An interrupt `ws` was started with ignored is left so on purpose, as before. Held by
+`no_tool_is_started_without_the_interrupt_handling` (a test's seam).
+
+### 5. Records
+
+The two anomalies are as documented, the records unchanged; TOML 1.1 is held directly by
+`a_toml_1_1_configuration_is_read` (the binary, with no world path in the file).
+
+### 6. PowerShell on Linux
+
+PowerShell tests here start only a native Linux pwsh resolved explicitly and checked first
+(not under `/mnt`, not `.exe`, ELF, the SHA-256 recorded): a launcher in the session's
+scratch directory, and the suites' script checks that the `pwsh` on its `PATH` is that
+binary before running. The incident's evidence is kept as it was.
+
+### 7. Measurement
+
+`backup snapshots`, isolated as before (a new scratch world, stand-ins that log each start,
+the machine's programs only as links), the build before this correction against the build
+with it: 4.6 ± 1.0 ms against 6.5 ± 0.9 ms (40 runs). Process starts for one command, as
+logged: before 3 (ws, mise exec, restic); now 5 (ws, mise which, mise exec, the ws guard,
+restic). The extra time is one stand-in mise start (1.1 ± 0.2 ms) and one ws start (0.9 ±
+0.2 ms); with a real mise, its own start time once more.
+
+A test world of mine, left behind when a test failed with a directory closed (mode 000),
+was looked at, then that directory opened and the world removed: it was in the short
+temporary directory I had made, and held nothing else.
