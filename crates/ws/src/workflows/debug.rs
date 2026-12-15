@@ -67,6 +67,15 @@ fn check() -> ExitCode {
         let _ = write!(out, "{BANNER}{NL}");
         let _ = out.flush();
     }
+    // In place before anything is made or started, and held until the trace store is
+    // removed: a second Ctrl-C then does not stop the removal.
+    let watch = match Watch::start() {
+        Ok(watch) => watch,
+        Err(Step::NotWatched(error)) => {
+            return show::die(&delegate::not_watched(&error, Path::new("rr")), 1);
+        }
+        Err(other) => return show::die(&format!("{other:?}"), 1),
+    };
     let dir = match OwnedDir::make("ws-rr-check-") {
         Ok(dir) => dir,
         Err(error) => {
@@ -76,8 +85,6 @@ fn check() -> ExitCode {
             );
         }
     };
-    // Held until the trace store is removed: a second Ctrl-C then does not stop the removal.
-    let watch = Watch::start();
     let trace = dir.path().join("trace");
     let step = |action: &str, more: &[&OsStr]| {
         let mut command = Command::new("rr");
@@ -114,6 +121,7 @@ fn check() -> ExitCode {
             show::warn(&format!("could not start rr: {error}"));
             i32::from(crate::core::process::NOT_FOUND)
         }
+        Err(Step::NotWatched(_)) => unreachable!("the watch is in place"),
         Err(Step::NotWaited(error)) => {
             // rr may still be using the trace store: it is left as it is.
             show::warn(&format!(

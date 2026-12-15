@@ -248,8 +248,11 @@ fn tool_script(world: &World, name: &str, steps: &str) {
         !root.contains('\'') && !python.display().to_string().contains('\''),
         "a quote in a path the stand-in's script names"
     );
+    // (Asked where the pinned restic is, as the binary asks mise first: answered at once,
+    // and not counted as the tool's start. The Python never asks.)
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{root}/work/{name}-args'\n\
+        "#!/bin/sh\n[ \"$3\" = which ] && [ \"$4\" = restic ] && {{ printf '%s\\n' '{root}/bin/restic'; exit 0; }}\n\
+         printf '%s\\n' \"$@\" > '{root}/work/{name}-args'\n\
          prev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --target ] && [ -d \"$a\" ]; then printf 'partly restored\\n' > \"$a/partial\"; fi\n  prev=$a\ndone\n\
          exec '{}' '{root}/work/w.py' {steps}\n",
         python.display()
@@ -1355,9 +1358,30 @@ fn key_and_port(path: &str) -> (String, u64) {
     (key, port)
 }
 
+/// Where mise's stand-in says the pinned restic is, in the binary's worlds.
+fn pinned_restic(world: &World) -> PathBuf {
+    world.root.join("bin").join(if cfg!(windows) {
+        "restic.exe"
+    } else {
+        "restic"
+    })
+}
+
 /// Everything that differs between two correct runs, and nothing else, hidden.
 fn hidden(world: &World, python: &Path, names: &[Vec<u8>], bytes: &[u8]) -> Vec<u8> {
-    let mut out = world.rooted(bytes);
+    let mut out = bytes.to_vec();
+    // The binary itself, which the guard's call names (outside the world).
+    let me = Path::new(worlds::WS);
+    for path in [me.to_path_buf(), me.canonicalize().unwrap_or_default()] {
+        let path = path.display().to_string();
+        if path.is_empty() {
+            continue;
+        }
+        for spelling in [path.replace('\\', "\\\\"), path] {
+            out = replace(&out, spelling.as_bytes(), b"<WS>");
+        }
+    }
+    let mut out = world.rooted(&out);
     for (n, name) in names.iter().enumerate() {
         let prefix: &[u8] = MADE_UP
             .iter()
@@ -1670,6 +1694,19 @@ fn observe(case: &Case, side: Side) -> String {
     refuse_a_misleading_place(&world);
     let args = words(case.args, &world);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // The binary asks mise where the pinned restic is before it starts it (the owner's
+    // decision on #244, item 1): mise's stand-in answers that the restic is the world's.
+    if side == Side::Rust {
+        world.write(
+            "fake/restic-path",
+            &format!("{}\n", pinned_restic(&world).display()),
+        );
+        let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
+        world.write(
+            "fake/mise.rules",
+            &format!("which restic\trestic-path\t0\n{rules}"),
+        );
+    }
     // (Made before the world is looked at: the binary's command line puts the trap for a
     // Python in the world, which is then part of what was there before.)
     #[allow(unused_mut)]
@@ -2495,6 +2532,47 @@ fn repository_in_the_environment(record: &str) -> String {
     out
 }
 
+/// A record as the binary calls mise for restic (the owner's decision on #244, item 1):
+/// `mise -C <home> exec restic -- <the binary> _restic <the pinned restic> <arguments>`,
+/// where the Python called `… -- restic <arguments>`.
+fn as_the_binary_calls_restic(record: &str) -> String {
+    let restic = spelled(if cfg!(windows) {
+        "<ROOT>/bin/restic.exe"
+    } else {
+        "<ROOT>/bin/restic"
+    });
+    record
+        .replace(
+            "\texec\trestic\t--\trestic\t",
+            &format!("\texec\trestic\t--\t<WS>\t_restic\t{restic}\t"),
+        )
+        .replace(
+            "\nexec\nrestic\n--\nrestic\n",
+            &format!("\nexec\nrestic\n--\n<WS>\n_restic\n{restic}\n"),
+        )
+}
+
+/// The binary's transcript without its question to mise of where the pinned restic is
+/// (held on its own: `the_pinned_restic_is_asked_of_mise_first`).
+fn without_asking_for_restic(transcript: &str) -> String {
+    let lines: Vec<&str> = transcript
+        .split_inclusive('\n')
+        .filter(|line| !(line.starts_with("-C\t") && line.contains("\twhich\trestic\t")))
+        .collect();
+    // A call section left empty (mise was asked nothing else) goes with it.
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(at, line)| {
+            !(line.starts_with("--- started: ")
+                && lines
+                    .get(at + 1)
+                    .is_none_or(|next| next.starts_with("--- ")))
+        })
+        .map(|(_, line)| *line)
+        .collect()
+}
+
 /// What the binary is held to in a case.
 enum Expect {
     /// The record (after `repository_in_the_environment`), exactly.
@@ -2787,7 +2865,7 @@ fn rust_expectation(case: &Case) -> Expect {
             refused_with(
                 ours,
                 &format!(
-                    "{} is not valid TOML at line 1, column 14: ",
+                    "{} is not valid TOML at line 1, column 14 (string values must be quoted)",
                     spelled("<ROOT>/cfg/backup.toml")
                 ),
             )
@@ -2811,8 +2889,9 @@ fn rust_expectation(case: &Case) -> Expect {
             has(
                 ours,
                 &format!(
-                    "--- started: mise\n-C\t{}\texec\trestic\t--\trestic\tsnapshots\t",
-                    spelled("<ROOT>/home")
+                    "--- started: mise\n-C\t{}\texec\trestic\t--\t<WS>\t_restic\t{}\tsnapshots\t",
+                    spelled("<ROOT>/home"),
+                    spelled("<ROOT>/bin/restic")
                 ),
             )?;
             has(ours, "\tRESTIC_REPOSITORY=<set>\t")
@@ -2927,11 +3006,11 @@ fn the_binary_does_as_the_records_say() {
     refuse_a_long_temporary_directory();
     let mut wrong = Vec::new();
     for case in CASES.iter().filter(|case| here(case)) {
-        let ours = observe(case, Side::Rust);
+        let ours = without_asking_for_restic(&observe(case, Side::Rust));
         let record = std::fs::read_to_string(record_of(case))
             .map(|text| text.replace("\r\n", "\n"))
             .unwrap_or_else(|_| format!("(no record at {})", record_of(case).display()));
-        let record = repository_in_the_environment(&record);
+        let record = as_the_binary_calls_restic(&repository_in_the_environment(&record));
         let result = match rust_expectation(case) {
             Expect::Record if ours == record => Ok(()),
             Expect::Record => Err("not the record".to_string()),
@@ -2954,8 +3033,24 @@ fn the_binary_does_as_the_records_say() {
 
 // --- the binary alone: what no record shows (stage 2.6a) ------------------------------------
 
+/// mise's stand-in in `world` says where the pinned restic is, as the binary asks it first.
+fn restic_pinned_by_mise(world: &World) {
+    let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
+    if !rules.contains("which restic\t") {
+        world.write(
+            "fake/restic-path",
+            &format!("{}\n", pinned_restic(world).display()),
+        );
+        world.write(
+            "fake/mise.rules",
+            &format!("which restic\trestic-path\t0\n{rules}"),
+        );
+    }
+}
+
 /// The binary in `world`, with `<ROOT>` in its arguments the world's path.
 fn native(world: &World, args: &[&str]) -> worlds::Seen {
+    restic_pinned_by_mise(world);
     let args = words(args, world);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     world.binary_alone("zsh", &args)
@@ -2964,9 +3059,18 @@ fn native(world: &World, args: &[&str]) -> worlds::Seen {
 /// The one call of the stand-in `tool`, or a failure naming what was seen.
 #[cfg(unix)]
 fn the_call(seen: &worlds::Seen, tool: &str) -> String {
-    let calls = seen.calls.get(tool).cloned().unwrap_or_default();
+    // (mise is first asked where the pinned restic is: that question is set aside here.)
+    let calls = without_asking_for_restic(&seen.calls.get(tool).cloned().unwrap_or_default());
     assert_eq!(calls.lines().count(), 1, "{tool}: {seen:#?}");
     calls
+}
+
+/// Whether mise was asked to start anything (`exec`), its question of where the pinned
+/// restic is aside.
+fn started_through_mise(seen: &worlds::Seen) -> bool {
+    seen.calls
+        .get("mise")
+        .is_some_and(|calls| calls.lines().any(|line| line.contains("\texec\t")))
 }
 
 /// The repository goes to restic in its environment, with the value the Python gave it
@@ -2996,7 +3100,8 @@ fn the_repository_reaches_restic_in_its_environment_and_in_no_argument() {
     assert_eq!(seen.code, 0, "{seen:#?}");
     let call = the_call(&seen, "mise");
     assert!(
-        call.starts_with("-C\t<ROOT>/home\texec\trestic\t--\trestic\tsnapshots\t"),
+        call.starts_with("-C\t<ROOT>/home\texec\trestic\t--\t")
+            && call.contains("\t_restic\t<ROOT>/bin/restic\tsnapshots\t"),
         "{call}"
     );
     assert!(
@@ -3073,7 +3178,7 @@ fn a_trailing_separator_neither_hides_a_link_nor_changes_the_destination() {
         let seen = native(&world, &["backup", "restore", "latest", "--target", target]);
         assert_eq!(seen.code, 2, "{target}: {seen:#?}");
         assert!(seen.err.contains("is a link"), "{}", seen.err);
-        assert!(seen.calls.is_empty());
+        assert!(!started_through_mise(&seen), "{seen:#?}");
         let world = World::build("trailing", "dir", &restore_empty);
         let seen = native(&world, &["backup", "restore", "latest", "--target", target]);
         assert_eq!(seen.code, 0, "{target}: {seen:#?}");
@@ -3127,7 +3232,7 @@ fn a_replaced_temporary_directory_is_kept_said_and_fails_the_check() {
     assert_eq!(output.status.code(), Some(1), "{err}");
     assert!(
         err.contains(&format!(
-            "ws: kept {}: was replaced since it was made",
+            "ws: kept {}: is no longer the directory made for this run",
             target.display()
         )),
         "{err}"
@@ -3137,7 +3242,15 @@ fn a_replaced_temporary_directory_is_kept_said_and_fails_the_check() {
         target.join("somebody else's").exists(),
         "a replaced directory was emptied"
     );
+    // The directory made, moved away, was emptied through its held descriptor.
     assert!(target.with_extension("moved").is_dir());
+    assert_eq!(
+        std::fs::read_dir(target.with_extension("moved"))
+            .unwrap()
+            .count(),
+        0,
+        "the directory made was not emptied"
+    );
 }
 
 /// A tool that tidies up when interrupted is given all the time it takes, and its status is
@@ -3401,4 +3514,339 @@ fn a_killed_ws_leaves_the_tool_running() {
             "{args:?}: the tool did not outlive ws.exe"
         );
     }
+}
+
+// --- mise's environment, checked where restic is given it (the owner's item 1 on #244) --------
+
+/// A world whose mise behaves as `mise exec` does: asked `which restic` it names the pinned
+/// restic (a stand-in in a directory of its own); asked to `exec` it puts that directory on
+/// `PATH`, sets over what it inherits what `changes` say (as a configuration's `[env]`
+/// would: `set<TAB>NAME<TAB>VALUE`, `unset<TAB>NAME`, `prepend-path<TAB>DIR`, `<ROOT>` the
+/// world's path) and runs what follows `--`: the binary's guard, which runs the restic.
+fn through_mise(world: &World, changes: &[&str]) -> PathBuf {
+    let installs = world.root.join("installs");
+    std::fs::create_dir_all(&installs).unwrap();
+    let restic = installs.join(if cfg!(windows) {
+        "restic.exe"
+    } else {
+        "restic"
+    });
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(worlds::FAKE, &restic).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(worlds::FAKE, &restic).unwrap();
+    world.write("fake/restic-path", &format!("{}\n", restic.display()));
+    let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
+    world.write(
+        "fake/mise.rules",
+        &format!("which restic\trestic-path\t0\n{rules}"),
+    );
+    let root = world.root.display().to_string();
+    let mut lines = vec![format!("prepend-path\t{}", installs.display())];
+    lines.extend(changes.iter().map(|change| change.replace("<ROOT>", &root)));
+    world.write("fake/mise.exec-env", &(lines.join("\n") + "\n"));
+    restic
+}
+
+/// The binary's `backup snapshots` through such a mise, with these lines in the world's
+/// `env` (the values recorded are fake, and named so).
+fn snapshots_through_mise(
+    name: &str,
+    toml: Option<&'static str>,
+    env_lines: &[&str],
+    changes: &[&str],
+) -> (World, worlds::Seen) {
+    let env_lines: Vec<String> = env_lines.iter().map(|line| line.to_string()).collect();
+    let changes: Vec<String> = changes.iter().map(|line| line.to_string()).collect();
+    let world = World::build("through-mise", name, &move |world: &World| {
+        backup(world);
+        if let Some(text) = toml {
+            config(world, text);
+        }
+        let mut all: Vec<&str> = env_lines.iter().map(String::as_str).collect();
+        all.push(
+            "WSFAKE_RECORD_ENV=RESTIC_REPOSITORY,RESTIC_REPOSITORY_FILE,WS_RESTIC_INTENT,RESTIC_PASSWORD_COMMAND",
+        );
+        env(world, &all);
+        let changes: Vec<&str> = changes.iter().map(String::as_str).collect();
+        through_mise(world, &changes);
+    });
+    let args = words(&["backup", "snapshots"], &world);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let seen = world.binary_alone("zsh", &args);
+    (world, seen)
+}
+
+/// The repository mise's environment would give restic is checked in that environment
+/// itself, as restic is given it: unchanged, restic runs with it (and with whatever else
+/// mise sets); replaced, added to, exchanged, taken away or emptied, it is refused and
+/// restic is never started. Nothing said or put in an argument holds a value.
+#[test]
+fn mises_environment_is_checked_where_restic_is_given_it() {
+    let refused = |name: &str, seen: &worlds::Seen, said: &str| {
+        assert_eq!(seen.code, 2, "{name}: {seen:#?}");
+        assert!(
+            !seen.calls.contains_key("restic"),
+            "{name}: restic was started"
+        );
+        assert!(seen.err.contains(said), "{name}: {}", seen.err);
+        assert!(
+            seen.err.ends_with(": restic was not started\n"),
+            "{name}: {}",
+            seen.err
+        );
+        assert!(
+            !seen.err.contains("sentinel"),
+            "{name}: a value was shown: {}",
+            seen.err
+        );
+    };
+    let from_file = Some("repository = '<ROOT>/repository'\n");
+    // Unchanged: restic runs with it, the guard's word taken out, mise's other settings kept.
+    let (_world, seen) = snapshots_through_mise(
+        "unchanged",
+        from_file,
+        &[],
+        &["set\tRESTIC_PASSWORD_COMMAND\tsentinel-command"],
+    );
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let call = seen.calls["restic"].clone();
+    assert_eq!(call.lines().count(), 1, "{call}");
+    assert!(call.starts_with("snapshots\t"), "{call}");
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    assert!(
+        call.contains(&format!("\tRESTIC_REPOSITORY=<ROOT>{sep}repository\t"))
+            || call.contains("\tRESTIC_REPOSITORY=<ROOT>/repository\t"),
+        "{call}"
+    );
+    assert!(
+        call.contains("\tWS_RESTIC_INTENT=\t"),
+        "the guard's word reached restic: {call}"
+    );
+    assert!(
+        call.contains("\tRESTIC_PASSWORD_COMMAND=sentinel-command\t"),
+        "{call}"
+    );
+    // Replaced by mise.
+    let (_world, seen) = snapshots_through_mise(
+        "replaced",
+        from_file,
+        &[],
+        &["set\tRESTIC_REPOSITORY\tsentinel-other-repository"],
+    );
+    refused(
+        "replaced",
+        &seen,
+        "another value of RESTIC_REPOSITORY than ws chose",
+    );
+    // A second source brought in by mise.
+    let (_world, seen) = snapshots_through_mise(
+        "added",
+        from_file,
+        &[],
+        &["set\tRESTIC_REPOSITORY_FILE\t<ROOT>/sentinel-name"],
+    );
+    refused("added", &seen, "two repositories");
+    // Taken away, or emptied.
+    let (_world, seen) =
+        snapshots_through_mise("removed", from_file, &[], &["unset\tRESTIC_REPOSITORY"]);
+    refused("removed", &seen, "no repository");
+    let (_world, seen) =
+        snapshots_through_mise("emptied", from_file, &[], &["set\tRESTIC_REPOSITORY\t"]);
+    refused("emptied", &seen, "no repository");
+    // The environment's own repository: unchanged it runs (and is in no argument and in
+    // nothing said); exchanged for a repository file, refused.
+    let url = "RESTIC_REPOSITORY=rest:https://sentinel-user:sentinel-secret@example.invalid/r";
+    let (_world, seen) = snapshots_through_mise("inherited", None, &[url], &[]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    let call = seen.calls["restic"].clone();
+    assert!(
+        call.starts_with("snapshots\tRESTIC_REPOSITORY=rest:https://sentinel-user"),
+        "{call}"
+    );
+    for (tool, calls) in &seen.calls {
+        let arguments: String = calls
+            .lines()
+            .map(|line| line.split("\tRESTIC_REPOSITORY=").next().unwrap_or(""))
+            .collect();
+        assert!(
+            !arguments.contains("sentinel"),
+            "{tool}'s arguments hold the repository"
+        );
+    }
+    assert!(!seen.out.contains("sentinel") && !seen.err.contains("sentinel"));
+    let (_world, seen) = snapshots_through_mise(
+        "exchanged",
+        None,
+        &[url],
+        &[
+            "unset\tRESTIC_REPOSITORY",
+            "set\tRESTIC_REPOSITORY_FILE\t<ROOT>/sentinel-name",
+        ],
+    );
+    refused(
+        "exchanged",
+        &seen,
+        "RESTIC_REPOSITORY_FILE in place of RESTIC_REPOSITORY",
+    );
+    // A repository file: unchanged it runs; its path changed by mise, refused.
+    let (_world, seen) = snapshots_through_mise(
+        "file-unchanged",
+        None,
+        &["RESTIC_REPOSITORY_FILE=<ROOT>/name"],
+        &[],
+    );
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(seen.calls["restic"].contains("\tRESTIC_REPOSITORY_FILE=<ROOT>"));
+    let (_world, seen) = snapshots_through_mise(
+        "file-changed",
+        None,
+        &["RESTIC_REPOSITORY_FILE=<ROOT>/name"],
+        &["set\tRESTIC_REPOSITORY_FILE\t<ROOT>/sentinel-other-name"],
+    );
+    refused(
+        "file-changed",
+        &seen,
+        "another value of RESTIC_REPOSITORY_FILE than ws chose",
+    );
+}
+
+/// mise is asked where the pinned restic is first, and only that restic is run: one mise
+/// puts ahead of it on `PATH` is never started, and one whose directory mise did not put on
+/// `PATH` is refused; a mise that names no restic stops everything (127).
+#[cfg(unix)]
+#[test]
+fn the_pinned_restic_is_asked_of_mise_first_and_no_other_is_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let decoy = |world: &World| {
+        world.write(
+            "decoy/restic",
+            &format!(
+                "#!/bin/sh\necho ran > '{}/decoy-ran'\n",
+                world.root.display()
+            ),
+        );
+        std::fs::set_permissions(
+            world.root.join("decoy/restic"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    };
+    let world = World::build("pinned", "decoy", &|world: &World| {
+        backup_configured(world);
+        decoy(world);
+        through_mise(world, &["prepend-path\t<ROOT>/decoy"]);
+    });
+    let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(
+        !world.root.join("decoy-ran").exists(),
+        "a restic other than the pinned one ran"
+    );
+    assert_eq!(seen.calls["restic"].lines().count(), 1);
+    let mise: Vec<&str> = seen.calls["mise"].lines().collect();
+    assert_eq!(mise.len(), 2, "{mise:?}");
+    assert!(
+        mise[0].starts_with("-C\t<ROOT>/home\twhich\trestic\t"),
+        "{mise:?}"
+    );
+    assert!(
+        mise[1].starts_with("-C\t<ROOT>/home\texec\trestic\t--\t"),
+        "{mise:?}"
+    );
+    // mise's environment without the pinned restic's directory: refused, nothing run.
+    let world = World::build("pinned", "off-path", &|world: &World| {
+        backup_configured(world);
+        through_mise(world, &[]);
+        let changes = std::fs::read_to_string(world.root.join("fake/mise.exec-env")).unwrap();
+        let without: Vec<&str> = changes
+            .lines()
+            .filter(|line| !line.starts_with("prepend-path"))
+            .collect();
+        world.write(
+            "fake/mise.exec-env",
+            &(without.join("\n") + "\nunset\tWSFAKE_UNUSED\n"),
+        );
+    });
+    let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
+    assert_eq!(seen.code, 2, "{seen:#?}");
+    assert!(
+        seen.err.contains("is not on the PATH mise resolved"),
+        "{}",
+        seen.err
+    );
+    assert!(!seen.calls.contains_key("restic"));
+    // A mise that names no restic.
+    let world = World::build("pinned", "none", &|world: &World| {
+        backup_configured(world);
+        through_mise(world, &[]);
+        world.write("fake/mise.rules", "which restic\t\t1\n");
+    });
+    let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
+    assert_eq!(seen.code, 127, "{seen:#?}");
+    assert!(seen.err.contains("mise names no restic"), "{}", seen.err);
+    assert_eq!(
+        seen.calls["mise"].lines().count(),
+        1,
+        "mise was asked to start something"
+    );
+}
+
+/// TOML 1.1, read by the binary itself (independent of any world's path): an escape of
+/// 1.1's in `backup.toml` is accepted and the command goes on.
+#[test]
+fn a_toml_1_1_configuration_is_read() {
+    let world = World::build("toml11", "native", &|world: &World| {
+        backup(world);
+        world.write(
+            "cfg/backup.toml",
+            "repository = \"r\\x65po\"\nexclude = [\n  'x',\n]\n",
+        );
+    });
+    let seen = native(&world, &["backup", "snapshots"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert_eq!(seen.err, "");
+    assert!(started_through_mise(&seen), "{seen:#?}");
+}
+
+/// A `backup.toml` that is there but cannot be looked at is refused (2) before anything is
+/// started, never taken for an absent one; and `backup config` does not write over it.
+#[cfg(unix)]
+#[test]
+fn a_configuration_that_cannot_be_looked_at_is_refused() {
+    let world = World::build("closed-config", "native", &|world: &World| {
+        backup_configured(world);
+        env(
+            world,
+            &["RESTIC_REPOSITORY=<ROOT>/repository-from-the-environment"],
+        );
+    });
+    restic_pinned_by_mise(&world);
+    mode(&world, "cfg", 0o000);
+    for args in [&["backup", "snapshots"][..], &["backup", "config"]] {
+        // (Run and read directly: the world's own listing cannot enter `cfg` either.)
+        let output = world.command("zsh", args).output().unwrap();
+        let err = String::from_utf8_lossy(&output.stderr)
+            .replace(&world.root.display().to_string(), "<ROOT>");
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {err}");
+        assert!(
+            err.starts_with("ws: could not look at <ROOT>/cfg/backup.toml: "),
+            "{err}"
+        );
+        let calls = std::fs::read_to_string(world.root.join("fake/mise.calls")).unwrap_or_default();
+        assert!(
+            calls.is_empty(),
+            "{args:?}: mise was asked something: {calls}"
+        );
+        assert!(
+            !world.root.join("fake/ws-test-editor.calls").exists(),
+            "{args:?}: the editor was started"
+        );
+    }
+    mode(&world, "cfg", 0o700);
+    let kept = std::fs::read_to_string(world.root.join("cfg/backup.toml")).unwrap();
+    assert!(
+        kept.starts_with("repository = "),
+        "the configuration was written over: {kept}"
+    );
 }

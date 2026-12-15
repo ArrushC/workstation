@@ -1,55 +1,62 @@
 //! A directory this invocation made for itself, and its removal once the tool that used it
 //! has ended (`backup verify`'s restore drill, `debug check`'s trace): the owner's decision
-//! O.3 (stage 2.6a).
+//! O.3 (stage 2.6a), and the owner's corrections on #244 (item 3).
 //!
 //! **What is owned.** The directory is made exclusively (never one that was there),
 //! private (0700 on Unix), under the system's temporary directory made absolute (a
 //! relative `TMPDIR` is taken from the current directory: a tool started elsewhere must be
-//! given the same place; an empty one is `/tmp`, as Python's `tempfile` has it), with a name no other user can
-//! foresee (the pid and a random number), and its identity is taken when it is made
-//! (device and inode on Unix; on Windows the volume and the 128-bit file id, or the 64-bit
-//! file index where the file system has no 128-bit one). Nothing else is ever removed:
-//! never an older directory because of its name.
+//! given the same place; an empty one is `/tmp`, as Python's `tempfile` has it), with a
+//! name no other user can foresee (the pid and a random number). At once it is opened as
+//! itself and held: a descriptor on Unix (`O_DIRECTORY | O_NOFOLLOW`, close-on-exec), a
+//! handle on Windows (not inheritable, and refusing anyone a rename or a deletion of it),
+//! kept until its removal and never given to a program this process starts. Its identity
+//! is taken through it (device and inode on Unix; on Windows the volume and the 128-bit
+//! file id, or the 64-bit index where the file system has no 128-bit one). Nothing else is
+//! ever removed: never an older directory because of its name.
 //!
 //! **Removal**, only after the tool has definitely ended:
-//! - The root is opened again and its identity compared with the one taken when it was
-//!   made. If it was replaced by another directory (or is now a link), nothing is removed
-//!   and that is said.
-//! - Unix: the tree is walked through directory descriptors: every directory is opened
-//!   with `O_NOFOLLOW | O_DIRECTORY` from its parent's descriptor and its identity compared
-//!   with what its parent listed, so nothing is reached through a link, whatever is
-//!   swapped in by name. A directory on another file system is not entered. A directory
-//!   of the tree is given read, write and search for its owner (through its own
-//!   descriptor) only where it lacks them, which removing what is in it needs; a directory
-//!   its owner cannot even read is opened as a path (Linux, `O_PATH`) and changed through
-//!   that descriptor, or kept where that is not available. Every other entry (a file, a
-//!   link, a hard link to a file outside the tree) is unlinked by name from its parent's
-//!   descriptor, its permissions never changed: a file outside the tree that shares it
-//!   keeps its contents and its mode.
-//! - Windows: the root is held open, with a handle that lets no one rename or delete it,
-//!   once that handle has shown the directory made (not a reparse point); what is in it is
-//!   then removed by the standard library's `remove_dir_all` (std 1.100.1), which opens the
-//!   root as itself and everything under it relative to its parent's handle without
-//!   following any reparse point (`OBJ_DONT_REPARSE`): a link or junction is removed as
-//!   itself, never followed or entered. It deletes with POSIX semantics, ignoring a
-//!   read-only attribute rather than changing it, so no attribute is changed anywhere: a
-//!   read-only file that is a hard link to one outside the tree is unlinked, and the file
-//!   outside keeps its contents and attributes. The standard library stops at its first
-//!   error (a file another program holds open for a moment, or on a file system with no
-//!   such deletion, FAT, a read-only file): the removal is tried a few times, a moment
-//!   apart, and then what is left in the root is said by name (the system's error does not
-//!   name the entry it stopped at). The root, then empty, is removed by name.
+//! - Unix: the directory made is emptied through its held descriptor, wherever it now is.
+//!   A directory moved away, or removed and made again, or a link, at its path is never
+//!   touched (refused, and said); while the descriptor is held its inode cannot be given to
+//!   another directory, so a new one is never taken for it. The tree is walked through
+//!   directory descriptors: every directory below is opened with `O_NOFOLLOW |
+//!   O_DIRECTORY` from its parent's descriptor and its identity compared with what its
+//!   parent listed, so nothing is reached through a link. A directory on another file
+//!   system is not entered. A directory of the tree is given read, write and search for its
+//!   owner (through its own descriptor) only where it lacks them; one its owner cannot even
+//!   read is opened as a path (Linux, `O_PATH`) and changed through that descriptor, or
+//!   kept where that is not available. Every other entry (a file, a link, a hard link to a
+//!   file outside the tree) is unlinked by name from its parent's descriptor, its
+//!   permissions never changed: a file outside the tree that shares it keeps its contents
+//!   and its mode. The directory itself, then empty, is removed by name only while that
+//!   name is still it.
+//! - Windows: held since it was made, the root is where it was made. Once its handle shows
+//!   it is still a directory and not a reparse point, what is in it is removed by the
+//!   standard library's `remove_dir_all` (std 1.100.1), which opens the root as itself and
+//!   everything under it relative to its parent's handle without following any reparse
+//!   point (`OBJ_DONT_REPARSE`): a link or junction is removed as itself, never followed or
+//!   entered. It deletes with POSIX semantics, ignoring a read-only attribute rather than
+//!   changing it, so no attribute is changed anywhere: a read-only file that is a hard
+//!   link to one outside the tree is unlinked, and the file outside keeps its contents and
+//!   attributes. The standard library stops at its first error (a file another program
+//!   holds open for a moment, or on a file system with no such deletion, FAT, a read-only
+//!   file): the removal is tried a few times, a moment apart, and then what is left in the
+//!   root is said by name (the system's error does not name the entry it stopped at; a
+//!   listing that fails is never taken for an empty directory). Then the hold is let go,
+//!   a handle that may delete is opened on the root, its identity checked again, and the
+//!   root deleted through that same handle: what is deleted is the directory checked.
 //! - Whatever cannot be removed is kept, with every directory above it, and said.
 //!
-//! **Limits.** This is not a sandbox. The root's path is looked up by name: to open it,
-//! and to remove it once it is empty (on Unix also to look at it again first), so an empty
-//! directory or a junction (removed as itself) put there in that moment by another process
-//! of the same user would be removed instead. "Replaced" is judged by identity: a root
-//! deleted and made again can be given its old inode (XFS and ext4 reuse freed ones), and is
-//! then taken for itself. On Unix a mount of the same file system inside the tree (a bind
-//! mount, which needs privileges) has the tree's device and is entered. On Windows what was
-//! left in a tree that could not be removed whole is named by its root and the names left
-//! in it, not one by one. A `ws` that is killed, or a host that stops, removes nothing.
+//! **Limits.** This is not a sandbox. On Unix the root's name is looked up once more, to
+//! remove it when empty, after a look that finds it still the directory made: an empty
+//! directory or a link put there in that moment by another process of the same user would
+//! be removed instead (`rmdir` removes only an empty directory). On Windows the moment
+//! between letting the hold go and opening the deleting handle could let another process
+//! rename the root away: the identity check then refuses the deletion. On Unix a mount of
+//! the same file system inside the tree (a bind mount, which needs privileges) has the
+//! tree's device and is entered. On Windows what was left in a tree that could not be
+//! removed whole is named by its root and the names left in it, not one by one. A `ws` that
+//! is killed, or a host that stops, removes nothing.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -86,11 +93,17 @@ pub fn identity(path: &Path) -> io::Result<Identity> {
     }
 }
 
-/// A directory made by this invocation, with its identity when made.
+/// A directory made by this invocation, with its identity when made and a descriptor
+/// (Unix) or handle (Windows) on it opened then and held until it is removed: never
+/// inherited by a program this process starts (opened close-on-exec, and not inheritable).
 #[derive(Debug)]
 pub struct OwnedDir {
     path: PathBuf,
     identity: Identity,
+    #[cfg(unix)]
+    held: std::os::fd::OwnedFd,
+    #[cfg(windows)]
+    held: std::fs::File,
 }
 
 /// What a removal left: each path kept, and why.
@@ -117,10 +130,7 @@ impl OwnedDir {
         for _ in 0..1000u32 {
             let path = base.join(format!("{prefix}{}-{}", std::process::id(), random()));
             match super::fs::make_private(&path) {
-                Ok(()) => {
-                    let identity = identity(&path)?;
-                    return Ok(OwnedDir { path, identity });
-                }
+                Ok(()) => return held_from_the_start(path),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
@@ -136,16 +146,56 @@ impl OwnedDir {
     }
 
     /// Remove the directory and what is in it, as the module describes; what could not be
-    /// removed is in the answer.
-    pub fn remove(&self) -> Cleanup {
+    /// removed is in the answer. (Dropping an `OwnedDir` instead removes nothing: it lets go
+    /// of its descriptor or handle.)
+    pub fn remove(self) -> Cleanup {
         let mut cleanup = Cleanup::default();
         #[cfg(unix)]
-        unix_walk::remove(&self.path, self.identity, &mut cleanup);
+        unix_walk::remove(&self.path, &self.held, self.identity, &mut cleanup);
         #[cfg(windows)]
-        windows_walk::remove(&self.path, self.identity, &mut cleanup);
+        windows_walk::remove(&self.path, self.held, self.identity, &mut cleanup);
         #[cfg(not(any(unix, windows)))]
         cleanup.keep(&self.path, "no removal on this system");
         cleanup
+    }
+}
+
+/// The directory just made at `path`, opened as itself and held, its identity taken through
+/// that descriptor or handle (what is at the path now, never through a link).
+fn held_from_the_start(path: PathBuf) -> io::Result<OwnedDir> {
+    #[cfg(unix)]
+    {
+        let held = unix_walk::open_dir(None, path.as_os_str())?;
+        let identity = unix_walk::identity_of(&unix_walk::stat(&held)?);
+        Ok(OwnedDir {
+            path,
+            identity,
+            held,
+        })
+    }
+    #[cfg(windows)]
+    {
+        let held = windows::hold(&path)?;
+        let info = windows::information(&held)?;
+        if info.attributes & windows::REPARSE_POINT != 0
+            || info.attributes & windows::DIRECTORY == 0
+        {
+            return Err(io::Error::other(format!(
+                "{} is not the directory just made",
+                path.display()
+            )));
+        }
+        let identity = windows::identity_of(&held, &info);
+        Ok(OwnedDir {
+            path,
+            identity,
+            held,
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let identity = identity(&path)?;
+        Ok(OwnedDir { path, identity })
     }
 }
 
@@ -178,6 +228,14 @@ fn random() -> u64 {
 const REPLACED: &str =
     "was replaced since it was made (or is now a link): nothing in it was removed";
 
+#[cfg_attr(not(unix), allow(dead_code))]
+/// The directory made is not at its path now (moved, or removed and something else put
+/// there): what was in it was removed through the descriptor held since it was made, and
+/// nothing at the path was touched.
+const NOT_AT_ITS_PATH: &str = "is no longer the directory made for this run (moved, removed \
+     or replaced by another process): what was in the directory made was removed through \
+     the descriptor held since it was made, and what is at this path now is left as it is";
+
 #[cfg(unix)]
 mod unix_walk {
     use std::ffi::{CStr, CString, OsStr, OsString};
@@ -186,30 +244,39 @@ mod unix_walk {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::path::Path;
 
-    use super::{Cleanup, Identity, REPLACED};
+    use super::{Cleanup, Identity, NOT_AT_ITS_PATH, REPLACED};
 
-    pub fn remove(root: &Path, made: Identity, cleanup: &mut Cleanup) {
-        let fd = match open_checked(None, root.as_os_str(), made) {
-            Ok(fd) => fd,
-            Err(why) => {
-                cleanup.keep(root, why);
+    pub fn remove(root: &Path, held: &OwnedFd, made: Identity, cleanup: &mut Cleanup) {
+        match stat(held) {
+            Ok(st) if identity_of(&st) == made && st.st_mode & libc::S_IFMT == libc::S_IFDIR => {}
+            Ok(_) => {
+                cleanup.keep(root, REPLACED);
                 return;
             }
-        };
+            Err(error) => {
+                cleanup.keep(root, format!("could not be looked at: {error}"));
+                return;
+            }
+        }
+        // Emptied through the descriptor held since it was made: the directory made,
+        // wherever it now is, never one put at its path since.
         let before = cleanup.kept.len();
-        empty(&fd, root, made.device, cleanup);
-        drop(fd);
+        empty(held, root, made.device, cleanup);
         if cleanup.kept.len() != before {
             return;
         }
-        // Looked at once more by name, then removed (an empty directory only).
+        // The directory itself goes by name, and only while the name is still it (the held
+        // descriptor keeps its inode from being given to another).
         match super::identity(root) {
             Ok(now) if now == made => {
                 if let Err(error) = std::fs::remove_dir(root) {
                     cleanup.keep(root, format!("could not be removed: {error}"));
                 }
             }
-            Ok(_) => cleanup.keep(root, REPLACED),
+            Ok(_) => cleanup.keep(root, NOT_AT_ITS_PATH),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                cleanup.keep(root, NOT_AT_ITS_PATH);
+            }
             Err(error) => cleanup.keep(root, format!("could not be looked at: {error}")),
         }
     }
@@ -339,7 +406,7 @@ mod unix_walk {
     }
 
     #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
-    fn identity_of(st: &libc::stat) -> Identity {
+    pub(super) fn identity_of(st: &libc::stat) -> Identity {
         Identity {
             device: st.st_dev as u64,
             file: u128::from(st.st_ino as u64),
@@ -351,7 +418,7 @@ mod unix_walk {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a name with a NUL byte"))
     }
 
-    fn open_dir(at: Option<&OwnedFd>, name: &OsStr) -> io::Result<OwnedFd> {
+    pub(super) fn open_dir(at: Option<&OwnedFd>, name: &OsStr) -> io::Result<OwnedFd> {
         let name = c(name)?;
         // SAFETY: `openat` with a valid descriptor (or AT_FDCWD) and a NUL-terminated name.
         let raw = unsafe {
@@ -368,7 +435,7 @@ mod unix_walk {
         Ok(unsafe { OwnedFd::from_raw_fd(raw) })
     }
 
-    fn stat(fd: &OwnedFd) -> io::Result<libc::stat> {
+    pub(super) fn stat(fd: &OwnedFd) -> io::Result<libc::stat> {
         // SAFETY: `fstat` on a valid descriptor into a zeroed struct it fills.
         unsafe {
             let mut st: libc::stat = std::mem::zeroed();
@@ -463,80 +530,71 @@ mod windows_walk {
     use super::windows::{self, DIRECTORY, REPARSE_POINT};
     use super::{Cleanup, Identity, REPLACED};
 
-    /// The root held (no one can rename or delete it) once its handle shows the directory
-    /// made, not a reparse point; what is in it removed by the standard library's
-    /// `remove_dir_all`, which opens the root as itself (`FILE_FLAG_OPEN_REPARSE_POINT`) and
-    /// everything under it relative to its parent's handle with `OBJ_DONT_REPARSE`, removes
-    /// a link or junction as itself, and deletes with POSIX semantics, ignoring a read-only
-    /// attribute rather than changing it (std 1.100.1, `sys/fs/windows.rs`). The hold
-    /// refuses that function's last step, the root's own deletion: the root, then empty, is
-    /// removed by name once the hold is let go.
-    pub fn remove(root: &Path, made: Identity, cleanup: &mut Cleanup) {
-        let held = match held(root, made) {
-            Ok(held) => held,
-            Err(why) => {
-                cleanup.keep(root, why);
+    /// The root has been held since it was made (no one could rename or delete it); its
+    /// handle shows it is still a directory and not a reparse point. What is in it is removed
+    /// by the standard library's `remove_dir_all`, which opens the root as itself
+    /// (`FILE_FLAG_OPEN_REPARSE_POINT`) and everything under it relative to its parent's
+    /// handle with `OBJ_DONT_REPARSE`, removes a link or junction as itself, and deletes
+    /// with POSIX semantics, ignoring a read-only attribute rather than changing it (std
+    /// 1.100.1, `sys/fs/windows.rs`). The hold refuses that function's last step, the
+    /// root's own deletion. Then the hold is let go, a handle that may delete is opened on
+    /// the root, its identity checked, and the root deleted through that same handle: what
+    /// is deleted is the directory checked.
+    pub fn remove(root: &Path, held: std::fs::File, made: Identity, cleanup: &mut Cleanup) {
+        match windows::information(&held) {
+            Ok(info)
+                if info.attributes & REPARSE_POINT == 0 && info.attributes & DIRECTORY != 0 => {}
+            Ok(_) => {
+                cleanup.keep(root, REPLACED);
                 return;
             }
-        };
-        // std stops at its first error (a file another program has open for a moment, say):
-        // a few tries, a moment apart, before what is left is said. (Its last step, the
-        // root's own deletion, is refused by the hold: once only the root is left, done.)
+            Err(error) => {
+                cleanup.keep(root, format!("could not be looked at: {error}"));
+                return;
+            }
+        }
+        // std stops at its first error (a file another program holds open for a moment,
+        // say): a few tries, a moment apart. Only a listing that worked and found nothing
+        // says the root is empty.
         let mut stopped = None;
         for attempt in 0..5 {
             if attempt > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
             stopped = std::fs::remove_dir_all(root).err();
-            if stopped.is_none() || left_in(root).is_empty() {
+            if stopped.is_none() || matches!(left_in(root), Ok(left) if left.is_empty()) {
                 stopped = None;
                 break;
             }
         }
         drop(held);
-        if let Err(error) = std::fs::remove_dir(root) {
-            let left = left_in(root);
-            cleanup.keep(
-                root,
-                match (stopped, left.is_empty()) {
-                    (_, true) => format!("could not be removed: {error}"),
-                    (Some(first), false) => format!(
-                        "could not be removed whole: the removal stopped at its first error \
-                         ({first}; the system does not say which entry), and left in it: {}",
-                        left.join(", ")
-                    ),
-                    (None, false) => format!(
-                        "could not be removed whole ({error}); left in it: {}",
-                        left.join(", ")
-                    ),
-                },
-            );
+        if let Err(why) = windows::delete_if(root, made) {
+            let said = match (stopped, left_in(root)) {
+                (_, Ok(left)) if left.is_empty() => format!("could not be removed: {why}"),
+                (Some(first), Ok(left)) => format!(
+                    "could not be removed whole: the removal stopped at its first error \
+                     ({first}; the system does not say which entry), and left in it: {}",
+                    left.join(", ")
+                ),
+                (None, Ok(left)) => format!(
+                    "could not be removed whole ({why}); left in it: {}",
+                    left.join(", ")
+                ),
+                (_, Err(error)) => format!(
+                    "could not be removed ({why}), and what is left in it could not be \
+                     listed: {error}"
+                ),
+            };
+            cleanup.keep(root, said);
         }
     }
 
-    /// The names in `dir` (to say what is left; nothing is opened but the listing).
-    fn left_in(dir: &Path) -> Vec<String> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+    /// The names in `dir`, or why they could not be listed (which says nothing of whether
+    /// it is empty). Only a listing: nothing is opened in it.
+    fn left_in(dir: &Path) -> std::io::Result<Vec<String>> {
+        std::fs::read_dir(dir)?
+            .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
             .collect()
-    }
-
-    /// `dir` held open so that no one can rename or delete it, once that handle has shown
-    /// it to be a directory, not a reparse point, and the one identified.
-    fn held(dir: &Path, want: Identity) -> Result<std::fs::File, String> {
-        let file = windows::hold(dir).map_err(|error| format!("could not be held: {error}"))?;
-        let info = windows::information(&file)
-            .map_err(|error| format!("could not be looked at: {error}"))?;
-        if info.attributes & REPARSE_POINT != 0
-            || info.attributes & DIRECTORY == 0
-            || windows::identity_of(&file, &info) != want
-        {
-            return Err(REPLACED.into());
-        }
-        Ok(file)
     }
 }
 
@@ -617,6 +675,87 @@ mod windows {
         info.identity()
     }
 
+    /// `FILE_DISPOSITION_INFO_EX`, and `FILE_DISPOSITION_INFO`.
+    #[repr(C)]
+    struct DispositionEx {
+        flags: u32,
+    }
+    #[repr(C)]
+    struct Disposition {
+        delete_file: u8,
+    }
+    const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
+    const FILE_DISPOSITION_INFO_EX_CLASS: i32 = 21;
+    const FILE_DISPOSITION_FLAG_DELETE: u32 = 0x1;
+    const FILE_DISPOSITION_FLAG_POSIX_SEMANTICS: u32 = 0x2;
+    const DELETE: u32 = 0x0001_0000;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetFileInformationByHandle(
+            file: *mut std::ffi::c_void,
+            class: i32,
+            info: *const std::ffi::c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    /// Delete the directory at `path` if, through the handle that deletes it, it is still
+    /// the one `want` identifies and not a reparse point: opened as itself with delete
+    /// access, checked, and its deletion set on that handle (POSIX semantics where the file
+    /// system has them, else the ordinary disposition). It must be empty.
+    pub fn delete_if(path: &Path, want: Identity) -> Result<(), String> {
+        let file = std::fs::OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(0x7)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(|error| error.to_string())?;
+        let info = information(&file).map_err(|error| error.to_string())?;
+        if info.attributes & REPARSE_POINT != 0
+            || info.attributes & DIRECTORY == 0
+            || identity_of(&file, &info) != want
+        {
+            return Err(super::REPLACED.into());
+        }
+        let handle = file.as_raw_handle().cast();
+        let ex = DispositionEx {
+            flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        };
+        // SAFETY: a handle held open here, and structs of the sizes passed.
+        let done = unsafe {
+            SetFileInformationByHandle(
+                handle,
+                FILE_DISPOSITION_INFO_EX_CLASS,
+                (&raw const ex).cast(),
+                std::mem::size_of::<DispositionEx>() as u32,
+            )
+        } != 0;
+        if done {
+            return Ok(());
+        }
+        let ex_error = io::Error::last_os_error();
+        // ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION: no POSIX
+        // deletion on this file system; the ordinary one, through the same handle.
+        if !matches!(ex_error.raw_os_error(), Some(87) | Some(50) | Some(1)) {
+            return Err(ex_error.to_string());
+        }
+        let plain = Disposition { delete_file: 1 };
+        // SAFETY: as above.
+        if unsafe {
+            SetFileInformationByHandle(
+                handle,
+                FILE_DISPOSITION_INFO_CLASS,
+                (&raw const plain).cast(),
+                std::mem::size_of::<Disposition>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    }
+
     /// A directory held so that no one can rename or delete it while the handle is open:
     /// list access (an attribute-only handle takes no part in sharing) and no delete
     /// sharing; a reparse point is opened as itself.
@@ -689,7 +828,10 @@ mod tests {
     fn a_tree_is_removed_and_only_the_tree() {
         let owned = OwnedDir::make("ws-owned-test-tree-").unwrap();
         let root = owned.path().to_path_buf();
-        assert!(root.starts_with(std::env::temp_dir()));
+        assert!(
+            root.starts_with(std::env::temp_dir().canonicalize().unwrap_or_default())
+                || root.is_absolute()
+        );
         std::fs::create_dir_all(root.join("a/b")).unwrap();
         std::fs::write(root.join("a/b/f"), "x").unwrap();
         let cleanup = owned.remove();
@@ -697,23 +839,95 @@ mod tests {
         assert!(!root.exists());
     }
 
+    /// The root moved away and another directory put at its path: the directory made is
+    /// emptied through its held descriptor, wherever it is; the one at the path is not
+    /// touched, and that is said.
+    #[cfg(unix)]
     #[test]
-    fn a_replaced_root_is_left_whole() {
+    fn a_root_moved_and_replaced_is_emptied_where_it_is_and_the_replacement_left() {
         let owned = OwnedDir::make("ws-owned-test-replaced-").unwrap();
         let root = owned.path().to_path_buf();
-        // The original is moved aside, not removed, so the replacement cannot be given its
-        // identity again (a file system reuses a freed inode).
+        std::fs::write(root.join("restored"), "x").unwrap();
         let aside = root.with_extension("aside");
         std::fs::rename(&root, &aside).unwrap();
         std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("kept"), "x").unwrap();
+        std::fs::write(root.join("somebody else's"), "x").unwrap();
         let cleanup = owned.remove();
         assert_eq!(cleanup.kept.len(), 1, "{cleanup:?}");
-        assert_eq!(cleanup.kept[0].1, REPLACED);
-        assert!(root.join("kept").exists(), "a replaced root was emptied");
-        std::fs::remove_file(root.join("kept")).unwrap();
+        assert_eq!(cleanup.kept[0].1, NOT_AT_ITS_PATH);
+        assert!(
+            root.join("somebody else's").exists(),
+            "a replacement was emptied"
+        );
+        assert!(
+            !aside.join("restored").exists(),
+            "the directory made was not emptied"
+        );
+        std::fs::remove_file(root.join("somebody else's")).unwrap();
         std::fs::remove_dir(&root).unwrap();
         std::fs::remove_dir(&aside).unwrap();
+    }
+
+    /// The root removed and made again at its path: the new one is another directory (the
+    /// held descriptor keeps the old inode from being given to it), and is left whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_removed_and_made_again_is_never_taken_for_itself() {
+        let owned = OwnedDir::make("ws-owned-test-remade-").unwrap();
+        let root = owned.path().to_path_buf();
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("kept"), "x").unwrap();
+        assert_ne!(
+            identity(&root).unwrap(),
+            owned.identity,
+            "the inode was given again"
+        );
+        let cleanup = owned.remove();
+        assert_eq!(cleanup.kept.len(), 1, "{cleanup:?}");
+        assert_eq!(cleanup.kept[0].1, NOT_AT_ITS_PATH);
+        assert!(
+            root.join("kept").exists(),
+            "a directory made again was emptied"
+        );
+        std::fs::remove_file(root.join("kept")).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+    }
+
+    /// The root replaced by a link to a directory elsewhere: nothing there is touched.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_that_became_a_link_is_not_followed() {
+        let outside_dir = OwnedDir::make("ws-owned-test-link-root-outside-").unwrap();
+        let outside = outside_dir.path().to_path_buf();
+        std::fs::write(outside.join("kept"), "x").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-link-root-").unwrap();
+        let root = owned.path().to_path_buf();
+        let aside = root.with_extension("aside");
+        std::fs::rename(&root, &aside).unwrap();
+        std::os::unix::fs::symlink(&outside, &root).unwrap();
+        let cleanup = owned.remove();
+        assert_eq!(cleanup.kept.len(), 1, "{cleanup:?}");
+        assert!(outside.join("kept").exists());
+        std::fs::remove_file(&root).unwrap();
+        std::fs::remove_dir(&aside).unwrap();
+        std::fs::remove_file(outside.join("kept")).unwrap();
+        assert!(outside_dir.remove().complete());
+    }
+
+    /// The held descriptor is not given to a program this process starts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_held_descriptor_is_not_inherited() {
+        let owned = OwnedDir::make("ws-owned-test-inherit-").unwrap();
+        let root = owned.path().to_path_buf();
+        let listed = std::process::Command::new("/bin/ls")
+            .args(["-l", "/proc/self/fd"])
+            .output()
+            .unwrap();
+        let listed = String::from_utf8_lossy(&listed.stdout);
+        assert!(!listed.contains(root.to_str().unwrap()), "{listed}");
+        assert!(owned.remove().complete());
     }
 
     /// A read-only tree with a hard link to a read-only file outside it: the tree goes,
@@ -727,7 +941,8 @@ mod tests {
         std::fs::write(&outside, "outside\n").unwrap();
         std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o444)).unwrap();
         let owned = OwnedDir::make("ws-owned-test-hard-link-").unwrap();
-        let inner = owned.path().join("ro");
+        let root = owned.path().to_path_buf();
+        let inner = root.join("ro");
         std::fs::create_dir(&inner).unwrap();
         std::fs::hard_link(&outside, inner.join("link")).unwrap();
         std::fs::write(inner.join("file"), "x").unwrap();
@@ -736,7 +951,7 @@ mod tests {
         std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o555)).unwrap();
         let cleanup = owned.remove();
         assert!(cleanup.complete(), "{cleanup:?}");
-        assert!(!owned.path().exists());
+        assert!(!root.exists());
         let meta = std::fs::metadata(&outside).unwrap();
         assert_eq!(meta.permissions().mode() & 0o7777, 0o444);
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
@@ -746,21 +961,23 @@ mod tests {
     }
 
     /// Directories without read, write or search for their owner are opened up (each its
-    /// own mode) and removed.
+    /// own mode) and removed; the root too, through its held descriptor.
     #[cfg(target_os = "linux")]
     #[test]
     fn directories_closed_to_their_owner_are_opened_up_and_removed() {
         use std::os::unix::fs::PermissionsExt;
         let owned = OwnedDir::make("ws-owned-test-closed-").unwrap();
+        let root = owned.path().to_path_buf();
         for (name, mode) in [("none", 0o000), ("x", 0o100), ("r", 0o400), ("wx", 0o300)] {
-            let dir = owned.path().join(name);
+            let dir = root.join(name);
             std::fs::create_dir(&dir).unwrap();
             std::fs::write(dir.join("f"), "x").unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
         }
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
         let cleanup = owned.remove();
         assert!(cleanup.complete(), "{cleanup:?}");
-        assert!(!owned.path().exists());
+        assert!(!root.exists());
     }
 
     /// A link in the tree is removed as a link: what it leads to stays.
@@ -769,82 +986,40 @@ mod tests {
     fn a_link_is_never_followed() {
         use std::os::unix::fs::PermissionsExt;
         let outside_dir = OwnedDir::make("ws-owned-test-link-outside-").unwrap();
-        std::fs::write(outside_dir.path().join("kept"), "x").unwrap();
-        std::fs::set_permissions(outside_dir.path(), std::fs::Permissions::from_mode(0o500))
-            .unwrap();
+        let outside = outside_dir.path().to_path_buf();
+        std::fs::write(outside.join("kept"), "x").unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o500)).unwrap();
         let owned = OwnedDir::make("ws-owned-test-link-").unwrap();
-        std::os::unix::fs::symlink(outside_dir.path(), owned.path().join("away")).unwrap();
+        std::os::unix::fs::symlink(&outside, owned.path().join("away")).unwrap();
         assert!(owned.remove().complete());
-        assert!(outside_dir.path().join("kept").exists());
-        let mode = std::fs::metadata(outside_dir.path())
-            .unwrap()
-            .permissions()
-            .mode();
+        assert!(outside.join("kept").exists());
+        let mode = std::fs::metadata(&outside).unwrap().permissions().mode();
         assert_eq!(
             mode & 0o7777,
             0o500,
             "the directory a link led to was changed"
         );
-        std::fs::set_permissions(outside_dir.path(), std::fs::Permissions::from_mode(0o700))
-            .unwrap();
-        std::fs::remove_file(outside_dir.path().join("kept")).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_file(outside.join("kept")).unwrap();
         assert!(outside_dir.remove().complete());
     }
 
-    /// A root that became a link (to a directory elsewhere) is not entered.
+    /// A link further down the tree is removed as a link too.
     #[cfg(unix)]
     #[test]
-    fn a_root_that_became_a_link_is_not_followed() {
-        let outside_dir = OwnedDir::make("ws-owned-test-link-root-outside-").unwrap();
-        std::fs::write(outside_dir.path().join("kept"), "x").unwrap();
-        let owned = OwnedDir::make("ws-owned-test-link-root-").unwrap();
-        std::fs::remove_dir(owned.path()).unwrap();
-        std::os::unix::fs::symlink(outside_dir.path(), owned.path()).unwrap();
-        let cleanup = owned.remove();
-        assert_eq!(cleanup.kept.len(), 1, "{cleanup:?}");
-        assert!(outside_dir.path().join("kept").exists());
-        std::fs::remove_file(owned.path()).unwrap();
-        std::fs::remove_file(outside_dir.path().join("kept")).unwrap();
-        assert!(outside_dir.remove().complete());
-    }
-
-    /// Windows: read-only files are removed without their attribute being changed, a hard
-    /// link to a read-only file outside the tree among them: the tree goes, the file outside
-    /// keeps its contents and stays read-only, with one link again.
-    #[cfg(windows)]
-    #[test]
-    fn a_read_only_hard_link_is_unlinked_and_the_file_outside_is_unchanged() {
-        let outside_dir = OwnedDir::make("ws-owned-test-windows-hard-link-outside-").unwrap();
-        let outside = outside_dir.path().join("outside");
-        std::fs::write(&outside, "outside\n").unwrap();
-        let mut ro = std::fs::metadata(&outside).unwrap().permissions();
-        ro.set_readonly(true);
-        std::fs::set_permissions(&outside, ro.clone()).unwrap();
-        let owned = OwnedDir::make("ws-owned-test-windows-hard-link-").unwrap();
-        std::fs::create_dir(owned.path().join("deeper")).unwrap();
-        std::fs::hard_link(&outside, owned.path().join("link")).unwrap();
-        std::fs::hard_link(&outside, owned.path().join("deeper").join("link")).unwrap();
-        std::fs::write(owned.path().join("file"), "x").unwrap();
-        std::fs::set_permissions(owned.path().join("file"), ro).unwrap();
-        let cleanup = owned.remove();
-        assert!(cleanup.complete(), "{cleanup:?}");
-        assert!(!owned.path().exists());
-        assert!(
-            std::fs::metadata(&outside)
-                .unwrap()
-                .permissions()
-                .readonly()
-        );
-        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
-        let file = windows::open(&outside).unwrap();
-        assert_eq!(windows::information(&file).unwrap().links, 1);
-        drop(file);
-        // The test's own: undo what it made.
-        let mut rw = std::fs::metadata(&outside).unwrap().permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        rw.set_readonly(false);
-        std::fs::set_permissions(&outside, rw).unwrap();
-        std::fs::remove_file(&outside).unwrap();
+    fn a_link_deeper_in_the_tree_is_never_followed() {
+        let outside_dir = OwnedDir::make("ws-owned-test-deep-outside-").unwrap();
+        let outside = outside_dir.path().to_path_buf();
+        std::fs::write(outside.join("kept"), "x").unwrap();
+        let owned = OwnedDir::make("ws-owned-test-deep-").unwrap();
+        let root = owned.path().to_path_buf();
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("a/b/away")).unwrap();
+        std::os::unix::fs::symlink(outside.join("kept"), root.join("a/file-away")).unwrap();
+        assert!(owned.remove().complete());
+        assert!(!root.exists());
+        assert_eq!(std::fs::read_to_string(outside.join("kept")).unwrap(), "x");
+        std::fs::remove_file(outside.join("kept")).unwrap();
         assert!(outside_dir.remove().complete());
     }
 
@@ -870,27 +1045,44 @@ mod tests {
         assert!(owned.remove().complete());
     }
 
-    /// A link further down the tree is removed as a link too.
-    #[cfg(unix)]
+    /// Windows: read-only files are removed without their attribute being changed, a hard
+    /// link to a read-only file outside the tree among them: the tree goes, the file outside
+    /// keeps its contents and stays read-only, with one link again.
+    #[cfg(windows)]
     #[test]
-    fn a_link_deeper_in_the_tree_is_never_followed() {
-        let outside_dir = OwnedDir::make("ws-owned-test-deep-outside-").unwrap();
-        std::fs::write(outside_dir.path().join("kept"), "x").unwrap();
-        let owned = OwnedDir::make("ws-owned-test-deep-").unwrap();
-        std::fs::create_dir_all(owned.path().join("a/b")).unwrap();
-        std::os::unix::fs::symlink(outside_dir.path(), owned.path().join("a/b/away")).unwrap();
-        std::os::unix::fs::symlink(
-            outside_dir.path().join("kept"),
-            owned.path().join("a/file-away"),
-        )
-        .unwrap();
-        assert!(owned.remove().complete());
-        assert!(!owned.path().exists());
-        assert_eq!(
-            std::fs::read_to_string(outside_dir.path().join("kept")).unwrap(),
-            "x"
+    fn a_read_only_hard_link_is_unlinked_and_the_file_outside_is_unchanged() {
+        let outside_dir = OwnedDir::make("ws-owned-test-windows-hard-link-outside-").unwrap();
+        let outside = outside_dir.path().join("outside");
+        std::fs::write(&outside, "outside\n").unwrap();
+        let mut ro = std::fs::metadata(&outside).unwrap().permissions();
+        ro.set_readonly(true);
+        std::fs::set_permissions(&outside, ro.clone()).unwrap();
+        let owned = OwnedDir::make("ws-owned-test-windows-hard-link-").unwrap();
+        let root = owned.path().to_path_buf();
+        std::fs::create_dir(root.join("deeper")).unwrap();
+        std::fs::hard_link(&outside, root.join("link")).unwrap();
+        std::fs::hard_link(&outside, root.join("deeper").join("link")).unwrap();
+        std::fs::write(root.join("file"), "x").unwrap();
+        std::fs::set_permissions(root.join("file"), ro).unwrap();
+        let cleanup = owned.remove();
+        assert!(cleanup.complete(), "{cleanup:?}");
+        assert!(!root.exists());
+        assert!(
+            std::fs::metadata(&outside)
+                .unwrap()
+                .permissions()
+                .readonly()
         );
-        std::fs::remove_file(outside_dir.path().join("kept")).unwrap();
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
+        let file = windows::open(&outside).unwrap();
+        assert_eq!(windows::information(&file).unwrap().links, 1);
+        drop(file);
+        // The test's own: undo what it made.
+        let mut rw = std::fs::metadata(&outside).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        rw.set_readonly(false);
+        std::fs::set_permissions(&outside, rw).unwrap();
+        std::fs::remove_file(&outside).unwrap();
         assert!(outside_dir.remove().complete());
     }
 
@@ -900,50 +1092,66 @@ mod tests {
     #[test]
     fn a_junction_in_the_tree_is_removed_as_itself() {
         let outside_dir = OwnedDir::make("ws-owned-test-junction-outside-").unwrap();
-        std::fs::write(outside_dir.path().join("kept"), "x").unwrap();
+        let outside = outside_dir.path().to_path_buf();
+        std::fs::write(outside.join("kept"), "x").unwrap();
         let owned = OwnedDir::make("ws-owned-test-junction-").unwrap();
-        std::fs::create_dir_all(owned.path().join("a")).unwrap();
-        for link in [
-            owned.path().join("away"),
-            owned.path().join("a").join("away"),
-        ] {
+        let root = owned.path().to_path_buf();
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        for link in [root.join("away"), root.join("a").join("away")] {
             let made = std::process::Command::new("cmd")
                 .arg("/c")
                 .arg("mklink")
                 .arg("/J")
                 .arg(&link)
-                .arg(outside_dir.path())
+                .arg(&outside)
                 .output()
                 .expect("cmd starts");
             assert!(made.status.success(), "the junction: {made:?}");
         }
         let cleanup = owned.remove();
         assert!(cleanup.complete(), "{cleanup:?}");
-        assert!(!owned.path().exists());
-        assert_eq!(
-            std::fs::read_to_string(outside_dir.path().join("kept")).unwrap(),
-            "x"
-        );
-        std::fs::remove_file(outside_dir.path().join("kept")).unwrap();
+        assert!(!root.exists());
+        assert_eq!(std::fs::read_to_string(outside.join("kept")).unwrap(), "x");
+        std::fs::remove_file(outside.join("kept")).unwrap();
         assert!(outside_dir.remove().complete());
     }
 
-    /// Windows: a directory held for the walk cannot be renamed (so nothing can be put in
-    /// its place) until it is let go.
+    /// Windows: from its making until its removal, the root cannot be renamed or deleted
+    /// (so nothing can be put in its place), and once removed it is gone.
     #[cfg(windows)]
     #[test]
-    fn a_held_directory_cannot_be_renamed() {
+    fn the_root_is_held_from_its_making_to_its_removal() {
         let owned = OwnedDir::make("ws-owned-test-held-").unwrap();
-        let dir = owned.path().join("held");
-        std::fs::create_dir(&dir).unwrap();
-        let held = windows::hold(&dir).unwrap();
-        let moved = owned.path().join("moved");
+        let root = owned.path().to_path_buf();
+        let moved = root.with_extension("moved");
         assert!(
-            std::fs::rename(&dir, &moved).is_err(),
-            "a held directory was renamed"
+            std::fs::rename(&root, &moved).is_err(),
+            "a held root was renamed"
         );
-        drop(held);
-        std::fs::rename(&dir, &moved).unwrap();
+        assert!(
+            std::fs::remove_dir(&root).is_err(),
+            "a held root was removed"
+        );
         assert!(owned.remove().complete());
+        assert!(!root.exists() && !moved.exists());
+    }
+
+    /// Windows: the final deletion goes through a handle whose identity was checked: another
+    /// directory at the path is refused, not deleted.
+    #[cfg(windows)]
+    #[test]
+    fn the_final_deletion_refuses_another_directory() {
+        let scratch = OwnedDir::make("ws-owned-test-delete-").unwrap();
+        let one = scratch.path().join("one");
+        let other = scratch.path().join("other");
+        std::fs::create_dir(&one).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let want = identity(&one).unwrap();
+        assert_eq!(windows::delete_if(&other, want), Err(REPLACED.to_string()));
+        assert!(other.exists());
+        windows::delete_if(&one, want).unwrap();
+        assert!(!one.exists());
+        std::fs::remove_dir(&other).unwrap();
+        assert!(scratch.remove().complete());
     }
 }

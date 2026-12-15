@@ -88,6 +88,10 @@ pub fn hand_over_saying(mut command: Command, program: &Path, also: &str) -> Exi
                 );
                 ExitCode::FAILURE
             }
+            Err(Step::NotWatched(error)) => {
+                eprintln!("ws: {}{also}", not_watched(&error, program));
+                ExitCode::FAILURE
+            }
         }
     }
     #[cfg(not(any(unix, windows)))]
@@ -110,12 +114,24 @@ pub enum Step {
     /// The tool was started and could not be waited for: it may still be running, so
     /// nothing that depends on its end (a cleanup, a next step) may be done.
     NotWaited(std::io::Error),
+    /// The handling of an interrupt this process needs while it waits could not be put in
+    /// place: the tool was not started (the owner's decision on #244, item 4).
+    NotWatched(std::io::Error),
+}
+
+/// What is said when the interrupt handling could not be put in place.
+pub fn not_watched(error: &std::io::Error, program: &Path) -> String {
+    format!(
+        "could not set up the handling of Ctrl-C that ws needs while it waits for {} \
+         ({error}): it was not started",
+        program.display()
+    )
 }
 
 /// Run `command` to its end, this process staying its parent (see the module's
 /// description).
 pub fn run_and_wait(command: Command) -> Result<Finished, Step> {
-    Watch::start().run(command)
+    Watch::start()?.run(command)
 }
 
 /// While steps run, and afterwards while what they leave is removed: an interrupt is
@@ -125,8 +141,13 @@ pub fn run_and_wait(command: Command) -> Result<Finished, Step> {
 pub struct Watch(Option<Noting>);
 
 impl Watch {
-    pub fn start() -> Watch {
-        Watch(Some(Noting::start()))
+    /// The interrupt handling in place, or why not (`Step::NotWatched`): then nothing may
+    /// be started that this process would wait for. An interrupt this process was started
+    /// with ignored is left so, on purpose: that is not a failure.
+    pub fn start() -> Result<Watch, Step> {
+        Noting::start()
+            .map(|noting| Watch(Some(noting)))
+            .map_err(Step::NotWatched)
     }
 
     /// Whether an interrupt has been seen since the watch started.
@@ -220,42 +241,55 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's seam: the next handler installation on this thread fails.
+    static FAIL_TO_NOTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Noting {
-    fn start() -> Noting {
+    fn start() -> std::io::Result<Noting> {
         SEEN.store(false, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(test)]
+        if FAIL_TO_NOTE.with(|fail| fail.replace(false)) {
+            return Err(std::io::Error::other("a test's seam"));
+        }
         #[cfg(unix)]
         {
             // SAFETY: plain `sigaction` calls with zeroed structs; the handler only stores
             // to an atomic, which is safe in a signal handler.
             unsafe {
                 let mut current: libc::sigaction = std::mem::zeroed();
-                if libc::sigaction(libc::SIGINT, std::ptr::null(), &mut current) != 0
-                    || current.sa_sigaction == libc::SIG_IGN
-                {
-                    // Already ignored (or not knowable): left as it is, and the tool
-                    // inherits it as it would have.
-                    return Noting { previous: None };
+                if libc::sigaction(libc::SIGINT, std::ptr::null(), &mut current) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if current.sa_sigaction == libc::SIG_IGN {
+                    // Ignored when this process was started: left so on purpose, and the
+                    // tool inherits it as it would have (no interrupt can be seen).
+                    return Ok(Noting { previous: None });
                 }
                 let mut action: libc::sigaction = std::mem::zeroed();
                 action.sa_sigaction = note as extern "C" fn(libc::c_int) as usize;
                 action.sa_flags = libc::SA_RESTART;
                 libc::sigemptyset(&mut action.sa_mask);
                 if libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut()) != 0 {
-                    return Noting { previous: None };
+                    return Err(std::io::Error::last_os_error());
                 }
-                Noting {
+                Ok(Noting {
                     previous: Some(current),
-                }
+                })
             }
         }
         #[cfg(windows)]
         {
             // SAFETY: registers a handler that only stores to an atomic.
-            let registered = unsafe { SetConsoleCtrlHandler(Some(note_console), 1) != 0 };
-            Noting { registered }
+            if unsafe { SetConsoleCtrlHandler(Some(note_console), 1) } == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Noting { registered: true })
         }
         #[cfg(not(any(unix, windows)))]
-        Noting {}
+        Ok(Noting {})
     }
 
     /// Put back what was there, and say whether an interrupt was seen.
@@ -314,5 +348,34 @@ mod tests {
         big.args(["/c", "exit -1073741510"]);
         assert_eq!(run_and_wait(big).unwrap().code, -1_073_741_510);
         assert!(run_and_wait(Command::new("C:\\nonexistent\\ws-no-such-tool.exe")).is_err());
+    }
+
+    /// A failure to put the interrupt handling in place is an error, and the tool is not
+    /// started (it would otherwise run with no way to see a Ctrl-C).
+    #[cfg(unix)]
+    #[test]
+    fn no_tool_is_started_without_the_interrupt_handling() {
+        let dir = std::env::temp_dir().join(format!("ws-delegate-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("started");
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo > \"$0\""]).arg(&marker);
+        FAIL_TO_NOTE.with(|fail| fail.set(true));
+        let refused = run_and_wait(command);
+        assert!(matches!(refused, Err(Step::NotWatched(_))), "{refused:?}");
+        assert!(!marker.exists(), "the tool was started");
+        // And it is said so.
+        let said = not_watched(&std::io::Error::other("x"), Path::new("restic"));
+        assert!(
+            said.contains("Ctrl-C") && said.ends_with("it was not started"),
+            "{said}"
+        );
+        // The seam is spent: the next start has the handling, and runs the tool.
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo > \"$0\""]).arg(&marker);
+        assert_eq!(run_and_wait(command).unwrap().code, 0);
+        assert!(marker.exists());
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 }

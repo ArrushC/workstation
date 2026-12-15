@@ -71,6 +71,9 @@ Use ws <command> --help for details. Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still wo
 pub fn main(args: Vec<OsString>) -> ExitCode {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or("");
     match first {
+        // `ws backup`'s own step between mise and restic: internal, run by mise, and
+        // refused without what `ws backup` hands it (no usage, completion or catalogue).
+        crate::workflows::backup::GUARD => crate::workflows::backup::guard(&args[1..]),
         "--version" if args.len() == 1 => {
             println!("{}", version::line());
             ExitCode::SUCCESS
