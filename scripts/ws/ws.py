@@ -2,9 +2,9 @@
 """ws.py: what is left of ws's Python while the ws binary (crates/ws) takes it over.
 
 The binary is `ws`: every shell's wrapper starts it, and it forwards here only the commands
-it has not ported (open, runs, bench, resume, backup, services, debug). The palette, the
-previews, health, the usage text, help, actions, completion and the dotfile commands are
-the binary's; run by itself (a shell opened before the wrappers switched), this program
+it has not ported (resume, backup, services, debug). The palette, the previews, health, the
+usage text, help, actions, completion, the dotfile commands, open, runs and bench are the
+binary's; run by itself (a shell opened before the wrappers switched), this program
 hands those to the host's active binary (wslib/cli.py, wslib/core.py).
 
 This file stays parseable by the oldest system python3 a host has (EL8's 3.6), so a hook

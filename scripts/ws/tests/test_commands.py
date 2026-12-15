@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import REPO, WS_BIN, WS_CMD, Scratch, needs_binary
-from wslib import backup, bench, cli, core, history, resume, workflows, workspace
+from wslib import backup, cli, core, history, resume, workflows, workspace
 
 
 class Commands(Scratch):
@@ -40,7 +40,7 @@ class Commands(Scratch):
 
     def test_all_public_commands_have_help(self):
         # Help for workflows must not invoke tools, open an editor, or write state.
-        for cmd in ("runs", "bench", "resume", "backup", "services", "debug"):
+        for cmd in ("resume", "backup", "services", "debug"):
             with mock.patch.object(core, "run", side_effect=AssertionError("help ran a command")), redirect_stdout(io.StringIO()):
                 try:
                     code = cli.main([cmd, "--help"])
@@ -49,15 +49,14 @@ class Commands(Scratch):
                 self.assertEqual(code, 0)
 
 
-DELETED = ("apply", "reconcile", "baseline", "dotfiles", "diffs", "commands", "palette", "catalog")
+DELETED = ("apply", "reconcile", "baseline", "dotfiles", "diffs", "commands", "palette", "catalog", "runs", "bench")
 # What the binary of each release listed as its own when it started this program (WS_NATIVE).
 COMMANDS_0_1_13 = ("edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions")
 LISTED_0_1_14 = (*COMMANDS_0_1_13, "health", "palette", "_preview", "usage")
 # 0.1.15 listed the same (it forwarded `open` here, and answered three read-only forms of it
 # itself without listing it); 0.1.16 runs all of `open`.
 LISTED_0_1_16 = (*LISTED_0_1_14, "open")
-# 0.1.17 runs `runs` and `bench` itself (stage 2.5); their Python stays until stage 2.5c, for
-# a binary that still forwards them and for a shell still running ws.py.
+# 0.1.17 runs `runs` and `bench` itself (stage 2.5); their Python is gone (stage 2.5c).
 LISTED_0_1_17 = (*LISTED_0_1_16, "runs", "bench")
 # Every kind of invocation, with the route it must take (phase 2 plan, section 6b). The
 # words are chosen to be awkward: a search word that is a route's name, a search word that
@@ -88,12 +87,16 @@ INVOCATIONS = (
     (["open"], "open"),
     (["open", "a project", "--cd"], "open"),
     (["open", "--", "-dash"], "open"),
+    (["runs"], "runs"),
+    (["runs", "start", "--", "two words", ""], "runs"),
+    (["bench", "compare", "a b", "--", "-x"], "bench"),
 )
-# What this program still has, and of it what the current binary forwards to it.
-STILL_PYTHON = ("backup", "bench", "debug", "resume", "runs", "services")
+# What this program still has, and of it what the current binary forwards to it: the same
+# four since stage 2.5c.
+STILL_PYTHON = ("backup", "debug", "resume", "services")
 FORWARDED = ("backup", "debug", "resume", "services")
-# Native in the binary, still served here for whoever forwards them (until stage 2.5c).
-MOVING = ("bench", "runs")
+# Native in the binary and still served here for whoever forwards them: none since stage 2.5c.
+MOVING = ()
 
 
 class BinaryRecorder(Scratch):
@@ -153,7 +156,7 @@ class NativeDispatch(BinaryRecorder):
         for name in DELETED:
             self.assertFalse((ws / "wslib" / f"{name}.py").exists(), name)
         files = [ws / "ws.py", *sorted((ws / "wslib").glob("*.py")), *sorted((ws / "tests").glob("*.py"))]
-        self.assertGreater(len(files), 18)
+        self.assertGreater(len(files), 16)
         for file in files:
             for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
                 where = f"{file.relative_to(REPO)}:{getattr(node, 'lineno', 0)}"
@@ -173,12 +176,13 @@ class NativeDispatch(BinaryRecorder):
                     self.assertEqual(file.name, "cli.py", where)
                 elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ("ui", "core"):
                     # Nothing that stays calls a helper that went with the palette.
-                    self.assertNotIn((node.value.id, node.attr), (("ui", "confirm"), ("ui", "pager"), ("core", "shell_name"), ("core", "mise")), where)
+                    self.assertNotIn((node.value.id, node.attr), (("ui", "confirm"), ("ui", "pager"), ("core", "shell_name"), ("core", "mise"),
+                                                                  ("core", "self_argv"), ("core", "WS_PY")), where)
         source = (ws / "wslib/cli.py").read_text(encoding="utf-8")
         self.assertEqual(source.count("import_module("), 1)
-        self.assertIn('if cmd in ("runs", "bench", "resume", "backup"):\n        from importlib import import_module', source)
-        # The four modules that one dynamic import can name are there.
-        for name in ("runs", "bench", "resume", "backup"):
+        self.assertIn('if cmd in ("resume", "backup"):\n        from importlib import import_module', source)
+        # The two modules that one dynamic import can name are there.
+        for name in ("resume", "backup"):
             self.assertTrue((ws / "wslib" / f"{name}.py").is_file(), name)
 
     def test_the_lists_say_who_serves_what(self):
@@ -325,13 +329,13 @@ class NativeDispatch(BinaryRecorder):
         code = ("import os, sys; sys.path.insert(0, sys.argv[1]); from wslib import core; "
                 "print(core.BINARY, sorted(core.BINARY_NATIVE), 'WS_NATIVE' in os.environ)")
         env = {k: v for k, v in os.environ.items() if k != "WS_SELF"}
-        out = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/ws")], env=dict(env, WS_NATIVE="open,runs"),
+        out = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/ws")], env=dict(env, WS_NATIVE="open,resume"),
                              capture_output=True, text=True)
         self.assertEqual(out.stdout.strip(), "None [] False", out.stderr)
-        p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "runs", "--help"], env=dict(env, WS_NATIVE="open,runs"),
+        p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "resume", "--help"], env=dict(env, WS_NATIVE="open,resume"),
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("usage: ws runs", p.stdout)
+        self.assertIn("usage: ws resume", p.stdout)
 
     @unittest.skipIf(os.name == "nt", "signals to a process group")
     def test_an_interrupt_is_left_to_the_binary_and_its_status_is_returned(self):
@@ -516,7 +520,7 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
         self.assertEqual(self.seen(), [])
 
     def test_what_the_binary_forwards_is_still_served_here_whoever_asks(self):
-        # The six commands this program still has are never handed over: started by the
+        # The four commands this program still has are never handed over: started by the
         # current binary, by an older one, or by nothing, with a pointer present.
         self.a_pointer()
         for how, commands in ((self.started_by_the_binary, FORWARDED),
@@ -529,10 +533,6 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
                 self.assertEqual(rc, 0, command)
                 self.assertIn(f"ws {command}", out)
         self.assertEqual(self.seen(), [])
-        # Its own picker callbacks name the program that started this one, which forwards
-        # the command here again (`runs show`).
-        with self.started_by_the_binary(native=LISTED_0_1_16):
-            self.assertEqual(core.self_argv("runs", "show", "x"), [self.binary, "runs", "show", "x"])
 
     def test_runs_and_bench_go_back_to_a_binary_that_runs_them(self):
         # Started by 0.1.17, which lists them as its own: handed back, arguments and exit
@@ -543,6 +543,34 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
             self.assertEqual(rc, 5, argv)
         self.assertEqual([call["argv"] for call in self.seen()],
                          [["runs", "list", "--json"], ["bench", "compare", "a b", "--", "-x"], ["runs"]])
+
+    def test_runs_and_bench_are_never_served_by_this_program(self):
+        # Their Python is gone (stage 2.5c). A binary too old to run them (0.1.16 forwarded
+        # them) is told so, and nothing is started; a shell still running ws.py reaches the
+        # active binary, with the arguments as they came and that binary's exit status; with
+        # no active binary, the way back is the update. Nothing of `runs` or `bench` runs here.
+        asked = (["runs", "list", "--json"], ["runs", "start", "--", "two words", ""], ["bench", "compare", "a b", "--", "-x"], ["bench"])
+        with mock.patch.object(core, "run", side_effect=AssertionError("ran here")):
+            for argv in asked:
+                with self.started_by_the_binary(native=LISTED_0_1_16):
+                    rc, out, err = self.quietly(argv)
+                self.assertEqual((rc, out), (127, ""), argv)
+                self.assertIn("too old to have it: mise -C ~ run update brings it up to date", err)
+            self.assertEqual(self.seen(), [])
+            for argv in asked:
+                with self.started_by_nothing():
+                    rc, out, err = self.quietly(argv)
+                self.assertEqual((rc, out), (127, ""), argv)
+                self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", err.replace("\\", "/"))
+            self.a_pointer()
+            for argv in asked:
+                with self.started_by_nothing():
+                    rc, _, _ = self.quietly(argv)
+                self.assertEqual(rc, 6, argv)
+        self.assertEqual([call["argv"] for call in self.seen()], [list(argv) for argv in asked])
+        self.assertEqual({call["depth"] for call in self.seen()}, {"1"})
+        for name in ("runs", "bench"):
+            self.assertFalse((REPO / "scripts/ws/wslib" / f"{name}.py").exists(), name)
 
     def test_health_and_the_usage_text_are_not_served_here(self):
         # Their Python is gone: no branch answers `health --help`, `health --report` or
@@ -563,12 +591,6 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
             rc, out, err = self.quietly(["health"])
         self.assertEqual((rc, out), (70, ""))
         self.assertIn("this is a bug in ws", err)
-
-    def test_preview_callbacks_reenter_the_binary(self):
-        with mock.patch.object(core, "BINARY", "/x/ws"):
-            self.assertEqual(core.self_argv("_preview", "d"), ["/x/ws", "_preview", "d"])
-        with mock.patch.object(core, "BINARY", None):
-            self.assertEqual(core.self_argv("_preview")[1:], [str(core.WS_PY), "_preview"])
 
     def test_the_hand_off_variables_do_not_reach_other_programs(self):
         # An editor or a shell this program starts must not look "started by the binary".
@@ -608,50 +630,156 @@ class ThroughTheBinary(Scratch):
         self.assertIn("ws reconcile", p.stdout)
 
 
-class Journal(Scratch):
-    def test_latest_uses_creation_order_even_with_reverse_uuid_order(self):
-        with mock.patch("wslib.history.uuid.uuid4", side_effect=[mock.Mock(hex="f" * 32), mock.Mock(hex="0" * 32)]):
-            first = history.create("runs")
-            history.save(first, {"id": first.name})
-            second = history.create("runs")
-            history.save(second, {"id": second.name})
-        self.assertEqual(history.find("runs", "latest")[0], second)
+class SurvivingHistory(Scratch):
+    """What is left of the Python's record store (stage 2.5c): what `ws resume` reads. A
+    record's pid reaches the system only when it is one (plan, section N.4)."""
 
-    def invoke(self, *args, cwd=None):
-        return subprocess.run([*WS_CMD, *args],
-                              cwd=cwd or self.home, capture_output=True, text=True)
+    def put(self, rid: str, record: dict, text: str | None = None) -> Path:
+        path = self.state / "runs" / rid / "record.json"
+        self.write(path, text if text is not None else json.dumps({**record, "id": rid}, indent=2) + "\n")
+        return path
 
-    def test_capture_exit_output_and_rerun_argv_in_original_directory(self):
-        value = 'two words; $(touch nope) "quotes"'
-        command = [sys.executable, "-c", "import os,sys; print(os.getcwd()); print(sys.argv[1]); sys.exit(7)", value]
-        result = self.invoke("runs", "start", "--", *command)
-        self.assertEqual(result.returncode, 7, result.stderr)
-        record = history.records("runs")[0]
-        self.assertEqual(record["argv"], command)
-        self.assertEqual(record["exit_code"], 7)
-        output = self.state / "runs" / record["id"] / "output.log"
-        self.assertIn(value, output.read_text())
-        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-        self.assertFalse((self.home / "nope").exists())
-        self.assertIn(value, self.invoke("runs", "search", value, "--id", record["id"]).stdout)
-        result = self.invoke("runs", "rerun", record["id"], cwd=self.root)
-        self.assertEqual(result.returncode, 7)
-        self.assertIn(str(self.home), result.stdout)
-        self.assertEqual(len(history.records("runs")), 2)
+    def running_record(self, pid) -> dict:
+        import platform
 
-    def test_missing_program_is_recorded_and_bad_ids_cannot_escape_store(self):
-        result = self.invoke("runs", "start", "--", "/no/such/program")
-        self.assertEqual(result.returncode, 127)
-        self.assertEqual(history.records("runs")[0]["exit_code"], 127)
-        self.assertNotEqual(self.invoke("runs", "show", "../../outside").returncode, 0)
+        return {"status": "running", "host": platform.node(), "pid": pid}
 
-    def test_failed_filter_and_stale_process(self):
-        self.invoke("runs", "start", "--", sys.executable, "-c", "pass")
-        self.invoke("runs", "start", "--", sys.executable, "-c", "raise SystemExit(3)")
-        found = json.loads(self.invoke("runs", "list", "--failed", "--json").stdout)
-        self.assertEqual([r["exit_code"] for r in found], [3])
-        record = {"status": "running", "host": history.context(self.home)["host"], "pid": 999999999}
-        self.assertEqual(history.status(record), "interrupted")
+    def test_records_reads_what_either_writer_made_newest_first(self):
+        # A record as the Python wrote it and one as the binary writes it (the same bytes:
+        # records_bytes.json), with the members either kept; one whose id is not its
+        # directory's name, and one that is not JSON, are not records.
+        self.put("20260101-000000-000000-aaaaaaaaaaa1", {"cwd": "/w", "exit_code": 0})
+        self.put("20260102-000000-000000-aaaaaaaaaaa2", {"cwd": "/w", "exit_code": None, "status": "finished"})
+        self.put("20260103-000000-000000-aaaaaaaaaaa3", {}, '{"id": "another"}\n')
+        self.put("20260104-000000-000000-aaaaaaaaaaa4", {}, "not json\n")
+        got = history.records("runs")
+        self.assertEqual([r["id"] for r in got], ["20260102-000000-000000-aaaaaaaaaaa2", "20260101-000000-000000-aaaaaaaaaaa1"])
+        self.assertEqual(history.records("bench"), [])
+
+    def test_a_pid_that_is_not_one_never_reaches_the_system(self):
+        # Booleans, text, fractions, zero, negative numbers (a process group to the
+        # system), numbers no pid can be, and no pid at all: none is converted, and the
+        # system is never asked, on either system's path.
+        never = mock.Mock(side_effect=AssertionError("the system was asked"))
+        for windows in (False, True):
+            most = 0xFFFFFFFF if windows else 0x7FFFFFFF
+            invalid = (True, False, "4242", "0x10", 4242.0, 0.5, 0, -1, -4194304, most + 1, 2 ** 64, None, [4242], {"pid": 4242})
+            with mock.patch.object(core, "IS_WINDOWS", windows), mock.patch.object(history, "MOST_PID", most), \
+                    mock.patch.object(history.os, "kill", never), mock.patch.object(core, "run", never):
+                for pid in invalid:
+                    self.assertIsNone(history.pid_of({"pid": pid}), pid)
+                    self.assertFalse(history.running(self.running_record(pid)), (windows, pid))
+                record = self.running_record(1)
+                del record["pid"]
+                self.assertFalse(history.running(record))
+        never.assert_not_called()
+
+    def test_a_valid_pid_is_asked_once_and_the_answer_believed(self):
+        record = self.running_record(4242)
+        for raised, want in ((None, True), (ProcessLookupError(), False), (PermissionError(), True)):
+            kill = mock.Mock(side_effect=raised)
+            with mock.patch.object(core, "IS_WINDOWS", False), mock.patch.object(history.os, "kill", kill):
+                self.assertEqual(history.running(record), want)
+            kill.assert_called_once_with(4242, 0)
+        # Windows asks tasklist about exactly that number, and believes only its own row.
+        for stdout, want in (('"python.exe","4242","Console","1","10,000 K"\n', True),
+                             ('"python.exe","42421","Console","1","10,000 K"\n', False), ("", False)):
+            run = mock.Mock(return_value=mock.Mock(stdout=stdout, returncode=0))
+            with mock.patch.object(core, "IS_WINDOWS", True), mock.patch.object(history, "MOST_PID", 0xFFFFFFFF), \
+                    mock.patch.object(core, "run", run):
+                self.assertEqual(history.running(record), want)
+            run.assert_called_once_with(["tasklist", "/FI", "PID eq 4242", "/FO", "CSV", "/NH"], timeout=5)
+        # The largest pid each system can name is asked about; it is a number, not a group.
+        with mock.patch.object(core, "IS_WINDOWS", False), mock.patch.object(history, "MOST_PID", 0x7FFFFFFF), \
+                mock.patch.object(history.os, "kill", side_effect=ProcessLookupError()) as kill:
+            self.assertFalse(history.running(self.running_record(0x7FFFFFFF)))
+            kill.assert_called_once_with(0x7FFFFFFF, 0)
+
+    def test_another_host_or_a_finished_record_is_not_asked_about(self):
+        never = mock.Mock(side_effect=AssertionError("the system was asked"))
+        with mock.patch.object(history.os, "kill", never), mock.patch.object(core, "run", never):
+            self.assertFalse(history.running({**self.running_record(4242), "host": "another host"}))
+            self.assertFalse(history.running({**self.running_record(4242), "status": "finished"}))
+            self.assertFalse(history.running({"status": "running", "pid": 4242}))
+
+    @unittest.skipIf(os.name == "nt", "a Unix process of this test's own")
+    def test_a_real_process_of_this_tests_own_is_running_and_then_not(self):
+        # The one real question: this test's own child, alive, then ended and reaped.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.assertTrue(history.running(self.running_record(child.pid)))
+        finally:
+            child.kill()
+            child.wait()
+        self.assertFalse(history.running(self.running_record(child.pid)))
+
+
+class ResumeReadsRecords(Scratch):
+    """`ws resume`'s rows from the run records: the most recent start, the latest failed run
+    and what is still running, from records either program wrote; a record it cannot read
+    is passed over, said, and never guessed at (stage 2.5c)."""
+
+    def project(self) -> Path:
+        path = self.home / "projects" / "alpha"
+        self.write(path / ".git" / "HEAD", "ref: refs/heads/main\n")
+        return path
+
+    def put(self, rid: str, text: str) -> None:
+        self.write(self.state / "runs" / rid / "record.json", text)
+
+    def record(self, rid: str, cwd, **over) -> str:
+        import platform
+
+        doc = {"cwd": cwd, "host": platform.node(), "platform": "p", "revision": "", "branch": "", "dirty": False,
+               "started": f"{rid[:4]}-{rid[4:6]}-{rid[6:8]}T00:00:00+00:00", "id": rid, "argv": ["job"], "label": "",
+               "pid": 4242, "status": "finished", "exit_code": 0, "duration": 1.0, "ended": "x"}
+        doc.update(over)
+        return json.dumps(doc, indent=2) + "\n"
+
+    def rows(self):
+        # git and zoxide answer nothing here; tasklist (Windows' liveness) is the system's own.
+        real = core.run
+
+        def run(argv, **kw):
+            return real(argv, **kw) if argv[0] == "tasklist" else mock.Mock(stdout="", returncode=0)
+
+        with mock.patch.object(workspace, "sessions", return_value={}), mock.patch.object(core, "run", run), \
+                redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            got = resume.rows()
+        return got, err.getvalue()
+
+    def test_recent_failed_and_running_come_from_the_records(self):
+        path = self.project()
+        # Oldest first: a failed run; a finished one; one still running (this test's own
+        # process, so the one real question asked is about a process that is there).
+        self.put("20260101-000000-000000-aaaaaaaaaaa1", self.record("20260101-000000-000000-aaaaaaaaaaa1", str(path), exit_code=3))
+        self.put("20260102-000000-000000-aaaaaaaaaaa2", self.record("20260102-000000-000000-aaaaaaaaaaa2", str(path)))
+        self.put("20260103-000000-000000-aaaaaaaaaaa3", self.record("20260103-000000-000000-aaaaaaaaaaa3", str(path),
+                                                                     status="running", exit_code=None, pid=os.getpid()))
+        got, err = self.rows()
+        row = next(r for r in got if r["path"] == str(path))
+        self.assertEqual((row["failed_run"], row["running"], row["opened"]),
+                         ("20260101-000000-000000-aaaaaaaaaaa1", ["20260103-000000-000000-aaaaaaaaaaa3"], "2026-01-03T00:00:00+00:00"))
+        self.assertEqual(err, "")
+
+    def test_a_record_it_cannot_read_is_passed_over_and_said(self):
+        path = self.project()
+        good = "20260105-000000-000000-aaaaaaaaaaa5"
+        self.put(good, self.record(good, str(path), started=7, pid=True, status="running"))
+        for n, cwd in ((1, None), (2, 42), (3, ""), (4, "/a\u0000b")):
+            rid = f"2026010{n}-000000-000000-aaaaaaaaaaa{n}"
+            self.put(rid, self.record(rid, cwd, exit_code=9))
+        never = mock.Mock(side_effect=AssertionError("the system was asked"))
+        with mock.patch.object(history.os, "kill", never):
+            got, err = self.rows()
+        row = next(r for r in got if r["path"] == str(path))
+        # The good record is read as it is: its start time that is not text says nothing,
+        # its pid that is not one makes it "not running" without a question, and the four
+        # records with no usable directory are none of its runs (none of their exit codes 9).
+        self.assertEqual((row["failed_run"], row["running"]), ("", []))
+        self.assertEqual(sorted(line.split(":")[1].split()[-1] for line in err.splitlines()),
+                         [f"2026010{n}-000000-000000-aaaaaaaaaaa{n}" for n in (1, 2, 3, 4)])
+        self.assertTrue(all("its directory (cwd) is not text naming one" in line for line in err.splitlines()), err)
 
 
 class ResumeOpens(BinaryRecorder):
@@ -705,7 +833,7 @@ class ResumeOpens(BinaryRecorder):
             self.offered = [line.split("\t", 1)[0] for line in lines]
             if before:
                 before()
-            return None if ids is None else ui.Pick("", list(ids))
+            return None if ids is None else ui.Pick(list(ids))
 
         real_which = core.which
         return mock.patch.multiple(core, interactive=lambda: True,
@@ -1003,19 +1131,6 @@ class Workflows(Scratch):
         self.assertIn("flaky", resume.note_path(workspace.describe(path)).read_text())
         # The note also records the project as opened (the registry's writer, still here).
         self.assertIn(workspace.describe(path).session, workspace.load_registry())
-
-    def test_benchmark_comparison_refuses_unrelated_hosts(self):
-        ids = []
-        for host, mean in (("one", 2.0), ("two", 1.0)):
-            path = history.create("bench")
-            history.save(path, {"id": path.name, "host": host, "platform": "linux", "cwd": str(self.home),
-                                "command": "mise run build", "revision": "abc", "dirty": False,
-                                "result": {"mean": mean, "stddev": 0.01}})
-            ids.append(path.name)
-        self.assertEqual(bench.main(["compare", *ids]), 2)
-        with redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(bench.main(["compare", *ids, "--allow-mismatch"]), 0)
-        self.assertIn("-50.00%", out.getvalue())
 
 
 class Backups(Scratch):

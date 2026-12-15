@@ -317,15 +317,11 @@ class OldWrappers(Scratch):
         rust = (REPO / "crates/ws/src/cli.rs").read_text()
         native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
         assert native
-        # (`open` among them from stage 2.4c: the binary's since 0.1.16, its Python gone.
-        # `runs` and `bench` are the binary's from 0.1.17 and their Python stays until
-        # stage 2.5c: a shell running ws.py still runs them here, as
-        # test_an_old_wrapper_runs_a_forwarded_command_in_python holds.)
-        on_their_way = {"runs", "bench"}
-        self.assertEqual(set(core.PORTED) - set(cli.ROUTES),
-                         set(re.findall(r'"([a-z_-]+)"', native.group(1))) - on_their_way)
-        self.assertFalse(on_their_way & set(core.PORTED))
-        self.assertIn("open", core.PORTED)
+        # (`open` among them from stage 2.4c: the binary's since 0.1.16, its Python gone;
+        # `runs` and `bench` from stage 2.5c: the binary's since 0.1.17, their Python gone.
+        # A shell running ws.py sends both to the binary, as this test holds above.)
+        self.assertEqual(set(core.PORTED) - set(cli.ROUTES), set(re.findall(r'"([a-z_-]+)"', native.group(1))))
+        self.assertTrue({"open", "runs", "bench"} <= set(core.PORTED))
 
     def test_an_old_wrapper_sends_the_palette_the_usage_text_previews_and_health_to_the_binary(self) -> None:
         # Stage 2.3's routes (plan, section 6b), their Python deleted: a shell still running
@@ -364,7 +360,7 @@ class OldWrappers(Scratch):
         for shell in self.shells():
             with self.subTest(shell):
                 self.forget()
-                for command in ("backup", "bench", "debug", "resume", "runs", "services"):
+                for command in ("backup", "debug", "resume", "services"):
                     p = self.run_old(shell, f"ws {command} --help | head -n 3; echo rc=${{PIPESTATUS[0]:-$pipestatus[1]}}")
                     self.assertIn(f"usage: ws {command}", p.stdout, p.stderr)
                 self.assertEqual(self.binary_calls(), [], "a forwarded command went to the binary")
@@ -431,9 +427,15 @@ class OldWrappers(Scratch):
                     self.assertEqual(p.stderr.count("\n"), 1, p.stderr)
                     self.assertIn(f"ws: {said} is the ws program's now", p.stderr)
                     self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", p.stderr)
-        # And a forwarded command still works with no binary at all.
-        p = self.run_old("bash", "ws runs --help | head -n 3")
-        self.assertIn("usage: ws runs", p.stdout, p.stderr)
+        # A command the binary still forwards works with no binary at all; `runs` and
+        # `bench`, whose Python is gone (stage 2.5c), say whose they are and the way back.
+        p = self.run_old("bash", "ws resume --help | head -n 3")
+        self.assertIn("usage: ws resume", p.stdout, p.stderr)
+        for command in ("runs", "bench"):
+            p = self.run_old("bash", f"ws {command} --help; echo rc=$?")
+            self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
+            self.assertIn(f"ws: ws {command} is the ws program's now", p.stderr)
+            self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", p.stderr)
 
     def test_an_old_completion_function_still_completes(self) -> None:
         old = Path(__file__).parent / "old_wrappers"

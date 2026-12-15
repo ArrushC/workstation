@@ -17,13 +17,11 @@ FZF_COLORS = ("--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:
 
 @dataclass
 class Pick:
-    key: str        # the --expect key that ended the picker ("" for Enter)
     ids: list[str]  # the first tab-separated field of each chosen line
 
 
-def fzf(lines: list[str], *, prompt: str, header: str = "", preview: list[str] | None = None,
-        expect: list[str] | None = None, query: str = "", multi: bool = False,
-        preview_window: str = "right,60%,wrap", extra: list[str] | None = None) -> Pick | None:
+def fzf(lines: list[str], *, prompt: str, header: str = "", query: str = "", multi: bool = False,
+        extra: list[str] | None = None) -> Pick | None:
     """Run fzf over `id<TAB>display` lines. Only the id comes back, so nothing the picker
     shows is ever executed. None when cancelled (Esc, Ctrl-C) or fzf is missing."""
     if not core.which("fzf"):
@@ -33,10 +31,6 @@ def fzf(lines: list[str], *, prompt: str, header: str = "", preview: list[str] |
             "--tiebreak", "begin,index", FZF_COLORS]
     if header:
         argv += ["--header", header, "--header-first"]
-    if preview:
-        argv += ["--preview", core.shell_join(preview) + " {1}", "--preview-window", preview_window]
-    if expect:
-        argv += ["--expect", ",".join(expect)]
     if query:
         argv += ["--query", query]
     if multi:
@@ -46,10 +40,8 @@ def fzf(lines: list[str], *, prompt: str, header: str = "", preview: list[str] |
                           text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:  # 1: no match, 130: cancelled
         return None
-    out = proc.stdout.split("\n")
-    key = out.pop(0) if expect else ""
-    ids = [line.split("\t", 1)[0] for line in out if line]
-    return Pick(key, ids) if ids else None
+    ids = [line.split("\t", 1)[0] for line in proc.stdout.split("\n") if line]
+    return Pick(ids) if ids else None
 
 
 def choose(question: str, options: list[tuple[str, str]], default: str = "") -> str:
