@@ -151,8 +151,7 @@ fn main() -> ExitCode {
                 .parent()
                 .map(std::path::Path::to_path_buf)
                 .unwrap_or_default();
-            let made = if std::path::Path::new(target).starts_with(&world) && !target.contains("..")
-            {
+            let made = if inside(&world, std::path::Path::new(target)) {
                 make_tree(&world, std::path::Path::new(target), &tree)
             } else {
                 format!("{target}\t(outside this world: nothing made)\n")
@@ -290,6 +289,30 @@ fn deaf(dir: &std::path::Path, name: &str) {
     let _ = std::fs::write(dir.join(format!("{name}.ended")), said);
 }
 
+/// Whether `path` is inside `world`, links followed: its nearest existing ancestor, with its
+/// links resolved, is under the world's own resolved path, and nothing after it climbs out.
+fn inside(world: &std::path::Path, path: &std::path::Path) -> bool {
+    let Ok(world) = world.canonicalize() else {
+        return false;
+    };
+    if path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return false;
+    }
+    let mut existing = path;
+    loop {
+        if let Ok(real) = existing.canonicalize() {
+            return real.starts_with(&world);
+        }
+        match existing.parent() {
+            Some(parent) => existing = parent,
+            None => return false,
+        }
+    }
+}
+
 fn make_tree(world: &std::path::Path, target: &std::path::Path, tree: &str) -> String {
     let _ = std::fs::create_dir_all(target);
     let mut made = String::new();
@@ -301,12 +324,24 @@ fn make_tree(world: &std::path::Path, target: &std::path::Path, tree: &str) -> S
             continue;
         };
         let at = target.join(path);
+        if !inside(world, &at) {
+            made.push_str(&format!(
+                "{}\t(outside this world: not made)\n",
+                at.display()
+            ));
+            continue;
+        }
         if let Some(parent) = at.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let done = match kind {
             "dir" => std::fs::create_dir_all(&at),
-            "hardlink" => std::fs::hard_link(world.join(mode.trim()), &at),
+            "hardlink" if inside(world, &world.join(mode.trim())) => {
+                std::fs::hard_link(world.join(mode.trim()), &at)
+            }
+            "hardlink" => Err(std::io::Error::other(
+                "the linked file is outside this world",
+            )),
             _ => std::fs::write(&at, format!("restored {path}\n")),
         };
         made.push_str(&format!(

@@ -6367,12 +6367,12 @@ The transcripts, by what they cover:
     - No such setting may be inherited.
     - `complete` exempts a command line only before the command word (`ws complete backup`), never after it (`ws services up complete`). That is now so for `open` and `resume` too, which only tightens the guard there.
   - **Worlds made exclusively.** A world's directory is made exclusively, never one that was there.
-  - **Tested** by `a_tool_command_is_not_started_from_a_world_that_is_not_closed_off`: each command, the word in any place, both editor variables, an inherited setting by name and in another case, and on Windows an editor the system's own search would find.
+  - **Tested** by `a_tool_command_is_not_started_from_a_world_that_is_not_closed_off`: each command, the word in any of the first four places, both editor variables, an inherited setting by name and in another case, and on Windows an editor the system's own search would find.
   - **Existing worlds closed.** The one existing test that starts `backup` in a world (`phase2.rs`, `which_implementation_answered_can_be_told`) now closes its two worlds; they needed nothing of the machine's.
 - **The stand-in** (`support/wsfake.rs`). Each of these happens only when asked for, so no earlier record changes:
   - An argument's tab, line break, carriage return or backslash is escaped (`WSFAKE_ESCAPE`).
   - A variable is recorded as `<set>`, `<empty>` or `<unset>`, never its value (`WSFAKE_RECORD_PRESENCE`).
-  - A restore's tree is made under its `--target` and listed: read-only entries, and hard links to a file of the world. Only inside its own world: elsewhere it makes nothing and says so (`.tree`, `.made`).
+  - A restore's tree is made under its `--target` and listed: read-only entries, and hard links to a file of the world. Only inside its own world, links followed: elsewhere, or through a link that leads out, it makes nothing and says so (`.tree`, `.made`).
   - On Windows, it can ignore Ctrl-C until released or until its own limit, and say which ended it (`.deaf`, `.ended`).
 
   Tested by `the_stand_in_records_what_it_must_and_nothing_more`.
@@ -6383,7 +6383,7 @@ The transcripts, by what they cover:
   - No console of a person's was driven.
 - **Which Python wrote them.**
   - The Linux records were written by the pinned 3.14.8 here. The Windows ones were written by the CI runner's 3.13, through a temporary CI step (twice, the same both times, then checked without the variable). The step is gone from the branch.
-  - The Linux transcripts hold under both versions (CI's Ubuntu job runs 3.13). The comparison refuses another Python version, root, and a umask other than 022 or 002: the records cannot be compared there.
+  - The Linux transcripts hold under both versions (CI's Ubuntu job runs 3.13). The comparison refuses a Python other than the ones the records were checked under (3.13 and 3.14 on Linux, 3.13 on Windows), root, and a umask other than 022 or 002: the records cannot be compared there.
   - The parser record's words change between versions. So its outcome is compared under any Python, its words only under 3.14, and it is written only by 3.14, as stage 2.5's was.
 - **Hidden:**
   - the world's path, the interpreter's, and the names `tempfile` makes up (numbered, so a record shows that record and replay share a directory);
@@ -6430,7 +6430,7 @@ The records show what the Python does around the tools. The stand-ins do not imi
 | A relative backup path | `backup-run-relative-path` | L12, M4 |
 | A restore target through a link, a dangling link, a junction, a link to a file; an absent target or its parent left to restic | `backup-restore-link-to-empty`, `-link-to-full`, `-link-to-a-file`, `-dangling`, `-junction`, `-absent`, `-missing-parent` | L13, M4 |
 | A file outside a restored tree changed through a hard link | `backup-verify-hard-link` | L14, M4 |
-| TOML 1.1 refused | `backup-config-toml-1-1` | L21 |
+| TOML 1.1 refused; the parser's own wording for malformed TOML | `backup-config-toml-1-1`, `backup-config-malformed` | L21, M4 |
 
 **For the owner to decide** (marked, and held to nothing until decided):
 

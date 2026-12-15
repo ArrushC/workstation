@@ -941,13 +941,13 @@ const CASES: &[Case] = &[
         &["backup", "snapshots"],
         config_malformed,
     )
-    .note("the TOML parser's own wording (L21)"),
+    .departs("L21, M4: the Python's TOML parser's own wording; natively the native parser's, status 2 as here"),
     case(
         "backup-config-toml-1-1",
         &["backup", "snapshots"],
         config_toml_1_1,
     )
-    .note("TOML 1.1 (an `\\e` escape) refused by the Python's TOML 1.0 parser (L21)"),
+    .departs("L21, M4: the Python reads TOML 1.0 and refuses a TOML 1.1 escape (`\\e`); natively the binary reads TOML 1.1 and accepts it, and the difference is documented"),
     case(
         "backup-config-a-directory",
         &["backup", "snapshots"],
@@ -1497,10 +1497,18 @@ fn refuse_an_unsupported_machine(python: &Path) {
         .output()
         .expect("the Python starts");
     let version = String::from_utf8_lossy(&asked.stdout).trim().to_string();
+    // The Windows records were written and compared under 3.13 (CI's) only; the Linux ones
+    // under 3.13 (CI's) and 3.14 (the pinned one).
+    let supported: &[&str] = if cfg!(windows) {
+        &["3.13"]
+    } else {
+        &["3.13", "3.14"]
+    };
     assert!(
-        matches!(version.as_str(), "3.13" | "3.14"),
-        "these records were checked under Python 3.13 and 3.14 (this is {version}): set \
-         WS_TEST_PYTHON to one of them"
+        supported.contains(&version.as_str()),
+        "these records were checked under Python {} on this system (this is {version}): set \
+         WS_TEST_PYTHON to one of them",
+        supported.join(" and ")
     );
     if cfg!(not(target_os = "linux")) {
         return;
@@ -2289,5 +2297,19 @@ fn the_stand_in_records_what_it_must_and_nothing_more() {
         made.contains("(outside this world: nothing made)"),
         "{made}"
     );
+    // Through a link that leads out of the world: nothing made either.
+    #[cfg(unix)]
+    {
+        let away = std::env::temp_dir().join(format!("ws-never-made-{}-away", std::process::id()));
+        std::os::unix::fs::symlink(&away, world.root.join("tmp").join("away")).unwrap();
+        let ran = Command::new(&tool)
+            .arg("--target")
+            .arg(world.root.join("tmp").join("away").join("x"))
+            .env("WSFAKE_DIR", world.root.join("fake"))
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        assert!(!away.exists(), "made through a link out of its world");
+    }
     opened_again(&world.root);
 }
