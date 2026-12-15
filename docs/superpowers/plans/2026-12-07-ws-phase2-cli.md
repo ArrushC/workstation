@@ -1750,7 +1750,7 @@ no release, pin, deployment or change to a release input; the production binary 
   evidence, "Registry interoperability"). No lock protocol and no registry schema
   change before that point.
 
-### 2.6: the plan (presented to the owner for decision, 2026-12-15; **planning only**: no reference PR and no production code until it is accepted)
+### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; **only step 0a is authorised**: test infrastructure, references for `services`, `debug` and `backup`, tests, documentation and read-only host observations; no production Rust)
 
 The owner accepted stage 2.5c and authorised planning stage 2.6 (2026-12-15). They set its
 terms: reuse the native infrastructure that already exists and build no parallel framework;
@@ -2026,7 +2026,7 @@ when a record is made, of the supervisor itself:
 | The record | What is asked | Answer |
 |---|---|---|
 | `status` not `running`, or another host's name | nothing | as now |
-| `supervisor` there, `system` this one's, well formed | Linux: read `/proc/<pid>/stat` and the boot id; Windows: open the process (limited query), wait on it for no time, read its creation time while the handle is held | **running** only when the boot and start (Windows: start) are the recorded ones and the process has not ended (not a zombie on Linux); otherwise **gone**. Nothing it could read: **unknown** |
+| `supervisor` there, `system` this one's, well formed | Linux: read `/proc/<pid>/stat` (state and start in one read) and the boot id; Windows: open the process (limited query and synchronize), wait on it for no time and read its creation time through that one handle, closed on every path | **running** only when the boot and start (Windows: start) are the recorded ones and the process has not ended; otherwise **gone**. A Linux process shown as `Z` has ended only when no thread of it is left (`Threads:` at most 1, stage 2.5's lesson, M2); with threads left it is running, the start read again and required unchanged. Nothing it could read: **unknown** |
 | `supervisor` there but of another system, or malformed (a member missing, of another kind, or a number out of range) | nothing | **unknown** (never coerced) |
 | no `supervisor` (every record from before: the Python's and 0.1.17's) | whether a process has the pid (`/proc/<pid>` on Linux; the Windows query); and its start against the record's `started`, with two seconds' slack (both are whole seconds: `started` is cut to the second, Linux's boot time is in seconds) | none: **gone**. There and started no later than the record: **unverified** (L4), never running. There but started after the record: **unknown**, said as "a process started after this record has its number" |
 | Permission denied (Windows error 5; an unreadable `/proc` entry) | | **unknown** (L5; 0.1.17 takes it as running, and so does the Python on Unix; the Python on Windows asks `tasklist`, which lists every user's processes) |
@@ -2042,11 +2042,18 @@ when a record is made, of the supervisor itself:
   signal anything. (The binary is released for Linux and Windows only; a build for another
   Unix answers at most "unverified".)
 - A process that ends between two reads is read as it was at the first; the next look sees
-  it gone. On Windows the handle held across the reads keeps the number from being reused
-  in between.
-- A record from a pid namespace other than the reader's (a container, a sandbox, another
-  WSL distribution sharing the state directory) cannot match both boot and start by chance
-  in practice; it reads as gone or unknown, never as running.
+  it gone. On Windows the one handle held across the queries keeps the number from being
+  reused in between. On Linux the state and the start come from one read of `stat`, and a
+  second read where one is needed (the thread count) is checked against the first start.
+- **This is evidence of identity, not proof (M2).** Boot and start are not unique by
+  construction: the start is counted in clock ticks (100 a second on the hosts observed),
+  so two processes can share one. A record from a pid namespace other than the reader's (a
+  container, a sandbox, another WSL distribution sharing the state directory: all WSL
+  distributions share one kernel and one boot id) names a number in that namespace; a
+  process of the reader's with the same number that started in the same tick of the same
+  boot would read as running. That is unlikely and possible, and is documented as a limit.
+  The same holds for host names (two hosts of one name, WSL and Windows on one machine) and
+  for the wall clock (the legacy comparison above). Nothing here is called infallible.
 - Two machines of one name sharing a state directory (an unsupported arrangement: state is
   per host) read each other's records as of another boot: gone. Documented, not solved; no
   machine id is recorded (it is a stable identifier of the machine; L6).
@@ -2083,9 +2090,10 @@ others (an added key; L4).
 **Compatibility.** No record is rewritten. The released 0.1.17 reads a new record, keeps
 and shows the unknown member and decides by pid alone, as it does now (a rollback is no
 worse than today). The Python's `history.running` reads only `status`, `host` and `pid` and
-ignores the member; it serves `resume` only until 2.6b is deployed. `runs list --json` and
-`show` show the record whole, the member included; `runs search` and `runs list <words>`
-leave it out of what they match (L7).
+ignores the member; it serves `resume` only until 2.6b is deployed. `runs list --json`
+shows the stored record whole, the member included; `runs show` and `runs search` keep
+their output as it is (no identity added to what a person reads), and `runs search` and
+`runs list <words>` leave the member out of what they match (L7, M2).
 
 **Tests** (step 0b and 2.6b): `/proc/<pid>/stat` read with names holding `) (` and spaces; a
 record naming a live process of the test's own with the wrong start or boot: gone; the
@@ -2306,7 +2314,7 @@ and the guard (B); `core.PORTED` at 2.6c; the gate's tests in `checkrepo.rs` tha
 | L4 | A record from before with its pid alive | `unverified`, never `running`, in `runs list`, `show` and `search`; out of `resume`'s `running` list and `jobs=N`, in a new `unverified` key of its JSON; the 18 accepted cases (36 transcripts) this touches marked, not rewritten |
 | L5 | Permission denied when asking | unknown (0.1.17 and the Python on Unix: running) |
 | L6 | Host identity | the host name and the `system` member; no machine id recorded |
-| L7 | The new member and search | left out of what `runs search` and `list <words>` match; shown whole by `list --json` and `show` |
+| L7 | The new member and search | left out of what `runs search` and `list <words>` match; shown whole by `list --json` (M2: `show` and `search` output unchanged) |
 | L8 | `resume`: a picked directory replaced (another directory, same path) since the list, or its identity unreadable | refused, nothing opened |
 | L9 | `resume`: a note not UTF-8, unreadable or a directory; a damaged registry; a session tool failing; unreadable records | the row shown without it, a line on stderr, never a traceback; `--note` with a damaged registry: the note is written, the registry is not, both said, exit 1 |
 | L10 | `resume`: what counts as a failed run | an exit code that is a JSON integer other than 0 (today anything but `0`, `0.0`, `false` and null: `true`, `"0"`, `1.5`, `"abc"` included) |
@@ -2322,6 +2330,176 @@ and the guard (B); `core.PORTED` at 2.6c; the gate's tests in `checkrepo.rs` tha
 | L20 | `backup`: the repository's value | given to restic in its environment, never in the argument list |
 | L21 | `backup`: the wording of a configuration error | the native parser's, status 2 as now |
 | L22 | 2.6d | its own release after 2.6c, before 2.7 |
+
+#### M. The owner's decisions and amendments (2026-12-15)
+
+The owner accepted stage 2.5c as complete at `b94f58a8`, reviewed #242 at `a7051538` and
+approved the architecture with these decisions and amendments. Where they differ from A to
+L, these hold.
+
+**M1. Releases (L1, L2, L22): approved.** 2.6a (`services`, `debug`, `backup`; 0.1.18),
+2.6b (`resume`, supervisor identity; 0.1.19), 2.6c (repository-only cleanup), 2.6d
+(registry concurrency safety; 0.1.20), 2.7 (0.2.0), 2.8. Every executable release keeps its
+own reference acceptance, implementation review, merge approval, release verification,
+separate pin approval, deployment and owner-operated acceptance. The Python implementations
+stay until 2.6c. Two reference PRs, one for each implementation release.
+
+**M2. Supervisor identity (L3 to L7): approved, with these safeguards.**
+
+- The optional `supervisor` member of E: Linux, the boot identity and the process's start
+  ticks; Windows, its creation time. The `host` and `pid` members stay. Bench records are
+  unchanged. A historical record is never rewritten.
+- When the identity cannot be collected at `runs start`, none is made up. The diagnostic
+  and a conservative classification for that case are defined and tested in 2.6b (to be
+  proposed there: the record written without the member, the reason said, and the run read
+  as one without identity, never better than unverified).
+- A record that has the member, with any part of it malformed, missing or unreadable, is
+  never read as verified running.
+- The 93 transcript comparisons that check the new member's form and leave only it out,
+  comparing the rest of the historical content: approved. The status changes in the 18
+  historical cases and 36 transcripts: approved, marked as changed expectations, the
+  fixtures not rewritten.
+- L4: `unverified` for a live legacy pid without enough identity, out of the verified
+  running lists and `jobs=N`; the `unverified` key in native `resume`'s JSON.
+- L5: permission denied, or anything indeterminate, is unknown.
+- L6: the per-host state model; no stable machine identifier.
+- Corrected in E: boot identity and start ticks are not a uniqueness guarantee across pid
+  namespaces, and Linux's start has finite resolution. Namespace, shared-state, host-name
+  and clock limits are documented as they are; the identity is never called infallible.
+- A Linux process whose thread-group leader is a zombie has not necessarily ended: stage
+  2.5's thread-group lesson holds (`Threads:`), and the classification is tested.
+- Linux identity and state are read consistently. On Windows one process handle, with the
+  access it needs, serves the identity and the termination queries, and is closed on every
+  path.
+- No signal is ever sent to a recorded pid, signal zero included. The identity is not
+  extended into process control.
+- L7: the identity is left out of ordinary text matching. `runs list --json` stays faithful
+  to the whole stored record; `runs show` and `runs search` keep their output contracts and
+  gain no identity in what a person reads (the full record is available as JSON).
+- The released 0.1.17's interoperability and the surviving Python's are verified.
+
+**M3. Native `resume` (L8 to L10).**
+
+- L8: approved. The selected `Project` goes through the shared validated open path; never
+  back into a search word, a session name or an enclosing-root lookup. A selected directory
+  that has changed, vanished or cannot be read is refused. Identifier reuse is accounted
+  for: keeping a handle on the directory for the picker's life, or adding to the file-system
+  identity where supported, is to be considered; no claim is made that comparing device and
+  inode (or volume and file id) removes every replacement race. On Windows the local-drive
+  boundary is checked before the directory's identity is probed, so no network access is
+  introduced that the workspace boundary refuses. `ws open`'s guarantees stay, and its
+  reference suite stays whole after `open_project` is extracted.
+- L9: approved: an unreadable note, a damaged registry, a failed session query and an
+  unreadable record each degrade the listing, are said on stderr, leave the bytes as they
+  are, and invent no successful observation. A session state that is unknown is never taken
+  for "no session". Writing a note, amended: a registry already known to be damaged or
+  incompatible is refused before the note or the registry is touched; the resolved project
+  and its identity are validated before writing; if the note is saved and the registry
+  update then fails unexpectedly, the partial outcome is said and the status is nonzero;
+  no automatic rollback, and the two files are not presented as one transaction. Every
+  workspace execution protection stays.
+- L10: approved: a failed run has a valid JSON integer exit code other than zero, within
+  what a process status can be. No Boolean, text or fraction is coerced.
+
+**M4. `backup` (L11 to L15, L20, L21).**
+
+- L11: approved: refused when more than one effective repository source is configured,
+  conflicting non-empty environment sources included. The sources (`RESTIC_REPOSITORY`,
+  `RESTIC_REPOSITORY_FILE` and any other) and how restic treats an absent and an empty one
+  are established from the pinned restic 0.20's documentation in step 0. Diagnostics name
+  sources, never values.
+- L12: approved: a relative path, after the supported `~` expansion, is refused.
+- L13: approved: a final component that is a symbolic link, a dangling link, a junction or
+  another reparse point is refused. A missing target needs an existing parent and is
+  created exclusively, private on Unix; an existing one must be a plain, empty directory.
+  Validated before and after resolution where it matters (trailing separators, Windows
+  extended forms, intermediate links). `--overwrite never` and `--verify` stay. The
+  target's identity is checked again immediately before restic starts; the remaining
+  pathname race is documented (`--overwrite never` does not establish that the destination
+  is the directory intended). A failed restore's target and partial contents are never
+  removed automatically.
+- L14: approved: `verify` stays in the system's temporary directory, in a directory created
+  exclusively with established ownership. The removal refuses a replaced root; never
+  follows a link, junction or other reparse point; changes no permission or attribute of
+  anything outside the tree it owns, through hard links included; treats read-only entries
+  conservatively; says every failure and every location kept; keeps restic's nonzero status,
+  and when restic succeeded but the cleanup failed, returns nonzero; never deletes an
+  earlier `verify` directory because of its prefix. Cleanup happens only after restic has
+  definitely finished; what an abrupt end of `ws` itself leaves is documented. If these
+  need substantial machinery, the specific blocker is presented instead of a general
+  file-system sandbox.
+- L15: no real-restic integration test now; controlled stand-ins.
+- L20: approved: the effective repository goes to restic in its environment, never in the
+  argument list. Environment variables are not described as inaccessible to other
+  processes: this lowers exposure and does not guarantee secrecy. No persistent environment
+  is changed; no repository value, password, password file's contents or credential-bearing
+  argument is logged. Reference cases use explicitly fake sentinel credentials and
+  sanitised observations, recording whether a credential would have appeared in an
+  argument list, never a credential.
+- L21: approved: the native TOML diagnostics, status 2. The template and the TOML
+  semantics supported are kept; accepted differences between TOML 1.0 and 1.1 are
+  documented.
+
+**M5. `services` (L16, L17): every proposed validation approved.** The project hash, socket
+names, log paths and Windows port formula stay exactly. The whole Unix socket path is
+checked in bytes, with its terminator, before process-compose starts. A directory whose
+identity cannot be represented is refused. `PC_PORT_NUM` must be an explicit valid port; its
+treatment of empty values, whitespace, signs and leading zeros is defined. No port is
+changed silently to resolve a collision; that deterministic ports do not guarantee
+collision-free services is documented. The project's own mise environment and the exact
+forwarded arguments stay. No real service lifecycle operation in tests.
+
+**M6. Delegated tools (L18, L19).**
+
+- L18: approved: graceful interruption is left to restic, process-compose and rr; the
+  quarter-second kill is not reproduced. The terminal delivers the interrupt; the parent
+  keeps a handler that lets it go on waiting, and never uses `SIG_IGN` in a way that changes
+  what the child inherits. The parent also knows whether a cancellation happened, for the
+  workflows of several steps: `debug check` never starts `rr replay` after `rr record` was
+  cancelled, even if the interrupted record exited 0. The command's status and its
+  diagnostic for a cancellation are defined truthfully, keeping the tool's own status where
+  it means something; no later step starts after a cancellation. `backup verify` and `debug
+  check` clean up only after the tool has definitely finished. Windows Job Object handling
+  is reviewed explicitly: no kill-on-close that contradicts this policy; ordinary console
+  interruption, the parent's termination, a failed wait and an abrupt shutdown are told
+  apart. The records' supervisor is not reused for its signal handling: these tools have
+  their own terminal semantics and own their lifecycles. No unconditional time-out or
+  forced termination of a real delegated tool; a tool that does not answer an interrupt can
+  keep the command open, and that is documented. Automated tests still have their own
+  deadlines and containment, with test-owned stand-ins only.
+- L19: approved: 128 plus the signal for a Unix signal; a Windows exit code kept whole; a
+  diagnostic and 127 for a missing program. The missing-rr guidance and the Windows refusal
+  stay.
+
+**M7. Step 0.** The proposed isolation is approved, the inherited restic, process-compose,
+rr and pueue settings that could reach real resources removed. Every external program's
+resolution, the editor's included, is validated before anything starts. Scratch
+directories are uniquely owned; stand-ins are controlled. Step 0a records the Python's
+`services`, `debug` and `backup`: the proposed parser cases, exact argument boundaries,
+which variables are present, the working directory, configuration templates, permissions,
+target validation, interruption and cleanup. What was observed is kept apart from what is
+inferred from documentation. Historical defects are recorded and not blessed as native
+requirements. No historical unsafe operation is reproduced against a real repository,
+service, trace store or unrelated location. Interruption references use bounded stand-ins;
+no automated live-console interaction. Every accepted fixture stays unchanged.
+
+**M8. Performance: the workloads approved.** For `resume`, 10, 100 and 500 projects with
+growing record counts, without making the whole matrix needlessly expensive. External-tool
+and git costs are reported separately; subtracting independently measured means is an
+estimate, not a measurement of the native overhead. The serial git queries, the record
+association and file-system access are not optimised during the migration without a shown
+correctness or performance blocker. Measurements stay isolated, with stand-ins where they
+apply.
+
+**M9. What is authorised now.** These decisions recorded in #242; once its documentation
+passes its checks, #242 may be merged, and then main verified: still declared and pinned at
+0.1.17, the released 0.1.17 accepting it, no production release input changed, release
+state `duplicate`. After that, **step 0a only**: test infrastructure, reference fixtures for
+`services`, `debug` and `backup`, tests, documentation, and the relevant read-only host
+observations, presented as its own PR for the owner's separate merge decision. Not
+authorised: production Rust, step 0b, native `resume`, the supervisor identity's
+implementation, registry locking, 2.7; any release, pin, deployment or host configuration
+change.
 
 ### 2.7 The binary that forwards nothing (release)
 
