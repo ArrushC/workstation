@@ -78,6 +78,24 @@ pub struct World {
     pub root: PathBuf,
 }
 
+/// The settings of restic, process-compose, rr and pueue, by the prefixes of their names
+/// (`RESTIC_REPOSITORY`, `PC_PORT_NUM`, `_RR_TRACE_DIR`, ...): never inherited by a world.
+pub const INHERITED_TOOL_SETTINGS: &[&str] = &["RESTIC_", "PC_", "RR_", "_RR_", "PUEUE_"];
+
+/// What `backup`, `services` and `debug` start, or could start: the programs a world must
+/// hold stand-ins for or nothing (the editor is the one `EDITOR` names, besides these).
+pub const TOOLS: &[&str] = &[
+    "mise",
+    "restic",
+    "process-compose",
+    "rr",
+    "pueue",
+    "hx",
+    "nvim",
+    "vim",
+    "vi",
+];
+
 /// Starts the Python as if a person were at a terminal: see `World::python`.
 const AT_A_TERMINAL: &str = "import sys; sys.path.insert(0, sys.argv[1]); sys.argv[0] = sys.argv[1] + '/ws.py'\n\
 from wslib import core, cli\n\
@@ -342,6 +360,19 @@ impl World {
         ] {
             command.env_remove(gone);
         }
+        // Whatever the person running the tests has set for restic, process-compose, rr or
+        // pueue (a repository, a password, a port, a trace store): nothing a world starts
+        // may reach a real repository, service or trace through it. A case that needs one
+        // sets it in its `env` file, below.
+        for (name, _) in std::env::vars_os() {
+            let text = name.to_string_lossy();
+            if INHERITED_TOOL_SETTINGS
+                .iter()
+                .any(|prefix| text.starts_with(prefix))
+            {
+                command.env_remove(&name);
+            }
+        }
         // What a case sets for both sides (a file `env`: `NAME=value` a line, `<ROOT>` in a
         // value being this world's own path): after everything above, so a case can name
         // what holds workspaces (`WS_MUX`), the terminal it is in, or an editor.
@@ -501,20 +532,37 @@ impl World {
                 .any(|(name, value)| name == "WS_TEST_WORKSPACE" && value.is_some())
     }
 
-    /// Refuse to start a workspace command from a world that could reach anything of the
-    /// machine's. This is checked here, for every start, on the environment the program
-    /// would really be given (after the world's defaults, a case's `env` file and any
-    /// variables a test added), so that isolation is not something each fixture has to
-    /// remember: a fixture that forgets it does not run. It panics before anything is
-    /// started.
+    /// Whether a command line is of `backup`, `services` or `debug`: commands that start
+    /// restic, process-compose or rr (through mise, or directly) and an editor.
+    fn of_a_tool(command: &Command) -> bool {
+        let first: Vec<_> = command.get_args().take(4).collect();
+        first
+            .iter()
+            .any(|arg| *arg == "backup" || *arg == "services" || *arg == "debug")
+            && !first.iter().any(|arg| *arg == "complete")
+    }
+
+    /// Refuse to start a workspace command, or `backup`, `services` or `debug`, from a
+    /// world that could reach anything of the machine's. This is checked here, for every
+    /// start, on the environment the program would really be given (after the world's
+    /// defaults, a case's `env` file and any variables a test added), so that isolation is
+    /// not something each fixture has to remember: a fixture that forgets it does not run.
+    /// It panics before anything is started.
     ///
     /// Held: every directory on `PATH` is inside the world, so `hc`, `zellij`, `zoxide`,
     /// `mise` and `fzf` are this world's stand-ins or nothing; the working directory, the
     /// home, the state, configuration and temporary directories and where a session
     /// holder keeps its sockets are inside the world; and nothing that names a real
     /// session or a tool's own data is inherited from whoever runs the tests.
+    ///
+    /// And for `backup`, `services` and `debug` (stage 2.6a): restic, process-compose, rr,
+    /// pueue, mise and the editors are this world's stand-ins or nothing, wherever the
+    /// system would look for them (on Windows also the starting program's directory and the
+    /// system's, which are searched before `PATH`); an editor named by path is inside the
+    /// world; and no setting of those tools is inherited (`INHERITED_TOOL_SETTINGS`).
     pub fn refuse_unless_isolated(&self, command: &Command) {
-        if !Self::of_a_workspace(command) {
+        let tool = Self::of_a_tool(command);
+        if !Self::of_a_workspace(command) && !tool {
             return;
         }
         let set: BTreeMap<String, Option<std::ffi::OsString>> = command
@@ -591,6 +639,9 @@ impl World {
                 wrong.push(format!("{name} is {value:?}"));
             }
         }
+        if tool {
+            self.tools_unreachable(command, &set, &mut wrong);
+        }
         // A real session's name or terminal: only ever what a fixture set, never inherited.
         for name in [
             "HC_SESSION",
@@ -605,11 +656,79 @@ impl World {
         }
         assert!(
             wrong.is_empty(),
-            "refused: a workspace command is started only from a world that reaches nothing \
-             of the machine's (write the file `only-world-path` in the fixture, and keep its \
-             `env` inside the world): {}",
+            "refused: a workspace command, `backup`, `services` and `debug` are started only \
+             from a world that reaches nothing of the machine's (write the file \
+             `only-world-path` in the fixture, and keep its `env` inside the world): {}",
             wrong.join("; ")
         );
+    }
+
+    /// For `backup`, `services` and `debug`: every program they could start is this world's
+    /// or nothing, and nothing of those tools' settings comes from the machine.
+    fn tools_unreachable(
+        &self,
+        command: &Command,
+        set: &BTreeMap<String, Option<std::ffi::OsString>>,
+        wrong: &mut Vec<String>,
+    ) {
+        let effective = |name: &str| match set.get(name) {
+            Some(value) => value.clone(),
+            None => std::env::var_os(name),
+        };
+        let inside = |path: &Path| {
+            path.starts_with(&self.root)
+                && !path
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+        };
+        // The editor: the first word of `EDITOR`, else of `VISUAL` (as the Python reads them).
+        let mut names: Vec<String> = TOOLS.iter().map(|name| name.to_string()).collect();
+        if let Some(editor) = effective("EDITOR")
+            .filter(|value| !value.is_empty())
+            .or_else(|| effective("VISUAL").filter(|value| !value.is_empty()))
+        {
+            let editor = editor.to_string_lossy().into_owned();
+            let first = editor.split_whitespace().next().unwrap_or("").to_string();
+            let named = Path::new(&first);
+            if named.components().count() > 1 || named.is_absolute() {
+                if !inside(named) {
+                    wrong.push(format!("the editor is {first}, outside the world"));
+                }
+            } else if !first.is_empty() {
+                names.push(first);
+            }
+        }
+        // Where else a program is looked for before PATH: on Windows, the directory of the
+        // program that starts it and the system's own directories.
+        let mut elsewhere: Vec<PathBuf> = Vec::new();
+        if cfg!(windows) {
+            if let Some(parent) = Path::new(command.get_program()).parent() {
+                elsewhere.push(parent.to_path_buf());
+            }
+            if let Some(system) = std::env::var_os("SystemRoot").map(PathBuf::from) {
+                elsewhere.push(system.join("System32"));
+                elsewhere.push(system);
+            }
+        }
+        for dir in elsewhere.iter().filter(|dir| !inside(dir)) {
+            for name in &names {
+                for file in [name.clone(), format!("{name}.exe")] {
+                    if dir.join(&file).is_file() {
+                        wrong.push(format!("{name} would be {}", dir.join(&file).display()));
+                    }
+                }
+            }
+        }
+        for (name, _) in std::env::vars_os() {
+            let text = name.to_string_lossy().into_owned();
+            if INHERITED_TOOL_SETTINGS
+                .iter()
+                .any(|prefix| text.starts_with(prefix))
+                && !set.contains_key(&text)
+            {
+                wrong.push(format!("{text} is inherited from the machine"));
+            }
+        }
     }
 
     fn seen(&self, mut command: Command) -> Seen {

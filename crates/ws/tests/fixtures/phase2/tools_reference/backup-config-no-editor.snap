@@ -1,0 +1,16 @@
+# ws "backup" "config"
+# no editor named and none found: `vi`, which is nowhere
+exit: 127
+--- stdout
+$ vi <ROOT>/cfg/backup.toml
+--- changed: cfg/ (mode 700)
+--- written: cfg/backup.toml (mode 600)
+# Per-host backup settings. No backup runs until you configure and invoke it.
+# Use RESTIC_REPOSITORY / RESTIC_PASSWORD_COMMAND / RESTIC_PASSWORD_FILE, or set
+# repository and password_file below. Keep passwords out of this file.
+# repository = "/path/to/backup-repository"
+# password_file = "~/.config/restic/password"
+# Select the notes, preferences and working directories you want protected.
+paths = []
+# paths = ["~/.nb", "~/.config/workstation", "~/projects/my-project"]
+exclude = ["node_modules", ".venv", "__pycache__"]

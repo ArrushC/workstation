@@ -1,0 +1,4 @@
+# ws "backup" "snapshots" "--json"
+exit: 0
+--- started: mise
+-C	<ROOT>/home	exec	restic	--	restic	--repo	<ROOT>/repository	snapshots	--json	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	cwd=<ROOT>/home/projects/alpha

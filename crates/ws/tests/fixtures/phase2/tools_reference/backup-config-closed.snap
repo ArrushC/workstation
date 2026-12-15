@@ -1,0 +1,4 @@
+# ws "backup" "config"
+exit: 2
+--- stderr
+ws: [Errno 13] Permission denied: '<ROOT>/cfg/.backup.toml.ws-tmp-<made up>'

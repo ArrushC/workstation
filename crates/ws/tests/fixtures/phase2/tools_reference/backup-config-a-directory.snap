@@ -1,0 +1,4 @@
+# ws "backup" "snapshots"
+exit: 2
+--- stderr
+ws: [Errno 21] Is a directory: '<ROOT>/cfg/backup.toml'

@@ -1,0 +1,7 @@
+# ws "services" "up"
+# the Python passes the socket path on whatever its length (a Unix socket path holds 107 bytes and a terminating NUL: L16 refuses it before process-compose starts)
+exit: 0
+--- started: mise
+exec	process-compose	--	process-compose	--use-uds	--unix-socket	<ROOT>/state/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/services/<the key of ROOT/home/projects/alpha>.sock	--log-file	<ROOT>/state/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/services/<the key of ROOT/home/projects/alpha>.log	up	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	cwd=<ROOT>/home/projects/alpha
+--- written: state/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/ (mode: 777 less the umask)
+--- written: state/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/services/ (mode 700)

@@ -1,0 +1,4 @@
+# ws "services" "up"
+# historical (L19): mise missing is 127 and nothing said
+exit: 127
+--- written: state/services/ (mode 700)

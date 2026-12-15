@@ -1,0 +1,7 @@
+# ws "debug" "check"
+# no replay after a failed record
+exit: 1
+--- stdout
+Recording and replaying true (VMs must expose hardware performance counters):
+--- started: rr
+record	-o	<ROOT>/tmp/ws-rr-check-<made up 1>/trace	/usr/bin/true	NO_COLOR=	_RR_TRACE_DIR=<ROOT>/tmp/ws-rr-check-<made up 1>	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	cwd=<ROOT>/home/projects/alpha

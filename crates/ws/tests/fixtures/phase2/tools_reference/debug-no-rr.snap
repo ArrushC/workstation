@@ -1,0 +1,4 @@
+# ws "debug" "check"
+exit: 127
+--- stderr
+ws: rr is not installed. It is provisioned by mise's Linux system packages; run ws update on a host with sudo.

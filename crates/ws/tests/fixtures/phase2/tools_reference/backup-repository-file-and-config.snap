@@ -1,0 +1,5 @@
+# ws "backup" "snapshots"
+# historical (L11): `--repo` beside RESTIC_REPOSITORY_FILE, which restic 0.20 refuses (by its source, not observed)
+exit: 0
+--- started: mise
+-C	<ROOT>/home	exec	restic	--	restic	--repo	<ROOT>/repository	snapshots	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<set>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	cwd=<ROOT>/home/projects/alpha

@@ -1,0 +1,21 @@
+# ws "services" "up"
+# historical (not a native requirement, L18): the interrupt reaches the tool and ws alike; the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it, and returns 130
+exit: 130
+--- stdout
+
+--- the stand-in for mise was started with (one argument a line)
+exec
+process-compose
+--
+process-compose
+--use-uds
+--unix-socket
+<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.sock
+--log-file
+<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.log
+up
+--- written: state/services/ (mode 700)
+--- ws returned, after the interrupt
+before the tool would have ended (it waits to be released): it was not waited for
+--- the tool's process when ws returned
+mise: gone

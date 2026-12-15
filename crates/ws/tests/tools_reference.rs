@@ -1,0 +1,1717 @@
+//! What the Python's `ws services`, `ws debug` and `ws backup` do, on record (stage 2.6a,
+//! step 0), before any of them is ported. Nothing here is a requirement on the native code
+//! yet: the owner accepts these records (or marks what in them is not to be reproduced)
+//! before 2.6a's implementation, which is then held to them.
+//!
+//! Each case is the Python started by itself in a closed world (`support/worlds.rs`): its
+//! PATH is the world's stand-ins and nothing of the machine's, and every program these
+//! commands start or could start (mise, and through it restic and process-compose; rr; the
+//! editor) is checked to be the world's own or nothing before anything starts
+//! (`World::refuse_unless_isolated`). No real repository, service, trace store or editor
+//! is reached, and no setting of restic, process-compose, rr or pueue is inherited.
+//!
+//! What was observed is a transcript (`fixtures/phase2/tools_reference/<case>.snap`, and
+//! `.windows.snap` on Windows): the exit status, stdout and stderr as bytes, every
+//! stand-in's arguments (escaped, so where one ends is never in doubt), the directory it
+//! was started in and which of the named variables it was given, and every file written,
+//! changed or removed with its Unix mode. Hidden, and only these: the world's own path,
+//! the interpreter's, the names Python's `tempfile` makes up, the pid in a temporary file's
+//! name, and the fake credentials a case sets (each named, with whether it appeared in an
+//! argument list). A service's key and port are hidden only after they are checked to be
+//! the ones the Python's formula gives for that directory.
+//!
+//! The records are written only by `WS_BLESS_TOOLS_REFERENCE=1`, from the Python, for the
+//! OS it runs on (Windows ones on a Windows runner), and are frozen by a digest once
+//! accepted (`the_records_are_the_ones_the_python_wrote`).
+//!
+//! Interrupts (Linux): `ws` is started in a process group of its own, and the interrupt
+//! goes to that group, as a terminal's Ctrl-C does. The tool it reaches is the test's own
+//! workload (`support/records_workload.py`), told to ignore an interrupt, as rr does
+//! itself: it would go on until the test says so, and ends by itself after 30 seconds
+//! whatever happens. The test asks after it by pid and start time, never by name.
+//! Every start has a deadline (`transcript::Held`). No console is driven.
+
+#[path = "support/transcript.rs"]
+mod transcript;
+#[path = "support/worlds.rs"]
+mod worlds;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use transcript::{
+    Held, exact, mode_words, replace, roles, settle_interpreter, signal, signal_of, wait_for,
+};
+use worlds::{Content, World};
+
+const WORKLOAD: &str = include_str!("support/records_workload.py");
+const BLESS: &str = "WS_BLESS_TOOLS_REFERENCE";
+
+#[derive(Clone, Copy, PartialEq)]
+enum On {
+    Both,
+    /// Unix permissions, links, or a Unix-only behaviour of the Python's.
+    Unix,
+    /// rr, interrupts through a process group, a path that is not UTF-8.
+    Linux,
+    Windows,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Run,
+    /// SIGINT to the process group of `ws` once the tool has said it is ready (Linux).
+    Interrupt,
+}
+
+struct Case {
+    name: &'static str,
+    args: &'static [&'static str],
+    setup: fn(&World),
+    on: On,
+    act: Act,
+    /// Started in a directory whose name is not UTF-8 (`ODD`), Linux.
+    odd_cwd: bool,
+    /// What the record shows, and where it is a historical behaviour, that it is one.
+    note: &'static str,
+}
+
+const fn case(name: &'static str, args: &'static [&'static str], setup: fn(&World)) -> Case {
+    Case {
+        name,
+        args,
+        setup,
+        on: On::Both,
+        act: Act::Run,
+        odd_cwd: false,
+        note: "",
+    }
+}
+
+impl Case {
+    const fn on(mut self, on: On) -> Case {
+        self.on = on;
+        self
+    }
+    const fn act(mut self, act: Act) -> Case {
+        self.act = act;
+        self
+    }
+    const fn odd_cwd(mut self) -> Case {
+        self.odd_cwd = true;
+        self
+    }
+    const fn note(mut self, note: &'static str) -> Case {
+        self.note = note;
+        self
+    }
+}
+
+fn python() -> Option<&'static Path> {
+    static PYTHON: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PYTHON.get_or_init(worlds::python).as_deref()
+}
+
+// --- fixtures ---------------------------------------------------------------------------
+
+/// The fake credentials a case may set: never real, each named in a record by what it is.
+const SENTINELS: &[(&str, &str)] = &[
+    ("a password", "sentinel-password-7f3a"),
+    (
+        "a repository's user information",
+        "sentinel-user:sentinel-secret",
+    ),
+    ("a password file's path", "sentinel-password-file"),
+];
+
+/// The directories whose service key and port are hidden (after being checked).
+const KEYED: &[&str] = &[
+    "home/projects/alpha",
+    "home/projects/alpha-wt",
+    "home/plain",
+];
+
+/// A directory name that is not UTF-8 (Linux).
+#[cfg(unix)]
+const ODD: &[u8] = b"home/projects/caf\xff";
+
+/// Append lines to the world's `env` file (`NAME=value`, `<ROOT>` the world's path).
+fn env(world: &World, lines: &[&str]) {
+    let file = world.root.join("env");
+    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    std::fs::write(file, text).unwrap();
+}
+
+/// The world every case starts from: nothing of the machine's on PATH; commands run in a
+/// project's worktree; each stand-in records its arguments (escaped), its directory, the
+/// trace store it was given, and only whether restic's and process-compose's settings
+/// were set.
+fn base(world: &World) {
+    world.write("only-world-path", "");
+    env(
+        world,
+        &[
+            "WSFAKE_RECORD_CWD=1",
+            "WSFAKE_ESCAPE=1",
+            "WSFAKE_RECORD_ENV=NO_COLOR,_RR_TRACE_DIR",
+            "WSFAKE_RECORD_PRESENCE=RESTIC_REPOSITORY,RESTIC_REPOSITORY_FILE,RESTIC_PASSWORD,\
+             RESTIC_PASSWORD_FILE,RESTIC_PASSWORD_COMMAND,PC_PORT_NUM",
+        ],
+    );
+    world.project("home/projects/alpha");
+    world.write("cwd", "home/projects/alpha");
+    world.stand_in("ws-test-editor");
+}
+
+fn status(world: &World, tool: &str, code: i32) {
+    world.write(&format!("fake/{tool}.exit"), &format!("{code}\n"));
+}
+
+fn without(world: &World, tool: &str) {
+    for name in [tool.to_string(), format!("{tool}.exe")] {
+        let _ = std::fs::remove_file(world.root.join("bin").join(name));
+    }
+}
+
+/// A tool that ignores an interrupt and goes on until the test says so (the workload's
+/// `on-int:deaf`), standing in for `name`: what it was started with is kept beside it.
+fn deaf(world: &World, name: &str) {
+    let python = python().expect("a Python");
+    world.write("work/w.py", WORKLOAD);
+    let root = world.root.display().to_string();
+    assert!(
+        !root.contains('\'') && !python.display().to_string().contains('\''),
+        "a quote in a path the stand-in's script names"
+    );
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{root}/work/{name}-args'\nexec '{}' '{root}/work/w.py' who:{name} ready on-int:deaf linger\n",
+        python.display()
+    );
+    without(world, name);
+    let path = world.root.join("bin").join(name);
+    std::fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+fn mode(world: &World, path: &str, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(world.root.join(path), std::fs::Permissions::from_mode(mode))
+            .unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = (world, path, mode);
+}
+
+fn link(world: &World, link: &str, to: &str) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, world.root.join(link)).unwrap();
+    #[cfg(not(unix))]
+    let _ = (world, link, to);
+}
+
+// services
+
+fn services(world: &World) {
+    base(world);
+}
+fn services_deeper(world: &World) {
+    base(world);
+    std::fs::create_dir_all(world.root.join("home/projects/alpha/src/deep")).unwrap();
+    world.write("cwd", "home/projects/alpha/src/deep");
+}
+fn services_linked_worktree(world: &World) {
+    base(world);
+    world.write(
+        "home/projects/alpha-wt/.git",
+        "gitdir: ../alpha/.git/worktrees/wt\n",
+    );
+    world.write("cwd", "home/projects/alpha-wt");
+}
+fn services_outside(world: &World) {
+    base(world);
+    std::fs::create_dir_all(world.root.join("home/plain")).unwrap();
+    world.write("cwd", "home/plain");
+}
+fn services_fails(world: &World) {
+    base(world);
+    status(world, "mise", 3);
+}
+fn services_no_mise(world: &World) {
+    base(world);
+    without(world, "mise");
+}
+fn services_open_state(world: &World) {
+    base(world);
+    std::fs::create_dir_all(world.root.join("state/services")).unwrap();
+    mode(world, "state/services", 0o755);
+}
+fn port(world: &World, value: &str) {
+    base(world);
+    env(world, &[&format!("PC_PORT_NUM={value}")]);
+}
+fn port_8123(world: &World) {
+    port(world, "8123");
+}
+fn port_text(world: &World) {
+    port(world, "abc");
+}
+fn port_empty(world: &World) {
+    port(world, "");
+}
+fn port_space(world: &World) {
+    port(world, " 8080");
+}
+fn port_sign(world: &World) {
+    port(world, "+80");
+}
+fn port_zero_first(world: &World) {
+    port(world, "080");
+}
+fn port_too_big(world: &World) {
+    port(world, "70000");
+}
+fn services_long_state(world: &World) {
+    base(world);
+    env(
+        world,
+        &[&format!("WS_STATE_DIR=<ROOT>/state/{}", "d".repeat(100))],
+    );
+}
+fn services_odd_directory(world: &World) {
+    base(world);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = world.root.join(std::ffi::OsStr::from_bytes(ODD));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+    }
+}
+fn services_interrupted(world: &World) {
+    base(world);
+    deaf(world, "mise");
+}
+
+// debug
+
+fn debug(world: &World) {
+    base(world);
+    world.stand_in("rr");
+}
+fn debug_no_rr(world: &World) {
+    base(world);
+}
+fn debug_record_fails(world: &World) {
+    debug(world);
+    world.write("fake/rr.rules", "record\t\t1\n");
+}
+fn debug_replay_fails(world: &World) {
+    debug(world);
+    world.write("fake/rr.rules", "replay\t\t4\n");
+}
+fn debug_fails(world: &World) {
+    debug(world);
+    status(world, "rr", 5);
+}
+fn debug_trace_store(world: &World) {
+    debug(world);
+    env(world, &["_RR_TRACE_DIR=<ROOT>/traces"]);
+}
+fn debug_interrupted(world: &World) {
+    base(world);
+    deaf(world, "rr");
+}
+
+// backup
+
+/// `backup.toml`, with `<ROOT>` the world's path (as text TOML reads literally).
+fn config(world: &World, text: &str) {
+    world.write(
+        "cfg/backup.toml",
+        &text.replace("<ROOT>", &world.root.display().to_string()),
+    );
+}
+
+const REPOSITORY: &str = "repository = '<ROOT>/repository'\n";
+const WITH_PATHS: &str = "repository = '<ROOT>/repository'\npaths = ['~/notes', '<ROOT>/home/projects/alpha']\nexclude = ['node_modules', '.venv', '__pycache__']\n";
+
+fn backup(world: &World) {
+    base(world);
+    std::fs::create_dir_all(world.root.join("home/notes")).unwrap();
+}
+fn backup_configured(world: &World) {
+    backup(world);
+    config(world, WITH_PATHS);
+}
+fn config_present(world: &World) {
+    backup(world);
+    config(world, "# mine\npaths = []\n");
+}
+fn config_editor_fails(world: &World) {
+    backup(world);
+    status(world, "ws-test-editor", 3);
+}
+fn config_no_editor(world: &World) {
+    backup(world);
+    env(world, &["EDITOR="]);
+}
+fn config_closed(world: &World) {
+    backup(world);
+    mode(world, "cfg", 0o500);
+}
+fn repository_from_file(world: &World) {
+    backup(world);
+    config(
+        world,
+        "repository = '<ROOT>/repository'\npassword_file = '~/.config/restic/password'\n",
+    );
+}
+fn repository_from_environment(world: &World) {
+    backup(world);
+    env(
+        world,
+        &["RESTIC_REPOSITORY=<ROOT>/repository-from-the-environment"],
+    );
+}
+fn repository_from_both(world: &World) {
+    backup(world);
+    config(world, REPOSITORY);
+    env(
+        world,
+        &["RESTIC_REPOSITORY=<ROOT>/repository-from-the-environment"],
+    );
+}
+fn repository_file_only(world: &World) {
+    backup(world);
+    env(world, &["RESTIC_REPOSITORY_FILE=<ROOT>/repository-name"]);
+}
+fn repository_file_and_config(world: &World) {
+    backup(world);
+    config(world, REPOSITORY);
+    env(world, &["RESTIC_REPOSITORY_FILE=<ROOT>/repository-name"]);
+}
+fn repository_both_environment(world: &World) {
+    backup(world);
+    env(
+        world,
+        &[
+            "RESTIC_REPOSITORY=<ROOT>/repository-from-the-environment",
+            "RESTIC_REPOSITORY_FILE=<ROOT>/repository-name",
+        ],
+    );
+}
+fn repository_empty_in_file(world: &World) {
+    backup(world);
+    config(world, "repository = ''\n");
+    env(
+        world,
+        &["RESTIC_REPOSITORY=<ROOT>/repository-from-the-environment"],
+    );
+}
+fn repository_empty_environment(world: &World) {
+    backup(world);
+    env(world, &["RESTIC_REPOSITORY="]);
+}
+fn repository_tilde(world: &World) {
+    backup(world);
+    config(world, "repository = '~/backups'\n");
+}
+fn repository_tilde_user(world: &World) {
+    backup(world);
+    config(world, "repository = '~someone/backups'\n");
+}
+fn repository_not_text(world: &World) {
+    backup(world);
+    config(world, "repository = 3\n");
+}
+fn password_file_not_text(world: &World) {
+    backup(world);
+    config(
+        world,
+        "repository = '<ROOT>/repository'\npassword_file = []\n",
+    );
+}
+fn paths_not_a_list(world: &World) {
+    backup(world);
+    config(
+        world,
+        "repository = '<ROOT>/repository'\npaths = '~/notes'\n",
+    );
+}
+fn exclude_not_text(world: &World) {
+    backup(world);
+    config(
+        world,
+        "repository = '<ROOT>/repository'\npaths = ['~/notes']\nexclude = [1]\n",
+    );
+}
+fn config_malformed(world: &World) {
+    backup(world);
+    config(world, "repository = \n");
+}
+fn config_toml_1_1(world: &World) {
+    backup(world);
+    // `\e` is an escape of TOML 1.1, not of 1.0.
+    config(world, "repository = \"\\e<ROOT>/repository\"\n");
+}
+fn config_a_directory(world: &World) {
+    backup(world);
+    std::fs::create_dir_all(world.root.join("cfg/backup.toml")).unwrap();
+}
+fn credentials(world: &World) {
+    backup(world);
+    env(
+        world,
+        &[
+            "RESTIC_PASSWORD=sentinel-password-7f3a",
+            "RESTIC_REPOSITORY=rest:https://sentinel-user:sentinel-secret@example.invalid/repository",
+        ],
+    );
+}
+fn credentials_in_the_file(world: &World) {
+    backup(world);
+    config(
+        world,
+        "repository = 'rest:https://sentinel-user:sentinel-secret@example.invalid/repository'\npassword_file = '<ROOT>/sentinel-password-file'\n",
+    );
+}
+fn run_fails(world: &World) {
+    backup_configured(world);
+    status(world, "mise", 3);
+}
+fn run_no_mise(world: &World) {
+    backup_configured(world);
+    without(world, "mise");
+}
+fn run_no_paths(world: &World) {
+    backup(world);
+    config(world, "repository = '<ROOT>/repository'\npaths = []\n");
+}
+fn run_missing_path(world: &World) {
+    backup(world);
+    config(
+        world,
+        "repository = '<ROOT>/repository'\npaths = ['~/notes', '~/gone']\n",
+    );
+}
+fn run_relative_path(world: &World) {
+    backup(world);
+    std::fs::create_dir_all(world.root.join("home/projects/alpha/notes")).unwrap();
+    config(
+        world,
+        "repository = '<ROOT>/repository'\npaths = ['notes']\n",
+    );
+}
+fn run_linked_path(world: &World) {
+    backup(world);
+    link(world, "home/notes-link", "notes");
+    config(
+        world,
+        "repository = '<ROOT>/repository'\npaths = ['~/notes-link']\n",
+    );
+}
+fn run_odd_excludes(world: &World) {
+    backup(world);
+    config(
+        world,
+        "repository = '<ROOT>/repository'\npaths = ['~/notes']\nexclude = ['*.tmp', 'two words', '--not-an-option']\n",
+    );
+}
+fn run_interrupted(world: &World) {
+    backup_configured(world);
+    deaf(world, "mise");
+}
+fn restore_empty(world: &World) {
+    backup_configured(world);
+    std::fs::create_dir_all(world.root.join("home/restored")).unwrap();
+}
+fn restore_not_empty(world: &World) {
+    backup_configured(world);
+    world.write("home/restored/kept", "mine\n");
+}
+fn restore_a_file(world: &World) {
+    backup_configured(world);
+    world.write("home/restored", "a file\n");
+}
+fn restore_link_to_empty(world: &World) {
+    backup_configured(world);
+    std::fs::create_dir_all(world.root.join("home/elsewhere")).unwrap();
+    link(world, "home/restored", "elsewhere");
+}
+fn restore_link_to_full(world: &World) {
+    backup_configured(world);
+    world.write("home/elsewhere/kept", "mine\n");
+    link(world, "home/restored", "elsewhere");
+}
+fn restore_dangling(world: &World) {
+    backup_configured(world);
+    link(world, "home/restored", "nowhere");
+}
+fn restore_junction(world: &World) {
+    backup_configured(world);
+    std::fs::create_dir_all(world.root.join("home/elsewhere")).unwrap();
+    #[cfg(windows)]
+    {
+        let made = Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(world.root.join("home").join("restored"))
+            .arg(world.root.join("home").join("elsewhere"))
+            .output()
+            .expect("cmd starts");
+        assert!(made.status.success(), "the junction: {made:?}");
+    }
+}
+fn restore_fails(world: &World) {
+    backup_configured(world);
+    status(world, "mise", 1);
+}
+fn verify_fails(world: &World) {
+    backup_configured(world);
+    status(world, "mise", 3);
+}
+fn verify_read_only(world: &World) {
+    backup_configured(world);
+    world.write(
+        "fake/mise.tree",
+        "notes\tdir\t555\nnotes/a\tfile\t444\nnotes/deeper\tdir\t500\nnotes/deeper/b\tfile\t400\n",
+    );
+}
+
+const SERVICES_LIMIT: &str = "the Python passes the socket path on whatever its length (a Unix socket path holds 107 bytes and a terminating NUL: L16 refuses it before process-compose starts)";
+const KILLED: &str = "historical (not a native requirement, L18): the interrupt reaches the tool and ws alike; the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it, and returns 130";
+
+const CASES: &[Case] = &[
+    // --- services ---
+    case("services-help", &["services", "--help"], services)
+        .note("the fixed text; nothing started, no directory made"),
+    case("services-help-short", &["services", "-h"], services),
+    case("services-help-later", &["services", "up", "--help"], services)
+        .note("help is the Python's only as the first word: here process-compose is asked"),
+    case("services-default", &["services"], services).note("no arguments: `up`"),
+    case(
+        "services-arguments",
+        &[
+            "services",
+            "up",
+            "-D",
+            "--",
+            "two words",
+            "--flag=a b",
+            "tab\there",
+        ],
+        services,
+    ),
+    case("services-deeper", &["services", "up"], services_deeper)
+        .note("the worktree around the current directory"),
+    case(
+        "services-linked-worktree",
+        &["services", "up"],
+        services_linked_worktree,
+    ),
+    case("services-outside", &["services", "up"], services_outside)
+        .note("no worktree around it: the directory itself"),
+    case("services-status", &["services", "up"], services_fails),
+    case("services-no-mise", &["services", "up"], services_no_mise)
+        .note("historical (L19): mise missing is 127 and nothing said"),
+    case("services-open-state", &["services", "up"], services_open_state)
+        .on(On::Unix)
+        .note("an existing services directory open to others is made 0700"),
+    case("services-port", &["services", "up"], port_8123).note(
+        "Windows: PC_PORT_NUM is the port; elsewhere it is only inherited by process-compose",
+    ),
+    case("services-port-text", &["services", "up"], port_text)
+        .on(On::Windows)
+        .note("historical (L16): PC_PORT_NUM is passed as it is"),
+    case("services-port-empty", &["services", "up"], port_empty).on(On::Windows),
+    case("services-port-space", &["services", "up"], port_space).on(On::Windows),
+    case("services-port-sign", &["services", "up"], port_sign).on(On::Windows),
+    case("services-port-zero-first", &["services", "up"], port_zero_first).on(On::Windows),
+    case("services-port-too-big", &["services", "up"], port_too_big).on(On::Windows),
+    case("services-long-socket", &["services", "up"], services_long_state)
+        .on(On::Linux)
+        .note(SERVICES_LIMIT),
+    case(
+        "services-path-not-utf8",
+        &["services", "up"],
+        services_odd_directory,
+    )
+    .on(On::Linux)
+    .odd_cwd()
+    .note("historical (L16): a directory whose path is not UTF-8 stops the Python"),
+    case(
+        "services-interrupted",
+        &["services", "up"],
+        services_interrupted,
+    )
+    .on(On::Linux)
+    .act(Act::Interrupt)
+    .note(KILLED),
+    // --- debug ---
+    case("debug-help", &["debug", "--help"], debug),
+    case("debug-nothing", &["debug"], debug),
+    case("debug-unknown", &["debug", "bogus"], debug),
+    case("debug-windows", &["debug", "check"], debug)
+        .on(On::Windows)
+        .note("refused on Windows, after parsing"),
+    case(
+        "debug-windows-record",
+        &["debug", "record", "--", "prog"],
+        debug,
+    )
+    .on(On::Windows),
+    case("debug-no-rr", &["debug", "check"], debug_no_rr).on(On::Linux),
+    case("debug-check", &["debug", "check"], debug)
+        .on(On::Linux)
+        .note("a private temporary trace store for the check alone, removed after"),
+    case("debug-check-record-fails", &["debug", "check"], debug_record_fails)
+        .on(On::Linux)
+        .note("no replay after a failed record"),
+    case("debug-check-replay-fails", &["debug", "check"], debug_replay_fails).on(On::Linux),
+    case(
+        "debug-record",
+        &["debug", "record", "--", "./prog", "a b", "--flag"],
+        debug,
+    )
+    .on(On::Linux),
+    case(
+        "debug-record-without-dashes",
+        &["debug", "record", "prog", "--flag"],
+        debug,
+    )
+    .on(On::Linux),
+    case(
+        "debug-record-two-dashes",
+        &["debug", "record", "--", "--", "x"],
+        debug,
+    )
+    .on(On::Linux)
+    .note("one `--` is taken off"),
+    case("debug-record-nothing", &["debug", "record"], debug).on(On::Linux),
+    case("debug-record-only-dashes", &["debug", "record", "--"], debug).on(On::Linux),
+    case("debug-replay", &["debug", "replay"], debug).on(On::Linux),
+    case(
+        "debug-replay-arguments",
+        &["debug", "replay", "-a", "trace dir"],
+        debug,
+    )
+    .on(On::Linux),
+    case("debug-status", &["debug", "replay"], debug_fails).on(On::Linux),
+    case(
+        "debug-trace-store",
+        &["debug", "record", "--", "prog"],
+        debug_trace_store,
+    )
+    .on(On::Linux)
+    .note("a trace store the person set is passed on to record and replay"),
+    case(
+        "debug-check-trace-store",
+        &["debug", "check"],
+        debug_trace_store,
+    )
+    .on(On::Linux)
+    .note("the check's own store replaces the person's for the check"),
+    case(
+        "debug-record-interrupted",
+        &["debug", "record", "--", "prog"],
+        debug_interrupted,
+    )
+    .on(On::Linux)
+    .act(Act::Interrupt)
+    .note(KILLED),
+    case(
+        "debug-check-interrupted",
+        &["debug", "check"],
+        debug_interrupted,
+    )
+    .on(On::Linux)
+    .act(Act::Interrupt)
+    .note("the record is interrupted; replay is never started (and see L18)"),
+    // --- backup: the command line and the configuration ---
+    case("backup-help", &["backup", "--help"], backup),
+    case("backup-nothing", &["backup"], backup),
+    case("backup-run-help", &["backup", "run", "--help"], backup),
+    case("backup-restore-help", &["backup", "restore", "--help"], backup),
+    case("backup-config", &["backup", "config"], backup)
+        .note("the template written private, then the editor"),
+    case("backup-config-present", &["backup", "config"], config_present)
+        .note("an existing file is left as it is"),
+    case(
+        "backup-config-editor-fails",
+        &["backup", "config"],
+        config_editor_fails,
+    ),
+    case("backup-config-no-editor", &["backup", "config"], config_no_editor)
+        .note("no editor named and none found: `vi`, which is nowhere"),
+    case("backup-config-closed", &["backup", "config"], config_closed).on(On::Unix),
+    case("backup-no-repository", &["backup", "snapshots"], backup),
+    case(
+        "backup-repository-from-file",
+        &["backup", "snapshots"],
+        repository_from_file,
+    ),
+    case(
+        "backup-repository-from-environment",
+        &["backup", "snapshots"],
+        repository_from_environment,
+    )
+    .note("historical (L20): the environment's repository is put in the argument list"),
+    case(
+        "backup-repository-from-both",
+        &["backup", "snapshots"],
+        repository_from_both,
+    )
+    .note("historical (L11): the file's repository wins, silently"),
+    case(
+        "backup-repository-file-only",
+        &["backup", "snapshots"],
+        repository_file_only,
+    ),
+    case(
+        "backup-repository-file-and-config",
+        &["backup", "snapshots"],
+        repository_file_and_config,
+    )
+    .note("historical (L11): `--repo` beside RESTIC_REPOSITORY_FILE, which restic 0.20 refuses (by its source, not observed)"),
+    case(
+        "backup-repository-both-environment",
+        &["backup", "snapshots"],
+        repository_both_environment,
+    ),
+    case(
+        "backup-repository-empty-in-file",
+        &["backup", "snapshots"],
+        repository_empty_in_file,
+    ),
+    case(
+        "backup-repository-empty-environment",
+        &["backup", "snapshots"],
+        repository_empty_environment,
+    ),
+    case("backup-repository-tilde", &["backup", "snapshots"], repository_tilde),
+    case(
+        "backup-repository-tilde-user",
+        &["backup", "snapshots"],
+        repository_tilde_user,
+    )
+    .note("only `~`, `~/` and `~\\` are expanded"),
+    case(
+        "backup-repository-not-text",
+        &["backup", "snapshots"],
+        repository_not_text,
+    ),
+    case(
+        "backup-password-file-not-text",
+        &["backup", "snapshots"],
+        password_file_not_text,
+    ),
+    case(
+        "backup-paths-not-a-list",
+        &["backup", "snapshots"],
+        paths_not_a_list,
+    ),
+    case(
+        "backup-exclude-not-text",
+        &["backup", "snapshots"],
+        exclude_not_text,
+    ),
+    case(
+        "backup-config-malformed",
+        &["backup", "snapshots"],
+        config_malformed,
+    )
+    .note("the TOML parser's own wording (L21)"),
+    case(
+        "backup-config-toml-1-1",
+        &["backup", "snapshots"],
+        config_toml_1_1,
+    )
+    .note("TOML 1.1 (an `\\e` escape) refused by the Python's TOML 1.0 parser (L21)"),
+    case(
+        "backup-config-a-directory",
+        &["backup", "snapshots"],
+        config_a_directory,
+    ),
+    case("backup-credentials", &["backup", "snapshots"], credentials)
+        .note("fake credentials in the environment: where they went"),
+    case(
+        "backup-credentials-in-the-file",
+        &["backup", "snapshots"],
+        credentials_in_the_file,
+    )
+    .note("fake credentials in backup.toml: where they went"),
+    // --- backup: the actions ---
+    case("backup-init", &["backup", "init"], backup_configured),
+    case("backup-snapshots", &["backup", "snapshots"], backup_configured),
+    case(
+        "backup-snapshots-json",
+        &["backup", "snapshots", "--json"],
+        backup_configured,
+    ),
+    case("backup-ls", &["backup", "ls"], backup_configured),
+    case(
+        "backup-ls-a-snapshot",
+        &["backup", "ls", "--", "-odd"],
+        backup_configured,
+    ),
+    case("backup-check", &["backup", "check"], backup_configured),
+    case(
+        "backup-check-read-data",
+        &["backup", "check", "--read-data"],
+        backup_configured,
+    ),
+    case("backup-run", &["backup", "run"], backup_configured),
+    case(
+        "backup-run-dry-run",
+        &["backup", "run", "--dry-run"],
+        backup_configured,
+    ),
+    case("backup-run-status", &["backup", "run"], run_fails),
+    case("backup-run-no-mise", &["backup", "run"], run_no_mise)
+        .note("historical (L19): mise missing is 127 and nothing said"),
+    case("backup-run-no-paths", &["backup", "run"], run_no_paths),
+    case("backup-run-missing-path", &["backup", "run"], run_missing_path),
+    case(
+        "backup-run-relative-path",
+        &["backup", "run"],
+        run_relative_path,
+    )
+    .note("historical (L12): a relative path is taken from the current directory"),
+    case("backup-run-linked-path", &["backup", "run"], run_linked_path)
+        .on(On::Unix)
+        .note("a path through a link is given to restic resolved"),
+    case("backup-run-excludes", &["backup", "run"], run_odd_excludes),
+    case(
+        "backup-run-interrupted",
+        &["backup", "run"],
+        run_interrupted,
+    )
+    .on(On::Linux)
+    .act(Act::Interrupt)
+    .note(KILLED),
+    // --- backup: restore and verify ---
+    case(
+        "backup-restore-absent",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        backup_configured,
+    ),
+    case(
+        "backup-restore-empty",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_empty,
+    ),
+    case(
+        "backup-restore-not-empty",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_not_empty,
+    ),
+    case(
+        "backup-restore-a-file",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_a_file,
+    ),
+    case(
+        "backup-restore-link-to-empty",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_link_to_empty,
+    )
+    .on(On::Unix)
+    .note("historical (L13): a link is followed, and the restore goes where it points"),
+    case(
+        "backup-restore-link-to-full",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_link_to_full,
+    )
+    .on(On::Unix),
+    case(
+        "backup-restore-dangling",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_dangling,
+    )
+    .on(On::Unix)
+    .note("historical (L13): a dangling link is followed to where it points"),
+    case(
+        "backup-restore-junction",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_junction,
+    )
+    .on(On::Windows)
+    .note("historical (L13): a junction is followed"),
+    case(
+        "backup-restore-missing-parent",
+        &["backup", "restore", "latest", "--target", "~/not/yet/restored"],
+        backup_configured,
+    ),
+    case(
+        "backup-restore-relative",
+        &["backup", "restore", "latest", "--target", "restored"],
+        backup_configured,
+    ),
+    case(
+        "backup-restore-trailing-separator",
+        &["backup", "restore", "latest", "--target", "~/restored/"],
+        restore_empty,
+    ),
+    case(
+        "backup-restore-includes",
+        &[
+            "backup",
+            "restore",
+            "latest",
+            "--target",
+            "~/restored",
+            "--include",
+            "notes",
+            "--include",
+            "two words",
+        ],
+        backup_configured,
+    ),
+    case(
+        "backup-restore-status",
+        &["backup", "restore", "latest", "--target", "~/restored"],
+        restore_fails,
+    )
+    .note("restic's status; nothing removed"),
+    case("backup-verify", &["backup", "verify"], backup_configured)
+        .note("a temporary directory of its own, removed after"),
+    case(
+        "backup-verify-includes",
+        &["backup", "verify", "older", "--include", "notes"],
+        backup_configured,
+    ),
+    case("backup-verify-fails", &["backup", "verify"], verify_fails),
+    case("backup-verify-read-only", &["backup", "verify"], verify_read_only)
+        .note("a restore that leaves read-only files and directories: removed all the same"),
+    case(
+        "backup-verify-interrupted",
+        &["backup", "verify"],
+        run_interrupted,
+    )
+    .on(On::Linux)
+    .act(Act::Interrupt)
+    .note(KILLED),
+];
+
+// --- running a case ---------------------------------------------------------------------
+
+/// However a case leaves: its workloads are told to end (each also ends by itself), and
+/// what it closed is opened again so its world can be removed (the world's own files only:
+/// no link is followed).
+struct Leaving<'a>(&'a World);
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        if self.0.root.join("work").is_dir() {
+            self.0.write("work/stop", "");
+        }
+        opened_again(&self.0.root);
+    }
+}
+
+fn opened_again(dir: &Path) {
+    let Ok(meta) = dir.symlink_metadata() else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let wanted = if meta.is_dir() { 0o700 } else { 0o600 };
+        if meta.permissions().mode() & wanted != wanted {
+            let _ = std::fs::set_permissions(
+                dir,
+                std::fs::Permissions::from_mode(meta.permissions().mode() | wanted),
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    if !meta.is_dir() && meta.permissions().readonly() {
+        let mut permissions = meta.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        let _ = std::fs::set_permissions(dir, permissions);
+    }
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            opened_again(&entry.path());
+        }
+    }
+}
+
+/// A world made where a repository encloses it would not be "outside a repository".
+fn refuse_a_misleading_place(world: &World) {
+    for dir in world.root.ancestors().skip(1) {
+        assert!(
+            !dir.join(".git").exists(),
+            "{} is inside a repository ({}): set TMPDIR to a directory outside one",
+            world.root.display(),
+            dir.display()
+        );
+    }
+}
+
+/// Whether this process ignores interrupts: a Python started from it would never see one.
+fn interrupts_are_ignored() -> bool {
+    let status = std::fs::read_to_string("/proc/self/status")
+        .expect("/proc/self/status: whether SIGINT is ignored cannot be established");
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("SigIgn:"))
+        .expect("/proc/self/status has no SigIgn");
+    let mask = u64::from_str_radix(line.split_whitespace().nth(1).unwrap_or(""), 16)
+        .expect("SigIgn is a hexadecimal mask");
+    mask & 0b10 != 0
+}
+
+fn release(name: &str, world: &World) {
+    if !world.root.join("work").is_dir() {
+        return;
+    }
+    world.write("work/stop", "");
+    let until = Instant::now() + std::time::Duration::from_secs(20);
+    while roles(world).values().any(|alive| *alive) {
+        assert!(
+            Instant::now() < until,
+            "{name}: a workload did not end when released: {:?} (each ends by itself within 30 s)",
+            roles(world)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+type State = BTreeMap<String, (Content, u32)>;
+
+fn state_of(world: &World) -> State {
+    let nothing = Output {
+        status: Default::default(),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    let mut state = world.seen_of(&nothing).state;
+    // The test's own: its workload and its switches at the root.
+    state.retain(|path, _| !path.starts_with("work/") && path.contains('/'));
+    state
+}
+
+fn calls_of(world: &World) -> BTreeMap<String, Vec<u8>> {
+    let mut calls = BTreeMap::new();
+    for entry in std::fs::read_dir(world.root.join("fake"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(tool) = name.strip_suffix(".calls") {
+            let bytes = std::fs::read(entry.path()).unwrap_or_default();
+            let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+            calls.insert(tool.to_string(), text.into_bytes());
+        }
+    }
+    calls
+}
+
+/// The path of a directory under the world as the Python's `Path.resolve()` writes it.
+fn as_the_python_has_it(world: &World, under: &str) -> String {
+    let root = world.root.display().to_string();
+    if cfg!(windows) {
+        format!("{root}\\{}", under.replace('/', "\\"))
+    } else {
+        format!("{root}/{under}")
+    }
+}
+
+/// The Python's service key of a directory and its Windows port.
+fn key_and_port(path: &str) -> (String, u64) {
+    use sha2::{Digest, Sha256};
+    let digest: String = Sha256::digest(path.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let key = digest[..12].to_string();
+    let port = 20_000 + u64::from_str_radix(&key, 16).unwrap() % 30_000;
+    (key, port)
+}
+
+/// Everything that differs between two correct runs, and nothing else, hidden.
+fn hidden(world: &World, python: &Path, names: &[Vec<u8>], bytes: &[u8]) -> Vec<u8> {
+    let mut out = world.rooted(bytes);
+    for (n, name) in names.iter().enumerate() {
+        let prefix = &name[..name.len() - 8];
+        let mut shown = prefix.to_vec();
+        shown.extend_from_slice(format!("<made up {}>", n + 1).as_bytes());
+        out = replace(&out, name, &shown);
+    }
+    let python = python.display().to_string();
+    for spelling in [python.replace('\\', "\\\\"), python] {
+        out = replace(&out, spelling.as_bytes(), b"<PYTHON>");
+    }
+    for (what, value) in SENTINELS {
+        out = replace(
+            &out,
+            value.as_bytes(),
+            format!("<sentinel: {what}>").as_bytes(),
+        );
+    }
+    for under in KEYED {
+        let (key, port) = key_and_port(&as_the_python_has_it(world, under));
+        out = replace(
+            &out,
+            key.as_bytes(),
+            format!("<the key of ROOT/{under}>").as_bytes(),
+        );
+        out = replace(
+            &out,
+            format!("--port\t{port}\t").as_bytes(),
+            format!("--port\t<the port of ROOT/{under}>\t").as_bytes(),
+        );
+    }
+    // The names Python's `tempfile` makes up (eight letters, digits or `_`), and the pid
+    // in the name of a temporary file a write goes through.
+    for prefix in ["ws-restore-check-", "ws-rr-check-"] {
+        out = made_up(&out, prefix.as_bytes(), 8, |b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+        });
+    }
+    out = made_up(&out, b".ws-tmp-", 0, |b| b.is_ascii_digit());
+    // Where in a path that is not UTF-8 the encoder stopped: a count that depends on how
+    // long the world's own path is.
+    position_hidden(&out)
+}
+
+/// `in position <digits>` (a `UnicodeEncodeError`'s) written `in position <n>`.
+fn position_hidden(bytes: &[u8]) -> Vec<u8> {
+    let needle = b"in position ";
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(needle) {
+            let digits = bytes[at + needle.len()..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            if digits > 0 {
+                out.extend_from_slice(b"in position <n>");
+                at += needle.len() + digits;
+                continue;
+            }
+        }
+        out.push(bytes[at]);
+        at += 1;
+    }
+    out
+}
+
+/// The names Python's `tempfile` made in these bytes (a prefix and eight letters, digits
+/// or `_`), in the order they first appear, each once.
+fn names_made_up(bytes: &[u8], into: &mut Vec<Vec<u8>>) {
+    for prefix in [&b"ws-restore-check-"[..], b"ws-rr-check-"] {
+        let mut at = 0;
+        while at + prefix.len() + 8 <= bytes.len() {
+            if bytes[at..].starts_with(prefix)
+                && bytes[at + prefix.len()..at + prefix.len() + 8]
+                    .iter()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+            {
+                let name = bytes[at..at + prefix.len() + 8].to_vec();
+                if !into.contains(&name) {
+                    into.push(name);
+                }
+                at += prefix.len() + 8;
+            } else {
+                at += 1;
+            }
+        }
+    }
+}
+
+/// `prefix` followed by `length` bytes that pass `fits` (any number of them when `length`
+/// is 0), written `prefix<made up>`.
+fn made_up(bytes: &[u8], prefix: &[u8], length: usize, fits: impl Fn(u8) -> bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(prefix) {
+            let rest = &bytes[at + prefix.len()..];
+            let n = rest.iter().take_while(|b| fits(**b)).count();
+            if (length == 0 && n > 0) || (length > 0 && n >= length) {
+                let n = if length == 0 { n } else { length };
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(b"<made up>");
+                at += prefix.len() + n;
+                continue;
+            }
+        }
+        out.push(bytes[at]);
+        at += 1;
+    }
+    out
+}
+
+fn shown_words(args: &[&str]) -> String {
+    let args: Vec<String> = args.iter().map(|arg| format!("{arg:?}")).collect();
+    args.join(" ")
+}
+
+fn header(case: &Case) -> String {
+    let mut out = format!("# ws {}\n", shown_words(case.args));
+    if !case.note.is_empty() {
+        out.push_str(&format!("# {}\n", case.note));
+    }
+    out
+}
+
+/// What the Python did in a case, as its record shows it.
+fn observe(case: &Case) -> String {
+    let python = python().expect("a Python");
+    let world = World::build(case.name, "python", &case.setup);
+    assert!(
+        world.root.join("only-world-path").exists(),
+        "{}: the machine's PATH must be kept out",
+        case.name
+    );
+    let _leaving = Leaving(&world);
+    refuse_a_misleading_place(&world);
+    let state = state_of(&world);
+    let calls = calls_of(&world);
+    #[allow(unused_mut)]
+    let mut command = world.python_command(python, "zsh", case.args);
+    #[cfg(unix)]
+    if case.odd_cwd {
+        use std::os::unix::ffi::OsStrExt;
+        command.current_dir(world.root.join(std::ffi::OsStr::from_bytes(ODD)));
+        world.refuse_unless_isolated(&command);
+    }
+    let mut held = Held::start(command, None, false);
+    let mut signalled = None;
+    if case.act == Act::Interrupt {
+        assert!(
+            !interrupts_are_ignored(),
+            "this test process ignores interrupts (a shell's background job?): the Python would never see one"
+        );
+        wait_for(case.name, &mut held, |_| {
+            world.root.join("work/ready").exists()
+        });
+        signal(python, "SIGINT", held.child.id(), true);
+        signalled = Some(Instant::now());
+    }
+    let output = held.finish(case.name);
+    let took = signalled.map(|at| at.elapsed());
+    let left = roles(&world);
+    release(case.name, &world);
+
+    let now = calls_of(&world);
+    let after = state_of(&world);
+    let made: BTreeMap<String, Vec<u8>> = std::fs::read_dir(world.root.join("fake"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let tool = name.strip_suffix(".made")?.to_string();
+            Some((tool, std::fs::read(entry.path()).unwrap_or_default()))
+        })
+        .collect();
+    let args: BTreeMap<String, Vec<u8>> = std::fs::read_dir(world.root.join("work"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let tool = name.strip_suffix("-args")?.to_string();
+            Some((tool, std::fs::read(entry.path()).unwrap_or_default()))
+        })
+        .collect();
+    // The made-up names, numbered in the order the transcript shows them.
+    let mut names = Vec::new();
+    names_made_up(&output.stdout, &mut names);
+    names_made_up(&output.stderr, &mut names);
+    for bytes in now.values().chain(made.values()).chain(args.values()) {
+        names_made_up(bytes, &mut names);
+    }
+    for (path, (content, _)) in &after {
+        names_made_up(path.as_bytes(), &mut names);
+        if let Content::File(bytes) = content {
+            names_made_up(bytes, &mut names);
+        }
+    }
+    let hide = |bytes: &[u8]| hidden(&world, python, &names, bytes);
+    let mut out = header(case);
+    out.push_str(&match output.status.code() {
+        Some(code) => format!("exit: {code}\n"),
+        None => format!("ended by a signal: {}\n", signal_of(&output.status)),
+    });
+    let mut part = |title: &str, body: String| out.push_str(&format!("--- {title}\n{body}"));
+    if !output.stdout.is_empty() {
+        part("stdout", exact(&hide(&output.stdout)));
+    }
+    if !output.stderr.is_empty() {
+        part("stderr", exact(&hide(&settle_interpreter(&output.stderr))));
+    }
+    for (name, all) in &now {
+        let before = calls.get(name).map_or(0, Vec::len);
+        if all.len() > before {
+            part(&format!("started: {name}"), exact(&hide(&all[before..])));
+        }
+    }
+    for (tool, bytes) in &made {
+        part(
+            &format!("made by the stand-in for {tool} while it ran"),
+            exact(&hide(bytes)),
+        );
+    }
+    for (tool, bytes) in &args {
+        part(
+            &format!("the stand-in for {tool} was started with (one argument a line)"),
+            exact(&hide(bytes)),
+        );
+    }
+    for (path, (content, mode)) in &after {
+        let title = match state.get(path) {
+            None => "written",
+            Some(old) if old != &(content.clone(), *mode) => "changed",
+            Some(_) => continue,
+        };
+        let directory = matches!(content, Content::Directory);
+        let body = match content {
+            Content::Directory => String::new(),
+            Content::Link(target) => format!("(a link to {target})\n"),
+            Content::File(bytes) => exact(&hide(bytes)),
+        };
+        let path = String::from_utf8_lossy(&hide(path.as_bytes())).into_owned();
+        part(
+            &format!("{title}: {path}{}", mode_words(*mode, directory)),
+            body,
+        );
+    }
+    for path in state.keys().filter(|path| !after.contains_key(*path)) {
+        let path = String::from_utf8_lossy(&hide(path.as_bytes())).into_owned();
+        part(&format!("removed: {path}"), String::new());
+    }
+    // Where each fake credential went: in an argument list a tool was started with, or in
+    // what ws itself printed.
+    let set: Vec<&(&str, &str)> = SENTINELS
+        .iter()
+        .filter(|(_, value)| {
+            std::fs::read_to_string(world.root.join("env")).is_ok_and(|env| env.contains(value))
+                || std::fs::read_to_string(world.root.join("cfg/backup.toml"))
+                    .is_ok_and(|config| config.contains(value))
+        })
+        .collect();
+    if !set.is_empty() {
+        let in_calls = |value: &str| {
+            now.values()
+                .any(|bytes| String::from_utf8_lossy(bytes).contains(value))
+        };
+        let printed = |value: &str| {
+            String::from_utf8_lossy(&output.stdout).contains(value)
+                || String::from_utf8_lossy(&output.stderr).contains(value)
+        };
+        let lines: Vec<String> = set
+            .iter()
+            .map(|(what, value)| {
+                format!(
+                    "{what}: in an argument list: {}; in what ws printed: {}\n",
+                    if in_calls(value) { "yes" } else { "no" },
+                    if printed(value) { "yes" } else { "no" }
+                )
+            })
+            .collect();
+        part("the fake credentials", lines.concat());
+    }
+    if let Some(took) = took {
+        // Not a measurement: whether ws waited for the tool, which would have gone on until
+        // the test released it.
+        let said = if took.as_millis() < 10_000 {
+            "before the tool would have ended (it waits to be released): it was not waited for\n"
+                .to_string()
+        } else {
+            format!("after {} ms\n", took.as_millis())
+        };
+        part("ws returned, after the interrupt", said);
+        let lines: Vec<String> = left
+            .iter()
+            .map(|(role, alive)| {
+                format!(
+                    "{role}: {}\n",
+                    if *alive { "still running" } else { "gone" }
+                )
+            })
+            .collect();
+        part("the tool's process when ws returned", lines.concat());
+    }
+    out
+}
+
+fn here(case: &Case) -> bool {
+    match case.on {
+        On::Both => true,
+        On::Unix => cfg!(unix),
+        On::Linux => cfg!(target_os = "linux"),
+        On::Windows => cfg!(windows),
+    }
+}
+
+fn directory() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/tools_reference")
+}
+
+fn record_of(case: &Case) -> PathBuf {
+    let suffix = if cfg!(windows) {
+        ".windows.snap"
+    } else {
+        ".snap"
+    };
+    directory().join(format!("{}{suffix}", case.name))
+}
+
+fn blessing() -> bool {
+    std::env::var_os(BLESS).is_some_and(|value| value == "1")
+}
+
+// --- the tests ------------------------------------------------------------------------------
+
+/// Every case, the Python run again and compared with its record (written instead under
+/// `WS_BLESS_TOOLS_REFERENCE=1`).
+#[test]
+fn the_python_does_as_its_records_say() {
+    if python().is_none() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for case in CASES.iter().filter(|case| here(case)) {
+        let seen = observe(case);
+        let file = record_of(case);
+        if blessing() {
+            std::fs::create_dir_all(directory()).unwrap();
+            std::fs::write(&file, &seen).unwrap();
+            continue;
+        }
+        let kept = std::fs::read_to_string(&file)
+            .map(|text| text.replace("\r\n", "\n"))
+            .unwrap_or_else(|_| format!("(no record at {})", file.display()));
+        if kept != seen {
+            wrong.push(format!(
+                "{}:\n--- the record\n{kept}--- now\n{seen}",
+                case.name
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A record names a case, a case that runs here has its record, and every name is once.
+#[test]
+fn every_record_has_its_case() {
+    let mut names = std::collections::BTreeSet::new();
+    for case in CASES {
+        assert!(names.insert(case.name), "{} twice", case.name);
+    }
+    let Ok(entries) = std::fs::read_dir(directory()) else {
+        assert!(blessing(), "no records");
+        return;
+    };
+    for entry in entries.flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let name = file
+            .strip_suffix(".windows.snap")
+            .or_else(|| file.strip_suffix(".snap"))
+            .unwrap_or(&file);
+        let case = CASES.iter().find(|case| case.name == name);
+        assert!(case.is_some(), "{file}: no case of that name");
+        let windows = file.ends_with(".windows.snap");
+        let case = case.unwrap();
+        assert!(
+            match case.on {
+                On::Both => true,
+                On::Unix | On::Linux => !windows,
+                On::Windows => windows,
+            },
+            "{file}: a record for a system the case is not run on"
+        );
+    }
+    if !blessing() {
+        for case in CASES.iter().filter(|case| here(case)) {
+            assert!(record_of(case).exists(), "{}: no record", case.name);
+        }
+    }
+}
+
+/// The parser record: what the Python's own parsers of `backup` and `debug` answer for
+/// 11,080 command lines (`support/tools_args.py`), compared with the Python again (written
+/// instead under `WS_BLESS_TOOLS_REFERENCE=1`).
+#[test]
+fn the_parser_record_is_what_the_python_says() {
+    let Some(python) = python() else {
+        return;
+    };
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let made = Command::new(python)
+        .args(["-I", "-B"])
+        .arg(tests.join("support/tools_args.py"))
+        .arg(worlds::repo().join("scripts").join("ws"))
+        .env_remove("COLUMNS")
+        .env_remove("LINES")
+        .output()
+        .expect("the Python starts");
+    assert!(made.status.success(), "{made:?}");
+    let now = String::from_utf8(made.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+    let file = tests.join("fixtures/phase2/tools_args.json");
+    if blessing() {
+        std::fs::write(&file, &now).unwrap();
+        return;
+    }
+    let kept = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert!(
+        kept == now,
+        "the parser record differs from what the Python says now"
+    );
+}
+
+/// The parser record is whole: its form, and every case naming an outcome it holds.
+#[test]
+fn the_parser_record_is_whole() {
+    let record: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/phase2/tools_args.json")).unwrap();
+    assert_eq!(record["python"], "3.14");
+    assert_eq!(record["columns"], 80);
+    let outcomes = record["outcomes"].as_array().unwrap();
+    let cases = record["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 11_080);
+    let mut commands = BTreeMap::new();
+    for case in cases {
+        let at = case[2].as_u64().unwrap() as usize;
+        assert!(at < outcomes.len());
+        *commands
+            .entry(case[0].as_str().unwrap().to_string())
+            .or_insert(0) += 1;
+    }
+    assert_eq!(
+        commands,
+        BTreeMap::from([("backup".to_string(), 6589), ("debug".to_string(), 4491)])
+    );
+    for outcome in outcomes {
+        assert!(
+            outcome.get("parsed").is_some() || outcome.get("exit").is_some(),
+            "{outcome}"
+        );
+    }
+}
+
+/// The guard: `backup`, `services` and `debug` are not started from a world that could
+/// reach the machine's programs, or with an editor outside the world.
+#[test]
+fn a_tool_command_is_not_started_from_a_world_that_is_not_closed_off() {
+    let Some(python) = python() else {
+        return;
+    };
+    let refused = |world: &World, args: &[&str]| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = world.python_command(python, "zsh", args);
+        }))
+        .is_err()
+    };
+    // The machine's PATH kept: refused, for each of the three.
+    let open = World::build("guard", "open", &|_: &World| {});
+    for args in [
+        &["backup", "run"][..],
+        &["services"],
+        &["debug", "check"],
+        &["--", "backup"],
+    ] {
+        assert!(refused(&open, args), "{args:?} was not refused");
+    }
+    // `ws complete backup` completes a word: not one of them.
+    assert!(!refused(&open, &["complete", "backup"]));
+    // Closed: allowed.
+    let closed = World::build("guard", "closed", &base);
+    assert!(!refused(&closed, &["backup", "run"]));
+    // An editor named by a path outside the world: refused.
+    let outside = World::build("guard", "editor", &|world: &World| {
+        base(world);
+        env(world, &["EDITOR=/usr/bin/vi"]);
+    });
+    assert!(refused(&outside, &["backup", "config"]));
+    // A tool setting is never inherited: the world removes what the machine has.
+    let mut command = closed.python_command(python, "zsh", &["backup", "run"]);
+    for prefix in worlds::INHERITED_TOOL_SETTINGS {
+        let name = format!("{prefix}WS_TEST_PROBE");
+        // (Set on the command, not inherited: allowed, and a fixture's to set.)
+        command.env(&name, "x");
+    }
+    closed.refuse_unless_isolated(&command);
+}
+
+/// The stand-in records an argument whole however it is made, a credential's presence and
+/// never its value, and makes the read-only tree a restore can leave.
+#[test]
+fn the_stand_in_records_what_it_must_and_nothing_more() {
+    let world = World::build("stand-in", "records", &base);
+    let tool = world.stand_in("probe");
+    world.write("fake/probe.tree", "a\tdir\t555\na/b\tfile\t444\n");
+    let target = world.root.join("tmp").join("target");
+    let ran = Command::new(&tool)
+        .args(["tab\there", "line\nbreak", "back\\slash", "--target"])
+        .arg(&target)
+        .env("WSFAKE_DIR", world.root.join("fake"))
+        .env("WSFAKE_ESCAPE", "1")
+        .env(
+            "WSFAKE_RECORD_PRESENCE",
+            "SECRET_SET,SECRET_EMPTY,SECRET_UNSET",
+        )
+        .env("SECRET_SET", "do-not-record-me")
+        .env("SECRET_EMPTY", "")
+        .env_remove("SECRET_UNSET")
+        .env_remove("WSFAKE_RECORD_ENV")
+        .env_remove("WSFAKE_RECORD_CWD")
+        .status()
+        .unwrap();
+    assert!(ran.success());
+    let calls = std::fs::read_to_string(world.root.join("fake/probe.calls")).unwrap();
+    assert!(
+        calls.starts_with("tab\\there\tline\\nbreak\tback\\\\slash\t--target\t"),
+        "{calls:?}"
+    );
+    assert!(
+        calls.ends_with("\tSECRET_SET=<set>\tSECRET_EMPTY=<empty>\tSECRET_UNSET=<unset>\n"),
+        "{calls:?}"
+    );
+    assert!(!calls.contains("do-not-record-me"), "{calls:?}");
+    assert!(target.join("a/b").is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            (mode(&target.join("a")), mode(&target.join("a/b"))),
+            (0o555, 0o444)
+        );
+    }
+    #[cfg(windows)]
+    assert!(
+        std::fs::metadata(target.join("a/b"))
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    opened_again(&world.root);
+}

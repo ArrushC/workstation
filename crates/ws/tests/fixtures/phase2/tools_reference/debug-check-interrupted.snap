@@ -1,0 +1,15 @@
+# ws "debug" "check"
+# the record is interrupted; replay is never started (and see L18)
+exit: 130
+--- stdout
+Recording and replaying true (VMs must expose hardware performance counters):
+
+--- the stand-in for rr was started with (one argument a line)
+record
+-o
+<ROOT>/tmp/ws-rr-check-<made up 1>/trace
+/usr/bin/true
+--- ws returned, after the interrupt
+before the tool would have ended (it waits to be released): it was not waited for
+--- the tool's process when ws returned
+rr: gone

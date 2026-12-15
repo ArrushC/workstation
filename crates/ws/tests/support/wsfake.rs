@@ -3,7 +3,13 @@
 //!
 //! - appends one line per call to `<name>.calls`: its arguments, tab-separated, then for each
 //!   variable named in `WSFAKE_RECORD_ENV` (comma-separated) `\tNAME=value`;
-//!   and with `WSFAKE_RECORD_CWD` set, `\tcwd=<the directory it was started in>`;
+//!   and with `WSFAKE_RECORD_CWD` set, `\tcwd=<the directory it was started in>`; for each
+//!   variable named in `WSFAKE_RECORD_PRESENCE`, `\tNAME=<set>`, `<empty>` or `<unset>`, and
+//!   never its value (a credential's presence is recorded, not the credential). With
+//!   `WSFAKE_ESCAPE` set, a backslash, tab, line feed or carriage return inside an
+//!   argument, a value or the directory is written `\\`, `\t`, `\n` or `\r`, so that where
+//!   one argument ends is never in doubt (without it they are written as they are, as the
+//!   records made before stage 2.6a were);
 //! - prints `<name>.stdout` if that file exists;
 //! - exits with the number in `<name>.exit` (any 32-bit status), or 0;
 //! - or, when `<name>.rules` exists, answers by what it was asked: each line is
@@ -11,6 +17,15 @@
 //!   decides the file printed (relative to `WSFAKE_DIR`; empty for none) and the exit status.
 //!   Two more fields may follow: a file whose content goes to stderr, and milliseconds to
 //!   wait before answering (a program that is slow, or that does not answer in time).
+//!
+//! Before it answers, when `<name>.tree` exists and it was given `--target <directory>`: the
+//! directory is made, with any parent it lacks (as restic 0.20's `restore` does, by its
+//! source), and each line `path<TAB>file|dir<TAB>mode` (octal) is made under it, the modes
+//! set last, deepest first, so that a read-only directory can still be filled (on Windows a
+//! mode without the owner's write bit makes a file read-only, and directories are left as
+//! they are). That is a restore that leaves read-only files behind. What it made is
+//! appended to `<name>.made`, a line each (`path<TAB>kind<TAB>mode`), so a test can show it
+//! was there even when it is gone afterwards.
 //!
 //! Before it answers, when `<name>.spawn` exists: each line is a program and its arguments,
 //! tab-separated, started with no stream of this one's and not waited for (a program that
@@ -73,16 +88,36 @@ fn main() -> ExitCode {
         return ExitCode::from(99);
     };
 
-    let mut line = args.collect::<Vec<_>>().join("\t");
+    let escape = std::env::var_os("WSFAKE_ESCAPE").is_some();
+    let shown = |text: &str| -> String {
+        if !escape {
+            return text.to_string();
+        }
+        text.replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    };
+    let mut line = args.map(|arg| shown(&arg)).collect::<Vec<_>>().join("\t");
     if let Ok(names) = std::env::var("WSFAKE_RECORD_ENV") {
         for var in names.split(',').filter(|v| !v.is_empty()) {
             let value = std::env::var(var).unwrap_or_default();
-            line.push_str(&format!("\t{var}={value}"));
+            line.push_str(&format!("\t{var}={}", shown(&value)));
+        }
+    }
+    if let Ok(names) = std::env::var("WSFAKE_RECORD_PRESENCE") {
+        for var in names.split(',').filter(|v| !v.is_empty()) {
+            let presence = match std::env::var_os(var) {
+                None => "<unset>",
+                Some(value) if value.is_empty() => "<empty>",
+                Some(_) => "<set>",
+            };
+            line.push_str(&format!("\t{var}={presence}"));
         }
     }
     if std::env::var_os("WSFAKE_RECORD_CWD").is_some() {
         let here = std::env::current_dir().unwrap_or_default();
-        line.push_str(&format!("\tcwd={}", here.display()));
+        line.push_str(&format!("\tcwd={}", shown(&here.display().to_string())));
     }
     line.push('\n');
     let record = dir.join(format!("{name}.calls"));
@@ -94,6 +129,16 @@ fn main() -> ExitCode {
         .open(&record);
     if let Ok(mut calls) = calls {
         let _ = calls.write_all(line.as_bytes());
+    }
+
+    if let Ok(tree) = std::fs::read_to_string(dir.join(format!("{name}.tree"))) {
+        let given: Vec<String> = std::env::args().collect();
+        if let Some(at) = given.iter().position(|arg| arg == "--target")
+            && let Some(target) = given.get(at + 1)
+        {
+            let made = make_tree(std::path::Path::new(target), &tree);
+            append(dir.join(format!("{name}.made")), &made);
+        }
     }
 
     if let Ok(spawns) = std::fs::read_to_string(dir.join(format!("{name}.spawn"))) {
@@ -183,6 +228,57 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(_) => std::process::exit(code),
     }
+}
+
+/// Make what a `.tree` file lists under `target` (see the module's description).
+fn make_tree(target: &std::path::Path, tree: &str) -> String {
+    let _ = std::fs::create_dir_all(target);
+    let mut made = String::new();
+    let mut modes = Vec::new();
+    for line in tree.lines() {
+        let mut fields = line.split('\t');
+        let (Some(path), Some(kind), Some(mode)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let at = target.join(path);
+        if let Some(parent) = at.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let done = match kind {
+            "dir" => std::fs::create_dir_all(&at),
+            _ => std::fs::write(&at, format!("restored {path}\n")),
+        };
+        made.push_str(&format!(
+            "{}\t{kind}\t{}\t{}\n",
+            at.display(),
+            mode.trim(),
+            if done.is_ok() { "made" } else { "not made" }
+        ));
+        if let Ok(mode) = u32::from_str_radix(mode.trim(), 8) {
+            modes.push((at, kind == "dir", mode));
+        }
+    }
+    // Deepest first, so a directory made read-only does not stop what is under it.
+    modes.sort_by_key(|(at, _, _)| std::cmp::Reverse(at.components().count()));
+    for (at, directory, mode) in modes {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = directory;
+            let _ = std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode));
+        }
+        #[cfg(not(unix))]
+        if !directory
+            && mode & 0o200 == 0
+            && let Ok(meta) = std::fs::metadata(&at)
+        {
+            let mut permissions = meta.permissions();
+            permissions.set_readonly(true);
+            let _ = std::fs::set_permissions(&at, permissions);
+        }
+    }
+    made
 }
 
 fn append(file: PathBuf, text: &str) {

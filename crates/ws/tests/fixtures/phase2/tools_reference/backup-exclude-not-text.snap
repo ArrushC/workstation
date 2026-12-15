@@ -1,0 +1,4 @@
+# ws "backup" "snapshots"
+exit: 2
+--- stderr
+ws: backup.toml: exclude must be an array of strings

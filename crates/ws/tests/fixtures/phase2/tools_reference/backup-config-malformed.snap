@@ -1,0 +1,5 @@
+# ws "backup" "snapshots"
+# the TOML parser's own wording (L21)
+exit: 2
+--- stderr
+ws: Invalid value (at line 1, column 14)
