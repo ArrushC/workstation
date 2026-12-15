@@ -72,8 +72,10 @@
 //! Named `wsconsole` (Windows), it is something else: the controlled helper of a test that
 //! interrupts a program in a console of the test's own (`wsconsole <ready-file> <seconds>
 //! -- <program> <args…>`). Started by the test in a new console without a window, it
-//! starts the program in that console, then makes itself ignore Ctrl-C (after the start,
-//! so the program does not inherit that), waits for the ready file, sends Ctrl-C to its
+//! starts the program in that console with Ctrl-C processed as a console processes it (a
+//! process started from a CI runner can have Ctrl-C ignored, which its children inherit:
+//! it is turned back on before the program is started), then makes itself ignore Ctrl-C
+//! (after the start, so the program does not inherit that), waits for the ready file, sends Ctrl-C to its
 //! console (every process in it, and nothing outside it: the test's own console is
 //! another), and ends with the program's status; a program still running after `seconds`
 //! is ended through the handle it was started with, and the status is 99.
@@ -482,6 +484,9 @@ fn console(args: Vec<String>) -> ExitCode {
     }
     let limit = std::time::Duration::from_secs(seconds.parse().unwrap_or(30));
     let began = std::time::Instant::now();
+    // SAFETY: a null handler with FALSE: Ctrl-C is processed again, and the program started
+    // next inherits that, as one started at a person's console would have it.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
     let mut child = match std::process::Command::new(program).args(rest).spawn() {
         Ok(child) => child,
         Err(error) => {
