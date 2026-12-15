@@ -6459,6 +6459,13 @@ No value was recorded beyond these counts and ranges; no tool was run.
 | | |
 |---|---|
 | Linux | the transcripts compared repeatedly, under a longer `TMPDIR` and under `umask 002`: the same; the Rust workspace's 604 tests (31 binaries), none failed; clippy on Linux and the Windows target; the repository lint |
-| CI | CI_RESULT |
+| CI | every job passed on `91e4c9c3`: Rust on Linux and Windows (the Windows transcripts compared under the runner's 3.13, the parser record by its outcomes there), the invariants, templates, `windows-http` and the released binary's gate on AlmaLinux 8, 9 and Windows. The two Windows TOML records were written again after the second review by the same temporary step (twice, the same; the step removed again); CI on the head: CI_HEAD |
 | Release inputs | none changed; release state `duplicate` |
-| Independent review | REVIEW_RESULT |
+| Independent review | two passes by one reviewer, briefed with the owner's requirements and the safety rules. First: 5 must-fix (two guard bypasses: `complete` anywhere, `VISUAL` read after `EDITOR`; departures not marked, L20 for every `--repo`, L11, L13, L19, L14 and the ports; no references of signal deaths or Windows statuses beyond 255; placeholders) and 10 should-fix (the interrupt stand-in's order, `_RR_TRACE_DIR` by presence, a note, partial trees, terminations and hang-ups, hard links, Windows interrupts, awkward arguments, restore targets, Windows guard gaps, exclusive worlds, document accuracy, machine conditions): all resolved. Second: everything verified, including the console helper's change, the interrupt wording against the records and the restoration of the fixtures (below); 2 must-fix (the TOML records marked against L21; placeholders) and 3 should-fix (Windows records compared under 3.13 only; the stand-in's confinement with links followed; one wording): resolved |
+
+**An incident in the worktree, repaired before any commit.** A file search of mine, meant for
+this step's Windows records, ran from the checkout's root and deleted every tracked
+`*.windows.snap` there: 471 accepted fixtures of earlier stages (`open_reference`,
+`records_reference`, `snapshots`). They were restored from git, exactly those files, before
+anything was committed; the reviewer verified that no accepted fixture differs from `main`.
+Nothing reached a commit, the remote or the live checkout.

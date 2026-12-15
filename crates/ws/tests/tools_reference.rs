@@ -1970,7 +1970,7 @@ fn the_records_are_the_ones_the_python_wrote() {
         manifest(transcripts),
         (
             196,
-            "049b0c6c60af370b65ddf52ccf72a2e4a931f34521d16e3001afa5dc81ea7b8a".to_string()
+            "ab98733cd2633d880c79e521c18a4717d42c1511608a82c9b2770ce7e6643d9d".to_string()
         ),
         "a transcript of the Python's services, debug or backup was added, removed or changed"
     );

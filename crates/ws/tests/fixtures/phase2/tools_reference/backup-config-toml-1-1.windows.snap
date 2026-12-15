@@ -1,5 +1,5 @@
 # ws "backup" "snapshots"
-# TOML 1.1 (an `\e` escape) refused by the Python's TOML 1.0 parser (L21)
+# not a native requirement: L21, M4: the Python reads TOML 1.0 and refuses a TOML 1.1 escape (`\e`); natively the binary reads TOML 1.1 and accepts it, and the difference is documented
 exit: 2
 --- stderr
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)
