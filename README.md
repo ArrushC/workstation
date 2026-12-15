@@ -730,8 +730,9 @@ From 0.1.18 `ws backup` is the ws program's own:
 - **`verify`** restores into a new private directory of its own, removed once restic has
   ended: links and junctions are removed as themselves, never followed, and nothing outside
   it is changed (a read-only file is unlinked without its mode or attributes being changed,
-  so a file outside that shares it through a hard link is untouched). Whatever cannot be
-  removed is named, and a check restic passed then fails.
+  so a file outside that shares it through a hard link keeps its contents and attributes).
+  Whatever cannot be removed is named (on Windows by what is left in the directory; on a
+  FAT drive read-only files are among it), and a check restic passed then fails.
 
 **Interrupts and statuses (`backup`, `services`, `debug`, 0.1.18).** The tool owns its
 shutdown: ws never ends it (before 0.1.18 it was killed a quarter of a second after

@@ -34,8 +34,11 @@
 //!   itself, never followed or entered. It deletes with POSIX semantics, ignoring a
 //!   read-only attribute rather than changing it, so no attribute is changed anywhere: a
 //!   read-only file that is a hard link to one outside the tree is unlinked, and the file
-//!   outside keeps its contents and attributes. Where a file system has no such deletion,
-//!   a read-only file stays, and is said. The root, then empty, is removed by name.
+//!   outside keeps its contents and attributes. The standard library stops at its first
+//!   error (a file another program holds open for a moment, or on a file system with no
+//!   such deletion, FAT, a read-only file): the removal is tried a few times, a moment
+//!   apart, and then what is left in the root is said by name (the system's error does not
+//!   name the entry it stopped at). The root, then empty, is removed by name.
 //! - Whatever cannot be removed is kept, with every directory above it, and said.
 //!
 //! **Limits.** This is not a sandbox. The root's path is looked up by name: to open it,
@@ -476,28 +479,49 @@ mod windows_walk {
                 return;
             }
         };
-        let emptied = std::fs::remove_dir_all(root);
+        // std stops at its first error (a file another program has open for a moment, say):
+        // a few tries, a moment apart, before what is left is said. (Its last step, the
+        // root's own deletion, is refused by the hold: once only the root is left, done.)
+        let mut stopped = None;
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            stopped = std::fs::remove_dir_all(root).err();
+            if stopped.is_none() || left_in(root).is_empty() {
+                stopped = None;
+                break;
+            }
+        }
         drop(held);
         if let Err(error) = std::fs::remove_dir(root) {
-            let first = emptied.err().map_or(String::new(), |e| format!("{e}; "));
-            let left: Vec<String> = std::fs::read_dir(root)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect();
+            let left = left_in(root);
             cleanup.keep(
                 root,
-                if left.is_empty() {
-                    format!("could not be removed: {first}{error}")
-                } else {
-                    format!(
-                        "could not be removed whole ({first}{error}); left in it: {}",
+                match (stopped, left.is_empty()) {
+                    (_, true) => format!("could not be removed: {error}"),
+                    (Some(first), false) => format!(
+                        "could not be removed whole: the removal stopped at its first error \
+                         ({first}; the system does not say which entry), and left in it: {}",
                         left.join(", ")
-                    )
+                    ),
+                    (None, false) => format!(
+                        "could not be removed whole ({error}); left in it: {}",
+                        left.join(", ")
+                    ),
                 },
             );
         }
+    }
+
+    /// The names in `dir` (to say what is left; nothing is opened but the listing).
+    fn left_in(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
     }
 
     /// `dir` held open so that no one can rename or delete it, once that handle has shown

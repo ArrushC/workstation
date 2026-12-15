@@ -6652,7 +6652,7 @@ restore-target forms and checks; the stand-in and measurement guards.
 | Finding | Done |
 |---|---|
 | Windows: a held directory cannot be renamed or deleted, but once empty it can be made a junction in place (that needs only write-attribute access, which no sharing denies), and the walk by path would then follow it | the walk by path is gone: the root is held, its identity checked through that handle, and what is in it removed by std's `remove_dir_all` (1.100.1, read at its tag: the root opened as itself, everything under it relative to its parent's handle with `OBJ_DONT_REPARSE`, deletion with POSIX semantics ignoring the read-only attribute, no attribute ever changed); the root, then empty, removed by name. A read-only hard link out of the tree is now unlinked, the file outside unchanged (test). Every attribute change on Windows is gone |
-| `debug check`: with the watch held between the steps, a Ctrl-C after the record's status was read and before the replay started would not stop the replay | the replay starts only when no interrupt has been seen at all |
+| `debug check`: with the watch held between the steps, a Ctrl-C after the record's status was read and before the replay started would not stop the replay | the replay starts only when no interrupt has been seen by the moment it is decided (a window of microseconds before its start remains; the status is then 130) |
 | "left there, empty" can be false; nothing said when mise cannot start after the target was made | "ws made it for the restore and has left it there", on the refusal and on the failure to start mise |
 | an empty `TMPDIR` refused (Python uses `/tmp`); "as Python takes it" loose about `..` | `/tmp`; the doc says what is kept |
 | `\U` is an escape in both TOML versions (eight hex digits follow it; `sers` is not) | worded so |
@@ -6692,5 +6692,14 @@ second source found there, at the cost of one more start of mise per backup comm
 - The root removed by name once it is empty and its hold let go (Windows), and the root's
   name looked up again (Unix): an empty directory, or a junction (removed as itself), put
   there in that moment by another process of the same user is what is removed.
-- Windows: on a file system with no POSIX deletion (FAT), a read-only file in the tree is
-  kept and said (its attribute is not changed).
+- Windows: the standard library's removal stops at its first error (a file another program
+  holds open for a moment; on FAT, which has no POSIX deletion, a read-only file): tried
+  five times, 200 ms apart, then the root is kept and what is left in it said by name; the
+  entry it stopped at is not named (the system's error carries no path).
+
+**A third pass** (the same reviewer, at `4a3c8765`) confirmed the corrections (the root
+cannot be swapped, nothing under it is followed, no attribute is changed, the replay
+decision, the notes, an empty `TMPDIR`) and found that the Windows removal leaves more on
+a first error, and said the root's own refused deletion: now tried again and said as
+above, the root's expected refusal dropped from the message; README and evidence worded
+as found.
