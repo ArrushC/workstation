@@ -1,0 +1,260 @@
+//! Handing work to a program that owns it: restic, process-compose, rr (stage 2.6a; the
+//! owner's decisions L18 and O.5). Narrow on purpose: no records, no supervision of what
+//! the tool starts, no time limit, no forced end. The tool owns its graceful shutdown.
+//!
+//! - **One step** (`hand_over`): on Unix this process becomes the tool (exec), so a signal
+//!   to this pid, the terminal's Ctrl-C and the exit status are the tool's own: there is no
+//!   separate `ws` parent. On Windows, which has no exec, this process starts the tool,
+//!   leaves Ctrl-C and Ctrl-Break to it, waits, and leaves with the tool's whole 32-bit
+//!   status. Unlike `process::hand_over`, the tool is **not** put in a job that ends it
+//!   when `ws.exe` ends: a `ws.exe` that is killed leaves the tool running, which is the
+//!   tool's to finish.
+//! - **A step with more after it** (`run_and_wait`): `backup verify` removes its directory
+//!   once restic has ended; `debug check` replays only after a record that was not
+//!   cancelled. This process stays as the tool's parent. The terminal's Ctrl-C reaches the
+//!   tool (the whole foreground group, as a terminal sends it), and this process notes that
+//!   it saw one and goes on waiting: on Unix with a handler that does nothing else (never by
+//!   ignoring the signal, which the tool would inherit; an interrupt that was already
+//!   ignored when `ws` started is left so, and the tool inherits that as it would have);
+//!   on Windows with a console handler that does the same. A termination or hang-up of
+//!   this process alone keeps its default: this process ends, and the tool, which did not
+//!   receive it, goes on (no supervisor of the tool's processes). SIGKILL, a host's shutdown
+//!   and a terminal that vanishes are limits: nothing here can run after them.
+
+use std::path::Path;
+use std::process::{Command, ExitCode};
+
+use super::process::NOT_FOUND;
+
+/// What a step came to: the tool's status as a shell would report it (on Unix 128 plus
+/// the signal that ended it; on Windows the whole code), and whether an interrupt was
+/// seen while it ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Finished {
+    pub code: i32,
+    pub interrupted: bool,
+}
+
+impl Finished {
+    /// The status `ws` reports for a step that was the last: the tool's own when it is not
+    /// zero; 130 when it is zero but an interrupt was seen (the owner's decision O.5: an
+    /// observed cancellation is not reported as an uninterrupted success); else 0.
+    pub fn status(&self) -> i32 {
+        match (self.code, self.interrupted) {
+            (0, true) => 130,
+            (code, _) => code,
+        }
+    }
+}
+
+/// Hand the rest of this process to `command` (see the module's description). `program`
+/// names it when it cannot start: a message and 127, as a shell reports it.
+pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let error = command.exec(); // returns only if it could not start
+        eprintln!("ws: could not start {}: {error}", program.display());
+        ExitCode::from(NOT_FOUND)
+    }
+    #[cfg(windows)]
+    {
+        if !super::process::waiting::leave_interrupts_to_the_child() {
+            eprintln!(
+                "ws: could not take over this console's Ctrl-C handling: an interrupt may return \
+                 the shell before {} has finished",
+                program.display()
+            );
+        }
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                eprintln!("ws: could not start {}: {error}", program.display());
+                return ExitCode::from(NOT_FOUND);
+            }
+        };
+        match child.wait() {
+            // Windows exit codes are 32 bits wide: leave with the tool's own.
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(error) => {
+                eprintln!(
+                    "ws: could not wait for {} ({error}); it may still be running",
+                    program.display()
+                );
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        match command.status() {
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(error) => {
+                eprintln!("ws: could not start {}: {error}", program.display());
+                ExitCode::from(NOT_FOUND)
+            }
+        }
+    }
+}
+
+/// Run `command` to its end, this process staying its parent (see the module's
+/// description). An error is a tool that could not be started, or a wait that failed (the
+/// tool may then still be running: nothing after it may be done).
+pub fn run_and_wait(mut command: Command) -> std::io::Result<Finished> {
+    let noting = Noting::start();
+    let result = command.spawn().and_then(|mut child| child.wait());
+    let interrupted = noting.stop();
+    let status = result?;
+    Ok(Finished {
+        code: code_of(status),
+        interrupted,
+    })
+}
+
+/// A status as a shell reports it: the code, or 128 plus the signal that ended the tool.
+fn code_of(status: std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return 128 + signal;
+        }
+    }
+    1
+}
+
+static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// While a step runs: an interrupt is noted, not acted on.
+struct Noting {
+    #[cfg(unix)]
+    previous: Option<libc::sigaction>,
+    #[cfg(windows)]
+    registered: bool,
+}
+
+#[cfg(unix)]
+extern "C" fn note(_: libc::c_int) {
+    SEEN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn note_console(event: u32) -> i32 {
+    // Ctrl-C and Ctrl-Break: noted, and handled (this process goes on waiting). Anything
+    // else (the window closing, a log-off) goes on to the default.
+    if event == 0 || event == 1 {
+        SEEN.store(true, std::sync::atomic::Ordering::SeqCst);
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetConsoleCtrlHandler(
+        handler: Option<unsafe extern "system" fn(u32) -> i32>,
+        add: i32,
+    ) -> i32;
+}
+
+impl Noting {
+    fn start() -> Noting {
+        SEEN.store(false, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(unix)]
+        {
+            // SAFETY: plain `sigaction` calls with zeroed structs; the handler only stores
+            // to an atomic, which is safe in a signal handler.
+            unsafe {
+                let mut current: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(libc::SIGINT, std::ptr::null(), &mut current) != 0
+                    || current.sa_sigaction == libc::SIG_IGN
+                {
+                    // Already ignored (or not knowable): left as it is, and the tool
+                    // inherits it as it would have.
+                    return Noting { previous: None };
+                }
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = note as extern "C" fn(libc::c_int) as usize;
+                action.sa_flags = libc::SA_RESTART;
+                libc::sigemptyset(&mut action.sa_mask);
+                if libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut()) != 0 {
+                    return Noting { previous: None };
+                }
+                Noting {
+                    previous: Some(current),
+                }
+            }
+        }
+        #[cfg(windows)]
+        {
+            // SAFETY: registers a handler that only stores to an atomic.
+            let registered = unsafe { SetConsoleCtrlHandler(Some(note_console), 1) != 0 };
+            Noting { registered }
+        }
+        #[cfg(not(any(unix, windows)))]
+        Noting {}
+    }
+
+    /// Put back what was there, and say whether an interrupt was seen.
+    fn stop(self) -> bool {
+        #[cfg(unix)]
+        if let Some(previous) = self.previous {
+            // SAFETY: restores the action saved by `start`.
+            unsafe { libc::sigaction(libc::SIGINT, &previous, std::ptr::null_mut()) };
+        }
+        #[cfg(windows)]
+        if self.registered {
+            // SAFETY: removes the handler `start` registered.
+            unsafe { SetConsoleCtrlHandler(Some(note_console), 0) };
+        }
+        SEEN.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_observed_cancellation_is_never_reported_as_success() {
+        let at = |code, interrupted| Finished { code, interrupted }.status();
+        assert_eq!(at(0, false), 0);
+        assert_eq!(at(0, true), 130);
+        assert_eq!(at(7, true), 7);
+        assert_eq!(at(130, true), 130);
+        assert_eq!(at(3, false), 3);
+        assert_eq!(at(-1_073_741_510, true), -1_073_741_510);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_step_gives_the_tools_status_and_a_missing_tool_is_an_error() {
+        let mut ok = Command::new("/bin/sh");
+        ok.args(["-c", "exit 5"]);
+        assert_eq!(
+            run_and_wait(ok).unwrap(),
+            Finished {
+                code: 5,
+                interrupted: false
+            }
+        );
+        let mut killed = Command::new("/bin/sh");
+        killed.args(["-c", "kill -9 $$"]);
+        assert_eq!(run_and_wait(killed).unwrap().code, 137);
+        assert!(run_and_wait(Command::new("/nonexistent/ws-no-such-tool")).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_step_gives_the_tools_whole_status_and_a_missing_tool_is_an_error() {
+        let mut big = Command::new("cmd");
+        big.args(["/c", "exit -1073741510"]);
+        assert_eq!(run_and_wait(big).unwrap().code, -1_073_741_510);
+        assert!(run_and_wait(Command::new("C:\\nonexistent\\ws-no-such-tool.exe")).is_err());
+    }
+}
