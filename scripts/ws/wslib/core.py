@@ -167,7 +167,7 @@ def interactive() -> bool:
 
 
 def shell_join(argv: list[str]) -> str:
-    """An argv as the user would type it (for display, and for fzf's preview commands)."""
+    """An argv as the user would type it, for display."""
     if IS_WINDOWS:
         return subprocess.list2cmdline(argv)
     return shlex.join(argv)

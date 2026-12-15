@@ -1688,6 +1688,41 @@ Python's `runs`, `bench` and `history` stay; no record schema, registry locking 
 herdr-core configuration change. The 2.6 follow-ups (stronger process identity, running
 resume's selected project directly) and the registry-locking follow-up after 2.6 remain.
 
+#### P. Stage 2.5 accepted; 2.5c authorised (2026-12-15)
+
+The owner accepted stage 2.5 and 0.1.17 on all three hosts after performing the 32 manual
+checks themselves (evidence, "Stage 2.5 accepted"), and authorised 2.5c, repository only:
+no release, pin, deployment or change to a release input; the production binary stays
+0.1.17. Its terms:
+
+1. **Audit first**, then remove `runs.py`, `bench.py`, their branch, the picker callbacks
+   and preview helpers left without callers, the record writing, lookup and context helpers
+   left without callers, and whatever else the removal makes redundant. `runs` and `bench`
+   go into `PORTED`; `SUBCOMMANDS`, `COMPLETED`, `ROUTES` and the gate's expected structure
+   stay; no Python fallback for either.
+2. **`history.py` stays for `resume`**: `records("runs")`, `running(record)` and `root()`.
+   No early port of `resume`, no abstraction only to ease its later removal; `resume`'s
+   listing, JSON, discovery, recent, failed and running information, notes and openings
+   unchanged.
+3. **The pid rule of N.4 applies to `running`**: a positive, representable JSON integer
+   before any question to the system; nothing coerced; never zero or a negative number to
+   `kill`; the host check and the reading of a refusal kept; tests that an invalid pid
+   reaches no system call. A malformed record is refused or passed over, said, not coerced.
+   No stronger identity, no schema change (2.6's).
+4. **Dispatch through `core.owned`**, unchanged: the starting binary's identity, the active
+   pointer for old wrappers, exact argv, `WS_OUT`/`WS_SHELL`, exit and signal statuses, the
+   depth bound, refusal by a binary too old, recovery by the update task; the interrupt
+   bridge untouched. Released 0.1.17 accepts the tree, 0.1.16 refuses it; `resume`,
+   `backup`, `services` and `debug` keep working.
+5. **Records unchanged and protected**: the 17,541 parser lines, the 210 and 186
+   transcripts, the 39 serialisation records, the hyperfine 2.0 export, the constructed
+   legacy fixture and every earlier reference. Regeneration paths whose Python is gone are
+   removed; live comparisons become frozen-record assertions; each removed live and Python
+   test accounted for; a gap with no native holder gets a released-binary test or goes to
+   the owner. Nothing re-blessed.
+6. Independent review; the PR presented for the owner's separate merge decision, never
+   merged automatically. 2.6 does not begin before 2.5c is accepted.
+
 ### 2.6 `resume`, `backup`, `services`, `debug` (release)
 
 - `ws resume` (list, json, note, cd, tab, the picker); `ws backup config|init|run|snapshots|

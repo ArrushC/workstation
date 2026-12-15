@@ -20,16 +20,17 @@ def note_path(project: workspace.Project) -> Path:
 
 def _runs() -> list[dict]:
     """The run records, newest first, that this command can read: a record whose directory
-    (`cwd`) is not text naming one is passed over, and said so on stderr, rather than
-    guessed at or allowed to stop the listing (stage 2.5c). Nothing in a record is
-    converted: what is used is used as the record holds it."""
+    (`cwd`) is not text naming one by its whole path is passed over, and said so on stderr,
+    rather than guessed at, taken from wherever `ws resume` was started, or allowed to stop
+    the listing (stage 2.5c). Nothing in a record is converted: what is used is used as the
+    record holds it."""
     usable = []
     for record in history.records("runs"):
         cwd = record.get("cwd")
-        if isinstance(cwd, str) and cwd and "\0" not in cwd:
+        if isinstance(cwd, str) and cwd and "\0" not in cwd and os.path.isabs(cwd):
             usable.append(record)
         else:
-            print(f"ws resume: passed over the runs record {record['id']}: its directory (cwd) is not text naming one",
+            print(f"ws resume: passed over the runs record {record['id']}: its directory (cwd) is not text naming one by its whole path",
                   file=sys.stderr)
     return usable
 

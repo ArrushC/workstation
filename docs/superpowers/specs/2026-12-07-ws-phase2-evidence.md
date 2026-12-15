@@ -6033,3 +6033,195 @@ Kept for later, as the owner requires: stronger supervisor identity (2.6), the n
 passing its selected project straight into validated workspace execution (2.6), and registry
 concurrency safety after 2.6. Stage 2.5c is not started: it removes the Python's `runs.py` and
 `bench.py`; `history.py` stays, reduced to what the Python's `resume` needs, until stage 2.6.
+
+## Stage 2.5 accepted (2026-12-15)
+
+**Performed by the owner, not by an agent.** The owner accepted stage 2.5 and ws 0.1.17 on
+all three hosts after performing the manual acceptance list
+(`docs/superpowers/acceptance/stage2.5-manual.md`) personally:
+
+| | Result |
+|---|---|
+| WSL, bash | 16 of 16 passed |
+| Windows, PowerShell 7 | 16 of 16 passed |
+| Failures, skipped checks, unexpected observations | none |
+
+Covered, in the owner's words: native listing, record creation, binary output capture,
+argument preservation, exact-id rerun, the refusal of an incomplete newest record, Ctrl-C,
+shutdown diagnostics, the picker's preview, cancellation, Enter and Ctrl-R, and a real
+hyperfine 2.0 benchmark created, listed and compared. The production record stores'
+fingerprints were unchanged, and the scratch cleanup and the restoration of the environment
+succeeded. With this the owner authorised stage 2.5c (below).
+
+## Stage 2.5c: the Python's `runs` and `bench` removed (repository only) (2026-12-15)
+
+PR #241, authorised by the owner with the acceptance above. No release: the production
+binary stays 0.1.17 and the pin with it; nothing under `crates/ws/src`, no manifest, lock,
+toolchain, release workflow, version, pin, configuration, record schema, registry schema or
+herdr-core configuration is changed. Stage 2.6 is not started.
+
+### The audit, and what was removed
+
+`ws runs` and `ws bench` have been the binary's alone since 0.1.17. Every caller of every
+definition in `runs.py`, `bench.py` and `history.py`, and of what they used in `core` and
+`ui`, was looked up before anything was deleted:
+
+| File | Before | After | Removed |
+|---|---|---|---|
+| `wslib/runs.py` | 150 lines | gone | the whole command: `start`, `show`, `main` (list, search, rerun, the picker) |
+| `wslib/bench.py` | 72 | gone | the whole command: `run`, `list`, `compare` |
+| `wslib/history.py` | 87 | 67 | `create`, `save`, `find`, `context`, `status` (no caller outside the two commands). Added: `pid_of`, `MOST_PID` |
+| `wslib/cli.py` | 88 | 89 | `runs` and `bench` out of the branch that loads a module by the command's name |
+| `wslib/core.py` | 347 | 339 | `self_argv` (the runs picker's preview callback: no other caller) and `WS_PY` (its only use). Added: `runs`, `bench` in `PORTED`; `shell_join`'s docstring no longer names previews |
+| `wslib/ui.py` | 95 | 87 | `fzf`'s `preview`, `preview_window` and `expect` options and `Pick.key` (only `runs` used them) |
+| `wslib/resume.py` | 148 | 168 | nothing. Added: `_runs` (records it cannot use passed over and said); a start time that is not text not used |
+| `ws.py` | 33 | 33 | its docstring |
+
+The package: 300 lines removed and 63 added, 237 fewer (1,466 to 1,229 in `wslib`).
+`SUBCOMMANDS`, `COMPLETED` and `ROUTES` are as they were, name for name.
+
+Kept, each with who still calls it:
+
+| Kept | Called by |
+|---|---|
+| `history.root` | `history.records` |
+| `history.records` | `resume` (its rows: projects with runs, recent start, failed and running runs) |
+| `history.running`, `history.pid_of` | `resume` (each row's running runs); `pid_of` by `running` |
+| `ui.fzf` (prompt, header), `ui.Pick` | `resume`'s picker |
+| `core.shell_join` | `ui.edit` (`backup`) |
+| `core.private_dir`, `atomic_write`, `now_iso`, `interactive`, `run`, `state_dir`, `which` | `resume`, `backup`, `workspace`, `workflows`, `ui` |
+
+Left as they were though nothing calls them, as before this stage (not made redundant by
+it): `ui.fzf`'s `query`, `multi` and `extra`, and `ui.choose`.
+
+### Who serves `runs` and `bench` now
+
+Both are in `PORTED`, so the dispatcher hands them over through `core.owned`, unchanged:
+
+| Started by | `ws runs …`, `ws bench …` |
+|---|---|
+| 0.1.17 (lists both in `WS_NATIVE`) | back to it, with the arguments exactly as they came and its exit status |
+| a binary that does not list them (0.1.16 forwarded them) | refused, 127, naming the update; nothing is started. In practice that binary refuses the tree first (below) |
+| nothing (a shell still running `ws.py`) | the active binary, as every ported command; with none there, 127 naming the update |
+
+`native()` and its interrupt handling are untouched; the hand-off count still bounds it;
+`WS_OUT` and `WS_SHELL` go on. There is no Python to fall back to.
+
+### What `resume` reads now
+
+- **Liveness.** `history.running` asks the system about a record's pid only when it is a
+  positive JSON integer (never a boolean, text or a fraction, nothing converted) and a pid
+  the system can represent (2³¹−1 on Unix, 2³²−1 on Windows): the policy the owner decided for
+  stage 2.5 (plan N.4). Before, `int()` turned `"4242"`, `True` and `4242.0` into numbers
+  and passed `0` and negative numbers to `os.kill`, which takes them for process groups. The
+  check of the record's host and the reading of a refusal (`PermissionError`) as "there" are
+  as they were. Stronger process identity is stage 2.6's.
+- **Malformed records.** A record whose directory (`cwd`) is not text naming one by its
+  whole path (absent, not text, empty, holding a NUL: these made `resume` stop with a
+  traceback; or relative, which was taken from wherever `ws resume` was started) is now
+  passed over, with a line on stderr naming it, and the rest are read. Neither writer has
+  ever written such a record. A start time that is not
+  text is no longer compared with the registry's (it stopped `resume` too). Valid records
+  are read exactly as before: the JSON output and every row are unchanged.
+
+### Deliberate differences
+
+| Before | Now |
+|---|---|
+| a shell still running `ws.py` ran `ws runs` and `ws bench` in the Python | they go to the active binary (native), as `open` does |
+| started by a binary that forwarded them (0.1.16): served by the Python | refused (127), naming the update |
+| `history.running`: `int()` of whatever the record held; `0` or a negative number to `os.kill` | only a valid pid is asked about; anything else is "not running" without a question |
+| `resume`: a record with no usable directory, or a start time that is not text, stopped it; a relative directory was looked for where `ws resume` was started | passed over and said; the start time not used |
+| `ui.fzf` could show a preview and return an `--expect` key | neither (no caller) |
+
+### Records and regression coverage
+
+**No accepted record changed**: `git diff origin/main -- crates/ws/tests/fixtures` is empty.
+The way to write them went with the Python (`WS_BLESS_RECORDS_REFERENCE`,
+`WS_REMARK_RECORDS_REFERENCE`, `support/records_args.py`, `support/records_bytes.py`), and
+every one is now held to a digest (`records_reference.rs`
+`the_records_are_the_ones_the_python_wrote`): the 396 transcripts (210 Linux, 186 Windows),
+the three hyperfine files (the recorded 2.0 export, the constructed 1.x one, their
+provenance), and the parser and bytes records. The binary is held to each as before. The
+digest reads the files as they are, except that on Windows a carriage return before a line
+feed (a checkout's conversion) is undone; no frozen record holds a carriage return, and one
+anywhere else fails it.
+
+Every live comparison with the deleted Python, and what holds its guarantee now:
+
+| Was | Now |
+|---|---|
+| `the_python_keeps_records_as_its_records_say`: the Python replayed against its 210 and 186 records | removed with the Python; what it guarded (the records are the Python's, unchanged) is the digest. The binary is held to every record (`the_rust_keeps_records_as_the_records_say_or_as_was_decided`) |
+| `the_parser_record_is_what_the_python_says`: 17,541 command lines re-parsed by the Python | removed with its generator; the record is held to the digest, and the binary's parser to every line of it (`records.rs` `every_command_line_is_read_as_the_pythons_parser_read_it`) |
+| `the_bytes_record_is_what_the_python_writes`: 39 records rewritten by the Python's `json` | removed with its generator; the record is held to the digest; the binary's store (`the_store_reads_and_writes_the_bytes_record_as_recorded`: each case as `record.json`, read by `store::read_at`, written again by `store::save`) gives 36 back byte for byte and refuses exactly the three marked (text that was not Unicode, `NaN`, `Infinity`); and `resume`'s reader (`SurvivingHistory.test_records_reads_every_case_of_the_bytes_record`) reads all 39 and gives each back as the Python wrote it. (My first accounting named `the_bytes_record_is_whole` and the writer's own tests; neither reads the 39. The review found it; these two tests were added) |
+| `a_record_either_writes_the_other_reads_alike`: the Python and the binary each wrote, each read | the binary writes two records beside one in the Python's format, and its `runs list --json` and the Python that remains (`history.records`, which `resume` reads through) read the store alike, byte for byte |
+| `starts_at_the_same_instant_are_separate_records`: eight Python starts at once | the same, eight starts of the binary |
+| `on_windows_liveness_is_what_the_systems_tasklist_says`: the Python's `runs list` | the same two records (one live, one ended), the Python's `history.running` (what `resume`'s rows ask) called directly, the system's `tasklist` on PATH and nothing else (Windows, CI). Not through `ws resume`: a workspace command is started only from a world closed off from the machine, and the first CI run of this change was refused by that guard (`World::refuse_unless_isolated`) for the system directory on PATH; the guard is unchanged |
+| `an_argument_that_is_not_unicode_is_recorded_as_a_lone_surrogate`: the Python's historical keeping of such bytes | removed: not a requirement on the binary (owner, 2026-12-13); the record of it stays in the transcripts, and the binary's refusal is held (`rerun-argv-not-unicode`, `records.rs`) |
+
+The Python's own tests of the removed code, and what holds each guarantee:
+
+| Removed | Held by |
+|---|---|
+| `Journal.test_latest_uses_creation_order_even_with_reverse_uuid_order` | `show-latest`, `show-two-alike-latest`, `compare-with-latest`; `store.rs` (an id's shape, `latest` is the newest entry) |
+| `Journal.test_capture_exit_output_and_rerun_argv_in_original_directory` | `start-exit-3`, `start-exit-255`, `rerun`, `rerun-by-prefix`, the search cases; the released-binary checks of stage 2.5's deployment |
+| `Journal.test_missing_program_is_recorded_and_bad_ids_cannot_escape_store` | `start-no-such-program`, `show-a-path`, `show-empty`, `show-no-such`; `store.rs` (`../x` is no record id) |
+| `Journal.test_failed_filter_and_stale_process` | `list-failed`, `list-failed-json`, the `pid-*` cases; and for the Python that remains, `SurvivingHistory` |
+| `test_benchmark_comparison_refuses_unrelated_hosts` | `compare-another-host`, `compare-record-without-host` |
+| `test_preview_callbacks_reenter_the_binary` (`core.self_argv`) | nothing to hold: the Python has no preview left; the binary's previews are its own (`picker-enter`, `picker-rerun`: the native preview of the chosen row) |
+| `runs` and `bench` in `test_all_public_commands_have_help` and the old-wrapper tests | their help is the binary's (`runs --help`, `bench --help` in the parser record); the four forwarded commands are still checked there |
+
+Added: `SurvivingHistory` (six tests: what `records` reads of either writer; all 39 cases
+of the bytes record; a pid that is
+not one never reaches the system, on both systems' paths, for booleans, text, fractions,
+zero, negative numbers, numbers no pid can be, and no pid; a valid pid asked about once and
+the answer believed, `tasklist`'s answer read for that pid only; another host or a finished
+record never asked about; a real process of the test's own, running and then not),
+`ResumeReadsRecords` (two: the recent start, the latest failed run and the running ones from
+records; a record `resume` cannot use, relative directory included, passed over, said, and
+making no row), `the_store_reads_and_writes_the_bytes_record_as_recorded`, and
+`test_runs_and_bench_are_never_served_by_this_program` (a binary too old, no binary, and the
+active binary, with the arguments' boundaries and the exit status). The reference cases'
+`held-running-then-finished` still shows the Python's `resume` seeing a native run running
+and then finished. The native supervision, signal, output, persistence and Windows
+containment tests are untouched.
+
+### Checks
+
+| | |
+|---|---|
+| Linux, here | the Rust workspace's 597 tests (30 test binaries), none failed; the Python suite (123, none skipped) and Nushell's `ws` (56) through the released 0.1.17; clippy on Linux and the Windows target; the repository lint |
+| CI | first run (`9a192bff`): everything passed but the Windows Rust job, where the workspace guard refused the converted liveness test (below); after the fixes: CI_SECOND |
+| The released 0.1.17's gate on the tree | "ws 0.1.17 can operate", exit 0 |
+| The released 0.1.16's gate | refuses: the tree's pin is newer. On a scratch copy pinned at 0.1.16 it refuses for the cleanup itself ("forwarding target: … this binary forwards `ws runs` [and `ws bench`] to the tree's Python, which no longer has it"); the same copy with `main`'s Python is accepted (the control) |
+| Release inputs changed | none; release state `duplicate` |
+| Independent review | below |
+
+### Independent review
+
+One reviewer, briefed with the 2.5c terms and the safety rules, at the first commit:
+dependencies, the removal, the surviving `history.py`, pids, `resume`'s reading, dispatch
+and the stale binary, and the records. It ran the records tests, Windows clippy, a scratch
+check of `resume.rows()` over malformed records (sessions and every external command
+stand-ins) and a scratch crate over the bytes record. Verdict: acceptable with one
+correction.
+
+| Finding | Resolution |
+|---|---|
+| **Must fix**: the 39-case bytes record was held to no writer or reader any more; the accounting named tests that do not read it | the two tests in the table above; the accounting corrected |
+| The digest dropped every carriage return before hashing | only a CR before an LF, only on Windows; any other CR fails (the digests are unchanged: no record holds one) |
+| A relative `cwd` would be looked for where `ws resume` was started | passed over and said, as the other unusable directories; tested from the home, where it would have matched the project |
+| `core.shell_join`'s docstring still named fzf previews | corrected |
+| `crates/ws/src/records/{mod,runs,bench}.rs` still describe the Python as a writer, or hold output to `runs.py`/`bench.py` | left: `crates/ws/src` is a release input, and this stage changes none. For 2.6's release |
+
+Checked and sound by the review: nothing in production calls a removed name; every helper
+left has a caller; nothing in `tasks/`, dotfiles or configuration calls the Python's `runs`
+or `bench` (`actions.toml`'s `ws bench list` is the binary's); the three lists and the
+gate's rules hold; `owned`, `native` and the interrupt bridge are untouched; the new
+dispatch test covers 0.1.16, no pointer and a pointer; only a `type(pid) is int` in range
+reaches `os.kill` or `tasklist`; `rows()` survived a 5,000-character `cwd` and a lone
+surrogate; the regeneration paths are gone and no fixture changed.
+
+Kept for later, as the owner requires: stronger supervisor identity (2.6), the native
+`resume` passing its selected project straight into validated workspace execution (2.6),
+and registry concurrency safety after 2.6.

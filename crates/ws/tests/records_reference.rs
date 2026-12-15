@@ -2943,11 +2943,19 @@ fn the_records_are_the_ones_the_python_wrote() {
         names.sort();
         let mut all = Vec::new();
         for name in &names {
-            let bytes: Vec<u8> = std::fs::read(dir.join(name))
-                .unwrap()
-                .into_iter()
-                .filter(|byte| *byte != b'\r')
-                .collect();
+            // No frozen record holds a carriage return. A Windows checkout may put one before
+            // each line feed: only that is undone, and only there.
+            let raw = std::fs::read(dir.join(name)).unwrap();
+            let mut bytes = Vec::with_capacity(raw.len());
+            for (at, byte) in raw.iter().enumerate() {
+                if !(cfg!(windows) && *byte == b'\r' && raw.get(at + 1) == Some(&b'\n')) {
+                    bytes.push(*byte);
+                }
+            }
+            assert!(
+                !bytes.contains(&b'\r'),
+                "{name}: a carriage return in a frozen record"
+            );
             all.extend_from_slice(name.as_bytes());
             all.push(0);
             all.extend_from_slice(hex(&bytes).as_bytes());
@@ -3274,10 +3282,74 @@ fn the_bytes_record_is_whole() {
     assert_eq!((not_json, lone), (2, 1));
 }
 
+/// The bytes record is what the binary's store reads and writes: each case put in a store
+/// of its own as `record.json`, read by the store's reader (`store::read_at`: UTF-8, strict
+/// JSON, an object whose id is its directory's name), which refuses exactly the three marked
+/// cases (text that was not Unicode, `NaN`, `Infinity`), and what it read written again by the
+/// store's writer (`store::save`), byte for byte. Before stage 2.5c the Python's writer was
+/// held to these bytes (`the_bytes_record_is_what_the_python_writes`); this holds the writer
+/// that remains. The Python's reader, which `resume` uses, is held to all 39 in
+/// `scripts/ws/tests/test_commands.py` (`SurvivingHistory`).
+#[test]
+fn the_store_reads_and_writes_the_bytes_record_as_recorded() {
+    const ID: &str = "20260102-030405-000001-0123456789ab";
+    let kept: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/phase2/records_bytes.json")).unwrap();
+    let nanos = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .unwrap()
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!("ws-bytes-record-{}-{nanos}", std::process::id()));
+    std::fs::create_dir(&base).unwrap(); // this test's own: never one that was there
+    let (mut same, mut refused, mut differ) = (0, Vec::new(), Vec::new());
+    for (n, row) in kept.as_array().unwrap().iter().enumerate() {
+        let name = row["name"].as_str().unwrap();
+        let bytes = row["bytes"].as_str().unwrap();
+        assert!(
+            bytes.contains(&format!("\n  \"id\": \"{ID}\",\n")),
+            "{name}"
+        );
+        let dir = base.join(n.to_string()).join(ID);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("record.json"), bytes).unwrap();
+        match ws::records::store::read_at(&dir) {
+            Err(why) => refused.push((name.to_string(), why)),
+            Ok(record) => {
+                std::fs::remove_file(dir.join("record.json")).unwrap();
+                ws::records::store::save(&dir, &record.value).unwrap();
+                if std::fs::read_to_string(dir.join("record.json")).unwrap() == bytes {
+                    same += 1;
+                } else {
+                    differ.push(name.to_string());
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&base).unwrap();
+    assert_eq!(differ, Vec::<String>::new(), "written again differently");
+    assert_eq!(
+        refused
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["argv not unicode", "not a number", "infinite"],
+        "{refused:?}"
+    );
+    assert!(
+        refused.iter().all(|(_, why)| !why.contains("id")),
+        "refused for its id, not its content: {refused:?}"
+    );
+    assert_eq!(same, 36);
+}
+
 /// On Windows the Python asks `tasklist` whether a record's pid is alive: what `ws resume`
-/// (the Python's still) shows as running. Here it is the system's own (this world's PATH is
-/// its stand-ins and the system directory, nothing else), asked about two processes of this
-/// test's: itself, and one that has ended. Through the binary, which forwards `resume`.
+/// (the Python's still) shows as running, through `history.running`. Here it is the
+/// system's own (PATH is the system directory, nothing else), asked about two processes of
+/// this test's: itself, and one that has ended. The Python's module is asked directly, as
+/// the Python's `runs list` was before stage 2.5c: `ws resume` is a workspace command, which
+/// a test starts only from a world that reaches nothing of the machine's (the system's
+/// `tasklist` included), and its rows' `running` is `history.running` of each record
+/// (`resume.rows`; `ResumeReadsRecords` in scripts/ws/tests/test_commands.py).
 #[cfg(windows)]
 #[test]
 fn on_windows_liveness_is_what_the_systems_tasklist_says() {
@@ -3288,28 +3360,26 @@ fn on_windows_liveness_is_what_the_systems_tasklist_says() {
         base(world);
         running(world, 1, &[("pid", "<LIVE>")]);
         running(world, 2, &[("pid", "<DEAD>")]);
-        world.write("home/work/.git/HEAD", "ref: refs/heads/main\n");
-        let system = std::env::var("SystemRoot").expect("SystemRoot");
-        world.write("env", &format!("PATH=<ROOT>\\bin;{system}\\System32\n"));
     }
-    let _ = facts;
-    let world = World::build("tasklist", "rust", &two);
-    let output = Held::start(
-        rust_command(&world, &["resume", "--json"], None),
-        None,
-        false,
-    )
-    .finish("tasklist");
-    let out = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(0), "{out}");
-    let rows: serde_json::Value = serde_json::from_str(&out).expect("resume --json");
-    let running: Vec<String> = rows
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|row| row["running"].as_array().cloned().unwrap_or_default())
-        .map(|id| id.as_str().unwrap().to_string())
-        .collect();
+    let world = World::build("tasklist", "python", &two);
+    let system = std::env::var("SystemRoot").expect("SystemRoot");
+    let python = Command::new(&facts.python)
+        .args([
+            "-I",
+            "-c",
+            "import json, sys; sys.path.insert(0, sys.argv[1]); from wslib import history; \
+             print(json.dumps([r['id'] for r in history.records('runs') if history.running(r)]))",
+        ])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws"))
+        .env("WS_STATE_DIR", world.root.join("state"))
+        .env("PATH", format!("{system}\\System32"))
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .current_dir(&world.root)
+        .output()
+        .expect("the Python starts");
+    let out = String::from_utf8_lossy(&python.stdout);
+    assert!(python.status.success(), "{python:?}");
+    let running: Vec<String> = serde_json::from_str(out.trim()).expect("a list of ids");
     assert_eq!(running, vec![id(1)], "{out}");
 }
 

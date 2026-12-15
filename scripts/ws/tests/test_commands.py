@@ -656,6 +656,24 @@ class SurvivingHistory(Scratch):
         self.assertEqual([r["id"] for r in got], ["20260102-000000-000000-aaaaaaaaaaa2", "20260101-000000-000000-aaaaaaaaaaa1"])
         self.assertEqual(history.records("bench"), [])
 
+    def test_records_reads_every_case_of_the_bytes_record(self):
+        # The 39 records of bytes (crates/ws/tests/fixtures/phase2/records_bytes.json, frozen):
+        # what the Python wrote and the binary writes alike, and three only the Python wrote
+        # (text that was not Unicode, NaN, Infinity), which the binary's store refuses
+        # (records_reference.rs, the_store_reads_and_writes_the_bytes_record_as_recorded).
+        # `resume` reads every one through `records`, as it was written: each, written again
+        # as the Python wrote records, is its bytes.
+        cases = json.loads((REPO / "crates/ws/tests/fixtures/phase2/records_bytes.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(cases), 39)
+        for case in cases:
+            rid = json.loads(case["bytes"])["id"]
+            path = self.put(rid, {}, case["bytes"])
+            got = history.records("runs")
+            self.assertEqual(len(got), 1, case["name"])
+            self.assertEqual(json.dumps(got[0], indent=2) + "\n", case["bytes"], case["name"])
+            path.unlink()
+            path.parent.rmdir()
+
     def test_a_pid_that_is_not_one_never_reaches_the_system(self):
         # Booleans, text, fractions, zero, negative numbers (a process group to the
         # system), numbers no pid can be, and no pid at all: none is converted, and the
@@ -766,20 +784,26 @@ class ResumeReadsRecords(Scratch):
         path = self.project()
         good = "20260105-000000-000000-aaaaaaaaaaa5"
         self.put(good, self.record(good, str(path), started=7, pid=True, status="running"))
-        for n, cwd in ((1, None), (2, 42), (3, ""), (4, "/a\u0000b")):
+        # The fifth names the project relative to where `ws resume` is started (the home
+        # here): never taken from there.
+        relative = os.path.relpath(path, self.home)
+        for n, cwd in ((1, None), (2, 42), (3, ""), (4, "/a\u0000b"), (6, relative)):
             rid = f"2026010{n}-000000-000000-aaaaaaaaaaa{n}"
             self.put(rid, self.record(rid, cwd, exit_code=9))
         never = mock.Mock(side_effect=AssertionError("the system was asked"))
-        with mock.patch.object(history.os, "kill", never):
+        with mock.patch.object(history.os, "kill", never), contextlib.chdir(self.home):
             got, err = self.rows()
         row = next(r for r in got if r["path"] == str(path))
         # The good record is read as it is: its start time that is not text says nothing,
-        # its pid that is not one makes it "not running" without a question, and the four
-        # records with no usable directory are none of its runs (none of their exit codes 9).
+        # its pid that is not one makes it "not running" without a question, and the five
+        # records with no usable directory are none of its runs (none of their exit codes 9)
+        # and make no row of their own.
         self.assertEqual((row["failed_run"], row["running"]), ("", []))
+        self.assertEqual([r["path"] for r in got], [str(path)])
         self.assertEqual(sorted(line.split(":")[1].split()[-1] for line in err.splitlines()),
-                         [f"2026010{n}-000000-000000-aaaaaaaaaaa{n}" for n in (1, 2, 3, 4)])
-        self.assertTrue(all("its directory (cwd) is not text naming one" in line for line in err.splitlines()), err)
+                         [f"2026010{n}-000000-000000-aaaaaaaaaaa{n}" for n in (1, 2, 3, 4, 6)])
+        self.assertTrue(all("its directory (cwd) is not text naming one by its whole path" in line
+                            for line in err.splitlines()), err)
 
 
 class ResumeOpens(BinaryRecorder):
