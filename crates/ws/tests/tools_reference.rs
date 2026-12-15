@@ -209,7 +209,8 @@ fn without(world: &World, tool: &str) {
 /// stand-in's `.deaf`.
 fn deaf(world: &World, name: &str) {
     if cfg!(windows) {
-        world.write(&format!("fake/{name}.deaf"), "");
+        // It ends by itself after 5 seconds, well inside the console helper's 30.
+        world.write(&format!("fake/{name}.deaf"), "5\n");
         world.write("work/.keep", "");
         return;
     }
@@ -684,7 +685,7 @@ fn verify_read_only(world: &World) {
 }
 
 const SERVICES_LIMIT: &str = "L16, M5: the socket path is passed on whatever its length (a Unix socket path holds 107 bytes and a terminating NUL; natively refused before process-compose starts)";
-const KILLED: &str = "L18, M6: the interrupt reaches the tool and ws alike; the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it, and returns 130; natively the interrupt is the tool's, and ws waits for it";
+const KILLED: &str = "L18, M6: the interrupt reaches the tool and ws alike. On Linux the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it; on Windows its wait for the tool is not interrupted, so it waits for the tool to end. Either way it then returns 130, whatever the tool returned. Natively the interrupt is the tool's, ws waits for it, and its status is kept";
 const PORT: &str =
     "L16, M5: PC_PORT_NUM is passed as it is; natively it must be an explicit valid port";
 const SIGNALLED: &str = "L19, M6: a tool ended by a signal: the Python returns 256 less the signal's number (247 for a kill); natively 128 plus it (137)";
@@ -1552,10 +1553,11 @@ fn in_a_console_of_its_own(world: &World, inner: Command) -> Output {
     Held::start(outer, None, false).finish("console")
 }
 
-/// What became of a stand-in told to wait (`.deaf`, Windows), once `ws` has returned:
-/// still waiting (it ends when released), or gone without reaching its end (ended by
-/// another). Then it is released.
-fn deaf_ones(world: &World) -> BTreeMap<String, bool> {
+/// What became of a stand-in told to wait (`.deaf`, Windows), once `ws` has returned: it
+/// had ended by itself at its own limit (so `ws` waited for it), it was still waiting (it
+/// ends when released), or it was gone without reaching its end (ended by another). It is
+/// then released.
+fn deaf_ones(world: &World) -> BTreeMap<String, String> {
     let deaf: Vec<String> = std::fs::read_dir(world.root.join("fake"))
         .into_iter()
         .flatten()
@@ -1569,25 +1571,27 @@ fn deaf_ones(world: &World) -> BTreeMap<String, bool> {
     if deaf.is_empty() {
         return found;
     }
-    let ended_before: Vec<bool> = deaf
-        .iter()
-        .map(|name| {
-            world
-                .root
-                .join("fake")
-                .join(format!("{name}.ended"))
-                .exists()
-        })
-        .collect();
+    let ended = |name: &str| {
+        std::fs::read_to_string(world.root.join("fake").join(format!("{name}.ended"))).ok()
+    };
+    let before: Vec<Option<String>> = deaf.iter().map(|name| ended(name)).collect();
     world.write("work/stop", "");
     let until = Instant::now() + std::time::Duration::from_secs(5);
-    for (name, before) in deaf.iter().zip(ended_before) {
-        let ended = world.root.join("fake").join(format!("{name}.ended"));
-        while !ended.exists() && Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        // Running when ws returned: it ended only once released.
-        found.insert(name.clone(), !before && ended.exists());
+    for (name, before) in deaf.iter().zip(before) {
+        let state = match before {
+            Some(said) => format!("ended by itself ({said}) before ws returned"),
+            None => {
+                while ended(name).is_none() && Instant::now() < until {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                if ended(name).is_some() {
+                    "still running".to_string()
+                } else {
+                    "gone".to_string()
+                }
+            }
+        };
+        found.insert(name.clone(), state);
     }
     found
 }
@@ -1664,13 +1668,16 @@ fn observe(case: &Case) -> String {
         };
         (output, signalled.map(|at| at.elapsed()), seen_left)
     };
-    let mut left = seen_left.unwrap_or_else(|| roles(&world));
-    let waiting = deaf_ones(&world);
-    left.extend(
-        waiting
-            .iter()
-            .map(|(name, running)| (name.clone(), *running)),
-    );
+    let words = |seen: BTreeMap<String, bool>| -> BTreeMap<String, String> {
+        seen.into_iter()
+            .map(|(role, alive)| {
+                let state = if alive { "still running" } else { "gone" };
+                (role, state.to_string())
+            })
+            .collect()
+    };
+    let mut left = words(seen_left.unwrap_or_else(|| roles(&world)));
+    left.extend(deaf_ones(&world));
     release(case.name, &world);
 
     let now = calls_of(&world);
@@ -1821,8 +1828,15 @@ fn observe(case: &Case) -> String {
     if case.act != Act::Run {
         // Not a measurement: whether ws waited for the tool, which would have gone on until
         // the test released it.
+        let ended_by_itself = left
+            .values()
+            .any(|state| state.starts_with("ended by itself"));
         let waited = match took {
             Some(took) if took.as_millis() >= 10_000 => format!("after {} ms\n", took.as_millis()),
+            _ if ended_by_itself => {
+                "once the tool had ended by itself (it ignored the interrupt): it was waited for\n"
+                    .to_string()
+            }
             _ => "before the tool would have ended (it waits to be released): it was not waited for\n"
                 .to_string(),
         };
@@ -1834,12 +1848,7 @@ fn observe(case: &Case) -> String {
         part(what, waited);
         let lines: Vec<String> = left
             .iter()
-            .map(|(role, alive)| {
-                format!(
-                    "{role}: {}\n",
-                    if *alive { "still running" } else { "gone" }
-                )
-            })
+            .map(|(role, state)| format!("{role}: {state}\n"))
             .collect();
         part("the tool's process when ws returned", lines.concat());
     }

@@ -31,9 +31,10 @@
 //!
 //! Before it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
 //! interrupt), makes the file `ready` beside `WSFAKE_DIR`'s world (`work/ready`) and waits
-//! for `work/stop`; it then writes `<name>.ended` and goes on to answer. It ends by itself
-//! after 30 seconds whatever happens. A stand-in that is killed while it waits never writes
-//! `<name>.ended`. (Linux tests use the test's own workload for this.)
+//! for `work/stop`, or for as many seconds as `<name>.deaf` holds (30 when it holds none);
+//! it then writes `<name>.ended` (`released`, or `at its own limit`) and goes on to answer.
+//! A stand-in that is killed while it waits never writes `<name>.ended`. (Linux tests use
+//! the test's own workload for this.)
 //!
 //! Before it answers, when `<name>.spawn` exists: each line is a program and its arguments,
 //! tab-separated, started with no stream of this one's and not waited for (a program that
@@ -265,11 +266,26 @@ fn deaf(dir: &std::path::Path, name: &str) {
     let work = dir.parent().unwrap_or(dir).join("work");
     let _ = std::fs::create_dir_all(&work);
     let _ = std::fs::write(work.join("ready"), "");
+    let limit = std::fs::read_to_string(dir.join(format!("{name}.deaf")))
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .unwrap_or(30);
     let began = std::time::Instant::now();
-    while !work.join("stop").exists() && began.elapsed() < std::time::Duration::from_secs(30) {
+    let released = loop {
+        if work.join("stop").exists() {
+            break true;
+        }
+        if began.elapsed() >= std::time::Duration::from_secs(limit) {
+            break false;
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let _ = std::fs::write(dir.join(format!("{name}.ended")), "");
+    };
+    let said = if released {
+        "released"
+    } else {
+        "at its own limit"
+    };
+    let _ = std::fs::write(dir.join(format!("{name}.ended")), said);
 }
 
 fn make_tree(world: &std::path::Path, target: &std::path::Path, tree: &str) -> String {

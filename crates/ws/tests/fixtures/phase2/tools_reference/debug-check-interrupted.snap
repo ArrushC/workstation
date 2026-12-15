@@ -1,6 +1,6 @@
 # ws "debug" "check"
 # the record is interrupted; replay is never started
-# not a native requirement: L18, M6: the interrupt reaches the tool and ws alike; the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it, and returns 130; natively the interrupt is the tool's, and ws waits for it
+# not a native requirement: L18, M6: the interrupt reaches the tool and ws alike. On Linux the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it; on Windows its wait for the tool is not interrupted, so it waits for the tool to end. Either way it then returns 130, whatever the tool returned. Natively the interrupt is the tool's, ws waits for it, and its status is kept
 exit: 130
 --- stdout
 Recording and replaying true (VMs must expose hardware performance counters):
