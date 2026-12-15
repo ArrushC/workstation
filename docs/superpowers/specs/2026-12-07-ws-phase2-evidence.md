@@ -6236,3 +6236,49 @@ checkout's (ignored) `__pycache__`, because `-I` ignores `PYTHONDONTWRITEBYTECOD
 Kept for later, as the owner requires: stronger supervisor identity (2.6), the native
 `resume` passing its selected project straight into validated workspace execution (2.6),
 and registry concurrency safety after 2.6.
+
+## Stage 2.5c merged and verified (2026-12-15)
+
+The owner reviewed #241 at `d10b5cd6` and approved its merge, accepting the cleanup, the
+dependency audit, the regression coverage, the independent review and the deliberate
+differences, the 237-line reduction among them. Merged as `b94f58a8` (a merge commit whose
+tree is `d10b5cd6`'s: no file differs). No further review cycle was asked for. No release,
+deployment, benchmark or manual acceptance was authorised or done.
+
+Verified on `main` at `b94f58a8`:
+
+| | |
+|---|---|
+| Version and pin | `crates/ws/Cargo.toml` declares 0.1.17; `config.toml` pins `github:ArrushC/workstation` at 0.1.17; no lock file changed |
+| Released 0.1.17 (`check-repo`) | "ws 0.1.17 can operate", exit 0 |
+| Released 0.1.16 on `main` | refused, exit 1: the checkout's pin is newer |
+| Released 0.1.16 on a scratch copy of `main` pinned at 0.1.16 | refused, exit 1, for the cleanup itself: "this binary forwards `ws runs` [and `ws bench`] to the tree's Python, which no longer has it (core.PORTED)". The same copy with the Python from before 2.5c: accepted, exit 0 (the control) |
+| Release inputs | none changed by the merge; release state `duplicate` |
+| Fixtures | none changed |
+| The four forwarded commands | through the released 0.1.17, in a scratch world (scratch home, state, configuration, XDG directories and working directory; `PATH` the Python and the system's directories; standard input closed; only `--help`): `resume`, `backup`, `services` and `debug` answered with their usage, exit 0. `runs` and `bench` answered natively, exit 0 |
+| A shell still running `ws.py` | `resume --help` served by the Python, exit 0; `runs --help` with no active binary: 127, "ws runs is the ws program's now, and …/.local/bin/ws is missing: mise -C ~ run update puts it back" (the same for `bench list`); with the pointer at the released 0.1.17: its own help, exit 0 |
+| Started by the released 0.1.16 | `runs list`: 127, "the one that started this (…) is too old to have it: mise -C ~ run update brings it up to date"; `resume --help`: served, exit 0 |
+| Update recovery | `tasks/update` and `scripts/update.ps1` unchanged; the refusals above name it |
+| Suites on `main` | the Python suite (123, none skipped) and Nushell's `ws` (56) through the released 0.1.17 |
+| CI on `main` | every job of the three workflows passed on `b94f58a8` (lint, ws-compat, ws-ci: Rust on Linux and Windows) |
+
+Nothing was written to the scratch world's state or configuration directories. **Stage
+2.5c is complete.** Stage 2.6 is authorised for planning only (plan, "2.6: the plan").
+
+## Stage 2.6 planning: read-only observations (2026-12-15)
+
+What the plan's section E says was observed. Read-only commands, run once on each host, of
+this account's own shell; no value was recorded: whether
+`/proc/sys/kernel/random/boot_id` is readable, the number of fields in `/proc/self/stat`,
+the kernel's release and (RHEL) `getconf CLK_TCK`.
+
+| Host | Kernel | Boot id | Fields in `/proc/self/stat` | Clock ticks a second |
+|---|---|---|---|---|
+| WSL | 6.6 (WSL2) | readable | 52 | (not asked) |
+| RHEL 8.10 | 4.18 | readable | 52 | 100 |
+
+Read from source, not run: Python 3.14.8's `subprocess.run` gives a child a quarter of a
+second after Ctrl-C (with nothing captured, `wait`; `_sigint_wait_secs = 0.25`) and then calls
+`process.kill()` (`subprocess.py`, `run`'s bare `except`), which is how the Python's `backup`,
+`services` and `debug` end restic, process-compose and rr when interrupted.
+
