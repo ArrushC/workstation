@@ -237,21 +237,38 @@ const NOT_AT_ITS_PATH: &str = "is no longer the directory made for this run (mov
      the descriptor held since it was made, and what is at this path now is left as it is";
 
 /// The entries kept since `before`, named under `root`, which no longer leads to the
-/// directory made: said instead as one entry of `root`, with how many there were (their
-/// paths under `root` may now lead elsewhere, or nowhere).
+/// directory made: those inside it are said instead as one entry of `root`, with how many
+/// there were (their paths under `root` may now lead elsewhere, or nowhere); what was said
+/// of the directory made itself (it could not be listed, say) is kept, with where it is.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn moved_with_some_kept(root: &Path, before: usize, cleanup: &mut Cleanup) {
-    let kept = cleanup.kept.drain(before..).count();
-    let entries = if kept == 1 { "entry" } else { "entries" };
-    cleanup.keep(
-        root,
-        format!(
-            "is no longer the directory made for this run (moved, removed or replaced by \
-             another process), and {kept} {entries} in the directory made could not be \
-             removed: they are wherever that directory now is, and what is at this path now \
-             is left as it is"
-        ),
-    );
+    let gone = "is no longer the directory made for this run (moved, removed or replaced by \
+                another process)";
+    let (itself, inside): (Vec<_>, Vec<_>) = cleanup
+        .kept
+        .drain(before..)
+        .partition(|(path, _)| path == root);
+    for (_, why) in itself {
+        cleanup.keep(
+            root,
+            format!(
+                "{gone}; the directory made {why}, wherever it now is; what is at this path \
+                 now is left as it is"
+            ),
+        );
+    }
+    if !inside.is_empty() {
+        let kept = inside.len();
+        let entries = if kept == 1 { "entry" } else { "entries" };
+        cleanup.keep(
+            root,
+            format!(
+                "{gone}, and {kept} {entries} in the directory made could not be removed: \
+                 they are wherever that directory now is, and what is at this path now is left \
+                 as it is"
+            ),
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -282,9 +299,14 @@ mod unix_walk {
         empty(held, root, made.device, cleanup);
         if cleanup.kept.len() != before {
             // What was kept is named under the path the directory was made at, which is
-            // true only while it is still there.
-            if !matches!(super::identity(root), Ok(now) if now == made) {
-                super::moved_with_some_kept(root, before, cleanup);
+            // true only while it is still there. (Whether it is, when that cannot be
+            // looked at, is not known: the names are left as they are.)
+            match super::identity(root) {
+                Ok(now) if now != made => super::moved_with_some_kept(root, before, cleanup),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    super::moved_with_some_kept(root, before, cleanup);
+                }
+                _ => {}
             }
             return;
         }
@@ -919,6 +941,20 @@ mod tests {
         one.keep(&root.join("a"), "could not be removed: x");
         moved_with_some_kept(root, 0, &mut one);
         assert!(one.kept[0].1.contains("1 entry in"), "{one:?}");
+        // What was said of the directory made itself keeps its reason.
+        let mut itself = Cleanup::default();
+        itself.keep(root, "could not be listed: denied");
+        moved_with_some_kept(root, 0, &mut itself);
+        assert_eq!(itself.kept.len(), 1, "{itself:?}");
+        assert!(
+            itself.kept[0]
+                .1
+                .starts_with("is no longer the directory made")
+                && itself.kept[0]
+                    .1
+                    .contains("the directory made could not be listed: denied"),
+            "{itself:?}"
+        );
     }
 
     /// The root removed and made again at its path: the new one is another directory (the

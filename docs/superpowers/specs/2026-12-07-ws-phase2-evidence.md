@@ -6873,3 +6873,27 @@ the hand-over for every action that starts restic.
 The reviewer listed files from `/` with `fd` while looking for std's source, which walked
 mounted drives under `/mnt` (a read-only listing: nothing was opened, run or changed). It is
 reported here; later briefs name the paths a search may cover.
+
+A second reviewer re-checked those fixes (`22bafda0..d4c9f00a`, read-only, searches confined
+to the worktree and the toolchain's directory) and found:
+
+- **Important.** On Unix, `hand_over_under` looked at the watch and then put it away. An
+  interrupt between the two was noted and never read, and the tool was exec'd anyway. Fixed:
+  the watch is put away first (`Watch::put_away`), and only then is what it saw read. An
+  interrupt after that has the action `ws` was started with: by default it ends `ws`, which
+  has started nothing.
+- **Nits, all fixed:**
+  - On Windows the console's handler runs on a thread of its own, so a Ctrl-C that ended
+    mise could be reported as "mise names no restic" (127). mise ended by an interrupt
+    (`STATUS_CONTROL_C_EXIT`, or SIGINT on Unix) now counts as one: 130.
+  - `restore` could make its target after an interrupt had been seen; it now looks first.
+  - A moved root's own error ("could not be listed") is kept rather than counted. When
+    the root cannot be looked at, the names are left as they are, not called moved.
+  - The Linux test's mise ignores SIGINT, so dash (ubuntu-latest's `/bin/sh`) answers after
+    the interrupt as bash does.
+  - The Windows test's stand-in waits 10 s, more room for the helper's Ctrl-C.
+  - `a_hand_over_after_an_interrupt_starts_nothing` (unit) holds the hand-over's own branch.
+    Its tool cannot be started, so a wrong start shows as 127 and never replaces the test
+    process.
+- **Noted, not changed.** A watch started while another is held would clear what the first
+  had seen. Today a process holds at most one, and the delegate's tests run one at a time.

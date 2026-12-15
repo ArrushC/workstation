@@ -3080,9 +3080,11 @@ fn the_call(seen: &worlds::Seen, tool: &str) -> String {
 /// Whether mise was asked to start anything (`exec`), its question of where the pinned
 /// restic is aside.
 fn started_through_mise(seen: &worlds::Seen) -> bool {
-    seen.calls
-        .get("mise")
-        .is_some_and(|calls| calls.lines().any(|line| line.contains("\texec\t")))
+    seen.calls.get("mise").is_some_and(|calls| {
+        calls
+            .lines()
+            .any(|line| line.split('\t').any(|word| word == "exec"))
+    })
 }
 
 /// The repository goes to restic in its environment, with the value the Python gave it
@@ -3353,8 +3355,8 @@ fn a_tool_with_the_default_interrupt_handling_ends_at_ctrl_c() {
 /// An interrupt while mise is asked where the pinned restic is, before anything is made
 /// or started (the owner's item 4 on #244): `backup verify` and `backup snapshots` (a
 /// hand-over) make no directory, start nothing, and report 130. mise's answer is held back
-/// until the test releases it (it ignores the interrupt), so the interrupt certainly comes
-/// first.
+/// until the test releases it, and mise ignores the interrupt (its shell too: dash would
+/// otherwise end), so the interrupt certainly comes first and mise does answer after it.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_interrupt_before_the_tool_starts_starts_nothing() {
@@ -3366,7 +3368,7 @@ fn an_interrupt_before_the_tool_starts_starts_nothing() {
             let root = world.root.display().to_string();
             assert!(!root.contains('\'') && !python.display().to_string().contains('\''));
             let script = format!(
-                "#!/bin/sh\nif [ \"$3\" = which ]; then\n  '{py}' '{root}/work/w.py' who:mise on-int:deaf ready linger\n  printf '%s\\n' '{root}/bin/restic'\n  exit 0\nfi\nprintf '%s\\n' \"$@\" > '{root}/work/mise-started'\n",
+                "#!/bin/sh\ntrap '' INT\nif [ \"$3\" = which ]; then\n  '{py}' '{root}/work/w.py' who:mise on-int:deaf ready linger\n  printf '%s\\n' '{root}/bin/restic'\n  exit 0\nfi\nprintf '%s\\n' \"$@\" > '{root}/work/mise-started'\n",
                 py = python.display()
             );
             without(world, "mise");
@@ -3406,13 +3408,14 @@ fn an_interrupt_while_mise_is_asked_starts_nothing() {
     for args in [&["backup", "snapshots"][..], &["backup", "verify"]] {
         let world = World::build("early-int", args[1], &|world: &World| {
             backup_configured(world);
-            // No rule: every call waits deaf (5 s, inside the helper's 30), then answers
-            // with the pinned restic's path.
+            // No rule: every call waits deaf (10 s, inside the helper's 30: room for the
+            // helper to send Ctrl-C while the first call waits), then answers with the
+            // pinned restic's path.
             world.write(
                 "fake/mise.stdout",
                 &format!("{}\n", pinned_restic(world).display()),
             );
-            world.write("fake/mise.deaf", "5\n");
+            world.write("fake/mise.deaf", "10\n");
             world.write("work/.keep", "");
         });
         let output = in_a_console_of_its_own(&world, world.command("zsh", args));
@@ -3601,7 +3604,7 @@ fn a_killed_ws_leaves_the_tool_running() {
             calls
                 .lines()
                 .last()
-                .is_some_and(|line| line.contains("\texec\t")),
+                .is_some_and(|line| line.split('\t').any(|word| word == "exec")),
             "{args:?}: {calls}"
         );
         // The test's own child, by its handle: `ws.exe`, never the tool.

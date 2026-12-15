@@ -82,12 +82,12 @@ pub fn hand_over_saying(command: Command, program: &Path, also: &str) -> ExitCod
 /// `hand_over_saying` under a watch put in place for a question asked first (mise asked
 /// where the tool is, say), so that an interrupt then is not lost: if one has been seen,
 /// the tool is not started (130, and `also` said). On Unix the watch is put away first
-/// (what was in place before is back) and this process becomes the tool; on Windows the
-/// tool is run and waited for under the same watch.
+/// (what was in place before is back), and only then is what it saw read: an interrupt
+/// up to that moment was noted and stops the start; one after it has the action this
+/// process was started with (by default it ends this process, which has started nothing;
+/// after the exec it is the tool's). On Windows the tool is run and waited for under the
+/// same watch.
 pub fn hand_over_under(watch: Watch, command: Command, program: &Path, also: &str) -> ExitCode {
-    if watch.seen() {
-        return said(Step::Cancelled, program, also);
-    }
     #[cfg(windows)]
     {
         match watch.run(command) {
@@ -97,7 +97,9 @@ pub fn hand_over_under(watch: Watch, command: Command, program: &Path, also: &st
     }
     #[cfg(not(windows))]
     {
-        drop(watch);
+        if watch.put_away() {
+            return said(Step::Cancelled, program, also);
+        }
         start_for_good(command, program, also)
     }
 }
@@ -127,7 +129,10 @@ fn said(step: Step, program: &Path, also: &str) -> ExitCode {
         }
         Step::Cancelled => {
             if !also.is_empty() {
-                eprintln!("ws: {} was not started:{also}", program.display());
+                eprintln!(
+                    "ws: interrupted: {} was not started{also}",
+                    program.display()
+                );
             }
             ExitCode::from(130)
         }
@@ -204,6 +209,16 @@ impl Watch {
     /// Whether an interrupt has been seen since the watch started.
     pub fn seen(&self) -> bool {
         SEEN.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Put back what was in place before, and only then say whether an interrupt was seen
+    /// while the watch was in place (none is lost between the look and the putting back).
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn put_away(mut self) -> bool {
+        match self.0.take() {
+            Some(noting) => noting.stop(),
+            None => SEEN.load(std::sync::atomic::Ordering::SeqCst),
+        }
     }
 
     /// Run `command` to its end under this watch; never once an interrupt has been seen
@@ -472,6 +487,30 @@ mod tests {
         assert!(marker.exists());
         drop(watch);
         assert!(dir.remove().complete());
+    }
+
+    /// A hand-over under a watch that has seen an interrupt starts nothing: 130. (The tool
+    /// named cannot be started, so a start that should not happen shows as 127 instead,
+    /// and never replaces the test's own process.)
+    #[cfg(unix)]
+    #[test]
+    fn a_hand_over_after_an_interrupt_starts_nothing() {
+        let _alone = ALONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let none = || Command::new("/nonexistent/ws-delegate-test-no-such-tool");
+        let watch = Watch::start().unwrap();
+        SEEN.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            hand_over_under(watch, none(), Path::new("tool"), "(left)"),
+            ExitCode::from(130)
+        );
+        // With nothing seen, it is started (here: tried, and named as not found).
+        let watch = Watch::start().unwrap();
+        assert_eq!(
+            hand_over_under(watch, none(), Path::new("tool"), ""),
+            ExitCode::from(NOT_FOUND)
+        );
     }
 
     /// The watch is process-wide (one handler, one flag): its tests run one at a time.

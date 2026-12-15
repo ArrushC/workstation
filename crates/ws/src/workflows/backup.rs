@@ -563,6 +563,9 @@ impl Runner {
             .stderr(std::process::Stdio::inherit())
             .output()
             .map_err(|error| (format!("could not start mise: {error}"), process::NOT_FOUND))?;
+        if ended_by_an_interrupt(out.status) {
+            return Err((String::new(), INTERRUPTED));
+        }
         let named = String::from_utf8(out.stdout)
             .ok()
             .and_then(|text| text.lines().next().map(|line| PathBuf::from(line.trim())))
@@ -608,6 +611,30 @@ impl Runner {
             format!("{}:{}", repository.source.word(), digest(&repository.value)),
         );
         Ok(command)
+    }
+}
+
+/// `Runner::find`'s answer when mise was ended by an interrupt: an observed cancellation.
+const INTERRUPTED: u8 = 130;
+
+/// Whether a program was ended by an interrupt: SIGINT on Unix; on Windows the status a
+/// console program gets when Ctrl-C ends it (`STATUS_CONTROL_C_EXIT`). (On Windows the
+/// console's handler runs on a thread of its own, which may not yet have noted the
+/// interrupt when mise's end is seen: this does not wait for it.)
+fn ended_by_an_interrupt(status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal() == Some(libc::SIGINT)
+    }
+    #[cfg(windows)]
+    {
+        status.code() == Some(-1_073_741_510) // 0xC000013A
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = status;
+        false
     }
 }
 
@@ -657,8 +684,8 @@ fn watched_find() -> Result<(delegate::Watch, Runner), ExitCode> {
         Err(other) => return Err(show::die(&format!("{other:?}"), 1)),
     };
     let found = Runner::find();
-    if watch.seen() {
-        return Err(ExitCode::from(130));
+    if watch.seen() || matches!(found, Err((_, INTERRUPTED))) {
+        return Err(ExitCode::from(INTERRUPTED));
     }
     match found {
         Ok(runner) => Ok((watch, runner)),
@@ -909,6 +936,10 @@ fn restore(settings: &Settings, snapshot: &str, target: &str, includes: &[OsStri
     };
     if let Err(why) = runner.command(settings, &[]) {
         return show::die(&why, 2);
+    }
+    // No target is made after an interrupt.
+    if watch.seen() {
+        return ExitCode::from(INTERRUPTED);
     }
     let checked = match Target::check(target) {
         Ok(checked) => checked,
