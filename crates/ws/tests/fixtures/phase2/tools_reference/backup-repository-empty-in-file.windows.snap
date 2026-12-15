@@ -1,6 +1,6 @@
 # ws "backup" "snapshots"
+# decided 2026-12-15: an empty `repository` in the file is absent; the environment's is then the one source
 # not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment
-# for the owner to decide: L11, M4: whether an empty `repository` in the file counts as a source
 exit: 0
 --- started: mise
 -C	<ROOT>\\home	exec	restic	--	restic	--repo	<ROOT>/repository-from-the-environment	snapshots	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<set>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>\\home\\projects\\alpha

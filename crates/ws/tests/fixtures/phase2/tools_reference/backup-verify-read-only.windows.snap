@@ -1,7 +1,7 @@
 # ws "backup" "verify"
 # a restore that leaves read-only files and directories: removed all the same
+# not a native requirement: L14, M4, decided 2026-12-15: the Python makes read-only entries writable, files included, to remove them; natively a file is unlinked without changing its permissions, and only an owned directory is made writable where that is needed
 # not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment
-# for the owner to decide: L14, M4: the Python makes read-only entries writable to remove them; whether the native removal does so inside the tree it owns
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)
