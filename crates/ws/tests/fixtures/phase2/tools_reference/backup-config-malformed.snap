@@ -1,0 +1,5 @@
+# ws "backup" "snapshots"
+# not a native requirement: L21, M4: the Python's TOML parser's own wording; natively the native parser's, status 2 as here
+exit: 2
+--- stderr
+ws: Invalid value (at line 1, column 14)

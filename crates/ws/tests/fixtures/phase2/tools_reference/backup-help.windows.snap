@@ -1,0 +1,22 @@
+# ws "backup" "--help"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+usage: ws backup [-h] {config,init,run,snapshots,ls,restore,check,verify} ...\r
+\r
+Configured restic backups, snapshot browsing and restore checks.\r
+\r
+positional arguments:\r
+  {config,init,run,snapshots,ls,restore,check,verify}\r
+    config              create/open this host's backup preferences\r
+    init                initialize the explicitly configured repository\r
+    run                 back up the configured paths\r
+    snapshots           browse snapshots\r
+    ls                  browse paths in a snapshot\r
+    restore             restore into a new or empty directory\r
+    check               check repository integrity\r
+    verify              restore a snapshot into temporary storage and verify\r
+                        its contents\r
+\r
+options:\r
+  -h, --help            show this help message and exit\r

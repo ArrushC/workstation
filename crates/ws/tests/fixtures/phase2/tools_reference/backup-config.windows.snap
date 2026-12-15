@@ -1,0 +1,18 @@
+# ws "backup" "config"
+# the template written private, then the editor
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+$ ws-test-editor <ROOT>\\cfg\\backup.toml\r
+--- started: ws-test-editor
+<ROOT>\\cfg\\backup.toml	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>\\home\\projects\\alpha
+--- written: cfg/backup.toml
+# Per-host backup settings. No backup runs until you configure and invoke it.
+# Use RESTIC_REPOSITORY / RESTIC_PASSWORD_COMMAND / RESTIC_PASSWORD_FILE, or set
+# repository and password_file below. Keep passwords out of this file.
+# repository = "/path/to/backup-repository"
+# password_file = "~/.config/restic/password"
+# Select the notes, preferences and working directories you want protected.
+paths = []
+# paths = ["~/.nb", "~/.config/workstation", "~/projects/my-project"]
+exclude = ["node_modules", ".venv", "__pycache__"]

@@ -1,0 +1,26 @@
+# ws "backup" "verify"
+# decided 2026-12-15: ws ended alone leaves the tool running and its directory with what was restored; ws neither ends the tool nor removes the directory, and no later run recovers it
+# not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment
+ended by a signal: 1
+--- the stand-in for mise was started with (one argument a line)
+-C
+<ROOT>/home
+exec
+restic
+--
+restic
+--repo
+<ROOT>/repository
+restore
+--target
+<ROOT>/tmp/ws-restore-check-<made up 1>
+--verify
+--
+latest
+--- written: tmp/ws-restore-check-<made up 1>/ (mode 700)
+--- written: tmp/ws-restore-check-<made up 1>/partial (mode: 666 less the umask)
+partly restored
+--- ws returned, after its hang-up
+before the tool would have ended (it waits to be released): it was not waited for
+--- the tool's process when ws returned
+mise: still running

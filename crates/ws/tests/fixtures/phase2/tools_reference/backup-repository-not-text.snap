@@ -1,0 +1,4 @@
+# ws "backup" "snapshots"
+exit: 2
+--- stderr
+ws: backup.toml: repository must be a string

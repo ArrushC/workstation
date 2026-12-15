@@ -1,0 +1,12 @@
+# ws "backup" "restore" "--help"
+exit: 0
+--- stdout
+usage: ws backup restore [-h] --target TARGET [--include INCLUDE] snapshot
+
+positional arguments:
+  snapshot
+
+options:
+  -h, --help         show this help message and exit
+  --target TARGET
+  --include INCLUDE

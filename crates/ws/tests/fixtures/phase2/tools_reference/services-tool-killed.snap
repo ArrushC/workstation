@@ -1,0 +1,15 @@
+# ws "services" "up"
+# not a native requirement: L19, M6: a tool ended by a signal: the Python returns 256 less the signal's number (247 for a kill); natively 128 plus it (137)
+exit: 247
+--- the stand-in for mise was started with (one argument a line)
+exec
+process-compose
+--
+process-compose
+--use-uds
+--unix-socket
+<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.sock
+--log-file
+<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.log
+up
+--- written: state/services/ (mode 700)

@@ -1,0 +1,23 @@
+# ws "backup" "run"
+# not a native requirement: L19, M6: a tool ended by a signal: the Python returns 256 less the signal's number (247 for a kill); natively 128 plus it (137)
+# not a native requirement: L20, M4: the repository is in an argument list; natively it goes to restic in its environment
+exit: 247
+--- the stand-in for mise was started with (one argument a line)
+-C
+<ROOT>/home
+exec
+restic
+--
+restic
+--repo
+<ROOT>/repository
+backup
+--exclude
+node_modules
+--exclude
+.venv
+--exclude
+__pycache__
+--
+<ROOT>/home/notes
+<ROOT>/home/projects/alpha

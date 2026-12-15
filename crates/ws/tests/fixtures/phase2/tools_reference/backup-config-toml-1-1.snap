@@ -1,0 +1,5 @@
+# ws "backup" "snapshots"
+# not a native requirement: L21, M4: the Python reads TOML 1.0 and refuses a TOML 1.1 escape (`\e`); natively the binary reads TOML 1.1 and accepts it, and the difference is documented
+exit: 2
+--- stderr
+ws: Unescaped '\' in a string (at line 1, column 17)

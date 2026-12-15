@@ -1,0 +1,4 @@
+# ws "backup" "run"
+exit: 2
+--- stderr
+ws: select backup paths with ws backup config

@@ -64,6 +64,12 @@ struct Case {
 
 fn nothing(_: &World) {}
 
+/// A world whose PATH is its own stand-ins and nothing of the machine's: what `backup`,
+/// `services` and `debug` need before anything is started (`World::refuse_unless_isolated`).
+fn closed(world: &World) {
+    world.write("only-world-path", "");
+}
+
 /// Three projects under the default root, one of them two levels down; one known only to
 /// the registry; one that zoxide remembers and nothing else does.
 fn projects(world: &World) {
@@ -2936,14 +2942,14 @@ fn which_implementation_answered_can_be_told() {
     assert_eq!(seen.code, 0, "{seen:#?}");
     assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
     // Forwarded: the trap is what answers, with its own exit status.
-    let world = World::build("which", "forwarded", &nothing);
+    let world = World::build("which", "forwarded", &closed);
     let seen = world.binary_alone("zsh", &["backup", "snapshots"]);
     assert_eq!(seen.code, 97, "{seen:#?}");
     let trap = &seen.calls["python-trap"];
     assert!(trap.contains("ws.py\tbackup\tsnapshots"), "{trap}");
     // The Python by itself, for a command only the binary has: it hands it on, and with no
     // pointer in a scratch home that is a refusal. It never looks like an answer.
-    let world = World::build("which", "ported", &nothing);
+    let world = World::build("which", "ported", &closed);
     let seen = world.python(&python, "zsh", &["status", "--json"]);
     assert_eq!(seen.code, 127, "{seen:#?}");
     assert!(seen.err.contains(HANDED_ON), "{seen:#?}");

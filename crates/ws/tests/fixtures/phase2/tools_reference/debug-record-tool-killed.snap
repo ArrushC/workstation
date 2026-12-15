@@ -1,0 +1,6 @@
+# ws "debug" "record" "--" "prog"
+# not a native requirement: L19, M6: a tool ended by a signal: the Python returns 256 less the signal's number (247 for a kill); natively 128 plus it (137)
+exit: 247
+--- the stand-in for rr was started with (one argument a line)
+record
+prog

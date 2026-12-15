@@ -1,0 +1,7 @@
+# ws "backup" "config"
+# an existing file is left as it is
+exit: 0
+--- stdout
+$ ws-test-editor <ROOT>/cfg/backup.toml
+--- started: ws-test-editor
+<ROOT>/cfg/backup.toml	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>/home/projects/alpha

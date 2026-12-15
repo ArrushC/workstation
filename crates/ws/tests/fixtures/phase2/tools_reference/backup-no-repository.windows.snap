@@ -1,0 +1,5 @@
+# ws "backup" "snapshots"
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: choose a repository with ws backup config, or set RESTIC_REPOSITORY\r

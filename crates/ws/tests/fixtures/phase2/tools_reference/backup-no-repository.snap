@@ -1,0 +1,4 @@
+# ws "backup" "snapshots"
+exit: 2
+--- stderr
+ws: choose a repository with ws backup config, or set RESTIC_REPOSITORY

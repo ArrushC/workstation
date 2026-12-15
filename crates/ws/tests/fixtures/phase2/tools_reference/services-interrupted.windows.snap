@@ -1,0 +1,13 @@
+# ws "services" "up"
+# not a native requirement: L18, M6, decided 2026-12-15: the interrupt reaches the tool and ws alike. On Linux the Python gives the tool a quarter of a second (`subprocess.run`) and then kills it; on Windows its wait for the tool is not interrupted, so it waits for the tool to end. Either way it then returns 130, whatever the tool returned. Natively the interrupt is the tool's and ws waits for it: a nonzero status of the tool is kept, and 130 if it returned 0 after the interrupt was observed
+exit: 130
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+\r
+--- started: mise
+exec	process-compose	--	process-compose	--port	<the port of ROOT/home/projects/alpha>	--log-file	<ROOT>\\state\\services\\<the key of ROOT/home/projects/alpha>.log	up	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>\\home\\projects\\alpha
+--- written: state/services/
+--- ws returned, after the interrupt
+once the tool had ended by itself (it ignored the interrupt): it was waited for
+--- the tool's process when ws returned
+mise: ended by itself (at its own limit) before ws returned

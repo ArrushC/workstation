@@ -1,0 +1,6 @@
+# ws "debug" "check"
+# refused on Windows, after parsing
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: rr requires Linux; run ws debug on a Linux host\r

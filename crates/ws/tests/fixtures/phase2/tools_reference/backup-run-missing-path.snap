@@ -1,0 +1,4 @@
+# ws "backup" "run"
+exit: 2
+--- stderr
+ws: backup paths are missing: <ROOT>/home/gone

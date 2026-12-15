@@ -1,0 +1,5 @@
+# ws "debug" "replay"
+# a trace store the person set is passed on to replay
+exit: 0
+--- started: rr
+replay	NO_COLOR=	_RR_TRACE_DIR=<ROOT>/traces	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<set>	cwd=<ROOT>/home/projects/alpha

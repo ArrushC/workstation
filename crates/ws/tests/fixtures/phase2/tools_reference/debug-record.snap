@@ -1,0 +1,4 @@
+# ws "debug" "record" "--" "./prog" "a b" "--flag"
+exit: 0
+--- started: rr
+record	./prog	a b	--flag	NO_COLOR=	_RR_TRACE_DIR=	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<unset>	cwd=<ROOT>/home/projects/alpha

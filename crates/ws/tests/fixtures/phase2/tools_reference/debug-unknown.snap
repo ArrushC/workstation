@@ -1,0 +1,5 @@
+# ws "debug" "bogus"
+exit: 2
+--- stderr
+usage: ws debug [-h] {check,record,replay} ...
+ws debug: error: argument action: invalid choice: 'bogus' (choose from 'check', 'record', 'replay')

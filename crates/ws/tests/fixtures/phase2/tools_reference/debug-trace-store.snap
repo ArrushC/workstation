@@ -1,0 +1,5 @@
+# ws "debug" "record" "--" "prog"
+# a trace store the person set is passed on to record
+exit: 0
+--- started: rr
+record	prog	NO_COLOR=	_RR_TRACE_DIR=<ROOT>/traces	RESTIC_REPOSITORY=<unset>	RESTIC_REPOSITORY_FILE=<unset>	RESTIC_PASSWORD=<unset>	RESTIC_PASSWORD_FILE=<unset>	RESTIC_PASSWORD_COMMAND=<unset>	PC_PORT_NUM=<unset>	_RR_TRACE_DIR=<set>	cwd=<ROOT>/home/projects/alpha

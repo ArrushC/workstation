@@ -3,7 +3,13 @@
 //!
 //! - appends one line per call to `<name>.calls`: its arguments, tab-separated, then for each
 //!   variable named in `WSFAKE_RECORD_ENV` (comma-separated) `\tNAME=value`;
-//!   and with `WSFAKE_RECORD_CWD` set, `\tcwd=<the directory it was started in>`;
+//!   and with `WSFAKE_RECORD_CWD` set, `\tcwd=<the directory it was started in>`; for each
+//!   variable named in `WSFAKE_RECORD_PRESENCE`, `\tNAME=<set>`, `<empty>` or `<unset>`, and
+//!   never its value (a credential's presence is recorded, not the credential). With
+//!   `WSFAKE_ESCAPE` set, a backslash, tab, line feed or carriage return inside an
+//!   argument, a value or the directory is written `\\`, `\t`, `\n` or `\r`, so that where
+//!   one argument ends is never in doubt (without it they are written as they are, as the
+//!   records made before stage 2.6a were);
 //! - prints `<name>.stdout` if that file exists;
 //! - exits with the number in `<name>.exit` (any 32-bit status), or 0;
 //! - or, when `<name>.rules` exists, answers by what it was asked: each line is
@@ -11,6 +17,24 @@
 //!   decides the file printed (relative to `WSFAKE_DIR`; empty for none) and the exit status.
 //!   Two more fields may follow: a file whose content goes to stderr, and milliseconds to
 //!   wait before answering (a program that is slow, or that does not answer in time).
+//!
+//! Before it answers, when `<name>.tree` exists and it was given `--target <directory>` inside
+//! its own world (the directory above `WSFAKE_DIR`; anywhere else it makes nothing and says
+//! so): the directory is made, with any parent it lacks (as restic 0.20's `restore` does, by
+//! its source), and each line `path<TAB>file|dir<TAB>mode` (octal) is made under it, or
+//! `path<TAB>hardlink<TAB>other` a hard link to `other` (a path under the world), the modes
+//! set last, deepest first, so that a read-only directory can still be filled (on Windows a
+//! mode without the owner's write bit makes a file read-only, and directories are left as
+//! they are). That is a restore that leaves read-only files behind. What it made is
+//! appended to `<name>.made`, a line each (`path<TAB>kind<TAB>mode`), so a test can show it
+//! was there even when it is gone afterwards.
+//!
+//! Before it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
+//! interrupt), makes the file `ready` beside `WSFAKE_DIR`'s world (`work/ready`) and waits
+//! for `work/stop`, or for as many seconds as `<name>.deaf` holds (30 when it holds none);
+//! it then writes `<name>.ended` (`released`, or `at its own limit`) and goes on to answer.
+//! A stand-in that is killed while it waits never writes `<name>.ended`. (Linux tests use
+//! the test's own workload for this.)
 //!
 //! Before it answers, when `<name>.spawn` exists: each line is a program and its arguments,
 //! tab-separated, started with no stream of this one's and not waited for (a program that
@@ -48,8 +72,10 @@
 //! Named `wsconsole` (Windows), it is something else: the controlled helper of a test that
 //! interrupts a program in a console of the test's own (`wsconsole <ready-file> <seconds>
 //! -- <program> <args…>`). Started by the test in a new console without a window, it
-//! starts the program in that console, then makes itself ignore Ctrl-C (after the start,
-//! so the program does not inherit that), waits for the ready file, sends Ctrl-C to its
+//! starts the program in that console with Ctrl-C processed as a console processes it (a
+//! process started from a CI runner can have Ctrl-C ignored, which its children inherit:
+//! it is turned back on before the program is started), then makes itself ignore Ctrl-C
+//! (after the start, so the program does not inherit that), waits for the ready file, sends Ctrl-C to its
 //! console (every process in it, and nothing outside it: the test's own console is
 //! another), and ends with the program's status; a program still running after `seconds`
 //! is ended through the handle it was started with, and the status is 99.
@@ -73,16 +99,36 @@ fn main() -> ExitCode {
         return ExitCode::from(99);
     };
 
-    let mut line = args.collect::<Vec<_>>().join("\t");
+    let escape = std::env::var_os("WSFAKE_ESCAPE").is_some();
+    let shown = |text: &str| -> String {
+        if !escape {
+            return text.to_string();
+        }
+        text.replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    };
+    let mut line = args.map(|arg| shown(&arg)).collect::<Vec<_>>().join("\t");
     if let Ok(names) = std::env::var("WSFAKE_RECORD_ENV") {
         for var in names.split(',').filter(|v| !v.is_empty()) {
             let value = std::env::var(var).unwrap_or_default();
-            line.push_str(&format!("\t{var}={value}"));
+            line.push_str(&format!("\t{var}={}", shown(&value)));
+        }
+    }
+    if let Ok(names) = std::env::var("WSFAKE_RECORD_PRESENCE") {
+        for var in names.split(',').filter(|v| !v.is_empty()) {
+            let presence = match std::env::var_os(var) {
+                None => "<unset>",
+                Some(value) if value.is_empty() => "<empty>",
+                Some(_) => "<set>",
+            };
+            line.push_str(&format!("\t{var}={presence}"));
         }
     }
     if std::env::var_os("WSFAKE_RECORD_CWD").is_some() {
         let here = std::env::current_dir().unwrap_or_default();
-        line.push_str(&format!("\tcwd={}", here.display()));
+        line.push_str(&format!("\tcwd={}", shown(&here.display().to_string())));
     }
     line.push('\n');
     let record = dir.join(format!("{name}.calls"));
@@ -94,6 +140,29 @@ fn main() -> ExitCode {
         .open(&record);
     if let Ok(mut calls) = calls {
         let _ = calls.write_all(line.as_bytes());
+    }
+
+    if let Ok(tree) = std::fs::read_to_string(dir.join(format!("{name}.tree"))) {
+        let given: Vec<String> = std::env::args().collect();
+        if let Some(at) = given.iter().position(|arg| arg == "--target")
+            && let Some(target) = given.get(at + 1)
+        {
+            let world = dir
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default();
+            let made = if inside(&world, std::path::Path::new(target)) {
+                make_tree(&world, std::path::Path::new(target), &tree)
+            } else {
+                format!("{target}\t(outside this world: nothing made)\n")
+            };
+            append(dir.join(format!("{name}.made")), &made);
+        }
+    }
+
+    #[cfg(windows)]
+    if dir.join(format!("{name}.deaf")).exists() {
+        deaf(&dir, &name);
     }
 
     if let Ok(spawns) = std::fs::read_to_string(dir.join(format!("{name}.spawn"))) {
@@ -183,6 +252,130 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(_) => std::process::exit(code),
     }
+}
+
+/// Make what a `.tree` file lists under `target` (see the module's description).
+/// Ignore Ctrl-C, say it is ready, wait to be released (or 30 seconds), say it ended.
+#[cfg(windows)]
+fn deaf(dir: &std::path::Path, name: &str) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: a null handler with TRUE: this process ignores Ctrl-C from here on.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 1) };
+    let work = dir.parent().unwrap_or(dir).join("work");
+    let _ = std::fs::create_dir_all(&work);
+    let _ = std::fs::write(work.join("ready"), "");
+    let limit = std::fs::read_to_string(dir.join(format!("{name}.deaf")))
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .unwrap_or(30);
+    let began = std::time::Instant::now();
+    let released = loop {
+        if work.join("stop").exists() {
+            break true;
+        }
+        if began.elapsed() >= std::time::Duration::from_secs(limit) {
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let said = if released {
+        "released"
+    } else {
+        "at its own limit"
+    };
+    let _ = std::fs::write(dir.join(format!("{name}.ended")), said);
+}
+
+/// Whether `path` is inside `world`, links followed: its nearest existing ancestor, with its
+/// links resolved, is under the world's own resolved path, and nothing after it climbs out.
+fn inside(world: &std::path::Path, path: &std::path::Path) -> bool {
+    let Ok(world) = world.canonicalize() else {
+        return false;
+    };
+    if path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return false;
+    }
+    let mut existing = path;
+    loop {
+        if let Ok(real) = existing.canonicalize() {
+            return real.starts_with(&world);
+        }
+        match existing.parent() {
+            Some(parent) => existing = parent,
+            None => return false,
+        }
+    }
+}
+
+fn make_tree(world: &std::path::Path, target: &std::path::Path, tree: &str) -> String {
+    let _ = std::fs::create_dir_all(target);
+    let mut made = String::new();
+    let mut modes = Vec::new();
+    for line in tree.lines() {
+        let mut fields = line.split('\t');
+        let (Some(path), Some(kind), Some(mode)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let at = target.join(path);
+        if !inside(world, &at) {
+            made.push_str(&format!(
+                "{}\t(outside this world: not made)\n",
+                at.display()
+            ));
+            continue;
+        }
+        if let Some(parent) = at.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let done = match kind {
+            "dir" => std::fs::create_dir_all(&at),
+            "hardlink" if inside(world, &world.join(mode.trim())) => {
+                std::fs::hard_link(world.join(mode.trim()), &at)
+            }
+            "hardlink" => Err(std::io::Error::other(
+                "the linked file is outside this world",
+            )),
+            _ => std::fs::write(&at, format!("restored {path}\n")),
+        };
+        made.push_str(&format!(
+            "{}\t{kind}\t{}\t{}\n",
+            at.display(),
+            mode.trim(),
+            if done.is_ok() { "made" } else { "not made" }
+        ));
+        if kind != "hardlink"
+            && let Ok(mode) = u32::from_str_radix(mode.trim(), 8)
+        {
+            modes.push((at, kind == "dir", mode));
+        }
+    }
+    // Deepest first, so a directory made read-only does not stop what is under it.
+    modes.sort_by_key(|(at, _, _)| std::cmp::Reverse(at.components().count()));
+    for (at, directory, mode) in modes {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = directory;
+            let _ = std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode));
+        }
+        #[cfg(not(unix))]
+        if !directory
+            && mode & 0o200 == 0
+            && let Ok(meta) = std::fs::metadata(&at)
+        {
+            let mut permissions = meta.permissions();
+            permissions.set_readonly(true);
+            let _ = std::fs::set_permissions(&at, permissions);
+        }
+    }
+    made
 }
 
 fn append(file: PathBuf, text: &str) {
@@ -326,6 +519,9 @@ fn console(args: Vec<String>) -> ExitCode {
     }
     let limit = std::time::Duration::from_secs(seconds.parse().unwrap_or(30));
     let began = std::time::Instant::now();
+    // SAFETY: a null handler with FALSE: Ctrl-C is processed again, and the program started
+    // next inherits that, as one started at a person's console would have it.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
     let mut child = match std::process::Command::new(program).args(rest).spawn() {
         Ok(child) => child,
         Err(error) => {

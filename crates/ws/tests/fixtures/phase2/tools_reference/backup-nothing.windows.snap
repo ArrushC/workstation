@@ -1,0 +1,6 @@
+# ws "backup"
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+usage: ws backup [-h] {config,init,run,snapshots,ls,restore,check,verify} ...\r
+ws backup: error: the following arguments are required: action\r

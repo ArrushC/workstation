@@ -1,0 +1,9 @@
+# ws "backup" "run" "--help"
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+usage: ws backup run [-h] [--dry-run]\r
+\r
+options:\r
+  -h, --help  show this help message and exit\r
+  --dry-run\r

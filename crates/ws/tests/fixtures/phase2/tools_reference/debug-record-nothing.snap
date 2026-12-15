@@ -1,0 +1,4 @@
+# ws "debug" "record"
+exit: 2
+--- stderr
+ws: usage: ws debug record -- <program> [arguments...]

@@ -1,0 +1,7 @@
+# ws "services" "up"
+# not a native requirement: L16, M5: a directory whose path is not UTF-8 stops the Python; natively refused
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udcff' in position <n>: surrogates not allowed

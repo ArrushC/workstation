@@ -1,0 +1,6 @@
+# ws "backup" "snapshots"
+# not a native requirement: decided 2026-12-15: the system's error as the Python words it (`[Errno N]`, a temporary file's name) is not held; the refusal, its relevant information, its order and status 2 are
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: [Errno 13] Permission denied: '<ROOT>\\\\cfg\\\\backup.toml'\r

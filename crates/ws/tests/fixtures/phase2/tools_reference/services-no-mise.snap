@@ -1,0 +1,4 @@
+# ws "services" "up"
+# not a native requirement: L19, M6: mise missing is 127 and nothing said; natively a program that cannot be started is said, with 127
+exit: 127
+--- written: state/services/ (mode 700)

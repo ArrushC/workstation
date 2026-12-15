@@ -1,0 +1,19 @@
+# ws "services" "up"
+# not a native requirement: decided 2026-12-15: natively `ws services` hands over to process-compose by exec on Unix, so a signal to that pid reaches the tool itself: there is no separate ws parent
+ended by a signal: 1
+--- the stand-in for mise was started with (one argument a line)
+exec
+process-compose
+--
+process-compose
+--use-uds
+--unix-socket
+<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.sock
+--log-file
+<ROOT>/state/services/<the key of ROOT/home/projects/alpha>.log
+up
+--- written: state/services/ (mode 700)
+--- ws returned, after its hang-up
+before the tool would have ended (it waits to be released): it was not waited for
+--- the tool's process when ws returned
+mise: still running

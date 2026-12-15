@@ -1,0 +1,13 @@
+# ws "debug" "--help"
+exit: 0
+--- stdout
+usage: ws debug [-h] {check,record,replay} ...
+
+Linux rr record/replay debugging. rr owns its trace store.
+
+positional arguments:
+  {check,record,replay}
+  args
+
+options:
+  -h, --help            show this help message and exit
