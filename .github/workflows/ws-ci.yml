@@ -106,6 +106,27 @@ jobs:
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
       - run: cargo test --workspace --locked --no-fail-fast
+      # TEMPORARY (stage 2.6a, step 0; removed before the pull request is presented): the
+      # Windows records of tests/tools_reference.rs, written by the Python on this runner,
+      # twice, compared, then checked without the variable, and uploaded.
+      - name: TEMPORARY the Windows records of tools_reference
+        if: always() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=crates/ws/tests/fixtures/phase2/tools_reference
+          one='the_python_does_as_its_records_say'
+          WS_BLESS_TOOLS_REFERENCE=1 cargo test -p ws --locked --test tools_reference "$one"
+          mkdir first && cp "$dir"/*.windows.snap first/
+          WS_BLESS_TOOLS_REFERENCE=1 cargo test -p ws --locked --test tools_reference "$one"
+          for f in first/*; do cmp "$f" "$dir/$(basename "$f")"; done
+          ls first | wc -l
+          cargo test -p ws --locked --test tools_reference
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: tools-reference-windows
+          path: crates/ws/tests/fixtures/phase2/tools_reference/*.windows.snap
       # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
       # binary just built: the Python has no copy of a native command, so the tests that run
       # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
