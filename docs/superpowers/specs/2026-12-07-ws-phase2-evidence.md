@@ -6278,7 +6278,7 @@ the kernel's release and (RHEL) `getconf CLK_TCK`.
 | RHEL 8.10 | 4.18 | readable | 52 | 100 |
 
 Read from source, not run: Python 3.14.8's `subprocess.run` gives a child a quarter of a
-second after Ctrl-C (`communicate`, `_sigint_wait_secs = 0.25`) and then calls
+second after Ctrl-C (with nothing captured, `wait`; `_sigint_wait_secs = 0.25`) and then calls
 `process.kill()` (`subprocess.py`, `run`'s bare `except`), which is how the Python's `backup`,
 `services` and `debug` end restic, process-compose and rr when interrupted.
 

@@ -1859,9 +1859,12 @@ Added, each a function in an existing module, not a framework:
    listed. This is the "shared validated native workspace execution path".
 2. `process::run_and_wait(command) -> ExitCode`: `hand_over`'s Windows supervision, but it
    returns, for the two commands that must do something after the tool ends (`backup
-   verify` removes its directory; `debug check` replays after recording). On Unix `ws`
-   ignores the interrupt while it waits and the child receives it from the terminal, as the
-   Python bridge (`core.native`) does; the child is never ended by `ws`. (The records'
+   verify` removes its directory; `debug check` replays after recording). On Unix, while it
+   waits, `ws` takes the interrupt with a handler that does nothing and puts the previous
+   one back afterwards, as the Python bridge does (`core._hold_interrupt`). Never by
+   ignoring it (`SIG_IGN`): an ignored interrupt is inherited by the child, which would then
+   not be interrupted at all. The child receives it from the terminal and is never ended by
+   `ws`; a test holds that the child is interrupted. (The records'
    supervisor in `records/supervise.rs` captures output through a pipe and is not for
    tools that need the terminal.)
 3. `fs::remove_tree(path)`: removes a directory `ws` made, never following a link or
@@ -1876,7 +1879,10 @@ Added, each a function in an existing module, not a framework:
 6. A directory's identity (D): Unix device and inode from `std`; Windows
    `GetFileInformationByHandleEx` with `FileIdInfo` (volume serial and 128-bit file id), on
    a handle opened for the directory itself (`std`'s volume serial and file index accessors
-   are unstable).
+   are unstable). Where `FileIdInfo` is not supported (FAT and exFAT, which removable
+   drives often use), `GetFileInformationByHandle`'s volume serial and 64-bit file index
+   instead; if neither can be read the pick is refused and the reason said (L8), so such a
+   project can still be opened with `ws open`.
 7. Supervisor identity in `records/live.rs` and the record writer (E).
 
 Modules: `workspace/resume.rs` (with `notes.rs`), and `workflows/backup.rs`,
@@ -2053,14 +2059,23 @@ others (an added key; L4).
 
 **The accepted references this touches**, none of them rewritten:
 
-- Thirty-four accepted cases seed a record from before whose pid is the test's own live
-  process: the `several` world's record 6 (32 cases), `rerun-of-one-that-is-running` and
-  `resume-reads-the-runs`. Where they show that record's state, `running` becomes
-  `unverified`. They stay held to their records with exactly that difference marked
-  (`rust_expectation`), so every other byte is still held.
-- The 93 transcripts that show a run record being written (`runs start` and `rerun` in 78
-  of them) would show the new member in a new record. The comparison checks the member's
-  form and leaves it out before comparing, a rule stated in step 0b.
+- Eighteen accepted cases (36 transcripts, Linux and Windows) show a record from before
+  whose pid is the test's own live process as `running`: `list`, `list-damaged`,
+  `list-query-as-json-escapes-it`, `list-query-empty`, `no-action`, `show-running`, the
+  eleven picker cases (`picker-an-answer-never-offered`, `-another-key`, `-cancel`,
+  `-enter`, `-latest-never-offered`, `-list-at-a-terminal`, `-no-key-line`,
+  `-nothing-matches`, `-rerun`, `-terminal-without-fzf`, `-two-rows`) and
+  `resume-reads-the-runs` (its `running` list). Under L4 that word becomes `unverified`
+  (and `resume`'s id moves to its `unverified` list). They stay held to their records with
+  exactly that difference marked (`rust_expectation`), so every other byte is still held.
+  (Found by reading every transcript for a computed state, not only the cases' names: the
+  other cases built on the same worlds echo the record's own `status`, which does not
+  change, and stay required as they are. Five `pid-*` cases also show `running`, for a
+  value that is no pid; they are marked already, 2.5's decision N.4, and are unchanged.)
+- The 93 transcripts that show a run record being written (78 of them `start` or `rerun`
+  cases by name) would show the new member in a new record. The comparison checks the
+  member's form and leaves it out before comparing: a relaxation of those comparisons, for
+  that member only, which is the owner's to decide with the schema (L3).
 - `held-running-then-finished` stays required as it is: its record is written by the new
   binary, verified, and reads `running` and then finished.
 - L7's search change affects only new records (old ones have no member).
@@ -2104,7 +2119,10 @@ directory removed); the exit statuses (restic's; 2 for every refusal of its own)
 
 - **A repository named in the file and in `RESTIC_REPOSITORY` (or `_FILE`).** The file wins
   silently today. Proposed: refused when both are set, naming the two sources and never
-  their values (L11).
+  their values (L11). The environment's sources are restic's repository variables,
+  `RESTIC_REPOSITORY` and `RESTIC_REPOSITORY_FILE` as its documentation gives them (any
+  other the pinned 0.20 has is found from its documentation in step 0; no real restic is
+  run).
 - **The repository in the argument list.** Today `--repo <repository>` is passed whenever
   the repository came from the file *or* from `RESTIC_REPOSITORY`, so a URL's user
   information is visible to every local user in the process list, as is the password
@@ -2114,8 +2132,8 @@ directory removed); the exit statuses (restic's; 2 for every refusal of its own)
 - **A relative path in `paths`** is resolved against wherever `ws backup run` is started.
   Proposed: refused (L12).
 - **`restore --target`.** Today it is resolved through links before the emptiness check, so
-  a link to an empty directory elsewhere restores there, and restic creates any missing
-  parents. Proposed (L13): a target whose final component is a symbolic link, junction or
+  a link to an empty directory elsewhere restores there, and missing parents are left to
+  restic (which creates them, by its documentation; not observed here). Proposed (L13): a target whose final component is a symbolic link, junction or
   other reparse point is refused; links further up the path are allowed (home directories
   are often links) and the resolved target is said before restic starts; when the target is
   absent its parent must exist and `ws` creates the target itself (0700, exclusively), so
@@ -2137,8 +2155,8 @@ directory removed); the exit statuses (restic's; 2 for every refusal of its own)
   `/tmp`) can exhaust it; `--include` limits the restore. The location stays the system's
   temporary directory unless L14 says otherwise.
 - **An interrupt** (L18). The Python's `subprocess.run`, on Ctrl-C, gives the tool a
-  quarter of a second and then kills it (`subprocess.py` 3.14: `communicate` waits
-  `_sigint_wait_secs` = 0.25, then `run` calls `process.kill()`). Restic interrupted that
+  quarter of a second and then kills it (`subprocess.py` 3.14: with nothing captured,
+  `wait` gives it `_sigint_wait_secs` = 0.25, then `run` calls `process.kill()`). Restic interrupted that
   way can leave its repository lock behind. Proposed: the interrupt is the tool's alone,
   `ws` waits for it to finish and returns its status, and never ends it.
 - **Statuses** (L19). A tool ended by a signal: the Python returned the negative status,
@@ -2284,8 +2302,8 @@ and the guard (B); `core.PORTED` at 2.6c; the gate's tests in `checkrepo.rs` tha
 |---|---|---|
 | L1 | Releases | two: 0.1.18 (`services`, `debug`, `backup`), 0.1.19 (`resume`, identity); or one 0.1.18 |
 | L2 | Step 0 | two PRs (0a before 2.6a, 0b before 2.6b); or one for all four |
-| L3 | Record schema | the optional `supervisor` member of E, written by new binaries only |
-| L4 | A record from before with its pid alive | `unverified`, never `running`, in `runs list`, `show` and `search`; out of `resume`'s `running` list and `jobs=N`, in a new `unverified` key of its JSON; the 34 accepted cases this touches marked, not rewritten |
+| L3 | Record schema | the optional `supervisor` member of E, written by new binaries only; in the 93 accepted transcripts that show a record written, the member's form checked and the member left out of the comparison |
+| L4 | A record from before with its pid alive | `unverified`, never `running`, in `runs list`, `show` and `search`; out of `resume`'s `running` list and `jobs=N`, in a new `unverified` key of its JSON; the 18 accepted cases (36 transcripts) this touches marked, not rewritten |
 | L5 | Permission denied when asking | unknown (0.1.17 and the Python on Unix: running) |
 | L6 | Host identity | the host name and the `system` member; no machine id recorded |
 | L7 | The new member and search | left out of what `runs search` and `list <words>` match; shown whole by `list --json` and `show` |
