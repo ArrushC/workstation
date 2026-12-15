@@ -1750,6 +1750,444 @@ no release, pin, deployment or change to a release input; the production binary 
   evidence, "Registry interoperability"). No lock protocol and no registry schema
   change before that point.
 
+### 2.6: the plan (presented to the owner for decision, 2026-12-15; **planning only**: no reference PR and no production code until it is accepted)
+
+The owner accepted stage 2.5c and authorised planning stage 2.6 (2026-12-15). They set its
+terms: reuse the native infrastructure that already exists and build no parallel framework;
+a project picked in `resume` goes straight into the validated open path; stronger
+supervisor identity; preserve historical data; a step 0 reference PR before any
+implementation; the approval boundaries through to 2.8. This section answers those terms.
+Every behaviour described here is from reading the code at `b94f58a8`; "measured" means
+run, and nothing here was run against a real host, session, repository, service or trace.
+The decisions that are the owner's are in L.
+
+It supersedes the outline above where the two differ: `ws services` has no subcommands of
+its own (everything after it goes to process-compose), and 2.5's Python was removed by
+2.5c, not here.
+
+#### A. What is left in Python, and who depends on it
+
+`scripts/ws/wslib` has 1,229 lines. The binary forwards four commands to it
+(`cli.rs` `FORWARDED`); nothing else in the repository runs them in Python (no task, hook,
+configuration or dotfile; `actions.toml` names them as `ws …`, which reaches the binary).
+
+| Module | Lines | Holds | Called by |
+|---|---|---|---|
+| `resume.py` | 168 | `main`, `rows`, `_runs`, `note_path`, `_open`, `_word_for`, `_open_picked` | `cli` |
+| `backup.py` | 109 | `TEMPLATE`, `settings`, `restic`, `main` | `cli` |
+| `workflows.py` | 54 | `main` (`services` and `debug`) | `cli` |
+| `workspace.py` | 315 | `Project`, `session_name`, `toplevel`, `describe`, `discover`, `resolve`, `load_registry`, `remember`, `sessions`, `mux`, `hc_name`, preferences | `resume` (all of it), `workflows` (`toplevel`) |
+| `history.py` | 67 | `root`, `records`, `running`, `pid_of` | `resume` |
+| `ui.py` | 87 | `fzf`, `Pick` (`resume`); `edit`, `editor_argv` (`backup config`); `choose` (no caller) | `resume`, `backup` |
+| `core.py` | 339 | the bridge to the binary (`BINARY`, `BINARY_NATIVE`, `DEPTH`, `PORTED`, `UPDATE`, `MAX_DEPTH`, `pointer`, `owned`, `native`, the interrupt hold, `die`, `IS_WINDOWS`); and helpers whose only callers are the five modules above (`home`, `repo` with `WS_DIR`, `state_dir`, `config_dir`, `expand`, `tilde`, `which`, `run`, `mise_argv`, `atomic_write`, `private_dir`, `now_iso`, `paint` with `color_on`, `interactive`, `shell_join`); and three with no caller at all (`read_bytes`, `stamp`, `OS`) | every module |
+| `cli.py` | 89 | `route`, `SUBCOMMANDS`, `COMPLETED`, `ROUTES`, the hand-over and the branches for the four | `ws.py` |
+| `ws.py` | 33 | the entry, its 3.6 check | shells from before stage 9.1 |
+
+**The cleanup boundary.** Once the four are native, released, deployed and accepted, a
+repository-only cleanup (L, "2.6c") deletes `resume.py`, `backup.py`, `workflows.py`,
+`workspace.py`, `history.py` and `ui.py`, the branches in `cli.py`, and every `core`
+helper whose callers have gone; it puts the four names in `PORTED`. What stays is what
+stage 2.8 removes: `ws.py`, `cli.py`'s route and hand-over, and `core.py`'s bridge, so that
+a shell from before stage 9.1 still reaches the binary. `SUBCOMMANDS` and `COMPLETED` keep
+every name. The binary's `FORWARDED` is empty from the release that makes the last of the
+four native, so the gate's forwarding-target check has nothing left to check
+(`checkrepo.rs:832`); stage 2.7 then removes the forwarding machinery itself (0.2.0).
+
+**The registry writer that goes.** The only Python writer of `workspaces.json` is
+`workspace.remember` (`workspace.py:158`), and its only caller is `ws resume --note`
+(`resume.py:144`). It reads the registry leniently (`load_registry`: a damaged file reads
+as empty), sets one entry and replaces the whole file: no look-again, no retry, no refusal.
+**So today `ws resume --note` can replace a damaged registry with a single entry.** The
+native writer (`registry.rs:292`) refuses a damaged, unknown-version or unknown-member
+registry and never takes a name recorded for another directory. With native `resume`
+deployed, no Python writes the registry; with 2.6c, no Python that could is left. The
+registry-locking follow-up (L, "2.6d") then has one writer to serialise.
+
+#### B. What the native code reuses, and the few pieces it adds
+
+Reused as it is (`file:line` at `b94f58a8`):
+
+- **Workspace.** `discover::discover` (`discover.rs:656`; the Python's order: zoxide,
+  roots, the registry, linked worktrees, the checkout), `describe` (`:576`), `toplevel`
+  (`:520`), `project_root` and the markers (`:548`, `:22`), `identity::of` and
+  `session_name` (`identity.rs:303`, `:69`: the same names, so the same notes files and
+  registry entries), `sessions::query` (`sessions.rs:192`, `Known` or `Unknown`),
+  `sessions::mux` (`:48`), the resolver `ws open` uses (`open.rs:388`), `gather`
+  (`open.rs:520`), `plan::validate` (`plan.rs:431`), `execute::carry_out` (`execute.rs:82`).
+- **Registry.** `registry::load` (`registry.rs:261`) and `record` (`:350`).
+- **Records.** `store::entries`, `readable`, `read_at` (`store.rs:234`, `:340`, `:311`), and
+  `runs::running` with `live` (`runs.rs:117`, `live.rs`).
+- **Processes.** `process::mise_argv` (`process.rs:16`: `mise -C <home> …`), `which`,
+  `hand_over` (`:71`: exec on Unix; on Windows the Ctrl-C hand-off and the kill-on-close
+  job), `exit_code` (128 plus the signal), `catalog::run_within` (`catalog.rs:864`: a
+  bounded, captured run), `supervise` for anything that must outlive an interrupt.
+- **UI.** `ui::fzf_row` (`ui.rs:67`: numbered rows, only an offered row read back),
+  `ui::edit` and `editor_argv` (`:433`, `:396`), `term::interactive` (`WS_NONINTERACTIVE`),
+  `handback` (`WS_OUT`).
+- **Files.** `paths::state_dir`, `config_dir`, `home`; `discover::expand`;
+  `fs::private_dir`, `atomic_write`, `PRIVATE`, `fingerprint`, `Scratch` (0700, removed on
+  drop); `core::json` (Python's `json.dumps` bytes).
+- **Parsing.** The argparse procedure of `records/args.rs` (a table-driven engine with
+  subcommands, `REMAINDER`, fixed 80-column help), held to the Python by recorded answers.
+
+Added, each a function in an existing module, not a framework:
+
+1. `open::open_project(project, asked, prefs, open) -> ExitCode`: gather, validate,
+   execute, hand back. `open::run` is changed to call it after choosing (a pure
+   extraction, held by the 2.4b references), and `resume` calls it with the project it
+   listed. This is the "shared validated native workspace execution path".
+2. `process::run_and_wait(command) -> ExitCode`: `hand_over`'s Windows supervision, but it
+   returns, for the two commands that must do something after the tool ends (`backup
+   verify` removes its directory; `debug check` replays after recording). On Unix it waits
+   with the interrupt left to the child, as `supervise` does.
+3. The argparse engine moved from `records/args.rs` to `core/argparse.rs` unchanged (`runs`
+   and `bench` stay held to their 17,541 recorded lines), with tables for `resume`,
+   `backup` and `debug`. `services` keeps its hand-written help (the Python has no parser).
+4. `workspace/notes.rs`: a note's path, read and atomic write.
+5. Supervisor identity in `records/live.rs` and the record writer (E).
+
+Modules: `workspace/resume.rs` (with `notes.rs`), and `workflows/backup.rs`,
+`workflows/services.rs`, `workflows/debug.rs`, as section 3 of this plan laid out.
+No new crate: the Windows calls (`GetProcessTimes`, `GetCurrentProcess`) are declared by
+hand, as `live.rs` and `context.rs` already do.
+
+#### C. Order, and how the releases are divided
+
+Recommended (decision L1):
+
+No two of these boundaries are merged: each release has its own review, pin approval,
+deployment and manual acceptance by the owner, and each cleanup follows an acceptance.
+
+| Step | What | Boundary |
+|---|---|---|
+| 2.6 plan | this section | the owner's decisions |
+| 2.6a step 0 | references for `services`, `debug`, `backup` (I) | the owner accepts them |
+| 2.6a | the three, native; one independent review | **0.1.18**: release, pin approval, deployment, the owner's acceptance |
+| 2.6b step 0 | references for `resume` and for liveness (I) | the owner accepts them |
+| 2.6b | `resume` native; supervisor identity in records (D, E) | **0.1.19**: as above |
+| 2.6c | the Python of all four removed (A), repository only | the owner's merge |
+| 2.6d | registry read-modify-write serialised by a lock; concurrent writers lose nothing | **0.1.20**: as above (a production change) |
+| 2.7 | the binary forwards nothing | **0.2.0** |
+| 2.8a, 2.8b | `ws.py` a notice, then gone | as section 2.8 |
+
+Why two releases: the three thin commands have no open design questions and little risk;
+`resume` carries the identity design, a possible record-schema extension and the workspace
+execution path. Splitting lets the three be accepted without waiting on those decisions,
+and keeps each review and each manual acceptance small. The cost is one more release,
+deployment and acceptance. The alternative is the provisional single 0.1.18 with all four
+and one step 0; the content of D to I is the same either way. Within each part the order
+is smallest first: `debug`, `services`, `backup`; then `open_project`'s extraction, the
+listing and JSON, notes, the picker and openings, then identity.
+
+#### D. Native `resume`
+
+**What it does now** (`resume.py`), to be kept unless L says otherwise:
+
+- Precedence: `--note` (on the named project, else the worktree around the current
+  directory, else the directory), then an explicit project, then the list.
+- An explicit project is `ws open [--cd] [--tab] -- <word>`: one resolution by `ws open`'s
+  rules. Natively: `open::run` with that word, in the same process (no hand-over, no
+  second lookup).
+- The rows: every discovered project, plus the worktree (or directory) around each usable
+  run record's `cwd`; for each, the runs whose `cwd` lies under it (by path components),
+  the later of the registry's `opened` and the newest such run's `started` (text only),
+  the note, `git -C <path> status --porcelain` within 3 s (dirty when it prints anything;
+  a missing git or a time-out is clean), the session state (`hc ls --json` or `zellij
+  list-sessions`), the newest related run with an exit code other than 0 or null, and the
+  running ones. Sorted by that time, newest first, stably.
+- `--json`: those rows as Python's `json.dumps(indent=2)` writes them (keys `path`,
+  `label`, `session`, `branch`, `dirty`, `opened`, `note`, `failed_run`, `running`).
+- Otherwise lines `path<TAB>label  branch[*]  session  opened  jobs=N  failed=ID|-
+  note` (newlines in a note as spaces), or "No recent projects. Open one with ws open
+  <path>."; then, when `pueue` is on PATH, a blank line, "Queued jobs (pueue):" and
+  `pueue status` on the terminal within 5 s. With a terminal, fzf and no `--list`, the
+  picker instead (prompt `resume>`, its header), and no queue.
+- A pick: exactly one offered row, still a directory, opened. Cancelled: nothing, 0.
+  Anything else: refused, 1, nothing opened.
+- `--note TEXT`: resolved by the general resolver (an exact name, else a unique partial
+  match, else a directory, else zoxide); none or several: "project not found or ambiguous;
+  give its path", 2. Written as UTF-8 to `<state>/notes/<session>.txt` (directory 0700,
+  file 0600, atomically; an empty note leaves an empty file), the registry's `opened`
+  updated (`remember`), "Note saved for <label>".
+
+**The picked project, directly** (the owner's requirement, 2026-12-13): each row holds
+the `Project` it was built from and the identity of its directory when listed (device and
+inode on Unix; volume serial and file index on Windows). A pick is the row's number
+(`fzf_row`). Before anything is opened the directory is looked at again: still a
+directory, the same identity; otherwise refused (L8). Then `open_project(&row.project,
+None, &prefs, &Open { cd, tab, .. })`: `gather` derives the session from that project,
+`validate` decides, `carry_out` acts. No word, session name or enclosing-root lookup is
+made, so stage 2.4c's window (`_word_for` naming the row, then `ws open` resolving that
+word again) is gone, and so is `_word_for`'s refusal of a directory inside another
+worktree whose name is not unique. Every guarantee of `validate` and `carry_out` applies
+unchanged: a live session without a registry entry for this directory is refused,
+herdr-core is addressed only by address, unknown is never permission.
+
+**Historical data.** Notes keep their paths (the same session names) and bytes; the
+registry is read by `registry::load` and written only by `registry::record`, which never
+rewrites a damaged or unfamiliar file (L7). Nothing converts or rewrites a note, a record
+or the registry on reading.
+
+**Where the Python was unsafe or fragile** (each recorded in step 0, decided in L): a note
+that is not UTF-8, unreadable, or a directory stopped `resume` with a traceback; a damaged
+registry read as empty, and `--note` then replaced it; `exit_code: true` counted as a
+failure and `"0"` too; a session tool's failure read as "no sessions"; `--note` text that
+is not Unicode stopped it.
+
+#### E. Supervisor identity
+
+**What 0.1.17 records** (`runs.rs:494`): `pid` is the supervisor's own (`ws runs start`,
+which waits for the command), written with `status: running` before the command starts.
+Readers ask whether a process has that number on this host (`kill(pid, 0)`, or opening it
+on Windows). A supervisor that died without finishing its record leaves a number the
+system can give to anything, and the record then reads as running for as long as that
+process lives (`live.rs:21-26`, the H6 limit). Liveness is only ever displayed: nothing is
+refused or started because of it (`rerun` of a "running" record proceeds:
+`rerun-of-one-that-is-running`).
+
+**Proposed representation** (decision L3): one optional member, written by new binaries
+when a record is made, of the supervisor itself:
+
+    "supervisor": {"system": "linux", "boot": "<boot id>", "start": <ticks>}
+    "supervisor": {"system": "windows", "start": <creation time>}
+
+- Linux: `boot` is `/proc/sys/kernel/random/boot_id` (new at every boot, the same in every
+  pid namespace); `start` is field 22 of `/proc/self/stat` (clock ticks since boot), read
+  after the last `)` because the command's name may hold spaces and parentheses. Both are
+  of the boot clock: a change to the wall clock does not move them.
+- Measured read-only on WSL (kernel 6.6, WSL2) and on RHEL 8.10 (kernel 4.18): the boot id
+  is readable and `/proc/self/stat` has 52 fields; RHEL's clock runs at 100 ticks a second.
+  No value was recorded.
+- Windows: `start` is the creation time from `GetProcessTimes(GetCurrentProcess())`, a
+  64-bit count of 100 ns since 1601, fixed for the process's life; no boot id is needed (a
+  process after a reboot has a later creation time).
+- Why one object: one new name at the top of the record; `system` makes a record read on
+  another system of the same name (WSL and Windows share a host name) recognisable; old
+  readers see one unknown member. The alternatives (two flat members; one opaque string)
+  are equivalent in behaviour.
+
+**Reading** (`live.rs`, for `runs list`, `show`, `search` and `resume` alike):
+
+| The record | What is asked | Shown as |
+|---|---|---|
+| `status` not `running`, or another host's name | nothing | as now |
+| `supervisor` there, `system` this one's, well formed | Linux: read `/proc/<pid>/stat` and the boot id; Windows: open the process (limited query), wait on it for no time, read its creation time while the handle is held | **running** only when the boot and start (Windows: start) are the recorded ones and the process has not ended (not a zombie on Linux); otherwise **not running**. Nothing it could read: **unknown** |
+| `supervisor` there but of another system, or malformed (a member missing, of another kind, or a number out of range) | nothing | **unknown** (never coerced) |
+| no `supervisor` (every record from before: the Python's and 0.1.17's) | whether a process has the pid (`/proc/<pid>` on Linux; the Windows query); and its start against the record's `started` (whole seconds, so with a second's slack) | gone: **not running**. There and started no later than the record: **unverified** (L4), never "running". There but started after the record: **unknown**, said as "a process started after this record has its number". A supervisor always starts before its record is written (`started` is stamped after its three git questions), and a process given its number afterwards always starts after it. On Linux that start is the boot time plus the ticks, which moves when the wall clock is changed, so a clock set forward after the record can make a real supervisor look later: it then reads unknown, never running and never gone. Windows' creation time does not move |
+| Permission denied (Windows error 5; an unreadable `/proc` entry) | | **unknown** (0.1.17 and the Python take it as running: L5) |
+
+- No signal is sent to any recorded process, not even signal 0: on Linux the answer is
+  read from `/proc`, and `kill` is no longer called. Identification gives no permission to
+  signal anything.
+- A process that ends between two reads is read as it was at the first; the next look sees
+  it gone. On Windows the handle held across the reads keeps the number from being reused
+  in between.
+- A record from a pid namespace other than the reader's (a container, a sandbox, another
+  WSL distribution sharing the state directory) cannot match both boot and start by chance
+  in practice; it reads as not running or unknown, never as running.
+- Two machines of one name sharing a state directory (an unsupported arrangement: state is
+  per host) read each other's records as of another boot: not running. Documented, not
+  solved; no machine id is recorded (it is a stable identifier of the machine; L6).
+- **Compatibility.** No record is rewritten. The released 0.1.17 reads a new record,
+  keeps and shows the unknown member and decides by pid alone, as it does now (a rollback
+  is no worse than today). The Python's `history.running` reads only `status`, `host` and
+  `pid` and ignores the member; it serves `resume` only until 2.6b is deployed. `runs list
+  --json` and `show` show the record whole, the member included; `runs search` and `runs
+  list <words>` leave it out of what they match (L7).
+- Tests (step 0b and 2.6b): `/proc/<pid>/stat` read with names holding `) (` and spaces;
+  a record naming a live process of the test's own with the wrong start or boot: not
+  running; the right ones (a held `runs start`): running, then not running when it
+  finishes; a zombie supervisor: not running; each malformed form: unknown, with no system
+  question; another system's record: unknown; a record from before with a live unrelated
+  process: unverified, or unknown when it started after the record; no `kill` call on any
+  path (a seam, as `SurvivingHistory` does for the Python); the released 0.1.17 and the
+  Python reading new records (by pid, as before); Windows: the creation time of the
+  test's own child, an ended child, access denied through a seam.
+
+#### F. Native `backup`
+
+Restic owns repositories, encryption, snapshots, backup and restore; `ws backup` only
+builds its argument list from `backup.toml` and runs `mise -C <home> exec restic --
+restic <options> <action>` on the terminal, returning its exit status.
+
+**Kept:** the template's bytes and `config` (created 0600 in a 0700 directory only when
+absent, then the editor, its status); the precedence (`repository` in the file, else
+`RESTIC_REPOSITORY`; with neither and no `RESTIC_REPOSITORY_FILE`: "choose a repository
+with ws backup config, or set RESTIC_REPOSITORY", 2); `--repo` only when one came from
+the file or `RESTIC_REPOSITORY` (a leading `~` expanded); `--password-file` only from the
+file (`~` expanded), otherwise restic's own variables, inherited and never read by `ws`;
+`paths` and `exclude` arrays of text, checked; each action's argument list exactly (`run
+[--dry-run]` with `--exclude` per pattern, `--` and the paths; `init`; `snapshots
+[--json]`; `ls -- <snapshot>`; `check [--read-data]`; `restore --target <t> --overwrite
+never --verify [--include …] -- <snapshot>` only into a new or empty directory; `verify`
+into a new temporary directory with `--verify [--include …]`, the message on success, the
+directory removed whatever happened); the exit statuses (restic's; 2 for every refusal of
+its own).
+
+**To be improved, not reproduced** (L9 to L12):
+
+- A repository named in the file *and* in `RESTIC_REPOSITORY` (or `_FILE`): the file wins
+  silently today, so a shell's variable can be overridden without a word, or the other way
+  round surprise a person who set the variable. Proposed: refused when both are set,
+  naming the two sources and never their values.
+- A relative path in `paths` is resolved against wherever `ws backup run` is started, so
+  the same configuration backs up different directories. Proposed: refused.
+- `restore --target`: resolved through links before the emptiness check, so a link to an
+  empty directory elsewhere restores there; and checked then used (another process can
+  fill it in between). Proposed: a target that is, or whose final component is, a symbolic
+  link, junction or other reparse point is refused; the target is created by `ws` (0700,
+  exclusively) when absent, so restic writes into a directory `ws` made; `--overwrite
+  never` always passed.
+- `verify`: Python's temporary directory is removed by `tempfile`, which can raise on a
+  read-only restored file and then prints a traceback. Proposed: the directory is made
+  exclusive and private (`Scratch`), removed after restic ends however it ends (an
+  interrupt included: the child is left the interrupt, then the directory goes), without
+  following links inside it; a removal that fails is said with the path, and the status is
+  restic's or, if restic succeeded, 1.
+- A configuration that cannot be read: the same status (2) and refusal; the TOML parser's
+  wording differs from Python's (the binary reads TOML 1.1, the Python 1.0).
+
+**Credentials.** `ws` never reads, prints or records a password, a password file's
+contents, `RESTIC_PASSWORD*` or a repository URL's user information; refusals name
+sources, not values. In tests the stand-ins record which variables were present, never
+their values; the worlds set sentinel values and assert they appear in no output of
+`ws`'s own. No test touches a real repository: stand-ins for `mise` and `restic` only. A
+real-restic test is not proposed; if one is wanted, it is a separate proposal with a
+disposable local repository made for it (L13).
+
+#### G. Native `services`
+
+process-compose owns the services. `ws services [args…]` runs `mise exec process-compose --
+process-compose <connection> <args or "up">` in the worktree around the current directory
+(or the directory), on the terminal, with its exit status. Note: `mise` is **not** pinned
+to the home here, so the project's own mise environment applies; that is kept.
+
+- `-h`/`--help` as the first word only: the fixed text, 0, nothing started or made.
+- The key: the first 12 hex digits of SHA-256 of the resolved directory as text (on
+  Windows, as Python's `realpath` writes it: `discover::plain_windows_path`). The
+  directory `<state>/services` (0700). Linux: `--use-uds --unix-socket <dir>/<key>.sock`;
+  Windows: `--port $PC_PORT_NUM` or `20000 + key mod 30000`; both: `--log-file
+  <dir>/<key>.log`. These identities, paths and port numbers are kept exactly: existing
+  sockets, logs and ports stay where they are.
+- Limits found (L14, L15): a Unix socket path holds 107 bytes; with the default state
+  directory that leaves 55 bytes for the home directory's path, and a longer one makes
+  process-compose fail to listen. Proposed: refused before starting, with the path's
+  length named. Windows: 848 of the 30,000 ports lie in the system's default dynamic range
+  (from 49152), and two of 50 projects share a port about 4% of the time; `PC_PORT_NUM` is
+  the way out. No change is proposed to the formula. `PC_PORT_NUM` is passed as given
+  today; proposed: checked as a port number. A directory whose path is not UTF-8 stopped
+  the Python with a traceback; proposed: refused.
+
+#### H. Native `debug`
+
+rr owns recording, replay and traces; Linux only.
+
+- Parsed as the Python's argparse does (`check|record|replay`, the rest as given). On
+  Windows: "rr requires Linux; run ws debug on a Linux host", 2 (after parsing, so `--help`
+  works there). Without `rr` on PATH: its message, 127.
+- `check`: the banner; a new private temporary directory; `rr record -o <dir>/trace
+  /usr/bin/true` with `_RR_TRACE_DIR=<dir>`, then, only if that succeeded, `rr replay -a
+  <dir>/trace` with the same; the directory removed; the status of the last step. A host
+  without hardware performance counters fails at the record with rr's own message and
+  status. No existing trace store is touched.
+- `record` and `replay`: one leading `--` dropped, the rest passed exactly; `record` with
+  nothing to record: the usage, 2. `rr` on the terminal, in the current directory, its
+  status; an interrupt is the child's.
+
+#### I. References and regressions (step 0a, step 0b)
+
+As for 2.4b and 2.5: a PR of tests, fixtures and documentation only, the Python's
+behaviour recorded in isolated worlds with stand-ins, presented for the owner's
+acceptance; then the native code held to every record or to a decision marked against it
+(`.not_required(why)`). Nothing accepted before is changed; the new records are frozen by
+digest tests from the start.
+
+- **Harness first.** The worlds are extended, never relaxed: `RESTIC_*`, `PC_PORT_NUM`,
+  `_RR_TRACE_DIR` and pueue's variables are removed from what a world inherits; a world
+  for `backup`, `services` or `debug` must hold stand-ins for `mise`, `restic`,
+  `process-compose`, `rr` and `pueue` with nothing of the machine's on `PATH`, checked
+  before anything starts (as `refuse_unless_isolated` does for `open` and `resume`, which
+  stays as it is). `wsfake` records argument lists, the working directory and named
+  variables (presence only for secrets); a tab or newline inside an argument is recorded
+  escaped (it is ambiguous today).
+- **Parsers.** For `resume`, `backup` and `debug`: generated command lines (each option and
+  subcommand, abbreviations, `--`, words beginning with `-`, repeated options, missing
+  values) with the Python's answer for each (namespace or exit, stdout, stderr), as
+  `records_args.json` is; the help texts at 80 columns; `services`'s help detection.
+- **`backup`.** Configuration absent, malformed, each wrong type, each precedence case of
+  file and variables; each action's argument list, working directory and named variables;
+  `paths` relative, missing, with links; `restore` into an absent, empty and non-empty
+  directory, a file, a link to each, a dangling link, a junction (Windows); `verify`
+  succeeding, failing, interrupted (a held stand-in): what is left in the temporary
+  directory; the editor for `config`; sentinel credentials never in `ws`'s output.
+- **`services`.** Help forms; no arguments; arguments passed as given (spaces, `--`,
+  options); inside a worktree, a linked worktree and no repository; the key, socket, log
+  and port for chosen paths (Windows: the formula, `PC_PORT_NUM` valid and not); the
+  directory's mode; exit statuses; a socket path at and beyond the limit.
+- **`debug`.** Each action; `--`; `record` without a program; Windows refusal; `rr`
+  missing; `check` with record failing, replay failing, both succeeding: the arguments,
+  `_RR_TRACE_DIR`, the directory removed.
+- **`resume`** (only in worlds closed off from the machine). The rows from chosen
+  discoveries, registries (absent, damaged, with entries for gone directories), notes
+  (absent, UTF-8, not UTF-8, unreadable, a directory), records (the Python's, 0.1.17's,
+  malformed), sessions (`hc`, `zellij`, failing, absent), git (clean, dirty, failing, slow,
+  absent), pueue (absent, present, slow); `--json` bytes; the lines; the picker (a row,
+  cancel, no match, an answer not offered, a directory gone or replaced between the list
+  and the pick); explicit projects (exact, partial, ambiguous, a path, zoxide); `--cd`,
+  `--tab` and what is handed back; `--note` (the file's bytes and mode, the registry's
+  bytes after, a damaged registry, a name taken); what `ws open` was asked or what it did.
+- **Liveness.** E's tests, and the records of every pid case kept as they are.
+- **Interoperability.** Records, notes and registries written by the new binary read by
+  the released 0.1.17 and by the Python that remains; those written by the Python and
+  0.1.17 read by the new binary.
+- **Signals.** An interrupt during `backup run`, `verify`, `services` (the TUI) and `debug
+  record` reaches the tool and `ws` returns its status; `ws` never ends the tool itself.
+
+#### J. Performance (after implementation, released binaries, isolated)
+
+As in 2.5: `hyperfine -N --input null --output pipe`, scratch worlds, stand-ins named by
+`--stand-ins`, the Python, the forwarding release and the new release compared, each
+tool's own cost measured alone and subtracted.
+
+- `resume --json` and `--list` with 10, 100 and 500 projects and 0, 200 and 2,000 run
+  records; git a stand-in that answers at once, and separately a real `git status` in a
+  scratch repository, to separate `ws` from git (today one `git status` per project, in
+  sequence).
+- `backup snapshots` with `mise` and `restic` stand-ins; `services` with `mise` and
+  `process-compose` stand-ins; `debug record -- true` with an `rr` stand-in (Linux).
+- What is reported is `ws`'s own time and its responsiveness; no optimisation is part of
+  this stage (the serial `git status` is noted, not changed).
+
+#### K. Documentation and checks that move with the commands
+
+README's sections on resume, backups, services and debugging (and its note that `ws
+resume` reads `projects.toml` as TOML 1.0, which ends with 2.6b); `CLAUDE.md`'s ws
+invariants; `actions.toml` needs no change (it names `ws …`); completion (`complete.rs`'s
+word lists, held by the phase 2 records); `cli.rs` `NATIVE`, `FORWARDED`, the usage text;
+`core.PORTED` at 2.6c; the gate's tests in `checkrepo.rs` that use `services` as their
+forwarded example are re-pointed when it has none.
+
+#### L. Decisions asked of the owner
+
+| | Decision | Proposed |
+|---|---|---|
+| L1 | Releases | two: 0.1.18 (`services`, `debug`, `backup`), 0.1.19 (`resume`, identity); or one 0.1.18 |
+| L2 | Step 0 | two PRs (0a before 2.6a, 0b before 2.6b); or one for all four |
+| L3 | Record schema | the optional `supervisor` member of E, written by new binaries only |
+| L4 | A record from before with its pid alive | **unverified**: never "running"; `resume`'s rows put such ids in a new `unverified` list in its JSON (an added key) and not in `running`; the text shows `running?` |
+| L5 | Permission denied when asking | unknown (today: running) |
+| L6 | Host identity | the host name and the `system` member; no machine id recorded |
+| L7 | The new member and search | left out of what `runs search` and `list <words>` match; shown whole by `list --json` and `show` |
+| L8 | `resume`: a picked directory replaced (another directory, same path) since the list | refused, nothing opened |
+| L9 | `resume`: a note not UTF-8, unreadable or a directory; a damaged registry; a session tool failing | the row shown without it, a line on stderr, never a traceback; `--note` with a damaged registry: the note is written, the registry is not, both said, exit 1 |
+| L10 | `resume`: what counts as a failed run | an exit code that is a JSON integer other than 0 (today also `true` and `"0"`) |
+| L11 | `backup`: repository set in both the file and the environment | refused, naming the two sources |
+| L12 | `backup`: relative `paths`; link or reparse-point restore targets; `verify` cleanup | refused; refused (and an absent target made by `ws`); as in F |
+| L13 | A real-restic integration test | none now |
+| L14 | `services`: socket path beyond 107 bytes; `PC_PORT_NUM` not a port; a non-UTF-8 path | refused before process-compose starts; refused; refused |
+| L15 | `services`: Windows port formula | unchanged; documented |
+| L16 | 2.6d | its own release after 2.6c, before 2.7 |
+
 ### 2.7 The binary that forwards nothing (release)
 
 - `FORWARDED` is empty; `forward.rs`, the Python lookup (`WS_PYTHON`, `mise which python3`)
