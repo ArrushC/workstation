@@ -728,10 +728,10 @@ From 0.1.18 `ws backup` is the ws program's own:
   yours could change the path before restic uses it; they are not a sandbox. A restore that
   fails leaves what it restored.
 - **`verify`** restores into a new private directory of its own, removed once restic has
-  ended: links are removed as links, never followed, and nothing outside it is changed (a
-  read-only file is unlinked without changing its mode, so a file outside that shares it
-  through a hard link keeps its mode; on Windows such a file is kept and named). Whatever
-  cannot be removed is named, and a check restic passed then fails.
+  ended: links and junctions are removed as themselves, never followed, and nothing outside
+  it is changed (a read-only file is unlinked without its mode or attributes being changed,
+  so a file outside that shares it through a hard link is untouched). Whatever cannot be
+  removed is named, and a check restic passed then fails.
 
 **Interrupts and statuses (`backup`, `services`, `debug`, 0.1.18).** The tool owns its
 shutdown: ws never ends it (before 0.1.18 it was killed a quarter of a second after

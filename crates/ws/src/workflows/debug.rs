@@ -95,11 +95,17 @@ fn check() -> ExitCode {
             OsStr::new("/usr/bin/true"),
         ],
     );
+    // An interrupt seen at any time before the replay would start (during the record, or
+    // after it) means no replay.
     let ran = match recorded {
         Ok(Finished {
             code: 0,
             interrupted: false,
-        }) => step("replay", &[OsStr::new("-a"), trace.as_os_str()]),
+        }) if !watch.seen() => step("replay", &[OsStr::new("-a"), trace.as_os_str()]),
+        Ok(finished) => Ok(Finished {
+            interrupted: finished.interrupted || watch.seen(),
+            ..finished
+        }),
         other => other,
     };
     let status = match ran {

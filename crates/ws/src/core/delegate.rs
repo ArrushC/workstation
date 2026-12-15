@@ -53,13 +53,24 @@ impl Finished {
 
 /// Hand the rest of this process to `command` (see the module's description). `program`
 /// names it when it cannot start: a message and 127, as a shell reports it.
+pub fn hand_over(command: Command, program: &Path) -> ExitCode {
+    hand_over_saying(command, program, "")
+}
+
+/// `hand_over`, with `also` said after the message when the tool cannot be started (what
+/// was left for it, say).
 #[cfg_attr(windows, allow(unused_mut))]
-pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
+pub fn hand_over_saying(mut command: Command, program: &Path, also: &str) -> ExitCode {
+    let also = if also.is_empty() {
+        String::new()
+    } else {
+        format!(" {also}")
+    };
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         let error = command.exec(); // returns only if it could not start
-        eprintln!("ws: could not start {}: {error}", program.display());
+        eprintln!("ws: could not start {}: {error}{also}", program.display());
         ExitCode::from(NOT_FOUND)
     }
     #[cfg(windows)]
@@ -67,7 +78,7 @@ pub fn hand_over(mut command: Command, program: &Path) -> ExitCode {
         match run_and_wait(command) {
             Ok(finished) => leave(finished.status()),
             Err(Step::NotStarted(error)) => {
-                eprintln!("ws: could not start {}: {error}", program.display());
+                eprintln!("ws: could not start {}: {error}{also}", program.display());
                 ExitCode::from(NOT_FOUND)
             }
             Err(Step::NotWaited(error)) => {

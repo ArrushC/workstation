@@ -40,7 +40,7 @@
 //! not checked) could put something else there; these checks narrow that, they are not a
 //! sandbox, and `--overwrite never` does not establish that the destination is the one
 //! intended. A target `ws` made and then refused (it changed, or has no ordinary form) is
-//! said and left, empty; so is one made when mise then cannot be started.
+//! left, and the refusal says `ws` made it; so is one made when mise then cannot be started.
 //!
 //! **mise's own environment.** restic is started through `mise -C <home> exec`, and mise
 //! sets what the home's configuration names in `[env]` over what it inherits (by its
@@ -531,7 +531,8 @@ fn restore(settings: &Settings, snapshot: &str, target: &str, includes: &[OsStri
     if let Err(why) = checked.still_the_same() {
         return show::die(&checked.left(why), 2);
     }
-    delegate::hand_over(command, Path::new("mise"))
+    let after = checked.left(String::new());
+    delegate::hand_over_saying(command, Path::new("mise"), after.trim_start())
 }
 
 /// A restore target, checked: the path as given (made absolute, trailing separators
@@ -661,11 +662,12 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
-/// `why`, and when `ws` made `target` for this restore, that it is left there, empty.
+/// `why`, and when `ws` made `target` for this restore, that it made it and left it there
+/// (nothing is removed automatically; what is there now may not be what it made).
 fn left_note(why: String, target: &Path, made: bool) -> String {
     if made {
         format!(
-            "{why} (ws made {} for the restore; it is left there, empty)",
+            "{why} (ws made {} for the restore and has left it there)",
             target.display()
         )
     } else {

@@ -2795,8 +2795,9 @@ fn rust_expectation(case: &Case) -> Expect {
         // TOML 1.1: `\e` is an escape, and the command goes on (documented in the README).
         "backup-config-toml-1-1" => |ours, _| {
             // On Windows the world's path, written into the TOML string, begins `C:\Users`:
-            // `\U` is an escape of neither version, so both refuse there (the record's own
-            // artifact); `\e` itself is held by a unit test of `backup`.
+            // `\U` begins an escape of eight hex digits in both versions, and `sers` is none,
+            // so both refuse there (the record's own artifact); `\e` itself is held by a unit
+            // test of `backup`.
             if cfg!(windows) {
                 return refused_with(
                     ours,
@@ -3186,6 +3187,11 @@ fn a_tool_that_tidies_up_on_an_interrupt_is_waited_for_and_its_status_kept() {
 #[test]
 fn a_tool_with_the_default_interrupt_handling_ends_at_ctrl_c() {
     let python = python().expect("a Python");
+    assert!(
+        !interrupts_are_ignored(),
+        "this test process ignores interrupts (a shell's background job?): what it starts \
+         inherits that, and the test could not tell"
+    );
     for (tool, args) in [
         ("mise", &["backup", "verify"][..]),
         ("rr", &["debug", "check"]),

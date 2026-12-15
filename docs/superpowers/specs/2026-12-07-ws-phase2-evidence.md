@@ -6517,7 +6517,7 @@ still forwards them and for a shell still running `ws.py` (`MOVING` in its tests
 |---|---|
 | The argparse engine, shared: moved unchanged from `records/args.rs`, with `append`, a list default and `choices` added for the new parsers | `core/argparse.rs`; `workflows/args.rs` (backup, debug), held to the 11,080 recorded command lines (`tests/workflows.rs`) |
 | A tool handed its work: on Unix this process becomes it (exec); a step with more after it waits as the tool's parent, noting an interrupt without acting on it; on Windows both wait, and neither puts the tool in a job that ends it with `ws.exe` | `core/delegate.rs` |
-| A directory this invocation owns: made exclusively and private, its identity taken; removed only after the tool has ended and only while it is still that directory; Unix through directory descriptors (`O_NOFOLLOW`, `fstatat`, `unlinkat`, `fchmod` of the tree's own directories only); Windows with every directory held open (no one can rename or delete it) while it is walked, reparse points removed as themselves, a read-only attribute cleared only through a handle showing one link; an absolute base, a random part in each name | `core/owned.rs` |
+| A directory this invocation owns: made exclusively and private, its identity taken; removed only after the tool has ended and only while it is still that directory; Unix through directory descriptors (`O_NOFOLLOW`, `fstatat`, `unlinkat`, `fchmod` of the tree's own directories only); Windows with the root held open (no one can rename or delete it) and what is in it removed by std's `remove_dir_all`, which works relative to handles and follows no reparse point, deleting without changing any attribute; an absolute base, a random part in each name | `core/owned.rs` |
 | `debug`, `services`, `backup` | `workflows/{debug,services,backup}.rs` |
 | Routing: the three native, their help and usage errors answered before the pin guard | `cli.rs` (`tool_command`) |
 | The measurement guard: a case of the three only among stand-ins (mise, restic, process-compose, rr), with scratch state and configuration and no tool setting; `backup config` never | `scripts/ws-bench.{sh,ps1}`, `scripts/test-ws-bench.{sh,ps1}` |
@@ -6647,12 +6647,23 @@ sockets, keys and logs as the Python named them; argument lists as the Python's 
 `--repo`; help and usage before the pin; the Unix fd walk; hard links and read-only files;
 restore-target forms and checks; the stand-in and measurement guards.
 
+**A second pass** (one reviewer, at `57838c66`, the same rules; nothing unintended) found:
+
+| Finding | Done |
+|---|---|
+| Windows: a held directory cannot be renamed or deleted, but once empty it can be made a junction in place (that needs only write-attribute access, which no sharing denies), and the walk by path would then follow it | the walk by path is gone: the root is held, its identity checked through that handle, and what is in it removed by std's `remove_dir_all` (1.100.1, read at its tag: the root opened as itself, everything under it relative to its parent's handle with `OBJ_DONT_REPARSE`, deletion with POSIX semantics ignoring the read-only attribute, no attribute ever changed); the root, then empty, removed by name. A read-only hard link out of the tree is now unlinked, the file outside unchanged (test). Every attribute change on Windows is gone |
+| `debug check`: with the watch held between the steps, a Ctrl-C after the record's status was read and before the replay started would not stop the replay | the replay starts only when no interrupt has been seen at all |
+| "left there, empty" can be false; nothing said when mise cannot start after the target was made | "ws made it for the restore and has left it there", on the refusal and on the failure to start mise |
+| an empty `TMPDIR` refused (Python uses `/tmp`); "as Python takes it" loose about `..` | `/tmp`; the doc says what is kept |
+| `\U` is an escape in both TOML versions (eight hex digits follow it; `sers` is not) | worded so |
+| the new interrupt test could blame `ws` when the test process ignores interrupts | it refuses to run then, saying why |
+
 ### Checks
 
 | | |
 |---|---|
 | Linux | the Rust workspace, every test (26 binaries), none failed, with a short `TMPDIR`; clippy on Linux and the Windows target; the Python suites through the 0.1.18-dev binary (`ws-suites.sh`), nothing skipped; `test-ws-bench.sh` and `test-ws-bench.ps1` (Linux pwsh); the repository lint at each commit |
-| CI, first round | every job passed but Rust on Windows: the tilde test expected Unix spelling (the code is the Python's); the Windows forwarding tests, now in closed worlds, waited 30 s for a Python whose start there took about 33 s (other world-based Windows binaries already took 20 to 50 s on main); `backup config` ended its `$ editor` line with `\n` where the Python wrote `\r\n`; `backup-config-toml-1-1` on Windows is another record artifact (the world's path in the TOML string begins `C:\Users`, and `\U` is no escape in either version, so both refuse there). Each corrected; the released 0.1.17's gate passed on AlmaLinux 8, 9 and Windows |
+| CI, first round | every job passed but Rust on Windows: the tilde test expected Unix spelling (the code is the Python's); the Windows forwarding tests, now in closed worlds, waited 30 s for a Python whose start there took about 33 s (other world-based Windows binaries already took 20 to 50 s on main); `backup config` ended its `$ editor` line with `\n` where the Python wrote `\r\n`; `backup-config-toml-1-1` on Windows is another record artifact (the world's path in the TOML string begins `C:\Users`, and `\U` begins an escape of eight hex digits in both versions, which `sers` is not, so both refuse there). Each corrected; the released 0.1.17's gate passed on AlmaLinux 8, 9 and Windows |
 | Compatibility | `check-repo` of this tree by 0.1.18-dev and by the released 0.1.17: both can operate it |
 
 ### For the owner's decision
@@ -6678,6 +6689,8 @@ second source found there, at the cost of one more start of mise per backup comm
   supervisor). Nothing recovers them later.
 - Windows identity is the 128-bit file id where the file system gives one, else the volume
   serial number and 64-bit index.
-- A directory removed by name once its handle is let go (Windows), and the root's name
-  looked up again (Unix): an empty directory, or a junction (removed as itself), put there
-  in that moment by another process of the same user is what is removed.
+- The root removed by name once it is empty and its hold let go (Windows), and the root's
+  name looked up again (Unix): an empty directory, or a junction (removed as itself), put
+  there in that moment by another process of the same user is what is removed.
+- Windows: on a file system with no POSIX deletion (FAT), a read-only file in the tree is
+  kept and said (its attribute is not changed).
