@@ -2118,14 +2118,22 @@ fn header(case: &Case) -> String {
 }
 
 /// What a case's run must not get from whoever runs the tests: the terminal's width and
-/// height (argparse wraps its help to `COLUMNS`) and any of herdr-core's own variables.
+/// height (argparse wraps its help to `COLUMNS`) and any of herdr-core's own variables that
+/// the case does not set itself.
 fn not_inherited(command: &mut Command) {
     command.env_remove("COLUMNS").env_remove("LINES");
+    // (What a case sets itself, `HC_TERMINAL_ID` say, stays.)
+    let set: Vec<std::ffi::OsString> = command
+        .get_envs()
+        .filter(|(_, value)| value.is_some())
+        .map(|(name, _)| name.to_os_string())
+        .collect();
     for (name, _) in std::env::vars_os() {
         if name
             .to_string_lossy()
             .to_ascii_uppercase()
             .starts_with("HC_")
+            && !set.contains(&name)
         {
             command.env_remove(&name);
         }

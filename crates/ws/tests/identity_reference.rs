@@ -290,11 +290,18 @@ impl Binary {
         // herdr-core's inherited.
         built.env("WS_TEST_WORKSPACE", "1");
         built.env_remove("COLUMNS").env_remove("LINES");
+        // (What a case sets itself, `HC_TERMINAL_ID` say, stays.)
+        let set: Vec<std::ffi::OsString> = built
+            .get_envs()
+            .filter(|(_, value)| value.is_some())
+            .map(|(name, _)| name.to_os_string())
+            .collect();
         for (name, _) in std::env::vars_os() {
             if name
                 .to_string_lossy()
                 .to_ascii_uppercase()
                 .starts_with("HC_")
+                && !set.contains(&name)
             {
                 built.env_remove(&name);
             }
@@ -1729,7 +1736,7 @@ with open(table, encoding='utf-8') as fh:
             pid, answer, token = line.rstrip('\n').split('\t')
             entries[int(pid)] = (answer, token)
 def said(text):
-    with open(log, 'a', encoding='utf-8') as fh:
+    with open(log, 'a', encoding='utf-8', newline='\n') as fh:
         fh.write(text + '\n')
 def refuse(asked):
     said('%s: REFUSED by the seam: not a question about a process of the test\'s own or a number it answers for; the system was not asked' % asked)
@@ -2603,10 +2610,16 @@ fn refuse_a_pid_that_is_not_the_tests(case: &Case, scene: &Scene) {
         {
             continue;
         }
+        // (The most a reader asks about: a `pid_t` on Unix, a DWORD on Windows.)
+        let most = if cfg!(windows) {
+            u64::from(u32::MAX)
+        } else {
+            i32::MAX as u64
+        };
         let Some(pid) = record
             .get("pid")
             .and_then(|v| v.as_u64())
-            .filter(|pid| *pid > 0)
+            .filter(|pid| *pid > 0 && *pid <= most)
         else {
             continue;
         };

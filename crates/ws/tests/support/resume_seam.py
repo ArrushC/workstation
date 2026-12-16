@@ -78,10 +78,10 @@ if os.path.exists(at("liveness")):
             how = f"answered by the test, simulated: {ANSWERS[key]}"
         else:
             how = "refused by the seam: the system was not asked"
-        with open(at("fake", "liveness.asked"), "a", encoding="utf-8") as said:
+        with open(at("fake", "liveness.asked"), "a", encoding="utf-8", newline="\n") as said:
             said.write(f"{asked}: {how}\n")
         if how.startswith("refused"):
-            with open(at("work", "seam-refused"), "a", encoding="utf-8") as refused:
+            with open(at("work", "seam-refused"), "a", encoding="utf-8", newline="\n") as refused:
                 refused.write(f"{asked}\n")
             raise RuntimeError("resume_seam: a liveness question about a process that is not the test's")
         return key in REAL
@@ -141,13 +141,13 @@ if os.path.exists(at("between")):
                 os.symlink(inside(step[2]), path, target_is_directory=True)
             elif what in ("close", "unsearchable"):
                 old = os.stat(path).st_mode & 0o7777
-                with open(at("work", "restore"), "a", encoding="utf-8") as restore:
+                with open(at("work", "restore"), "a", encoding="utf-8", newline="\n") as restore:
                     restore.write(f"{step[1]}\t{old:o}\n")
                 os.chmod(path, 0o000 if what == "close" else 0o600)
             else:
                 raise SystemExit(f"resume_seam: no step {what!r}")
             done.append("\t".join(step))
-        with open(at("fake", "between.done"), "a", encoding="utf-8") as said:
+        with open(at("fake", "between.done"), "a", encoding="utf-8", newline="\n") as said:
             said.write("".join(line + "\n" for line in done))
         return pick
 
@@ -157,7 +157,7 @@ HAND_OVER = core.owned
 
 
 def owned(cmd, argv, said):
-    with open(at("fake", "owned.asked"), "a", encoding="utf-8") as asked:
+    with open(at("fake", "owned.asked"), "a", encoding="utf-8", newline="\n") as asked:
         asked.write(f"[{cmd}]\n" + "".join(word.encode("unicode_escape").decode("ascii") + "\n" for word in argv))
     return HAND_OVER(cmd, argv, said)
 
