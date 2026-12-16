@@ -60,6 +60,9 @@ pub fn say(text: &str) {
 #[derive(Clone, Debug)]
 pub struct Row {
     pub project: Project,
+    /// Its directory resolved (links and junctions followed) when it was listed: what the
+    /// Windows workspace boundary is checked on before a pick opens anything (`pick`).
+    pub resolved: PathBuf,
     /// What holds its workspace says of it: `running`, `current`, `exited`, empty for no
     /// session, or `unknown`.
     pub session: String,
@@ -437,8 +440,10 @@ pub fn rows_with(prefs: &toml::Table, state_of: &dyn Fn(&Record) -> Option<State
             (Some(_), None) => String::new(),
             (None, _) => "unknown".to_string(),
         };
+        let resolved = discover::resolve_loosely(&project.path);
         rows.push(Row {
             project,
+            resolved,
             session: shown_session,
             dirty,
             opened,
@@ -664,6 +669,7 @@ mod tests {
         let time = when.map(|text| DateTime::parse_from_rfc3339(text).unwrap());
         Row {
             project: discover::describe(PathBuf::from(format!("/nowhere/{label}"))),
+            resolved: PathBuf::from(format!("/nowhere/{label}")),
             session: String::new(),
             dirty: Some(false),
             opened: when.unwrap_or_default().to_string(),

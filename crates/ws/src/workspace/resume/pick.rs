@@ -9,9 +9,11 @@
 //! Windows), it reads nothing in the directory, and on Windows it lets others read, write,
 //! rename and delete as they would.
 //!
-//! After the pick, and again immediately before the open's first effect, the row's path is
-//! looked at once more: on Windows the workspace boundary first, on its text (no network
-//! path is touched that the boundary refuses); then the path is opened again and must be a
+//! Before a row's directory is held, after the pick and again immediately before the open's
+//! first effect, on Windows the workspace boundary is checked first, on the path's text and
+//! on the text it resolved to when it was listed (a local junction or link to a share is
+//! refused there, and no network path is touched that the boundary refuses); then the path
+//! is opened again and must be a
 //! directory with the identity it had when listed; then it must be one that can be listed
 //! and entered. Anything else is a refusal, with nothing opened: a directory that has gone
 //! or is no longer one, one replaced by another (a directory, or a link to one), one whose
@@ -74,10 +76,11 @@ fn opened(path: &Path) -> std::io::Result<(std::fs::File, Identity)> {
     }
 }
 
-/// `path`, held as it is now. On Windows a path outside the workspace boundary is not
-/// opened at all (it would not be opened as a workspace either).
-pub fn hold(path: &Path) -> Held {
-    if let Err(why) = boundary(path) {
+/// `path`, held as it is now. On Windows a path outside the workspace boundary, as written
+/// or as `resolved` when it was listed (a local junction to a share, say), is not opened at
+/// all (it would not be opened as a workspace either).
+pub fn hold(path: &Path, resolved: &Path) -> Held {
+    if let Err(why) = boundary(path, resolved) {
         return Held {
             identity: Err(why),
             _handle: None,
@@ -95,16 +98,17 @@ pub fn hold(path: &Path) -> Held {
     }
 }
 
-/// Windows: the workspace boundary, from the path's text and the system's record of its
-/// drive only. Elsewhere nothing.
-fn boundary(path: &Path) -> Result<(), String> {
+/// Windows: the workspace boundary, on the path as written and as it resolved when it was
+/// listed, from their text and the system's record of their drives only: nothing at the
+/// path is opened. Elsewhere nothing.
+fn boundary(path: &Path, resolved: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        crate::workspace::identity::established(None, path)
+        crate::workspace::identity::established_for_open(None, path, resolved)
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
+        let _ = (path, resolved);
         Ok(())
     }
 }
@@ -133,9 +137,9 @@ fn enterable(path: &Path) -> Result<(), String> {
 
 /// Look at the picked row's directory again: `Ok` when it is still the one listed and can
 /// be entered; otherwise why it is refused, as it is said (`ws: <why>`).
-pub fn again(path: &Path, held: &Held) -> Result<(), String> {
+pub fn again(path: &Path, resolved: &Path, held: &Held) -> Result<(), String> {
     let shown = path.display();
-    boundary(path).map_err(|why| format!("{why}; nothing was opened"))?;
+    boundary(path, resolved).map_err(|why| format!("{why}; nothing was opened"))?;
     let listed = match &held.identity {
         Ok(identity) => *identity,
         Err(why) => {
@@ -173,4 +177,23 @@ pub fn again(path: &Path, held: &Held) -> Result<(), String> {
     }
     enterable(path)
         .map_err(|why| format!("{shown} cannot be entered and listed ({why}); nothing was opened"))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// M3: a path on a local drive that resolved, when it was listed, to a share (through a
+    /// junction or a link) is refused on its text, and nothing at it is opened to be held.
+    #[test]
+    fn a_path_that_resolved_to_a_share_is_refused_before_anything_is_opened() {
+        let (path, resolved) = (Path::new(r"C:\projects\p"), Path::new(r"\\server\share\p"));
+        let refused = boundary(path, resolved).unwrap_err();
+        assert!(refused.contains("as resolved"), "{refused}");
+        let held = hold(path, resolved);
+        assert!(held._handle.is_none(), "it was opened");
+        assert_eq!(held.identity, Err(refused.clone()));
+        let again = again(path, resolved, &held).unwrap_err();
+        assert!(again.starts_with(&refused), "{again}");
+    }
 }

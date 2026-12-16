@@ -26,7 +26,24 @@
 //! departure, transitional or changed by a later decision of the owner's, to an assertion
 //! of the decision (`native_check`). The `unverified` key every `--json` row gains (L4) is
 //! checked and set aside (`as_recorded`). What no record shows is held by native tests of
-//! their own at the end of this file.
+//! their own at the end of this file. On Windows the Python's text streams wrote `\r\n`,
+//! which the Windows records hold written out (`exact()`); `resume` writes its own lines the
+//! same way, and the assertions read both through `decoded`.
+//!
+//! **The worlds.** The world's PATH holds its stand-ins and nothing of the machine's: `git`,
+//! `zoxide`, `mise`, `fzf`, `hc`, `zellij`, `pueue`, `wezterm` and the editor are `wsfake`
+//! (which records its arguments, escaped, the directory it was started in, the named
+//! variables and whether the hand-off variables reached it) or absent. The guard
+//! (`World::refuse_unless_isolated`, unchanged) refuses to start `resume` from any world
+//! that could reach the machine's programs, home, state or sessions, whether this tree's
+//! binary runs it, the Python is started as a forwarding binary started it, or the Python
+//! runs alone; on top of it, for this suite, the terminal's `COLUMNS` and `LINES` and
+//! herdr-core's `HC_*` variables are not inherited, and on Windows a case refuses to start
+//! if a program it could start would be found in the starting program's directory or the
+//! system's, which are searched before `PATH`. The binary asks about a running record's
+//! pid itself: only the test's own process, or (Linux) a number above `PID_MAX_LIMIT`, is
+//! allowed in a world it reads (`refuse_an_unowned_liveness_question`). No real session,
+//! terminal, picker, editor, registry, note or record of the machine's is touched.
 //!
 //! **The observation seam** (`support/resume_seam.py`), only for the cases that need it:
 //! the binary is told to start it in place of `ws.py` (`WS_FORWARD_SCRIPT`), and it runs the
@@ -3327,39 +3344,14 @@ fn id(n: u32) -> String {
     run_id(n)
 }
 
-/// What the binary's liveness question (`records::runs::state`, the supervisor identity's)
-/// says of the record the fixture `running` writes (`n`, `cwd`, `pid`, this host's),
-/// asked here in the test's own process: the record names this process, or a number no
-/// process can have.
-fn state_of_running(n: u32, pid: &str, host_text: &str) -> Option<ws::records::runs::State> {
-    let id = run_id(n);
-    let text = format!(
-        "{{\"cwd\": \"/x\", \"host\": {}, \"started\": \"2025-03-{n:02}T08:00:00+00:00\", \"id\": \"{id}\", \"pid\": {}, \"status\": \"running\"}}",
-        serde_json::Value::String(host_text.to_string()),
-        pid.replace("<LIVE>", &std::process::id().to_string())
-    );
-    let record = ws::records::store::Record {
-        id,
-        dir: PathBuf::from("/nowhere"),
-        value: ws::core::json::read(&text).unwrap(),
-    };
-    ws::records::runs::state(&record)
-}
-
-/// For `running-jobs`: the ids `running` (and `jobs=N`) must hold, and those `unverified`
-/// must: exactly what the binary's liveness question says of each record (Q.1E: a verified
-/// supervisor in `running`, an unverified one in `unverified`, anything else in neither).
-/// Only the test's own live process (record 1) can be either: every other record names
-/// another host, no pid, or a number no process has.
+/// For `running-jobs`: what `running` (and `jobs=N`) and `unverified` must hold, as the owner
+/// decided (Q.1E), on both systems: nothing. Record 1 names the test's own live process
+/// with a `started` long before that process began, and no `supervisor` member: `unknown`,
+/// in neither list. Every other record names another host, no pid, or a number no process
+/// has (or, Linux, one the Python's answer was simulated for and no process has natively):
+/// in neither list. No record of that world is of a supervisor verified to be running.
 fn running_jobs_wanted() -> (Vec<String>, Vec<String>) {
-    use ws::records::runs::State;
-    let (mut running, mut unverified) = (Vec::new(), Vec::new());
-    match state_of_running(1, "<LIVE>", host()) {
-        Some(State::Running) => running.push(id(1)),
-        Some(State::Unverified) => unverified.push(id(1)),
-        _ => {}
-    }
-    (running, unverified)
+    (Vec::new(), Vec::new())
 }
 
 /// How a refused pick of alpha's row begins.
@@ -3815,7 +3807,7 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
                 ours,
                 0,
                 &format!(
-                    "ws: the note for alpha was saved ({}), and the workspace registry could not be updated: ",
+                    "ws: the note for alpha was saved ({}), and the workspace registry was not updated: ",
                     alpha_note()
                 ),
             )?;
@@ -4394,10 +4386,6 @@ fn running_since(world: &World, n: u32, under: &str, started: &str) {
 /// that started before the record says its run did (within two seconds' slack: here the
 /// test's own process, started before this record's time), is `unverified`: in that list
 /// alone, not in `running` and not counted in `jobs=N`.
-///
-/// Pending the supervisor identity's classification (the other track of stage 2.6b), which
-/// `records::runs::state` holds after integration: until then that function reads the pid
-/// alone and calls this record running.
 #[test]
 fn a_live_legacy_pid_with_a_compatible_start_is_unverified() {
     if python().is_none() {
@@ -4482,4 +4470,62 @@ fn a_written_out_section_is_read_back_as_its_bytes() {
     ] {
         assert_eq!(decoded(&exact(text.as_bytes())), text, "{text:?}");
     }
+}
+
+/// Q.8: the picked directory is looked at once more immediately before the open's first
+/// effect (`open_project`'s `still`). Here it is replaced by another directory after the
+/// pick's first look: herdr-core's stand-in replaces it when it is asked what is live for
+/// the open (its second `ls --json`; the first is the listing's). The open is refused there,
+/// with nothing done: exit 1, no terminal made or attached to, no registry change, nothing
+/// handed back. (Without that last look the open would make a terminal in the new
+/// directory.) Linux: on Windows nothing holds workspaces and no program is asked between
+/// the two looks.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_directory_replaced_after_the_pick_is_refused_before_the_first_effect() {
+    if python().is_none() {
+        return;
+    }
+    let (world, output) = natively_in(
+        "still",
+        &|world: &World| {
+            picker(world, &["alpha  main"]);
+            world.write(
+                "fake/hc.between",
+                "move-away\thome/projects/alpha\telsewhere/alpha-before\nmake-dir\thome/projects/alpha\nmake-dir\thome/projects/alpha/.git\n",
+            );
+            world.write("fake/hc.between-at", "ls --json\t2\n");
+        },
+        &["resume"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        text_of(&world, &output.stderr)
+    );
+    assert_eq!(text_of(&world, &output.stdout), "");
+    assert_eq!(
+        text_of(&world, &output.stderr),
+        "ws: <ROOT>/home/projects/alpha is not the directory that was listed: another directory (or a link to one) has taken its place since; nothing was opened\n"
+    );
+    let calls = std::fs::read_to_string(world.root.join("fake/hc.calls")).unwrap();
+    let asked: Vec<&str> = calls
+        .lines()
+        .map(|line| line.split("\tNO_COLOR=").next().unwrap())
+        .collect();
+    assert_eq!(asked, ["ls\t--json", "ls\t--json"], "{calls}");
+    assert_eq!(
+        std::fs::read_to_string(world.root.join("fake/between.done")).unwrap(),
+        "move-away\thome/projects/alpha\telsewhere/alpha-before\nmake-dir\thome/projects/alpha\nmake-dir\thome/projects/alpha/.git\n"
+    );
+    let registry = std::fs::read_to_string(world.root.join("state/workspaces.json")).unwrap();
+    assert!(
+        !registry.contains(&session(&world, "home/projects/alpha", "alpha")),
+        "{registry}"
+    );
+    assert!(
+        !world.root.join("out/ws-out").exists(),
+        "something was handed back"
+    );
 }

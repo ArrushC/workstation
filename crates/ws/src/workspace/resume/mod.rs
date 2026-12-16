@@ -192,7 +192,7 @@ fn picked(rows: Vec<rows::Row>, resume: &args::Resume, prefs: &toml::Table) -> E
     // Held from before the picker starts until the open has made its last check.
     let held: Vec<pick::Held> = rows
         .iter()
-        .map(|row| pick::hold(&row.project.path))
+        .map(|row| pick::hold(&row.project.path, &row.resolved))
         .collect();
     let chosen = ui::fzf_row(
         &shown,
@@ -215,8 +215,8 @@ fn picked(rows: Vec<rows::Row>, resume: &args::Resume, prefs: &toml::Table) -> E
         }
     };
     let (row, held) = (&rows[n], &held[n]);
-    let path = &row.project.path;
-    if let Err(why) = pick::again(path, held) {
+    let (path, resolved) = (&row.project.path, &row.resolved);
+    if let Err(why) = pick::again(path, resolved, held) {
         fail(&why);
         return ExitCode::FAILURE;
     }
@@ -226,6 +226,6 @@ fn picked(rows: Vec<rows::Row>, resume: &args::Resume, prefs: &toml::Table) -> E
         ..Default::default()
     };
     open::open_project(&row.project, None, prefs, &opening, &mut || {
-        pick::again(path, held)
+        pick::again(path, resolved, held)
     })
 }

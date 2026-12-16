@@ -70,7 +70,11 @@
 //!   text is printed whole; none is exit 1.
 //!
 //! The shown part of every row is appended to `<name>.offered`. When `<name>.between`
-//! exists, the steps it lists are then made to the world before the answer (`between`). When it was given
+//! exists, the steps it lists are then made to the world before the answer (`between`).
+//!
+//! Any stand-in, when `<name>.between-at` holds `text<TAB>n`: the steps of `<name>.between`
+//! are made at the n-th call whose arguments hold `text`, before it is answered (herdr-core's
+//! `ls --json` that an open asks after a pick's first look, say). When it was given
 //! `--preview <command>`, the command is run for the chosen row as fzf runs it (through
 //! the shell, the row's first field added) and what it prints is appended to
 //! `<name>.preview`.
@@ -201,6 +205,33 @@ fn main() -> ExitCode {
             {
                 let _ = std::fs::copy(dir.join(file), to);
             }
+        }
+    }
+
+    // `<name>.between-at` (`text<TAB>n`): the steps of `<name>.between` made at the n-th
+    // call whose arguments hold `text`, before it is answered (a picker's are made by
+    // `pick`, after it reads its rows).
+    if let Ok(at) = std::fs::read_to_string(dir.join(format!("{name}.between-at")))
+        && let Some((text, nth)) = at.trim_end().split_once('\t')
+        && std::env::args()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains(text)
+    {
+        let counted = dir.join(format!("{name}.between-count"));
+        let count = std::fs::read_to_string(&counted)
+            .ok()
+            .and_then(|count| count.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+            + 1;
+        let _ = std::fs::write(&counted, count.to_string());
+        if nth.parse::<u32>() == Ok(count)
+            && let Ok(steps) = std::fs::read_to_string(dir.join(format!("{name}.between")))
+            && let Err(why) = between(&dir, &steps)
+        {
+            eprintln!("{name} (stand-in): {why}");
+            return ExitCode::from(99);
         }
     }
 

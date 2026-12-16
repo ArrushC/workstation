@@ -350,10 +350,28 @@ pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
         ));
     }
     let label = project.label().to_string_lossy().into_owned();
-    if let Err(why) = registry::record(&session, &path, &also, &|_| Ok(())) {
+    // Asked again of the registry as it is when it is written: a name another directory
+    // took after the checks above is not taken over (`registry::record` refuses it too).
+    let taken = std::cell::Cell::new(false);
+    let free = |registry: Option<&registry::Registry>| match registry
+        .and_then(|registry| registry.path_of(&session))
+    {
+        None => Ok(()),
+        Some(Some(known)) if known == path || also.iter().any(|same| same == known) => Ok(()),
+        Some(known) => {
+            taken.set(true);
+            Err(registry::taken(&session, known, &path))
+        }
+    };
+    if let Err(why) = registry::record(&session, &path, &also, &free) {
+        let after = if taken.get() {
+            "The note is kept. The name was given to another directory in the registry after              the note's checks, so this project's opening is not recorded"
+        } else {
+            "The note is kept; once the registry can be written, the same command records it"
+        };
         super::fail(&format!(
-            "the note for {label} was saved ({}), and the workspace registry could not be \
-             updated: {why}. The note is kept; run the same command again to record it",
+            "the note for {label} was saved ({}), and the workspace registry was not \
+             updated: {why}. {after}",
             note.display()
         ));
         return ExitCode::FAILURE;
