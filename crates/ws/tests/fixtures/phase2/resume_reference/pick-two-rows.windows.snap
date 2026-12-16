@@ -1,6 +1,6 @@
 # ws "resume"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# started through the seam (support/resume_seam.py): a person at a terminal
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down; a person at a terminal
 exit: 1
 --- stderr
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)

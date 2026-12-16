@@ -108,6 +108,9 @@ struct Case {
     open: &'static str,
     /// Where it shows stage 2.4c's double resolution of a picked row.
     transitional: &'static str,
+    /// Where what the Python does depends on its version: why, and the record is compared
+    /// only under the hosts' pinned Python (3.14), which wrote it.
+    pinned: &'static str,
 }
 
 const fn case(name: &'static str, args: &'static [&'static str], setup: fn(&World)) -> Case {
@@ -122,6 +125,7 @@ const fn case(name: &'static str, args: &'static [&'static str], setup: fn(&Worl
         departs: "",
         open: "",
         transitional: "",
+        pinned: "",
     }
 }
 
@@ -148,6 +152,10 @@ impl Case {
     }
     const fn open(mut self, open: &'static str) -> Case {
         self.open = open;
+        self
+    }
+    const fn pinned(mut self, pinned: &'static str) -> Case {
+        self.pinned = pinned;
         self
     }
     const fn transitional(mut self, transitional: &'static str) -> Case {
@@ -1466,6 +1474,7 @@ const L9_SESSIONS: &str = "L9, M3: the Python reads a session tool that fails or
 const L9_RECORDS: &str = "L9: the Python passes over a record it cannot read without a word; natively each one passed over is said on stderr (the line for a record whose directory is not one is kept)";
 const L10: &str = "L10, M3: the Python counts any exit code but 0, 0.0, false and null as a failure (true, \"0\", 1.5, \"abc\", a list, an object and a number beyond any status included); natively only a JSON integer other than 0, within what a process status can be";
 const L8: &str = "L8, M3: the Python opens whatever is a directory at the picked path when it looks again; natively a directory that has changed (its identity), vanished or cannot be read since the list is refused and nothing is opened";
+const EXISTS: &str = "Python 3.14's `Path.exists` and `is_dir` answer no where they cannot look; 3.13's `exists` raises, and there the Python stops with a PermissionError traceback (seen on CI's 3.13)";
 const L8_UNREADABLE: &str = "L8, M3: the Python decides from what it can still see at the picked path; natively a directory whose identity cannot be read when it is looked at again is refused and nothing is opened (unknown is not permission)";
 const DOUBLE: &str = "the row is named by a word (`_word_for`: its path, or here its session name) and `ws open` resolves that word again (stage 2.4c's window; the words are on record, \"handed to the binary\"). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup";
 const NOT_UNIQUE: &str = "M3: the Python refuses a picked directory inside another worktree whose session name is not one discovered project's alone; natively the selected project is opened directly, with no word and no second lookup";
@@ -1668,10 +1677,12 @@ const CASES: &[Case] = &[
         .transitional(DOUBLE),
     case("pick-directory-unreadable", &["resume"], pick_unreadable)
         .on(On::Unix)
-        .departs(L8_UNREADABLE),
+        .departs(L8_UNREADABLE)
+        .pinned(EXISTS),
     case("pick-parent-not-searchable", &["resume"], pick_parent_unsearchable)
         .on(On::Unix)
-        .departs(L8_UNREADABLE),
+        .departs(L8_UNREADABLE)
+        .pinned(EXISTS),
     case("pick-nested-directory", &["resume"], pick_nested_unique).transitional(DOUBLE),
     case("pick-nested-directory-name-not-unique", &["resume"], pick_nested_not_unique)
         .departs(NOT_UNIQUE),
@@ -2114,6 +2125,12 @@ fn header(case: &Case) -> String {
     if !case.open.is_empty() {
         out.push_str(&format!("# for the owner to decide: {}\n", case.open));
     }
+    if !case.pinned.is_empty() {
+        out.push_str(&format!(
+            "# compared only under the pinned Python (3.14): {}\n",
+            case.pinned
+        ));
+    }
     out
 }
 
@@ -2405,7 +2422,7 @@ fn blessing() -> bool {
 /// Refuse what the records cannot be compared under: another Python than the ones they
 /// were checked with, root on Unix (a closed file stops nothing), a umask other than 022 or
 /// 002 (a mode would read otherwise).
-fn refuse_an_unsupported_machine(python: &Path) {
+fn python_version(python: &Path) -> String {
     let asked = Command::new(python)
         .args([
             "-I",
@@ -2414,7 +2431,11 @@ fn refuse_an_unsupported_machine(python: &Path) {
         ])
         .output()
         .expect("the Python starts");
-    let version = String::from_utf8_lossy(&asked.stdout).trim().to_string();
+    String::from_utf8_lossy(&asked.stdout).trim().to_string()
+}
+
+fn refuse_an_unsupported_machine(python: &Path) {
+    let version = python_version(python);
     let known: &[&str] = if cfg!(windows) {
         &["3.13"]
     } else {
@@ -2449,8 +2470,17 @@ fn resume_does_as_its_records_say() {
         return;
     };
     refuse_an_unsupported_machine(python);
+    let version = python_version(python);
     let mut wrong = Vec::new();
     for case in CASES.iter().filter(|case| here(case)) {
+        if !case.pinned.is_empty() && version != "3.14" {
+            assert!(!blessing(), "{}: written only by Python 3.14", case.name);
+            eprintln!(
+                "{}: not compared under Python {version} ({})",
+                case.name, case.pinned
+            );
+            continue;
+        }
         let seen = observe(case);
         let file = record_of(case);
         if blessing() {
@@ -2557,8 +2587,8 @@ fn the_records_are_the_ones_the_python_wrote() {
     assert_eq!(
         manifest(transcripts),
         (
-            209,
-            "60a188a472227a51d0550c3faa1e74b1a2dc5d8a645b326b7d8c00202327e50c".to_string()
+            215,
+            "658cceb06e72b9ff509ce07489a9755c42cb9168f6a3411c3507431407348fc2".to_string()
         ),
         "a transcript of the Python's resume was added, removed or changed"
     );

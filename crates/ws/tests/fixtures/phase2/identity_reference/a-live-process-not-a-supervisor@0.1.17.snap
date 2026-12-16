@@ -117,7 +117,7 @@ os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the te
 --- on disk: nothing written, changed or removed
 === the system's own view of the test's processes (ACTUAL: read from /proc; nothing signalled)
 live: /proc/<pid>/stat: the name between the first `(` and the last `)` is the interpreter's file name; 50 fields follow the last `)` (52 in all)
-  state (field 3): S
+  state (field 3): R, S or D (live: running, sleeping or waiting at that instant)
   field 22 (starttime), read after the last `)`: the start the test read when it made the process
   field 22 by a naive split of the line on spaces: the same (the name holds no space)
   /proc/<pid>/status Threads: 1

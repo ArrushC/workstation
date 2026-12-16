@@ -1,8 +1,14 @@
 # ws "resume" "<NATIVE:home/projects/alpha/src>"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down
 exit: 0
 --- stdout
 alpha: <ROOT>\home\projects\alpha  (no kept sessions on Windows; this shell is now in the project)
+--- handed to the ws binary (core.owned), one argument a line (the seam)
+[open]
+open
+--
+<ROOT>\\home\\projects\\alpha\\src
 --- started: mise
 tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>\\home\\projects\\alpha
 --- started: zoxide
@@ -13,11 +19,11 @@ cd	<ROOT>\home\projects\alpha
 {
  "version": 1,
  "workspaces": {
-  "delta-<digits>": {
+  "delta-<digits of elsewhere/delta>": {
    "path": "<ROOT>\\elsewhere\\delta",
    "opened": "2025-03-01T10:00:00+00:00"
   },
-  "gamma-<digits>": {
+  "gamma-<digits of home/projects/group/gamma>": {
    "path": "<ROOT>\\home\\projects\\group\\gamma",
    "opened": "2025-03-05T09:30:00+00:00"
   },
@@ -25,7 +31,7 @@ cd	<ROOT>\home\projects\alpha
    "path": "<ROOT>\\elsewhere\\gone",
    "opened": "2025-03-09T00:00:00+00:00"
   },
-  "alpha-<digits>": {
+  "alpha-<digits of home/projects/alpha>": {
    "path": "<ROOT>\\home\\projects\\alpha",
    "opened": "<now, UTC to the second>"
   }

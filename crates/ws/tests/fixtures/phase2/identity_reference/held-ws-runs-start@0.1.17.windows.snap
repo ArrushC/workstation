@@ -68,12 +68,16 @@ exit: 0
 -C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of the held ws> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
 --- on disk: nothing written, changed or removed
 === the Python: history.running of each record (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)
 <id 1>  label 'held'  pid_of: a pid  running: running\r
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of the held ws> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
 --- on disk: nothing written, changed or removed
 === the held ws runs start, its workload told to end, waited for
 exit: 0

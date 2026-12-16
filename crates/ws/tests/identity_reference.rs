@@ -1919,7 +1919,13 @@ fn linux_facts(scene: &Scene) -> String {
             stat.after.len(),
             stat.after.len() + 2
         ));
-        out.push_str(&format!("  state (field 3): {}\n", stat.state));
+        // (A live process is caught running or sleeping as it happens to be at that instant:
+        // only whether it is a zombie is shown as it is.)
+        let state = match stat.state.as_str() {
+            "R" | "S" | "D" => "R, S or D (live: running, sleeping or waiting at that instant)",
+            other => other,
+        };
+        out.push_str(&format!("  state (field 3): {state}\n"));
         out.push_str(&format!(
             "  field 22 (starttime), read after the last `)`: {}\n",
             if start == retained {
@@ -2776,14 +2782,13 @@ fn the_records_are_the_ones_that_were_written() {
     // released 0.1.17's (`@0.1.17`).
     const LINUX_RECORDS: (usize, &str) = (
         32,
-        "090bd74cab572650246e09d974806e5d96bb6066fc2f1c7bcc56425e84bf63fc",
+        "2e5a6102104155715068e34d356b7f55cab8cefede74b5b299df994d4c86f94c",
     );
-    // Windows: none yet. Written on a runner under `WS_BLESS_IDENTITY_REFERENCE=1` (with
-    // `WS_REFERENCE_WS_0_1_17` set for 0.1.17's own), then pinned here as
-    // `Some((count, "digest"))`: the count and digest this test prints when it fails.
+    // Windows: written on a runner under `WS_BLESS_IDENTITY_REFERENCE=1` (with
+    // `WS_REFERENCE_WS_0_1_17` set for 0.1.17's own), then compared there again without it.
     const WINDOWS_RECORDS: Option<(usize, &str)> = Some((
         28,
-        "ab9081bc679835391878275ffe1beded5df87cb86944dcec7b37576839d4da02",
+        "78072af4118cc891d1c89f39efa195791ff3a7057e7a965e1ddd045734be2f21",
     ));
     if blessing() {
         return;

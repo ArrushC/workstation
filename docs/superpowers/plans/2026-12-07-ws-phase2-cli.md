@@ -2644,8 +2644,9 @@ evidence has the counts, digests and findings: "Stage 2.6b, step 0").
   liveness question watched default-deny, steps between the pick and its use). Departures
   from L4, L5, L8, L9, L10 and M3 are marked; the transitional double resolution (2.4c) is
   marked and is not a native requirement (M3: the selected project passes straight into the
-  validated open); ten behaviours the decisions do not settle are marked for the owner,
-  each with a proposal.
+  validated open; every opening pick is marked, and what `ws open` was handed is on record);
+  eleven behaviours the decisions do not settle are marked for the owner, each with a
+  proposal.
 - **The parser** (`resume_args.json`): argparse's answer for 1,476 command lines.
 - **The supervisor identity** (`tests/identity_reference.rs`): what the binary (this tree's
   build, and the released 0.1.17 and 0.1.18 by SHA-256) and the Python's reader do with
@@ -2653,7 +2654,8 @@ evidence has the counts, digests and findings: "Stage 2.6b, step 0").
   `) (`, another host's, with each malformed pid and `started`; and with constructed records
   carrying the approved `supervisor` member, well formed, of another boot, start or system,
   and malformed. Only the test's own processes are asked about (or, by the binary on Linux, a
-  number above `PID_MAX_LIMIT`); the Python's question is watched default-deny; actual and
+  number above `PID_MAX_LIMIT`), checked before any reader starts; the Python's question is
+  watched default-deny on both systems (`os.kill`, `tasklist`); actual and
   simulated observations are said apart. Every reader leaves every record byte for byte as it
   was; 0.1.17 reads the member as 0.1.18 does (keeps it, decides by the pid). Each departure
   from E and M2 is marked with the approved classification.
@@ -2666,10 +2668,10 @@ evidence has the counts, digests and findings: "Stage 2.6b, step 0").
   from the accepted corpus by a stated rule and pinned
   (`the_accepted_corpus_is_as_plan_e_counts_it`): both counts are E's, and no other accepted
   suite is affected.
-- **Asked of the owner** (evidence, "For the owner to decide"): five questions of the
+- **Asked of the owner** (evidence, "For the owner to decide"): six questions of the
   identity, among them a conflict inside E (its text gives the 18 cases `unverified`, its
   reading table gives a live pid whose process started after the record `unknown`, which is
-  what those fixtures hold), and ten of `resume`.
+  what those fixtures hold), and eleven of `resume`.
 
 ### 2.7 The binary that forwards nothing (release)
 

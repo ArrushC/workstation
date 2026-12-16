@@ -7393,8 +7393,11 @@ changed; every Python implementation kept.
 
 ### `resume`, on record
 
-`crates/ws/tests/resume_reference.rs` and `fixtures/phase2/resume_reference/` hold 115 cases:
-<!-- step0b: counts -->
+`crates/ws/tests/resume_reference.rs` and `fixtures/phase2/resume_reference/` hold 119 cases:
+118 transcripts on Linux (written by the pinned Python 3.14.8 here, and holding under CI's
+3.13 but for two, below) and 97 on Windows (written by CI's Python 3.13 on a Windows runner through a temporary
+step, then compared again there without it), 215 in all, frozen by digest
+(`658cceb0…`); the parser record `resume_args.json` by its own (`d5580056…`).
 
 **How it is observed.** Each case starts this tree's binary (its release inputs are the
 released 0.1.18's; release state `duplicate`) in a closed world. The binary forwards `resume`
@@ -7402,15 +7405,22 @@ to the world's copy of the Python, as it does on a host, and the Python hands `w
 to the same binary, which opens natively with the world's stand-ins. Two cases start the
 Python alone, with no binary behind it (the messages for a missing binary and one too old to
 have `open`). The world's PATH holds only stand-ins: `git`, `zoxide`, `mise`, `fzf`, `hc`,
-`zellij`, `pueue`, `wezterm`, `tasklist` and the editor, or nothing. Every stand-in records
-its arguments escaped, its working directory, the variables an opening hands on, and whether
-the hand-off variables (`WS_SELF`, `WS_NATIVE`, `WS_DISPATCH_DEPTH`) reached it. The guard
+`zellij`, `pueue`, `wezterm` and the editor, or nothing. Every stand-in records its arguments
+escaped, its working directory, the variables an opening hands on, and whether the hand-off
+variables (`WS_SELF`, `WS_NATIVE`, `WS_DISPATCH_DEPTH`) reached it. The guard
 (`World::refuse_unless_isolated`, unchanged) refuses to start `resume` from any world that
-could reach the machine (held by a test for the binary and for the Python alone).
+could reach the machine (held by a test for the binary and for the Python alone). On top of
+it, for this suite: the terminal's `COLUMNS` and `LINES` and herdr-core's `HC_*` variables
+are not inherited; and on Windows a case refuses to start if any program `resume` or `ws
+open` can start would be found in the starting program's directory or the system's
+directories, which CreateProcess (the Python) and the standard library (the binary) search
+before `PATH`.
 
-**The observation seam** (`support/resume_seam.py`), only where a case needs it: the binary
-is told to start it in place of `ws.py` (`WS_FORWARD_SCRIPT`, which the binary already
-honours), and it runs the Python's own entry point after setting up at most three things:
+**The observation seam** (`support/resume_seam.py`), where a case needs it (every case that
+opens or lists with running records): the binary is told to start it in place of `ws.py`
+(`WS_FORWARD_SCRIPT`, which the binary already honours), and it runs the Python's own entry
+point after writing down every hand-over to the binary (`core.owned`: what `ws open` was
+asked, argument by argument) and setting up at most three things:
 - a person at a terminal (the Python's one question "is a person there?"; the debug binary
   is told by `WS_DEBUG_TTY`);
 - the Python's liveness question (`os.kill(pid, 0)` on Unix, `tasklist /FI "PID eq <pid>"`
@@ -7422,14 +7432,20 @@ honours), and it runs the Python's own entry point after setting up at most thre
   them anyway. A test refuses to start any case whose world holds a running record without
   this watch;
 - steps made between the picker's answer and its use (a directory moved away, made again,
-  replaced by a file or by a link), each confined to the world and written in the record.
+  replaced by a file or by a link, closed, or its parent made unsearchable), each confined to
+  the world and written in the record; a mode changed is given back as soon as `ws` returns.
 
 Hidden, and only these: the world's path, the interpreter's own traceback lines, the test's
 pid, the six digits ending a session name where they are the hash of a directory of the
-world, a time this run wrote (the Python's form, within two days of now), and the pid in the
+world (written `-<digits of that directory>`, so a record shows which directory a session
+name, note or registry key was made from), a time this run wrote (the Python's form, within two days of now), and the pid in the
 Python's temporary file name. A file the case needs unreadable is closed (mode 000) only
 while `ws` runs, and the record says so. The records were compared again under a longer
-`TMPDIR` and under umask 002: the same.
+`TMPDIR` and under umask 002: the same. Two Linux cases (`pick-directory-unreadable`,
+`pick-parent-not-searchable`) depend on the Python's version and are compared only under the
+hosts' pinned 3.14, as their headers say: 3.14's `Path.exists` and `is_dir` answer no where
+they cannot look, while 3.13's `exists` raises, and there the Python stops with a
+PermissionError traceback (seen on CI).
 
 **A correction to stage 2.5's references (found here; their bytes unchanged).** On Windows
 the Python's `tasklist` is not the world's stand-in: CPython hands the bare name to
@@ -7458,7 +7474,8 @@ the answer):
   `PROJECT_ROOT`, else `~/projects`; two levels down; a child with a `.git` directory or
   file); the registry (only entries whose directory exists); the linked worktrees of each
   project whose `.git` is a directory (a worktree whose `gitdir` file is missing or names a
-  gone directory is left out; a relative `gitdir:` is followed); then the directory of each
+  gone directory is left out; a relative `gitdir:` is followed; one found no other way comes
+  after its main worktree, `worktree-found-only-through-its-main`); then the directory of each
   usable run record (its worktree, or the directory itself). A project found several ways
   is one row.
 - **The rows:** sorted by `opened`, newest first, as text; rows of equal `opened` (empty
@@ -7468,7 +7485,9 @@ the answer):
   record is related by path components (`alpha-wt` is not under `alpha`); `failed_run` is the
   first related record, by id, whose `exit_code` is not `0`, `0.0`, `false` or null (so
   `true`, `"0"`, `1.5`, `"abc"`, `[]`, `{}`, `-15` and `2**70` count). git: `-C <path> status
-  --porcelain`, 3 s; failing, slow or missing, the row is clean. `--json` is Python's
+  --porcelain`, 3 s; the row is dirty when git printed anything on stdout, whatever its
+  status (`git-fails-printing-on-stdout`), and clean when it printed nothing there, did not
+  answer in time or is missing. `--json` is Python's
   `json.dumps(indent=2)` with ASCII escapes (a character outside the BMP as a surrogate pair).
   The lines turn a note's line breaks into spaces; with no rows, "No recent projects. Open
   one with ws open <path>."; with `pueue` on PATH, a blank line, the heading and `pueue
@@ -7500,8 +7519,10 @@ the answer):
   "project not found or ambiguous; give its path", 2. With no word, the worktree around the
   working directory, else the directory: from the checkout that is the checkout, from the
   home the home itself. An existing note is replaced and becomes 0600; an empty note is an
-  empty file. A registry that is not JSON, or of another version, is replaced by one holding
-  only what the Python wrote (version 1); one that is not an object stops it with a traceback
+  empty file. A registry that is not JSON is replaced by one holding only its own entry; one
+  of another version is written again as version 1, its entries kept (with the members the
+  Python does not know inside them) and its other top-level members dropped; one that is not
+  an object stops it with a traceback
   before anything is written; one that cannot be written leaves the note saved and then a
   traceback (exit 1); a file where the notes directory should be is a traceback; a name the
   registry gives to another directory is taken over; a note that is not Unicode (Linux)
@@ -7520,26 +7541,32 @@ the answer):
 - **The picker** (fzf, prompt `resume> `, its header; only the rows' shown part offered):
   cancelled, nothing matching or nothing printed: nothing opened, 0. An answer that is no
   offered row, or two rows: refused, 1. A directory moved away, or replaced by a file,
-  between the list and the pick: "no longer a directory", 1. **Replaced by another
-  directory: that directory is opened. Replaced by a link: the link's target is opened**
-  (L8). A directory recorded as a workspace of its own inside alpha's worktree is named by
+  between the list and the pick: "no longer a directory", 1; its parent made unsearchable:
+  the same. **Replaced by another directory: that directory is opened. Replaced by a link:
+  the link's target is opened. Closed (mode 000): handed to the binary all the same, which
+  makes the herdr-core terminal and then cannot attach to it there ("could not start hc:
+  Permission denied", 127), leaving the terminal made** (L8). Every pick that opens hands the
+  binary `open [--cd] [--tab] -- <word>`, the word being the row's path (on record). A directory recorded as a workspace of its own inside alpha's worktree is named by
   its session name and the binary resolves that name again (transitional); `_word_for`
   refuses only when another discovered directory's name is exactly that session name, which
   ends in a hash of the row's own path. `--cd` and `--tab` are passed on. At a terminal
   without fzf, or with `--list` or `--json`, the lines or the JSON, as without one.
 
-**Marked: not a native requirement** (35 entries): L4 and L5 (a live legacy pid, and a
-permission-denied answer, counted as running), L8 (a replaced directory opened), L9 (every
-traceback above, silent reading of an unusable registry or record, a failing session tool
-read as no sessions), L10 (the exit-code forms), M3 (the registry replaced or a name taken
-over when a note is written, the partial outcome, the non-unique refusal), the TOML 1.1 file
-(plan K). **Transitional** (1): the double resolution of a nested directory. **For the owner
-to decide** (11 entries, 10 questions): `started` and `opened` compared as text; a registry entry under one
-project's name naming another directory; git that fails or does not answer shown as clean;
-a note's line endings shown translated; a note that is a link followed; an empty note kept
-as an empty file (the help says "empty clears it"); a note from the home; a note that is not
-Unicode; `projects.toml` said twice; pueue that does not answer ended silently. Each with a
-proposal in its record. Every `--json` record differs natively by one approved added key in
+**Marked: not a native requirement** (37 entries): L4 and L5 (a live legacy pid, and a
+permission-denied answer, counted as running; which word natively, `unverified` or
+`unknown`, is identity question 5), L8 (a replaced, closed or unsearchable directory), L9
+(every traceback above, silent reading of an unusable registry or record, a failing session
+tool read as no sessions), L10 (the exit-code forms), M3 (the registry rewritten, refused or a
+name taken over when a note is written, the partial outcome, the non-unique refusal), the
+TOML 1.1 file (plan K). **Transitional** (6): every pick that opens, its row turned into a
+word that the binary resolves again. **For the owner to decide** (13 entries, 11
+questions): `started` and `opened` compared as text; a registry entry under one project's
+name naming another directory; git that fails (nothing on stdout), does not answer or is
+missing shown as clean; git that fails but prints on stdout shown as dirty; a note's line
+endings shown translated; a note that is a link followed; an empty note kept as an empty
+file (the help says "empty clears it"); a note from the home; a note that is not Unicode;
+`projects.toml` said twice; pueue that does not answer ended silently. Each with a proposal
+in its record. Every `--json` record differs natively by one approved added key in
 each row (`unverified`, L4); that is said once in the suite, not in each record.
 
 ### The supervisor identity, on record
@@ -7562,16 +7589,29 @@ is held to the dev build's records; 0.1.17's answers are recorded as its own
 Actual: the system was asked, only about the test's own processes (an unreaped child on Linux;
 on Windows a child whose handle the test holds, live or ended), or, by the binary on Linux,
 about 4194305, above `PID_MAX_LIMIT`, which no process can have. Simulated: the Python's
-`os.kill` (Linux) is default-deny: signal 0 to one of the test's own processes is passed to the
-system, a listed number gets the test's answer, and anything else ends the Python at once
-(status 86) without the system being asked. On Windows the Python's `tasklist` is the system's
-(see the correction above) and its answers are actual; a simulated answer there is not staged.
+question goes through a seam that is default-deny: on Linux its `os.kill`, signal 0 to one of
+the test's own processes passed to the system, a listed number given the test's answer; on
+Windows its `tasklist` (the system's: see the correction above), passed on only for one of the
+test's own processes, so its answers there are actual and none is simulated; `os.kill` is
+never passed to the system on Windows (it ends a process there). Anything else ends the Python
+at once (status 86) without the system being asked, and fails the case, whether records are
+being written or compared (the seam's refusal is tested on both systems). Before any reader
+starts, every running record of this host's whose pid a reader would ask about is checked to
+name one of the test's own processes, or on Linux a number no process can have.
 No process a record names is signalled by the test's own code: a process's state is read from
 `/proc` (Linux) or through the handle the test holds (Windows). The test's processes end on a
 file it writes and by themselves after 45 s (30 s for `records_workload.py`); only on a failure
 path is one still there ended, through the child the test holds.
 
-<!-- step0b: identity counts -->
+**Counts.** 17 cases on Linux, 14 on Windows; nine are both systems'. Linux's own: a zombie, a
+thread left, a name with `) (`, the number no process can have, the two simulated answers of
+the Python's, and the Linux members. Windows' own: an ended child with its handle held, an exit
+code of 259, a child terminated through its handle, three children side by side, and the
+Windows member. Each case that runs a binary has the
+dev build's record and the released 0.1.17's (`@0.1.17`): 32 transcripts on Linux (17 + 15),
+28 on Windows (14 + 14), frozen by digest (`2e5a6102…`, `78072af4…`). Linux's were written
+here, Windows' by CI's Python 3.13 on a runner (the same temporary step), each released binary
+downloaded there by its release URL and checked against the archive's SHA-256 in the lock.
 
 **What the readers do** (the binary: dev, 0.1.17 and 0.1.18 alike):
 
@@ -7601,7 +7641,8 @@ byte for byte as the fixture wrote it, and none wrote, changed or removed anythi
 --json` shows the member whole. On Linux the released 0.1.17's and 0.1.18's transcripts are
 byte for byte the dev build's for all 15 cases that run a binary, so 0.1.17 reads the new
 member exactly as 0.1.18 does: it keeps and shows it, and decides by the pid alone.
-<!-- step0b: identity windows -->
+The same on Windows: the released 0.1.18 read every case as the dev build's records say, and
+0.1.17's own 14 records are byte for byte the dev build's.
 
 **Read from the sources, not staged** (`what_is_not_observed_is_read_from_the_sources` pins the
 lines): a process ending during inspection (one question per record in both readers: a
@@ -7650,10 +7691,12 @@ state/runs/<id N>/record.json`.
 - **No other accepted suite** (`open_reference`, `tools_reference`, `snapshots`) shows a run's
   state or writes a run record.
 - **Additional, this step's own:** `resume_reference`'s `running-jobs` (each system's) shows a
-  legacy pid computed `running` and is marked under L4 and L5 (the test holds that), and
-  `running-jobs-lines` shows the same as `jobs=N`, marked alike. All 14 accepted `pid-*` cases
-  show `interrupted` today; they would change only if the owner decides that a malformed legacy
-  pid reads `unknown` (question 1 below). `a_record_either_writes_the_other_reads_alike`
+  legacy pid computed `running` and is marked under L4 (and L5 on Linux, where a denied answer
+  is simulated; the test holds that), and `running-jobs-lines` shows the same as `jobs=N`,
+  marked alike. For all 14 accepted `pid-*` cases the binary answers `interrupted` (2.5's
+  N.4; the Python's records of five of them, 8 transcripts, show `running` and are marked);
+  that would change only if the owner decides that a malformed legacy pid reads `unknown`
+  (question 1 below). `a_record_either_writes_the_other_reads_alike`
   (records.rs) compares the binary's `--json` with the Python's `json.dumps` and should be
   unaffected (the member would appear in both alike); it cannot be run against a binary that
   writes the member until one exists.
@@ -7688,13 +7731,19 @@ From the supervisor identity:
    `unknown` ("a process started after this record has its number"). In those fixtures the
    record says `2026-01-0N` and the live process is the test's, started later: by the table,
    `unknown`. The word for those 36 transcripts, and for live legacy pids in general, is the
-   owner's.
+   owner's. (`resume_reference`'s `running-jobs` records are in the same position, and their
+   marks say so.)
+6. A record from before whose pid is a zombie (`Z`, `Threads: 1`): E's legacy row reads it as
+   there (`unverified`); M2's thread-group lesson says such a process has ended
+   (`interrupted`). Proposed: `interrupted`, since nothing of it runs.
 
 From `resume` (each with a proposal in its record): `started` and `opened` compared as text; a
-registry entry under one project's name naming another directory; git that fails or does not
-answer shown as clean; a note's line endings shown translated; a note that is a link followed;
-an empty note kept as an empty file; a note written for the home from the home; a note that is
-not Unicode; `projects.toml` reported twice; pueue that does not answer ended silently.
+registry entry under one project's name naming another directory; git that fails (nothing on
+stdout), does not answer or is missing shown as clean, and git that fails but prints on stdout
+shown as dirty (proposed for both: unknown, said); a note's line endings shown translated; a
+note that is a link followed; an empty note kept as an empty file; a note written for the
+home from the home; a note that is not Unicode; `projects.toml` reported twice; pueue that
+does not answer ended silently.
 
 ### The parser
 
@@ -7707,3 +7756,61 @@ with exit 0 (help), 718 with exit 2 (usage errors); 214 distinct outcomes. Writt
 pinned Python 3.14; its outcomes are compared under any Python, its words only under 3.14.
 The transcripts also hold the help and two usage errors through the binary: help and usage
 start nothing and write nothing.
+
+### Independent review
+
+One reviewer (a subagent briefed with the owner's requirements and every safety rule, working
+read-only in a worktree of its own, at `e5ec5284`), with the suites run there. It found the scope
+sound (no release input, accepted fixture, existing test or support file changed; the guard
+untouched), the counts as stated, every identity record leaving the seeded bytes unchanged, no
+host name, boot id, user name or real path in a fixture, and the resume seam default-deny on
+both systems. Its findings and what was done:
+
+| | Finding | Resolution |
+|---|---|---|
+| must | `git-fails` put git's `fatal:` on stdout, so the Python showed the row dirty, against this evidence and plan D | git's message now on stderr (clean, marked for the owner); a separate case prints on stdout as well (dirty, marked); the evidence says both |
+| must | `note-registry-not-an-object` carried the listing's L9 mark | marked under M3's refusal before anything is written |
+| must | the reconciliation required `L4, L5` and would refuse the Windows `running-jobs` (marked L4 alone) | it requires an L4 mark (already fixed when the Windows records came in) |
+| should | the identity seam watched only `os.kill`, so on Windows nothing but the fixtures kept the Python's `tasklist` to the test's own children | the identity seam intercepts `tasklist` too (only the test's own pids pass), never passes `os.kill` to the system on Windows, and every running record's pid is checked before any reader starts |
+| should | a seam refusal could have been written as a record under the bless variable | a refusal fails the case whether writing or comparing; the refusal is tested in both suites on both systems |
+| should | the `running-jobs` marks took a side of plan E's conflict (question 5) | the marks name question 5 |
+| should | the double resolution was marked on one case, and the words were nowhere on record | every pick that opens is marked; the seam writes down every hand-over to the binary (what `ws open` was asked) |
+| should | plan I's "identity unreadable" between list and pick was missing | two cases: the directory closed, its parent made unsearchable |
+| should | no project was found only as a linked worktree | `worktree-found-only-through-its-main` |
+| should | the evidence misdescribed the note over a registry of another version | corrected (its entries kept, version written as 1, other members dropped) |
+| should | the legacy zombie's reading is the PR's own | identity question 6 |
+| should | on Windows the guard does not look where a program is found before `PATH` for workspace commands | the resume suite refuses a case if any program it can start is in the interpreter's, the binary's or the system's directories (the guard itself unchanged) |
+| should | the temporary step blessed in parallel and never compared without the variable | the dev build's records first, then 0.1.17's, one test at a time, then everything compared again without the variables, released binaries included |
+| note | a `tasklist` stand-in was listed; placeholders; an ambiguous sentence on the `pid-*` cases | corrected |
+| note | one `-<digits>` token for every directory hid which directory a name was made from | written `-<digits of that directory>` |
+| note | the identity suite's binary reads were outside the guard; `COLUMNS` and `HC_*` were inherited | the binary's reads are under the guard (`WS_TEST_WORKSPACE`, which the binary does not read); `COLUMNS`, `LINES` and `HC_*` removed in both suites |
+| note | only the temporary step ever runs the released binaries on Windows | so stated: the comparison is recorded here, not repeated by CI |
+
+### Slips of mine, caught before presenting
+
+- **Python 3.13 and 3.14 tracebacks.** CI's 3.13 showed one Linux transcript differing:
+  3.14 adds a note after a `TypeError` from `dict()`, which became the "last line" kept.
+  Tracebacks now end at the exception's own line.
+- **A case's own variable removed.** Removing herdr-core's `HC_*` variables inherited from the
+  shell that runs the tests also removed the `HC_TERMINAL_ID` that `sessions-hc` sets itself.
+  That happened only here, where the shell has one, so the record I wrote showed `running`
+  where `current` belongs, and CI caught it. A variable the case sets is now kept, and the
+  record shows `current` again.
+- **Line endings on Windows.** The seams wrote their logs in text mode, so on Windows each line
+  ended in `\r\n` and the refusal tests failed there. The seams now write `\n` on every system.
+- **The pid check counted a number no reader asks about.** Before the readers start, the check
+  of the pids running records name also counted `4294967296`, a pid-form case beyond what any
+  reader asks about (it is not a DWORD). It now counts only numbers a reader would ask about.
+- **The first Windows run of the identity suite** found two faults:
+  - the sources check read a Windows checkout's `\r\n`;
+  - the parser generator printed a character outside the BMP to a cp1252 pipe.
+
+  Both are fixed. Neither touched a record.
+- **A live process's state.** The identity suite showed a live workload's state as read
+  (`S`), and CI caught it running (`R`). A live process is now shown as live ("R, S or D"),
+  and only a zombie's `Z` is shown as it is.
+- **The Python's version.** The two pick cases above were written under 3.14, and CI's 3.13
+  ended them with a traceback; they are now compared only under 3.14, and say so.
+- **A clippy complaint pushed.** One push carried a clippy complaint (a type too complex),
+  because a check's output went to `tail` and its status was lost. It was fixed in the next
+  push.

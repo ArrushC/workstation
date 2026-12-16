@@ -7,18 +7,18 @@ Note saved for gamma\r
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
 --- written: state/notes/
---- written: state/notes/gamma-<digits>.txt
+--- written: state/notes/gamma-<digits of home/projects/group/gamma>.txt
 part
 (no line break at its end)
 --- changed: state/workspaces.json
 {
  "version": 1,
  "workspaces": {
-  "delta-<digits>": {
+  "delta-<digits of elsewhere/delta>": {
    "path": "<ROOT>\\elsewhere\\delta",
    "opened": "2025-03-01T10:00:00+00:00"
   },
-  "gamma-<digits>": {
+  "gamma-<digits of home/projects/group/gamma>": {
    "path": "<ROOT>\\home\\projects\\group\\gamma",
    "opened": "<now, UTC to the second>"
   },

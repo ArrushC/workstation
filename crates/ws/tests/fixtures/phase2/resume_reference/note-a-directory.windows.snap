@@ -5,7 +5,7 @@ exit: 1
 --- stderr
 Traceback (most recent call last):
   (the interpreter's own lines)
-PermissionError: [Errno 13] Permission denied: '<ROOT>\\state\\notes\\alpha-<digits>.txt'
+PermissionError: [Errno 13] Permission denied: '<ROOT>\\state\\notes\\alpha-<digits of home/projects/alpha>.txt'
 --- started: git
 -C	<ROOT>\\elsewhere\\zeta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
 -C	<ROOT>\\elsewhere\\epsilon	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
