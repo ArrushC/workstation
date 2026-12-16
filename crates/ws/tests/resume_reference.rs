@@ -1899,6 +1899,30 @@ fn settle_times(text: &str, before: &BTreeSet<String>) -> String {
     out
 }
 
+/// A traceback ends at its exception's line: the notes Python 3.13 and later may add after
+/// it (3.14 adds one to a `TypeError` from `dict()`) are the interpreter's own and differ
+/// between versions, so they are left out.
+fn without_notes(err: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(err);
+    let Some(at) = text.find("Traceback (most recent call last):") else {
+        return err.to_vec();
+    };
+    let lines: Vec<&str> = text[at..].lines().collect();
+    let exception = lines.iter().rposition(|line| {
+        let name = line.split(':').next().unwrap_or("");
+        !line.starts_with(' ')
+            && !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+            && (name.ends_with("Error") || name.ends_with("Exception") || name.ends_with("Exit"))
+    });
+    match exception {
+        Some(last) => format!("{}{}\n", &text[..at], lines[..=last].join("\n")).into_bytes(),
+        None => err.to_vec(),
+    }
+}
+
 /// The pid in the name of the Python's temporary file (`.<name>.ws-tmp-<pid>`): `<pid>`.
 fn settle_temporary(text: &str) -> String {
     const MARK: &str = ".ws-tmp-";
@@ -2135,7 +2159,7 @@ fn observe(case: &Case) -> String {
         if !output.stderr.is_empty() {
             part(
                 "stderr",
-                exact(&settle_interpreter(&settle(&output.stderr))),
+                exact(&settle_interpreter(&without_notes(&settle(&output.stderr)))),
             );
         }
         for (title, bytes) in records_of(&world) {
