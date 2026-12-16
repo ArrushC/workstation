@@ -6,18 +6,18 @@ Note saved for alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
 --- written: state/notes/ (mode 700)
---- written: state/notes/alpha-<digits>.txt (mode 600)
+--- written: state/notes/alpha-<digits of home/projects/alpha>.txt (mode 600)
 by path
 (no line break at its end)
 --- changed: state/workspaces.json (mode: 666 less the umask)
 {
  "version": 1,
  "workspaces": {
-  "delta-<digits>": {
+  "delta-<digits of elsewhere/delta>": {
    "path": "<ROOT>/elsewhere/delta",
    "opened": "2025-03-01T10:00:00+00:00"
   },
-  "gamma-<digits>": {
+  "gamma-<digits of home/projects/group/gamma>": {
    "path": "<ROOT>/home/projects/group/gamma",
    "opened": "2025-03-05T09:30:00+00:00"
   },
@@ -25,7 +25,7 @@ by path
    "path": "<ROOT>/elsewhere/gone",
    "opened": "2025-03-09T00:00:00+00:00"
   },
-  "alpha-<digits>": {
+  "alpha-<digits of home/projects/alpha>": {
    "path": "<ROOT>/home/projects/alpha",
    "opened": "<now, UTC to the second>"
   }

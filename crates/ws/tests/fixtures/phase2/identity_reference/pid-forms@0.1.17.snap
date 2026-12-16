@@ -49,7 +49,7 @@ exit: 0
 -C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
---- os.kill, as the seam saw it
+--- the liveness question, as the seam saw it
 os.kill(4194305, 0): SIMULATED, the seam answered no-such-process; the system was not asked
 os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
 --- on disk: nothing written, changed or removed
@@ -74,7 +74,7 @@ exit: 0
 20260103-030405-000000-aaaaaaaaaa03  label 'pid -4194304'  pid_of: None  running: not running
 20260102-030405-000000-aaaaaaaaaa02  label 'pid -1'  pid_of: None  running: not running
 20260101-030405-000000-aaaaaaaaaa01  label 'pid 0'  pid_of: None  running: not running
---- os.kill, as the seam saw it
+--- the liveness question, as the seam saw it
 os.kill(4194305, 0): SIMULATED, the seam answered no-such-process; the system was not asked
 os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
 --- on disk: nothing written, changed or removed

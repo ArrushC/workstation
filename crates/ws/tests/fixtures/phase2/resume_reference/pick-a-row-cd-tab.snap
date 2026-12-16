@@ -1,10 +1,18 @@
 # ws "resume" "--cd" "--tab"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# started through the seam (support/resume_seam.py): a person at a terminal
+# transitional: the row is named by a word (`_word_for`: its path, or here its session name) and `ws open` resolves that word again (stage 2.4c's window; the words are on record, "handed to the binary"). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down; a person at a terminal
 exit: 0
 --- stdout
 ws: no WezTerm or Windows Terminal session to open a tab in; changing directory instead
 alpha: <ROOT>/home/projects/alpha  (--cd; this shell is now in the project)
+--- handed to the ws binary (core.owned), one argument a line (the seam)
+[open]
+open
+--cd
+--tab
+--
+<ROOT>/home/projects/alpha
 --- rows offered to the picker (fzf)
 -- call 1
 gamma  main    2025-03-05T09:30:00+00:00  jobs=0  failed=-  
@@ -39,11 +47,11 @@ cd	<ROOT>/home/projects/alpha
 {
  "version": 1,
  "workspaces": {
-  "delta-<digits>": {
+  "delta-<digits of elsewhere/delta>": {
    "path": "<ROOT>/elsewhere/delta",
    "opened": "2025-03-01T10:00:00+00:00"
   },
-  "gamma-<digits>": {
+  "gamma-<digits of home/projects/group/gamma>": {
    "path": "<ROOT>/home/projects/group/gamma",
    "opened": "2025-03-05T09:30:00+00:00"
   },
@@ -51,7 +59,7 @@ cd	<ROOT>/home/projects/alpha
    "path": "<ROOT>/elsewhere/gone",
    "opened": "2025-03-09T00:00:00+00:00"
   },
-  "alpha-<digits>": {
+  "alpha-<digits of home/projects/alpha>": {
    "path": "<ROOT>/home/projects/alpha",
    "opened": "<now, UTC to the second>"
   }

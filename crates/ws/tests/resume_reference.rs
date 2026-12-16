@@ -281,13 +281,15 @@ fn zoxide(world: &World, entries: &[(&str, &str)]) {
 }
 
 /// `git -C <directory> status --porcelain` answers as these rules say (directory under the
-/// world, what it prints, its status, milliseconds it takes); anything else is clean.
-fn git(world: &World, rules: &[(&str, &str, i32, u32)]) {
+/// world, what it prints on stdout and on stderr, its status, milliseconds it takes); anything
+/// else is clean.
+fn git(world: &World, rules: &[(&str, &str, &str, i32, u32)]) {
     let mut text = String::new();
-    for (n, (under, prints, status, wait)) in rules.iter().enumerate() {
+    for (n, (under, prints, says, status, wait)) in rules.iter().enumerate() {
         world.write(&format!("fake/git-{n}.out"), prints);
+        world.write(&format!("fake/git-{n}.err"), says);
         text.push_str(&format!(
-            "{} status\tgit-{n}.out\t{status}\t\t{wait}\n",
+            "{} status\tgit-{n}.out\t{status}\tgit-{n}.err\t{wait}\n",
             native(world, under)
         ));
     }
@@ -507,7 +509,10 @@ fn rows(world: &World) {
     record(world, 3, &json_path(world, "elsewhere/scratch"), &[]);
     record(world, 4, &json_path(world, "elsewhere/vanished"), &[]);
     record(world, 5, "\"work\"", &[]);
-    git(world, &[("home/projects/alpha", " M src/main.rs\n", 0, 0)]);
+    git(
+        world,
+        &[("home/projects/alpha", " M src/main.rs\n", "", 0, 0)],
+    );
     note(
         world,
         "home/projects/alpha",
@@ -642,6 +647,28 @@ fn worktrees_odd(world: &World) {
     world.write(
         "home/projects/rel-wt/.git",
         "gitdir: ../rel/.git/worktrees/rel-wt\n",
+    );
+}
+
+/// A linked worktree outside the roots, zoxide and the registry: found only through its main
+/// worktree, which the registry knows.
+fn only_a_linked_worktree(world: &World) {
+    base(world);
+    world.project("elsewhere/main-repo");
+    linked_worktree(
+        world,
+        "elsewhere/main-repo",
+        "elsewhere/side-wt",
+        "side-wt",
+        "side",
+    );
+    registry(
+        world,
+        &[(
+            &session(world, "elsewhere/main-repo", "main-repo"),
+            "elsewhere/main-repo",
+            "2025-03-01T10:00:00+00:00",
+        )],
     );
 }
 
@@ -1045,7 +1072,23 @@ fn git_fails(world: &World) {
         world,
         &[(
             "home/projects/alpha",
-            "fatal: not a git repository\n",
+            "",
+            "fatal: not a git repository (or any of the parent directories): .git\n",
+            128,
+            0,
+        )],
+    );
+}
+
+/// git fails and prints something on stdout too: the Python reads any stdout as dirty.
+fn git_fails_printing(world: &World) {
+    projects(world);
+    git(
+        world,
+        &[(
+            "home/projects/alpha",
+            "warning: something on stdout\n",
+            "fatal: not a git repository (or any of the parent directories): .git\n",
             128,
             0,
         )],
@@ -1054,7 +1097,7 @@ fn git_fails(world: &World) {
 
 fn git_slow(world: &World) {
     projects(world);
-    git(world, &[("home/projects/alpha", " M x\n", 0, 4000)]);
+    git(world, &[("home/projects/alpha", " M x\n", "", 0, 4000)]);
 }
 
 fn git_absent(world: &World) {
@@ -1191,6 +1234,8 @@ fn note_notes_a_file(world: &World) {
 /// workspaces, and `ws open` hands a directory change back).
 fn openable(world: &World) {
     projects(world);
+    // (Through the seam, so that what `ws open` is handed is on record.)
+    seam(world);
     if cfg!(not(windows)) {
         hc(world, &[]);
     }
@@ -1212,6 +1257,7 @@ fn open_zoxide(world: &World) {
 /// zellij installed (and herdr-core not), with no session yet (Linux).
 fn open_with_zellij(world: &World) {
     projects(world);
+    seam(world);
     world.stand_in("zellij");
 }
 
@@ -1233,6 +1279,7 @@ fn open_in_wezterm(world: &World) {
 /// alpha's terminal is live and the registry has alpha's name for alpha's directory.
 fn open_attach(world: &World) {
     projects(world);
+    seam(world);
     let alpha = hc_name(world, "home/projects/alpha", "alpha");
     hc(world, &[(&alpha, "t3"), ("main", "t1")]);
     registry(
@@ -1264,7 +1311,7 @@ fn picker(world: &World, picks: &[&str]) {
 
 fn pick_alpha(world: &World) {
     picker(world, &["alpha  main*"]);
-    git(world, &[("home/projects/alpha", " M x\n", 0, 0)]);
+    git(world, &[("home/projects/alpha", " M x\n", "", 0, 0)]);
 }
 
 fn pick_cancel(world: &World) {
@@ -1341,6 +1388,19 @@ fn pick_replaced_by_a_file(world: &World) {
     );
 }
 
+/// The picked directory closed (mode 000) between the list and the pick (Unix).
+fn pick_unreadable(world: &World) {
+    picker(world, &["alpha  main"]);
+    between(world, &["close\thome/projects/alpha"]);
+}
+
+/// The picked directory's parent made unsearchable (mode 600) between the list and the pick:
+/// the directory cannot be looked at at all (Unix).
+fn pick_parent_unsearchable(world: &World) {
+    picker(world, &["alpha  main"]);
+    between(world, &["unsearchable\thome/projects"]);
+}
+
 fn pick_replaced_by_a_link(world: &World) {
     picker(world, &["alpha  main"]);
     between(
@@ -1398,17 +1458,19 @@ fn pick_list(world: &World) {
 
 // --- the cases ----------------------------------------------------------------------------
 
-const L4: &str = "L4, M2: a record from before whose pid is alive is in `running` and counted in jobs=N; natively it is unverified: out of `running` and jobs=N, in the row's new `unverified` key";
-const L4_L5: &str = "L4, L5, M2: the Python counts a record from before whose pid is alive, and one whose question the system refuses (permission denied), as running (in `running`, counted in jobs=N); natively the first is unverified and the second unknown, neither in `running` nor jobs=N (the first in the row's new `unverified` key)";
+const L4: &str = "L4, M2: a record from before whose pid is alive is in `running` and counted in jobs=N; natively it is in neither: `unverified` (L4) or, since this record's process started after the record, `unknown` by E's reading table: which of the two is the owner's (identity question 5)";
+const L4_L5: &str = "L4, L5, M2: the Python counts a record from before whose pid is alive, and one whose question the system refuses (permission denied), as running (in `running`, counted in jobs=N); natively neither is: the second is unknown (L5), the first `unverified` (L4) or, since its process started after the record, `unknown` by E's reading table: which of the two is the owner's (identity question 5)";
 const L9_TRACEBACK: &str = "L9, M3: the Python stops with a traceback; natively the listing goes on without what could not be read, it is said on stderr, and no byte is changed";
 const L9_SILENT_REGISTRY: &str = "L9, M3: the Python reads a registry it cannot use as empty and says nothing; natively it is said once on stderr and the rows are listed without it";
 const L9_SESSIONS: &str = "L9, M3: the Python reads a session tool that fails or does not answer as \"no sessions\"; natively an unknown state is never taken for no session, and it is said";
 const L9_RECORDS: &str = "L9: the Python passes over a record it cannot read without a word; natively each one passed over is said on stderr (the line for a record whose directory is not one is kept)";
 const L10: &str = "L10, M3: the Python counts any exit code but 0, 0.0, false and null as a failure (true, \"0\", 1.5, \"abc\", a list, an object and a number beyond any status included); natively only a JSON integer other than 0, within what a process status can be";
 const L8: &str = "L8, M3: the Python opens whatever is a directory at the picked path when it looks again; natively a directory that has changed (its identity), vanished or cannot be read since the list is refused and nothing is opened";
-const DOUBLE: &str = "the row is named by a word (`_word_for`) and `ws open` resolves that word again (stage 2.4c's window). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup";
+const L8_UNREADABLE: &str = "L8, M3: the Python decides from what it can still see at the picked path; natively a directory whose identity cannot be read when it is looked at again is refused and nothing is opened (unknown is not permission)";
+const DOUBLE: &str = "the row is named by a word (`_word_for`: its path, or here its session name) and `ws open` resolves that word again (stage 2.4c's window; the words are on record, \"handed to the binary\"). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup";
 const NOT_UNIQUE: &str = "M3: the Python refuses a picked directory inside another worktree whose session name is not one discovered project's alone; natively the selected project is opened directly, with no word and no second lookup";
-const NOTE_REGISTRY: &str = "M3 (L9 amended): writing a note, the Python replaces a registry it could not use with one of its own; natively the registry is validated first and one that is damaged or incompatible is refused before the note or the registry is touched";
+const NOTE_REGISTRY: &str = "M3 (L9 amended): writing a note, the Python rewrites a registry it could not use (one that is not JSON: replaced by one holding only its own entry; one of another version: written again as version 1, the members it does not know dropped); natively the registry is validated first and one that is damaged or incompatible is refused, and said, before the note or the registry is touched";
+const NOTE_REFUSED: &str = "M3 (L9 amended): writing a note, the Python stops with a traceback (nothing written); natively a registry that is damaged or incompatible is refused, and said, before the note or the registry is touched, with a nonzero status and no traceback";
 const NOTE_PARTIAL: &str = "M3: the note is saved and the registry cannot be written: the Python stops with a traceback; natively the partial outcome is said, the status is nonzero, nothing is rolled back";
 const NAME_TAKEN: &str = "M3: the Python gives the name to this project, replacing the entry of the directory that had it; natively the project and its identity are validated before anything is written, and the registry never takes a name over";
 const TIMES: &str = "how a `started` or `opened` that is not a UTC time in the Python's form is compared: the Python compares the texts (so \"yesterday\" is later than any date, and an offset is not taken into account); proposed: kept as the Python does it, since the values are shown as they are";
@@ -1416,6 +1478,7 @@ const CRLF: &str = "the Python reads a note with universal newlines (`\\r\\n` an
 const NOT_UNICODE: &str = "a note that is not Unicode text (an argument with an invalid byte, Linux): the Python resolves the project, makes the notes directory and then stops with a traceback, before writing the note or the registry; proposed: refused before anything is written, status 2";
 const EMPTY_NOTE: &str = "the help says \"empty clears it\"; the Python writes an empty file and keeps it, and an empty note shows as nothing (plan D: kept)";
 const HOME_NOTE: &str = "from the home with no project word, the Python writes a note for the home directory itself (labelled `home`), though discovery never lists the home; proposed: kept as the general resolver's answer for `.`";
+const GIT_CLEAN: &str = "a git status that fails (saying nothing on stdout), does not answer in 3 s or is missing is shown as clean (plan D says so); proposed: shown as unknown, not clean, and said once";
 const TWICE: &str = "a `projects.toml` the Python cannot read is said twice (discovery and the session holder's choice each read it); proposed: said once";
 const TOML_1_1: &str = "decided (plan K): native `resume` reads `projects.toml` as TOML 1.1, so this file is read, not ignored";
 
@@ -1448,6 +1511,7 @@ const CASES: &[Case] = &[
     case("zoxide-prints-other-lines", &["resume", "--json"], zoxide_garbage),
     case("a-project-through-a-link", &["resume", "--json"], linked_project).on(On::Unix),
     case("worktrees-odd", &["resume", "--json"], worktrees_odd),
+    case("worktree-found-only-through-its-main", &["resume", "--json"], only_a_linked_worktree),
     // --- the registry ---
     case("registry-absent", &["resume", "--json"], registry_absent),
     case("registry-not-json", &["resume", "--json"], registry_not_json).departs(L9_SILENT_REGISTRY),
@@ -1516,10 +1580,12 @@ const CASES: &[Case] = &[
     case("sessions-zellij-named", &["resume", "--json"], sessions_both_zellij_named).on(On::Linux),
     case("sessions-on-windows", &["resume", "--json"], sessions_both_on_windows).on(On::Windows),
     // --- git ---
-    case("git-fails", &["resume", "--json"], git_fails),
+    case("git-fails", &["resume", "--json"], git_fails).open(GIT_CLEAN),
+    case("git-fails-printing-on-stdout", &["resume", "--json"], git_fails_printing)
+        .open("git that fails but prints something on stdout: the Python reads any stdout as dirty, whatever the status; proposed: a failed git status is shown as unknown (neither clean nor dirty), and said"),
     case("git-does-not-answer", &["resume", "--json"], git_slow)
         .note("git answers after 4 s; the Python waits 3")
-        .open("a git status that fails or does not answer is shown as clean (plan D); proposed: kept"),
+        .open(GIT_CLEAN),
     case("git-absent", &["resume", "--json"], git_absent),
     // --- notes, read ---
     case("note-not-utf8", &["resume", "--json"], note_not_utf8).departs(L9_TRACEBACK),
@@ -1559,7 +1625,7 @@ const CASES: &[Case] = &[
     case("note-registry-another-version", &["resume", "alpha", "--note", "x"], registry_another_version)
         .departs(NOTE_REGISTRY),
     case("note-registry-not-an-object", &["resume", "alpha", "--note", "x"], note_registry_not_an_object)
-        .departs(L9_TRACEBACK),
+        .departs(NOTE_REFUSED),
     case("note-registry-cannot-be-written", &["resume", "alpha", "--note", "x"], note_registry_unwritable)
         .on(On::Unix)
         .departs(NOTE_PARTIAL),
@@ -1584,8 +1650,8 @@ const CASES: &[Case] = &[
     case("open-without-a-binary", &["resume", "alpha"], openable).alone(),
     case("open-from-a-binary-too-old", &["resume", "alpha"], too_old).alone(),
     // --- the picker ---
-    case("pick-a-row", &["resume"], pick_alpha),
-    case("pick-a-row-cd-tab", &["resume", "--cd", "--tab"], pick_alpha),
+    case("pick-a-row", &["resume"], pick_alpha).transitional(DOUBLE),
+    case("pick-a-row-cd-tab", &["resume", "--cd", "--tab"], pick_alpha).transitional(DOUBLE),
     case("pick-cancelled", &["resume"], pick_cancel),
     case("pick-nothing-matches", &["resume"], pick_none),
     case("pick-prints-nothing", &["resume"], pick_nothing_printed),
@@ -1593,15 +1659,23 @@ const CASES: &[Case] = &[
     case("pick-two-rows", &["resume"], pick_two_rows),
     case("pick-directory-vanished", &["resume"], pick_vanished),
     case("pick-directory-replaced-by-a-directory", &["resume"], pick_replaced_by_a_directory)
-        .departs(L8),
+        .departs(L8)
+        .transitional(DOUBLE),
     case("pick-directory-replaced-by-a-file", &["resume"], pick_replaced_by_a_file),
     case("pick-directory-replaced-by-a-link", &["resume"], pick_replaced_by_a_link)
         .on(On::Unix)
-        .departs(L8),
+        .departs(L8)
+        .transitional(DOUBLE),
+    case("pick-directory-unreadable", &["resume"], pick_unreadable)
+        .on(On::Unix)
+        .departs(L8_UNREADABLE),
+    case("pick-parent-not-searchable", &["resume"], pick_parent_unsearchable)
+        .on(On::Unix)
+        .departs(L8_UNREADABLE),
     case("pick-nested-directory", &["resume"], pick_nested_unique).transitional(DOUBLE),
     case("pick-nested-directory-name-not-unique", &["resume"], pick_nested_not_unique)
         .departs(NOT_UNIQUE),
-    case("pick-linked-worktree", &["resume"], pick_linked_worktree),
+    case("pick-linked-worktree", &["resume"], pick_linked_worktree).transitional(DOUBLE),
     case("pick-at-a-terminal-without-fzf", &["resume"], pick_without_fzf),
     case("pick-list-at-a-terminal", &["resume", "--list"], pick_list),
     case("pick-json-at-a-terminal", &["resume", "--json"], pick_list),
@@ -1805,6 +1879,8 @@ fn records_of(world: &World) -> BTreeMap<String, Vec<u8>> {
             "the Python's liveness question (the seam)".to_string()
         } else if name == "between.done" {
             "made between the pick and its use (the seam)".to_string()
+        } else if name == "owned.asked" {
+            "handed to the ws binary (core.owned), one argument a line (the seam)".to_string()
         } else {
             continue;
         };
@@ -1819,11 +1895,19 @@ fn hand_back(world: &World) -> Vec<u8> {
 }
 
 /// The six digits a session name ends in, for every directory of a world (each is the hash
-/// of that directory's resolved path, new in every run). Only these are hidden.
-fn digits_of(world: &World, into: &mut BTreeSet<String>) {
-    fn walk(dir: &Path, into: &mut BTreeSet<String>) {
+/// of that directory's resolved path, new in every run), and that directory: only these are
+/// hidden, each by the directory it is of, so a record shows which directory a session name,
+/// note or registry key was made from.
+fn digits_of(world: &World, into: &mut BTreeMap<String, String>) {
+    fn walk(root: &Path, dir: &Path, into: &mut BTreeMap<String, String>) {
         if let Ok(name) = ws::workspace::identity::session_name(dir, OsStr::new("x")) {
-            into.insert(name[name.len() - 6..].to_string());
+            let under = dir
+                .strip_prefix(root)
+                .unwrap_or(dir)
+                .to_string_lossy()
+                .replace('\\', "/");
+            into.entry(name[name.len() - 6..].to_string())
+                .or_insert(under);
         }
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -1831,33 +1915,34 @@ fn digits_of(world: &World, into: &mut BTreeSet<String>) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-                walk(&path, into);
+                walk(root, &path, into);
             }
         }
     }
     for part in ["home", "elsewhere", "work", "missing"] {
-        walk(&world.root.join(part), into);
+        walk(&world.root, &world.root.join(part), into);
     }
 }
 
 /// `-` and six hexadecimal digits at the end of a word, where the digits are a directory's
-/// of this world: `-<digits>`.
-fn settle_digits(text: &str, known: &BTreeSet<String>) -> String {
+/// of this world: `-<digits of that directory>`.
+fn settle_digits(text: &str, known: &BTreeMap<String, String>) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while at < bytes.len() {
-        let is_digits = bytes[at] == b'-'
+        let of = (bytes[at] == b'-'
             && at + 7 <= bytes.len()
             && bytes[at + 1..at + 7]
                 .iter()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
             && bytes
                 .get(at + 7)
-                .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-' && *b != b'_')
-            && known.contains(&text[at + 1..at + 7]);
-        if is_digits {
-            out.push_str("-<digits>");
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-' && *b != b'_'))
+        .then(|| known.get(&text[at + 1..at + 7]))
+        .flatten();
+        if let Some(under) = of {
+            out.push_str(&format!("-<digits of {under}>"));
             at += 7;
         } else {
             let c = text[at..].chars().next().unwrap();
@@ -2032,12 +2117,90 @@ fn header(case: &Case) -> String {
     out
 }
 
+/// What a case's run must not get from whoever runs the tests: the terminal's width and
+/// height (argparse wraps its help to `COLUMNS`) and any of herdr-core's own variables.
+fn not_inherited(command: &mut Command) {
+    command.env_remove("COLUMNS").env_remove("LINES");
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("HC_")
+        {
+            command.env_remove(&name);
+        }
+    }
+}
+
+/// Modes the seam changed between the pick and its use, given back as soon as `ws` returns.
+fn given_back(world: &World) {
+    let file = world.root.join("work/restore");
+    let Ok(listed) = std::fs::read_to_string(&file) else {
+        return;
+    };
+    for line in listed.lines() {
+        let (under, mode) = line.split_once('\t').expect("path and mode");
+        set_mode(
+            world,
+            under,
+            u32::from_str_radix(mode, 8).expect("an octal mode"),
+        );
+    }
+    std::fs::remove_file(file).unwrap();
+}
+
+/// Windows: a program `resume` and `ws open` can start is looked for in the starting
+/// program's directory, the working directory and the system's directories before PATH (by
+/// CreateProcess for the Python, by the standard library for the binary): none of them may
+/// hold one, so that only the world's stand-ins (or nothing) can be started. (`tasklist` is in
+/// the system's directory; the seam intercepts the Python's question before it is started.)
+#[cfg(windows)]
+fn refuse_a_program_found_before_path(case: &Case, python: &Path) {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for program in [python, Path::new(worlds::WS)] {
+        if let Some(parent) = program.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+    if let Some(system) = std::env::var_os("SystemRoot").map(PathBuf::from) {
+        dirs.push(system.join("System32"));
+        dirs.push(system.join("System"));
+        dirs.push(system);
+    }
+    for dir in &dirs {
+        for name in [
+            "git",
+            "zoxide",
+            "fzf",
+            "hc",
+            "zellij",
+            "pueue",
+            "wezterm",
+            "wt",
+            "mise",
+            "herdr-core",
+            "ws-test-editor",
+        ] {
+            let file = dir.join(format!("{name}.exe"));
+            assert!(
+                !file.is_file(),
+                "{}: {} would be started before the world's PATH is searched",
+                case.name,
+                file.display()
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn refuse_a_program_found_before_path(_: &Case, _: &Path) {}
+
 /// What the seam was set up to do in this world, said in the record.
-fn seam_said(world: &World) -> String {
-    if !world.root.join("work/resume_seam.py").exists() {
+fn seam_said(case: &Case, world: &World) -> String {
+    if case.through != Through::Binary || !world.root.join("work/resume_seam.py").exists() {
         return String::new();
     }
-    let mut what = Vec::new();
+    let mut what = vec!["every hand-over to the binary written down"];
     if world.root.join("tty").exists() {
         what.push("a person at a terminal");
     }
@@ -2086,11 +2249,11 @@ fn observe(case: &Case) -> String {
     let _leaving = Leaving(&world);
     refuse_a_misleading_place(&world);
     refuse_an_unwatched_liveness_question(case, &world);
-    let mut known = BTreeSet::new();
+    let mut known = BTreeMap::new();
     digits_of(&world, &mut known);
     let live = std::process::id().to_string();
     let mut out = header(case);
-    out.push_str(&seam_said(&world));
+    out.push_str(&seam_said(case, &world));
     for under in std::fs::read_to_string(world.root.join("work/close"))
         .unwrap_or_default()
         .lines()
@@ -2110,11 +2273,10 @@ fn observe(case: &Case) -> String {
         let records = records_of(&world);
         let handed = hand_back(&world);
         let words = words(args, &world);
-        let command = match case.through {
+        let mut command = match case.through {
             Through::Binary => {
                 let mut command = world.binary_command(python, "zsh", &[]);
                 command.args(&words);
-                world.refuse_unless_isolated(&command);
                 command
             }
             Through::Python => {
@@ -2122,11 +2284,15 @@ fn observe(case: &Case) -> String {
                 world.python_command(python, "zsh", &plain)
             }
         };
+        not_inherited(&mut command);
+        world.refuse_unless_isolated(&command);
+        refuse_a_program_found_before_path(case, python);
         let typed = std::fs::read(world.root.join("stdin")).ok();
         let output = {
             let _closed = Closed::now(&world);
             Held::start(command, typed, false).finish(case.name)
         };
+        given_back(&world);
         if let Ok(refused) = std::fs::read_to_string(world.root.join("work/seam-refused")) {
             panic!(
                 "{}: the seam refused a liveness question about a process that is not the test's:\n{refused}",
@@ -2496,9 +2662,9 @@ fn the_parser_record_is_whole() {
 }
 
 /// The seam is default-deny: a liveness question about a pid it was not told of is refused
-/// without the system being asked, and the test that met it fails.
+/// without the system being asked, and the test that met it fails (`os.kill` on Unix,
+/// `tasklist` on Windows).
 #[test]
-#[cfg(unix)]
 fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
     let Some(python) = python() else {
         return;
@@ -2516,15 +2682,21 @@ fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
     let _leaving = Leaving(&world);
     let mut command = world.binary_command(python, "zsh", &[]);
     command.args(["resume", "--json"]);
+    not_inherited(&mut command);
     world.refuse_unless_isolated(&command);
     let output = Held::start(command, None, false).finish("seam-refuses");
     assert!(!output.status.success());
+    let question = if cfg!(windows) {
+        "tasklist /FI PID eq 4194309 /FO CSV /NH"
+    } else {
+        "os.kill(4194309, 0)"
+    };
     let refused = std::fs::read_to_string(world.root.join("work/seam-refused")).unwrap();
-    assert_eq!(refused, "os.kill(4194309, 0)\n");
+    assert_eq!(refused, format!("{question}\n"));
     let asked = std::fs::read_to_string(world.root.join("fake/liveness.asked")).unwrap();
     assert_eq!(
         asked,
-        "os.kill(4194309, 0): refused by the seam: the system was not asked\n"
+        format!("{question}: refused by the seam: the system was not asked\n")
     );
 }
 

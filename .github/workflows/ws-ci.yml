@@ -133,9 +133,16 @@ jobs:
           cargo test -p ws --locked --test resume_reference -- resume_does_as_its_records_say
           if ($LASTEXITCODE -ne 0) { throw "resume_reference: $LASTEXITCODE" }
           Remove-Item Env:\WS_BLESS_RESUME_REFERENCE
+          # The dev build's records first, then 0.1.17's own (0.1.18 compared with the dev
+          # build's), one test at a time.
           $env:WS_BLESS_IDENTITY_REFERENCE = '1'
-          cargo test -p ws --locked --test identity_reference
+          cargo test -p ws --locked --test identity_reference -- --test-threads=1 the_readers_do_as_the_records_say the_released_binaries_read_as_recorded
           if ($LASTEXITCODE -ne 0) { throw "identity_reference: $LASTEXITCODE" }
+          Remove-Item Env:\WS_BLESS_IDENTITY_REFERENCE
+          # Then everything compared again without the variables (the digests excepted: they
+          # are pinned from what is uploaded), the released binaries included.
+          cargo test -p ws --locked --test resume_reference --test identity_reference -- --skip the_records_are
+          if ($LASTEXITCODE -ne 0) { throw "compared again: $LASTEXITCODE" }
       - name: Upload the Windows reference records (temporary)
         if: runner.os == 'Windows' && always()
         uses: actions/upload-artifact@v4

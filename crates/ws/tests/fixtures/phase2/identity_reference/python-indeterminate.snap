@@ -14,14 +14,14 @@ OSError: [Errno 22] Invalid argument
 -C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
---- os.kill, as the seam saw it
+--- the liveness question, as the seam saw it
 os.kill(4194307, 0): SIMULATED, the seam answered invalid; the system was not asked
 --- on disk: nothing written, changed or removed
 === the Python: history.running of each record (os.kill through the seam)
 exit: 0
 --- stdout
 20260101-030405-000000-aaaaaaaaaa01  label 'the system cannot say'  pid_of: a pid  running: raised OSError: [Errno 22] Invalid argument
---- os.kill, as the seam saw it
+--- the liveness question, as the seam saw it
 os.kill(4194307, 0): SIMULATED, the seam answered invalid; the system was not asked
 --- on disk: nothing written, changed or removed
 === the records the fixture wrote, after every reader

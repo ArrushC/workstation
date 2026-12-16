@@ -83,7 +83,7 @@ exit: 0
 -C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
---- os.kill, as the seam saw it
+--- the liveness question, as the seam saw it
 os.kill(<pid of leader>, 0): ACTUAL, asked of the system about a process of the test's own: success
 os.kill(<pid of zombie>, 0): ACTUAL, asked of the system about a process of the test's own: success
 --- on disk: nothing written, changed or removed
@@ -92,7 +92,7 @@ exit: 0
 --- stdout
 20260102-030405-000000-aaaaaaaaaa02  label 'its identity: leader'  pid_of: a pid  running: running
 20260101-030405-000000-aaaaaaaaaa01  label 'its identity: zombie'  pid_of: a pid  running: running
---- os.kill, as the seam saw it
+--- the liveness question, as the seam saw it
 os.kill(<pid of leader>, 0): ACTUAL, asked of the system about a process of the test's own: success
 os.kill(<pid of zombie>, 0): ACTUAL, asked of the system about a process of the test's own: success
 --- on disk: nothing written, changed or removed

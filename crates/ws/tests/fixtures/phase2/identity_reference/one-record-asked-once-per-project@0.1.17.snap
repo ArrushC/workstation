@@ -47,7 +47,7 @@ exit: 0
 -C	<ROOT>/home/projects/alpha/sub	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
 --- started: zoxide
 query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
---- os.kill, as the seam saw it
+--- the liveness question, as the seam saw it
 os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
 os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
 os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success

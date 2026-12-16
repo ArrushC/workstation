@@ -8,6 +8,6 @@ Traceback (most recent call last):
 PermissionError: [Errno 13] Permission denied: '<ROOT>/state/.workspaces.json.ws-tmp-<pid>'
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
---- written: state/notes/alpha-<digits>.txt (mode 600)
+--- written: state/notes/alpha-<digits of home/projects/alpha>.txt (mode 600)
 x
 (no line break at its end)

@@ -1,10 +1,15 @@
 # ws "resume"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# transitional: the row is named by a word (`_word_for`) and `ws open` resolves that word again (stage 2.4c's window). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup
-# started through the seam (support/resume_seam.py): a person at a terminal
+# transitional: the row is named by a word (`_word_for`: its path, or here its session name) and `ws open` resolves that word again (stage 2.4c's window; the words are on record, "handed to the binary"). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down; a person at a terminal
 exit: 0
 --- stdout
-creating src-<digits> in <ROOT>/home/projects/alpha/src: a herdr-core shell (ctrl+\ detaches; it keeps running)
+creating src-<digits of home/projects/alpha/src> in <ROOT>/home/projects/alpha/src: a herdr-core shell (ctrl+\ detaches; it keeps running)
+--- handed to the ws binary (core.owned), one argument a line (the seam)
+[open]
+open
+--
+src-<digits of home/projects/alpha/src>
 --- rows offered to the picker (fzf)
 -- call 1
 src      2025-03-11T00:00:00+00:00  jobs=0  failed=-  
@@ -30,7 +35,7 @@ gamma  main      jobs=0  failed=-
 ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
 ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
 ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
-run	--bg	--keep	--no-parent	--json	--name	src-<digits>	--cwd	<ROOT>/home/projects/alpha/src	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+run	--bg	--keep	--no-parent	--json	--name	src-<digits of home/projects/alpha/src>	--cwd	<ROOT>/home/projects/alpha/src	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
 attach	--history	1000	t9	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/projects/alpha/src
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
@@ -40,7 +45,7 @@ query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_
 {
  "version": 1,
  "workspaces": {
-  "src-<digits>": {
+  "src-<digits of home/projects/alpha/src>": {
    "path": "<ROOT>/home/projects/alpha/src",
    "opened": "<now, UTC to the second>"
   }

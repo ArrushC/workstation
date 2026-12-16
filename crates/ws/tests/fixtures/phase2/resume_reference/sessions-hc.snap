@@ -6,7 +6,7 @@ exit: 0
   {
     "path": "<ROOT>/home/projects/group/gamma",
     "label": "gamma",
-    "session": "current",
+    "session": "running",
     "branch": "main",
     "dirty": false,
     "opened": "2025-03-05T09:30:00+00:00",

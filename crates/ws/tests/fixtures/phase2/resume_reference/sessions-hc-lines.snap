@@ -2,7 +2,7 @@
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
 exit: 0
 --- stdout
-<ROOT>/home/projects/group/gamma	gamma  main  current  2025-03-05T09:30:00+00:00  jobs=0  failed=-  
+<ROOT>/home/projects/group/gamma	gamma  main  running  2025-03-05T09:30:00+00:00  jobs=0  failed=-  
 <ROOT>/elsewhere/delta	delta  main    2025-03-01T10:00:00+00:00  jobs=0  failed=-  
 <ROOT>/elsewhere/zeta	zeta  main      jobs=0  failed=-  
 <ROOT>/elsewhere/epsilon	epsilon  main      jobs=0  failed=-  

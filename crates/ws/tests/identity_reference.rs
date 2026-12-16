@@ -284,7 +284,22 @@ impl Binary {
     /// this binary.
     fn command(&self, world: &World, words: &[String]) -> Command {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let built = world.command("zsh", &words);
+        let mut built = world.command("zsh", &words);
+        // Under the guard as a workspace command is (`WS_TEST_WORKSPACE`, which the binary
+        // does not read): nothing of the machine's reachable; and nothing of the terminal's or
+        // herdr-core's inherited.
+        built.env("WS_TEST_WORKSPACE", "1");
+        built.env_remove("COLUMNS").env_remove("LINES");
+        for (name, _) in std::env::vars_os() {
+            if name
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("HC_")
+            {
+                built.env_remove(&name);
+            }
+        }
+        world.refuse_unless_isolated(&built);
         match self {
             Binary::Dev => built,
             Binary::Released { path, .. } => {
@@ -631,8 +646,9 @@ impl Scene {
     /// it simulates.
     fn write_seam(&self) {
         let mut lines = String::new();
-        // On Windows `os.kill` ends a process (TerminateProcess): never passed to the system.
-        for owned in self.owned.iter().filter(|_| cfg!(unix)) {
+        // (On Windows they are asked about only through `tasklist`: the seam never passes an
+        // `os.kill` to the system there, since it ends a process.)
+        for owned in self.owned.iter() {
             if owned.held.is_some() {
                 lines.push_str(&format!(
                     "{}\ttest-owned\t<pid of {}>\n",
@@ -640,7 +656,7 @@ impl Scene {
                 ));
             }
         }
-        if let (Some(pid), Some(_), true) = (self.supervisor, self.held.as_ref(), cfg!(unix)) {
+        if let (Some(pid), Some(_)) = (self.supervisor, self.held.as_ref()) {
             lines.push_str(&format!("{pid}\ttest-owned\t<pid of the held ws>\n"));
         }
         for (pid, answer, token) in &self.simulated {
@@ -1458,7 +1474,8 @@ const CASES: &[Case] = &[
     .note("the test's own child, ended and not yet waited for: `Z`, Threads: 1. kill(pid, 0) finds a zombie")
     .historical("the binary `running`; the Python running (os.kill on the test's own process, ACTUAL)")
     .future("this record (no member): `unverified` (/proc/<pid> is there); a record with its identity: `interrupted` (`Z` with no thread left: case future-linux-ended-or-a-thread-left)")
-    .departs(L4),
+    .departs(L4)
+    .open("a record from before whose pid is a zombie (`Z`, `Threads: 1`): E's legacy row reads it as there (`unverified`, as above), while M2's thread-group lesson says such a process has ended (`interrupted`); proposed: `interrupted`, since nothing of it runs"),
     case(
         "a-leader-gone-a-thread-left",
         Kind::Actual,
@@ -1702,25 +1719,29 @@ const CASES: &[Case] = &[
 /// table (`pid<TAB>answer<TAB>token` a line: `test-owned`, or an answer to simulate), the
 /// log it appends to, then `table` or `ws` and the command's words. Nothing else of the
 /// Python is changed (on Windows its `tasklist` is the system's).
-const SEAM: &str = r#"import errno, os, sys
+const SEAM: &str = r#"import errno, os, subprocess, sys
 folder, table, log, mode = sys.argv[1:5]
+WINDOWS = os.name == 'nt'
 entries = {}
 with open(table, encoding='utf-8') as fh:
     for line in fh:
         if line.strip():
             pid, answer, token = line.rstrip('\n').split('\t')
             entries[int(pid)] = (answer, token)
-real = os.kill
 def said(text):
     with open(log, 'a', encoding='utf-8') as fh:
         fh.write(text + '\n')
+def refuse(asked):
+    said('%s: REFUSED by the seam: not a question about a process of the test\'s own or a number it answers for; the system was not asked' % asked)
+    sys.stderr.write('identity seam: %s refused\n' % asked)
+    sys.stderr.flush()
+    os._exit(86)
+real = os.kill
 def kill(pid, sig):
-    entry = entries.get(pid) if type(pid) is int and int(sig) == 0 else None
+    # (On Windows `os.kill` ends a process: it is never passed to the system there.)
+    entry = entries.get(pid) if type(pid) is int and int(sig) == 0 and not WINDOWS else None
     if entry is None:
-        said('os.kill(%r, %r): REFUSED by the seam: not signal 0 to a process of the test\'s own or a number it answers for; the system was not asked' % (pid, sig))
-        sys.stderr.write('identity seam: os.kill(%r, %r) refused\n' % (pid, sig))
-        sys.stderr.flush()
-        os._exit(86)
+        refuse('os.kill(%r, %r)' % (pid, sig))
     answer, token = entry
     if answer == 'test-owned':
         try:
@@ -1738,6 +1759,21 @@ def kill(pid, sig):
 os.kill = kill
 sys.path.insert(0, folder)
 sys.argv[0] = os.path.join(folder, 'ws.py')
+from wslib import core
+system_run = core.run
+def run(argv, *args, **kwargs):
+    # Windows' question (`history.running`): the system's own tasklist, which no stand-in on
+    # PATH can answer; only about a process of the test's own.
+    if not argv or argv[0] != 'tasklist':
+        return system_run(argv, *args, **kwargs)
+    asked = ' '.join(argv)
+    found = argv[2][len('PID eq '):] if len(argv) > 2 and argv[2].startswith('PID eq ') else ''
+    entry = entries.get(int(found)) if found.isdigit() else None
+    if entry is None or entry[0] != 'test-owned':
+        refuse(asked)
+    said('%s: ACTUAL, asked of the system about a process of the test\'s own' % asked.replace('PID eq ' + found, 'PID eq ' + entry[1]))
+    return system_run(argv, *args, **kwargs)
+core.run = run
 if mode == 'table':
     from wslib import history
     for record in history.records('runs'):
@@ -2327,9 +2363,15 @@ impl Transcript {
         }
         self.calls = calls;
         let log = std::fs::read(scene.world.root.join("work/seam.log")).unwrap_or_default();
+        // A refusal is a failure of the case, written or compared alike: never a record.
+        assert!(
+            !String::from_utf8_lossy(&log).contains("REFUSED") && output.status.code() != Some(86),
+            "the seam refused a question about a process that is not the test's:\n{}",
+            String::from_utf8_lossy(&log)
+        );
         if log.len() > self.seam {
             let body = whole(&hidden(scene, &log[self.seam..]));
-            self.part("os.kill, as the seam saw it", &body);
+            self.part("the liveness question, as the seam saw it", &body);
             self.seam = log.len();
         }
         self.changed(scene);
@@ -2481,6 +2523,7 @@ fn observe(case: &Case, binary: &Binary) -> String {
     (case.setup)(&mut scene);
     scene.write_seam();
     refuse_a_misleading_place(case, &scene.world);
+    refuse_a_pid_that_is_not_the_tests(case, &scene);
     let mut transcript = Transcript::new(&scene);
     transcript.out.push_str(&header(case));
     for read in case.reads {
@@ -2535,6 +2578,45 @@ fn observe(case: &Case, binary: &Binary) -> String {
     let out = std::mem::take(&mut transcript.out);
     drop(scene);
     out
+}
+
+/// Every running run record of this host's that names a pid a reader would ask the system
+/// about (a positive JSON integer it can hold) names one of the test's own processes, or, on
+/// Linux, a number no process can have (above PID_MAX_LIMIT): checked before any reader
+/// starts, whatever the seam and the fixtures do.
+fn refuse_a_pid_that_is_not_the_tests(case: &Case, scene: &Scene) {
+    let facts = facts().expect("a Python");
+    let ours: BTreeSet<u64> = scene
+        .pids()
+        .iter()
+        .map(|(pid, _)| u64::from(*pid))
+        .collect();
+    for (path, bytes) in &scene.written {
+        if !path.starts_with("state/runs/") {
+            continue;
+        }
+        let Ok(record) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            continue;
+        };
+        if record.get("status").and_then(|v| v.as_str()) != Some("running")
+            || record.get("host").and_then(|v| v.as_str()) != Some(facts.host.as_str())
+        {
+            continue;
+        }
+        let Some(pid) = record
+            .get("pid")
+            .and_then(|v| v.as_u64())
+            .filter(|pid| *pid > 0)
+        else {
+            continue;
+        };
+        let impossible = cfg!(target_os = "linux") && pid > 4_194_304;
+        assert!(
+            ours.contains(&pid) || impossible,
+            "{}: {path} names pid {pid}, which is not one of the test's own processes",
+            case.name
+        );
+    }
 }
 
 // --- where the records are ------------------------------------------------------------------
@@ -2739,6 +2821,49 @@ fn the_records_are_the_ones_that_were_written() {
             "Windows records are there and no digest pins them: pin WINDOWS_RECORDS"
         ),
     }
+}
+
+/// The seam is default-deny: the Python's question about a number that is neither the
+/// test's own process nor one it answers for ends the Python (86) without the system being
+/// asked (`os.kill` on Unix, `tasklist` on Windows).
+#[test]
+fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
+    if facts().is_none() {
+        return;
+    }
+    let world = World::build("seam-refuses", "dev", &base);
+    let mut scene = Scene::new(world);
+    scene.seed(
+        "runs",
+        1,
+        &[
+            ("status", "\"running\""),
+            ("pid", "4194309"),
+            ("exit_code", "<absent>"),
+            ("duration", "<absent>"),
+            ("ended", "<absent>"),
+        ],
+    );
+    scene.write_seam();
+    let output = Held::start(
+        python_command(&scene, "ws", &["resume", "--json"]),
+        None,
+        false,
+    )
+    .finish("seam-refuses");
+    assert_eq!(output.status.code(), Some(86), "{output:?}");
+    let log = std::fs::read_to_string(scene.world.root.join("work/seam.log")).unwrap();
+    let question = if cfg!(windows) {
+        "tasklist /FI PID eq 4194309 /FO CSV /NH"
+    } else {
+        "os.kill(4194309, 0)"
+    };
+    assert_eq!(
+        log,
+        format!(
+            "{question}: REFUSED by the seam: not a question about a process of the test's own or a number it answers for; the system was not asked\n"
+        )
+    );
 }
 
 /// A record names a case of the system it is for (and a released binary's only a case that

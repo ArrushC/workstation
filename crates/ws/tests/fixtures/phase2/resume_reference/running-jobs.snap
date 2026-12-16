@@ -1,8 +1,8 @@
 # ws "resume" "--json"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
 # liveness: the test's own pid asked of the system; 4194305 and 4194306 answered by the test (simulated: no such process, not permitted); the rest never asked
-# not a native requirement: L4, L5, M2: the Python counts a record from before whose pid is alive, and one whose question the system refuses (permission denied), as running (in `running`, counted in jobs=N); natively the first is unverified and the second unknown, neither in `running` nor jobs=N (the first in the row's new `unverified` key)
-# started through the seam (support/resume_seam.py): its liveness question watched (default-deny)
+# not a native requirement: L4, L5, M2: the Python counts a record from before whose pid is alive, and one whose question the system refuses (permission denied), as running (in `running`, counted in jobs=N); natively neither is: the second is unknown (L5), the first `unverified` (L4) or, since its process started after the record, `unknown` by E's reading table: which of the two is the owner's (identity question 5)
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down; its liveness question watched (default-deny)
 exit: 0
 --- stdout
 [

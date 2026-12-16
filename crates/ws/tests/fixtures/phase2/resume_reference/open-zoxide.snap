@@ -1,12 +1,18 @@
 # ws "resume" "faraway"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down
 exit: 0
 --- stdout
-creating away-<digits> in <ROOT>/elsewhere/far/away: a herdr-core shell (ctrl+\ detaches; it keeps running)
+creating away-<digits of elsewhere/far/away> in <ROOT>/elsewhere/far/away: a herdr-core shell (ctrl+\ detaches; it keeps running)
+--- handed to the ws binary (core.owned), one argument a line (the seam)
+[open]
+open
+--
+faraway
 --- started: hc
 ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
 ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
-run	--bg	--keep	--no-parent	--json	--name	away-<digits>	--cwd	<ROOT>/elsewhere/far/away	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+run	--bg	--keep	--no-parent	--json	--name	away-<digits of elsewhere/far/away>	--cwd	<ROOT>/elsewhere/far/away	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
 attach	--history	1000	t9	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/elsewhere/far/away
 --- started: zoxide
 query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
@@ -15,11 +21,11 @@ query	--	faraway	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATI
 {
  "version": 1,
  "workspaces": {
-  "delta-<digits>": {
+  "delta-<digits of elsewhere/delta>": {
    "path": "<ROOT>/elsewhere/delta",
    "opened": "2025-03-01T10:00:00+00:00"
   },
-  "gamma-<digits>": {
+  "gamma-<digits of home/projects/group/gamma>": {
    "path": "<ROOT>/home/projects/group/gamma",
    "opened": "2025-03-05T09:30:00+00:00"
   },
@@ -27,7 +33,7 @@ query	--	faraway	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATI
    "path": "<ROOT>/elsewhere/gone",
    "opened": "2025-03-09T00:00:00+00:00"
   },
-  "away-<digits>": {
+  "away-<digits of elsewhere/far/away>": {
    "path": "<ROOT>/elsewhere/far/away",
    "opened": "<now, UTC to the second>"
   }

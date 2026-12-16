@@ -1,7 +1,7 @@
 # ws "resume" "--json"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
 # not a native requirement: L5, L9, M2: the Python stops with a traceback when the liveness question fails otherwise (simulated: invalid argument); natively that run is unknown and the listing goes on
-# started through the seam (support/resume_seam.py): its liveness question watched (default-deny)
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down; its liveness question watched (default-deny)
 exit: 1
 --- stderr
 Traceback (most recent call last):

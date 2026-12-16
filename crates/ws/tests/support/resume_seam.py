@@ -20,8 +20,15 @@ world's root):
   raises, so the test fails. No unrelated process is ever asked about.
 - `between`: once the picker (`ui.fzf`) has answered and before its answer is used, the
   steps listed are made to the world (a directory moved away, made, replaced by a file or
-  by a link): what happens to a directory between the list and the pick. Each step is
-  confined to the world, and what was done is written to `fake/between.done`.
+  by a link, closed, or its parent made unsearchable): what happens to a directory between
+  the list and the pick. Each step is confined to the world, and what was done is written to
+  `fake/between.done`; a mode changed is written to `work/restore` (path and old mode), which
+  the test gives back as soon as `ws` has returned.
+
+And always, when this seam is used: every hand-over of a route to the ws binary
+(`core.owned`, which is how `resume` asks for `ws open`) is written to `fake/owned.asked`: the
+route in brackets, then the arguments one a line (escaped), before it is made. That is what
+`ws open` was asked.
 """
 import errno
 import os
@@ -132,6 +139,11 @@ if os.path.exists(at("between")):
                     made.write("a file\n")
             elif what == "make-link":
                 os.symlink(inside(step[2]), path, target_is_directory=True)
+            elif what in ("close", "unsearchable"):
+                old = os.stat(path).st_mode & 0o7777
+                with open(at("work", "restore"), "a", encoding="utf-8") as restore:
+                    restore.write(f"{step[1]}\t{old:o}\n")
+                os.chmod(path, 0o000 if what == "close" else 0o600)
             else:
                 raise SystemExit(f"resume_seam: no step {what!r}")
             done.append("\t".join(step))
@@ -140,5 +152,16 @@ if os.path.exists(at("between")):
         return pick
 
     ui.fzf = fzf
+
+HAND_OVER = core.owned
+
+
+def owned(cmd, argv, said):
+    with open(at("fake", "owned.asked"), "a", encoding="utf-8") as asked:
+        asked.write(f"[{cmd}]\n" + "".join(word.encode("unicode_escape").decode("ascii") + "\n" for word in argv))
+    return HAND_OVER(cmd, argv, said)
+
+
+core.owned = owned
 
 sys.exit(cli.main(sys.argv[1:]))
