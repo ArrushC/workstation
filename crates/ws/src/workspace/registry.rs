@@ -83,6 +83,21 @@ impl Registry {
             })
     }
 
+    /// When a session name was last opened, as the text recorded (a whole registry's
+    /// `opened` is text wherever it is there). `None` when the name is not recorded or its
+    /// entry has no `opened`.
+    pub fn opened_of(&self, session: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(name, _)| name == session)
+            .and_then(|(_, members)| {
+                members
+                    .iter()
+                    .find(|(name, _)| name == "opened")
+                    .and_then(|(_, value)| value.as_str())
+            })
+    }
+
     /// Every session name recorded, in the file's order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(name, _)| name.as_str())

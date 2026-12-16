@@ -2771,3 +2771,94 @@ fn resume_is_not_started_from_a_world_that_is_not_closed_off() {
         assert!(refused.is_err(), "resume was let start from an open world");
     }
 }
+
+/// The binary's parser of `ws resume` (`workspace::resume::args`), held to the Python's
+/// answer for every command line of the parser record (1,476): the same namespace, member
+/// for member and in the same order, or the same exit status with the same words (the
+/// pinned Python's, 3.14, at 80 columns), as `tools_args.json` holds `backup` and `debug`.
+#[test]
+fn the_binary_reads_every_command_line_as_the_record_says() {
+    use serde_json::{Map, Value as J};
+    use ws::workspace::resume::args::{self, Parsed, Value};
+    let record: J = serde_json::from_str(include_str!("fixtures/phase2/resume_args.json")).unwrap();
+    assert_eq!(record["python"], "3.14");
+    assert_eq!(record["columns"], 80);
+    let outcomes = record["outcomes"].as_array().unwrap();
+    let cases = record["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 1476);
+    let mut wrong = Vec::new();
+    for case in cases {
+        assert_eq!(case[0], "resume");
+        let words: Vec<OsString> = case[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|word| OsString::from(word.as_str().unwrap()))
+            .collect();
+        let want = &outcomes[case[2].as_u64().unwrap() as usize];
+        let got = match args::parse(&words) {
+            Parsed::Namespace(namespace) => {
+                let mut map = Map::new();
+                for (dest, value) in &namespace.0 {
+                    let value = match value {
+                        Value::None => J::Null,
+                        Value::Text(text) => J::String(text.clone()),
+                        Value::Bool(flag) => J::Bool(*flag),
+                        other => panic!("{other:?}: not a value this parser has"),
+                    };
+                    map.insert((*dest).to_string(), value);
+                }
+                let keys: Vec<&String> = map.keys().collect();
+                let wanted: Vec<&String> = want["parsed"]
+                    .as_object()
+                    .map(|parsed| parsed.keys().collect())
+                    .unwrap_or_default();
+                if !wanted.is_empty() && keys != wanted {
+                    wrong.push(format!("{:?}: the members' order {keys:?}", case[1]));
+                }
+                serde_json::json!({ "parsed": J::Object(map) })
+            }
+            Parsed::Exit {
+                code,
+                stdout,
+                stderr,
+            } => serde_json::json!({"exit": code, "stdout": stdout, "stderr": stderr}),
+        };
+        if &got != want {
+            wrong.push(format!(
+                "ws resume {:?}\n  python: {want}\n  rust:   {got}",
+                case[1]
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} differ:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong
+            .iter()
+            .take(15)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// The owner's decision Q.6E: a note that is not Unicode is refused by the parser itself,
+/// status 2, before anything is read or written.
+#[cfg(unix)]
+#[test]
+fn a_note_that_is_not_unicode_is_a_usage_error() {
+    use std::os::unix::ffi::OsStringExt;
+    use ws::workspace::resume::args::{self, Parsed};
+    let note = OsString::from_vec(b"caf\xff".to_vec());
+    let Parsed::Exit { code, stderr, .. } = args::parse(&[OsString::from("--note"), note]) else {
+        panic!("parsed");
+    };
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("ws resume: error: an argument is not Unicode: "),
+        "{stderr}"
+    );
+}

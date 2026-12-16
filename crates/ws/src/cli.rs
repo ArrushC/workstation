@@ -47,6 +47,14 @@ pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
 /// search, which is this program's own.
 pub const FORWARDED: &[&str] = &["resume"];
 
+/// Debug builds only (the tests' builds), while native `resume` is built and before it is
+/// routed (stage 2.6b): `WS_DEBUG_RESUME=native` runs it natively instead of forwarding
+/// it, so that it can be held to its references as it is built. A released binary forwards
+/// `resume` (`FORWARDED`) until it is routed.
+fn native_resume_for_a_test() -> bool {
+    cfg!(debug_assertions) && std::env::var("WS_DEBUG_RESUME").is_ok_and(|value| value == "native")
+}
+
 /// `ws -h`, `ws --help`: the Python's text, word for word.
 const USAGE: &str = "\
 usage: ws [words...]          the palette (search starts with the words)
@@ -146,6 +154,15 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
             crate::workflows::services::is_help,
             crate::workflows::services::main,
         ),
+        // `ws resume` (stage 2.6b), natively: only in a debug build told so, until it is
+        // routed (`native_resume_for_a_test`).
+        "resume" if native_resume_for_a_test() => match crate::workspace::resume::asked(&args[1..])
+        {
+            crate::workspace::resume::Asked::Answered(code) => code,
+            crate::workspace::resume::Asked::Resume(resume) => {
+                guarded(None, || crate::workspace::resume::run(&resume))
+            }
+        },
         // The Python's, until it is ported.
         _ if FORWARDED.contains(&first) => forward::to_python(&args),
         // No words, or words that begin with no command: the palette, searching for them.

@@ -87,6 +87,97 @@ pub fn mux(prefs: Option<&toml::Table>) -> Mux {
     }
 }
 
+/// The live workspaces for a listing that must not take a failed question for "none"
+/// (`ws resume`, the owner's decision L9): name to `running`, `exited` or `current`, read
+/// as leniently as `sessions` reads them (an entry that is not a named terminal, or a line
+/// that is not a session, is passed over), or why the tool's answer says nothing: it is
+/// not there to ask while it is what holds workspaces here, it failed (zellij's own "no
+/// sessions" is an answer: none), did not answer in five seconds, or printed something that
+/// is not its listing. Read-only.
+pub fn listing(mux: Mux) -> Result<BTreeMap<String, &'static str>, String> {
+    let mut live = BTreeMap::new();
+    let failed = |tool: &str, code: i32, out: &str, err: &str| {
+        if code == 124 {
+            return format!("`{tool}` did not answer in {} s", limit().as_secs_f64());
+        }
+        let said = err
+            .lines()
+            .chain(out.lines())
+            .find(|line| !line.trim().is_empty());
+        match said {
+            Some(said) => format!("`{tool}` failed (exit {code}: {})", said.trim()),
+            None => format!("`{tool}` failed (exit {code})"),
+        }
+    };
+    match mux {
+        Mux::None => {}
+        Mux::Hc => {
+            let mut command = Command::new("hc");
+            command.args(["ls", "--json"]);
+            let ran = run_within(command, "hc", limit());
+            if ran.code != 0 {
+                return Err(failed("hc ls --json", ran.code, &ran.out, &ran.err));
+            }
+            let terminals = match serde_json::from_str::<Value>(&ran.out) {
+                Ok(Value::Object(mut doc)) => match doc.remove("terminals") {
+                    Some(Value::Array(terminals)) => terminals,
+                    _ => {
+                        return Err(
+                            "`hc ls --json` answered without its list of terminals".to_string()
+                        );
+                    }
+                },
+                _ => {
+                    return Err(
+                        "`hc ls --json` answered with something that is not its JSON".to_string(),
+                    );
+                }
+            };
+            let here = std::env::var("HC_TERMINAL_ID").unwrap_or_default();
+            for terminal in &terminals {
+                let Value::Object(terminal) = terminal else {
+                    continue;
+                };
+                if !truthy(terminal.get("name")) {
+                    continue;
+                }
+                let name = terminal.get("name").map(python_text).unwrap_or_default();
+                let current = !here.is_empty()
+                    && terminal.get("address").and_then(Value::as_str) == Some(here.as_str());
+                live.insert(name, if current { "current" } else { "running" });
+            }
+        }
+        Mux::Zellij => {
+            let mut command = Command::new("zellij");
+            command.args(["list-sessions", "--no-formatting"]);
+            let ran = run_within(command, "zellij", limit());
+            if ran.code == 1 && ran.err.contains("No active zellij sessions found") {
+                return Ok(live);
+            }
+            if ran.code != 0 {
+                return Err(failed("zellij list-sessions", ran.code, &ran.out, &ran.err));
+            }
+            for line in crate::palette::catalog::splitlines(&ran.out) {
+                let Some(name) = line
+                    .split(crate::palette::wrap::is_python_space)
+                    .find(|word| !word.is_empty())
+                else {
+                    continue;
+                };
+                let state = if line.contains("EXITED") {
+                    "exited"
+                } else if line.contains("(current)") {
+                    "current"
+                } else {
+                    "running"
+                };
+                live.insert(name.to_string(), state);
+            }
+        }
+    }
+    Ok(live)
+}
+
 /// The live workspaces, name to `running`, `exited` or `current`: zellij's sessions, or
 /// herdr-core's named terminals (never `exited`: a finished one is gone). A tool that is
 /// not there, fails, takes longer than five seconds or prints something else gives none.
