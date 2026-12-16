@@ -7368,3 +7368,342 @@ This deployment's own slips, none touching host state:
   refused the whole command, so nothing in it ran. The removal it held, of my own measurement
   base, was then done as a plain, path-checked command, and no removal has gone through a
   shell script since.
+
+## Stage 2.6a accepted by the owner (2026-12-16)
+
+The owner formally accepted stage 2.6a and ws 0.1.18 on all three hosts. These are the
+owner's own results, recorded as the owner reported them; they are not automated tests and
+were not performed or observed by an agent.
+
+| | |
+|---|---|
+| Manual acceptance (`docs/superpowers/acceptance/stage2.6a-manual.md`) | 23 checks, all performed by the owner: WSL Bash 11 of 11 passed, Windows PowerShell 7 12 of 12 passed. No failures, no skipped checks, no unexpected observations |
+| Production state and configuration | unchanged (the checklist's before-and-after fingerprints) |
+| Cleanup | the scratch directories removed and the environment restored, on both platforms |
+
+With that, stage 2.6a is complete: implementation, release, pin, deployment, the automated
+verification on the three hosts, and the owner's manual acceptance.
+
+## Stage 2.6b, step 0: the references (2026-12-16)
+
+Authorised by the owner with the acceptance above: the reference phase for stage 2.6b
+(native `resume` and the supervisor identity, for the eventual 0.1.19). Tests, fixtures and
+documentation only: no production Rust, no record schema, version, pin or release input
+changed; every Python implementation kept.
+
+### `resume`, on record
+
+`crates/ws/tests/resume_reference.rs` and `fixtures/phase2/resume_reference/` hold 115 cases:
+<!-- step0b: counts -->
+
+**How it is observed.** Each case starts this tree's binary (its release inputs are the
+released 0.1.18's; release state `duplicate`) in a closed world. The binary forwards `resume`
+to the world's copy of the Python, as it does on a host, and the Python hands `ws open` back
+to the same binary, which opens natively with the world's stand-ins. Two cases start the
+Python alone, with no binary behind it (the messages for a missing binary and one too old to
+have `open`). The world's PATH holds only stand-ins: `git`, `zoxide`, `mise`, `fzf`, `hc`,
+`zellij`, `pueue`, `wezterm`, `tasklist` and the editor, or nothing. Every stand-in records
+its arguments escaped, its working directory, the variables an opening hands on, and whether
+the hand-off variables (`WS_SELF`, `WS_NATIVE`, `WS_DISPATCH_DEPTH`) reached it. The guard
+(`World::refuse_unless_isolated`, unchanged) refuses to start `resume` from any world that
+could reach the machine (held by a test for the binary and for the Python alone).
+
+**The observation seam** (`support/resume_seam.py`), only where a case needs it: the binary
+is told to start it in place of `ws.py` (`WS_FORWARD_SCRIPT`, which the binary already
+honours), and it runs the Python's own entry point after setting up at most three things:
+- a person at a terminal (the Python's one question "is a person there?"; the debug binary
+  is told by `WS_DEBUG_TTY`);
+- the Python's liveness question (`os.kill(pid, 0)` on Unix, `tasklist /FI "PID eq <pid>"`
+  on Windows), watched **default-deny**: the test's own process is asked of the system; a
+  listed pid is answered by the test, and the record says the answer is simulated; any
+  other pid is refused without the system being asked, and fails the test (held by
+  `the_seam_refuses_a_question_about_a_process_that_is_not_the_tests`). The pids the test
+  answers are at or above Linux's `PID_MAX_LIMIT` (4194304), so no Linux process could have
+  them anyway. A test refuses to start any case whose world holds a running record without
+  this watch;
+- steps made between the picker's answer and its use (a directory moved away, made again,
+  replaced by a file or by a link), each confined to the world and written in the record.
+
+Hidden, and only these: the world's path, the interpreter's own traceback lines, the test's
+pid, the six digits ending a session name where they are the hash of a directory of the
+world, a time this run wrote (the Python's form, within two days of now), and the pid in the
+Python's temporary file name. A file the case needs unreadable is closed (mode 000) only
+while `ws` runs, and the record says so. The records were compared again under a longer
+`TMPDIR` and under umask 002: the same.
+
+**A correction to stage 2.5's references (found here; their bytes unchanged).** On Windows
+the Python's `tasklist` is not the world's stand-in: CPython hands the bare name to
+CreateProcess, which looks in the interpreter's directory, the working directory and the
+system directory before `PATH`, so `C:\Windows\System32\tasklist.exe` answers. No accepted
+`records_reference/*.windows.snap` shows a call to the stand-in, though those cases hold
+running records, so their Windows liveness answers came from the system's `tasklist`: a
+read-only listing of processes filtered by pid, with nothing signalled, which
+`records_reference.rs`'s comment ("a stand-in that answers that this test's own pid is")
+does not say. The pids asked about were the test's own and its ended child's (whose handle
+the test held), plus, while stage 2.5 step 0 recorded, what the Python of then made of its
+`pid-*` cases' values (`str(int(pid))`: `0`, `1` for `true`, `-1`, numbers beyond any pid).
+That is why `pid-zero.windows.snap` reads `running`: the system's `tasklist` lists the System
+Idle Process as pid 0. Nothing was signalled, and those values are marked in their records as
+not native requirements (2.5's N.4); the binary never asks about them. Here the question is
+intercepted inside the Python (the seam) before anything starts, on Windows as on Linux.
+
+### What the records show
+
+Observed, not inferred (every point is in a record; "simulated" is said where the test gave
+the answer):
+
+- **Discovery, in order:** zoxide's list in its own order (a directory taken to its worktree,
+  or to itself where it holds a project marker such as `Cargo.toml`; the home, a missing
+  directory and a plain one are left out); the roots (`projects.toml`'s `roots`, else
+  `PROJECT_ROOT`, else `~/projects`; two levels down; a child with a `.git` directory or
+  file); the registry (only entries whose directory exists); the linked worktrees of each
+  project whose `.git` is a directory (a worktree whose `gitdir` file is missing or names a
+  gone directory is left out; a relative `gitdir:` is followed); then the directory of each
+  usable run record (its worktree, or the directory itself). A project found several ways
+  is one row.
+- **The rows:** sorted by `opened`, newest first, as text; rows of equal `opened` (empty
+  included) keep discovery's order (`equal-times-keep-discovery-order`). `opened` is the
+  later, by text, of the registry entry under the project's session name and the `started`
+  of the related record with the highest id (not the latest time), when that is text. A
+  record is related by path components (`alpha-wt` is not under `alpha`); `failed_run` is the
+  first related record, by id, whose `exit_code` is not `0`, `0.0`, `false` or null (so
+  `true`, `"0"`, `1.5`, `"abc"`, `[]`, `{}`, `-15` and `2**70` count). git: `-C <path> status
+  --porcelain`, 3 s; failing, slow or missing, the row is clean. `--json` is Python's
+  `json.dumps(indent=2)` with ASCII escapes (a character outside the BMP as a surrogate pair).
+  The lines turn a note's line breaks into spaces; with no rows, "No recent projects. Open
+  one with ws open <path>."; with `pueue` on PATH, a blank line, the heading and `pueue
+  status` on ws's own stdout and stderr, killed after 5 s with nothing said.
+- **Sessions** (Linux): `hc ls --json` or `zellij list-sessions --no-formatting`, 5 s:
+  `running`, `current` (herdr-core by `HC_TERMINAL_ID`), `exited`. A failure, text that is not
+  JSON or no answer in time is read as no sessions. On Windows neither is asked.
+- **The registry:** absent, not JSON or not UTF-8: read as empty, silently. A list of pairs
+  where the object should be: read. Another version: read as its own. A list of numbers, an
+  array, an entry that is no object, a `path` or `opened` that is a number, a directory or an
+  unreadable file: a traceback. An entry under a project's session name naming another
+  directory: its time shown on that project.
+- **Run records:** unreadable, not JSON or with an id that is not its directory's: passed
+  over silently; a `cwd` that is not absolute text (relative, a number, empty, absent, null,
+  holding a NUL): passed over with a line on stderr. **Running** (Unix, through the seam):
+  the test's own live pid is running; a pid the system refuses to say about (simulated,
+  `PermissionError`) is running; one with no process (simulated) is not; another host's is
+  not asked; `0`, `-1`, `true`, text, a fraction, a number beyond 32 bits, null and an absent
+  pid are never asked. Any other error from the question (simulated, `EINVAL`) ends `resume`
+  with a traceback.
+- **Notes, read:** absent is empty; UTF-8 with several lines and a character outside the BMP
+  is shown; `\r\n` and `\r` are shown as `\n`; a link is followed; not UTF-8, unreadable or a
+  directory: a traceback.
+- **Notes, written:** `<state>/notes/<session>.txt`, 0600, in a 0700 directory, through a
+  temporary file beside it (`.<name>.ws-tmp-<pid>`) and a rename; then the registry's entry
+  for the project written with the current time (`remember`), "Note saved for <label>". The
+  project is the general resolver's: a label, directory name or session name exactly, else
+  one partial match, else a path (taken to its worktree), else zoxide; none or several:
+  "project not found or ambiguous; give its path", 2. With no word, the worktree around the
+  working directory, else the directory: from the checkout that is the checkout, from the
+  home the home itself. An existing note is replaced and becomes 0600; an empty note is an
+  empty file. A registry that is not JSON, or of another version, is replaced by one holding
+  only what the Python wrote (version 1); one that is not an object stops it with a traceback
+  before anything is written; one that cannot be written leaves the note saved and then a
+  traceback (exit 1); a file where the notes directory should be is a traceback; a name the
+  registry gives to another directory is taken over; a note that is not Unicode (Linux)
+  leaves the notes directory made and then a traceback.
+- **An explicit project:** `ws open [--cd] [--tab] -- <word>` in the binary, which resolves the
+  word itself: a label, a unique part, a path inside a project (its worktree), a session
+  name, zoxide, a linked worktree's label; several: the binary lists them (no terminal),
+  status 0; none: "no project matches", 1; `-x` after `--` is a word. `--cd` hands `cd` back;
+  `--tab` asks WezTerm for a tab; a live terminal of the project's with its registry entry is
+  attached to by its address; zellij makes the session with the `dev` layout. With no binary
+  behind the Python, or one too old to have `open`: 127 and the way to update.
+- **The binary's `open` started by the Python** has `WS_DISPATCH_DEPTH` from the hand-over, and
+  the programs it only asks (`hc ls`, `zellij list-sessions`, `zoxide`) inherit it; the
+  session it makes and attaches to does not. Natively there is no hand-over, and so no such
+  variable.
+- **The picker** (fzf, prompt `resume> `, its header; only the rows' shown part offered):
+  cancelled, nothing matching or nothing printed: nothing opened, 0. An answer that is no
+  offered row, or two rows: refused, 1. A directory moved away, or replaced by a file,
+  between the list and the pick: "no longer a directory", 1. **Replaced by another
+  directory: that directory is opened. Replaced by a link: the link's target is opened**
+  (L8). A directory recorded as a workspace of its own inside alpha's worktree is named by
+  its session name and the binary resolves that name again (transitional); `_word_for`
+  refuses only when another discovered directory's name is exactly that session name, which
+  ends in a hash of the row's own path. `--cd` and `--tab` are passed on. At a terminal
+  without fzf, or with `--list` or `--json`, the lines or the JSON, as without one.
+
+**Marked: not a native requirement** (35 entries): L4 and L5 (a live legacy pid, and a
+permission-denied answer, counted as running), L8 (a replaced directory opened), L9 (every
+traceback above, silent reading of an unusable registry or record, a failing session tool
+read as no sessions), L10 (the exit-code forms), M3 (the registry replaced or a name taken
+over when a note is written, the partial outcome, the non-unique refusal), the TOML 1.1 file
+(plan K). **Transitional** (1): the double resolution of a nested directory. **For the owner
+to decide** (11 entries, 10 questions): `started` and `opened` compared as text; a registry entry under one
+project's name naming another directory; git that fails or does not answer shown as clean;
+a note's line endings shown translated; a note that is a link followed; an empty note kept
+as an empty file (the help says "empty clears it"); a note from the home; a note that is not
+Unicode; `projects.toml` said twice; pueue that does not answer ended silently. Each with a
+proposal in its record. Every `--json` record differs natively by one approved added key in
+each row (`unverified`, L4); that is said once in the suite, not in each record.
+
+### The supervisor identity, on record
+
+`crates/ws/tests/identity_reference.rs` and `fixtures/phase2/identity_reference/` (written by a
+subagent working in a worktree of its own, to a brief carrying the owner's rules, then reviewed
+and integrated here). What the readers of run records do today with records whose supervisor
+may or may not be there, and with constructed records carrying the approved `supervisor`
+member.
+
+**Readers.** The binary: this tree's build (0.1.18's release inputs) and, where
+`WS_REFERENCE_WS_0_1_17` and `WS_REFERENCE_WS_0_1_18` name them, the released 0.1.17 and 0.1.18,
+each checked against its pinned SHA-256 and its `--version` before use (`runs list`, `list
+--json`, `list <words>`, `show`, `search`, `bench list`). The Python: `ws resume --json` and
+`history.running` of each record, through a seam of the suite's own (below). Released 0.1.18
+is held to the dev build's records; 0.1.17's answers are recorded as its own
+(`<case>@0.1.17.snap`).
+
+**Actual and simulated, said everywhere.** Each case's header and each section says which.
+Actual: the system was asked, only about the test's own processes (an unreaped child on Linux;
+on Windows a child whose handle the test holds, live or ended), or, by the binary on Linux,
+about 4194305, above `PID_MAX_LIMIT`, which no process can have. Simulated: the Python's
+`os.kill` (Linux) is default-deny: signal 0 to one of the test's own processes is passed to the
+system, a listed number gets the test's answer, and anything else ends the Python at once
+(status 86) without the system being asked. On Windows the Python's `tasklist` is the system's
+(see the correction above) and its answers are actual; a simulated answer there is not staged.
+No process a record names is signalled by the test's own code: a process's state is read from
+`/proc` (Linux) or through the handle the test holds (Windows). The test's processes end on a
+file it writes and by themselves after 45 s (30 s for `records_workload.py`); only on a failure
+path is one still there ended, through the child the test holds.
+
+<!-- step0b: identity counts -->
+
+**What the readers do** (the binary: dev, 0.1.17 and 0.1.18 alike):
+
+| Case | Binary | Python | Approved future (E, M2) |
+|---|---|---|---|
+| A held `ws runs start` (actual) | `running`, then its exit code | running, then not | `unverified` (no member: 0.1.18 writes none); finished as now. Departs L4 |
+| A live process of the test's that is no supervisor, the record started after it / before it (actual) | `running` / `running` | running / running | `unverified` / `unknown`. Departs |
+| A finished record | its exit code, nothing asked | not asked | the same |
+| 4194305 (Linux; binary actual, Python simulated) | `interrupted` | not running | `interrupted` |
+| A zombie: `Z`, `Threads: 1` (actual) | `running` | running (`os.kill` on the test's own child succeeds) | without the member `unverified`; with it `interrupted`. Departs |
+| A leader gone, a thread left: `Z`, `Threads: 2` (actual) | `running` | running | without the member `unverified`; with it `running`. Departs |
+| A name holding `) (` and spaces (`w) (x y`) | `running` | running | `unverified`. Field 22 read after the last `)` is the start; a naive split on spaces gives field 20 (`num_threads`) |
+| Another host's | `interrupted`, nothing asked | not running, nothing asked | the same |
+| pid values that are no pid (`0`, `-1`, Booleans, null, text, fractions, `4.2e3`, absent, `[]`, `{}`, too large) | `interrupted`, nothing asked | not running, nothing asked | for the owner (below) |
+| `started` absent, a number, not a time, in the future | `running` | running; `resume`'s `opened` shows the future time | `unknown`, `unknown`, `unknown`, `unverified`. Departs |
+| One record under two nested projects | one question per record (by source) | `resume` asks once per project row: three `os.kill` calls for two records | one per record |
+| Permission denied (Python simulated) | `running` (by source: `EPERM` is "there") | running | `unknown`. Departs L5 |
+| Another error (Python simulated, `EINVAL`) | `unknown` (by source) | `resume` ends with an `OSError` traceback, exit 1 | `unknown`, no traceback. Departs L9 |
+| A member with this boot and start / start plus one / another boot / another system's (constructed) | `running` for all | running for all | `running` / `interrupted` / `interrupted` / `unknown`. Departs |
+| A zombie / a thread left, with a matching member (constructed) | `running` / `running` | running / running | `interrupted` / `running` |
+| 17 malformed members (constructed) | `running`, except the record holding `"start": 1e400`, passed over with a line on stderr and not listed | running for all (`1e400` reads as `inf`) | `unknown` for all, nothing asked. Departs M2 |
+| Text matching (constructed) | `list supervisor`, `list 4242424242` and `list system` match the record with the member; `search` does not; `show` shows no identity; `list --json` shows the member whole | (reads no such text) | L7: the member is left out of what `list <words>` and `search` match. Departs L7 |
+| A running bench record with a pid and a member | `bench list` shows no liveness; `--json` whole | reads no bench records | unchanged |
+
+**Compatibility.** Every reader (dev, 0.1.17, 0.1.18 and the Python) left every seeded record
+byte for byte as the fixture wrote it, and none wrote, changed or removed anything; `runs list
+--json` shows the member whole. On Linux the released 0.1.17's and 0.1.18's transcripts are
+byte for byte the dev build's for all 15 cases that run a binary, so 0.1.17 reads the new
+member exactly as 0.1.18 does: it keeps and shows it, and decides by the pid alone.
+<!-- step0b: identity windows -->
+
+**Read from the sources, not staged** (`what_is_not_observed_is_read_from_the_sources` pins the
+lines): a process ending during inspection (one question per record in both readers: a
+`kill(pid, 0)`, or on Windows one `OpenProcess` and a wait on that handle); the binary's
+answer to a denied or failed question (`EPERM` "there", other errors unknown; Windows access
+denied "there"), which cannot be staged without another user's process.
+
+**Host observations.** In the suite, of the test's own processes (WSL, kernel 6.6):
+`/proc/<pid>/stat` has 52 fields; field 22 must be read after the last `)` because the name
+can hold `) (`; a zombie shows `Threads: 1`, a leader gone with a thread left shows `Z` and
+`Threads: 2`. Read-only, on 2026-12-16, of a shell's own process and the kernel's settings (no
+value of the boot id recorded, only its form):
+
+| Host | Kernel | `CLK_TCK` | `pid_max` | boot id | `/proc/self/stat` | `Threads:` in `status` |
+|---|---|---|---|---|---|---|
+| WSL | 6.6.87 | 100 | 4194304 | a UUID, 36 characters | 52 fields | present |
+| RHEL 8.10 | 4.18.0 | 100 | 4194304 | a UUID, 36 characters | 52 fields | present |
+
+So a start is in hundredths of a second on both, and a pid is below 4194304 on both (the
+number the cases use as one no process can have is above it).
+
+**Limits, as the owner required them documented.** The identity is evidence, not proof:
+boot and start are not unique across pid namespaces (a container, a sandbox, another WSL
+distribution: all share one kernel and one boot id), Linux's start has the resolution of a
+clock tick (100 a second here), host names can be shared (two hosts of one name, WSL and
+Windows on one machine), the wall clock can move (the legacy comparison of `started`), and
+state is per host by design. Nothing here is called infallible.
+
+### Reconciliation with the accepted corpus (item 7)
+
+`the_accepted_corpus_is_as_plan_e_counts_it` derives plan E's counts again from every accepted
+transcript under `fixtures/phase2` (read only), by a stated rule, and pins them. A transcript
+counts as showing a computed `running` when it shows one for a record its fixture made: a
+`runs list` row, a `show` head `exit=running`, a picker row, or an id in `resume`'s `running`
+list. A run record counts as written when the transcript has `--- written:
+state/runs/<id N>/record.json`.
+
+- **Plan E's eighteen:** exactly the plan's 18 cases and 36 transcripts (`list`, `list-damaged`,
+  `list-query-as-json-escapes-it`, `list-query-empty`, `no-action`, `show-running`, the eleven
+  picker cases, `resume-reads-the-runs`), all in `records_reference`.
+- **Plan E's 93:** exactly 93 transcripts write a run record, 78 named `start…` or `rerun…`; the
+  other 15 are pinned by name, and the list by its digest (`84b06d51…`).
+- **Also pinned:** the five `pid-*` cases already marked under 2.5's N.4 that show `running`
+  (8 transcripts), and `held-running-then-finished`, the one case whose `running` is of a record
+  written during it (it stays required as it is).
+- **No other accepted suite** (`open_reference`, `tools_reference`, `snapshots`) shows a run's
+  state or writes a run record.
+- **Additional, this step's own:** `resume_reference`'s `running-jobs` (each system's) shows a
+  legacy pid computed `running` and is marked under L4 and L5 (the test holds that), and
+  `running-jobs-lines` shows the same as `jobs=N`, marked alike. All 14 accepted `pid-*` cases
+  show `interrupted` today; they would change only if the owner decides that a malformed legacy
+  pid reads `unknown` (question 1 below). `a_record_either_writes_the_other_reads_alike`
+  (records.rs) compares the binary's `--json` with the Python's `json.dumps` and should be
+  unaffected (the member would appear in both alike); it cannot be run against a binary that
+  writes the member until one exists.
+
+**Proposed native expectations** (for 2.6b's implementation; nothing accepted is rewritten, no
+comparison is relaxed beyond these):
+- **The 18 cases (36 transcripts):** only the computed word changes: a list row's `    running `
+  becomes the new word in the same 11-wide column, `exit=running` likewise, a picker row
+  likewise; for `resume-reads-the-runs`, `running` must be the recorded list less that id and
+  the new key must hold exactly that id. Every other byte stays compared. Which word is for the
+  owner (question 5).
+- **The 93 transcripts:** the `supervisor` member is found once in each run record written (never
+  in a bench record), its form checked exactly (Linux: `{"system": "linux", "boot": <this boot's
+  id>, "start": <field 22 of the pid the record names>}`; Windows: `{"system": "windows",
+  "start": <that pid's creation time>}`), then only its lines and the comma before them are
+  taken out, and the rest compared byte for byte as now.
+- **`resume`:** each unmarked record held as it is, but for one added key (`unverified`) in each
+  `--json` row; each marked record replaced by an assertion of the decided behaviour; the
+  transitional record held in what is opened, not in the word.
+
+### For the owner to decide
+
+From the supervisor identity:
+1. A malformed legacy `pid` (no pid by N.4): `unknown` (the policy's "malformed") or
+   `interrupted` (N.4's reading, as today).
+2. A legacy record whose `started` is absent or not a time: proposed `unknown`.
+3. An extra member inside `supervisor`: proposed malformed, `unknown`.
+4. A record holding a number beyond a float (`1e400`): today's binary passes over the whole
+   record; proposed: the new reader lists it, as `unknown`.
+5. **A conflict in plan E for the 18 cases:** E says their computed word becomes `unverified`,
+   but E's own reading table says a live pid whose process started after the record is
+   `unknown` ("a process started after this record has its number"). In those fixtures the
+   record says `2026-01-0N` and the live process is the test's, started later: by the table,
+   `unknown`. The word for those 36 transcripts, and for live legacy pids in general, is the
+   owner's.
+
+From `resume` (each with a proposal in its record): `started` and `opened` compared as text; a
+registry entry under one project's name naming another directory; git that fails or does not
+answer shown as clean; a note's line endings shown translated; a note that is a link followed;
+an empty note kept as an empty file; a note written for the home from the home; a note that is
+not Unicode; `projects.toml` reported twice; pueue that does not answer ended silently.
+
+### The parser
+
+`fixtures/phase2/resume_args.json` (`support/resume_args.py`): argparse's own answer for 1,476
+command lines of `ws resume` (each option whole and by its prefixes, `--`, words beginning
+with `-`, values with `=`, repeated options, empty and non-ASCII words, a supplementary-plane
+character, a line break and a tab inside a word), wrapped as stage 2.5's and 2.6a's parser
+records were: parsed and stopped before anything of `resume` runs. 534 lines parse, 224 end
+with exit 0 (help), 718 with exit 2 (usage errors); 214 distinct outcomes. Written by the
+pinned Python 3.14; its outcomes are compared under any Python, its words only under 3.14.
+The transcripts also hold the help and two usage errors through the binary: help and usage
+start nothing and write nothing.

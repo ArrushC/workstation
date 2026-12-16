@@ -1750,7 +1750,7 @@ no release, pin, deployment or change to a release input; the production binary 
   evidence, "Registry interoperability"). No lock protocol and no registry schema
   change before that point.
 
-### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; step 0a merged as #243; 2.6a's implementation, authorised in O, is #244 (0.1.18); the owner accepted it on 2026-12-15 subject to targeted corrections (mise's environment checked where restic is given it, the configuration's presence and TOML diagnostics, the owned directory held from its making, a failed interrupt handler an error), after which its merge and the 0.1.18 release are approved and the pin PR is for the owner's separate decision; #244 merged as `e9658820` and released as 0.1.18, pin #245 merged as `1d104c69` on the owner's approval, deployed on WSL, RHEL 8.10 and Windows on 2026-12-16 (evidence, "Stage 2.6a deployed") and the deployment accepted by the owner that day, the owner's manual acceptance pending; step 0b, native `resume`, supervisor identity, registry locking, 2.6c and 2.7 not begun)
+### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; step 0a merged as #243; 2.6a's implementation, authorised in O, is #244 (0.1.18); the owner accepted it on 2026-12-15 subject to targeted corrections (mise's environment checked where restic is given it, the configuration's presence and TOML diagnostics, the owned directory held from its making, a failed interrupt handler an error), after which its merge and the 0.1.18 release are approved and the pin PR is for the owner's separate decision; #244 merged as `e9658820` and released as 0.1.18, pin #245 merged as `1d104c69` on the owner's approval, deployed on WSL, RHEL 8.10 and Windows on 2026-12-16 (evidence, "Stage 2.6a deployed") and the deployment accepted by the owner that day, the owner's manual acceptance passed (23 of 23 checks, the owner's own, 2026-12-16) and stage 2.6a accepted; step 0b authorised that day (P) and presented for the owner's decision; native `resume`, supervisor identity, registry locking, 2.6c and 2.7 not begun)
 
 The owner accepted stage 2.5c and authorised planning stage 2.6 (2026-12-15). They set its
 terms: reuse the native infrastructure that already exists and build no parallel framework;
@@ -2630,6 +2630,29 @@ no observed output is rewritten.
     merged, released, pinned or deployed automatically.
 11. **Boundaries.** No Python command removed; no step 0b, native `resume`, supervisor
     identity, registry locking or 2.7. The release and acceptance boundaries of #242 stand.
+
+#### P. Step 0b: the references (2026-12-16, presented for the owner's decision)
+
+The owner accepted stage 2.6a (23 of 23 manual checks, the owner's own) and authorised step
+0b: the references for native `resume` and the supervisor identity (sections D, E and I,
+with M's decisions), for the eventual 0.1.19. Tests, fixtures and documentation only (the
+evidence has the counts, digests and findings: "Stage 2.6b, step 0").
+
+- **`resume`** (`tests/resume_reference.rs`): the Python's `resume` reached through this
+  tree's binary (0.1.18's release inputs), which forwards it and is handed `ws open` back,
+  in closed worlds; an observation seam where a case needs one (a person at a terminal, the
+  liveness question watched default-deny, steps between the pick and its use). Departures
+  from L4, L5, L8, L9, L10 and M3 are marked; the transitional double resolution (2.4c) is
+  marked and is not a native requirement (M3: the selected project passes straight into the
+  validated open); ten behaviours the decisions do not settle are marked for the owner,
+  each with a proposal.
+- **The parser** (`resume_args.json`): argparse's answer for 1,476 command lines.
+- **The supervisor identity** (`tests/identity_reference.rs`): <!-- step0b: identity -->
+- **Proposed native expectations** (for 2.6b's implementation; nothing accepted is
+  rewritten): each unmarked `resume` record held as it is, except one approved added key
+  (`unverified`, L4) in each `--json` row; each marked record replaced by an assertion of the
+  decided behaviour; the transitional record held only in what is opened, not in the word.
+  <!-- step0b: reconciliation -->
 
 ### 2.7 The binary that forwards nothing (release)
 
