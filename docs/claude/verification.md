@@ -335,6 +335,29 @@ After `bootstrap.ps1` and the dotfiles apply, restart WT, then:
   `zellij attach --create-background <throwaway> options --default-layout <file>`; `action dump-layout`
   shows the `cwd` and the commands; kill and delete the session after.
 
+## Deploying a ws release (the read-only preflight)
+
+Before each host's ordinary update (`mise run update`, `mise run update-windows`), and again
+immediately before it starts:
+- **No unfinished dotfile operation:** `mise -C ~ dot history --pending` says "no history
+  checkpoints recorded", there is no `operation.json` (`~/.local/state/mise/history/`, Windows
+  also `%LOCALAPPDATA%\mise\history\`), and `mise -C ~ dot status` is up to date.
+- **The tree and its records:** the tree is at the pin being replaced, and the WSL checkout's
+  local changes equal their backup; the backup sets, the registry, `config.local.toml` and the
+  shell history are noted.
+- **No mise operation under way** (the owner's decision on #246, 2026-12-16):
+  - a long-running program started through a mise shim (`mise x -- <program>`: an open
+    Nushell, a language server, an MCP client) is a running tool, not a blocker;
+  - stop if any other mise process is running (an install, `run`, `dot`, `bootstrap`, `use`,
+    `upgrade` …), or if one cannot be classified with confidence (its command line unreadable);
+  - never end an unrelated process to clear the way.
+
+  Windows: `Get-CimInstance Win32_Process -Filter "Name = 'mise.exe'"`; only command lines
+  matching `^"?mise(\.exe)?"? x -- ` are allowed, and an unreadable (`$null`) command line counts
+  as not allowed. Linux: `ps -eo args=`, none whose first word ends in `/mise` or is `mise`.
+
+Anything unexpected stops the deployment and is reported.
+
 ## mise 2026.9.9 behaviour this setup relies on
 
 Verified against the installed binary in a scratch `HOME` (2026-09-29 simplification; the design

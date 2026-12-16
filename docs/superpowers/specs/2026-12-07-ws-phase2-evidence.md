@@ -6906,6 +6906,15 @@ the extra backup preparation cost; then approved merging #245 at `fbdb962` and d
 0.1.18, subject to the targeted verification below. Not begun: step 0b, native `resume`,
 supervisor identity, registry locking, 2.6c, 2.7. No production Python was removed.
 
+On reviewing #246 at `d31605c` (2026-12-16), the owner accepted:
+- the deployment on the three hosts;
+- the 34 real-mise checks and the 189 compatibility checks (66, 66 and 57);
+- the released measurements, with the extra backup preparation cost, Windows' regression
+  against the direct Python included (no further benchmarking or optimisation).
+
+They asked for the manual list's corrections recorded below. Stage 2.6a stays open only for the
+owner's own manual acceptance.
+
 ### The implementation, as merged
 
 #244 was merged as `e9658820` (a merge commit whose tree is the reviewed head `deb97137`'s,
@@ -6977,6 +6986,18 @@ noted. On Windows, mise processes were running, all shims of running programs (`
 <program>`: an open Nushell, a language server, an application's two MCP remote clients, and
 this work's own PowerShell): tools mise installed, not mise operations. The update script
 counts only those as allowed and stops on any other mise process.
+
+**The rule for future deployments** (the owner's decision on #246, 2026-12-16):
+- **Not a blocker.** A long-running program started through a mise shim (`mise x --
+  <program>`: an open Nushell, a language server, an MCP client) is a running tool, not a mise
+  operation.
+- **Stop.** Stop if a mise operation is under way (an install, a `run`, `dot`, `bootstrap`,
+  `use` or `upgrade`, or anything that is not a shim of a running program). Stop also if a mise
+  process cannot be classified with confidence, for example when its command line cannot be
+  read.
+- **Never terminate them.** No unrelated process is ended to clear the way.
+
+The scripted check is in `docs/claude/verification.md` ("Deploying a ws release").
 
 | | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
 |---|---|---|---|
@@ -7177,45 +7198,131 @@ Corrections to the measurements themselves, before their final runs:
 
 `docs/superpowers/acceptance/stage2.6a-manual.md` is a step-by-step list for WSL and Windows,
 with the released binary and stand-ins only. It covers:
-- backup configuration and arguments;
+- backup configuration (the editor given for that one command) and arguments;
 - the refusal of two repository sources, and of mise changing the repository;
 - restore targets;
 - the verify drill's own directory, filled and removed;
 - Ctrl-C during a stand-in that ends by itself within 20 seconds;
-- services' identity, socket or port, log and exact words;
+- services: the exact socket (WSL) or port (Windows), log, directory and words, computed
+  independently from the project's path as Python's `realpath` writes it; and on Windows a
+  valid `PC_PORT_NUM` (`08080`, passed on as given) and an invalid one (`0`, refused);
 - debug's record, replay and check (WSL), and its refusal (Windows);
-- the production state and configuration, fingerprinted read-only before and after.
+- the production state and configuration, fingerprinted before and after.
 
-How it keeps the owner's environment safe:
-- **A dedicated child shell.** WSL starts it with `env -i` and only `HOME`, `USER`, `LOGNAME`,
-  `TERM`, `LANG` and `PATH`; the Windows child removes `RESTIC_*`, `MISE_*` and `PC_PORT_NUM`.
-  Leaving it restores everything.
-- **Fail-closed setup** in one new directory of the owner's, with exact ownership: each part
-  is checked by identity (device, inode and birth time; volume, file id and creation time).
-- **One guard before every step**, answering with exactly one yes or no. It checks:
-  - the identities, and every override still in place;
-  - that `mise` (and on WSL `rr`) resolve to the stand-ins;
-  - that `restic` and `process-compose` resolve to nothing;
-  - that no credential or tool variable is in the environment.
-- **`ws` started by its absolute path.**
-- **A cleanup that deletes only named files**, removes directories only once empty, and keeps
-  and reports anything unexpected.
+**Corrected on the owner's review of `d31605c` (2026-12-16).** The first version's guards
+checked where `mise` and `rr` resolved, not that the files there were still the stand-ins; its
+Windows child removed fewer settings than the automated isolation does; its fingerprints could
+not tell a missing directory from one that could not be read, and skipped reparse points; some
+preparations were not checked, so a failure could still lead to `ws`; its cleanup checked only
+the root's parts before deleting nested files; and its Windows services check accepted any port
+in range. The list was rebuilt around one helper:
 
-Its helpers were tested in isolation, its acceptance steps not run:
-- every bash block parses, and every PowerShell block parses (Linux pwsh as a parser only);
-- each guard was checked against its drifts on WSL and on Windows: before and after setup;
-  a credential variable, a `MISE_` variable and `PC_PORT_NUM`; `PATH`, `HOME`/`USERPROFILE`
-  and `WS_STATE_DIR` changed; `mise` or `rr` no longer the stand-in; a `restic` on `PATH`; a
-  part replaced by another directory; the setup flag off. Each answered as it must, as one
-  Boolean on Windows;
-- the fingerprints are stable, change when a file changes, and on WSL say "not collected"
-  for an unreadable directory;
-- the cleanups keep and name an unexpected file and remove the rest.
+- **One helper.** It is written by setup into the scratch directory and run by the pinned Python
+  by its path; it is byte-identical in both sections, and the same file on both platforms (the
+  list is assembled from it and checked against it). It gives:
+  - the identities of directories (device or volume, inode or file id, birth or creation time;
+    on Linux the birth time from coreutils `stat`);
+  - the identity, size and SHA-256 of files (opened without following links);
+  - the production fingerprint;
+  - the names, never the values, of inherited settings;
+  - the services key and port;
+  - the record of what the list made, and the cleanup.
+- **A: stand-ins and executable resolution.**
+  - Setup records the identity and SHA-256 of every stand-in, of the helper and of the active
+    `ws`.
+  - The guard checks them, the scratch working directory's identity, and every override,
+    before every step. On Windows it also checks that nothing named `mise`, `restic` or
+    `process-compose` (`.exe`, `.com`, `.bat`, `.cmd`, or bare) is in `ws.exe`'s directory, the
+    system directories, the Windows directory or the working directory.
+  - The stand-in mise starts only the `ws` recorded at setup (its SHA-256 checked again) or the
+    scratch restic and process-compose; anything else is refused (126 or 127). There is no
+    other fallback.
+- **B: the environment.**
+  - WSL's `env -i` child holds no tool setting.
+  - The Windows child removes every `RESTIC_*`, `MISE_*`, `PC_*`, `RR_*`, `_RR_*`, `PUEUE_*` and
+    `WS_*` variable and `VISUAL`/`EDITOR` before setting its own overrides.
+  - The guard refuses any of them (`WS_STATE_DIR` and `WS_CONFIG_DIR` aside, which it checks
+    are the scratch ones), naming them without their values.
+  - The editor is given explicitly for `backup config` only.
+  - The stand-in restic says whether the repository is "the expected fake value", "another
+    value (not shown)" or "unset", never a value.
+- **C: production fingerprints.**
+  - The two directories follow `core/paths.rs` (a variable counts only when it is not empty;
+    Windows takes no `XDG_*`).
+  - Relative overrides are made absolute from the place the list was started: WSL passes that
+    place in; Windows takes its location when the helpers are pasted, before anything changes.
+  - The whole directory is walked. Only "not there" is absent; anything that cannot be read is
+    "not collected" and stops setup.
+  - Links and reparse points are recorded with their targets and never followed.
+  - Names of any kind are handled (a non-UTF-8 byte and a line break in a name were tested).
+  - "Unchanged" is said only when both fingerprints were collected and are equal.
+- **D: fail-closed.**
+  - Every setup write, `chmod`, directory and change of directory is checked; setup stops with
+    nothing exported.
+  - Every step's preparation is the condition of an `if` (WSL) or a `try` whose failure skips
+    the step (Windows), so `ws` runs only after it succeeded.
+  - The services step works from a subshell that has checked its directory.
+  - A junction that was not made stops step 5 before its refusal cases.
+- **E: the cleanup works from setup's record.** Every directory above a file must be the one the
+  list made (identity checked, never a link or junction) before the file is touched. Each
+  deletion is checked. A missing entry is skipped; one that cannot be looked at is kept and
+  named; anything unexpected is kept; an abandoned `mise-env` is among the known files. "Removed
+  everything" is said only when nothing was kept. Leaving the child shell restores the
+  environment whatever happened.
+- **F: services exact.** As above.
 
-The test found one fault, corrected: the WSL cleanup's check for a running workload matched
-any process whose command line held the marker text, including the test's own. It now looks
-for the scratch directory's own path, which is random. The test's leftovers were removed by
-their exact paths.
+**Checked in isolation** (test-owned directories; the owner's acceptance steps not run; no real
+restic, process-compose, rr, service, repository or trace):
+- Every bash and PowerShell block parses (the Linux pwsh as a parser only).
+- WSL, 47 checks, all passed. Each case ran in a fresh `env -i` bash whose home is the test's
+  own (its `ws` a copy of the release, its mise answering only where the pinned Python is):
+  - the guard: no before setup, yes after; no for a stand-in's content changed, a stand-in made
+    a link, a stand-in replaced by a copy of the same bytes, `ws` changed, the helper changed,
+    `rr` resolving to the system's, a `restic` on `PATH`, `PATH` changed, the working directory
+    elsewhere, a part replaced, a `mise-env` left, the setup flag off, and each of eleven
+    inherited settings (`RESTIC_*`, `MISE_*`, `PC_*`, `RR_*`, `_RR_*`, `PUEUE_*`,
+    `WS_RESTIC_INTENT`, `WS_SELF`, `WS_NATIVE`, `VISUAL`, `EDITOR`); yes once everything was put
+    back. A leak is named and its value never shown;
+  - setup failing closed: an older `ws`, no usable Python, a production directory that cannot be
+    looked at (not collected, not absent), a write that fails. Each stops with nothing
+    exported, and the guard says no;
+  - relative overrides made absolute from where the list was started;
+  - the fingerprint: absent, not collected (an unreadable entry, an unreadable store, a relative
+    path), unusual names, a link recorded and not followed (a change behind it changes nothing,
+    its target changing does), content changes;
+  - the cleanup: everything a step makes (an abandoned `mise-env` included) removed; an
+    intermediate directory replaced, or made a link, never entered or followed and kept and
+    named; an entry that cannot be looked at kept (not taken for missing), and none of these
+    called done;
+  - a step whose preparation fails (step 8 with its directory already there) runs nothing.
+- Windows, 46 checks, all passed. Each case ran in a fresh pwsh, with a copy of the released
+  `ws.exe` in a scratch `LOCALAPPDATA` (restored before setup, so the real mise was asked,
+  read-only, only where the pinned Python is):
+  - the same guard cases, each answer exactly one Boolean, plus a `mise.exe` in `ws.exe`'s
+    directory and one in the working directory;
+  - setup failing closed for an older `ws` and for a production path that cannot be looked at;
+  - relative overrides;
+  - the fingerprint with a junction (recorded, not followed) and unusual names;
+  - the cleanup with a junction among the known files, an intermediate directory replaced, and
+    one made a junction;
+  - step 5 with its junction's place taken: STOP, `ws` not started.
+
+The tests deleted nothing themselves. What they set aside went to a test-owned trash directory,
+and every leftover was listed and then removed by a plain command naming its exact path. The
+only deletions inside them were the list's own cleanup, which is what was tested.
+
+Found by the tests, and corrected before their final runs:
+- **Paths spelled two ways.** On Windows, `Set-Location` spells `%TEMP%`'s short name
+  (`…~1…`) long, so setup's check that the working directory was the scratch one compared two
+  spellings of one directory and failed. Setup and the guard now compare identities.
+- **Paths shown with doubled backslashes.** The helper's messages showed Windows paths with
+  every backslash doubled (Python's `repr`); they now escape only unprintable characters.
+
+My own slips while testing:
+- I named two test functions `R` and `H`, which are PowerShell's aliases for `Invoke-History`
+  and `Get-History`, so the first Windows run reported nothing (it ran nothing of the list's
+  beyond setup and its own cleanup).
+- Two patch scripts of mine stopped at their own assertions, so nothing was written.
 
 ### Limitations (documented, not closed)
 
