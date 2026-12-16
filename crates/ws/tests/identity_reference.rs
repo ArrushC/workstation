@@ -3104,7 +3104,7 @@ const WRITTEN_NOT_START_OR_RERUN: &[&str] = &[
 fn the_accepted_corpus_is_as_plan_e_counts_it() {
     // This step's own `resume` records are not the accepted corpus: they are checked apart,
     // below.
-    let (step0b, corpus): (Vec<(String, String)>, Vec<(String, String)>) = corpus()
+    let (step0b, corpus): (Vec<_>, Vec<_>) = corpus()
         .into_iter()
         .partition(|(path, _)| path.starts_with("resume_reference/"));
     assert!(
