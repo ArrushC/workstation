@@ -2647,12 +2647,29 @@ evidence has the counts, digests and findings: "Stage 2.6b, step 0").
   validated open); ten behaviours the decisions do not settle are marked for the owner,
   each with a proposal.
 - **The parser** (`resume_args.json`): argparse's answer for 1,476 command lines.
-- **The supervisor identity** (`tests/identity_reference.rs`): <!-- step0b: identity -->
+- **The supervisor identity** (`tests/identity_reference.rs`): what the binary (this tree's
+  build, and the released 0.1.17 and 0.1.18 by SHA-256) and the Python's reader do with
+  records whose supervisor is live, ended, a zombie, a leader with a thread left, named with
+  `) (`, another host's, with each malformed pid and `started`; and with constructed records
+  carrying the approved `supervisor` member, well formed, of another boot, start or system,
+  and malformed. Only the test's own processes are asked about (or, by the binary on Linux, a
+  number above `PID_MAX_LIMIT`); the Python's question is watched default-deny; actual and
+  simulated observations are said apart. Every reader leaves every record byte for byte as it
+  was; 0.1.17 reads the member as 0.1.18 does (keeps it, decides by the pid). Each departure
+  from E and M2 is marked with the approved classification.
 - **Proposed native expectations** (for 2.6b's implementation; nothing accepted is
   rewritten): each unmarked `resume` record held as it is, except one approved added key
   (`unverified`, L4) in each `--json` row; each marked record replaced by an assertion of the
   decided behaviour; the transitional record held only in what is opened, not in the word.
-  <!-- step0b: reconciliation -->
+  The 18 cases (36 transcripts) of E: only the computed word changes, every other byte held;
+  the 93: only the `supervisor` member, its form checked exactly, left out. Both re-derived
+  from the accepted corpus by a stated rule and pinned
+  (`the_accepted_corpus_is_as_plan_e_counts_it`): both counts are E's, and no other accepted
+  suite is affected.
+- **Asked of the owner** (evidence, "For the owner to decide"): five questions of the
+  identity, among them a conflict inside E (its text gives the 18 cases `unverified`, its
+  reading table gives a live pid whose process started after the record `unknown`, which is
+  what those fixtures hold), and ten of `resume`.
 
 ### 2.7 The binary that forwards nothing (release)
 
