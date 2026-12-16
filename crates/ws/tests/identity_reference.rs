@@ -2859,7 +2859,7 @@ fn the_records_are_the_ones_that_were_written() {
     // `WS_REFERENCE_WS_0_1_17` set for 0.1.17's own), then compared there again without it.
     const WINDOWS_RECORDS: Option<(usize, &str)> = Some((
         28,
-        "78072af4118cc891d1c89f39efa195791ff3a7057e7a965e1ddd045734be2f21",
+        "0ebaf9c80ac7ce0ab540860fb3110161084ef0e574e14cfa3953162211ec2db5",
     ));
     if blessing() {
         return;

@@ -15,7 +15,7 @@ exit: 0
 20260102-030405-000000-aaaaaaaaaa02\tinterrupted     0.0s  ended job  <ROOT>/home/projects/alpha\r
 20260101-030405-000000-aaaaaaaaaa01\t    running     0.0s  live job  <ROOT>/home/projects/alpha\r
 --- on disk: nothing written, changed or removed
-=== the Python: ws "resume" "--json" (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+=== the Python: ws "resume" "--json" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)
@@ -43,7 +43,7 @@ tasklist /FI PID eq <pid of ended-259> /FO CSV /NH: ACTUAL, asked of the system 
 tasklist /FI PID eq <pid of ended> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
 tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
 --- on disk: nothing written, changed or removed
-=== the Python: history.running of each record (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+=== the Python: history.running of each record (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)

@@ -7397,7 +7397,7 @@ changed; every Python implementation kept.
 118 transcripts on Linux (written by the pinned Python 3.14.8 here, and holding under CI's
 3.13 but for two, below) and 97 on Windows (written by CI's Python 3.13 on a Windows runner through a temporary
 step, then compared again there without it), 215 in all, frozen by digest
-(`658cceb0…`); the parser record `resume_args.json` by its own (`d5580056…`).
+(`dcc86fc3…`); the parser record `resume_args.json` by its own (`d5580056…`).
 
 **How it is observed.** Each case starts this tree's binary (its release inputs are the
 released 0.1.18's; release state `duplicate`) in a closed world. The binary forwards `resume`
@@ -7474,8 +7474,9 @@ the answer):
   `PROJECT_ROOT`, else `~/projects`; two levels down; a child with a `.git` directory or
   file); the registry (only entries whose directory exists); the linked worktrees of each
   project whose `.git` is a directory (a worktree whose `gitdir` file is missing or names a
-  gone directory is left out; a relative `gitdir:` is followed; one found no other way comes
-  after its main worktree, `worktree-found-only-through-its-main`); then the directory of each
+  gone directory is left out; a relative `gitdir:` is followed; one found no other way is
+  listed, `worktree-found-only-through-its-main`, though its place there is decided by the
+  sort on `opened`, not shown by discovery's order); then the directory of each
   usable run record (its worktree, or the directory itself). A project found several ways
   is one row.
 - **The rows:** sorted by `opened`, newest first, as text; rows of equal `opened` (empty
@@ -7609,9 +7610,10 @@ the Python's, and the Linux members. Windows' own: an ended child with its handl
 code of 259, a child terminated through its handle, three children side by side, and the
 Windows member. Each case that runs a binary has the
 dev build's record and the released 0.1.17's (`@0.1.17`): 32 transcripts on Linux (17 + 15),
-28 on Windows (14 + 14), frozen by digest (`2e5a6102…`, `78072af4…`). Linux's were written
+28 on Windows (14 + 14), frozen by digest (`2e5a6102…`, `0ebaf9c8…`). Linux's were written
 here, Windows' by CI's Python 3.13 on a runner (the same temporary step), each released binary
-downloaded there by its release URL and checked against the archive's SHA-256 in the lock.
+downloaded there by its release URL and checked against the archive's SHA-256 (0.1.18's is in
+`mise.lock`; 0.1.17's in the lock as its pin, `f49a871a`, left it).
 
 **What the readers do** (the binary: dev, 0.1.17 and 0.1.18 alike):
 
@@ -7643,6 +7645,11 @@ byte for byte the dev build's for all 15 cases that run a binary, so 0.1.17 read
 member exactly as 0.1.18 does: it keeps and shows it, and decides by the pid alone.
 The same on Windows: the released 0.1.18 read every case as the dev build's records say, and
 0.1.17's own 14 records are byte for byte the dev build's.
+
+**What `tasklist` reads.** On Windows the Python's question is put to the system only about
+the test's own processes; the system's `tasklist` answers it by listing every process,
+read-only, and filtering by pid. "Only the test's own" holds for what is asked, not for what
+`tasklist` reads to answer.
 
 **Read from the sources, not staged** (`what_is_not_observed_is_read_from_the_sources` pins the
 lines): a process ending during inspection (one question per record in both readers: a
@@ -7814,3 +7821,29 @@ both systems. Its findings and what was done:
 - **A clippy complaint pushed.** One push carried a clippy complaint (a type too complex),
   because a check's output went to `tail` and its status was lost. It was fixed in the next
   push.
+
+### The second review
+
+A focused second pass by another reviewer (read-only, its own worktree, at `2764991d`, the
+suites run there with and without the released binaries and with this shell's herdr-core
+variables present) verified each resolution above, found the scope clean (only new test
+files and fixtures, and these three documents; `ws-ci.yml`, `worlds.rs` and every release
+input as on `main`), the counts and digests as stated, every `@0.1.17` record byte for byte
+the dev build's on both systems, and the Windows records asking the system only about the
+test's own processes. No must-fix. Its should-fix and notes, and what was done:
+
+| | Finding | Resolution |
+|---|---|---|
+| should | `git-absent` was not marked, though the git question names a missing git | marked with the other git questions |
+| should | the identity suite's Python reads inherited `COLUMNS`, `LINES` and herdr-core's variables, and neither suite's refusal test nor the identity reads were checked for programs found before `PATH` on Windows | the same hygiene and the same check for every start in both suites |
+| should | the resume guard against an unwatched liveness question did not look at how the case is started (the seam is there only when the binary starts the Python) | it requires the binary to start the Python |
+| should | the identity pid check ran once, on what the fixture wrote | it runs before every read, on the records on disk, against the processes the test still holds (a record the held `ws runs start` left running after it was let go would be refused) |
+| note | the closed-directory pick was not marked transitional | marked |
+| note | the seam's steps checked paths as text only | every step's path is checked inside the world with links followed, and a mode is changed only on what is not a link |
+| note | `tasklist` lists every process to answer | said above |
+| note | the worktree ordering claim was not shown | corrected |
+| note | the registry-rewrite mark's wording; the Windows headings still said `os.kill`; a comment; where 0.1.17's archive checksum is; the memory's description of the seam | corrected |
+| note | the owner's counts (WSL 11, Windows 12) against the checklist's numbering | recorded as the owner reported them |
+
+The Windows records were written again on a runner for the changed headers (the temporary
+step put back for that run and taken out again), and compared there without the variables.

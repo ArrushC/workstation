@@ -26,7 +26,7 @@ exit: 0
 20260102-030405-000000-aaaaaaaaaa02\tinterrupted     0.0s  pid -1 job  <ROOT>/home/projects/alpha\r
 20260101-030405-000000-aaaaaaaaaa01\tinterrupted     0.0s  pid 0 job  <ROOT>/home/projects/alpha\r
 --- on disk: nothing written, changed or removed
-=== the Python: ws "resume" "--json" (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+=== the Python: ws "resume" "--json" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)
@@ -52,7 +52,7 @@ query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
 --- the liveness question, as the seam saw it
 tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
 --- on disk: nothing written, changed or removed
-=== the Python: history.running of each record (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+=== the Python: history.running of each record (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)
