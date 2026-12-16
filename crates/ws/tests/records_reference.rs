@@ -3648,6 +3648,9 @@ fn the_rust_keeps_records_as_the_records_say_or_as_was_decided() {
                 ));
             }
         }
+        if plan_e::RESUME_ROWS.contains(&case.name) {
+            theirs = resume_as_decided(case, &theirs);
+        }
         let differs = || {
             format!(
                 "{}: the Rust does not do what the Python's record says.\n--- record\n{theirs}\n--- the Rust\n{ours_shown}",
@@ -3684,6 +3687,41 @@ fn the_rust_keeps_records_as_the_records_say_or_as_was_decided() {
 }
 
 // --- stage 2.6b: what the owner's decisions change (Q.1, Q.9) --------------------------------
+
+/// `ws resume --json` as the owner decided its rows (Q.1E, L4): each row gains the
+/// `unverified` key, last, after `running` (empty here: no record of these cases is a
+/// genuinely unverified one); and in `resume-reads-the-runs` the legacy record whose pid is
+/// the test's live process, whose `started` predates that process, is in neither list (it is
+/// `unknown`), so its `running` list is empty. Every other byte of the record stays compared.
+fn resume_as_decided(case: &Case, theirs: &str) -> String {
+    let theirs = if case.name == plan_e::RESUME_OWNS {
+        let listed = "    \"running\": [\n      \"20260102-030405-000000-aaaaaaaaaaa2\"\n    ]\n";
+        assert!(
+            theirs.contains(listed),
+            "{}: the record's running list",
+            case.name
+        );
+        theirs.replace(listed, "    \"running\": []\n")
+    } else {
+        theirs.to_string()
+    };
+    let mut out = String::with_capacity(theirs.len());
+    let mut in_running = false;
+    for line in theirs.split_inclusive('\n') {
+        if line == "    \"running\": []\n" {
+            out.push_str("    \"running\": [],\n    \"unverified\": []\n");
+        } else if line == "    \"running\": [\n" {
+            in_running = true;
+            out.push_str(line);
+        } else if in_running && line == "    ]\n" {
+            in_running = false;
+            out.push_str("    ],\n    \"unverified\": []\n");
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
 
 /// The word the binary computes for a record of a fixture's where the record shows another
 /// (the owner's decisions of 2026-12-16): in plan E's eighteen cases but `resume`'s, whose

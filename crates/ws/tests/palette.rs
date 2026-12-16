@@ -1074,12 +1074,13 @@ fn a_ws_command_told_to_answer_yes_for_the_person_is_asked_about_here() {
     assert!(seen.out.contains("usage: ws reconcile"), "{}", seen.out);
 }
 
-/// A `ws` action whose command the binary still forwards reaches the Python with the
-/// shell's hand-back file and shell name as they were, one hand-off deep, and the palette's
-/// scratch directory is gone before it starts.
+/// A `ws` action whose command the binary forwards reaches the Python with the shell's
+/// hand-back file and shell name as they were, one hand-off deep, and the palette's scratch
+/// directory is gone before it starts.
 #[test]
 fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
-    // (`resume` is the one command the binary still forwards, from 0.1.18.)
+    // (Nothing is forwarded from 0.1.19; the forwarding kept until stage 2.7 is reached
+    // through the debug build's `WS_DEBUG_FORWARD`, which hands `resume` over as 0.1.18 did.)
     let actions = action(
         "resume",
         "Recent projects",
@@ -1090,10 +1091,13 @@ fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
     let seen = world_.binary_alone_with(
         "nu",
         &[],
-        &[(
-            "WSFAKE_RECORD_ENV",
-            "WS_OUT,WS_SHELL,WS_DISPATCH_DEPTH,WS_NATIVE",
-        )],
+        &[
+            (
+                "WSFAKE_RECORD_ENV",
+                "WS_OUT,WS_SHELL,WS_DISPATCH_DEPTH,WS_NATIVE",
+            ),
+            ("WS_DEBUG_FORWARD", "resume"),
+        ],
     );
     assert_eq!(seen.code, 97, "the trap's own status: {}", seen.err);
     let trap = &seen.calls["python-trap"];
@@ -1109,8 +1113,9 @@ fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
         "{trap}"
     );
     assert!(
-        trap.trim_end()
-            .ends_with(",health,open,runs,bench,backup,debug,services,palette,_preview,usage"),
+        trap.trim_end().ends_with(
+            ",health,open,runs,bench,backup,debug,services,resume,palette,_preview,usage"
+        ),
         "{trap}"
     );
     assert_eq!(seen.state, before.state, "a scratch directory was left");

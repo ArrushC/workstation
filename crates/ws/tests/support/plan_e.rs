@@ -33,6 +33,11 @@ pub const PLAN_E_RUNNING: &[&str] = &[
 /// with `resume`.
 pub const RESUME_OWNS: &str = "resume-reads-the-runs";
 
+/// The accepted cases that show `ws resume --json` rows (plan E's `resume-reads-the-runs`, and
+/// `held-running-then-finished`, which reads its own record while it is held and after):
+/// natively each row gains the approved `unverified` key (L4, Q.1E).
+pub const RESUME_ROWS: &[&str] = &["resume-reads-the-runs", "held-running-then-finished"];
+
 /// The fourteen accepted `pid-*` cases: a record whose `pid` is no pid. Decided (Q.1A): it
 /// does not show that the supervisor ended: `unknown`, not `interrupted`.
 pub const PID_CASES: &[&str] = &[

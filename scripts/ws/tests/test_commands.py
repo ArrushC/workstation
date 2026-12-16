@@ -61,6 +61,10 @@ LISTED_0_1_17 = (*LISTED_0_1_16, "runs", "bench")
 # 0.1.18 runs `backup`, `debug` and `services` itself (stage 2.6a); their Python stays until
 # stage 2.6c, for a binary that still forwards them and for a shell still running ws.py.
 LISTED_0_1_18 = (*LISTED_0_1_17, "backup", "debug", "services")
+# 0.1.19 runs `resume` itself too (stage 2.6b) and forwards nothing; the Python of all four
+# stays until stage 2.6c, for an older binary that still forwards them and for a shell still
+# running ws.py.
+LISTED_0_1_19 = (*LISTED_0_1_18, "resume")
 # Every kind of invocation, with the route it must take (phase 2 plan, section 6b). The
 # words are chosen to be awkward: a search word that is a route's name, a search word that
 # is a command's name in another case, a command after a search word, an empty word, spaces.
@@ -96,9 +100,9 @@ INVOCATIONS = (
 )
 # What this program still has, and of it what the current binary forwards to it.
 STILL_PYTHON = ("backup", "debug", "resume", "services")
-FORWARDED = ("resume",)
+FORWARDED = ()
 # Native in the binary, still served here for whoever forwards them (until stage 2.6c).
-MOVING = ("backup", "debug", "services")
+MOVING = ("backup", "debug", "resume", "services")
 
 
 class BinaryRecorder(Scratch):
@@ -119,7 +123,7 @@ class BinaryRecorder(Scratch):
             "sys.exit(int(os.environ.get('RECORDER_EXIT', '5')))\n"))
         self.binary = str(self.fake("ws-binary", f'exec "{sys.executable}" "{recorder}" "$@"'))
 
-    def started_by_the_binary(self, native=LISTED_0_1_18, depth: int = 1):
+    def started_by_the_binary(self, native=LISTED_0_1_19, depth: int = 1):
         return mock.patch.multiple(core, BINARY=self.binary, BINARY_NATIVE=frozenset(native), DEPTH=depth)
 
     def started_by_nothing(self):
@@ -198,7 +202,7 @@ class NativeDispatch(BinaryRecorder):
         self.assertEqual(cli.ROUTES, routes)
         # A command on its way (native, its Python not yet deleted) is not PORTED.
         self.assertEqual(set(core.PORTED), (set(native) - set(MOVING)) | set(routes))
-        self.assertEqual(set(LISTED_0_1_18), set(native) | set(routes))
+        self.assertEqual(set(LISTED_0_1_19), set(native) | set(routes))
         self.assertFalse(set(cli.ROUTES) & set(cli.SUBCOMMANDS))
         self.assertEqual(set(cli.SUBCOMMANDS), set(native) | set(forwarded))
         # What the binary forwards, and what is on its way, is what this program still
@@ -526,6 +530,7 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
         # current binary, by an older one, or by nothing, with a pointer present.
         self.a_pointer()
         for how, commands in ((self.started_by_the_binary, FORWARDED),
+                              (lambda: self.started_by_the_binary(native=LISTED_0_1_18), ("resume",)),
                               (lambda: self.started_by_the_binary(native=LISTED_0_1_17), STILL_PYTHON),
                               (lambda: self.started_by_the_binary(native=LISTED_0_1_16), STILL_PYTHON),
                               (lambda: self.started_by_the_binary(native=COMMANDS_0_1_13), STILL_PYTHON),

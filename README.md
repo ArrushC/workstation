@@ -440,7 +440,7 @@ Plugins install only from the `nvim-plugins` task (the `final` hook, so `ws upda
 
 ## ws: the palette, dotfile reconciliation and project workspaces
 
-`ws` is one program behind a small `ws` function in zsh, bash, Nushell and PowerShell. The function starts this host's active `ws` binary by its absolute path (`~/.local/bin/ws`; Windows `%LOCALAPPDATA%\workstation\bin\ws.exe`), which runs what it has taken over itself (the dotfile commands, with neither mise nor Python started first) (completion from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, its previews, `ws health` and the usage text `ws --help` from 0.1.14; `ws open --list`, `--names` and `--preview`, which only read, from 0.1.15) and hands the rest (`resume`, `backup`, `services`, `debug`) to `scripts/ws/ws.py` on mise's Python (`ws open` is the binary's from 0.1.16, `ws runs` and `ws bench` from 0.1.17). A shell opened before that switch still runs `ws.py` itself, and `ws.py` takes those commands to the same binary, so both kinds of shell behave alike; if the binary is missing, `ws` says so with the command that puts it back and returns 127. Its actions come from one catalogue, `scripts/ws/actions.toml`, which `ws help` prints as the cheatsheet. Add an action there and both pick it up.
+`ws` is one program behind a small `ws` function in zsh, bash, Nushell and PowerShell. The function starts this host's active `ws` binary by its absolute path (`~/.local/bin/ws`; Windows `%LOCALAPPDATA%\workstation\bin\ws.exe`), which runs what it has taken over itself (the dotfile commands, with neither mise nor Python started first) (completion from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, its previews, `ws health` and the usage text `ws --help` from 0.1.14; `ws open --list`, `--names` and `--preview`, which only read, from 0.1.15) and from 0.1.19 hands nothing to `scripts/ws/ws.py` (`ws open` is the binary's from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, `ws resume` from 0.1.19). A shell opened before that switch still runs `ws.py` itself, and `ws.py` takes those commands to the same binary, so both kinds of shell behave alike; if the binary is missing, `ws` says so with the command that puts it back and returns 127. Its actions come from one catalogue, `scripts/ws/actions.toml`, which `ws help` prints as the cheatsheet. Add an action there and both pick it up.
 
 | Command | What it does |
 |---|---|
@@ -533,7 +533,7 @@ startup = { editor = "nvim .", run = "mise run dev" }   # opt-in; pane name = co
 suspended = true                                        # startup commands wait for Enter
 ```
 
-Keep the file to TOML 1.0 syntax (an inline table on one line, no trailing comma): `ws` reads TOML 1.1 (completion from 0.1.12, `ws open` from 0.1.16), but `ws resume` still reads it with a 1.0 parser and would report the file and ignore it.
+Keep the file to TOML 1.0 syntax (an inline table on one line, no trailing comma): `ws` reads TOML 1.1 (completion from 0.1.12, `ws open` from 0.1.16, `ws resume` from 0.1.19), but a shell still running `ws.py` reads it with a 1.0 parser and would report the file and ignore it.
 
 Startup commands come only from this file or `--run`, never from the project, and run only when a session is created. Nothing a project carries is executed by `ws open`. The picker previews each project's branch, worktree, session state, preferences and mise tasks.
 
@@ -679,14 +679,27 @@ with one the ws program made: the Python's `-with-glibc…` part of the platform
 library) is set aside, and the comparison says so. `--runs` and `--warmup` are at most
 4294967295.
 
-**Resume.** `ws resume` lists recent projects with branch, dirty state, session state, running
-journal commands, last failed run and a personal note. Enter opens the row you picked with
-`ws open`: exactly that directory, or nothing, with the reason, if it has gone since the list was
-made or `ws open` has no word that names it alone. `ws resume --list` prints the overview plus pueue's queue when available;
-`--json` returns workspace records. `ws resume <project> --cd` and `--tab` are `ws open <project>`
-with those flags.
+**Resume.** `ws resume` lists recent projects (every project `ws open` finds, and the worktree
+around each recorded run's directory) with branch, changes, session state, when it was last
+opened or run, running jobs, the last failed run and a personal note, newest first. Times are
+compared as times (offsets and fractions count); one that is not a time is said and not used,
+and projects with none come last. `*` marks changes and `?` that git could not say (in JSON
+`"dirty": null`); a session shows `unknown` when herdr-core or zellij could not say. Enter opens
+exactly the row you picked, as it was listed, through `ws open`'s own checks: nothing is opened,
+with the reason, if its directory has gone, been replaced or cannot be entered since the list
+was made. `ws resume --list` prints the overview, then pueue's queue when pueue is installed (at
+most 5 s; a failure or no answer is said). `--json` returns the rows: `running` holds the jobs
+whose supervisor is verified to be running, `unverified` the older records whose process cannot
+be told from another. A record that cannot be read, and a registry or note that cannot be used,
+is said on stderr and left as it is. `ws resume <project>` with `--cd` or `--tab` is
+`ws open <project>` with those flags.
 Leave a note with `ws resume --note 'Next: reproduce the flaky test'` in the project, or supply
-its name/path. An empty note clears it. Notes are host-local, outside the repository.
+its name/path. An empty note is kept as an empty file (shown as no note). Notes are host-local
+(`notes/` in the state directory, private), outside the repository; a note or notes directory
+that is a link is neither read nor written through. A note also records the project as opened:
+a registry `ws` would not rewrite, or a name another directory holds, refuses the note before
+anything is written, and if the note is saved and the registry then cannot be written, both are
+said and the status is 1.
 
 **Backups.** [Restic](https://restic.readthedocs.io/en/stable/) owns encryption, repository
 storage and snapshots. Configure a destination and explicit paths with `ws backup config`

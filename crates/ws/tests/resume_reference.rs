@@ -2340,11 +2340,10 @@ fn forwarded(world: &World, python: &Path, words: &[OsString]) -> Command {
     )
 }
 
-/// `ws <words>` run natively by this tree's binary in `world` (its Python the trap):
-/// until `resume` is routed, a debug build told so (`WS_DEBUG_RESUME=native`).
+/// `ws <words>` run natively by this tree's binary in `world` (its Python the trap).
 fn native_command(world: &World, words: &[OsString]) -> Command {
     let mut command = world.command("zsh", &[]);
-    command.args(words).env("WS_DEBUG_RESUME", "native");
+    command.args(words);
     world.refuse_unless_isolated(&command);
     command
 }

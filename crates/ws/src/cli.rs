@@ -31,6 +31,7 @@ pub const NATIVE: &[&str] = &[
     "backup",
     "debug",
     "services",
+    "resume",
 ];
 
 /// What this program serves that is not a command name: the palette (no words, or words
@@ -45,14 +46,23 @@ pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
 /// list: each must be in the tree's Python, and anything else a tree runs must be native.
 /// Nothing else is forwarded: a first word that is no command at all is the palette's
 /// search, which is this program's own.
-pub const FORWARDED: &[&str] = &["resume"];
+///
+/// Empty from 0.1.19 (stage 2.6b, `resume` native): nothing is handed to the Python. The
+/// forwarding itself (`forward`) stays until stage 2.7 removes it, and is held by its tests
+/// through `forwarded_for_a_test`.
+pub const FORWARDED: &[&str] = &[];
 
-/// Debug builds only (the tests' builds), while native `resume` is built and before it is
-/// routed (stage 2.6b): `WS_DEBUG_RESUME=native` runs it natively instead of forwarding
-/// it, so that it can be held to its references as it is built. A released binary forwards
-/// `resume` (`FORWARDED`) until it is routed.
-fn native_resume_for_a_test() -> bool {
-    cfg!(debug_assertions) && std::env::var("WS_DEBUG_RESUME").is_ok_and(|value| value == "native")
+/// Debug builds only (the tests' builds): `WS_DEBUG_FORWARD` names one command that is
+/// handed to the Python as a release that still forwarded it handed it, so that the
+/// forwarding kept until stage 2.7 stays tested with nothing left to forward. A released
+/// binary forwards exactly `FORWARDED`.
+fn forwarded_for_a_test(first: &str) -> bool {
+    #[cfg(debug_assertions)]
+    if std::env::var("WS_DEBUG_FORWARD").is_ok_and(|named| !named.is_empty() && named == first) {
+        return true;
+    }
+    let _ = first;
+    false
 }
 
 /// `ws -h`, `ws --help`: the Python's text, word for word.
@@ -78,6 +88,9 @@ Use ws <command> --help for details. Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still wo
 
 pub fn main(args: Vec<OsString>) -> ExitCode {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or("");
+    if forwarded_for_a_test(first) {
+        return forward::to_python(&args);
+    }
     match first {
         // `ws backup`'s own step between mise and restic: internal, run by mise, and
         // refused without what `ws backup` hands it (no usage, completion or catalogue).
@@ -154,16 +167,16 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
             crate::workflows::services::is_help,
             crate::workflows::services::main,
         ),
-        // `ws resume` (stage 2.6b), natively: only in a debug build told so, until it is
-        // routed (`native_resume_for_a_test`).
-        "resume" if native_resume_for_a_test() => match crate::workspace::resume::asked(&args[1..])
-        {
+        // `ws resume` (stage 2.6b), natively. Its help and usage errors are answered
+        // whatever the checkout pins; everything else reads this host's workspace data, and
+        // a note or an open writes: held to the pin.
+        "resume" => match crate::workspace::resume::asked(&args[1..]) {
             crate::workspace::resume::Asked::Answered(code) => code,
             crate::workspace::resume::Asked::Resume(resume) => {
                 guarded(None, || crate::workspace::resume::run(&resume))
             }
         },
-        // The Python's, until it is ported.
+        // The Python's, until it is ported (none since stage 2.6b; kept until 2.7).
         _ if FORWARDED.contains(&first) => forward::to_python(&args),
         // No words, or words that begin with no command: the palette, searching for them.
         _ => guarded(None, || crate::palette::picker::main(&args)),

@@ -14,9 +14,6 @@
 //! was made from, never a word, a path, a session name or an enclosing worktree looked up
 //! again, and only once the row's directory is found to be the one listed (`pick`).
 //!
-//! Not yet routed: a released binary forwards `resume` to the Python; a debug build runs
-//! this with `WS_DEBUG_RESUME=native` (`cli::native_resume_for_a_test`).
-//!
 //! - `args`: the command line, as the Python's parser reads it.
 //! - `rows`: what is listed, as lines and as JSON.
 //! - `notes`: reading and writing notes.
