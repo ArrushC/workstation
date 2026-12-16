@@ -113,6 +113,39 @@ pub fn status(record: &Record) -> String {
     }
 }
 
+/// What is known of a record that says it is running (stage 2.6b: the one question every
+/// reader asks, `runs list`, `show`, `search` and `resume` alike).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Its supervisor is there and was identified as itself: still running.
+    Running,
+    /// A process has its number, and nothing contradicts that it is the supervisor, but
+    /// nothing identifies it either (a record from before identities were recorded).
+    Unverified,
+    /// Nothing can be said: an observation failed, was refused, or the record's members
+    /// say too little or are malformed. Why, for a person.
+    Unknown(String),
+    /// Its supervisor has ended without finishing the record.
+    Interrupted,
+}
+
+/// The state of a record whose `status` is `running`; `None` for any other record (its
+/// own status and exit code are what is shown).
+///
+/// Interim (the integration branch's first commit): 0.1.18's reading, by the pid alone,
+/// for the two tracks of stage 2.6b to build on; the supervisor identity track replaces
+/// the body with the classification the owner decided (plan, section Q).
+pub fn state(record: &Record) -> Option<State> {
+    if record.text("status") != Some("running") {
+        return None;
+    }
+    Some(match running(record) {
+        Live::There => State::Running,
+        Live::NotThere => State::Interrupted,
+        Live::Unknown(why) => State::Unknown(why),
+    })
+}
+
 /// Whether a record's run is still running here (`records::live`).
 pub fn running(record: &Record) -> Live {
     if record.text("status") != Some("running") {
