@@ -6897,3 +6897,367 @@ to the worktree and the toolchain's directory) and found:
     process.
 - **Noted, not changed.** A watch started while another is held would clear what the first
   had seen. Today a process holds at most one, and the delegate's tests run one at a time.
+
+## Stage 2.6a deployed: 0.1.18 (2026-12-16)
+
+The owner verified the pin diff, the release's metadata, target and digests, and #244's last
+corrections, accepted the `_restic` guard and the other corrections, the reviews and CI, and
+the extra backup preparation cost; then approved merging #245 at `fbdb962` and deploying
+0.1.18, subject to the targeted verification below. Not begun: step 0b, native `resume`,
+supervisor identity, registry locking, 2.6c, 2.7. No production Python was removed.
+
+### The implementation, as merged
+
+#244 was merged as `e9658820` (a merge commit whose tree is the reviewed head `deb97137`'s,
+checked) on the owner's conditional approval: the corrections, one focused review and green
+Linux and Windows CI on that head. The corrections and both reviews are recorded above
+("Stage 2.6a: the owner's corrections on #244", with its "Focused review of the corrections",
+the Windows CI finding at `13031b33` and the re-check of `22bafda0..d4c9f00a`). `main`'s lint,
+ws-ci, ws-compat and ws-release runs on `e9658820` all passed.
+
+### Release (verified before the pin's decision)
+
+| | |
+|---|---|
+| Tag and target | `ws-v0.1.18` at `e9658820`, the merge commit of #244. The binary says `ws 0.1.18 (e9658820864f)` |
+| Immutable | yes; not a draft or a prerelease |
+| Assets (SHA-256) | `ws-0.1.18-x86_64-unknown-linux-musl.tar.gz` `0eecdfad98700f92…`; `ws-0.1.18-x86_64-pc-windows-msvc.zip` `3f2c9b860d077685…` |
+| Attestations | both assets verify against `.github/workflows/ws-release.yml`, `refs/heads/main` and `e9658820`; a control against the commit before on `main` (`32655a6e`) fails for both |
+| Archives | `ws` alone (static-pie ELF); `ws.exe` alone (PE32+) |
+| SHA-256 of the executables | Linux `346bed2b41e67495…`, Windows `3eaa53879388b1d4…` |
+| Pin PR (#245, by the release workflow, at `fbdb9626` on `e9658820`) | three files: the version in `config.toml`; the two `mise.lock` entries, whose checksums are the assets' digests; the generated inventory line |
+| The released gate on the pin's tree | "ws 0.1.18 can operate" (exit 0) on a plain export of `fbdb9626`; the released 0.1.17 refuses the same tree (exit 1, older than the pin) |
+| Pin PR checks | all green at `fbdb9626`: `production-pin`; cold installs on AlmaLinux 8 and 9 and from Windows PowerShell 5.1 (the steps ran, not only their gates); the pinned-binary gates; Rust on Linux and Windows; lint (invariants, templates, `windows-http`); dependency environments; disk-budget |
+
+### The real pinned mise with the released guard (the owner's item 1, before deployment)
+
+The released 0.1.18 (by its release SHA-256) and the pinned mise 2026.12.0 itself (a plain
+ELF, its version checked), in a scratch world per case: its own home, mise configuration,
+data, cache and state directories (`MISE_CONFIG_DIR`, `MISE_GLOBAL_CONFIG_FILE`,
+`MISE_DATA_DIR`, `MISE_CACHE_DIR`, `MISE_STATE_DIR`, `MISE_CEILING_PATHS`), its own XDG and
+temporary directories, `env -i` and only what was named, `MISE_OFFLINE=1` and no
+auto-install. The configuration pins `restic = "0.20.0"`; the "install" is a stand-in laid out
+as mise's aqua backend lays out the real one (read from this host: the program and a `restic`
+link to it at the install's root, and the backend file), which records its words, directory and
+the variables that matter, and starts nothing. mise was reached through a wrapper that writes
+each call's words and whether `WS_RESTIC_INTENT` was given, then becomes the real mise. Only
+fake `sentinel-…` values. 34 checks, all passed:
+
+| | |
+|---|---|
+| `mise which --tool restic restic` | names the pinned stand-in (exit 0), starts nothing; with a second, newer install beside it (0.21.0), it still names the configured 0.20.0 (as does plain `which restic`) |
+| mise runs the released guard in its resolved environment | the two calls are exactly `-C <home> which --tool restic restic` and `-C <home> exec restic -- <ws> _restic <the pinned path> snapshots`; mise put the install's directory first on restic's `PATH`; the configuration's other `[env]` settings (a password command, a marker variable) reached the stand-in |
+| An unchanged repository reaches the stand-in | from `backup.toml`, inherited `RESTIC_REPOSITORY`, inherited `RESTIC_REPOSITORY_FILE` (that alone): exit 0, the stand-in given it |
+| A repository replaced through mise's `[env]` | refused with 2, the stand-in never started: from the file, and inherited; and emptied |
+| A conflicting repository-file source | a file added beside the repository: refused (two repositories); the file's path replaced: refused; the repository exchanged for a file: refused |
+| No value in an argument or a diagnostic | no sentinel in anything `ws` or mise printed, nor in any argument mise was given |
+| The stand-in's arguments and environment | `--password-file <home>/pw file backup --dry-run --exclude 'a b' --exclude --not-an-option -- <home>/notes dir <home>/-dash <home>/q'uote`, word for word; its directory the one `ws` was started in |
+| The intent variable | given to mise for `exec` (and not for `which`), naming the repository variable; absent at restic |
+| The real mise's own files | its state, the real restic install and the checkout's status unchanged |
+
+One check of mine first failed: it took any `WS_` variable at restic for the intent, while the
+world itself had set `WS_NONINTERACTIVE` (which `ws` rightly passes on). The world no longer
+sets it, and the mise wrapper now records the intent's presence at mise, so its absence at
+restic shows the guard took it out.
+
+### The pin
+
+#245 was merged as `1d104c69` (its tree is `fbdb9626`'s, checked). `main`'s lint, ws-ci,
+ws-compat and disk-budget runs on it all passed; disk-budget then committed `9066b175`, its
+generated `disk-budget.toml` (a bot's commit: no workflow runs on it).
+
+### Deployment
+
+Before each update, a read-only preflight, looked at again by the update script itself
+immediately before it started (which stops on any change): no unfinished mise dotfile
+operation (`dot history --pending`: none; no `operation.json`; `dot status` up to date), no
+mise operation running, the tree at the 0.1.17 pin (WSL with its two local changes, equal to
+their backup), and the backup sets, registry, `config.local.toml` and (Linux) shell history
+noted. On Windows, mise processes were running, all shims of running programs (`mise x --
+<program>`: an open Nushell, a language server, an application's two MCP remote clients, and
+this work's own PowerShell): tools mise installed, not mise operations. The update script
+counts only those as allowed and stops on any other mise process.
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Update | `mise run update`, exit 0 (with `pull.rebase` off for that process, as before) | `mise run update`, exit 0 | `mise run update-windows`, exit 0 (in a PowerShell whose own PATH lacks the Store alias directory, as before) |
+| Pre-apply backup hook | "nothing to back up" (109 checked) | the same (109) | the same (120) |
+| Baseline hook | baselines updated (1) | the same | the same |
+| Activation | "now names ws 0.1.18" | the same | the same |
+| Tree after | `9066b175`; ` M .gitignore`, `?? .ignore`, both equal to the backup | `9066b17`, clean | `9066b175`, clean |
+| Declaration and pin | 0.1.18, 0.1.18 | 0.1.18, 0.1.18 | 0.1.18, 0.1.18 |
+| Active = installed = released (SHA-256) | yes | yes | yes |
+| `ws check-repo` on the live tree | can operate | can operate | can operate |
+| Managed files | all 109 match | all 109 match | all 120 match |
+| Backup sets, registry, `config.local.toml` | 3, unchanged, unchanged | 5, unchanged, unchanged | 9, unchanged, unchanged |
+| `backup`, `services`, `debug` | `--help` native (traced: only `ws` started, no Python); `backup` with no action 2; `debug record` with no program 2 | the same (traced) | `--help` native with no Python to be had (`WS_PYTHON` naming nothing); `backup` 2; `debug check` "rr requires Linux", 2 |
+| `resume --help` (forwarded) | exit 0, 15 lines, its Python started (trace) | the same | exit 0, 15 lines |
+| `runs list` (a scratch state directory) | native, exit 0 | the same | the same |
+| The update task (the way back) | present | present | present |
+| State directory's fingerprint before and after the checks | the same | the same | the same |
+
+On Windows the pre-dotfiles hook printed `mise ERROR github:ArrushC/workstation@0.1.18 not
+installed` and then installed it: the hook asking where the pin is before it is there, as in
+the 0.1.15 to 0.1.17 logs. The process-local workarounds changed no persistent Git or Windows
+setting. Kept as they were, looked at afterwards: the WSL local changes and their backup, both
+incident evidence directories (WSL's `SHA256SUMS` verify; Windows' present), the RHEL recovery
+evidence (its `SHA256SUMS` verify; mode 0700), the three `ws-palette-*` directories in the
+Windows `%TEMP%`, `/tmp/ws-test-a9csojp8`, the zsh histories (hashes unchanged), the scratchpad
+incident evidence (unchanged), and #164 (open).
+
+### Compatibility, in isolation, with the released binary (the owner's item 3)
+
+On each host the released 0.1.18 (Linux: by its release SHA-256; the installed one on RHEL and
+Windows, checked against it), and a world of its own: home, state, configuration, working,
+temporary and runtime directories, and a PATH of stand-ins (`mise`, `rr`, `git`, `zoxide`, and
+`hc`, `zellij`, `fzf` and Python traps that refuse) before the system's directories; restic
+and process-compose are only in the world's `tools`, reached through the stand-in mise.
+Refused before anything starts unless each name resolves as intended. Linux: one script
+(`compat0118.py`, the same on WSL and RHEL), stand-ins in `sh`; workloads are the
+repository's bounded test workload; signals go only to the `ws` it started (its process group,
+by pid). Windows: its own script, with one stand-in compiled by Windows PowerShell 5.1 (`mise`
+answers `which` and becomes the program after `--`; `restic`, `process-compose` and `git`
+record and do as a mode file says), every program started from a clean environment with its
+input closed. A copy of `main`'s tree for the Python's reference. Every world was removed.
+
+| | WSL | RHEL | Windows |
+|---|---|---|---|
+| Common: native routing (no Python started), help, usage errors, `services up --help` forwarded, mise naming no restic (127), no `rr` (127), no `mise` (127), the tool's status kept (3, 5; Windows `0xC000013A` whole), a tool killed while `ws` waits (137, no replay) | 13 of 13 | 13 of 13 | 11 of 11 (no `rr` on Windows: refused instead) |
+| Backup: exact arguments, options first, directory, the repository in restic's environment only, the intent taken out; sources (two refused, none refused, empty is none, both variables refused); mise's environment replaced, added, emptied (refused at the guard), its other settings kept; malformed TOML and a duplicate table with fake secrets (line and column, no text); a configuration directory that cannot be entered (2, never absent; Linux); `backup config` leaves an existing file (Linux); restore targets (link or junction with and without a trailing separator, Windows extended form, non-empty, a file, absent parent: 2); an absent target made (0700 on Linux) and said; a failed restore keeps what it restored; verify's directory under the temporary directory, filled with read-only files and directories, a link or junction out and a hard link to a read-only file outside, removed whole, the outside file's content and mode or attribute unchanged; a replaced root not emptied, kept, said, 1 (Linux); Windows: the held root cannot be moved away; Ctrl-C during verify: the tool's own cleanup ran to its end, its status kept, the directory removed (Linux) | 31 of 31 | 31 of 31 | 27 of 27 (Ctrl-C and ACL cases: CI and the owner) |
+| Services: default `up`; socket (Linux) or port (Windows) and log under the state directory; the Python names the same for the same project; exact words; the project's directory; the 107/108-byte socket boundary (Linux); `PC_PORT_NUM` 08080, 1 and 65535 used as given, 0, 65536 and `abc` refused (Windows) | 6 of 6 | 6 of 6 | 10 of 10 |
+| Debug: record and replay forwarded exactly; check records and replays into a private store (0700) under the temporary directory, removed; a failed record means no replay; a failed replay keeps its status, store removed; Ctrl-C during the record: 130, no replay | 6 of 6 | 6 of 6 | refused (common row) |
+| Workspace and record store as accepted before: `open --help`, an `open` usage error (nothing asked), `complete re`, `actions --json`, `runs start` (harmless), `runs list`, `runs show latest`, `resume --help` still forwarded and answering, only stand-ins asked; no sentinel in anything said | 10 of 10 | 10 of 10 | 9 of 9 |
+| Total | 66 of 66 | 66 of 66 | 57 of 57 |
+
+Corrections to the checks themselves while they were written, before their final runs:
+- on Linux, a check took any `WS_` variable at restic for the guard's intent, while the world
+  sets several of its own (which `ws` rightly passes on); one read the recorded words at the
+  wrong index;
+- on Windows, five faults of mine in the script, none of `ws`'s:
+  - PowerShell joined an array with spaces when the script built its paths, so it made its
+    world's files with spaces in their names inside its own base (its isolation guard stopped
+    it before anything started; the base was removed by its exact path);
+  - one-element arrays were unrolled to strings;
+  - a variable named `$py` was the same variable as `$Py` (PowerShell names ignore case), so
+    `ws` was given an object's text as `WS_PYTHON` and rightly refused it (127). I first
+    misread its error as a hang, and said so; a bounded direct run showed `ws resume --help`
+    answering in under 4 seconds;
+  - values reached a .NET environment dictionary as wrapped objects;
+  - the RHEL copy of the inputs named a file at the wrong place (`tar` said so; nothing was
+    missing).
+
+### Performance, released (the owner's item 4)
+
+A new scratch world per host: home, a copy of `main`'s scripts and its `config.toml` without
+the ws pin (so the older release is not refused), state, configuration and temporary
+directories; PATH is the world's stand-ins (`mise`, and on Linux `rr`) and links to the
+system's programs other than mise, restic, process-compose, rr, ws and Python (Windows:
+System32); restic and process-compose are only in the world's `tools`, reached through the
+stand-in mise. The Python is supplied explicitly: as the interpreter of `ws.py`, and to
+0.1.17's forwarding as `WS_PYTHON`. The binaries are the released ones, by their release
+SHA-256. `WS_NONINTERACTIVE=1`, input closed, output to a pipe; hyperfine 2.0.0 `-N`, 5
+warm-ups, 40 runs, its wall clock read with its unit checked. Before anything was timed, the
+three gave the same status and output and the tool the same words: for `backup snapshots` the
+same repository, given as `--repo` by the Python and in `RESTIC_REPOSITORY` by 0.1.18 (the
+approved difference L20). Program launches of one run were counted with `strace` (an `execve`
+that worked) on Linux; on Windows from the stand-ins' records and the starts the command line
+implies. The real pinned mise's own costs were measured apart, in an isolated configuration of
+its own (a fake restic install that is a stand-in; `MISE_OFFLINE=1`; its own directories).
+Milliseconds, mean ± standard deviation; "saved" is the difference of the means, the speedup
+their ratio, the reduction the share of the latency removed. **The workload rows use a
+stand-in mise**; the real mise's costs are in their own table.
+
+Program launches, one run:
+
+| Workload | Python | 0.1.17 → Python | 0.1.18 |
+|---|---|---|---|
+| `backup snapshots` | 3: python, mise (exec), restic | 4: ws, python, mise, restic | 5: ws, mise (which), mise (exec), ws (the guard), restic |
+| `services` | 3: python, mise, process-compose | 4: ws, python, mise, process-compose | 3: ws, mise, process-compose |
+| `debug record -- true` (Linux) | 2: python, rr | 3: ws, python, rr | 2: ws (becomes) rr |
+
+#### WSL (AlmaLinux 9)
+
+| Workload | Python | 0.1.17 → Python | 0.1.18 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.17 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| `backup snapshots` | 59.7 ± 15.5 | 60.1 ± 9.2 | 4.4 ± 0.8 | 55.3 | 13.5× | 93% | 55.7 | 13.6× | 93% |
+| `services` | 63.4 ± 6.5 | 53.0 ± 5.8 | 3.1 ± 0.7 | 60.3 | 20.5× | 95% | 49.9 | 17.1× | 94% |
+| `debug record -- true` | 59.0 ± 7.3 | 69.6 ± 16.7 | 3.4 ± 0.7 | 55.6 | 17.4× | 94% | 66.2 | 20.5× | 95% |
+
+| Part (one start) | ms | | The real mise, isolated | ms |
+|---|---|---|---|---|
+| mise stand-in | 2.22 ± 0.48 | | `mise --version` | 9.68 ± 1.35 |
+| restic stand-in | 1.95 ± 0.55 | | `mise which --tool restic restic` | 18.26 ± 2.28 |
+| process-compose stand-in | 1.55 ± 0.38 | | `mise exec restic -- true` | 21.45 ± 2.70 |
+| rr stand-in | 1.69 ± 0.41 | | | |
+| `python -I -c pass` | 13.53 ± 2.06 | | | |
+| `python ws.py backup --help` | 57.47 ± 9.18 | | | |
+| ws 0.1.17 `--version` | 0.62 ± 0.12 | | | |
+| ws 0.1.18 `--version` | 0.51 ± 0.14 | | | |
+| ws 0.1.18 guard, refusing | 0.44 ± 0.12 | | | |
+
+#### RHEL 8.10
+
+| Workload | Python | 0.1.17 → Python | 0.1.18 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.17 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| `backup snapshots` | 108.0 ± 11.3 | 102.5 ± 8.7 | 14.4 ± 1.8 | 93.6 | 7.5× | 87% | 88.1 | 7.1× | 86% |
+| `services` | 108.6 ± 10.3 | 104.0 ± 11.7 | 8.5 ± 2.2 | 100.1 | 12.8× | 92% | 95.5 | 12.3× | 92% |
+| `debug record -- true` | 112.3 ± 11.8 | 115.8 ± 12.4 | 4.7 ± 1.8 | 107.5 | 23.7× | 96% | 111.1 | 24.4× | 96% |
+
+| Part (one start) | ms | | The real mise, isolated | ms |
+|---|---|---|---|---|
+| mise stand-in | 3.36 ± 0.82 | | `mise --version` | 17.09 ± 5.25 |
+| restic stand-in | 2.97 ± 0.76 | | `mise which --tool restic restic` | 32.99 ± 9.60 |
+| process-compose stand-in | 2.42 ± 0.96 | | `mise exec restic -- true` | 43.06 ± 6.91 |
+| rr stand-in | 3.62 ± 0.65 | | | |
+| `python -I -c pass` | 25.66 ± 7.63 | | | |
+| `python ws.py backup --help` | 99.79 ± 10.93 | | | |
+| ws 0.1.17 `--version` | 1.06 ± 0.27 | | | |
+| ws 0.1.18 `--version` | 1.10 ± 0.11 | | | |
+| ws 0.1.18 guard, refusing | 1.12 ± 0.56 | | | |
+
+#### Windows 11
+
+Two runs. The first had heavy tails: one of the Python's `services` runs took 61 s and
+another over 1 s (mean 2,727.5 ± 10,494.9 ms against a median of 432.5 ms), and 0.1.18's
+`backup snapshots` an upper quarter from 548 to 987 ms (mean 391.5 ± 224.7, median 248.8).
+The second had none (every run under 456 ms), though every part was 20 to 40% slower than in
+the first: the host's own load. The second run is the table; the first run's medians:
+`backup snapshots` 210.6, 246.2, 248.8; `services` 432.5, 234.5, 106.9.
+
+| Workload | Python | 0.1.17 → Python | 0.1.18 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.17 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| `backup snapshots` | 233.9 ± 26.2 | 266.6 ± 18.9 | 244.6 ± 10.6 | -10.7 | 1.0× | -5% | 22.1 | 1.1× | 8% |
+| `services` | 233.6 ± 18.1 | 300.4 ± 46.8 | 147.5 ± 7.7 | 86.0 | 1.6× | 37% | 152.8 | 2.0× | 51% |
+
+Medians: `backup snapshots` 227.7, 261.2, 241.8; `services` 231.1, 286.4, 148.4.
+
+| Part (one start) | ms | | The real mise, isolated | ms |
+|---|---|---|---|---|
+| mise stand-in (.NET) | 70.78 ± 13.74 | | `mise --version` | 60.48 ± 7.06 |
+| restic stand-in (.NET) | 66.93 ± 5.77 | | `mise which --tool restic restic` | 67.50 ± 6.92 |
+| process-compose stand-in (.NET) | 61.25 ± 6.24 | | `mise exec restic -- cmd /c exit 0` | 102.64 ± 11.59 |
+| `python -I -c pass` | 46.21 ± 5.86 | | | |
+| `python ws.py backup --help` | 107.85 ± 9.63 | | | |
+| ws 0.1.17 `--version` | 26.53 ± 4.16 | | | |
+| ws 0.1.18 `--version` | 26.78 ± 4.53 | | | |
+| ws 0.1.18 guard, refusing | 31.28 ± 6.41 | | | |
+
+**Where the time goes** (from the part timings; an estimate where said, assuming the costs
+add):
+
+- **The Python's start** is most of what the Python costs (`python ws.py backup --help`: 57 ms
+  on WSL, 100 ms on RHEL, 108 ms on Windows) against a `ws` start of 0.5, 1.1 and 27 ms.
+  0.1.17's forwarding adds its own start to the Python's, within the spread.
+- **`backup snapshots` after the mise correction** starts mise twice (`which`, then `exec`) and
+  `ws` a second time (the guard), against once each for the Python. With stand-ins that costs
+  little on Linux and is what 0.1.18 pays on Windows, where every start is tens of
+  milliseconds. **With the real mise** (estimate: the stand-in mise's starts taken out, the
+  real `which` and `exec` put in): WSL 0.1.18 about 40 ms against the Python's 79 and 0.1.17's
+  79; RHEL about 84 against 148 and 142; Windows about 273 against 266 and 298. So on Windows
+  0.1.18's backup preparation is about 7 ms slower than the Python's and about 25 ms faster
+  than 0.1.17's, and on Linux about half the Python's (WSL) to three fifths (RHEL): the extra
+  cost the owner accepted.
+- **`services` and `debug`** start nothing extra: with the real mise (estimate) `services` is
+  about 22 against 83 ms on WSL, 48 against 148 on RHEL, 179 against 265 on Windows; `debug`
+  starts no mise at all.
+- **An empty `PC_PORT_NUM`** (Windows): set but empty, the Python passes `--port` with an
+  empty value; 0.1.18 refuses it (2), as decided (L16: a port from 1 to 65535 in decimal
+  digits). Seen when my first Windows run set the variable empty by mistake; not timed.
+
+Corrections to the measurements themselves, before their final runs:
+- **Windows, first attempt** (nothing timed):
+  - the script's normalisation of the Python's `--repo` counted backwards in PowerShell and
+    mangled the restic words;
+  - clearing variables with `SetEnvironmentVariable($name, $null)` set them empty instead
+    (PowerShell gives a .NET string parameter `""` for `$null`); they are now removed.
+- **RHEL, first attempt:** a local `zsh` glob error stopped the copy of its inputs. The remote
+  side then refused at its release check, before anything was made there.
+
+### Manual acceptance (the owner's; not performed here)
+
+`docs/superpowers/acceptance/stage2.6a-manual.md` is a step-by-step list for WSL and Windows,
+with the released binary and stand-ins only. It covers:
+- backup configuration and arguments;
+- the refusal of two repository sources, and of mise changing the repository;
+- restore targets;
+- the verify drill's own directory, filled and removed;
+- Ctrl-C during a stand-in that ends by itself within 20 seconds;
+- services' identity, socket or port, log and exact words;
+- debug's record, replay and check (WSL), and its refusal (Windows);
+- the production state and configuration, fingerprinted read-only before and after.
+
+How it keeps the owner's environment safe:
+- **A dedicated child shell.** WSL starts it with `env -i` and only `HOME`, `USER`, `LOGNAME`,
+  `TERM`, `LANG` and `PATH`; the Windows child removes `RESTIC_*`, `MISE_*` and `PC_PORT_NUM`.
+  Leaving it restores everything.
+- **Fail-closed setup** in one new directory of the owner's, with exact ownership: each part
+  is checked by identity (device, inode and birth time; volume, file id and creation time).
+- **One guard before every step**, answering with exactly one yes or no. It checks:
+  - the identities, and every override still in place;
+  - that `mise` (and on WSL `rr`) resolve to the stand-ins;
+  - that `restic` and `process-compose` resolve to nothing;
+  - that no credential or tool variable is in the environment.
+- **`ws` started by its absolute path.**
+- **A cleanup that deletes only named files**, removes directories only once empty, and keeps
+  and reports anything unexpected.
+
+Its helpers were tested in isolation, its acceptance steps not run:
+- every bash block parses, and every PowerShell block parses (Linux pwsh as a parser only);
+- each guard was checked against its drifts on WSL and on Windows: before and after setup;
+  a credential variable, a `MISE_` variable and `PC_PORT_NUM`; `PATH`, `HOME`/`USERPROFILE`
+  and `WS_STATE_DIR` changed; `mise` or `rr` no longer the stand-in; a `restic` on `PATH`; a
+  part replaced by another directory; the setup flag off. Each answered as it must, as one
+  Boolean on Windows;
+- the fingerprints are stable, change when a file changes, and on WSL say "not collected"
+  for an unreadable directory;
+- the cleanups keep and name an unexpected file and remove the rest.
+
+The test found one fault, corrected: the WSL cleanup's check for a running workload matched
+any process whose command line held the marker text, including the test's own. It now looks
+for the scratch directory's own path, which is random. The test's leftovers were removed by
+their exact paths.
+
+### Limitations (documented, not closed)
+
+- **Credentials.** The repository reaches restic in its environment, which is not secret from
+  other processes of the same user (`/proc/<pid>/environ`); `WS_RESTIC_INTENT` holds the
+  variable's name and the value's SHA-256, never the value, and is taken out before restic.
+  `--password-file <path>` stays an argument (a path is not a secret). Nothing persistent is
+  written, and no value is printed or recorded.
+- **Process.**
+  - An interrupt between the guard's last look and the start is noted, and counts as seen
+    while the tool ran.
+  - On Windows, the console's handler runs on a thread of its own, so a Ctrl-C that ends mise
+    is counted from its status (`STATUS_CONTROL_C_EXIT`).
+  - SIGKILL, a host's shutdown, or a termination or hang-up sent to `ws` alone while it waits
+    leaves the tool running and its directory in place; nothing recovers them later.
+  - A watch started while another is held would clear what the first saw; no process holds
+    two.
+- **Filesystem.**
+  - Pathname races are narrowed, not closed: the restore target is last looked at before mise
+    starts, and mise and the guard then run before restic. On Unix the owned root is removed
+    by name only while the name is still it.
+  - On Windows the standard library's removal stops at its first error, and is retried five
+    times, 200 ms apart, before what is left is named.
+  - None of this is a sandbox.
+- **mise.** The guard sees the environment mise resolved, not where each value came from; it
+  refuses any change to the repository's variables and accepts an unchanged one, and does not
+  claim more.
+
+### Incidents and slips
+
+Previously reported and kept as they were:
+- **The unintended start of the Windows PowerShell** (2026-12-15; scratchpad evidence
+  unchanged).
+- **The 2026-12-15 reviewer's listing from `/`**, which walked the mounted drives under
+  `/mnt`: a read-only listing.
+
+This deployment's own slips, none touching host state:
+- the Windows script faults above, all inside its own scratch base;
+- the misread error above;
+- the two first measurement attempts above;
+- the checklist test's process check above;
+- **a command of mine put an `rm` inside a `bash -c` script.** Claude Code's safety check
+  refused the whole command, so nothing in it ran. The removal it held, of my own measurement
+  base, was then done as a plain, path-checked command, and no removal has gone through a
+  shell script since.
