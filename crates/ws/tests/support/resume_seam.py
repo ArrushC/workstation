@@ -8,13 +8,16 @@ world's root):
 
 - `tty`: the Python is told a person is at a terminal (`core.interactive`), which a test
   cannot otherwise give it. Everything after "is a person there?" is its own code.
-- `liveness`: the Python's `os.kill` (its question "is this pid alive?") is watched, and
-  DEFAULT-DENY: every call is written to `fake/os.kill.asked`; a pid listed `real` (a
-  process of the test's own) is passed to the system with signal 0 only; a pid listed with
-  an answer (`no-such-process`, `not-permitted`, `invalid`) gets that answer without the
-  system being asked (simulated); any other pid, or any other signal, is refused without
-  the system being asked: `work/seam-refused` is written and the call raises, so the test
-  fails. No unrelated process is ever asked about.
+- `liveness`: the Python's question "is this pid alive?" is watched, and DEFAULT-DENY: on
+  Unix its `os.kill(pid, 0)`, on Windows its `tasklist /FI "PID eq <pid>"` (which the
+  system's own `tasklist` would answer: CreateProcess looks in the system directory before
+  PATH, so a stand-in on PATH is never reached). Every question is written to
+  `fake/liveness.asked`; a pid listed `real` (a process of the test's own) is put to the
+  system (signal 0 only; the system's `tasklist`); a pid listed with an answer
+  (`no-such-process`, `not-permitted`, `invalid`; on Windows `no-such-process` only) gets
+  that answer without the system being asked (simulated); any other pid, or another signal,
+  is refused without the system being asked: `work/seam-refused` is written and the call
+  raises, so the test fails. No unrelated process is ever asked about.
 - `between`: once the picker (`ui.fzf`) has answered and before its answer is used, the
   steps listed are made to the world (a directory moved away, made, replaced by a file or
   by a link): what happens to a directory between the list and the pick. Each step is
@@ -22,6 +25,7 @@ world's root):
 """
 import errno
 import os
+import subprocess
 import sys
 
 WORK = os.path.dirname(os.path.abspath(__file__))
@@ -58,34 +62,56 @@ if os.path.exists(at("liveness")):
                     REAL.add(pid)
                 else:
                     ANSWERS[pid] = answer
-    SYSTEM_KILL = os.kill
 
-    def kill(pid, sig):
-        key, signal_number = str(pid), int(sig)
-        if signal_number == 0 and key in REAL:
+    def watched(asked, key, allowed=True):
+        """How a question about `key` is answered; refused ones are written down and raise."""
+        if allowed and key in REAL:
             how = "asked of the system (a process of the test's own)"
-        elif signal_number == 0 and key in ANSWERS:
+        elif allowed and key in ANSWERS:
             how = f"answered by the test, simulated: {ANSWERS[key]}"
         else:
             how = "refused by the seam: the system was not asked"
-        with open(at("fake", "os.kill.asked"), "a", encoding="utf-8") as said:
-            said.write(f"os.kill({pid!r}, {signal_number!r}): {how}\n")
+        with open(at("fake", "liveness.asked"), "a", encoding="utf-8") as said:
+            said.write(f"{asked}: {how}\n")
         if how.startswith("refused"):
             with open(at("work", "seam-refused"), "a", encoding="utf-8") as refused:
-                refused.write(f"os.kill({pid!r}, {signal_number!r})\n")
+                refused.write(f"{asked}\n")
             raise RuntimeError("resume_seam: a liveness question about a process that is not the test's")
-        if key in REAL:
-            return SYSTEM_KILL(pid, 0)
-        answer = ANSWERS[key]
-        if answer == "no-such-process":
-            raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH))
-        if answer == "not-permitted":
-            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
-        if answer == "invalid":
-            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
-        return None
+        return key in REAL
 
-    os.kill = kill
+    if core.IS_WINDOWS:
+        SYSTEM_RUN = core.run
+
+        def run(argv, *args, **kwargs):
+            if not argv or argv[0] != "tasklist":
+                return SYSTEM_RUN(argv, *args, **kwargs)
+            asked = " ".join(argv)
+            found = argv[2][len("PID eq "):] if len(argv) > 2 and argv[2].startswith("PID eq ") else ""
+            if watched(asked, found, found.isdigit()):
+                return SYSTEM_RUN(argv, *args, **kwargs)
+            if ANSWERS[found] != "no-such-process":
+                raise SystemExit(f"resume_seam: {ANSWERS[found]!r} cannot be given as tasklist's answer")
+            return subprocess.CompletedProcess(
+                argv, 0, "INFO: No tasks are running which match the specified criteria.\n", "")
+
+        core.run = run
+    else:
+        SYSTEM_KILL = os.kill
+
+        def kill(pid, sig):
+            key, signal_number = str(pid), int(sig)
+            if watched(f"os.kill({pid!r}, {signal_number!r})", key, signal_number == 0):
+                return SYSTEM_KILL(pid, 0)
+            answer = ANSWERS[key]
+            if answer == "no-such-process":
+                raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH))
+            if answer == "not-permitted":
+                raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+            if answer == "invalid":
+                raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+            return None
+
+        os.kill = kill
 
 if os.path.exists(at("between")):
     with open(at("between"), encoding="utf-8") as listed:

@@ -13,7 +13,7 @@
 //! alone`).
 //!
 //! The world's PATH holds its stand-ins and nothing of the machine's: `git`, `zoxide`,
-//! `mise`, `fzf`, `hc`, `zellij`, `pueue`, `wezterm`, `tasklist` and the editor are `wsfake`
+//! `mise`, `fzf`, `hc`, `zellij`, `pueue`, `wezterm` and the editor are `wsfake`
 //! (which records its arguments, escaped, the directory it was started in, the named
 //! variables and whether the hand-off variables reached it) or absent, and the guard
 //! (`World::refuse_unless_isolated`) refuses to start `resume` from any world that could
@@ -23,12 +23,14 @@
 //! **The observation seam** (`support/resume_seam.py`), only for the cases that need it:
 //! the binary is told to start it in place of `ws.py` (`WS_FORWARD_SCRIPT`), and it runs the
 //! Python's own entry point after setting up at most these: a person at a terminal (the
-//! Python's one question "is a person there?"); its liveness question (`os.kill(pid, 0)`)
-//! watched, default-deny: the test's own process is asked of the system, a listed pid is
-//! answered by the test (simulated, and said so), and any other pid is refused unasked and
-//! fails the test; and steps made to the world between the picker's answer and its use (a
-//! directory moved away or replaced). On Windows the Python's liveness question is
-//! `tasklist`, the world's stand-in (simulated: it says only the test's own pid is alive).
+//! Python's one question "is a person there?"); its liveness question (`os.kill(pid, 0)` on
+//! Unix, `tasklist /FI "PID eq <pid>"` on Windows) watched, default-deny: the test's own
+//! process is asked of the system, a listed pid is answered by the test (simulated, and said
+//! so), and any other pid is refused unasked and fails the test; and steps made to the world
+//! between the picker's answer and its use (a directory moved away or replaced). (On Windows
+//! a stand-in `tasklist` on PATH would never be reached: CreateProcess looks in the system
+//! directory first, so the Python's question is intercepted inside it, before it starts
+//! anything.)
 //!
 //! **What a record holds** (`fixtures/phase2/resume_reference/<case>.snap`, and
 //! `.windows.snap` on Windows): the exit status, stdout and stderr as bytes, each
@@ -227,32 +229,6 @@ fn base(world: &World) {
     world.stand_in("ws-test-editor");
     mkdir(world, "home/work");
     world.write("cwd", "home/work\n");
-    // (Windows: the Python asks `tasklist` about a running record's pid.)
-    tasklist(world);
-}
-
-/// On Windows the Python asks `tasklist` whether a pid is alive: a stand-in that answers
-/// that this test's own pid is, and no other (simulated).
-fn tasklist(world: &World) {
-    world.stand_in("tasklist");
-    world.write(
-        "fake/tasklist.live",
-        &format!(
-            "\"python.exe\",\"{}\",\"Console\",\"1\",\"12,345 K\"\n",
-            std::process::id()
-        ),
-    );
-    world.write(
-        "fake/tasklist.none",
-        "INFO: No tasks are running which match the specified criteria.\n",
-    );
-    world.write(
-        "fake/tasklist.rules",
-        &format!(
-            "PID eq {} /FO\ttasklist.live\t0\n\ttasklist.none\t0\n",
-            std::process::id()
-        ),
-    );
 }
 
 /// `main`'s linked worktree `name` at `wt`, on `branch`, as git lays one out.
@@ -407,8 +383,8 @@ fn seam(world: &World) {
     );
 }
 
-/// The Python's liveness question watched (Unix), default-deny: the test's own pid asked of
-/// the system, these pids answered by the test.
+/// The Python's liveness question watched, default-deny (`os.kill` on Unix, `tasklist` on
+/// Windows): the test's own pid asked of the system, these pids answered by the test.
 fn liveness(world: &World, simulated: &[(&str, &str)]) {
     seam(world);
     let mut text = format!("{} real\n", std::process::id());
@@ -1516,7 +1492,7 @@ const CASES: &[Case] = &[
     case("running-jobs", &["resume", "--json"], running_jobs_windows)
         .on(On::Windows)
         .departs(L4)
-        .note("liveness: tasklist, the world's stand-in (simulated: only the test's own pid is alive)"),
+        .note("liveness: the test's own pid asked of the system's tasklist; 4194304 answered by the test (simulated: no such process); the rest never asked"),
     case("running-indeterminate", &["resume", "--json"], running_indeterminate)
         .on(On::Unix)
         .departs("L5, L9, M2: the Python stops with a traceback when the liveness question fails otherwise (simulated: invalid argument); natively that run is unknown and the listing goes on"),
@@ -1635,11 +1611,14 @@ const CASES: &[Case] = &[
     case("note-without-text", &["resume", "--note"], projects),
 ];
 
+/// Windows: the test's own pid (asked of the system's `tasklist`), one answered by the test
+/// (simulated: no such process; never put to the system), another host's, and values that
+/// are no pid (never asked).
 fn running_jobs_windows(world: &World) {
     projects(world);
     let alpha = json_path(world, "home/projects/alpha");
     running(world, 1, &alpha, "<LIVE>");
-    running(world, 2, &alpha, "4194305");
+    running(world, 2, &alpha, "4194304");
     let mut other = RUNNING.to_vec();
     other.extend_from_slice(&[("pid", "<LIVE>"), ("host", "\"another-host\"")]);
     record(world, 3, &alpha, &other);
@@ -1649,9 +1628,11 @@ fn running_jobs_windows(world: &World) {
         (7, "true"),
         (8, "\"<LIVE>\""),
         (9, "<LIVE>.5"),
+        (10, "4294967296"),
     ] {
         running(world, n, &alpha, value);
     }
+    liveness(world, &[("4194304", "no-such-process")]);
 }
 
 /// A file the run finds closed (mode 000): closed only while `ws` runs, so that what the
@@ -1820,7 +1801,7 @@ fn records_of(world: &World) -> BTreeMap<String, Vec<u8>> {
             format!("started: {tool}")
         } else if let Some(tool) = name.strip_suffix(".offered") {
             format!("rows offered to the picker ({tool})")
-        } else if name == "os.kill.asked" {
+        } else if name == "liveness.asked" {
             "the Python's liveness question (the seam)".to_string()
         } else if name == "between.done" {
             "made between the pick and its use (the seam)".to_string()
@@ -2048,12 +2029,9 @@ fn seam_said(world: &World) -> String {
     )
 }
 
-/// A running record of this host's would have the Python ask the system about its pid: on
-/// Unix only through the seam's default-deny watch.
+/// A running record of this host's would have the Python ask the system about its pid: only
+/// through the seam's default-deny watch.
 fn refuse_an_unwatched_liveness_question(case: &Case, world: &World) {
-    if cfg!(windows) {
-        return;
-    }
     let runs = world.root.join("state/runs");
     for entry in std::fs::read_dir(&runs).into_iter().flatten().flatten() {
         let text = std::fs::read_to_string(entry.path().join("record.json")).unwrap_or_default();
@@ -2166,7 +2144,7 @@ fn observe(case: &Case) -> String {
                 let new = String::from_utf8_lossy(&bytes[before..]).replace("\r\n", "\n");
                 let new = new
                     .replace(&format!("os.kill({live},"), "os.kill(<LIVE>,")
-                    .replace(&format!("PID eq {live}"), "PID eq <LIVE>");
+                    .replace(&format!("PID eq {live} "), "PID eq <LIVE> ");
                 part(&title, exact(&settle(new.as_bytes())));
             }
         }
@@ -2513,7 +2491,7 @@ fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
     assert!(!output.status.success());
     let refused = std::fs::read_to_string(world.root.join("work/seam-refused")).unwrap();
     assert_eq!(refused, "os.kill(4194309, 0)\n");
-    let asked = std::fs::read_to_string(world.root.join("fake/os.kill.asked")).unwrap();
+    let asked = std::fs::read_to_string(world.root.join("fake/liveness.asked")).unwrap();
     assert_eq!(
         asked,
         "os.kill(4194309, 0): refused by the seam: the system was not asked\n"
