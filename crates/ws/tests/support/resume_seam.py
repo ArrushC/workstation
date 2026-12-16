@@ -49,9 +49,11 @@ def at(*parts):
 
 
 def inside(relative):
-    """A path under the world, never outside it."""
+    """A path under the world, never outside it, by its text and with links followed."""
     path = os.path.normpath(at(*relative.split("/")))
-    if os.path.commonpath([path, ROOT]) != ROOT or path == ROOT:
+    real_root = os.path.realpath(ROOT)
+    if (os.path.commonpath([path, ROOT]) != ROOT or path == ROOT
+            or os.path.commonpath([os.path.realpath(path), real_root]) != real_root):
         raise SystemExit(f"resume_seam: {relative!r} is not inside the world")
     return path
 
@@ -140,6 +142,9 @@ if os.path.exists(at("between")):
             elif what == "make-link":
                 os.symlink(inside(step[2]), path, target_is_directory=True)
             elif what in ("close", "unsearchable"):
+                # (A mode is changed only on what is there itself, never through a link.)
+                if os.path.islink(path):
+                    raise SystemExit(f"resume_seam: {step[1]!r} is a link")
                 old = os.stat(path).st_mode & 0o7777
                 with open(at("work", "restore"), "a", encoding="utf-8", newline="\n") as restore:
                     restore.write(f"{step[1]}\t{old:o}\n")

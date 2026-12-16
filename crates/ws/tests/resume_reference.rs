@@ -1478,7 +1478,7 @@ const EXISTS: &str = "Python 3.14's `Path.exists` and `is_dir` answer no where t
 const L8_UNREADABLE: &str = "L8, M3: the Python decides from what it can still see at the picked path; natively a directory whose identity cannot be read when it is looked at again is refused and nothing is opened (unknown is not permission)";
 const DOUBLE: &str = "the row is named by a word (`_word_for`: its path, or here its session name) and `ws open` resolves that word again (stage 2.4c's window; the words are on record, \"handed to the binary\"). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup";
 const NOT_UNIQUE: &str = "M3: the Python refuses a picked directory inside another worktree whose session name is not one discovered project's alone; natively the selected project is opened directly, with no word and no second lookup";
-const NOTE_REGISTRY: &str = "M3 (L9 amended): writing a note, the Python rewrites a registry it could not use (one that is not JSON: replaced by one holding only its own entry; one of another version: written again as version 1, the members it does not know dropped); natively the registry is validated first and one that is damaged or incompatible is refused, and said, before the note or the registry is touched";
+const NOTE_REGISTRY: &str = "M3 (L9 amended): writing a note, the Python rewrites a registry it could not use (one that is not JSON: replaced by one holding only its own entry; one of another version: written again as version 1, its entries kept and its other top-level members dropped); natively the registry is validated first and one that is damaged or incompatible is refused, and said, before the note or the registry is touched";
 const NOTE_REFUSED: &str = "M3 (L9 amended): writing a note, the Python stops with a traceback (nothing written); natively a registry that is damaged or incompatible is refused, and said, before the note or the registry is touched, with a nonzero status and no traceback";
 const NOTE_PARTIAL: &str = "M3: the note is saved and the registry cannot be written: the Python stops with a traceback; natively the partial outcome is said, the status is nonzero, nothing is rolled back";
 const NAME_TAKEN: &str = "M3: the Python gives the name to this project, replacing the entry of the directory that had it; natively the project and its identity are validated before anything is written, and the registry never takes a name over";
@@ -1595,7 +1595,7 @@ const CASES: &[Case] = &[
     case("git-does-not-answer", &["resume", "--json"], git_slow)
         .note("git answers after 4 s; the Python waits 3")
         .open(GIT_CLEAN),
-    case("git-absent", &["resume", "--json"], git_absent),
+    case("git-absent", &["resume", "--json"], git_absent).open(GIT_CLEAN),
     // --- notes, read ---
     case("note-not-utf8", &["resume", "--json"], note_not_utf8).departs(L9_TRACEBACK),
     case("note-crlf", &["resume", "--json"], note_crlf).open(CRLF),
@@ -1678,6 +1678,7 @@ const CASES: &[Case] = &[
     case("pick-directory-unreadable", &["resume"], pick_unreadable)
         .on(On::Unix)
         .departs(L8_UNREADABLE)
+        .transitional(DOUBLE)
         .pinned(EXISTS),
     case("pick-parent-not-searchable", &["resume"], pick_parent_unsearchable)
         .on(On::Unix)
@@ -2175,12 +2176,13 @@ fn given_back(world: &World) {
 }
 
 /// Windows: a program `resume` and `ws open` can start is looked for in the starting
-/// program's directory, the working directory and the system's directories before PATH (by
+/// program's directory and the system's directories before PATH (and in the working
+/// directory, which is the world's) (by
 /// CreateProcess for the Python, by the standard library for the binary): none of them may
 /// hold one, so that only the world's stand-ins (or nothing) can be started. (`tasklist` is in
 /// the system's directory; the seam intercepts the Python's question before it is started.)
 #[cfg(windows)]
-fn refuse_a_program_found_before_path(case: &Case, python: &Path) {
+fn refuse_a_program_found_before_path(case: &str, python: &Path) {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for program in [python, Path::new(worlds::WS)] {
         if let Some(parent) = program.parent() {
@@ -2209,8 +2211,7 @@ fn refuse_a_program_found_before_path(case: &Case, python: &Path) {
             let file = dir.join(format!("{name}.exe"));
             assert!(
                 !file.is_file(),
-                "{}: {} would be started before the world's PATH is searched",
-                case.name,
+                "{case}: {} would be started before the world's PATH is searched",
                 file.display()
             );
         }
@@ -2218,7 +2219,7 @@ fn refuse_a_program_found_before_path(case: &Case, python: &Path) {
 }
 
 #[cfg(not(windows))]
-fn refuse_a_program_found_before_path(_: &Case, _: &Path) {}
+fn refuse_a_program_found_before_path(_: &str, _: &Path) {}
 
 /// What the seam was set up to do in this world, said in the record.
 fn seam_said(case: &Case, world: &World) -> String {
@@ -2248,8 +2249,10 @@ fn refuse_an_unwatched_liveness_question(case: &Case, world: &World) {
     for entry in std::fs::read_dir(&runs).into_iter().flatten().flatten() {
         let text = std::fs::read_to_string(entry.path().join("record.json")).unwrap_or_default();
         if text.contains("\"running\"") {
+            // (The seam is started by the binary in place of ws.py: the Python started by
+            // itself, `.alone()`, never goes through it.)
             assert!(
-                world.root.join("liveness").exists(),
+                world.root.join("liveness").exists() && case.through == Through::Binary,
                 "{}: a running record without the seam's liveness watch",
                 case.name
             );
@@ -2311,7 +2314,7 @@ fn observe(case: &Case) -> String {
         };
         not_inherited(&mut command);
         world.refuse_unless_isolated(&command);
-        refuse_a_program_found_before_path(case, python);
+        refuse_a_program_found_before_path(case.name, python);
         let typed = std::fs::read(world.root.join("stdin")).ok();
         let output = {
             let _closed = Closed::now(&world);
@@ -2722,6 +2725,7 @@ fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
     command.args(["resume", "--json"]);
     not_inherited(&mut command);
     world.refuse_unless_isolated(&command);
+    refuse_a_program_found_before_path("seam-refuses", python);
     let output = Held::start(command, None, false).finish("seam-refuses");
     assert!(!output.status.success());
     let question = if cfg!(windows) {

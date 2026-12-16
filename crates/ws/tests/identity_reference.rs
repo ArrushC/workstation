@@ -289,24 +289,9 @@ impl Binary {
         // does not read): nothing of the machine's reachable; and nothing of the terminal's or
         // herdr-core's inherited.
         built.env("WS_TEST_WORKSPACE", "1");
-        built.env_remove("COLUMNS").env_remove("LINES");
-        // (What a case sets itself, `HC_TERMINAL_ID` say, stays.)
-        let set: Vec<std::ffi::OsString> = built
-            .get_envs()
-            .filter(|(_, value)| value.is_some())
-            .map(|(name, _)| name.to_os_string())
-            .collect();
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("HC_")
-                && !set.contains(&name)
-            {
-                built.env_remove(&name);
-            }
-        }
+        not_inherited(&mut built);
         world.refuse_unless_isolated(&built);
+        refuse_a_program_found_before_path(Path::new(worlds::WS));
         match self {
             Binary::Dev => built,
             Binary::Released { path, .. } => {
@@ -1819,9 +1804,74 @@ fn python_command(scene: &Scene, mode: &str, words: &[&str]) -> Command {
     }
     // A workspace command: refused unless the world reaches nothing of the machine's.
     command.env("WS_TEST_WORKSPACE", "1");
+    not_inherited(&mut command);
     world.refuse_unless_isolated(&command);
+    refuse_a_program_found_before_path(&facts.python);
     command
 }
+
+/// What a reader must not get from whoever runs the tests: the terminal's width and height
+/// and herdr-core's variables (any a case sets itself stays).
+fn not_inherited(command: &mut Command) {
+    command.env_remove("COLUMNS").env_remove("LINES");
+    let set: Vec<std::ffi::OsString> = command
+        .get_envs()
+        .filter(|(_, value)| value.is_some())
+        .map(|(name, _)| name.to_os_string())
+        .collect();
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("HC_")
+            && !set.contains(&name)
+        {
+            command.env_remove(&name);
+        }
+    }
+}
+
+/// Windows: a program a reader can start (git, zoxide, and the rest `resume` or `runs start`
+/// could reach) is looked for in the starting program's directory and the system's
+/// directories before PATH: none of them may hold one.
+#[cfg(windows)]
+fn refuse_a_program_found_before_path(program: &Path) {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for starter in [program, Path::new(worlds::WS)] {
+        if let Some(parent) = starter.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+    if let Some(system) = std::env::var_os("SystemRoot").map(PathBuf::from) {
+        dirs.push(system.join("System32"));
+        dirs.push(system.join("System"));
+        dirs.push(system);
+    }
+    for dir in &dirs {
+        for name in [
+            "git",
+            "zoxide",
+            "fzf",
+            "hc",
+            "zellij",
+            "pueue",
+            "wezterm",
+            "wt",
+            "mise",
+            "herdr-core",
+        ] {
+            let file = dir.join(format!("{name}.exe"));
+            assert!(
+                !file.is_file(),
+                "{} would be started before the world's PATH is searched",
+                file.display()
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn refuse_a_program_found_before_path(_: &Path) {}
 
 // --- what the system says of the test's processes ----------------------------------------
 
@@ -2519,12 +2569,12 @@ fn refuse_a_misleading_place(case: &Case, world: &World) {
 }
 
 const PYTHON_RESUME: &str = if cfg!(windows) {
-    "the Python: ws \"resume\" \"--json\" (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)"
+    "the Python: ws \"resume\" \"--json\" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)"
 } else {
     "the Python: ws \"resume\" \"--json\" (os.kill through the seam)"
 };
 const PYTHON_TABLE: &str = if cfg!(windows) {
-    "the Python: history.running of each record (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)"
+    "the Python: history.running of each record (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)"
 } else {
     "the Python: history.running of each record (os.kill through the seam)"
 };
@@ -2536,10 +2586,12 @@ fn observe(case: &Case, binary: &Binary) -> String {
     (case.setup)(&mut scene);
     scene.write_seam();
     refuse_a_misleading_place(case, &scene.world);
-    refuse_a_pid_that_is_not_the_tests(case, &scene);
     let mut transcript = Transcript::new(&scene);
     transcript.out.push_str(&header(case));
     for read in case.reads {
+        if matches!(read, Read::Ws(_) | Read::Resume | Read::Table) {
+            refuse_a_pid_that_is_not_the_tests(case, &scene);
+        }
         match read {
             Read::Ws(args) => {
                 transcript.heading(&format!(
@@ -2593,18 +2645,37 @@ fn observe(case: &Case, binary: &Binary) -> String {
     out
 }
 
-/// Every running run record of this host's that names a pid a reader would ask the system
-/// about (a positive JSON integer it can hold) names one of the test's own processes, or, on
-/// Linux, a number no process can have (above PID_MAX_LIMIT): checked before any reader
-/// starts, whatever the seam and the fixtures do.
+/// Every running run record of this host's on disk that names a pid a reader would ask the
+/// system about (a positive JSON integer it can hold) names one of the test's own processes
+/// that it still holds (unreaped on Linux, its handle open on Windows), or, on Linux, a number
+/// no process can have (above PID_MAX_LIMIT): checked before every read, whatever the seam and
+/// the fixtures do (a record the held `ws runs start` left running after it was let go would
+/// be refused here).
 fn refuse_a_pid_that_is_not_the_tests(case: &Case, scene: &Scene) {
     let facts = facts().expect("a Python");
-    let ours: BTreeSet<u64> = scene
-        .pids()
+    let mut ours: BTreeSet<u64> = scene
+        .owned
         .iter()
-        .map(|(pid, _)| u64::from(*pid))
+        .filter(|owned| owned.held.is_some())
+        .map(|owned| u64::from(owned.pid))
         .collect();
-    for (path, bytes) in &scene.written {
+    if let (Some(pid), Some(_)) = (scene.supervisor, scene.held.as_ref()) {
+        ours.insert(u64::from(pid));
+    }
+    let mut on_disk = Vec::new();
+    for entry in std::fs::read_dir(scene.world.root.join("state/runs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if let Ok(bytes) = std::fs::read(entry.path().join("record.json")) {
+            on_disk.push((
+                format!("state/runs/{}", entry.file_name().to_string_lossy()),
+                bytes,
+            ));
+        }
+    }
+    for (path, bytes) in &on_disk {
         if !path.starts_with("state/runs/") {
             continue;
         }

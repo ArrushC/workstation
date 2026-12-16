@@ -1,6 +1,6 @@
 # ws "resume" "alpha" "--note" "x"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# not a native requirement: M3 (L9 amended): writing a note, the Python rewrites a registry it could not use (one that is not JSON: replaced by one holding only its own entry; one of another version: written again as version 1, the members it does not know dropped); natively the registry is validated first and one that is damaged or incompatible is refused, and said, before the note or the registry is touched
+# not a native requirement: M3 (L9 amended): writing a note, the Python rewrites a registry it could not use (one that is not JSON: replaced by one holding only its own entry; one of another version: written again as version 1, its entries kept and its other top-level members dropped); natively the registry is validated first and one that is damaged or incompatible is refused, and said, before the note or the registry is touched
 exit: 0
 --- stdout
 Note saved for alpha
