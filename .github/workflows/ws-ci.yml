@@ -106,6 +106,23 @@ jobs:
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
       - run: cargo test --workspace --locked --no-fail-fast
+      # TEMPORARY (stage 2.6b, step 0): the Windows records of resume_reference, written by
+      # the Python on this runner and uploaded; taken out of the branch before the PR is
+      # presented.
+      - name: Write the Windows reference records (temporary)
+        if: runner.os == 'Windows' && always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:WS_BLESS_RESUME_REFERENCE = '1'
+          cargo test -p ws --locked --test resume_reference -- resume_does_as_its_records_say
+          if ($LASTEXITCODE -ne 0) { throw "resume_reference: $LASTEXITCODE" }
+      - name: Upload the Windows reference records (temporary)
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-reference-records
+          path: crates/ws/tests/fixtures/phase2/resume_reference/*.windows.snap
       # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
       # binary just built: the Python has no copy of a native command, so the tests that run
       # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
