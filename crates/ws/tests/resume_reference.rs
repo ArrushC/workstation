@@ -1,24 +1,32 @@
-//! What `ws resume` does, on record (stage 2.6b, step 0), before it is ported. Nothing here
-//! is a requirement on native code yet: the owner accepts these records (or marks what in
-//! them is not to be reproduced) before 2.6b's implementation, which is then held to them.
+//! What `ws resume` did, on record (stage 2.6b, step 0), and the native `resume` (stage
+//! 2.6b, 0.1.19) held to it.
 //!
-//! **What is observed.** `resume` is still the Python's (`scripts/ws/wslib/resume.py`), and
-//! a person reaches it through the ws binary, which forwards it. So each case starts the ws
-//! binary this tree builds (its release inputs are those of the released 0.1.18) in a
-//! closed world (`support/worlds.rs`), and the binary forwards `resume` to the world's own
-//! copy of the Python, as it does on a host. Where `resume` opens a workspace it hands
+//! **What was observed.** `resume` was the Python's (`scripts/ws/wslib/resume.py`), and a
+//! person reached it through the ws binary, which forwarded it. So each record was made by
+//! starting the ws binary this tree then built (its release inputs those of the released
+//! 0.1.18) in a closed world (`support/worlds.rs`), which forwarded `resume` to the world's
+//! own copy of the Python, as it does on a host. Where `resume` opens a workspace it hands
 //! `ws open` back to that same binary (`core.owned`), which opens natively: what the binary
 //! was asked, and what it did with the world's stand-ins, is part of the record. A few
 //! cases start the Python by itself, with no binary behind it (`through: the Python
 //! alone`).
 //!
-//! The world's PATH holds its stand-ins and nothing of the machine's: `git`, `zoxide`,
-//! `mise`, `fzf`, `hc`, `zellij`, `pueue`, `wezterm` and the editor are `wsfake`
-//! (which records its arguments, escaped, the directory it was started in, the named
-//! variables and whether the hand-off variables reached it) or absent, and the guard
-//! (`World::refuse_unless_isolated`) refuses to start `resume` from any world that could
-//! reach the machine's programs, home, state or sessions. No real session, terminal,
-//! picker, editor, registry, note or record of the machine's is touched.
+//! **How the Python's side is observed now** (`resume_does_as_its_records_say`): this
+//! tree's binary runs `resume` itself and forwards nothing, so the Python is started as the
+//! released 0.1.18 started it when it forwarded `resume` (`forwarded`: the interpreter, the
+//! script, the words, the binary's environment and the three hand-off variables 0.1.18
+//! added, `WS_SELF` naming this tree's binary, whose `ws open` the Python hands back to), or
+//! through the released 0.1.18 itself when `WS_REFERENCE_WS_0_1_18` names it (checked
+//! against its pinned SHA-256). Either way the records hold byte for byte; they are never
+//! rewritten.
+//!
+//! **The binary** (`the_binary_does_as_the_records_say`): every case is run again natively
+//! in a world of its own and held to its record (`as_held`, whose few rules are each the
+//! absence of the hand-over or the numbered picker), or, where the record is marked as a
+//! departure, transitional or changed by a later decision of the owner's, to an assertion
+//! of the decision (`native_check`). The `unverified` key every `--json` row gains (L4) is
+//! checked and set aside (`as_recorded`). What no record shows is held by native tests of
+//! their own at the end of this file.
 //!
 //! **The observation seam** (`support/resume_seam.py`), only for the cases that need it:
 //! the binary is told to start it in place of `ws.py` (`WS_FORWARD_SCRIPT`), and it runs the
@@ -2266,7 +2274,136 @@ fn refuse_an_unwatched_liveness_question(case: &Case, world: &World) {
     }
 }
 
-fn observe(case: &Case) -> String {
+/// Which side a case is observed on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Side {
+    /// The Python, as the records were made: started as the released 0.1.18 started it when
+    /// it forwarded `resume` (`forwarded`), or by itself (`Through::Python`).
+    Python,
+    /// This tree's binary, which runs `resume` itself.
+    Native,
+}
+
+/// What the released 0.1.18 listed as its own when it handed a command to the Python
+/// (`cli::NATIVE` and `cli::ROUTES` of that release, in order): the `WS_NATIVE` the records
+/// were made with.
+const NATIVE_0_1_18: &str = "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions,health,open,runs,bench,backup,debug,services,palette,_preview,usage";
+
+/// The released 0.1.18, when `WS_REFERENCE_WS_0_1_18` names it: the binary the records
+/// were made through (this tree's at the time had its release inputs; release state
+/// `duplicate`), checked against its pinned SHA-256 (the release's, as
+/// `identity_reference.rs` pins it) before it is used.
+fn released_0_1_18() -> Option<PathBuf> {
+    const PINNED: &str = if cfg!(windows) {
+        "3eaa53879388b1d49b08428630a9be0dd6df98b44cc02fb81f4b25d45d904cfd"
+    } else {
+        "346bed2b41e674954d3447a56d648f6effef7b05318b176e9b3fbda5f6aff59d"
+    };
+    let named = std::env::var_os("WS_REFERENCE_WS_0_1_18").filter(|value| !value.is_empty())?;
+    let program = PathBuf::from(named);
+    let bytes = std::fs::read(&program)
+        .unwrap_or_else(|error| panic!("WS_REFERENCE_WS_0_1_18: {} ({error})", program.display()));
+    assert_eq!(
+        transcript::hex(&bytes),
+        PINNED,
+        "WS_REFERENCE_WS_0_1_18: {} is not the released 0.1.18 (its SHA-256 is not the pinned one)",
+        program.display()
+    );
+    Some(program)
+}
+
+/// How a record's Python is started now: as the released 0.1.18 started it when it
+/// forwarded `resume` (`forward::to_python` of that release: the interpreter, `ws.py` or the
+/// script `WS_FORWARD_SCRIPT` names, the words, the binary's environment with `WS_SELF` (the
+/// binary the Python hands `ws open` back to: this tree's, whose `open` is the release's),
+/// `WS_NATIVE` and `WS_DISPATCH_DEPTH` one more than it had, 1); or through the released
+/// 0.1.18 itself when `WS_REFERENCE_WS_0_1_18` names it.
+fn forwarded(world: &World, python: &Path, words: &[OsString]) -> Command {
+    if let Some(released) = released_0_1_18() {
+        return world.released_command(&released, python, "zsh", words);
+    }
+    let script = std::fs::read_to_string(world.root.join("env"))
+        .unwrap_or_default()
+        .lines()
+        .find_map(|line| line.strip_prefix("WS_FORWARD_SCRIPT=").map(PathBuf::from))
+        .unwrap_or_else(|| world.ws_py());
+    world.forwarded_command(
+        python,
+        "zsh",
+        &script,
+        words,
+        &[
+            ("WS_SELF", worlds::WS),
+            ("WS_NATIVE", NATIVE_0_1_18),
+            ("WS_DISPATCH_DEPTH", "1"),
+        ],
+    )
+}
+
+/// `ws <words>` run natively by this tree's binary in `world` (its Python the trap):
+/// until `resume` is routed, a debug build told so (`WS_DEBUG_RESUME=native`).
+fn native_command(world: &World, words: &[OsString]) -> Command {
+    let mut command = world.command("zsh", &[]);
+    command.args(words).env("WS_DEBUG_RESUME", "native");
+    world.refuse_unless_isolated(&command);
+    command
+}
+
+/// What natively takes the seam's place, for the steps between the list and the pick: the
+/// picker's stand-in makes them (`wsfake`'s `between`), once the rows are offered and
+/// before it answers.
+fn natively(case: &Case, world: &World) {
+    if let Ok(steps) = std::fs::read_to_string(world.root.join("between")) {
+        world.write("fake/fzf.between", &steps);
+    }
+    refuse_an_unowned_liveness_question(case, world);
+}
+
+/// The binary answers "is this run still running?" itself (`records::runs::state`): it may
+/// look at a running record's pid only where that is the test's own process, or (Linux) a
+/// number above `PID_MAX_LIMIT` (4194304), which no process can have. Checked on the
+/// records on disk before the binary starts.
+fn refuse_an_unowned_liveness_question(case: &Case, world: &World) {
+    let me = std::process::id();
+    let runs = world.root.join("state/runs");
+    for entry in std::fs::read_dir(&runs).into_iter().flatten().flatten() {
+        let Ok(text) = std::fs::read_to_string(entry.path().join("record.json")) else {
+            continue;
+        };
+        let Ok(serde_json::Value::Object(record)) =
+            serde_json::from_str::<serde_json::Value>(&text)
+        else {
+            continue;
+        };
+        if record.get("status").and_then(|s| s.as_str()) != Some("running") {
+            continue;
+        }
+        // Only a whole number the system could hold is ever asked about.
+        let Some(pid) = record
+            .get("pid")
+            .filter(|pid| pid.is_u64())
+            .and_then(|pid| pid.as_u64())
+        else {
+            continue;
+        };
+        let askable = pid > 0
+            && pid
+                <= if cfg!(windows) {
+                    u64::from(u32::MAX)
+                } else {
+                    i32::MAX as u64
+                };
+        let nobody = cfg!(target_os = "linux") && pid > 4_194_304;
+        assert!(
+            !askable || nobody || pid == u64::from(me),
+            "{}: a running record names {pid}, which the binary would ask the system about \
+             and which is not the test's own",
+            case.name
+        );
+    }
+}
+
+fn observe(case: &Case, side: Side) -> String {
     let python = python().expect("a Python");
     // (A world is named by the case's place in CASES, not its name: a case's name holds
     // words other cases look for, and the world's path is in what they search.)
@@ -2274,7 +2411,10 @@ fn observe(case: &Case) -> String {
         .iter()
         .position(|each| std::ptr::eq(each, case))
         .expect("a case of CASES");
-    let world = World::build(&format!("r{at}"), "python", &case.setup);
+    let world = match side {
+        Side::Python => World::build(&format!("r{at}"), "python", &case.setup),
+        Side::Native => World::build(&format!("n{at}"), "rust", &native_setup(case)),
+    };
     assert!(
         world.root.join("only-world-path").exists(),
         "{}: the machine's PATH must be kept out",
@@ -2282,12 +2422,24 @@ fn observe(case: &Case) -> String {
     );
     let _leaving = Leaving(&world);
     refuse_a_misleading_place(&world);
-    refuse_an_unwatched_liveness_question(case, &world);
+    // (Made before the world is looked at: the binary's command line puts the trap for a
+    // Python in the world, which is then part of what was there before.)
+    if side == Side::Native {
+        natively(case, &world);
+        let _ = world.command("zsh", &[]);
+    } else {
+        refuse_an_unwatched_liveness_question(case, &world);
+    }
     let mut known = BTreeMap::new();
     digits_of(&world, &mut known);
     let live = std::process::id().to_string();
-    let mut out = header(case);
-    out.push_str(&seam_said(case, &world));
+    let mut out = match side {
+        Side::Python => header(case) + &seam_said(case, &world),
+        Side::Native => format!(
+            "# ws {}\n# through: the ws binary of this tree, natively\n",
+            shown_words(case.args)
+        ),
+    };
     for under in std::fs::read_to_string(world.root.join("work/close"))
         .unwrap_or_default()
         .lines()
@@ -2307,16 +2459,13 @@ fn observe(case: &Case) -> String {
         let records = records_of(&world);
         let handed = hand_back(&world);
         let words = words(args, &world);
-        let mut command = match case.through {
-            Through::Binary => {
-                let mut command = world.binary_command(python, "zsh", &[]);
-                command.args(&words);
-                command
-            }
-            Through::Python => {
+        let mut command = match (side, case.through) {
+            (Side::Python, Through::Binary) => forwarded(&world, python, &words),
+            (Side::Python, Through::Python) => {
                 let plain: Vec<&str> = words.iter().map(|w| w.to_str().unwrap()).collect();
                 world.python_command(python, "zsh", &plain)
             }
+            (Side::Native, _) => native_command(&world, &words),
         };
         not_inherited(&mut command);
         world.refuse_unless_isolated(&command);
@@ -2354,7 +2503,18 @@ fn observe(case: &Case) -> String {
         ));
         let mut part = |title: &str, body: String| out.push_str(&format!("--- {title}\n{body}"));
         if !output.stdout.is_empty() {
-            part("stdout", exact(&settle(&output.stdout)));
+            let stdout = settle(&output.stdout);
+            if side == Side::Native && args.contains(&"--json") && output.status.success() {
+                // The decided addition, taken out after it is checked (`as_recorded`), and
+                // shown on its own when it holds anything.
+                let (recorded, unverified) = as_recorded(case.name, &stdout);
+                part("stdout", exact(&recorded));
+                if !unverified.is_empty() {
+                    part("unverified (natively, L4)", unverified);
+                }
+            } else {
+                part("stdout", exact(&stdout));
+            }
         }
         if !output.stderr.is_empty() {
             part(
@@ -2400,6 +2560,86 @@ fn observe(case: &Case) -> String {
         }
     }
     out
+}
+
+/// The native `--json`, as the Python's would be: each row's `unverified` (L4), which
+/// every row must have, last, a list of run ids, taken out; and the JSON written again in
+/// the Python's layout, which must give back the very bytes the binary printed (so nothing
+/// the binary wrote is tidied away). Also what the rows' `unverified` held, a line a row
+/// that holds anything (`<path>: <ids>`).
+fn as_recorded(case: &str, stdout: &[u8]) -> (Vec<u8>, String) {
+    use ws::core::json::{self, Json};
+    let text = std::str::from_utf8(stdout)
+        .unwrap_or_else(|_| panic!("{case}: the binary's JSON is not UTF-8"));
+    let doc = json::read(text.trim_end_matches('\n'))
+        .unwrap_or_else(|why| panic!("{case}: the binary's JSON does not read: {why}"));
+    assert_eq!(
+        json::write_indented(&doc, 2).unwrap(),
+        text,
+        "{case}: the binary's JSON is not in the Python's layout"
+    );
+    let Json::Array(rows) = doc else {
+        panic!("{case}: the binary's JSON is not a list");
+    };
+    let mut held = String::new();
+    let mut plain = Vec::new();
+    for row in rows {
+        let Json::Object(mut members) = row else {
+            panic!("{case}: a row is not an object");
+        };
+        let (name, value) = members
+            .pop()
+            .unwrap_or_else(|| panic!("{case}: an empty row"));
+        assert_eq!(
+            name, "unverified",
+            "{case}: `unverified` is not a row's last member"
+        );
+        let Json::Array(ids) = value else {
+            panic!("{case}: `unverified` is not a list");
+        };
+        let ids: Vec<String> = ids
+            .iter()
+            .map(|id| match id {
+                Json::String(id) => id.clone(),
+                other => panic!("{case}: `unverified` holds {other:?}"),
+            })
+            .collect();
+        if !ids.is_empty() {
+            let path = members
+                .iter()
+                .find(|(name, _)| name == "path")
+                .and_then(|(_, path)| path.as_str())
+                .unwrap_or_default()
+                .to_string();
+            held.push_str(&format!("{path}: {}\n", ids.join(" ")));
+        }
+        plain.push(Json::Object(members));
+    }
+    (
+        json::write_indented(&Json::Array(plain), 2)
+            .unwrap()
+            .into_bytes(),
+        held,
+    )
+}
+
+/// The setup a case's native world is built with: its own, but for one: the Windows
+/// `running-jobs` names a pid (4194304) that a Windows process can have and that the test
+/// answered for the Python without asking the system; the binary would ask the system, so
+/// natively that record is left out (the rest of the world is the case's).
+fn native_setup(case: &Case) -> fn(&World) {
+    if case.name == "running-jobs" && cfg!(windows) {
+        running_jobs_windows_native
+    } else {
+        case.setup
+    }
+}
+
+fn running_jobs_windows_native(world: &World) {
+    running_jobs_windows(world);
+    let left_out = world.root.join("state/runs").join(run_id(2));
+    std::fs::remove_file(left_out.join("record.json")).unwrap();
+    std::fs::remove_dir(left_out).unwrap();
 }
 
 fn here(case: &Case) -> bool {
@@ -2490,7 +2730,7 @@ fn resume_does_as_its_records_say() {
             );
             continue;
         }
-        let seen = observe(case);
+        let seen = observe(case, Side::Python);
         let file = record_of(case);
         if blessing() {
             std::fs::create_dir_all(directory()).unwrap();
@@ -2727,8 +2967,13 @@ fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
         liveness(world, &[]);
     });
     let _leaving = Leaving(&world);
-    let mut command = world.binary_command(python, "zsh", &[]);
-    command.args(["resume", "--json"]);
+    // (The Python as the released 0.1.18 started it: this tree's binary runs `resume`
+    // itself.)
+    let mut command = forwarded(
+        &world,
+        python,
+        &[OsString::from("resume"), OsString::from("--json")],
+    );
     not_inherited(&mut command);
     world.refuse_unless_isolated(&command);
     refuse_a_program_found_before_path("seam-refuses", python);
@@ -2749,7 +2994,8 @@ fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
 }
 
 /// `resume` is not started from a world that could reach the machine's programs: the guard
-/// holds for the binary that forwards it and for the Python alone.
+/// holds for the binary (which runs it natively), for the Python as a forwarding binary
+/// started it, for the released 0.1.18's command line, and for the Python alone.
 #[test]
 fn resume_is_not_started_from_a_world_that_is_not_closed_off() {
     let Some(python) = python() else {
@@ -2759,10 +3005,20 @@ fn resume_is_not_started_from_a_world_that_is_not_closed_off() {
         projects(world);
         let _ = std::fs::remove_file(world.root.join("only-world-path"));
     });
+    let words = [OsString::from("resume"), OsString::from("--json")];
     for start in [
         Box::new(|| {
             world.binary_command(python, "zsh", &["resume", "--json"]);
         }) as Box<dyn Fn()>,
+        Box::new(|| {
+            native_command(&world, &words);
+        }),
+        Box::new(|| {
+            world.forwarded_command(python, "zsh", &world.ws_py(), &words, &[]);
+        }),
+        Box::new(|| {
+            world.released_command(Path::new(worlds::WS), python, "zsh", &words);
+        }),
         Box::new(|| {
             world.python_command(python, "zsh", &["resume", "--json"]);
         }),
@@ -2770,6 +3026,911 @@ fn resume_is_not_started_from_a_world_that_is_not_closed_off() {
         let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(start));
         assert!(refused.is_err(), "resume was let start from an open world");
     }
+}
+
+// --- natively (stage 2.6b) ------------------------------------------------------------------
+
+/// A transcript without its header (the lines before the first run's `exit:` that begin
+/// with `#`): how a case was observed, which differs between the sides.
+fn body(transcript: &str) -> String {
+    transcript
+        .split_inclusive('\n')
+        .skip_while(|line| line.starts_with('#'))
+        .collect()
+}
+
+/// The sections of a transcript, by title, each run's apart: (run, title, body).
+fn sections(transcript: &str) -> Vec<(usize, String, String)> {
+    let mut out: Vec<(usize, String, String)> = Vec::new();
+    let mut run = 0;
+    for line in body(transcript).split_inclusive('\n') {
+        if line.starts_with("=== then: ") {
+            run += 1;
+            out.push((run, line.trim_end().to_string(), String::new()));
+        } else if line.starts_with("exit: ") {
+            out.push((run, line.trim_end().to_string(), String::new()));
+        } else if let Some(title) = line.strip_prefix("--- ") {
+            out.push((run, title.trim_end().to_string(), String::new()));
+        } else if let Some(last) = out.last_mut() {
+            last.2.push_str(line);
+        }
+    }
+    out
+}
+
+fn joined(sections: &[(usize, String, String)]) -> String {
+    let mut out = String::new();
+    for (_, title, body) in sections {
+        if title.starts_with("exit: ") || title.starts_with("=== then: ") {
+            out.push_str(title);
+            out.push('\n');
+        } else {
+            out.push_str(&format!("--- {title}\n{body}"));
+        }
+    }
+    out
+}
+
+/// A record as the binary is held to it, by these rules and no others:
+///
+/// - its header is not compared (`body`);
+/// - what the Python handed to the binary (`handed to the ws binary`, the seam's) is not
+///   there natively: there is no hand-over;
+/// - so neither is the hand-over's `WS_DISPATCH_DEPTH`, which the programs the binary's
+///   `ws open` only asks (`hc ls`, `zoxide`) inherited from it;
+/// - fzf is given three options more, last (`--no-print-query --no-multi --no-print0`):
+///   rows are numbered and only a row's number is read back (`ui::fzf_row`, Q.8).
+fn as_held(record: &str) -> String {
+    let kept: Vec<(usize, String, String)> = sections(record)
+        .into_iter()
+        .filter(|(_, title, _)| !title.starts_with("handed to the ws binary"))
+        .map(|(run, title, body)| {
+            let body = if title.starts_with("started: ") {
+                body.replace("WS_DISPATCH_DEPTH=<set>", "WS_DISPATCH_DEPTH=<unset>")
+            } else {
+                body
+            };
+            let body = if title == "started: fzf" {
+                body.lines()
+                    .map(|line| match line.find("\tNO_COLOR=") {
+                        Some(at) => format!(
+                            "{}\t--no-print-query\t--no-multi\t--no-print0{}\n",
+                            &line[..at],
+                            &line[at..]
+                        ),
+                        None => format!("{line}\n"),
+                    })
+                    .collect()
+            } else {
+                body
+            };
+            (run, title, body)
+        })
+        .collect();
+    joined(&kept)
+}
+
+/// A transcript read into its sections, for the decided assertions.
+struct Seen {
+    sections: Vec<(usize, String, String)>,
+}
+
+impl Seen {
+    fn of(transcript: &str) -> Seen {
+        Seen {
+            sections: sections(transcript),
+        }
+    }
+
+    /// The body of a run's section whose title begins with `title`.
+    fn get(&self, run: usize, title: &str) -> Option<&str> {
+        self.sections
+            .iter()
+            .find(|(at, each, _)| *at == run && each.starts_with(title))
+            .map(|(_, _, body)| body.as_str())
+    }
+
+    fn exit(&self, run: usize) -> Option<i32> {
+        self.sections
+            .iter()
+            .find(|(at, title, _)| *at == run && title.starts_with("exit: "))
+            .and_then(|(_, title, _)| title["exit: ".len()..].parse().ok())
+    }
+
+    /// The transcript without the sections whose titles begin with any of `titles`.
+    fn without(&self, titles: &[&str]) -> String {
+        let kept: Vec<_> = self
+            .sections
+            .iter()
+            .filter(|(_, title, _)| !titles.iter().any(|t| title.starts_with(t)))
+            .cloned()
+            .collect();
+        joined(&kept)
+    }
+
+    /// Whether any file of the world was written, changed or removed.
+    fn changed_anything(&self) -> bool {
+        self.sections.iter().any(|(_, title, _)| {
+            title.starts_with("written: ")
+                || title.starts_with("changed: ")
+                || title.starts_with("removed: ")
+        })
+    }
+}
+
+type Rows = Vec<serde_json::Map<String, serde_json::Value>>;
+
+/// The rows of a `--json` run's stdout.
+fn rows_of(seen: &Seen, run: usize) -> Result<Rows, String> {
+    let text = seen.get(run, "stdout").ok_or("no stdout")?;
+    let rows: serde_json::Value =
+        serde_json::from_str(text).map_err(|error| format!("stdout is not JSON: {error}"))?;
+    Ok(rows
+        .as_array()
+        .ok_or("stdout is not a list")?
+        .iter()
+        .map(|row| row.as_object().cloned().unwrap_or_default())
+        .collect())
+}
+
+fn row<'a>(
+    rows: &'a Rows,
+    under: &str,
+) -> Result<&'a serde_json::Map<String, serde_json::Value>, String> {
+    let path = format!("{}/{under}", worlds::ROOT);
+    let path = if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path
+    };
+    rows.iter()
+        .find(|row| row["path"] == path.as_str())
+        .ok_or(format!("no row for {under}"))
+}
+
+fn equal<T: std::fmt::Debug + PartialEq>(what: &str, ours: T, want: T) -> Result<(), String> {
+    if ours == want {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what}:\n  the binary's: {ours:?}\n  wanted:       {want:?}"
+        ))
+    }
+}
+
+/// The record's rows with `change` made to them, in `order` (directories under the world)
+/// when given, else in the record's order.
+fn rows_changed(
+    record: &Seen,
+    run: usize,
+    order_wanted: Option<&[&str]>,
+    change: &dyn Fn(&str, &mut serde_json::Map<String, serde_json::Value>),
+) -> Result<Rows, String> {
+    let mut rows = rows_of(record, run)?;
+    for row in &mut rows {
+        let under = row["path"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_start_matches(worlds::ROOT)
+            .trim_start_matches(['/', '\\'])
+            .replace('\\', "/");
+        change(&under, row);
+    }
+    if let Some(wanted) = order_wanted {
+        let mut sorted = Vec::new();
+        for under in wanted {
+            sorted.push(row(&rows, under)?.clone());
+        }
+        equal("the rows (as a set)", sorted.len(), rows.len())?;
+        rows = sorted;
+    }
+    Ok(rows)
+}
+
+/// Everything as the record (as held) but the sections named, which are checked apart.
+fn as_held_but(ours: &Seen, record: &Seen, titles: &[&str]) -> Result<(), String> {
+    equal(
+        "the sections not checked apart",
+        ours.without(titles),
+        record.without(titles),
+    )
+}
+
+/// One line on stderr, beginning with `begins`.
+fn said_once(ours: &Seen, run: usize, begins: &str) -> Result<(), String> {
+    let err = ours.get(run, "stderr").unwrap_or_default();
+    let lines: Vec<&str> = err.lines().collect();
+    if lines.len() == 1 && lines[0].starts_with(begins) {
+        Ok(())
+    } else {
+        Err(format!(
+            "stderr is not one line beginning {begins:?}: {err:?}"
+        ))
+    }
+}
+
+/// What `--json` held of `unverified`, natively: nothing (no section) unless a row held some.
+fn nothing_unverified(ours: &Seen) -> Result<(), String> {
+    match ours
+        .sections
+        .iter()
+        .find(|(_, title, _)| title.starts_with("unverified"))
+    {
+        None => Ok(()),
+        Some((_, _, body)) => Err(format!("rows hold unverified runs: {body:?}")),
+    }
+}
+
+const REGISTRY_NOT_USED: &str =
+    "ws resume: the workspace registry (<ROOT>/state/workspaces.json) is not used: ";
+
+/// A run record's id (`run_id`) of the cases' fixtures.
+fn id(n: u32) -> String {
+    run_id(n)
+}
+
+/// What the binary's liveness question (`records::runs::state`, the supervisor identity's)
+/// says of the record the fixture `running` writes (`n`, `cwd`, `pid`, this host's),
+/// asked here in the test's own process: the record names this process, or a number no
+/// process can have.
+fn state_of_running(n: u32, pid: &str, host_text: &str) -> Option<ws::records::runs::State> {
+    let id = run_id(n);
+    let text = format!(
+        "{{\"cwd\": \"/x\", \"host\": {}, \"started\": \"2025-03-{n:02}T08:00:00+00:00\", \"id\": \"{id}\", \"pid\": {}, \"status\": \"running\"}}",
+        serde_json::Value::String(host_text.to_string()),
+        pid.replace("<LIVE>", &std::process::id().to_string())
+    );
+    let record = ws::records::store::Record {
+        id,
+        dir: PathBuf::from("/nowhere"),
+        value: ws::core::json::read(&text).unwrap(),
+    };
+    ws::records::runs::state(&record)
+}
+
+/// For `running-jobs`: the ids `running` (and `jobs=N`) must hold, and those `unverified`
+/// must: exactly what the binary's liveness question says of each record (Q.1E: a verified
+/// supervisor in `running`, an unverified one in `unverified`, anything else in neither).
+/// Only the test's own live process (record 1) can be either: every other record names
+/// another host, no pid, or a number no process has.
+fn running_jobs_wanted() -> (Vec<String>, Vec<String>) {
+    use ws::records::runs::State;
+    let (mut running, mut unverified) = (Vec::new(), Vec::new());
+    match state_of_running(1, "<LIVE>", host()) {
+        Some(State::Running) => running.push(id(1)),
+        Some(State::Unverified) => unverified.push(id(1)),
+        _ => {}
+    }
+    (running, unverified)
+}
+
+const PICK_REFUSED: &str = "ws: <ROOT>/home/projects/alpha ";
+
+fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
+    // (The registry's directories as discovery finds them when the registry is unusable.)
+    const ABSENT: &str = "registry-absent";
+    let absent = || -> Result<Seen, String> {
+        let file = directory().join(format!(
+            "{ABSENT}{}",
+            if cfg!(windows) {
+                ".windows.snap"
+            } else {
+                ".snap"
+            }
+        ));
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        Ok(Seen::of(&as_held(&text.replace("\r\n", "\n"))))
+    };
+    match case.name {
+        // --- pueue (Q.7) ---
+        "rows-pueue-fails" => {
+            as_held_but(ours, record, &["stderr"])?;
+            equal(
+                "stderr",
+                ours.get(0, "stderr").unwrap_or_default().to_string(),
+                format!(
+                    "{}ws resume: pueue status failed (exit 2); what it said is above\n",
+                    record.get(0, "stderr").unwrap_or_default()
+                ),
+            )
+        }
+        "rows-pueue-does-not-answer" => {
+            as_held_but(ours, record, &["stderr"])?;
+            equal(
+                "stderr",
+                ours.get(0, "stderr").unwrap_or_default().to_string(),
+                format!(
+                    "{}ws resume: pueue status did not answer in 5 s and was stopped (only that query: no queued job was touched)\n",
+                    record.get(0, "stderr").unwrap_or_default()
+                ),
+            )
+        }
+        // --- projects.toml (Q.7, plan K) ---
+        "preferences-malformed" => {
+            as_held_but(ours, record, &["stderr"])?;
+            equal(
+                "the record says it twice",
+                record.get(0, "stderr").unwrap_or_default().lines().count(),
+                2,
+            )?;
+            said_once(ours, 0, "ws: <ROOT>/cfg/projects.toml: ")?;
+            equal(
+                "said as ignored",
+                ours.get(0, "stderr")
+                    .unwrap_or_default()
+                    .ends_with(" (ignored)\n"),
+                true,
+            )
+        }
+        "preferences-toml-1-1" => {
+            as_held_but(ours, record, &["stderr"])?;
+            equal("stderr", ours.get(0, "stderr"), None)
+        }
+        // --- the registry (L9, Q.4) ---
+        "registry-not-json" | "registry-not-utf8" => {
+            as_held_but(ours, record, &["stderr"])?;
+            said_once(ours, 0, REGISTRY_NOT_USED)
+        }
+        "registry-not-an-object"
+        | "registry-workspaces-numbers"
+        | "registry-path-a-number"
+        | "registry-entry-not-an-object"
+        | "registry-a-directory"
+        | "registry-unreadable" => {
+            // Listed as with no registry at all: discovery finds nothing in it either.
+            let absent = absent()?;
+            equal("exit", ours.exit(0), Some(0))?;
+            said_once(ours, 0, REGISTRY_NOT_USED)?;
+            equal("no byte changed", ours.changed_anything(), false)?;
+            as_held_but(ours, &absent, &["stderr"])
+        }
+        "registry-opened-a-number" => {
+            // Discovery finds delta (its path is a directory); the registry gives no time.
+            equal("exit", ours.exit(0), Some(0))?;
+            said_once(ours, 0, REGISTRY_NOT_USED)?;
+            equal("no byte changed", ours.changed_anything(), false)?;
+            let mut want = rows_of(&absent()?, 0)?;
+            let ours_rows = rows_of(ours, 0)?;
+            let delta = row(&ours_rows, "elsewhere/delta")?.clone();
+            equal("delta's time", delta["opened"].as_str(), Some(""))?;
+            want.push(delta);
+            equal("the rows", ours_rows, want)
+        }
+        "registry-workspaces-as-pairs" => {
+            // Not a registry: delta, which only it named, is not found, and no time is used.
+            equal("exit", ours.exit(0), Some(0))?;
+            said_once(ours, 0, REGISTRY_NOT_USED)?;
+            let mut want = rows_of(record, 0)?;
+            want.retain(|row| !row["path"].as_str().unwrap_or_default().ends_with("delta"));
+            equal("the rows", rows_of(ours, 0)?, want)?;
+            let git = record.get(0, "started: git").unwrap_or_default();
+            let git: String = git
+                .lines()
+                .filter(|line| {
+                    !line.contains("elsewhere/delta") && !line.contains("elsewhere\\\\delta")
+                })
+                .map(|line| format!("{line}\n"))
+                .collect();
+            equal(
+                "git",
+                ours.get(0, "started: git").unwrap_or_default(),
+                git.as_str(),
+            )
+        }
+        "registry-another-version" => {
+            as_held_but(ours, record, &["stderr", "stdout"])?;
+            said_once(ours, 0, REGISTRY_NOT_USED)?;
+            let want = rows_changed(
+                record,
+                0,
+                Some(&[
+                    "elsewhere/zeta",
+                    "elsewhere/epsilon",
+                    "home/projects/alpha",
+                    "elsewhere/cargo-only",
+                    "home/projects/alpha-wt",
+                    "home/projects/beta tools",
+                    "home/projects/group/gamma",
+                    "elsewhere/delta",
+                ]),
+                &|_, row| {
+                    row.insert("opened".into(), "".into());
+                },
+            )?;
+            equal("the rows", rows_of(ours, 0)?, want)
+        }
+        "registry-a-name-of-another-directory" => {
+            // alpha's name holds delta's directory: no time for alpha (nor for delta).
+            as_held_but(ours, record, &["stdout"])?;
+            let want = rows_changed(
+                record,
+                0,
+                Some(&[
+                    "elsewhere/zeta",
+                    "elsewhere/epsilon",
+                    "home/projects/alpha",
+                    "elsewhere/cargo-only",
+                    "home/projects/alpha-wt",
+                    "home/projects/beta tools",
+                    "home/projects/group/gamma",
+                    "elsewhere/delta",
+                ]),
+                &|under, row| {
+                    if under == "home/projects/alpha" {
+                        row.insert("opened".into(), "".into());
+                    }
+                },
+            )?;
+            equal("the rows", rows_of(ours, 0)?, want)
+        }
+        // --- run records (L9, L10, Q.3) ---
+        "exit-code-forms" => {
+            as_held_but(ours, record, &["stdout"])?;
+            let want = rows_changed(record, 0, None, &|under, row| {
+                let failing = matches!(under, "home/projects/int-three" | "home/projects/negative");
+                if !failing {
+                    row.insert("failed_run".into(), "".into());
+                }
+            })?;
+            let ours_rows = rows_of(ours, 0)?;
+            equal(
+                "a failure only for a whole number other than 0",
+                ours_rows
+                    .iter()
+                    .filter(|row| row["failed_run"] != "")
+                    .count(),
+                2,
+            )?;
+            equal("the rows", ours_rows, want)
+        }
+        "runs-by-path-components" => {
+            // Q.3: alpha's time is the latest valid start among its runs (record 11, in its
+            // `src`, 2025-03-30), not the start of the one with the highest id (record 12,
+            // 2025-03-01); its failed run is still the newest failing by id.
+            as_held_but(ours, record, &["stdout"])?;
+            let want = rows_changed(
+                record,
+                0,
+                Some(&[
+                    "home/projects/alpha",
+                    "home/projects/group/gamma",
+                    "home/projects/alpha-wt",
+                    "elsewhere/delta",
+                    "elsewhere/zeta",
+                    "elsewhere/epsilon",
+                    "elsewhere/cargo-only",
+                    "home/projects/beta tools",
+                ]),
+                &|under, row| {
+                    if under == "home/projects/alpha" {
+                        row.insert("opened".into(), "2025-03-30T00:00:00+00:00".into());
+                    }
+                },
+            )?;
+            equal("the rows", rows_of(ours, 0)?, want)
+        }
+        "runs-whose-directory-is-not-one" => {
+            as_held_but(ours, record, &["stderr"])?;
+            let err = ours.get(0, "stderr").unwrap_or_default();
+            let (first, rest) = err.split_once('\n').unwrap_or_default();
+            let (second, rest) = rest.split_once('\n').unwrap_or_default();
+            equal(
+                "the record whose id is not its directory's, said",
+                first.to_string(),
+                format!(
+                    "ws resume: passed over the runs record {}: its id is not its directory's name",
+                    id(8)
+                ),
+            )?;
+            equal(
+                "the record that is not JSON, said",
+                second.starts_with(&format!(
+                    "ws resume: passed over the runs record {}: it is not JSON",
+                    id(7)
+                )),
+                true,
+            )?;
+            equal(
+                "the Python's lines, kept",
+                rest,
+                record.get(0, "stderr").unwrap_or_default(),
+            )
+        }
+        "runs-a-record-unreadable" => {
+            as_held_but(ours, record, &["stderr"])?;
+            said_once(
+                ours,
+                0,
+                &format!("ws resume: passed over the runs record {}: ", id(2)),
+            )
+        }
+        "started-forms" => {
+            as_held_but(ours, record, &["stdout", "stderr"])?;
+            equal(
+                "stderr",
+                ours.get(0, "stderr").unwrap_or_default().to_string(),
+                format!(
+                    "ws resume: the runs record {} has a start time that is not a time (5); it is not used\nws resume: the runs record {} has a start time that is not a time (yesterday); it is not used\n",
+                    id(1),
+                    id(2)
+                ),
+            )?;
+            let want = rows_changed(
+                record,
+                0,
+                Some(&[
+                    "home/projects/newer",
+                    "home/projects/an-offset",
+                    "home/projects/a-number",
+                    "home/projects/absent",
+                    "home/projects/empty",
+                    "home/projects/older",
+                    "home/projects/words",
+                ]),
+                &|under, row| {
+                    if under == "home/projects/words" {
+                        row.insert("opened".into(), "2025-03-03T03:03:03+00:00".into());
+                    }
+                },
+            )?;
+            equal("the rows", rows_of(ours, 0)?, want)
+        }
+        "running-jobs" | "running-jobs-lines" => {
+            let (running, unverified) = running_jobs_wanted();
+            let lines = case.args.contains(&"--list");
+            let titles: &[&str] = &["stdout", "unverified", "the Python's liveness question"];
+            as_held_but(ours, record, titles)?;
+            if lines {
+                let want: String = record
+                    .get(0, "stdout")
+                    .unwrap_or_default()
+                    .replace("  jobs=2  ", &format!("  jobs={}  ", running.len()));
+                equal(
+                    "the lines",
+                    ours.get(0, "stdout").unwrap_or_default(),
+                    want.as_str(),
+                )
+            } else {
+                let want = rows_changed(record, 0, None, &|under, row| {
+                    if under == "home/projects/alpha" {
+                        row.insert("running".into(), running.clone().into());
+                    }
+                })?;
+                equal("the rows", rows_of(ours, 0)?, want)?;
+                let held = ours.get(0, "unverified").unwrap_or_default().to_string();
+                let want_held = if unverified.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "{}: {}\n",
+                        if cfg!(windows) {
+                            "<ROOT>\\home\\projects\\alpha"
+                        } else {
+                            "<ROOT>/home/projects/alpha"
+                        },
+                        unverified.join(" ")
+                    )
+                };
+                equal("unverified", held, want_held)
+            }
+        }
+        "running-indeterminate" => {
+            // Natively the number (no process has it) is asked of the system, which says
+            // nothing is there: the record is not running, the listing goes on.
+            equal("exit", ours.exit(0), Some(0))?;
+            equal("stderr", ours.get(0, "stderr"), None)?;
+            let rows = rows_of(ours, 0)?;
+            let alpha = row(&rows, "home/projects/alpha")?;
+            equal(
+                "alpha's running",
+                alpha["running"].clone(),
+                serde_json::json!([]),
+            )?;
+            equal("rows", rows.len(), 8)
+        }
+        // --- sessions (L9) ---
+        "sessions-hc-fails"
+        | "sessions-hc-not-json"
+        | "sessions-hc-does-not-answer"
+        | "sessions-zellij-fails" => {
+            as_held_but(ours, record, &["stdout", "stderr"])?;
+            said_once(ours, 0, "ws resume: `")?;
+            equal(
+                "said as unknown",
+                ours.get(0, "stderr").unwrap_or_default().ends_with(
+                    "so which workspaces are live is not known: each is shown as unknown\n",
+                ),
+                true,
+            )?;
+            let want = rows_changed(record, 0, None, &|_, row| {
+                row.insert("session".into(), "unknown".into());
+            })?;
+            equal("the rows", rows_of(ours, 0)?, want)
+        }
+        // --- git (Q.5) ---
+        "git-fails" | "git-fails-printing-on-stdout" | "git-does-not-answer" => {
+            as_held_but(ours, record, &["stdout", "stderr"])?;
+            said_once(ours, 0, "ws resume: <ROOT>")?;
+            let want = rows_changed(record, 0, None, &|under, row| {
+                if under == "home/projects/alpha" {
+                    row.insert("dirty".into(), serde_json::Value::Null);
+                }
+            })?;
+            equal("the rows", rows_of(ours, 0)?, want)
+        }
+        "git-absent" => {
+            as_held_but(ours, record, &["stdout", "stderr"])?;
+            said_once(ours, 0, "ws resume: git is not on PATH")?;
+            let want = rows_changed(record, 0, None, &|_, row| {
+                row.insert("dirty".into(), serde_json::Value::Null);
+            })?;
+            equal("the rows", rows_of(ours, 0)?, want)
+        }
+        // --- notes, read (L9, Q.6) ---
+        "note-not-utf8" | "note-unreadable" | "note-a-directory" | "note-through-a-link" => {
+            equal("exit", ours.exit(0), Some(0))?;
+            said_once(
+                ours,
+                0,
+                "ws resume: the note for alpha (<ROOT>/state/notes/alpha-<digits of home/projects/alpha>.txt) is not shown: ",
+            )?;
+            equal("no byte changed", ours.changed_anything(), false)?;
+            // The projects as listed with no note for alpha: `note-crlf`'s rows, but for
+            // that note.
+            let crlf = std::fs::read_to_string(directory().join(format!(
+                "note-crlf{}",
+                if cfg!(windows) {
+                    ".windows.snap"
+                } else {
+                    ".snap"
+                }
+            )))
+            .map_err(|e| e.to_string())?;
+            let crlf = Seen::of(&as_held(&crlf.replace("\r\n", "\n")));
+            let want = rows_changed(&crlf, 0, None, &|under, row| {
+                if under == "home/projects/alpha" {
+                    row.insert("note".into(), "".into());
+                }
+            })?;
+            equal("the rows", rows_of(ours, 0)?, want)?;
+            as_held_but(ours, &crlf, &["stdout", "stderr"])
+        }
+        // --- notes, written (M3, Q.6) ---
+        "note-not-unicode" => {
+            equal("exit", ours.exit(0), Some(2))?;
+            equal("stdout", ours.get(0, "stdout"), None)?;
+            let err = ours.get(0, "stderr").unwrap_or_default();
+            equal(
+                "a usage error",
+                err.starts_with("usage: ws resume ")
+                    && err.contains("ws resume: error: an argument is not Unicode: "),
+                true,
+            )?;
+            equal("nothing made or written", ours.changed_anything(), false)?;
+            equal(
+                "nothing started",
+                ours.sections
+                    .iter()
+                    .any(|(_, t, _)| t.starts_with("started: ")),
+                false,
+            )
+        }
+        "note-registry-not-json"
+        | "note-registry-another-version"
+        | "note-registry-not-an-object" => {
+            equal("exit", ours.exit(0), Some(1))?;
+            said_once(
+                ours,
+                0,
+                "ws: the workspace registry (<ROOT>/state/workspaces.json) is not one this program rewrites (",
+            )?;
+            equal(
+                "said: nothing written",
+                ours.get(0, "stderr")
+                    .unwrap_or_default()
+                    .ends_with("Nothing was written\n"),
+                true,
+            )?;
+            equal("stdout", ours.get(0, "stdout"), None)?;
+            equal("nothing made or written", ours.changed_anything(), false)
+        }
+        "note-registry-cannot-be-written" => {
+            equal("exit", ours.exit(0), Some(1))?;
+            said_once(
+                ours,
+                0,
+                "ws: the note for alpha was saved (<ROOT>/state/notes/alpha-<digits of home/projects/alpha>.txt), and the workspace registry could not be updated: ",
+            )?;
+            equal("stdout", ours.get(0, "stdout"), None)?;
+            // The note, as the Python wrote it; the registry untouched; nothing rolled back.
+            as_held_but(ours, record, &["stderr", "exit"])
+        }
+        "note-notes-directory-a-file" => {
+            equal("exit", ours.exit(0), Some(1))?;
+            said_once(
+                ours,
+                0,
+                "ws: the notes directory (<ROOT>/state/notes) is not a directory",
+            )?;
+            equal("nothing made or written", ours.changed_anything(), false)
+        }
+        "note-name-of-another-directory" => {
+            equal("exit", ours.exit(0), Some(1))?;
+            said_once(
+                ours,
+                0,
+                "ws: the workspace name alpha-<digits of home/projects/alpha> is already recorded for another directory (<ROOT>",
+            )?;
+            equal("stdout", ours.get(0, "stdout"), None)?;
+            equal("nothing made or written", ours.changed_anything(), false)
+        }
+        // --- the Python without a binary behind it: natively the binary is what was asked ---
+        "open-without-a-binary" | "open-from-a-binary-too-old" => {
+            // As `open-a-label`: alpha opened. (The second case's world sets `WS_SELF` and
+            // `WS_NATIVE` as an old binary would for the Python; the binary's `ws open`
+            // passes its environment to the programs it only asks.)
+            let label = std::fs::read_to_string(directory().join(format!(
+                "open-a-label{}",
+                if cfg!(windows) {
+                    ".windows.snap"
+                } else {
+                    ".snap"
+                }
+            )))
+            .map_err(|e| e.to_string())?;
+            let label = as_held(&label.replace("\r\n", "\n"));
+            let ours = joined(&ours.sections)
+                .replace("WS_SELF=<set>", "WS_SELF=<unset>")
+                .replace("WS_NATIVE=<set>", "WS_NATIVE=<unset>");
+            equal("as open-a-label", ours, label)
+        }
+        // --- the picker (L8, M3, Q.8) ---
+        "pick-a-row" | "pick-a-row-cd-tab" | "pick-nested-directory" | "pick-linked-worktree" => {
+            // Transitional: the record's second discovery is the binary's `ws open`
+            // resolving the word it was handed; natively the picked project is opened as it
+            // was listed, with no word and no second lookup.
+            as_held_but(ours, record, &["started: zoxide"])?;
+            let first: String = record
+                .get(0, "started: zoxide")
+                .unwrap_or_default()
+                .lines()
+                .take(1)
+                .map(|line| format!("{line}\n"))
+                .collect();
+            equal(
+                "zoxide asked once, for the listing",
+                ours.get(0, "started: zoxide").unwrap_or_default(),
+                first.as_str(),
+            )
+        }
+        "pick-directory-replaced-by-a-directory"
+        | "pick-directory-replaced-by-a-link"
+        | "pick-directory-unreadable"
+        | "pick-parent-not-searchable" => {
+            equal("exit", ours.exit(0), Some(1))?;
+            equal("stdout", ours.get(0, "stdout"), None)?;
+            said_once(ours, 0, PICK_REFUSED)?;
+            let err = ours.get(0, "stderr").unwrap_or_default();
+            equal(
+                "nothing opened",
+                err.ends_with("; nothing was opened\n"),
+                true,
+            )?;
+            // Refused before any terminal or session is made: herdr-core was asked only
+            // what is live, for the listing; nothing was recorded or handed back.
+            let hc = ours.get(0, "started: hc").unwrap_or_default();
+            equal(
+                "herdr-core only listed",
+                hc.lines().all(|line| line.starts_with("ls\t--json\t")),
+                true,
+            )?;
+            equal("herdr-core asked once", hc.lines().count(), 1)?;
+            equal(
+                "the registry",
+                ours.get(0, "changed: state/workspaces.json"),
+                None,
+            )?;
+            equal("hand-back", ours.get(0, "hand-back"), None)?;
+            // The steps between the list and the pick, as the record made them.
+            equal(
+                "the steps",
+                ours.get(0, "made between the pick"),
+                record.get(0, "made between the pick"),
+            )?;
+            let why = match case.name {
+                "pick-directory-unreadable" => "cannot be entered and listed (",
+                "pick-parent-not-searchable" => "cannot be looked at now (",
+                _ => "is not the directory that was listed",
+            };
+            equal(
+                "why",
+                err.starts_with(&format!("{PICK_REFUSED}{why}")),
+                true,
+            )
+        }
+        "pick-nested-directory-name-not-unique" => {
+            // M3: the row's project is opened directly: `src`, made and attached to by the
+            // address herdr-core gave.
+            equal("exit", ours.exit(0), Some(0))?;
+            equal(
+                "stdout",
+                ours.get(0, "stdout"),
+                Some(
+                    "creating src-<digits of home/projects/alpha/src> in <ROOT>/home/projects/alpha/src: a herdr-core shell (ctrl+\\ detaches; it keeps running)\n",
+                ),
+            )?;
+            let hc = ours.get(0, "started: hc").unwrap_or_default();
+            equal(
+                "made in src, attached by its address",
+                hc.contains("run\t--bg\t--keep\t--no-parent\t--json\t--name\tsrc-<digits of home/projects/alpha/src>\t--cwd\t<ROOT>/home/projects/alpha/src\t")
+                    && hc.contains("attach\t--history\t1000\tt9\t"),
+                true,
+            )?;
+            equal(
+                "recorded",
+                ours.get(0, "changed: state/workspaces.json")
+                    .unwrap_or_default()
+                    .contains("\"path\": \"<ROOT>/home/projects/alpha/src\""),
+                true,
+            )
+        }
+        other => Err(format!("{other}: no decided expectation written")),
+    }
+}
+
+/// Whether a case's record is held as it is (after `as_held`), or a decision of the
+/// owner's is asserted in its place (`native_check`).
+fn held_as_recorded(case: &Case) -> bool {
+    case.departs.is_empty()
+        && case.transitional.is_empty()
+        && case.through == Through::Binary
+        // Unmarked, and changed by the owner's decision Q.3 (2026-12-16): a project's
+        // time is the latest valid start among its runs, not the start of the run with the
+        // highest id, which this record shows.
+        && case.name != "runs-by-path-components"
+}
+
+/// Every case, natively: the binary is held to each record (as `as_held` holds it), or,
+/// where the owner decided otherwise, to that decision (`native_check`). Every `--json`
+/// row's added `unverified` (L4) is checked before it is set aside (`as_recorded`), and
+/// must hold nothing but where `running-jobs` says.
+#[test]
+fn the_binary_does_as_the_records_say() {
+    if python().is_none() || blessing() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for case in CASES.iter().filter(|case| here(case)) {
+        let ours = observe(case, Side::Native);
+        let record = std::fs::read_to_string(record_of(case))
+            .map(|text| text.replace("\r\n", "\n"))
+            .unwrap_or_else(|_| format!("(no record at {})\n", record_of(case).display()));
+        let held = as_held(&record);
+        let result = if held_as_recorded(case) {
+            equal("the transcript", body(&ours), held.clone())
+        } else {
+            let seen = Seen::of(&ours);
+            let checked = native_check(case, &seen, &Seen::of(&held));
+            if case.name.starts_with("running-jobs") {
+                checked
+            } else {
+                checked.and_then(|()| nothing_unverified(&seen))
+            }
+        };
+        if let Err(why) = result {
+            wrong.push(format!(
+                "{}: {why}\n--- the binary\n{}--- the record (as held)\n{held}",
+                case.name,
+                body(&ours)
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of the cases:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }
 
 /// The binary's parser of `ws resume` (`workspace::resume::args`), held to the Python's
@@ -2861,4 +4022,345 @@ fn a_note_that_is_not_unicode_is_a_usage_error() {
         stderr.contains("ws resume: error: an argument is not Unicode: "),
         "{stderr}"
     );
+}
+
+// --- natively, what no record shows (stage 2.6b) -------------------------------------------
+
+/// `ws resume <args>` natively in a closed world made by `setup` (over `base`): its output,
+/// with the world's path written `<ROOT>`, and the world, for what it holds afterwards.
+fn natively_in(name: &str, setup: &dyn Fn(&World), args: &[&str]) -> (World, Output) {
+    let world = World::build(name, "rust", &|world: &World| {
+        base(world);
+        setup(world);
+    });
+    let words: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let mut command = native_command(&world, &words);
+    not_inherited(&mut command);
+    world.refuse_unless_isolated(&command);
+    let output = {
+        let _leaving = Leaving(&world);
+        Held::start(command, None, false).finish(name)
+    };
+    (world, output)
+}
+
+fn text_of(world: &World, bytes: &[u8]) -> String {
+    world.normalise(&String::from_utf8_lossy(bytes))
+}
+
+/// Q.3, natively: times are compared by their instants (equal instants in different
+/// offsets are equal, a fraction counts), a project's time is the latest valid one among its
+/// runs and its registry entry whatever the runs' ids say, a malformed time outranks nothing
+/// and is said once, projects with no valid time follow the dated ones, and equal instants
+/// keep discovery's order. The failed run is still chosen by id.
+#[test]
+fn times_are_compared_by_their_instants() {
+    if python().is_none() {
+        return;
+    }
+    let (world, output) = natively_in(
+        "times",
+        &|world: &World| {
+            for name in ["p-a", "p-b", "p-c", "p-d", "p-e", "p-f", "p-g"] {
+                world.project(&format!("home/projects/{name}"));
+            }
+            let at = |name: &str| json_path(world, &format!("home/projects/{name}"));
+            let started = |text: &str| format!("\"{text}\"");
+            record(
+                world,
+                11,
+                &at("p-a"),
+                &[("started", &started("2025-03-10T08:00:00-05:00"))],
+            );
+            record(
+                world,
+                12,
+                &at("p-b"),
+                &[("started", &started("2025-03-10T13:00:00+00:00"))],
+            );
+            record(
+                world,
+                13,
+                &at("p-c"),
+                &[("started", &started("2025-03-10T13:00:00.5+00:00"))],
+            );
+            // p-d: the higher id started earlier; the later start is the time, the higher
+            // id the failed run.
+            record(
+                world,
+                30,
+                &at("p-d"),
+                &[
+                    ("started", &started("2025-03-01T00:00:00+00:00")),
+                    ("exit_code", "1"),
+                ],
+            );
+            record(
+                world,
+                21,
+                &at("p-d"),
+                &[
+                    ("started", &started("2025-03-20T00:00:00+00:00")),
+                    ("exit_code", "2"),
+                ],
+            );
+            record(
+                world,
+                14,
+                &at("p-e"),
+                &[("started", &started("not a time"))],
+            );
+            registry(
+                world,
+                &[(
+                    &session(world, "home/projects/p-g", "p-g"),
+                    "home/projects/p-g",
+                    "2025-03-10T08:00:00-05:00",
+                )],
+            );
+        },
+        &["resume", "--json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        text_of(&world, &output.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = rows.as_array().unwrap();
+    let shown: Vec<(String, String)> = rows
+        .iter()
+        .map(|row| {
+            let path = row["path"].as_str().unwrap();
+            let name = path.rsplit(['/', '\\']).next().unwrap().to_string();
+            (name, row["opened"].as_str().unwrap().to_string())
+        })
+        .collect();
+    let want: Vec<(String, String)> = [
+        ("p-d", "2025-03-20T00:00:00+00:00"),
+        ("p-c", "2025-03-10T13:00:00.5+00:00"),
+        ("p-a", "2025-03-10T08:00:00-05:00"),
+        ("p-b", "2025-03-10T13:00:00+00:00"),
+        ("p-g", "2025-03-10T08:00:00-05:00"),
+        ("p-e", ""),
+        ("p-f", ""),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    assert_eq!(shown, want);
+    let failed = rows
+        .iter()
+        .find(|row| row["path"].as_str().unwrap().ends_with("p-d"))
+        .unwrap()["failed_run"]
+        .clone();
+    assert_eq!(
+        failed,
+        serde_json::json!(run_id(30)),
+        "the newest failing run by id"
+    );
+    assert_eq!(
+        text_of(&world, &output.stderr),
+        format!(
+            "ws resume: the runs record {} has a start time that is not a time (not a time); it is not used\n",
+            run_id(14)
+        )
+    );
+}
+
+/// Q.6B: a note that is a link is not written through, replaced or removed; nothing is
+/// written, and the registry is untouched.
+#[cfg(unix)]
+#[test]
+fn a_note_is_not_written_through_a_link() {
+    if python().is_none() {
+        return;
+    }
+    let (world, output) = natively_in(
+        "note-link",
+        &|world: &World| {
+            projects(world);
+            world.write("elsewhere/target.txt", "theirs\n");
+            mkdir(world, "state/notes");
+            std::os::unix::fs::symlink(
+                world.root.join("elsewhere/target.txt"),
+                world.root.join(format!(
+                    "state/notes/{}.txt",
+                    session(world, "home/projects/alpha", "alpha")
+                )),
+            )
+            .unwrap();
+        },
+        &["resume", "alpha", "--note", "mine"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let err = text_of(&world, &output.stderr);
+    assert!(
+        err.starts_with("ws: the note (<ROOT>/state/notes/alpha-")
+            && err.contains("is a link, a junction or another reparse point")
+            && err.ends_with("Nothing was written\n"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.root.join("elsewhere/target.txt")).unwrap(),
+        "theirs\n"
+    );
+    let note = world.root.join(format!(
+        "state/notes/{}.txt",
+        session(&world, "home/projects/alpha", "alpha")
+    ));
+    assert!(note.symlink_metadata().unwrap().file_type().is_symlink());
+    // The registry was not written: alpha is not in it (the fixture's has delta, gamma
+    // and a gone directory).
+    let registry = std::fs::read_to_string(world.root.join("state/workspaces.json")).unwrap();
+    assert!(
+        !registry.contains(&session(&world, "home/projects/alpha", "alpha")),
+        "{registry}"
+    );
+}
+
+/// Q.6B: a notes directory that is a link cannot send a write elsewhere, and is not read.
+#[cfg(unix)]
+#[test]
+fn a_linked_notes_directory_is_neither_written_into_nor_read() {
+    if python().is_none() {
+        return;
+    }
+    let linked = |world: &World| {
+        projects(world);
+        mkdir(world, "elsewhere/notes-elsewhere");
+        world.write(
+            &format!(
+                "elsewhere/notes-elsewhere/{}.txt",
+                session(world, "home/projects/alpha", "alpha")
+            ),
+            "not to be read\n",
+        );
+        std::os::unix::fs::symlink(
+            world.root.join("elsewhere/notes-elsewhere"),
+            world.root.join("state/notes"),
+        )
+        .unwrap();
+    };
+    let (world, output) = natively_in(
+        "notes-link-w",
+        &linked,
+        &["resume", "alpha", "--note", "mine"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let err = text_of(&world, &output.stderr);
+    assert!(
+        err.starts_with("ws: the notes directory (<ROOT>/state/notes) is a link"),
+        "{err}"
+    );
+    let listed: Vec<_> = std::fs::read_dir(world.root.join("elsewhere/notes-elsewhere"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        listed.len(),
+        1,
+        "nothing written through the link: {listed:?}"
+    );
+
+    let (world, output) = natively_in("notes-link-r", &linked, &["resume", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let err = text_of(&world, &output.stderr);
+    assert_eq!(
+        err,
+        "ws resume: the notes directory (<ROOT>/state/notes) is not read: it is a link, a junction or another reparse point, which is not followed; the projects are listed without their notes\n"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("not to be read"));
+}
+
+/// The record of a running job of this host's, naming the test's own process, started at
+/// `started` (`running`'s, with another start).
+fn running_since(world: &World, n: u32, under: &str, started: &str) {
+    let mut over = RUNNING.to_vec();
+    over.push(("pid", "<LIVE>"));
+    let started = format!("\"{started}\"");
+    over.push(("started", &started));
+    record(world, n, &json_path(world, under), &over);
+}
+
+/// Q.1E, natively: a record from before supervisor identities, whose pid is a live process
+/// that started before the record says its run did (within two seconds' slack: here the
+/// test's own process, started before this record's time), is `unverified`: in that list
+/// alone, not in `running` and not counted in `jobs=N`.
+///
+/// Pending the supervisor identity's classification (the other track of stage 2.6b), which
+/// `records::runs::state` holds after integration: until then that function reads the pid
+/// alone and calls this record running.
+#[test]
+#[ignore = "needs the supervisor identity's classification (stage 2.6b's other track): run at integration"]
+fn a_live_legacy_pid_with_a_compatible_start_is_unverified() {
+    if python().is_none() {
+        return;
+    }
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S+00:00")
+        .to_string();
+    let setup = move |world: &World| {
+        projects(world);
+        running_since(world, 1, "home/projects/alpha", &now);
+    };
+    let (world, output) = natively_in("unverified", &setup, &["resume", "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        text_of(&world, &output.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let alpha = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["label"] == "alpha")
+        .unwrap();
+    assert_eq!(alpha["running"], serde_json::json!([]));
+    assert_eq!(alpha["unverified"], serde_json::json!([run_id(1)]));
+    let (_, output) = natively_in("unverified-lines", &setup, &["resume", "--list"]);
+    let lines = String::from_utf8_lossy(&output.stdout).into_owned();
+    let alpha = lines
+        .lines()
+        .find(|line| line.contains("\talpha  "))
+        .unwrap();
+    assert!(alpha.contains("  jobs=0  "), "{alpha}");
+}
+
+/// Q.1E, natively: a record from before supervisor identities whose pid is a live process
+/// that started after the record (beyond two seconds) is `unknown`: in neither list. (The
+/// accepted `resume-reads-the-runs` of `records_reference.rs` and this suite's
+/// `running-jobs` are such records.)
+#[test]
+#[ignore = "needs the supervisor identity's classification (stage 2.6b's other track): run at integration"]
+fn a_live_legacy_pid_that_started_after_its_record_is_in_neither_list() {
+    if python().is_none() {
+        return;
+    }
+    let (world, output) = natively_in(
+        "legacy-later",
+        &|world: &World| {
+            projects(world);
+            running_since(world, 1, "home/projects/alpha", "2025-03-01T08:00:00+00:00");
+        },
+        &["resume", "--json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        text_of(&world, &output.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let alpha = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["label"] == "alpha")
+        .unwrap();
+    assert_eq!(alpha["running"], serde_json::json!([]));
+    assert_eq!(alpha["unverified"], serde_json::json!([]));
 }

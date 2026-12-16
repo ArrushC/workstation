@@ -7,8 +7,12 @@
 //!   directory, else the directory (`notes::save`).
 //! - a project: opened as `ws open [--cd] [--tab] -- <project>` opens it, in this process
 //!   (`open::run_with`): one resolution, by `ws open`'s rules.
-//! - otherwise the rows (`rows`): `--json`, or the lines and then pueue's queue (the
-//!   picker is a later step's).
+//! - otherwise the rows (`rows`): `--json`, or the picker at a terminal with fzf (unless
+//!   `--list`), or the lines and then pueue's queue.
+//!
+//! A picked row is opened as it was listed (`open::open_project`): the `Project` the row
+//! was made from, never a word, a path, a session name or an enclosing worktree looked up
+//! again, and only once the row's directory is found to be the one listed (`pick`).
 //!
 //! Not yet routed: a released binary forwards `resume` to the Python; a debug build runs
 //! this with `WS_DEBUG_RESUME=native` (`cli::native_resume_for_a_test`).
@@ -16,9 +20,11 @@
 //! - `args`: the command line, as the Python's parser reads it.
 //! - `rows`: what is listed, as lines and as JSON.
 //! - `notes`: reading and writing notes.
+//! - `pick`: the picked directory, held and looked at again.
 
 pub mod args;
 pub mod notes;
+pub mod pick;
 pub mod rows;
 
 use std::ffi::OsString;
@@ -26,12 +32,17 @@ use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::core::process;
+use crate::core::{process, term};
 use crate::palette::catalog::write_out;
+use crate::ui;
 use crate::workspace::{discover, open};
 
 /// How long `pueue status` is waited for.
 const PUEUE_LIMIT: Duration = Duration::from_secs(5);
+
+/// The picker's prompt and header (the Python's).
+const PROMPT: &str = "resume>";
+const HEADER: &str = "Enter: reopen workspace; notes: ws resume <project> --note TEXT";
 
 /// What the command line asks, before anything about this host is looked at: the help and
 /// a usage error are answered whatever the checkout pins.
@@ -80,6 +91,9 @@ pub fn run(resume: &args::Resume) -> ExitCode {
     let rows = rows::rows(&prefs);
     if resume.json {
         return write_out(&rows::as_json(&rows));
+    }
+    if !resume.list && term::interactive() && process::which("fzf").is_some() {
+        return picked(rows, resume, &prefs);
     }
     let lines: Vec<String> = rows.iter().map(rows::line).collect();
     let text = if lines.is_empty() {
@@ -144,4 +158,49 @@ fn queue() {
             }
         }
     }
+}
+
+/// The picker: a person picks a row, and exactly that row's project is opened, once its
+/// directory is found to be the one listed.
+fn picked(rows: Vec<rows::Row>, resume: &args::Resume, prefs: &toml::Table) -> ExitCode {
+    let shown: Vec<String> = rows.iter().map(rows::shown).collect();
+    // Held from before the picker starts until the open has made its last check.
+    let held: Vec<pick::Held> = rows
+        .iter()
+        .map(|row| pick::hold(&row.project.path))
+        .collect();
+    let chosen = ui::fzf_row(
+        &shown,
+        &ui::Fzf {
+            prompt: PROMPT,
+            header: HEADER,
+            ..Default::default()
+        },
+    );
+    let n = match chosen {
+        ui::Row::Chosen(n) => n,
+        ui::Row::Nothing => return ExitCode::SUCCESS,
+        // (The Python's words.)
+        ui::Row::NotOffered(_) => {
+            term::fail(
+                "the picker answered with something that is not one of the rows it was given; \
+                 nothing was opened",
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let (row, held) = (&rows[n], &held[n]);
+    let path = &row.project.path;
+    if let Err(why) = pick::again(path, held) {
+        term::fail(&why);
+        return ExitCode::FAILURE;
+    }
+    let opening = crate::workspace::args::Open {
+        cd: resume.cd,
+        tab: resume.tab,
+        ..Default::default()
+    };
+    open::open_project(&row.project, None, prefs, &opening, &mut || {
+        pick::again(path, held)
+    })
 }

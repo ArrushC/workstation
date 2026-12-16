@@ -483,6 +483,50 @@ impl World {
         command
     }
 
+    /// The command line a released binary (`program`, by its path) starts in this world, as
+    /// `binary_command` starts this tree's: for a reference that was made through an earlier
+    /// release, held to that release itself.
+    pub fn released_command(
+        &self,
+        program: &Path,
+        python: &Path,
+        shell: &str,
+        args: &[std::ffi::OsString],
+    ) -> Command {
+        let mut command = Command::new(program);
+        command.args(args);
+        self.env(&mut command, shell);
+        command.env("WS_PYTHON", python);
+        self.refuse_unless_isolated(&command);
+        command
+    }
+
+    /// The Python as a binary that forwarded a command started it: the interpreter, the
+    /// script the binary named (`script`: this world's `ws.py`, or what `WS_FORWARD_SCRIPT`
+    /// names), the command's words, this world's environment as the binary had it
+    /// (`binary_command`'s), and what the binary added for the hand-off (`handed`:
+    /// `WS_SELF`, `WS_NATIVE`, `WS_DISPATCH_DEPTH`). For a reference recorded through a
+    /// release that forwarded the command, replayed now that this tree's binary no longer
+    /// does.
+    pub fn forwarded_command(
+        &self,
+        python: &Path,
+        shell: &str,
+        script: &Path,
+        args: &[std::ffi::OsString],
+        handed: &[(&str, &str)],
+    ) -> Command {
+        let mut command = Command::new(python);
+        command.arg(script).args(args);
+        self.env(&mut command, shell);
+        command.env("WS_PYTHON", python);
+        for (name, value) in handed {
+            command.env(name, value);
+        }
+        self.refuse_unless_isolated(&command);
+        command
+    }
+
     /// The binary, forwarding what it has not ported to this world's Python.
     pub fn binary(&self, python: &Path, shell: &str, args: &[&str]) -> Seen {
         let mut command = Command::new(WS);
