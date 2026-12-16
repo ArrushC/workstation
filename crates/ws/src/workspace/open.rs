@@ -662,7 +662,13 @@ pub fn asked(words: &[OsString]) -> Asked {
 /// `ws open`, whole: what was asked, in the Python's order of precedence (the
 /// preferences, a preview, the names, the list, opening).
 pub fn run(open: &super::args::Open) -> ExitCode {
-    use super::plan::{self, execute};
+    run_with(open, None)
+}
+
+/// `run`, with `projects.toml` already read when it was (`ws resume` reads it once an
+/// invocation); otherwise it is read here, once the read-only forms are answered (they
+/// read it themselves).
+pub fn run_with(open: &super::args::Open, prefs: Option<toml::Table>) -> ExitCode {
     use super::select::{self, Selected};
     match open.form() {
         Some(Form::Prefs) => return edit_preferences(),
@@ -671,7 +677,7 @@ pub fn run(open: &super::args::Open) -> ExitCode {
         // (A preview of no project: `args::parse_all` answers it as a usage error.)
         None => return ExitCode::from(2),
     }
-    let prefs = discover::load_prefs();
+    let prefs = prefs.unwrap_or_else(discover::load_prefs);
     let (project, word) = match select::choose(open, &prefs) {
         Ok(Selected::Project(project, word)) => (project, word),
         Ok(Selected::Done(code)) => return ExitCode::from(code),
@@ -680,12 +686,42 @@ pub fn run(open: &super::args::Open) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let facts = gather(&project, word, &prefs, open);
-    match plan::validate(open, &facts) {
-        Ok(plan) => leave(execute::carry_out(plan, &mut execute::Host)),
+    open_project(&project, word, &prefs, open, &mut || Ok(()))
+}
+
+/// Open `project`: the one way a chosen project is opened, by `ws open` (the project a
+/// word or its picker chose) and by `ws resume` (the row a person picked, passed here as
+/// it was listed: never turned back into a word, a path, a session name or an enclosing
+/// worktree to be looked up again). Everything about the open is gathered read-only
+/// (`gather`), decided whole (`plan::validate`), and only then carried out
+/// (`execute::carry_out`), with every guarantee those give: a refusal before anything is
+/// recorded, started or handed back; the registry's rules; herdr-core by address; the
+/// Windows boundary.
+///
+/// `asked` is the word that named the project, when it named a path (the form asked for
+/// matters on Windows); `None` for a project that was found, not typed. `still` is asked
+/// once the plan is made and immediately before its first effect, about what the caller
+/// rests on that is not one of the plan's facts (for `resume`: that the picked directory
+/// is still the one listed). `Err` refuses the open there, said, with nothing done.
+pub fn open_project(
+    project: &Project,
+    asked: Option<OsString>,
+    prefs: &toml::Table,
+    open: &super::args::Open,
+    still: &mut dyn FnMut() -> Result<(), String>,
+) -> ExitCode {
+    use super::plan::{self, execute};
+    let facts = gather(project, asked, prefs, open);
+    let plan = match plan::validate(open, &facts) {
+        Ok(plan) => plan,
         Err(refusal) => {
             term::fail(&refusal.to_string());
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
         }
+    };
+    if let Err(why) = still() {
+        term::fail(&why);
+        return ExitCode::FAILURE;
     }
+    leave(execute::carry_out(plan, &mut execute::Host))
 }
