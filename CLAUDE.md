@@ -55,8 +55,9 @@
   - Ordinary authorised deployment and narrow read-only host verification remain allowed.
 - **Generating scripts and test content** (the owner's rule, 2026-12-16, after an unquoted heredoc
   that was writing a measurement script ran the backquoted `ws resume --json` in it against the
-  real home, which very probably asked the real herdr-core and set off an NFS automount; evidence,
-  "Stage 2.6b", incident): the isolation boundary covers preparing and generating a test, not only
+  real home, which very probably asked the real herdr-core and set off an NFS automount; phase 2
+  evidence, "Incident: an unquoted heredoc ran `ws resume --json` against the real home"): the
+  isolation boundary covers preparing and generating a test, not only
   running it.
   - Write source code, scripts, Markdown and other literal content with the file-editing tools.
     Where a shell must write it, the heredoc delimiter is quoted (`<<'EOF'`).
@@ -432,8 +433,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   incompatible registry or a name another directory holds refused; a linked note or notes
   directory refused, never followed or changed; a linked state directory (or ancestor, or a
   junction) followed, being the person's own (the owner's decision on #248): where it resolves is
-  the boundary, one leading nowhere refused, and the note and the registry written only while it
-  still resolves there (`notes::still_established`); a partial outcome said, no rollback. Its own
+  the boundary, one leading nowhere refused, the note and the registry both written in that
+  resolved directory, and before each write the configured one asked again whether it still
+  resolves there (`notes::persist`; a change between that question and the write is not seen,
+  as `notes.rs` documents); a partial outcome said, no rollback. Its own
   output keeps the Python's text-mode line endings (`records::show::lines`); what `open` prints
   stays `open`'s. Held to the Python's records (`resume_reference.rs`
   `the_binary_does_as_the_records_say`; the Python side replayed through 0.1.18's forwarding,

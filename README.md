@@ -696,7 +696,10 @@ is said on stderr and left as it is. `ws resume <project>` with `--cd` or `--tab
 Leave a note with `ws resume --note 'Next: reproduce the flaky test'` in the project, or supply
 its name/path. An empty note is kept as an empty file (shown as no note). Notes are host-local
 (`notes/` in the state directory, private), outside the repository; a note or notes directory
-that is a link is neither read nor written through. A note also records the project as opened:
+that is a link is neither read nor written through. A state directory that is a link or a
+junction, or is reached through one, is used where it leads; one that leads nowhere is refused,
+and if it is pointed elsewhere while a note is written, ws stops and says what was saved and
+where. A note also records the project as opened:
 a registry `ws` would not rewrite, or a name another directory holds, refuses the note before
 anything is written, and if the note is saved and the registry then cannot be written, both are
 said and the status is 1.

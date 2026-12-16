@@ -856,6 +856,11 @@ fn read_action(entry: &toml::Table, problems: &mut Vec<String>) -> Option<Action
 const FIRST_PAUSE: Duration = Duration::from_micros(100);
 const LONGEST_PAUSE: Duration = Duration::from_millis(5);
 
+/// The pause after `pause`: twice as long, up to `LONGEST_PAUSE`.
+fn next_pause(pause: Duration) -> Duration {
+    (pause * 2).min(LONGEST_PAUSE)
+}
+
 /// What a program printed and how it ended, when it was given a limit.
 pub(crate) struct Ran {
     pub(crate) code: i32,
@@ -920,16 +925,17 @@ pub(crate) fn run_within(mut command: Command, program: &str, limit: Duration) -
     };
     // Whether the child has ended, asked again after a pause that starts short and doubles
     // up to 5 ms: a program that ends in a millisecond (git asked about a project) is seen
-    // ending within a fraction of one, not after a whole 5 ms pause, and one that runs long is
-    // asked no more often than before. Never past the deadline; never a busy wait. Only the
-    // child's own end counts: its output reaching its end says nothing about that.
+    // ending within a fraction of one, not after a whole 5 ms pause. By 6.3 ms it has been
+    // asked seven times where it was asked twice; after that every 5 ms, as before. Never past
+    // the deadline; never a busy wait. Only the child's own end counts: its output reaching
+    // its end says nothing about that.
     let mut pause = FIRST_PAUSE;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
-                pause = (pause * 2).min(LONGEST_PAUSE);
+                pause = next_pause(pause);
             }
             _ => {
                 let _ = child.kill();
@@ -1375,6 +1381,20 @@ mod tests {
         }
         let _ = std::io::stdout().flush();
         std::process::exit(0);
+    }
+
+    /// The pauses between `run_within`'s questions: short at first, never longer than 5 ms.
+    /// (What that saves is measured, not tested: evidence, "The timed run's wait". This holds
+    /// the schedule that saves it.)
+    #[test]
+    fn the_pauses_start_short_and_grow_to_five_milliseconds() {
+        let mut pause = FIRST_PAUSE;
+        let mut seen = vec![pause.as_micros()];
+        for _ in 0..8 {
+            pause = next_pause(pause);
+            seen.push(pause.as_micros());
+        }
+        assert_eq!(seen, [100, 200, 400, 800, 1600, 3200, 5000, 5000, 5000]);
     }
 
     fn timed(kind: &str, limit: Duration) -> (Ran, Duration) {

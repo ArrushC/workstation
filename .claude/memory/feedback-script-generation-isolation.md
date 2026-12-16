@@ -18,8 +18,8 @@ content").
 **Why:** 2026-12-16, an unquoted `python3 - <<EOF` heredoc writing a measurement script contained
 the backquoted words `ws resume --json`; the outer shell ran them twice against the real home
 (the installed 0.1.18 forwarded to the real Python, which very probably asked the real herdr-core
-and set off an NFS automount of /data-dev10 that failed). Evidence:
-scratchpad `incident-20261216-heredoc-ws-resume.txt`; phase 2 evidence, stage 2.6b.
+and set off an NFS automount that failed). Evidence: phase 2 evidence, "Incident: an unquoted
+heredoc ran `ws resume --json` against the real home" (the corporate names withheld there).
 
 **How to apply:** before any shell command that writes content containing backquotes, `$(`, `$`
 or quotes, use the Write/Edit tools instead, or a quoted delimiter; run generated scripts under
