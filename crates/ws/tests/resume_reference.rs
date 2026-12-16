@@ -4293,7 +4293,6 @@ fn running_since(world: &World, n: u32, under: &str, started: &str) {
 /// `records::runs::state` holds after integration: until then that function reads the pid
 /// alone and calls this record running.
 #[test]
-#[ignore = "needs the supervisor identity's classification (stage 2.6b's other track): run at integration"]
 fn a_live_legacy_pid_with_a_compatible_start_is_unverified() {
     if python().is_none() {
         return;
@@ -4335,7 +4334,6 @@ fn a_live_legacy_pid_with_a_compatible_start_is_unverified() {
 /// accepted `resume-reads-the-runs` of `records_reference.rs` and this suite's
 /// `running-jobs` are such records.)
 #[test]
-#[ignore = "needs the supervisor identity's classification (stage 2.6b's other track): run at integration"]
 fn a_live_legacy_pid_that_started_after_its_record_is_in_neither_list() {
     if python().is_none() {
         return;
