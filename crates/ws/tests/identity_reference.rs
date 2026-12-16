@@ -1715,9 +1715,9 @@ def said(text):
     with open(log, 'a', encoding='utf-8') as fh:
         fh.write(text + '\n')
 def kill(pid, sig):
-    entry = entries.get(pid) if type(pid) is int else None
+    entry = entries.get(pid) if type(pid) is int and int(sig) == 0 else None
     if entry is None:
-        said('os.kill(%r, %r): REFUSED by the seam: neither a process of the test\'s own nor an answer it simulates; the system was not asked' % (pid, sig))
+        said('os.kill(%r, %r): REFUSED by the seam: not signal 0 to a process of the test\'s own or a number it answers for; the system was not asked' % (pid, sig))
         sys.stderr.write('identity seam: os.kill(%r, %r) refused\n' % (pid, sig))
         sys.stderr.flush()
         os._exit(86)
@@ -3102,7 +3102,11 @@ const WRITTEN_NOT_START_OR_RERUN: &[&str] = &[
 /// 93 transcripts showing a run record written (78 of them `start` or `rerun` cases).
 #[test]
 fn the_accepted_corpus_is_as_plan_e_counts_it() {
-    let corpus = corpus();
+    // This step's own `resume` records are not the accepted corpus: they are checked apart,
+    // below.
+    let (step0b, corpus): (Vec<(String, String)>, Vec<(String, String)>) = corpus()
+        .into_iter()
+        .partition(|(path, _)| path.starts_with("resume_reference/"));
     assert!(
         corpus.len() > 1000,
         "the corpus is not there: {}",
@@ -3169,6 +3173,28 @@ fn the_accepted_corpus_is_as_plan_e_counts_it() {
         hex(written.join("\n").as_bytes()),
         WRITTEN_DIGEST,
         "the transcripts showing a run record written: {written:#?}"
+    );
+    // Step 0b's own `resume` records: by the same rule, a record from before computed
+    // `running` only in `running-jobs` (each system's), whose header marks it under L4 and
+    // L5; none writes a run record. (`running-jobs-lines` shows the same as a count,
+    // `jobs=N`, which the rule does not read; it is marked alike.)
+    let mut new_running = BTreeSet::new();
+    for (path, text) in &step0b {
+        let (seeded, during) = computed_running(text);
+        assert!(!during && !writes_a_run_record(text), "{path}");
+        if seeded {
+            assert!(
+                text.lines()
+                    .take_while(|line| line.starts_with('#'))
+                    .any(|line| line.starts_with("# not a native requirement: L4, L5, M2")),
+                "{path}: computed `running` and not marked under L4"
+            );
+            new_running.insert(case_of(path));
+        }
+    }
+    assert!(
+        step0b.is_empty() || new_running == BTreeSet::from(["running-jobs".to_string()]),
+        "{new_running:?}"
     );
 }
 
