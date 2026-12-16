@@ -662,11 +662,13 @@ pub fn asked(words: &[OsString]) -> Asked {
 /// `ws open`, whole: what was asked, in the Python's order of precedence (the
 /// preferences, a preview, the names, the list, opening).
 pub fn run(open: &super::args::Open) -> ExitCode {
-    run_with(open, discover::load_prefs())
+    run_with(open, None)
 }
 
-/// `run`, with `projects.toml` already read (`ws resume` reads it once an invocation).
-pub fn run_with(open: &super::args::Open, prefs: toml::Table) -> ExitCode {
+/// `run`, with `projects.toml` already read when it was (`ws resume` reads it once an
+/// invocation); otherwise it is read here, once the read-only forms are answered (they
+/// read it themselves).
+pub fn run_with(open: &super::args::Open, prefs: Option<toml::Table>) -> ExitCode {
     use super::select::{self, Selected};
     match open.form() {
         Some(Form::Prefs) => return edit_preferences(),
@@ -675,6 +677,7 @@ pub fn run_with(open: &super::args::Open, prefs: toml::Table) -> ExitCode {
         // (A preview of no project: `args::parse_all` answers it as a usage error.)
         None => return ExitCode::from(2),
     }
+    let prefs = prefs.unwrap_or_else(discover::load_prefs);
     let (project, word) = match select::choose(open, &prefs) {
         Ok(Selected::Project(project, word)) => (project, word),
         Ok(Selected::Done(code)) => return ExitCode::from(code),
