@@ -53,6 +53,22 @@
   - If something unintended runs: stop that testing at once, keep the evidence, report it, and get
     approval before any further state-changing repair.
   - Ordinary authorised deployment and narrow read-only host verification remain allowed.
+- **Generating scripts and test content** (the owner's rule, 2026-12-16, after an unquoted heredoc
+  that was writing a measurement script ran the backquoted `ws resume --json` in it against the
+  real home, which very probably asked the real herdr-core and set off an NFS automount; evidence,
+  "Stage 2.6b", incident): the isolation boundary covers preparing and generating a test, not only
+  running it.
+  - Write source code, scripts, Markdown and other literal content with the file-editing tools.
+    Where a shell must write it, the heredoc delimiter is quoted (`<<'EOF'`).
+  - Pass a value a generated script needs as an explicit argument; never interpolate it into the
+    executable content. No `eval`, `source` or command substitution to interpret generated content
+    without need.
+  - Generate and run inside the established isolated environment where practical, isolated before
+    the outer shell reads anything that could execute: a test-generation environment must not be
+    able to reach the production `ws`, `hc`, `zoxide`, `mise` or another workstation tool.
+  - Before running a generated script, check the identity of each program it starts and the
+    environment overrides it relies on. A syntax check (`bash -n`) proves nothing about what runs.
+  - This holds for every delegated agent and reviewer.
 - **Real `$HOME`:** agents never run `mise dot apply`, `wsa` or a bulk `mise bootstrap` against the
   real `$HOME` or host. Render into a scratch `$HOME` (`docs/claude/verification.md`) and hand real
   applies and sudo steps to the user.
