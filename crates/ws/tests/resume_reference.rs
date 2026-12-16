@@ -4129,12 +4129,24 @@ fn a_note_that_is_not_unicode_is_a_usage_error() {
 /// `ws resume <args>` natively in a closed world made by `setup` (over `base`): its output,
 /// with the world's path written `<ROOT>`, and the world, for what it holds afterwards.
 fn natively_in(name: &str, setup: &dyn Fn(&World), args: &[&str]) -> (World, Output) {
+    natively_with_state(name, setup, args, "state")
+}
+
+/// `natively_in`, with the state directory (`WS_STATE_DIR`) at `state` under the world: a
+/// path that may lead through a link the case made.
+fn natively_with_state(
+    name: &str,
+    setup: &dyn Fn(&World),
+    args: &[&str],
+    state: &str,
+) -> (World, Output) {
     let world = World::build(name, "rust", &|world: &World| {
         base(world);
         setup(world);
     });
     let words: Vec<OsString> = args.iter().map(OsString::from).collect();
     let mut command = native_command(&world, &words);
+    command.env("WS_STATE_DIR", under_world(&world, state));
     not_inherited(&mut command);
     world.refuse_unless_isolated(&command);
     let output = {
@@ -4370,6 +4382,269 @@ fn a_linked_notes_directory_is_neither_written_into_nor_read() {
     assert_eq!(
         err,
         "ws resume: the notes directory (<ROOT>/state/notes) is not read: it is a link, a junction or another reparse point, which is not followed; the projects are listed without their notes\n"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("not to be read"));
+}
+
+/// `under` (`/`-separated) in the world, in the system's own separators (`mklink` reads a `/`
+/// as the start of an option).
+fn under_world(world: &World, under: &str) -> PathBuf {
+    under
+        .split('/')
+        .fold(world.root.clone(), |path, part| path.join(part))
+}
+
+/// A link to the directory `target` at `link` (both under the world; `target` need not be
+/// there): a symbolic link on Unix, a junction on Windows (which takes no privilege).
+fn directory_link(world: &World, target: &str, link: &str) {
+    let (target, link) = (under_world(world, target), under_world(world, link));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    #[cfg(windows)]
+    {
+        let made = Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .expect("cmd starts");
+        assert!(made.status.success(), "the junction: {made:?}");
+    }
+}
+
+/// Whether `path` itself is a link (on Windows a junction or another reparse point).
+fn is_a_link(path: &Path) -> bool {
+    let meta = path.symlink_metadata().unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+/// The world's state directory (with the fixture's registry) moved to `to`.
+fn move_state(world: &World, to: &str) {
+    let to = under_world(world, to);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::rename(world.root.join("state"), to).unwrap();
+}
+
+/// The owner's decision on #248: a state directory that is a link (a junction on Windows) is
+/// the person's own arrangement and is used. The note and the registry's entry are written
+/// where it leads, the link is left as it is, and a note kept there is read back.
+#[test]
+fn a_linked_state_directory_is_written_through_and_read() {
+    if python().is_none() {
+        return;
+    }
+    let linked = |world: &World| {
+        projects(world);
+        move_state(world, "elsewhere/real-state");
+        directory_link(world, "elsewhere/real-state", "state");
+    };
+    let (world, output) = natively_in(
+        "state-link-w",
+        &linked,
+        &["resume", "alpha", "--note", "mine"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        text_of(&world, &output.stderr)
+    );
+    assert_eq!(text_of(&world, &output.stdout), "Note saved for alpha\n");
+    assert_eq!(text_of(&world, &output.stderr), "");
+    let alpha = session(&world, "home/projects/alpha", "alpha");
+    let real = under_world(&world, "elsewhere/real-state");
+    assert_eq!(
+        std::fs::read_to_string(real.join("notes").join(format!("{alpha}.txt"))).unwrap(),
+        "mine"
+    );
+    let registry = std::fs::read_to_string(real.join("workspaces.json")).unwrap();
+    assert!(registry.contains(&alpha), "{registry}");
+    assert!(is_a_link(&world.root.join("state")), "the link is left");
+
+    let with_note = |world: &World| {
+        linked(world);
+        world.write(
+            &format!(
+                "elsewhere/real-state/notes/{}.txt",
+                session(world, "home/projects/alpha", "alpha")
+            ),
+            "kept there",
+        );
+    };
+    let (world, output) = natively_in("state-link-r", &with_note, &["resume", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text_of(&world, &output.stderr), "");
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let alpha = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["label"] == "alpha")
+        .unwrap();
+    assert_eq!(alpha["note"], "kept there");
+}
+
+/// The owner's decision on #248: a state directory reached through a linked ancestor (a
+/// junction on Windows) is used as well.
+#[test]
+fn a_state_directory_reached_through_a_linked_ancestor_is_written_through() {
+    if python().is_none() {
+        return;
+    }
+    let (world, output) = natively_with_state(
+        "state-via-link",
+        &|world: &World| {
+            projects(world);
+            move_state(world, "elsewhere/kept/state");
+            directory_link(world, "elsewhere/kept", "via");
+        },
+        &["resume", "alpha", "--note", "mine"],
+        "via/state",
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        text_of(&world, &output.stderr)
+    );
+    assert_eq!(text_of(&world, &output.stdout), "Note saved for alpha\n");
+    let alpha = session(&world, "home/projects/alpha", "alpha");
+    let real = under_world(&world, "elsewhere/kept/state");
+    assert_eq!(
+        std::fs::read_to_string(real.join("notes").join(format!("{alpha}.txt"))).unwrap(),
+        "mine"
+    );
+    let registry = std::fs::read_to_string(real.join("workspaces.json")).unwrap();
+    assert!(registry.contains(&alpha), "{registry}");
+}
+
+/// The owner's decision on #248: a state directory that is a link leading nowhere, or that
+/// is not a directory, is refused before the registry is read: nothing is written, and the
+/// link's missing target is not made.
+#[test]
+fn a_state_directory_that_cannot_be_used_is_refused() {
+    if python().is_none() {
+        return;
+    }
+    let (world, output) = natively_in(
+        "state-dangling",
+        &|world: &World| {
+            projects(world);
+            move_state(world, "elsewhere/moved-state");
+            directory_link(world, "elsewhere/nowhere", "state");
+        },
+        &["resume", "alpha", "--note", "mine"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let err = text_of(&world, &output.stderr);
+    assert!(
+        err.starts_with("ws: the state directory (<ROOT>")
+            && err.contains(") leads nowhere that can be used: ")
+            && err.ends_with(". Nothing was written\n"),
+        "{err}"
+    );
+    assert!(!under_world(&world, "elsewhere/nowhere").exists());
+    let moved = under_world(&world, "elsewhere/moved-state");
+    assert!(!moved.join("notes").exists());
+    let registry = std::fs::read_to_string(moved.join("workspaces.json")).unwrap();
+    assert!(
+        !registry.contains(&session(&world, "home/projects/alpha", "alpha")),
+        "{registry}"
+    );
+
+    let (world, output) = natively_in(
+        "state-a-file",
+        &|world: &World| {
+            projects(world);
+            move_state(world, "elsewhere/moved-state");
+            world.write("state", "a file where the state directory would be\n");
+        },
+        &["resume", "alpha", "--note", "mine"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let err = text_of(&world, &output.stderr);
+    assert!(
+        err.starts_with("ws: the state directory (<ROOT>")
+            && err.ends_with(") is not a directory. Nothing was written\n"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.root.join("state")).unwrap(),
+        "a file where the state directory would be\n"
+    );
+}
+
+/// Q.6B on Windows: a notes directory that is a junction cannot send a write elsewhere, and
+/// is not read (a note that is a link needs a privilege there to be made, and is left to the
+/// Unix case, `a_note_is_not_written_through_a_link`).
+#[cfg(windows)]
+#[test]
+fn a_notes_directory_that_is_a_junction_is_neither_written_into_nor_read() {
+    if python().is_none() {
+        return;
+    }
+    let linked = |world: &World| {
+        projects(world);
+        mkdir(world, "elsewhere/notes-elsewhere");
+        world.write(
+            &format!(
+                "elsewhere/notes-elsewhere/{}.txt",
+                session(world, "home/projects/alpha", "alpha")
+            ),
+            "not to be read\n",
+        );
+        directory_link(world, "elsewhere/notes-elsewhere", "state/notes");
+    };
+    let (world, output) = natively_in(
+        "notes-junction-w",
+        &linked,
+        &["resume", "alpha", "--note", "mine"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let err = text_of(&world, &output.stderr);
+    assert!(
+        err.starts_with("ws: the notes directory (<ROOT>")
+            && err.contains(") is a link, a junction or another reparse point")
+            && err.ends_with("Nothing was written\n"),
+        "{err}"
+    );
+    let kept = under_world(
+        &world,
+        &format!(
+            "elsewhere/notes-elsewhere/{}.txt",
+            session(&world, "home/projects/alpha", "alpha")
+        ),
+    );
+    let listed: Vec<_> = std::fs::read_dir(kept.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        listed.len(),
+        1,
+        "nothing written through the junction: {listed:?}"
+    );
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "not to be read\n");
+
+    let (world, output) = natively_in("notes-junction-r", &linked, &["resume", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let err = text_of(&world, &output.stderr);
+    assert!(
+        err.starts_with("ws resume: the notes directory (<ROOT>")
+            && err.contains(
+                ") is not read: it is a link, a junction or another reparse point, which is \
+                 not followed; the projects are listed without their notes"
+            ),
+        "{err}"
     );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("not to be read"));
 }

@@ -430,7 +430,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   unidentifiable, unsearchable, a malformed, multiple or unoffered answer: refused before any
   effect. Notes and the registry: validated before either file changes; a damaged or
   incompatible registry or a name another directory holds refused; a linked note or notes
-  directory refused, never followed or changed; a partial outcome said, no rollback. Its own
+  directory refused, never followed or changed; a linked state directory (or ancestor, or a
+  junction) followed, being the person's own (the owner's decision on #248): where it resolves is
+  the boundary, one leading nowhere refused, and the note and the registry written only while it
+  still resolves there (`notes::still_established`); a partial outcome said, no rollback. Its own
   output keeps the Python's text-mode line endings (`records::show::lines`); what `open` prints
   stays `open`'s. Held to the Python's records (`resume_reference.rs`
   `the_binary_does_as_the_records_say`; the Python side replayed through 0.1.18's forwarding,

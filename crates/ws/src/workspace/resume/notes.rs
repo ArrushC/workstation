@@ -10,19 +10,24 @@
 //!
 //! **Written** (`--note`, Q.6, M3), in this order, and nothing is written until every check
 //! has passed: the project (its session name, a directory, a path the registry can hold,
-//! on Windows inside the workspace boundary); the registry (one this program would not
-//! rewrite, damaged or of another version, is refused, and so is a name another directory
-//! holds); the note's destination (a notes directory or a note that is a link, a junction or
-//! another reparse point, or that is not a directory or a file, is refused). Then the notes
-//! directory is made private (0700) and the note written whole and private (0600), through
-//! a temporary file and a rename; then the registry's entry for the project is written.
-//! When the note is saved and the registry then cannot be written, that partial outcome is
-//! said and the status is 1: the note is not taken back, and the two files are not one
-//! transaction. Nothing here locks the registry (stage 2.6d).
+//! on Windows inside the workspace boundary); the state directory (the owner's decision on
+//! #248: it may be a link or a junction, or be reached through one, and where it resolves
+//! is the boundary; one that leads nowhere or is not a directory is refused); the registry
+//! (one this program would not rewrite, damaged or of another version, is refused, and so
+//! is a name another directory holds); the note's destination (a notes directory or a note
+//! that is a link, a junction or another reparse point, or that is not a directory or a
+//! file, is refused). Then the notes directory is made private (0700), the destination and
+//! the state directory's resolution are checked again, and the note is written whole and
+//! private (0600), through a temporary file and a rename; then, if the state directory
+//! still resolves where it did, the registry's entry for the project is written. When the
+//! note is saved and the registry then is not written, that partial outcome is said and the
+//! status is 1: the note is not taken back, and the two files are not one transaction.
+//! Nothing here locks the registry (stage 2.6d).
 //!
 //! What is checked is checked on paths, a moment before they are used: a link put in place
-//! between the check and the write is not seen. That window is narrow (the notes directory
-//! is the person's own, 0700) and is not closed.
+//! (or the state directory's link pointed elsewhere) between the last check and the write is
+//! not seen. That window is narrow (the state and notes directories are the person's own)
+//! and is not closed: this is no sandbox against the person's own filesystem.
 
 use std::ffi::OsString;
 use std::io::Read as _;
@@ -265,6 +270,71 @@ fn destination_checked(state: &Path, session: &str) -> Result<PathBuf, String> {
     Ok(note)
 }
 
+/// The state directory as it is established for writing (the owner's decision on #248): where
+/// the configured one resolves, links and junctions on the way (it or an ancestor) followed, as
+/// a person may keep `~/.local/state` or the state directory itself elsewhere. Absent, it is
+/// made (as before: the note's and the registry's writes made it); a link that leads nowhere,
+/// a path that cannot be looked at, or anything but a directory is refused. The note and the
+/// registry are written only while the configured directory still resolves to what this
+/// returned (`still_established`).
+fn established_state(configured: &Path) -> Result<PathBuf, String> {
+    match std::fs::symlink_metadata(configured) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(configured).map_err(|error| {
+                format!(
+                    "the state directory ({}) could not be made: {error}",
+                    configured.display()
+                )
+            })?;
+        }
+        Err(error) => {
+            return Err(format!(
+                "the state directory ({}) cannot be looked at: {error}",
+                configured.display()
+            ));
+        }
+        Ok(_) => {}
+    }
+    match std::fs::metadata(configured) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(format!(
+                "the state directory ({}) is not a directory",
+                configured.display()
+            ));
+        }
+        Err(error) => {
+            return Err(format!(
+                "the state directory ({}) leads nowhere that can be used: {error}",
+                configured.display()
+            ));
+        }
+    }
+    discover::resolve(configured).ok_or_else(|| {
+        format!(
+            "the state directory ({}) cannot be resolved",
+            configured.display()
+        )
+    })
+}
+
+/// Whether the configured state directory still resolves to `established`.
+fn still_established(configured: &Path, established: &Path) -> Result<(), String> {
+    match discover::resolve(configured) {
+        Some(now) if now == established => Ok(()),
+        Some(now) => Err(format!(
+            "the state directory ({}) now resolves to {}, not {}",
+            configured.display(),
+            now.display(),
+            established.display()
+        )),
+        None => Err(format!(
+            "the state directory ({}) can no longer be resolved",
+            configured.display()
+        )),
+    }
+}
+
 /// `ws resume [project] --note TEXT`.
 pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
     let refuse = |why: &str| {
@@ -303,10 +373,11 @@ pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
         Ok(state) => state,
         Err(error) => return refuse(&error.to_string()),
     };
-    let registry_file = match registry::file() {
-        Ok(file) => file,
+    let established = match established_state(&state) {
+        Ok(established) => established,
         Err(why) => return refuse(&why),
     };
+    let registry_file = state.join("workspaces.json");
     let recorded = match registry::read(&registry_file).0 {
         registry::Found::Absent => None,
         registry::Found::Whole(registry) => Some(registry),
@@ -340,7 +411,9 @@ pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
             dir.display()
         ));
     }
-    if let Err(why) = destination_checked(&state, &session) {
+    if let Err(why) =
+        destination_checked(&state, &session).and_then(|_| still_established(&state, &established))
+    {
         return refuse(&why);
     }
     if let Err(error) = fs::atomic_write(&note, text.as_bytes(), Some(fs::PRIVATE)) {
@@ -351,7 +424,7 @@ pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
     }
     let label = project.label().to_string_lossy().into_owned();
     // Asked again of the registry as it is when it is written: a name another directory
-    // took after the checks above is not taken over (`registry::record` refuses it too).
+    // took after the checks above is not taken over (`registry::record_also_at` refuses it too).
     let taken = std::cell::Cell::new(false);
     let free = |registry: Option<&registry::Registry>| match registry
         .and_then(|registry| registry.path_of(&session))
@@ -363,9 +436,23 @@ pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
             Err(registry::taken(&session, known, &path))
         }
     };
-    if let Err(why) = registry::record(&session, &path, &also, &free) {
+    // The registry beside the note: only while the state directory still resolves to the one
+    // established above (never a note in one and the registry's entry in another).
+    let recorded = still_established(&state, &established).and_then(|()| {
+        registry::record_also_at(
+            &registry_file,
+            &session,
+            &path,
+            &also,
+            &crate::core::time::now_iso(),
+            &free,
+            &mut |_| {},
+        )
+    });
+    if let Err(why) = recorded {
         let after = if taken.get() {
-            "The note is kept. The name was given to another directory in the registry after              the note's checks, so this project's opening is not recorded"
+            "The note is kept. The name was given to another directory in the registry after \
+             the note's checks, so this project's opening is not recorded"
         } else {
             "The note is kept; once the registry can be written, the same command records it"
         };
@@ -392,5 +479,42 @@ mod tests {
         );
         assert_eq!(universal_newlines("\r\r\n\n"), "\n\n\n");
         assert_eq!(universal_newlines("\u{1f600}\r"), "\u{1f600}\n");
+    }
+
+    /// The note and the registry are written only while the state directory resolves where
+    /// it was established: a link pointed elsewhere, or taken away, in between is seen; an
+    /// absent state directory is made.
+    #[cfg(unix)]
+    #[test]
+    fn the_state_directory_is_held_to_where_it_was_established() {
+        let root = std::env::temp_dir().join(format!(
+            "ws-notes-state-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos())
+        ));
+        // This test's own, made new: one already there is neither used nor removed.
+        std::fs::create_dir(&root).unwrap();
+        let (one, two, link) = (root.join("one"), root.join("two"), root.join("state"));
+        std::fs::create_dir(&one).unwrap();
+        std::fs::create_dir(&two).unwrap();
+        std::os::unix::fs::symlink(&one, &link).unwrap();
+        let established = established_state(&link).unwrap();
+        assert_eq!(established, one.canonicalize().unwrap());
+        assert_eq!(still_established(&link, &established), Ok(()));
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&two, &link).unwrap();
+        let why = still_established(&link, &established).unwrap_err();
+        assert!(why.contains(") now resolves to "), "{why}");
+        std::fs::remove_file(&link).unwrap();
+        let why = still_established(&link, &established).unwrap_err();
+        assert!(why.ends_with(") can no longer be resolved"), "{why}");
+        let absent = root.join("absent").join("state");
+        assert_eq!(
+            established_state(&absent).unwrap(),
+            absent.canonicalize().unwrap()
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
