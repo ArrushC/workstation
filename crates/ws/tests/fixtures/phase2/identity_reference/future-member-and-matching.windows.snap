@@ -1,0 +1,75 @@
+# identity reference: future-member-and-matching
+# CONSTRUCTED records, not historical: the approved `supervisor` member (plan E, M2), which no released program writes. Observations ACTUAL; each section says what was asked, and of whom
+# two finished records (nothing is asked), one with a `supervisor` member; what `runs list <words>` and `runs search` match. `runs search` reads the logs only
+# historical: `runs list supervisor`, `list 4242424242` and `list system` match the record with the member (its text is in what is matched); `search` matches nothing of it; `show` shows no identity
+# approved future (E, M2): L7, M2: the member is left out of what `runs list <words>` and `search` match; `list --json` shows it whole; `show` and `search` unchanged
+# departs (not a native requirement): L7, M2: the identity is left out of ordinary text matching (here: the record with the member is matched by its member's text)
+=== ws "runs" "list" "supervisor" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaa02\t          0   125.5s  with the member job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "4242424242" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaa02\t          0   125.5s  with the member job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "system" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaa02\t          0   125.5s  with the member job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "--json" "supervisor" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "2026-01-02T03:04:05+00:00",\r
+    "id": "20260102-030405-000000-aaaaaaaaaa02",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "with the member",\r
+    "pid": <pid of live>,\r
+    "status": "finished",\r
+    "exit_code": 0,\r
+    "duration": 125.5,\r
+    "ended": "2026-01-01T03:06:10+00:00",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": 4242424242\r
+    }\r
+  }\r
+]\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "job" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaa02\t          0   125.5s  with the member job  <ROOT>/home/projects/alpha\r
+20260101-030405-000000-aaaaaaaaaa01\t          0   125.5s  no member job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "search" "supervisor" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "20260102" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaa02  exit=0  <ROOT>/home/projects/alpha\r
+$ job\r
+\r
+built again
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+2 of 2 as they were written, byte for byte

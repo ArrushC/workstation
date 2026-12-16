@@ -1,0 +1,150 @@
+# identity reference: held-ws-runs-start
+# observations: ACTUAL; each section says what was asked, and of whom
+# a real supervisor: `ws runs start` of the dev build (0.1.18; it writes the record whichever binary reads) held running, its record read, then let go and read again. Its record carries no `supervisor` member: 0.1.18 writes none
+# historical: held: the binary `running`; the Python's `running` list holds it. Finished: its exit code, nothing asked
+# approved future (E, M2): held: `unverified` (a record without the member, L4; a record the new binary writes carries the member and reads `running`). Finished: as now
+# departs (not a native requirement): L4, M2: a live pid without identity evidence is `unverified`, never `running` (the binary's `runs list`/`show`/`search`, and resume's `running` list: natively its `unverified` key)
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+<id 1>\t    running   <n.n>s  held <PYTHON> <ROOT>\\work\\w.py who:child ready linger  <ROOT>\\home\\projects\\alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "latest" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+<id 1>  exit=running  <ROOT>\\home\\projects\\alpha\r
+$ <PYTHON> <ROOT>\\work\\w.py who:child ready linger\r
+\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "--json" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "cwd": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "<id 1>",\r
+    "argv": [\r
+      "<PYTHON>",\r
+      "<ROOT>\\\\work\\\\w.py",\r
+      "who:child",\r
+      "ready",\r
+      "linger"\r
+    ],\r
+    "label": "held",\r
+    "pid": <pid of the held ws>,\r
+    "status": "running"\r
+  }\r
+]\r
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": [\r
+      "<id 1>"\r
+    ]\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+<id 1>  label 'held'  pid_of: a pid  running: running\r
+--- on disk: nothing written, changed or removed
+=== the held ws runs start, its workload told to end, waited for
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws runs: <id 1>\r
+--- changed: state/runs/<id 1>/record.json
+{
+  "cwd": "<ROOT>\\home\\projects\\alpha",
+  "host": "<this host>",
+  "platform": "<this platform, as the Python names it>",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "branch": "main",
+  "dirty": false,
+  "started": "<now, UTC to the second>",
+  "id": "<id 1>",
+  "argv": [
+    "<PYTHON>",
+    "<ROOT>\\work\\w.py",
+    "who:child",
+    "ready",
+    "linger"
+  ],
+  "label": "held",
+  "pid": <pid of the held ws>,
+  "status": "finished",
+  "exit_code": 0,
+  "duration": <seconds, with a fraction>,
+  "ended": "<now, UTC to the second>"
+}
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+<id 1>\t          0   <n.n>s  held <PYTHON> <ROOT>\\work\\w.py who:child ready linger  <ROOT>\\home\\projects\\alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "latest" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+<id 1>  exit=0  <ROOT>\\home\\projects\\alpha\r
+$ <PYTHON> <ROOT>\\work\\w.py who:child ready linger\r
+\r
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+<id 1>  label 'held'  pid_of: a pid  running: not running\r
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+0 of 0 as they were written, byte for byte

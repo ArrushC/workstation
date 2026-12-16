@@ -20,6 +20,8 @@ import json
 import os
 import sys
 
+# UTF-8 whatever the console's code page (a Windows runner's is cp1252), and `\n` alone.
+sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 os.environ["COLUMNS"] = "80"
 os.environ.pop("LINES", None)
 sys.path.insert(0, sys.argv[1])

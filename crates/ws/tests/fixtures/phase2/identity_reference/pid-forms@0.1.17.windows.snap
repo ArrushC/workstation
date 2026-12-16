@@ -1,0 +1,75 @@
+# identity reference: pid-forms
+# observations: ACTUAL; each section says what was asked, and of whom
+# one running record a form of `pid`, each labelled with its form, naming the test's live process or nothing. The binary's pid_of and the Python's refuse every form but a positive integer in range; Linux 4194305 is asked of the system by the binary (ACTUAL: ESRCH) and answered by the seam for the Python (SIMULATED)
+# historical: a refused form: `interrupted` (binary) and not running (Python), nothing asked; the live process's own number: `running`, running
+# approved future (E, M2): the live process's own number: `unverified` (DEPARTS, L4); 4194305: `interrupted`; a refused form: `unknown` if the policy's "malformed -> unknown" covers a legacy record's pid, else `interrupted` as decided under N.4 (stage 2.5)
+# departs (not a native requirement): L4, M2: a live pid without identity evidence is `unverified`, never `running` (the binary's `runs list`/`show`/`search`, and resume's `running` list: natively its `unverified` key)
+# for the owner to decide: whether a legacy record's malformed `pid` reads `unknown` (the approved policy's "malformed") or `interrupted` (N.4, as today): the 14 accepted `pid-*` cases in records_reference show `interrupted` and would change with the first
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260116-030405-000000-aaaaaaaaaa16\t    running     0.0s  pid of the live process job  <ROOT>/home/projects/alpha\r
+20260115-030405-000000-aaaaaaaaaa15\tinterrupted     0.0s  pid 99999999999999999999 job  <ROOT>/home/projects/alpha\r
+20260114-030405-000000-aaaaaaaaaa14\tinterrupted     0.0s  pid 4294967296 job  <ROOT>/home/projects/alpha\r
+20260113-030405-000000-aaaaaaaaaa13\tinterrupted     0.0s  pid {} job  <ROOT>/home/projects/alpha\r
+20260112-030405-000000-aaaaaaaaaa12\tinterrupted     0.0s  pid [] job  <ROOT>/home/projects/alpha\r
+20260111-030405-000000-aaaaaaaaaa11\tinterrupted     0.0s  pid absent job  <ROOT>/home/projects/alpha\r
+20260110-030405-000000-aaaaaaaaaa10\tinterrupted     0.0s  pid 4.2e3 job  <ROOT>/home/projects/alpha\r
+20260109-030405-000000-aaaaaaaaaa09\tinterrupted     0.0s  pid with .9 job  <ROOT>/home/projects/alpha\r
+20260108-030405-000000-aaaaaaaaaa08\tinterrupted     0.0s  pid with .0 job  <ROOT>/home/projects/alpha\r
+20260107-030405-000000-aaaaaaaaaa07\tinterrupted     0.0s  pid as text job  <ROOT>/home/projects/alpha\r
+20260106-030405-000000-aaaaaaaaaa06\tinterrupted     0.0s  pid null job  <ROOT>/home/projects/alpha\r
+20260105-030405-000000-aaaaaaaaaa05\tinterrupted     0.0s  pid false job  <ROOT>/home/projects/alpha\r
+20260104-030405-000000-aaaaaaaaaa04\tinterrupted     0.0s  pid true job  <ROOT>/home/projects/alpha\r
+20260103-030405-000000-aaaaaaaaaa03\tinterrupted     0.0s  pid -4194304 job  <ROOT>/home/projects/alpha\r
+20260102-030405-000000-aaaaaaaaaa02\tinterrupted     0.0s  pid -1 job  <ROOT>/home/projects/alpha\r
+20260101-030405-000000-aaaaaaaaaa01\tinterrupted     0.0s  pid 0 job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": [\r
+      "20260116-030405-000000-aaaaaaaaaa16"\r
+    ]\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260116-030405-000000-aaaaaaaaaa16  label 'pid of the live process'  pid_of: a pid  running: running\r
+20260115-030405-000000-aaaaaaaaaa15  label 'pid 99999999999999999999'  pid_of: None  running: not running\r
+20260114-030405-000000-aaaaaaaaaa14  label 'pid 4294967296'  pid_of: None  running: not running\r
+20260113-030405-000000-aaaaaaaaaa13  label 'pid {}'  pid_of: None  running: not running\r
+20260112-030405-000000-aaaaaaaaaa12  label 'pid []'  pid_of: None  running: not running\r
+20260111-030405-000000-aaaaaaaaaa11  label 'pid absent'  pid_of: None  running: not running\r
+20260110-030405-000000-aaaaaaaaaa10  label 'pid 4.2e3'  pid_of: None  running: not running\r
+20260109-030405-000000-aaaaaaaaaa09  label 'pid with .9'  pid_of: None  running: not running\r
+20260108-030405-000000-aaaaaaaaaa08  label 'pid with .0'  pid_of: None  running: not running\r
+20260107-030405-000000-aaaaaaaaaa07  label 'pid as text'  pid_of: None  running: not running\r
+20260106-030405-000000-aaaaaaaaaa06  label 'pid null'  pid_of: None  running: not running\r
+20260105-030405-000000-aaaaaaaaaa05  label 'pid false'  pid_of: None  running: not running\r
+20260104-030405-000000-aaaaaaaaaa04  label 'pid true'  pid_of: None  running: not running\r
+20260103-030405-000000-aaaaaaaaaa03  label 'pid -4194304'  pid_of: None  running: not running\r
+20260102-030405-000000-aaaaaaaaaa02  label 'pid -1'  pid_of: None  running: not running\r
+20260101-030405-000000-aaaaaaaaaa01  label 'pid 0'  pid_of: None  running: not running\r
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+16 of 16 as they were written, byte for byte

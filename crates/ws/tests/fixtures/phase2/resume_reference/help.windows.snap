@@ -1,0 +1,20 @@
+# ws "resume" "--help"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+usage: ws resume [-h] [--list] [--json] [--note TEXT] [--cd] [--tab] [project]\r
+\r
+Recent projects, unfinished work, notes and failed runs.\r
+\r
+positional arguments:\r
+  project\r
+\r
+options:\r
+  -h, --help   show this help message and exit\r
+  --list\r
+  --json\r
+  --note TEXT  leave a note for this directory or the named project (empty\r
+               clears it)\r
+  --cd\r
+  --tab\r

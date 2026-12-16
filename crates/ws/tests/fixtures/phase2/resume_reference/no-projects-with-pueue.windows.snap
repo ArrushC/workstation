@@ -1,0 +1,13 @@
+# ws "resume"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+No recent projects. Open one with ws open <path>.\r
+\r
+Queued jobs (pueue):\r
+Group "default" (1 parallel): running
+--- started: pueue
+status	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work

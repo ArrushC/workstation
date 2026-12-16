@@ -1,0 +1,33 @@
+# ws "resume" "--cd" "alpha"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 0
+--- stdout
+alpha: <ROOT>\home\projects\alpha  (no kept sessions on Windows; this shell is now in the project)
+--- started: mise
+tasks	ls	--local	--json	NO_COLOR=1	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>\\home\\projects\\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>\\home\\work
+--- hand-back (WS_OUT)
+cd	<ROOT>\home\projects\alpha
+--- changed: state/workspaces.json
+{
+ "version": 1,
+ "workspaces": {
+  "delta-<digits>": {
+   "path": "<ROOT>\\elsewhere\\delta",
+   "opened": "2025-03-01T10:00:00+00:00"
+  },
+  "gamma-<digits>": {
+   "path": "<ROOT>\\home\\projects\\group\\gamma",
+   "opened": "2025-03-05T09:30:00+00:00"
+  },
+  "gone-000000": {
+   "path": "<ROOT>\\elsewhere\\gone",
+   "opened": "2025-03-09T00:00:00+00:00"
+  },
+  "alpha-<digits>": {
+   "path": "<ROOT>\\home\\projects\\alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

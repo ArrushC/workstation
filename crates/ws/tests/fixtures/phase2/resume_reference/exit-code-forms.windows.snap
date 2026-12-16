@@ -1,0 +1,179 @@
+# ws "resume" "--json"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# not a native requirement: L10, M3: the Python counts any exit code but 0, 0.0, false and null as a failure (true, "0", 1.5, "abc", a list, an object and a number beyond any status included); natively only a JSON integer other than 0, within what a process status can be
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\beyond-any-status",\r
+    "label": "beyond-any-status",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-14T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250314-080000-000000-aaaaaaaa0014",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\an-object",\r
+    "label": "an-object",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-13T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250313-080000-000000-aaaaaaaa0013",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\a-list",\r
+    "label": "a-list",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-12T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250312-080000-000000-aaaaaaaa0012",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\negative",\r
+    "label": "negative",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-11T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250311-080000-000000-aaaaaaaa0011",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\absent",\r
+    "label": "absent",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-10T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\null",\r
+    "label": "null",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-09T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\text",\r
+    "label": "text",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-08T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250308-080000-000000-aaaaaaaa0008",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\fraction",\r
+    "label": "fraction",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-07T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250307-080000-000000-aaaaaaaa0007",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\text-zero",\r
+    "label": "text-zero",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-06T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250306-080000-000000-aaaaaaaa0006",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\true",\r
+    "label": "true",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-05T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250305-080000-000000-aaaaaaaa0005",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\false",\r
+    "label": "false",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-04T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\float-zero",\r
+    "label": "float-zero",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-03T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\int-zero",\r
+    "label": "int-zero",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-02T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\int-three",\r
+    "label": "int-three",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2025-03-01T08:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "20250301-080000-000000-aaaaaaaa0001",\r
+    "running": []\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\\home\\projects\\a-list	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\absent	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\an-object	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\beyond-any-status	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\false	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\float-zero	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\fraction	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\int-three	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\int-zero	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\negative	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\null	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\text	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\text-zero	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\true	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work

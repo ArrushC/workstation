@@ -1,0 +1,7 @@
+# ws "resume" "--note"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 2
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+usage: ws resume [-h] [--list] [--json] [--note TEXT] [--cd] [--tab] [project]\r
+ws resume: error: argument --note: expected one argument\r

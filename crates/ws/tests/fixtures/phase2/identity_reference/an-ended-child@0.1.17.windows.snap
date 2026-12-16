@@ -1,0 +1,55 @@
+# identity reference: an-ended-child
+# observations: ACTUAL; each section says what was asked, and of whom
+# a supervisor that is gone: the test's own child, ended (exit 0) and waited for, its handle held so its number is not given on. The binary opens it and waits on it for no time (ACTUAL); the Python asks the system's own tasklist (ACTUAL: a read-only enumeration filtered by the number)
+# historical: the binary `interrupted`; the Python not running
+# approved future (E, M2): `interrupted`
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaa01\tinterrupted     0.0s  its supervisor ended job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "latest" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaa01  exit=interrupted  <ROOT>/home/projects/alpha\r
+$ job\r
+\r
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam; the system's own tasklist, ACTUAL: a read-only enumeration filtered by pid, of the test's own children only)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaa01  label 'its supervisor ended'  pid_of: a pid  running: not running\r
+--- on disk: nothing written, changed or removed
+=== the system's own view of the test's processes (ACTUAL: through the handles the test holds; nothing signalled)
+ended: through the child's own handle, which the test has held since it made it
+  creation time (GetProcessTimes, 100 ns since 1601): the one read when the test made it; later than this test's own: yes; the same when read again: yes
+  exit time: set, not before its creation
+  WaitForSingleObject(handle, 0): WAIT_OBJECT_0: it has ended
+  GetExitCodeProcess: 0
+=== the records the fixture wrote, after every reader
+1 of 1 as they were written, byte for byte

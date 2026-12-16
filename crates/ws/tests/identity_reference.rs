@@ -2686,7 +2686,10 @@ fn the_records_are_the_ones_that_were_written() {
     // Windows: none yet. Written on a runner under `WS_BLESS_IDENTITY_REFERENCE=1` (with
     // `WS_REFERENCE_WS_0_1_17` set for 0.1.17's own), then pinned here as
     // `Some((count, "digest"))`: the count and digest this test prints when it fails.
-    const WINDOWS_RECORDS: Option<(usize, &str)> = None;
+    const WINDOWS_RECORDS: Option<(usize, &str)> = Some((
+        28,
+        "ab9081bc679835391878275ffe1beded5df87cb86944dcec7b37576839d4da02",
+    ));
     if blessing() {
         return;
     }
@@ -2826,9 +2829,11 @@ fn a_record_says_what_it_is() {
 /// cases' headers that rely on them are to be read again.
 #[test]
 fn what_is_not_observed_is_read_from_the_sources() {
+    // (A Windows checkout may end each line with a carriage return: read as `\n`.)
     let read = |path: &str| {
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
             .unwrap_or_else(|error| panic!("{path}: {error}"))
+            .replace("\r\n", "\n")
     };
     let live = read("src/records/live.rs");
     for line in [
@@ -3175,8 +3180,8 @@ fn the_accepted_corpus_is_as_plan_e_counts_it() {
         "the transcripts showing a run record written: {written:#?}"
     );
     // Step 0b's own `resume` records: by the same rule, a record from before computed
-    // `running` only in `running-jobs` (each system's), whose header marks it under L4 and
-    // L5; none writes a run record. (`running-jobs-lines` shows the same as a count,
+    // `running` only in `running-jobs` (each system's), whose header marks it under L4 (and
+    // L5 on Linux, where a denied answer is simulated); none writes a run record. (`running-jobs-lines` shows the same as a count,
     // `jobs=N`, which the rule does not read; it is marked alike.)
     let mut new_running = BTreeSet::new();
     for (path, text) in &step0b {
@@ -3186,7 +3191,7 @@ fn the_accepted_corpus_is_as_plan_e_counts_it() {
             assert!(
                 text.lines()
                     .take_while(|line| line.starts_with('#'))
-                    .any(|line| line.starts_with("# not a native requirement: L4, L5, M2")),
+                    .any(|line| line.starts_with("# not a native requirement: L4")),
                 "{path}: computed `running` and not marked under L4"
             );
             new_running.insert(case_of(path));

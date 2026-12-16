@@ -2382,14 +2382,20 @@ fn the_records_are_the_ones_the_python_wrote() {
         .collect();
     assert_eq!(
         manifest(transcripts),
-        (0, "UNFROZEN".to_string()),
+        (
+            209,
+            "60a188a472227a51d0550c3faa1e74b1a2dc5d8a645b326b7d8c00202327e50c".to_string()
+        ),
         "a transcript of the Python's resume was added, removed or changed"
     );
     let parser =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/resume_args.json");
     assert_eq!(
         manifest(vec![parser]),
-        (1, "UNFROZEN".to_string()),
+        (
+            1,
+            "d5580056761d844fd73acd9216d5ce69f94c95d4dca06780f996230cd8fd2d16".to_string()
+        ),
         "the parser record was changed"
     );
 }
