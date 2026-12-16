@@ -30,6 +30,30 @@ pub const NATIVE_ENV: &str = "WS_NATIVE";
 pub const HAND_OFF_ENV: &[&str] = &[SELF_ENV, NATIVE_ENV, DEPTH_ENV];
 
 pub fn to_python(args: &[OsString]) -> ExitCode {
+    hand_to_python(args, None)
+}
+
+/// `to_python` for a command this binary runs itself, handed to the Python as a release
+/// that forwarded it did (the debug build's `WS_DEBUG_FORWARD`, `cli::forwarded_for_a_test`):
+/// left out of the commands the Python is told this binary runs (`NATIVE_ENV`), as it was
+/// left out of that release's, so the Python runs it rather than handing it straight back.
+pub fn to_python_as_forwarded(args: &[OsString]) -> ExitCode {
+    let command = args.first().and_then(|first| first.to_str()).unwrap_or("");
+    hand_to_python(args, Some(command))
+}
+
+/// The commands and routes this binary tells the Python it runs (`NATIVE_ENV`), less
+/// `except`.
+pub fn native_listed(except: Option<&str>) -> String {
+    [crate::cli::NATIVE, crate::cli::ROUTES]
+        .concat()
+        .into_iter()
+        .filter(|name| Some(*name) != except)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn hand_to_python(args: &[OsString], except: Option<&str>) -> ExitCode {
     let depth = std::env::var(DEPTH_ENV)
         .ok()
         .and_then(|d| d.parse::<u32>().ok())
@@ -66,10 +90,7 @@ pub fn to_python(args: &[OsString]) -> ExitCode {
         .arg(&script)
         .args(args)
         .env(DEPTH_ENV, (depth + 1).to_string())
-        .env(
-            NATIVE_ENV,
-            [crate::cli::NATIVE, crate::cli::ROUTES].concat().join(","),
-        );
+        .env(NATIVE_ENV, native_listed(except));
     if let Ok(me) = std::env::current_exe() {
         command.env(SELF_ENV, me);
     }
@@ -115,6 +136,17 @@ mod tests {
     /// No home is an error with its own words, not a lookup elsewhere. (Formerly a test of
     /// the binary with `HOME` unset; the one command still handed over, `resume`, is
     /// started by a test only from a closed world, which has a home.)
+    /// What the Python is told this binary runs: every command and route, and for a command
+    /// handed over as a forwarding release handed it, every one but that.
+    #[test]
+    fn a_command_handed_over_is_not_listed_as_this_binarys() {
+        let all = [crate::cli::NATIVE, crate::cli::ROUTES].concat().join(",");
+        assert_eq!(native_listed(None), all);
+        let without = native_listed(Some("resume"));
+        assert!(all.contains(",resume,") && !without.split(',').any(|n| n == "resume"));
+        assert_eq!(without.split(',').count() + 1, all.split(',').count());
+    }
+
     #[test]
     fn a_checkout_that_cannot_be_found_is_an_error_not_a_lookup() {
         let unset = || anyhow::bail!("HOME is not set");

@@ -397,7 +397,9 @@ fn the_forward_list_is_exactly_this() {
     assert_eq!(ws::cli::ROUTES, ["palette", "_preview", "usage"]);
 }
 
-/// The Python hands back only what this binary says it runs itself.
+/// The Python hands back only what this binary says it runs itself; and the command handed
+/// over (here `resume`, which this binary runs itself and the debug build hands over as
+/// 0.1.18 did) is not among them, or a real Python would hand it straight back.
 #[test]
 fn forwarding_names_the_native_commands() {
     let world = forwarding_world("native-env");
@@ -406,10 +408,15 @@ fn forwarding_names_the_native_commands() {
     let out = run_in(&world, &mut command);
     assert_eq!(out.status.code(), Some(97), "{}", text(&out.stderr));
     let call = trap_calls(&world).pop().unwrap();
+    let listed: Vec<&str> = ws::cli::NATIVE
+        .iter()
+        .copied()
+        .filter(|name| *name != "resume")
+        .collect();
     assert!(
         call.ends_with(&format!(
             "\tWS_NATIVE={},palette,_preview,usage",
-            ws::cli::NATIVE.join(",")
+            listed.join(",")
         )),
         "{call}"
     );

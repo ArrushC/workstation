@@ -53,8 +53,9 @@ pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
 pub const FORWARDED: &[&str] = &[];
 
 /// Debug builds only (the tests' builds): `WS_DEBUG_FORWARD` names one command that is
-/// handed to the Python as a release that still forwarded it handed it, so that the
-/// forwarding kept until stage 2.7 stays tested with nothing left to forward. A released
+/// handed to the Python as a release that still forwarded it handed it (left out of the
+/// commands the Python is told this binary runs, `forward::to_python_as_forwarded`), so that
+/// the forwarding kept until stage 2.7 stays tested with nothing left to forward. A released
 /// binary forwards exactly `FORWARDED`.
 fn forwarded_for_a_test(first: &str) -> bool {
     #[cfg(debug_assertions)]
@@ -89,7 +90,7 @@ Use ws <command> --help for details. Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still wo
 pub fn main(args: Vec<OsString>) -> ExitCode {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or("");
     if forwarded_for_a_test(first) {
-        return forward::to_python(&args);
+        return forward::to_python_as_forwarded(&args);
     }
     match first {
         // `ws backup`'s own step between mise and restic: internal, run by mise, and
