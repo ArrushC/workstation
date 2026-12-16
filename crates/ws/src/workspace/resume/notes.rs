@@ -8,10 +8,31 @@
 //! be read or is not UTF-8 is not shown. Each of those is said on stderr and the project is
 //! listed without its note.
 //!
-//! (Writing a note is the next step's.)
+//! **Written** (`--note`, Q.6, M3), in this order, and nothing is written until every check
+//! has passed: the project (its session name, a directory, a path the registry can hold,
+//! on Windows inside the workspace boundary); the registry (one this program would not
+//! rewrite, damaged or of another version, is refused, and so is a name another directory
+//! holds); the note's destination (a notes directory or a note that is a link, a junction or
+//! another reparse point, or that is not a directory or a file, is refused). Then the notes
+//! directory is made private (0700) and the note written whole and private (0600), through
+//! a temporary file and a rename; then the registry's entry for the project is written.
+//! When the note is saved and the registry then cannot be written, that partial outcome is
+//! said and the status is 1: the note is not taken back, and the two files are not one
+//! transaction. Nothing here locks the registry (stage 2.6d).
+//!
+//! What is checked is checked on paths, a moment before they are used: a link put in place
+//! between the check and the write is not seen. That window is narrow (the notes directory
+//! is the person's own, 0700) and is not closed.
 
+use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use crate::core::{fs, term};
+use crate::workspace::discover::{self, Project};
+use crate::workspace::open::{self, Resolved};
+use crate::workspace::{identity, registry};
 
 /// The directory notes are kept in.
 pub fn directory(state: &Path) -> PathBuf {
@@ -135,6 +156,210 @@ fn open_unfollowed(path: &Path) -> std::io::Result<std::fs::File> {
 /// Python's universal newlines: `\r\n` and a lone `\r` are each `\n`.
 pub fn universal_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The project `--note` is for: the one `word` names (as `ws open` resolves a word), or with
+/// no word the worktree around the current directory, else the directory itself. `asked`:
+/// the word, when it named a directory (the form asked for matters on Windows).
+fn project_for(
+    word: Option<&str>,
+    prefs: &toml::Table,
+) -> Result<Option<(Project, Option<OsString>)>, String> {
+    let word = match word.filter(|word| !word.is_empty()) {
+        Some(word) => word.to_string(),
+        None => {
+            let here = std::env::current_dir()
+                .map_err(|error| format!("the current directory cannot be read: {error}"))?;
+            let at = discover::toplevel(&here).unwrap_or(here);
+            match at.to_str() {
+                Some(text) => text.to_string(),
+                None => {
+                    return Err(format!(
+                        "{} is not a Unicode path: a note cannot be recorded for it",
+                        at.display()
+                    ));
+                }
+            }
+        }
+    };
+    let projects = open::named(discover::discover(prefs))?;
+    match open::resolve(&word, &projects) {
+        Resolved::One(project) => {
+            let as_path = if word.starts_with('~') {
+                discover::expand(&word)
+            } else {
+                PathBuf::from(&word)
+            };
+            let asked = as_path.is_dir().then(|| OsString::from(&word));
+            Ok(Some((project, asked)))
+        }
+        Resolved::Among(_) => Ok(None),
+    }
+}
+
+/// Other text the registry holds for `session` that is established to be this same
+/// directory (recorded through a link to it, say): such an entry is this directory's own.
+fn also(registry: Option<&registry::Registry>, session: &str, path: &str) -> Vec<String> {
+    let Some(recorded) = registry.and_then(|registry| registry.path_of(session).flatten()) else {
+        return Vec::new();
+    };
+    let other = Path::new(recorded);
+    let same = recorded != path
+        && other.is_dir()
+        && discover::resolve_loosely(other) == discover::resolve_loosely(Path::new(path));
+    if same {
+        vec![recorded.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Where the note goes, checked: the notes directory and the note itself, each not a link,
+/// a junction or another reparse point, and each what it should be when it is there.
+fn destination_checked(state: &Path, session: &str) -> Result<PathBuf, String> {
+    let dir = directory(state);
+    match std::fs::symlink_metadata(&dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "the notes directory ({}) cannot be looked at: {error}",
+                dir.display()
+            ));
+        }
+        Ok(meta) if is_linked(&meta) => {
+            return Err(format!(
+                "the notes directory ({}) is a link, a junction or another reparse point: a \
+                 note is not written through one",
+                dir.display()
+            ));
+        }
+        Ok(meta) if !meta.is_dir() => {
+            return Err(format!(
+                "the notes directory ({}) is not a directory",
+                dir.display()
+            ));
+        }
+        Ok(_) => {}
+    }
+    let note = file(state, session);
+    match std::fs::symlink_metadata(&note) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "the note ({}) cannot be looked at: {error}",
+                note.display()
+            ));
+        }
+        Ok(meta) if is_linked(&meta) => {
+            return Err(format!(
+                "the note ({}) is a link, a junction or another reparse point: it is not \
+                 written through, replaced or removed",
+                note.display()
+            ));
+        }
+        Ok(meta) if !meta.is_file() => {
+            return Err(format!("the note ({}) is not a file", note.display()));
+        }
+        Ok(_) => {}
+    }
+    Ok(note)
+}
+
+/// `ws resume [project] --note TEXT`.
+pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
+    let refuse = |why: &str| {
+        term::fail(&format!("{why}. Nothing was written"));
+        ExitCode::FAILURE
+    };
+    let (project, asked) = match project_for(word, prefs) {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            term::fail("project not found or ambiguous; give its path");
+            return ExitCode::from(2);
+        }
+        Err(why) => return refuse(&why),
+    };
+    // The project: its name, its directory, a path the registry can hold, the boundary.
+    let session = match identity::of(&project) {
+        Ok(session) => session,
+        Err(why) => return refuse(&why),
+    };
+    let Some(path) = project.path.to_str().map(str::to_string) else {
+        return refuse(&format!(
+            "{} is not a Unicode path: it cannot be recorded faithfully",
+            project.path.display()
+        ));
+    };
+    let resolved = discover::resolve_loosely(&project.path);
+    if let Err(why) = identity::established_for_open(asked.as_deref(), &project.path, &resolved) {
+        return refuse(&why);
+    }
+    if !project.path.is_dir() {
+        return refuse(&format!("{path} is not a directory"));
+    }
+    // The registry: one this program would not rewrite is refused before anything is
+    // written, and so is a name another directory holds.
+    let state = match crate::core::paths::state_dir() {
+        Ok(state) => state,
+        Err(error) => return refuse(&error.to_string()),
+    };
+    let registry_file = match registry::file() {
+        Ok(file) => file,
+        Err(why) => return refuse(&why),
+    };
+    let recorded = match registry::read(&registry_file).0 {
+        registry::Found::Absent => None,
+        registry::Found::Whole(registry) => Some(registry),
+        registry::Found::Refused(why) => {
+            return refuse(&format!(
+                "the workspace registry ({}) is not one this program rewrites ({why}), and a \
+                 note is recorded there as the project's opening: put it right or move it \
+                 away yourself",
+                registry_file.display()
+            ));
+        }
+    };
+    let also = also(recorded.as_ref(), &session, &path);
+    if let Some(registry) = &recorded {
+        match registry.path_of(&session) {
+            None => {}
+            Some(Some(known)) if known == path || also.iter().any(|same| same == known) => {}
+            Some(known) => return refuse(&registry::taken(&session, known, &path)),
+        }
+    }
+    // The destination.
+    let note = match destination_checked(&state, &session) {
+        Ok(note) => note,
+        Err(why) => return refuse(&why),
+    };
+    // Written: the directory private, then the note whole and private.
+    let dir = directory(&state);
+    if let Err(error) = fs::private_dir(&dir) {
+        return refuse(&format!(
+            "the notes directory ({}) could not be made: {error}",
+            dir.display()
+        ));
+    }
+    if let Err(why) = destination_checked(&state, &session) {
+        return refuse(&why);
+    }
+    if let Err(error) = fs::atomic_write(&note, text.as_bytes(), Some(fs::PRIVATE)) {
+        return refuse(&format!(
+            "the note ({}) could not be written: {error}",
+            note.display()
+        ));
+    }
+    let label = project.label().to_string_lossy().into_owned();
+    if let Err(why) = registry::record(&session, &path, &also, &|_| Ok(())) {
+        term::fail(&format!(
+            "the note for {label} was saved ({}), and the workspace registry could not be \
+             updated: {why}. The note is kept; run the same command again to record it",
+            note.display()
+        ));
+        return ExitCode::FAILURE;
+    }
+    println!("Note saved for {label}");
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]

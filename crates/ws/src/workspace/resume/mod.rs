@@ -3,7 +3,8 @@
 //!
 //! What is asked, in the Python's order of precedence (`resume.main`, plan section D):
 //!
-//! - `--note TEXT`: a note (the next step's).
+//! - `--note TEXT`: a note for the named project, else the worktree around the current
+//!   directory, else the directory (`notes::save`).
 //! - a project: opened as `ws open [--cd] [--tab] -- <project>` opens it, in this process
 //!   (`open::run_with`): one resolution, by `ws open`'s rules.
 //! - otherwise the rows (`rows`): `--json`, or the lines and then pueue's queue (the
@@ -14,7 +15,7 @@
 //!
 //! - `args`: the command line, as the Python's parser reads it.
 //! - `rows`: what is listed, as lines and as JSON.
-//! - `notes`: reading notes.
+//! - `notes`: reading and writing notes.
 
 pub mod args;
 pub mod notes;
@@ -25,7 +26,7 @@ use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::core::{process, term};
+use crate::core::process;
 use crate::palette::catalog::write_out;
 use crate::workspace::{discover, open};
 
@@ -62,11 +63,8 @@ pub fn asked(words: &[OsString]) -> Asked {
 pub fn run(resume: &args::Resume) -> ExitCode {
     // Read once an invocation, and said once when it cannot be (Q.7).
     let prefs = discover::load_prefs();
-    if resume.note.is_some() {
-        // (Not reached by a released binary, which forwards `resume` until it is routed
-        // natively; writing a note is the next step's.)
-        term::fail("ws resume --note: not native yet");
-        return ExitCode::from(70);
+    if let Some(text) = &resume.note {
+        return notes::save(resume.project.as_deref(), text, &prefs);
     }
     if let Some(project) = resume.project.as_deref().filter(|word| !word.is_empty()) {
         // As `ws open [--cd] [--tab] -- <project>` opens it: the word whole, a word that
