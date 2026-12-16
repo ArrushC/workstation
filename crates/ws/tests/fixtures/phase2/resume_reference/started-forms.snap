@@ -1,0 +1,94 @@
+# ws "resume" "--json"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# for the owner to decide: how a `started` or `opened` that is not a UTC time in the Python's form is compared: the Python compares the texts (so "yesterday" is later than any date, and an offset is not taken into account); proposed: kept as the Python does it, since the values are shown as they are
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/words",
+    "label": "words",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "yesterday",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/newer",
+    "label": "newer",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2025-04-01T00:00:00+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/an-offset",
+    "label": "an-offset",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2025-03-10T08:00:00-05:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/a-number",
+    "label": "a-number",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2025-03-03T03:03:03+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/absent",
+    "label": "absent",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2025-03-03T03:03:03+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/empty",
+    "label": "empty",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2025-03-03T03:03:03+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/older",
+    "label": "older",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2025-03-03T03:03:03+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/a-number	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/absent	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/an-offset	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/empty	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/newer	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/older	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/words	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work

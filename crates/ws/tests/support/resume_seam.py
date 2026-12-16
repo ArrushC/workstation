@@ -1,0 +1,118 @@
+"""The observation seam of tests/resume_reference.rs (stage 2.6b, step 0).
+
+The ws binary starts this in place of `ws.py` (`WS_FORWARD_SCRIPT`) for the cases that need
+one of the three things below; it then runs the Python's own entry point (`wslib.cli.main`)
+with the arguments the binary gave, exactly as `ws.py` does. Nothing of the implementation
+is replaced but these three points, each only when the world asks for it (a file at the
+world's root):
+
+- `tty`: the Python is told a person is at a terminal (`core.interactive`), which a test
+  cannot otherwise give it. Everything after "is a person there?" is its own code.
+- `liveness`: the Python's `os.kill` (its question "is this pid alive?") is watched, and
+  DEFAULT-DENY: every call is written to `fake/os.kill.asked`; a pid listed `real` (a
+  process of the test's own) is passed to the system with signal 0 only; a pid listed with
+  an answer (`no-such-process`, `not-permitted`, `invalid`) gets that answer without the
+  system being asked (simulated); any other pid, or any other signal, is refused without
+  the system being asked: `work/seam-refused` is written and the call raises, so the test
+  fails. No unrelated process is ever asked about.
+- `between`: once the picker (`ui.fzf`) has answered and before its answer is used, the
+  steps listed are made to the world (a directory moved away, made, replaced by a file or
+  by a link): what happens to a directory between the list and the pick. Each step is
+  confined to the world, and what was done is written to `fake/between.done`.
+"""
+import errno
+import os
+import sys
+
+WORK = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(WORK)
+SCRIPTS = os.path.join(ROOT, "home", ".config", "mise", "scripts", "ws")
+sys.path.insert(0, SCRIPTS)
+sys.argv[0] = os.path.join(SCRIPTS, "ws.py")
+
+from wslib import cli, core, ui  # noqa: E402
+
+
+def at(*parts):
+    return os.path.join(ROOT, *parts)
+
+
+def inside(relative):
+    """A path under the world, never outside it."""
+    path = os.path.normpath(at(*relative.split("/")))
+    if os.path.commonpath([path, ROOT]) != ROOT or path == ROOT:
+        raise SystemExit(f"resume_seam: {relative!r} is not inside the world")
+    return path
+
+
+if os.path.exists(at("tty")):
+    core.interactive = lambda: True
+
+if os.path.exists(at("liveness")):
+    REAL, ANSWERS = set(), {}
+    with open(at("liveness"), encoding="utf-8") as listed:
+        for line in listed:
+            if line.strip():
+                pid, answer = line.split()
+                if answer == "real":
+                    REAL.add(pid)
+                else:
+                    ANSWERS[pid] = answer
+    SYSTEM_KILL = os.kill
+
+    def kill(pid, sig):
+        key, signal_number = str(pid), int(sig)
+        if signal_number == 0 and key in REAL:
+            how = "asked of the system (a process of the test's own)"
+        elif signal_number == 0 and key in ANSWERS:
+            how = f"answered by the test, simulated: {ANSWERS[key]}"
+        else:
+            how = "refused by the seam: the system was not asked"
+        with open(at("fake", "os.kill.asked"), "a", encoding="utf-8") as said:
+            said.write(f"os.kill({pid!r}, {signal_number!r}): {how}\n")
+        if how.startswith("refused"):
+            with open(at("work", "seam-refused"), "a", encoding="utf-8") as refused:
+                refused.write(f"os.kill({pid!r}, {signal_number!r})\n")
+            raise RuntimeError("resume_seam: a liveness question about a process that is not the test's")
+        if key in REAL:
+            return SYSTEM_KILL(pid, 0)
+        answer = ANSWERS[key]
+        if answer == "no-such-process":
+            raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH))
+        if answer == "not-permitted":
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+        if answer == "invalid":
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+        return None
+
+    os.kill = kill
+
+if os.path.exists(at("between")):
+    with open(at("between"), encoding="utf-8") as listed:
+        STEPS = [line.rstrip("\n").split("\t") for line in listed if line.strip()]
+    PICKER = ui.fzf
+
+    def fzf(*args, **kwargs):
+        pick = PICKER(*args, **kwargs)
+        done = []
+        for step in STEPS:
+            what, path = step[0], inside(step[1])
+            if what == "move-away":
+                os.rename(path, inside(step[2]))
+            elif what == "make-dir":
+                os.makedirs(path)
+            elif what == "make-file":
+                with open(path, "x", encoding="utf-8") as made:
+                    made.write("a file\n")
+            elif what == "make-link":
+                os.symlink(inside(step[2]), path, target_is_directory=True)
+            else:
+                raise SystemExit(f"resume_seam: no step {what!r}")
+            done.append("\t".join(step))
+        with open(at("fake", "between.done"), "a", encoding="utf-8") as said:
+            said.write("".join(line + "\n" for line in done))
+        return pick
+
+    ui.fzf = fzf
+
+sys.exit(cli.main(sys.argv[1:]))

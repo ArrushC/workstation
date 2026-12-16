@@ -1,0 +1,35 @@
+# ws "resume" "faraway"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 0
+--- stdout
+creating away-<digits> in <ROOT>/elsewhere/far/away: a herdr-core shell (ctrl+\ detaches; it keeps running)
+--- started: hc
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+run	--bg	--keep	--no-parent	--json	--name	away-<digits>	--cwd	<ROOT>/elsewhere/far/away	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+attach	--history	1000	t9	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/elsewhere/far/away
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+query	--	faraway	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "delta-<digits>": {
+   "path": "<ROOT>/elsewhere/delta",
+   "opened": "2025-03-01T10:00:00+00:00"
+  },
+  "gamma-<digits>": {
+   "path": "<ROOT>/home/projects/group/gamma",
+   "opened": "2025-03-05T09:30:00+00:00"
+  },
+  "gone-000000": {
+   "path": "<ROOT>/elsewhere/gone",
+   "opened": "2025-03-09T00:00:00+00:00"
+  },
+  "away-<digits>": {
+   "path": "<ROOT>/elsewhere/far/away",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

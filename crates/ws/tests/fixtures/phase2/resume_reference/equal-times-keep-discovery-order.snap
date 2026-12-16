@@ -1,0 +1,69 @@
+# ws "resume" "--json"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/elsewhere/e",
+    "label": "e",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/elsewhere/d",
+    "label": "d",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/elsewhere/c",
+    "label": "c",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/a",
+    "label": "a",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/b",
+    "label": "b",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  }
+]
+--- started: git
+-C	<ROOT>/elsewhere/e	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/d	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/c	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/a	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/b	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work

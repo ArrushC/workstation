@@ -1,0 +1,8 @@
+# ws "resume" "--json"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# not a native requirement: L9, M3: the Python stops with a traceback; natively the listing goes on without what could not be read, it is said on stderr, and no byte is changed
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+AttributeError: (the interpreter's own wording)

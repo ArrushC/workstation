@@ -1,0 +1,5 @@
+# ws "resume" "alpha"
+# through: the Python alone (ws.py), with no ws binary behind it
+exit: 127
+--- stderr
+ws: ws open is the ws program's now, and the one that started this (<ROOT>/bin/old-ws) is too old to have it: mise -C ~ run update brings it up to date
