@@ -851,6 +851,11 @@ fn read_action(entry: &toml::Table, problems: &mut Vec<String>) -> Option<Action
     ok.then_some(action)
 }
 
+/// `run_within`'s first pause before asking again whether the child has ended, and the
+/// longest it grows to.
+const FIRST_PAUSE: Duration = Duration::from_micros(100);
+const LONGEST_PAUSE: Duration = Duration::from_millis(5);
+
 /// What a program printed and how it ended, when it was given a limit.
 pub(crate) struct Ran {
     pub(crate) code: i32,
@@ -913,10 +918,19 @@ pub(crate) fn run_within(mut command: Command, program: &str, limit: Duration) -
         out: String::new(),
         err: format!("timed out after {}s", TASKS_LIMIT.as_secs()),
     };
+    // Whether the child has ended, asked again after a pause that starts short and doubles
+    // up to 5 ms: a program that ends in a millisecond (git asked about a project) is seen
+    // ending within a fraction of one, not after a whole 5 ms pause, and one that runs long is
+    // asked no more often than before. Never past the deadline; never a busy wait. Only the
+    // child's own end counts: its output reaching its end says nothing about that.
+    let mut pause = FIRST_PAUSE;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
+                pause = (pause * 2).min(LONGEST_PAUSE);
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -1308,6 +1322,152 @@ impl Catalogue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The variable that makes this test binary a workload for `run_within`'s tests
+    /// (`run_within_workload`).
+    const WORKLOAD: &str = "WS_TEST_RUN_WITHIN_WORKLOAD";
+
+    /// This test binary again, as the workload `kind`, for `run_within_workload` alone.
+    fn workload(kind: &str) -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "palette::catalog::tests::run_within_workload",
+                "--nocapture",
+                "--test-threads=1",
+                "--quiet",
+            ])
+            .env(WORKLOAD, kind);
+        command
+    }
+
+    /// Not a test of its own: the workload `run_within`'s tests start (this test binary,
+    /// run again for this test alone with `WORKLOAD` set), each kind of which ends by itself
+    /// within six seconds. Without `WORKLOAD`, nothing.
+    #[test]
+    fn run_within_workload() {
+        use std::io::Write as _;
+        let Ok(kind) = std::env::var(WORKLOAD) else {
+            return;
+        };
+        let pause = || std::thread::sleep(Duration::from_secs(6));
+        match kind.as_str() {
+            "says" => {
+                let _ = std::io::stdout().write_all(b"<out>");
+                let _ = std::io::stderr().write_all(b"<err>");
+            }
+            "fails" => std::process::exit(3),
+            "silent" => pause(),
+            "floods" => {
+                // More than a pipe holds, on each: read one after the other, this would stop.
+                let _ = std::io::stderr().write_all(&vec![b'#'; 300_000]);
+                let _ = std::io::stdout().write_all(&vec![b'#'; 300_000]);
+            }
+            "leaves-a-descendant" => {
+                // The descendant (silent: six seconds) holds this one's output open.
+                let _ = workload("silent")
+                    .stdout(Stdio::inherit())
+                    .stderr(Stdio::inherit())
+                    .spawn();
+            }
+            _ => std::process::exit(2),
+        }
+        let _ = std::io::stdout().flush();
+        std::process::exit(0);
+    }
+
+    fn timed(kind: &str, limit: Duration) -> (Ran, Duration) {
+        let started = Instant::now();
+        let ran = run_within(workload(kind), "the workload", limit);
+        (ran, started.elapsed())
+    }
+
+    /// `run_within` (the owner's decision 2 on #248 made its waiting prompt and changed
+    /// nothing else): what a program said and how it ended, once it has ended, without
+    /// waiting out the limit.
+    #[test]
+    fn a_program_that_ends_is_seen_ending_with_what_it_said() {
+        let (ran, took) = timed("says", Duration::from_secs(20));
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        // (The test harness's own first line comes before it.)
+        assert!(ran.out.ends_with("<out>"), "{:?}", ran.out);
+        assert!(ran.err.contains("<err>"), "{:?}", ran.err);
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        let (ran, _) = timed("fails", Duration::from_secs(20));
+        assert_eq!(ran.code, 3, "{}", ran.err);
+    }
+
+    #[test]
+    fn a_silent_program_past_its_limit_is_stopped() {
+        let (ran, took) = timed("silent", Duration::from_secs(1));
+        assert_eq!(ran.code, 124);
+        assert_eq!(ran.out, "");
+        assert_eq!(ran.err, "timed out after 20s");
+        assert!(
+            took >= Duration::from_secs(1) && took < Duration::from_secs(4),
+            "{took:?}"
+        );
+    }
+
+    #[test]
+    fn both_outputs_are_read_as_they_come() {
+        let (ran, _) = timed("floods", Duration::from_secs(20));
+        assert_eq!(ran.code, 0, "{}", ran.err.len());
+        assert_eq!(ran.out.bytes().filter(|b| *b == b'#').count(), 300_000);
+        assert_eq!(ran.err.bytes().filter(|b| *b == b'#').count(), 300_000);
+    }
+
+    /// A descendant that keeps the program's output open does not hold `run_within` past the
+    /// limit: the program has ended, its output has not, and that is a timeout.
+    #[test]
+    fn a_descendant_holding_the_output_does_not_outlast_the_limit() {
+        let (ran, took) = timed("leaves-a-descendant", Duration::from_secs(1));
+        assert_eq!(ran.code, 124);
+        assert!(
+            took >= Duration::from_secs(1) && took < Duration::from_secs(4),
+            "{took:?}"
+        );
+    }
+
+    /// The end of a program's output is not its end: one that closes its output and goes on
+    /// running is still running, and is stopped at the limit.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_closes_its_output_is_still_running() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exec >&- 2>&-; sleep 6"]);
+        let started = Instant::now();
+        let ran = run_within(command, "/bin/sh", Duration::from_secs(1));
+        let took = started.elapsed();
+        assert_eq!(ran.code, 124);
+        assert!(
+            took >= Duration::from_secs(1) && took < Duration::from_secs(4),
+            "{took:?}"
+        );
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_127() {
+        let missing =
+            std::env::temp_dir().join(format!("ws-test-no-such-program-{}", std::process::id()));
+        assert!(!missing.exists());
+        let program = missing.to_string_lossy().into_owned();
+        let ran = run_within(Command::new(&missing), &program, Duration::from_secs(5));
+        assert_eq!(ran.code, 127);
+        assert_eq!(ran.out, "");
+        if cfg!(unix) {
+            assert_eq!(
+                ran.err,
+                format!("[Errno 2] No such file or directory: '{program}'")
+            );
+        } else {
+            assert_eq!(
+                ran.err,
+                "[WinError 2] The system cannot find the file specified"
+            );
+        }
+    }
 
     // Each expectation is what Python 3.14 gives: `str(Path(text))`.
     #[cfg(unix)]
