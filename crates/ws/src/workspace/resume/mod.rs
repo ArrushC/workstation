@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use crate::core::{process, term};
 use crate::palette::catalog::write_out;
+use crate::records::show;
 use crate::ui;
 use crate::workspace::{discover, open};
 
@@ -40,6 +41,24 @@ const PUEUE_LIMIT: Duration = Duration::from_secs(5);
 /// The picker's prompt and header (the Python's).
 const PROMPT: &str = "resume>";
 const HEADER: &str = "Enter: reopen workspace; notes: ws resume <project> --note TEXT";
+
+/// `text` on stdout, each line ending as the Python's text streams wrote it (`\r\n` on
+/// Windows, `show::lines`): what `resume` itself prints. (What `ws open` prints for it, an
+/// open's own lines, is `ws open`'s, as it was when the Python handed it the open.)
+pub(crate) fn print(text: &str) -> ExitCode {
+    write_out(&show::lines(text))
+}
+
+/// `text` on stderr, each line ending as `print`'s.
+pub(crate) fn eprint(text: &str) {
+    let _ = std::io::stderr().write_all(show::lines(text).as_bytes());
+}
+
+/// `ws: <message>` on stderr, ending as `print`'s lines: a refusal of `resume`'s own (the
+/// Python's `core.die`).
+pub(crate) fn fail(message: &str) {
+    show::warn(message);
+}
 
 /// What the command line asks, before anything about this host is looked at: the help and
 /// a usage error are answered whatever the checkout pins.
@@ -56,10 +75,10 @@ pub fn asked(words: &[OsString]) -> Asked {
             stderr,
         } => {
             if !stdout.is_empty() {
-                let _ = write_out(&stdout);
+                let _ = print(&stdout);
             }
             if !stderr.is_empty() {
-                let _ = std::io::stderr().write_all(stderr.as_bytes());
+                eprint(&stderr);
             }
             Asked::Answered(ExitCode::from(code))
         }
@@ -69,25 +88,34 @@ pub fn asked(words: &[OsString]) -> Asked {
 
 /// `ws resume`, whole, once its command line is read.
 pub fn run(resume: &args::Resume) -> ExitCode {
-    // Read once an invocation, and said once when it cannot be (Q.7).
-    let prefs = discover::load_prefs();
-    if let Some(text) = &resume.note {
-        return notes::save(resume.project.as_deref(), text, &prefs);
-    }
-    if let Some(project) = resume.project.as_deref().filter(|word| !word.is_empty()) {
+    let note = resume.note.as_deref();
+    if let Some(project) = resume
+        .project
+        .as_deref()
+        .filter(|word| !word.is_empty() && note.is_none())
+    {
         // As `ws open [--cd] [--tab] -- <project>` opens it: the word whole, a word that
-        // begins with `-` included.
+        // begins with `-` included, `projects.toml` read (and its trouble said) by `ws open`
+        // as it is for `ws open` itself.
         let opening = crate::workspace::args::Open {
             project: Some(project.to_string()),
             cd: resume.cd,
             tab: resume.tab,
             ..Default::default()
         };
-        return open::run_with(&opening, Some(prefs));
+        return open::run_with(&opening, None);
+    }
+    // Read once an invocation, and said once when it cannot be (Q.7).
+    let (prefs, said) = discover::read_prefs();
+    if let Some(said) = said {
+        eprint(&format!("{said}\n"));
+    }
+    if let Some(text) = note {
+        return notes::save(resume.project.as_deref(), text, &prefs);
     }
     let rows = rows::rows(&prefs);
     if resume.json {
-        return write_out(&rows::as_json(&rows));
+        return print(&rows::as_json(&rows));
     }
     if !resume.list && term::interactive() && process::which("fzf").is_some() {
         return picked(rows, resume, &prefs);
@@ -98,9 +126,9 @@ pub fn run(resume: &args::Resume) -> ExitCode {
     } else {
         lines.join("\n") + "\n"
     };
-    let code = write_out(&text);
+    let code = print(&text);
     if process::which("pueue").is_some() {
-        let _ = write_out("\nQueued jobs (pueue):\n");
+        let _ = print("\nQueued jobs (pueue):\n");
         queue();
     }
     code
@@ -179,7 +207,7 @@ fn picked(rows: Vec<rows::Row>, resume: &args::Resume, prefs: &toml::Table) -> E
         ui::Row::Nothing => return ExitCode::SUCCESS,
         // (The Python's words.)
         ui::Row::NotOffered(_) => {
-            term::fail(
+            fail(
                 "the picker answered with something that is not one of the rows it was given; \
                  nothing was opened",
             );
@@ -189,7 +217,7 @@ fn picked(rows: Vec<rows::Row>, resume: &args::Resume, prefs: &toml::Table) -> E
     let (row, held) = (&rows[n], &held[n]);
     let path = &row.project.path;
     if let Err(why) = pick::again(path, held) {
-        term::fail(&why);
+        fail(&why);
         return ExitCode::FAILURE;
     }
     let opening = crate::workspace::args::Open {

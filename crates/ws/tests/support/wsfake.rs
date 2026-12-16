@@ -524,7 +524,8 @@ fn pick(dir: &std::path::Path, name: &str, answer: &str, nth: usize) -> ExitCode
 /// once the rows are read and before the answer: what happens to a directory between the
 /// list and the pick (`tests/resume_reference.rs`, natively; the Python's seam makes the
 /// same steps after its picker answers). Each line is `step<TAB>path[<TAB>path]`, paths
-/// under the world: `move-away a b`, `make-dir a`, `make-file a`, `make-link a b` (a link
+/// under the world: `move-away a b`, `make-dir a`, `make-file a` (`a file` and a line ending
+/// as the seam's text mode writes one), `make-link a b` (a link
 /// at `a` to the directory `b`; Unix), `close a` (mode 000) and `unsearchable a` (mode
 /// 600; Unix, never on a link: the old mode is written to `work/restore` for the test to
 /// give back). A path outside the world, its links followed, refuses everything. What was
@@ -568,11 +569,17 @@ fn between(dir: &std::path::Path, steps: &str) -> Result<(), String> {
             "make-dir" => std::fs::create_dir_all(&path).map_err(|e| e.to_string())?,
             "make-file" => {
                 use std::io::Write;
+                // As the Python's seam writes it, in text mode: `\r\n` on Windows.
+                let line: &[u8] = if cfg!(windows) {
+                    b"a file\r\n"
+                } else {
+                    b"a file\n"
+                };
                 std::fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
                     .open(&path)
-                    .and_then(|mut file| file.write_all(b"a file\n"))
+                    .and_then(|mut file| file.write_all(line))
                     .map_err(|e| e.to_string())?;
             }
             #[cfg(unix)]

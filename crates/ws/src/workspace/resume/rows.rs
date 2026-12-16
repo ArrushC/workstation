@@ -50,10 +50,10 @@ use crate::workspace::{identity, registry, sessions};
 /// How long `git status` is waited for, for each project.
 const GIT_LIMIT: Duration = Duration::from_secs(3);
 
-/// One line on stderr, `ws resume: <text>`: something the listing goes on without.
+/// One line on stderr, `ws resume: <text>`: something the listing goes on without (its line
+/// ending as the Python's text streams wrote it, `super::eprint`).
 pub fn say(text: &str) {
-    use std::io::Write;
-    let _ = writeln!(std::io::stderr(), "ws resume: {text}");
+    super::eprint(&format!("ws resume: {text}\n"));
 }
 
 /// A project as `ws resume` shows it.

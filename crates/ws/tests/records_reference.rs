@@ -3694,31 +3694,53 @@ fn the_rust_keeps_records_as_the_records_say_or_as_was_decided() {
 /// the test's live process, whose `started` predates that process, is in neither list (it is
 /// `unknown`), so its `running` list is empty. Every other byte of the record stays compared.
 fn resume_as_decided(case: &Case, theirs: &str) -> String {
-    let theirs = if case.name == plan_e::RESUME_OWNS {
-        let listed = "    \"running\": [\n      \"20260102-030405-000000-aaaaaaaaaaa2\"\n    ]\n";
-        assert!(
-            theirs.contains(listed),
-            "{}: the record's running list",
-            case.name
-        );
-        theirs.replace(listed, "    \"running\": []\n")
-    } else {
-        theirs.to_string()
+    // Each line as its body and how it ends: on Windows the Python's (and `resume`'s) lines
+    // end in `\r\n`, which the transcript writes out (`exact()`) as `\r` before the line
+    // break; the line break alone elsewhere.
+    let split = |line: &str| -> (String, &'static str) {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        match line.strip_suffix("\\r") {
+            Some(body) => (body.to_string(), "\\r\n"),
+            None => (line.to_string(), "\n"),
+        }
     };
+    const OWN_RECORD: &str = "      \"20260102-030405-000000-aaaaaaaaaaa2\"";
     let mut out = String::with_capacity(theirs.len());
     let mut in_running = false;
+    let mut owned_listed = false;
     for line in theirs.split_inclusive('\n') {
-        if line == "    \"running\": []\n" {
-            out.push_str("    \"running\": [],\n    \"unverified\": []\n");
-        } else if line == "    \"running\": [\n" {
+        let (body, end) = split(line);
+        if body == "    \"running\": []" {
+            out.push_str(&format!(
+                "    \"running\": [],{end}    \"unverified\": []{end}"
+            ));
+        } else if body == "    \"running\": [" {
             in_running = true;
             out.push_str(line);
-        } else if in_running && line == "    ]\n" {
+        } else if in_running && case.name == plan_e::RESUME_OWNS && body == OWN_RECORD {
+            // The legacy record whose pid is the test's live process, whose `started`
+            // predates it: `unknown`, in neither list.
+            owned_listed = true;
+        } else if in_running && body == "    ]" {
             in_running = false;
-            out.push_str("    ],\n    \"unverified\": []\n");
+            out.push_str(&format!("    ],{end}    \"unverified\": []{end}"));
         } else {
             out.push_str(line);
         }
+    }
+    if case.name == plan_e::RESUME_OWNS {
+        assert!(owned_listed, "{}: the record's running list", case.name);
+    }
+    // A running list left empty is written as the binary writes an empty one: `[]`.
+    let emptied = |end: &str| {
+        (
+            format!("    \"running\": [{end}    ],{end}"),
+            format!("    \"running\": [],{end}"),
+        )
+    };
+    for end in ["\\r\n", "\n"] {
+        let (from, to) = emptied(end);
+        out = out.replace(&from, &to);
     }
     out
 }

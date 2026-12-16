@@ -29,7 +29,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::core::{fs, term};
+use crate::core::fs;
 use crate::workspace::discover::{self, Project};
 use crate::workspace::open::{self, Resolved};
 use crate::workspace::{identity, registry};
@@ -268,13 +268,13 @@ fn destination_checked(state: &Path, session: &str) -> Result<PathBuf, String> {
 /// `ws resume [project] --note TEXT`.
 pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
     let refuse = |why: &str| {
-        term::fail(&format!("{why}. Nothing was written"));
+        super::fail(&format!("{why}. Nothing was written"));
         ExitCode::FAILURE
     };
     let (project, asked) = match project_for(word, prefs) {
         Ok(Some(found)) => found,
         Ok(None) => {
-            term::fail("project not found or ambiguous; give its path");
+            super::fail("project not found or ambiguous; give its path");
             return ExitCode::from(2);
         }
         Err(why) => return refuse(&why),
@@ -351,15 +351,15 @@ pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
     }
     let label = project.label().to_string_lossy().into_owned();
     if let Err(why) = registry::record(&session, &path, &also, &|_| Ok(())) {
-        term::fail(&format!(
+        super::fail(&format!(
             "the note for {label} was saved ({}), and the workspace registry could not be \
              updated: {why}. The note is kept; run the same command again to record it",
             note.display()
         ));
         return ExitCode::FAILURE;
     }
-    println!("Note saved for {label}");
-    ExitCode::SUCCESS
+    // (A reader that has gone away is not a failure: both files are written.)
+    super::print(&format!("Note saved for {label}\n"))
 }
 
 #[cfg(test)]

@@ -2570,10 +2570,12 @@ fn as_recorded(case: &str, stdout: &[u8]) -> (Vec<u8>, String) {
     use ws::core::json::{self, Json};
     let text = std::str::from_utf8(stdout)
         .unwrap_or_else(|_| panic!("{case}: the binary's JSON is not UTF-8"));
-    let doc = json::read(text.trim_end_matches('\n'))
+    let doc = json::read(text.trim_end_matches(['\r', '\n']))
         .unwrap_or_else(|why| panic!("{case}: the binary's JSON does not read: {why}"));
+    // (Each line ending as the Python's text streams wrote it: `\r\n` on Windows.)
+    let layout = |doc: &Json| json::write_indented(doc, 2).unwrap().replace('\n', NL);
     assert_eq!(
-        json::write_indented(&doc, 2).unwrap(),
+        layout(&doc),
         text,
         "{case}: the binary's JSON is not in the Python's layout"
     );
@@ -2614,12 +2616,7 @@ fn as_recorded(case: &str, stdout: &[u8]) -> (Vec<u8>, String) {
         }
         plain.push(Json::Object(members));
     }
-    (
-        json::write_indented(&Json::Array(plain), 2)
-            .unwrap()
-            .into_bytes(),
-        held,
-    )
+    (layout(&Json::Array(plain)).into_bytes(), held)
 }
 
 /// The setup a case's native world is built with: its own, but for one: the Windows
@@ -3157,13 +3154,63 @@ impl Seen {
     }
 }
 
+/// The line ending of what `resume` (and the Python before it) writes: the platform's text
+/// streams' (`\r\n` on Windows).
+const NL: &str = if cfg!(windows) { "\r\n" } else { "\n" };
+
+/// The heading `exact()` puts before bytes it writes out (a carriage return among them, as
+/// in every line the Python and `resume` write on Windows).
+const WRITTEN_OUT: &str =
+    "(bytes, with \\r \\t \\\\ and \\xNN written out; a line ends where one does)\n";
+
+/// A section's body as the bytes it shows (`exact()` undone), as text: written out
+/// (`WRITTEN_OUT`) or plain, with or without a line break at its end.
+fn decoded(body: &str) -> String {
+    const UNENDED: &str = "\n(no line break at its end)\n";
+    // (Without its line break at its end, the bytes end where that note begins.)
+    let body = body.strip_suffix(UNENDED).unwrap_or(body);
+    let Some(escaped) = body.strip_prefix(WRITTEN_OUT) else {
+        return body.to_string();
+    };
+    let mut bytes = Vec::with_capacity(escaped.len());
+    let mut chars = escaped.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut buffer = [0; 4];
+            bytes.extend_from_slice(c.encode_utf8(&mut buffer).as_bytes());
+            continue;
+        }
+        match chars.next() {
+            Some('r') => bytes.push(b'\r'),
+            Some('t') => bytes.push(b'\t'),
+            Some('\\') => bytes.push(b'\\'),
+            Some('x') => {
+                let hex: String = chars.by_ref().take(2).collect();
+                bytes.push(u8::from_str_radix(&hex, 16).expect("\\xNN"));
+            }
+            other => panic!("{other:?} after a backslash in a written-out section"),
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// `path` (under `<ROOT>`, with `/`) as a transcript shows a path the system wrote: with
+/// `\` on Windows.
+fn spelled(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
+    }
+}
+
 type Rows = Vec<serde_json::Map<String, serde_json::Value>>;
 
 /// The rows of a `--json` run's stdout.
 fn rows_of(seen: &Seen, run: usize) -> Result<Rows, String> {
-    let text = seen.get(run, "stdout").ok_or("no stdout")?;
+    let text = decoded(seen.get(run, "stdout").ok_or("no stdout")?);
     let rows: serde_json::Value =
-        serde_json::from_str(text).map_err(|error| format!("stdout is not JSON: {error}"))?;
+        serde_json::from_str(&text).map_err(|error| format!("stdout is not JSON: {error}"))?;
     Ok(rows
         .as_array()
         .ok_or("stdout is not a list")?
@@ -3235,11 +3282,18 @@ fn as_held_but(ours: &Seen, record: &Seen, titles: &[&str]) -> Result<(), String
     )
 }
 
-/// One line on stderr, beginning with `begins`.
+/// A run's stream (`stdout`, `stderr`) as the bytes written, as text; empty when nothing.
+fn stream(seen: &Seen, run: usize, title: &str) -> String {
+    seen.get(run, title).map(decoded).unwrap_or_default()
+}
+
+/// One line on stderr, beginning with `begins`, ending as `resume`'s lines end (`NL`).
 fn said_once(ours: &Seen, run: usize, begins: &str) -> Result<(), String> {
-    let err = ours.get(run, "stderr").unwrap_or_default();
-    let lines: Vec<&str> = err.lines().collect();
-    if lines.len() == 1 && lines[0].starts_with(begins) {
+    let err = stream(ours, run, "stderr");
+    let one = err
+        .strip_suffix(NL)
+        .is_some_and(|line| !line.contains('\n') && line.starts_with(begins));
+    if one {
         Ok(())
     } else {
         Err(format!(
@@ -3260,8 +3314,13 @@ fn nothing_unverified(ours: &Seen) -> Result<(), String> {
     }
 }
 
-const REGISTRY_NOT_USED: &str =
-    "ws resume: the workspace registry (<ROOT>/state/workspaces.json) is not used: ";
+/// How an unusable registry is said, up to its reason.
+fn registry_not_used() -> String {
+    format!(
+        "ws resume: the workspace registry ({}) is not used: ",
+        spelled("<ROOT>/state/workspaces.json")
+    )
+}
 
 /// A run record's id (`run_id`) of the cases' fixtures.
 fn id(n: u32) -> String {
@@ -3303,7 +3362,18 @@ fn running_jobs_wanted() -> (Vec<String>, Vec<String>) {
     (running, unverified)
 }
 
-const PICK_REFUSED: &str = "ws: <ROOT>/home/projects/alpha ";
+/// How a refused pick of alpha's row begins.
+fn pick_refused() -> String {
+    format!("ws: {} ", spelled("<ROOT>/home/projects/alpha"))
+}
+
+/// How the note of alpha is named in what is said.
+fn alpha_note() -> String {
+    format!(
+        "{}alpha-<digits of home/projects/alpha>.txt",
+        spelled("<ROOT>/state/notes/")
+    )
+}
 
 fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
     // (The registry's directories as discovery finds them when the registry is unusable.)
@@ -3326,10 +3396,10 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             as_held_but(ours, record, &["stderr"])?;
             equal(
                 "stderr",
-                ours.get(0, "stderr").unwrap_or_default().to_string(),
+                stream(ours, 0, "stderr"),
                 format!(
-                    "{}ws resume: pueue status failed (exit 2); what it said is above\n",
-                    record.get(0, "stderr").unwrap_or_default()
+                    "{}ws resume: pueue status failed (exit 2); what it said is above{NL}",
+                    stream(record, 0, "stderr")
                 ),
             )
         }
@@ -3337,10 +3407,10 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             as_held_but(ours, record, &["stderr"])?;
             equal(
                 "stderr",
-                ours.get(0, "stderr").unwrap_or_default().to_string(),
+                stream(ours, 0, "stderr"),
                 format!(
-                    "{}ws resume: pueue status did not answer in 5 s and was stopped (only that query: no queued job was touched)\n",
-                    record.get(0, "stderr").unwrap_or_default()
+                    "{}ws resume: pueue status did not answer in 5 s and was stopped (only that query: no queued job was touched){NL}",
+                    stream(record, 0, "stderr")
                 ),
             )
         }
@@ -3349,15 +3419,17 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             as_held_but(ours, record, &["stderr"])?;
             equal(
                 "the record says it twice",
-                record.get(0, "stderr").unwrap_or_default().lines().count(),
+                stream(record, 0, "stderr").lines().count(),
                 2,
             )?;
-            said_once(ours, 0, "ws: <ROOT>/cfg/projects.toml: ")?;
+            said_once(
+                ours,
+                0,
+                &format!("ws: {}: ", spelled("<ROOT>/cfg/projects.toml")),
+            )?;
             equal(
                 "said as ignored",
-                ours.get(0, "stderr")
-                    .unwrap_or_default()
-                    .ends_with(" (ignored)\n"),
+                stream(ours, 0, "stderr").ends_with(&format!(" (ignored){NL}")),
                 true,
             )
         }
@@ -3368,7 +3440,7 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
         // --- the registry (L9, Q.4) ---
         "registry-not-json" | "registry-not-utf8" => {
             as_held_but(ours, record, &["stderr"])?;
-            said_once(ours, 0, REGISTRY_NOT_USED)
+            said_once(ours, 0, &registry_not_used())
         }
         "registry-not-an-object"
         | "registry-workspaces-numbers"
@@ -3379,14 +3451,14 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             // Listed as with no registry at all: discovery finds nothing in it either.
             let absent = absent()?;
             equal("exit", ours.exit(0), Some(0))?;
-            said_once(ours, 0, REGISTRY_NOT_USED)?;
+            said_once(ours, 0, &registry_not_used())?;
             equal("no byte changed", ours.changed_anything(), false)?;
             as_held_but(ours, &absent, &["stderr"])
         }
         "registry-opened-a-number" => {
             // Discovery finds delta (its path is a directory); the registry gives no time.
             equal("exit", ours.exit(0), Some(0))?;
-            said_once(ours, 0, REGISTRY_NOT_USED)?;
+            said_once(ours, 0, &registry_not_used())?;
             equal("no byte changed", ours.changed_anything(), false)?;
             let mut want = rows_of(&absent()?, 0)?;
             let ours_rows = rows_of(ours, 0)?;
@@ -3398,7 +3470,7 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
         "registry-workspaces-as-pairs" => {
             // Not a registry: delta, which only it named, is not found, and no time is used.
             equal("exit", ours.exit(0), Some(0))?;
-            said_once(ours, 0, REGISTRY_NOT_USED)?;
+            said_once(ours, 0, &registry_not_used())?;
             let mut want = rows_of(record, 0)?;
             want.retain(|row| !row["path"].as_str().unwrap_or_default().ends_with("delta"));
             equal("the rows", rows_of(ours, 0)?, want)?;
@@ -3418,7 +3490,7 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
         }
         "registry-another-version" => {
             as_held_but(ours, record, &["stderr", "stdout"])?;
-            said_once(ours, 0, REGISTRY_NOT_USED)?;
+            said_once(ours, 0, &registry_not_used())?;
             let want = rows_changed(
                 record,
                 0,
@@ -3510,9 +3582,9 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
         }
         "runs-whose-directory-is-not-one" => {
             as_held_but(ours, record, &["stderr"])?;
-            let err = ours.get(0, "stderr").unwrap_or_default();
-            let (first, rest) = err.split_once('\n').unwrap_or_default();
-            let (second, rest) = rest.split_once('\n').unwrap_or_default();
+            let err = stream(ours, 0, "stderr");
+            let (first, rest) = err.split_once(NL).unwrap_or_default();
+            let (second, rest) = rest.split_once(NL).unwrap_or_default();
             equal(
                 "the record whose id is not its directory's, said",
                 first.to_string(),
@@ -3531,8 +3603,8 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             )?;
             equal(
                 "the Python's lines, kept",
-                rest,
-                record.get(0, "stderr").unwrap_or_default(),
+                rest.to_string(),
+                stream(record, 0, "stderr"),
             )
         }
         "runs-a-record-unreadable" => {
@@ -3547,9 +3619,9 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             as_held_but(ours, record, &["stdout", "stderr"])?;
             equal(
                 "stderr",
-                ours.get(0, "stderr").unwrap_or_default().to_string(),
+                stream(ours, 0, "stderr"),
                 format!(
-                    "ws resume: the runs record {} has a start time that is not a time (5); it is not used\nws resume: the runs record {} has a start time that is not a time (yesterday); it is not used\n",
+                    "ws resume: the runs record {} has a start time that is not a time (5); it is not used{NL}ws resume: the runs record {} has a start time that is not a time (yesterday); it is not used{NL}",
                     id(1),
                     id(2)
                 ),
@@ -3636,9 +3708,9 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             said_once(ours, 0, "ws resume: `")?;
             equal(
                 "said as unknown",
-                ours.get(0, "stderr").unwrap_or_default().ends_with(
-                    "so which workspaces are live is not known: each is shown as unknown\n",
-                ),
+                stream(ours, 0, "stderr").ends_with(&format!(
+                    "so which workspaces are live is not known: each is shown as unknown{NL}"
+                )),
                 true,
             )?;
             let want = rows_changed(record, 0, None, &|_, row| {
@@ -3671,7 +3743,10 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             said_once(
                 ours,
                 0,
-                "ws resume: the note for alpha (<ROOT>/state/notes/alpha-<digits of home/projects/alpha>.txt) is not shown: ",
+                &format!(
+                    "ws resume: the note for alpha ({}) is not shown: ",
+                    alpha_note()
+                ),
             )?;
             equal("no byte changed", ours.changed_anything(), false)?;
             // The projects as listed with no note for alpha: `note-crlf`'s rows, but for
@@ -3698,7 +3773,7 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
         "note-not-unicode" => {
             equal("exit", ours.exit(0), Some(2))?;
             equal("stdout", ours.get(0, "stdout"), None)?;
-            let err = ours.get(0, "stderr").unwrap_or_default();
+            let err = stream(ours, 0, "stderr");
             equal(
                 "a usage error",
                 err.starts_with("usage: ws resume ")
@@ -3721,13 +3796,14 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             said_once(
                 ours,
                 0,
-                "ws: the workspace registry (<ROOT>/state/workspaces.json) is not one this program rewrites (",
+                &format!(
+                    "ws: the workspace registry ({}) is not one this program rewrites (",
+                    spelled("<ROOT>/state/workspaces.json")
+                ),
             )?;
             equal(
                 "said: nothing written",
-                ours.get(0, "stderr")
-                    .unwrap_or_default()
-                    .ends_with("Nothing was written\n"),
+                stream(ours, 0, "stderr").ends_with(&format!("Nothing was written{NL}")),
                 true,
             )?;
             equal("stdout", ours.get(0, "stdout"), None)?;
@@ -3738,7 +3814,10 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             said_once(
                 ours,
                 0,
-                "ws: the note for alpha was saved (<ROOT>/state/notes/alpha-<digits of home/projects/alpha>.txt), and the workspace registry could not be updated: ",
+                &format!(
+                    "ws: the note for alpha was saved ({}), and the workspace registry could not be updated: ",
+                    alpha_note()
+                ),
             )?;
             equal("stdout", ours.get(0, "stdout"), None)?;
             // The note, as the Python wrote it; the registry untouched; nothing rolled back.
@@ -3749,7 +3828,10 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             said_once(
                 ours,
                 0,
-                "ws: the notes directory (<ROOT>/state/notes) is not a directory",
+                &format!(
+                    "ws: the notes directory ({}) is not a directory",
+                    spelled("<ROOT>/state/notes")
+                ),
             )?;
             equal("nothing made or written", ours.changed_anything(), false)
         }
@@ -3808,22 +3890,29 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
         | "pick-parent-not-searchable" => {
             equal("exit", ours.exit(0), Some(1))?;
             equal("stdout", ours.get(0, "stdout"), None)?;
-            said_once(ours, 0, PICK_REFUSED)?;
-            let err = ours.get(0, "stderr").unwrap_or_default();
+            said_once(ours, 0, &pick_refused())?;
+            let err = stream(ours, 0, "stderr");
             equal(
                 "nothing opened",
-                err.ends_with("; nothing was opened\n"),
+                err.ends_with(&format!("; nothing was opened{NL}")),
                 true,
             )?;
-            // Refused before any terminal or session is made: herdr-core was asked only
-            // what is live, for the listing; nothing was recorded or handed back.
+            // Refused before any terminal or session is made: herdr-core (Linux; nothing holds
+            // workspaces on Windows) was asked only what is live, for the listing; no project's
+            // tasks were listed (an open that changes directory lists them); nothing was
+            // recorded or handed back.
             let hc = ours.get(0, "started: hc").unwrap_or_default();
             equal(
                 "herdr-core only listed",
                 hc.lines().all(|line| line.starts_with("ls\t--json\t")),
                 true,
             )?;
-            equal("herdr-core asked once", hc.lines().count(), 1)?;
+            equal(
+                "herdr-core asked once",
+                hc.lines().count(),
+                usize::from(cfg!(not(windows))),
+            )?;
+            equal("no open's tasks", ours.get(0, "started: mise"), None)?;
             equal(
                 "the registry",
                 ours.get(0, "changed: state/workspaces.json"),
@@ -3843,33 +3932,51 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             };
             equal(
                 "why",
-                err.starts_with(&format!("{PICK_REFUSED}{why}")),
+                err.starts_with(&format!("{}{why}", pick_refused())),
                 true,
             )
         }
         "pick-nested-directory-name-not-unique" => {
-            // M3: the row's project is opened directly: `src`, made and attached to by the
-            // address herdr-core gave.
+            // M3: the row's project is opened directly: `src`. On Linux made in herdr-core
+            // and attached to by the address it gave; on Windows, where nothing holds
+            // workspaces, the shell is handed `cd` to it. Either way it is recorded as `src`'s.
             equal("exit", ours.exit(0), Some(0))?;
-            equal(
-                "stdout",
-                ours.get(0, "stdout"),
-                Some(
-                    "creating src-<digits of home/projects/alpha/src> in <ROOT>/home/projects/alpha/src: a herdr-core shell (ctrl+\\ detaches; it keeps running)\n",
-                ),
-            )?;
-            let hc = ours.get(0, "started: hc").unwrap_or_default();
-            equal(
-                "made in src, attached by its address",
-                hc.contains("run\t--bg\t--keep\t--no-parent\t--json\t--name\tsrc-<digits of home/projects/alpha/src>\t--cwd\t<ROOT>/home/projects/alpha/src\t")
-                    && hc.contains("attach\t--history\t1000\tt9\t"),
-                true,
-            )?;
+            let src = spelled("<ROOT>/home/projects/alpha/src");
+            if cfg!(windows) {
+                equal(
+                    "stdout",
+                    ours.get(0, "stdout").map(str::to_string),
+                    Some(format!(
+                        "src: {src}  (no kept sessions on Windows; this shell is now in the project)\n"
+                    )),
+                )?;
+                equal(
+                    "hand-back",
+                    ours.get(0, "hand-back").map(str::to_string),
+                    Some(format!("cd\t{src}\n")),
+                )?;
+            } else {
+                equal(
+                    "stdout",
+                    ours.get(0, "stdout"),
+                    Some(
+                        "creating src-<digits of home/projects/alpha/src> in <ROOT>/home/projects/alpha/src: a herdr-core shell (ctrl+\\ detaches; it keeps running)\n",
+                    ),
+                )?;
+                let hc = ours.get(0, "started: hc").unwrap_or_default();
+                equal(
+                    "made in src, attached by its address",
+                    hc.contains("run\t--bg\t--keep\t--no-parent\t--json\t--name\tsrc-<digits of home/projects/alpha/src>\t--cwd\t<ROOT>/home/projects/alpha/src\t")
+                        && hc.contains("attach\t--history\t1000\tt9\t"),
+                    true,
+                )?;
+            }
+            let as_json = serde_json::Value::String(src).to_string();
             equal(
                 "recorded",
                 ours.get(0, "changed: state/workspaces.json")
                     .unwrap_or_default()
-                    .contains("\"path\": \"<ROOT>/home/projects/alpha/src\""),
+                    .contains(&format!("\"path\": {as_json}")),
                 true,
             )
         }
@@ -4360,4 +4467,19 @@ fn a_live_legacy_pid_that_started_after_its_record_is_in_neither_list() {
         .unwrap();
     assert_eq!(alpha["running"], serde_json::json!([]));
     assert_eq!(alpha["unverified"], serde_json::json!([]));
+}
+
+/// `decoded` undoes `exact()`, written out or plain, ended or not: what the Windows records'
+/// streams (each line ending `\r\n`) are read back through, held here on every system.
+#[test]
+fn a_written_out_section_is_read_back_as_its_bytes() {
+    for text in [
+        "[\r\n  \"<ROOT>\\\\home\",\r\n  1\r\n]\r\n",
+        "plain\nlines\n",
+        "no end\r",
+        "a\ttab, a \\ backslash and \u{1f600}\r\nnext\n",
+        "\u{7}bell\n",
+    ] {
+        assert_eq!(decoded(&exact(text.as_bytes())), text, "{text:?}");
+    }
 }
