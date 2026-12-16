@@ -96,11 +96,12 @@ fn entries(root: &Path) -> Result<Vec<store::Entry>, Failure> {
 /// when that is gone without finishing the record, else its exit code (`unknown` when it
 /// is `null`), else its status, else `unknown`.
 pub fn status(record: &Record) -> String {
-    if record.text("status") == Some("running") {
-        return match running(record) {
-            Live::There => "running",
-            Live::NotThere => "interrupted",
-            Live::Unknown(_) => "unknown",
+    if let Some(state) = state(record) {
+        return match state {
+            State::Running => "running",
+            State::Unverified => "unverified",
+            State::Unknown(_) => "unknown",
+            State::Interrupted => "interrupted",
         }
         .to_string();
     }
