@@ -3603,7 +3603,7 @@ fn what_is_not_observed_is_read_from_the_sources() {
     for line in [
         // Linux: `/proc` only. No process has the number only where `/proc` is there to say
         // so; any other failure to read (permission denied included) is unknown.
-        "let line = std::fs::read_to_string(&path).map_err(|error| absent_or(&error, &path))?;",
+        "let line = std::fs::read(&path).map_err(|error| absent_or(&error, &path))?;",
         "if gone && std::path::Path::new(\"/proc/self/stat\").exists() {",
         "Unread::Unreadable(format!(\"{path}: {error}\"))",
         "Err(Unread::Unreadable(why)) => return Look::Unknown(why),",
@@ -3656,6 +3656,7 @@ fn what_is_not_observed_is_read_from_the_sources() {
                 "live::ask(",
                 "live::pid_of(",
                 "runs::running(",
+                "runs::status(",
             ] {
                 assert!(!text.contains(call), "{} calls {call}", path.display());
             }

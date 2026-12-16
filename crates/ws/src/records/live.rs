@@ -427,6 +427,30 @@ pub fn ask(pid: u32) -> Live {
     }
 }
 
+/// The state (field 3) and the start (field 22) of a `/proc/<pid>/stat` line, read as bytes
+/// after its last `)`: the process's name before it may hold spaces, parentheses and bytes
+/// that are not UTF-8, and what follows it is numbers and a letter.
+#[cfg(any(target_os = "linux", test))]
+fn stat_fields(line: &[u8]) -> Option<(String, u64)> {
+    let end = line.iter().rposition(|byte| *byte == b')')?;
+    let after = std::str::from_utf8(&line[end + 1..]).ok()?;
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    let state = fields.first()?.to_string();
+    let start = fields.get(19)?.parse::<u64>().ok()?;
+    Some((state, start))
+}
+
+/// `Threads:` of a `/proc/<pid>/status`, read as bytes: its `Name:` line may hold bytes that
+/// are not UTF-8.
+#[cfg(any(target_os = "linux", test))]
+fn threads_field(status: &[u8]) -> Option<u64> {
+    status
+        .split(|byte| *byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"Threads:"))
+        .and_then(|count| std::str::from_utf8(count).ok())
+        .and_then(|count| count.trim().parse().ok())
+}
+
 #[cfg(target_os = "linux")]
 mod os {
     use super::{Identity, Look, is_boot_id};
@@ -448,15 +472,9 @@ mod os {
 
     fn stat(of: &str) -> Result<Stat, Unread> {
         let path = format!("/proc/{of}/stat");
-        let line = std::fs::read_to_string(&path).map_err(|error| absent_or(&error, &path))?;
-        let unread = || Unread::Unreadable(format!("{path} is not as proc(5) has it"));
-        let (_, after) = line.rsplit_once(')').ok_or_else(unread)?;
-        let fields: Vec<&str> = after.split_whitespace().collect();
-        let state = fields.first().ok_or_else(unread)?.to_string();
-        let start = fields
-            .get(19)
-            .and_then(|start| start.parse::<u64>().ok())
-            .ok_or_else(unread)?;
+        let line = std::fs::read(&path).map_err(|error| absent_or(&error, &path))?;
+        let (state, start) = super::stat_fields(&line)
+            .ok_or_else(|| Unread::Unreadable(format!("{path} is not as proc(5) has it")))?;
         Ok(Stat { state, start })
     }
 
@@ -475,11 +493,8 @@ mod os {
     /// `Threads:` in `/proc/<pid>/status`.
     fn threads(pid: u32) -> Result<u64, String> {
         let path = format!("/proc/{pid}/status");
-        let text = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
-        text.lines()
-            .find_map(|line| line.strip_prefix("Threads:"))
-            .and_then(|count| count.trim().parse().ok())
-            .ok_or_else(|| format!("{path} says no number of threads"))
+        let text = std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?;
+        super::threads_field(&text).ok_or_else(|| format!("{path} says no number of threads"))
     }
 
     pub fn look(pid: u32) -> Look {
@@ -716,6 +731,21 @@ mod tests {
     fn pid(text: &str) -> Option<u32> {
         let value = json::read(&format!("{{\"pid\": {text}}}")).unwrap();
         pid_of(value.get("pid"))
+    }
+
+    /// A process whose name holds `) (`, spaces and bytes that are not UTF-8 is read, not
+    /// taken for one that cannot be: the fields after the name's last `)`.
+    #[test]
+    fn a_name_that_is_not_utf8_is_read_past() {
+        let mut line = b"4242 (a\xff) (b c\xfe) ".to_vec();
+        // Fields 3 to 22: the state, then seventeen numbers, then the start.
+        line.extend_from_slice(b"Z 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 123456 21 22\n");
+        assert_eq!(stat_fields(&line), Some(("Z".to_string(), 123_456)));
+        assert_eq!(stat_fields(b"4242 (no end S 1"), None);
+        assert_eq!(stat_fields(b"4242 (short) S 1 2\n"), None);
+        let status = b"Name:\ta\xff) (b\nState:\tZ (zombie)\nThreads:\t3\n";
+        assert_eq!(threads_field(status), Some(3));
+        assert_eq!(threads_field(b"Name:\t\xff\n"), None);
     }
 
     /// Only a positive whole number the system can hold is a pid.
