@@ -1,6 +1,6 @@
 # ws "resume" "alpha" "--note" "caf<FF>"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# for the owner to decide: a note that is not Unicode text (an argument with an invalid byte, Linux): the Python resolves the project, makes the notes directory and then stops with a traceback, before writing the note or the registry; proposed: refused before anything is written, status 2
+# not a native requirement: decided 2026-12-16 (6E): with a note that is not Unicode text (an argument with an invalid byte, Linux) the Python resolves the project, makes the notes directory and then stops with a traceback; natively refused with status 2 before the notes directory is made, the note written or the registry changed, with no lossy conversion
 exit: 1
 --- stderr
 Traceback (most recent call last):

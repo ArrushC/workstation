@@ -1,6 +1,6 @@
 # ws "resume" "--json"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# for the owner to decide: a note that is a link: the Python reads what it points to; proposed: kept for reading
+# not a native requirement: decided 2026-12-16 (6B): the Python reads what a note that is a link points to; natively a note that is a link, junction or other reparse point is refused for reading, the reason said, and the project listed without its note; nothing is changed or removed
 exit: 0
 --- stdout
 [

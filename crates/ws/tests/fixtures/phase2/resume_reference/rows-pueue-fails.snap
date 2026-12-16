@@ -1,5 +1,6 @@
 # ws "resume" "--list"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# not a native requirement: decided 2026-12-16 (7): the Python prints the heading and lets a pueue that fails, returns nonzero or does not answer in 5 s pass unsaid (it ends one that does not answer); natively that is reported as it is, what pueue printed kept where it helps, the listing still shown, and no queued workload is ended or controlled
 exit: 0
 --- stdout
 <ROOT>/home/projects/alpha	alpha  main*    2025-03-10T08:00:00+00:00  jobs=0  failed=20250310-080000-000000-aaaaaaaa0010  look at the logs then 😀 the rest 

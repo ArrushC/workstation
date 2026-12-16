@@ -124,8 +124,6 @@ struct Case {
     records: &'static [&'static str],
     /// Where the historical behaviour is not the approved native one: which decision.
     departs: &'static str,
-    /// Where the owner has yet to decide.
-    open: &'static str,
 }
 
 const fn case(
@@ -145,7 +143,6 @@ const fn case(
         future: "",
         records: &[],
         departs: "",
-        open: "",
     }
 }
 
@@ -172,10 +169,6 @@ impl Case {
     }
     const fn departs(mut self, departs: &'static str) -> Case {
         self.departs = departs;
-        self
-    }
-    const fn open(mut self, open: &'static str) -> Case {
-        self.open = open;
         self
     }
     fn reads_a_binary(&self) -> bool {
@@ -1388,8 +1381,7 @@ fn future_bench(scene: &mut Scene) {
 
 const LIST: Read = Read::Ws(&["runs", "list"]);
 const JSON: Read = Read::Ws(&["runs", "list", "--json"]);
-const L4: &str = "L4, M2: a live pid without identity evidence is `unverified`, never `running` (the binary's `runs list`/`show`/`search`, and resume's `running` list: natively its `unverified` key)";
-const MALFORMED: &str = "M2: a record whose `supervisor` member is malformed, missing a part, of another kind or out of range is never verified running: unknown, with nothing asked";
+const L4: &str = "L4, M2: a live pid without identity evidence is never `running`: `unverified` when its process started no later than the record's `started` (two seconds' slack), otherwise, or with no usable `started`, `unknown` (decided 2026-12-16, 1E) (the binary's `runs list`/`show`/`search`; in resume, an unverified one in the new `unverified` key, an unknown one in neither list)";
 
 const CASES: &[Case] = &[
     // --- item 5: what the readers do today, actual -----------------------------------------
@@ -1465,9 +1457,8 @@ const CASES: &[Case] = &[
     .on(On::Linux)
     .note("the test's own child, ended and not yet waited for: `Z`, Threads: 1. kill(pid, 0) finds a zombie")
     .historical("the binary `running`; the Python running (os.kill on the test's own process, ACTUAL)")
-    .future("this record (no member): `unverified` (/proc/<pid> is there); a record with its identity: `interrupted` (`Z` with no thread left: case future-linux-ended-or-a-thread-left)")
-    .departs(L4)
-    .open("a record from before whose pid is a zombie (`Z`, `Threads: 1`): E's legacy row reads it as there (`unverified`, as above), while M2's thread-group lesson says such a process has ended (`interrupted`); proposed: `interrupted`, since nothing of it runs"),
+    .future("`interrupted`, this record (no member) and one with its identity alike: a zombie with no thread left has ended (decided 2026-12-16, 1F; with an identity: case future-linux-ended-or-a-thread-left)")
+    .departs("decided 2026-12-16 (1F): both readers take a zombie for running; natively a `Z` with no live thread left is `interrupted`, its number still allocated or not; an inaccessible or inconsistent thread-group observation is `unknown`"),
     case(
         "a-leader-gone-a-thread-left",
         Kind::Actual,
@@ -1502,9 +1493,8 @@ const CASES: &[Case] = &[
     case("pid-forms", Kind::Actual, pid_forms, &[LIST, Read::Resume, Read::Table])
         .note("one running record a form of `pid`, each labelled with its form, naming the test's live process or nothing. The binary's pid_of and the Python's refuse every form but a positive integer in range; Linux 4194305 is asked of the system by the binary (ACTUAL: ESRCH) and answered by the seam for the Python (SIMULATED)")
         .historical("a refused form: `interrupted` (binary) and not running (Python), nothing asked; the live process's own number: `running`, running")
-        .future("the live process's own number: `unverified` (DEPARTS, L4); 4194305: `interrupted`; a refused form: `unknown` if the policy's \"malformed -> unknown\" covers a legacy record's pid, else `interrupted` as decided under N.4 (stage 2.5)")
-        .departs(L4)
-        .open("whether a legacy record's malformed `pid` reads `unknown` (the approved policy's \"malformed\") or `interrupted` (N.4, as today): the 14 accepted `pid-*` cases in records_reference show `interrupted` and would change with the first"),
+        .future("the live process's own number: `unverified` (DEPARTS, L4); 4194305 (a valid number no process has): `interrupted`; a refused form: `unknown`, with no question asked (decided 2026-12-16, 1A)")
+        .departs("L4, and decided 2026-12-16 (1A): a malformed or absent legacy pid does not establish that the supervisor ended: `unknown`, not `interrupted` (the binary's answer today, and in the 14 accepted `pid-*` cases, whose expectations change without their fixtures being rewritten); validation stays strict (a positive JSON integer the system can hold, nothing coerced) and no question is asked of the system"),
     case(
         "started-missing-or-malformed",
         Kind::Actual,
@@ -1521,8 +1511,7 @@ const CASES: &[Case] = &[
         "5 \"started a time to come\": approved future `unverified` (the process started before it); DEPARTS (L4)",
     ])
     .future("the legacy comparison (E): the process's start against `started`, two seconds' slack")
-    .departs(L4)
-    .open("what a legacy record whose `started` is absent or not a time reads (proposed: `unknown`)"),
+    .departs("L4, and decided 2026-12-16 (1B): a legacy record whose pid is alive and whose `started` is absent, malformed or cannot be parsed (chrono) is `unknown`; no time is guessed from the id, the file system or anything else"),
     case(
         "one-record-asked-once-per-project",
         Kind::Actual,
@@ -1668,8 +1657,7 @@ const CASES: &[Case] = &[
     .note("records naming the test's live process, each with a malformed `supervisor` member (its label says how)")
     .historical("the pid alone: `running` and running for every record the reader can read. The binary passes over the record whose start is `1e400` (its reader refuses a number beyond a float, saying so on stderr): it is not listed, and not rewritten; the Python reads it (`inf`) and says running")
     .future("`unknown` for every one, nothing asked (M2); the record with `1e400` is malformed too")
-    .departs(MALFORMED)
-    .open("whether an extra member inside `supervisor` (\"an extra member\") makes it malformed (proposed: yes, `unknown`); and whether the new reader should still list a record holding a number beyond a float (today's binary passes over the whole record)"),
+    .departs("M2, decided 2026-12-16 (1C, 1D): the supervisor object is validated strictly: a member unexpected, duplicated, missing, malformed or unsupported (\"an extra member\" included) makes the identity `unknown`, never a fall back to the pid alone; unknown top-level members of the record stay kept. A record holding a number beyond what can be carried (`1e400`) keeps today's unreadable-record handling: its bytes kept, a short line said, passed over in listings, an explicit request for it refused; the general record parser is not changed for it"),
     case(
         "future-member-and-matching",
         Kind::Constructed,
@@ -2529,9 +2517,6 @@ fn header(case: &Case) -> String {
             "# departs (not a native requirement): {}\n",
             case.departs
         ));
-    }
-    if !case.open.is_empty() {
-        out.push_str(&format!("# for the owner to decide: {}\n", case.open));
     }
     out
 }

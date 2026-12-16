@@ -5167,6 +5167,14 @@ Every case is the Python started by itself in a closed world (`support/worlds.rs
 PATH holds only that world's stand-ins: `git`, `mise` (how hyperfine is reached), `fzf`,
 `tasklist`, and the commands that are "run" are `wsfake`, which records how it was
 started and does nothing, or the test's own workload (`support/records_workload.py`).
+
+> **Corrected 2026-12-16** (found in stage 2.6b, step 0; accepted by the owner): on Windows
+> the `tasklist` stand-in was never reached. CPython hands the bare name to CreateProcess,
+> which looks in the system's directory before `PATH`, so the Windows records' liveness
+> answers came from the system's own `tasklist`: a read-only listing filtered by pid, nothing
+> signalled. They are historical observations, not native requirements, and no transcript was
+> rewritten. PATH isolation alone is never relied on for this on Windows again: the question
+> is intercepted inside the Python (stage 2.6b's seam).
 `ws resume`, a workspace command, goes through `World::refuse_unless_isolated` as every
 other does. Two additions to the test support, neither changing what an earlier test
 sees: `World::python_command` and `seen_of` (so a test can hold the Python as a process),
@@ -5447,7 +5455,8 @@ The Windows records were written by CI's Python 3.13, the Linux ones by the pinn
 Four things the first runs elsewhere found, each fixed in the harness and none in a
 record's substance: wording that differs between Python 3.13 and 3.14; a `list` query
 that happened to occur in this machine's temporary path; a stand-in rule for `tasklist`
-that matched a pid by its first digits; and Windows giving the number of the test's
+that matched a pid by its first digits (a rule of a stand-in that, as found later, Windows
+never reached: see the correction above); and Windows giving the number of the test's
 ended process to a `ws` started later (the test now keeps that process's handle).
 
 ### Independent review
@@ -7847,3 +7856,25 @@ test's own processes. No must-fix. Its should-fix and notes, and what was done:
 
 The Windows records were written again on a runner for the changed headers (the temporary
 step put back for that run and taken out again), and compared there without the variables.
+
+### The owner's decisions on the references (2026-12-16)
+
+The owner reviewed #247 at `1ef53cdf` and accepted the step 0b references: the 119 `resume`
+cases and 215 transcripts, the 1,476 parser lines and their 214 outcomes, the 60 identity
+transcripts, the released 0.1.17's and 0.1.18's interoperability, the constructed fixtures'
+provenance, the reconciliation (18 cases, 36 transcripts; 93), both reviews and their
+resolutions, the documented differences between Python versions, the correction to stage 2.5's
+`tasklist` provenance, the CI regression and the brief placeholder in the PR's description.
+Every open question was decided (phase 2 plan, "2.6: the plan", Q).
+
+How the decisions are recorded: in this step's own records, only the marks in their headers
+changed. Each "for the owner to decide" became `not a native requirement: decided 2026-12-16
+(…)` or `kept, decided by the owner (2026-12-16)`; the identity records' approved-future lines
+follow the decisions (a legacy live pid whose process started after the record: `unknown`, not
+`unverified`; a zombie with no thread left: `interrupted`; a malformed legacy pid: `unknown`).
+What was observed below the headers is byte for byte as it was: the Linux records were written
+again here and the Windows ones on a runner, and compared. The accepted records of earlier
+stages (the 18 cases, the 14 `pid-*` cases, the 93 record-writing transcripts) are not touched:
+their changed expectations are the implementation's to assert (Q). The stage 2.5 passages that
+called the Windows liveness answers the stand-in's carry the correction above, and
+`records_reference.rs`'s comments say so (comments only).

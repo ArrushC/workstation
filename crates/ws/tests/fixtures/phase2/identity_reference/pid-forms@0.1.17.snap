@@ -2,9 +2,8 @@
 # observations: ACTUAL; each section says what was asked, and of whom
 # one running record a form of `pid`, each labelled with its form, naming the test's live process or nothing. The binary's pid_of and the Python's refuse every form but a positive integer in range; Linux 4194305 is asked of the system by the binary (ACTUAL: ESRCH) and answered by the seam for the Python (SIMULATED)
 # historical: a refused form: `interrupted` (binary) and not running (Python), nothing asked; the live process's own number: `running`, running
-# approved future (E, M2): the live process's own number: `unverified` (DEPARTS, L4); 4194305: `interrupted`; a refused form: `unknown` if the policy's "malformed -> unknown" covers a legacy record's pid, else `interrupted` as decided under N.4 (stage 2.5)
-# departs (not a native requirement): L4, M2: a live pid without identity evidence is `unverified`, never `running` (the binary's `runs list`/`show`/`search`, and resume's `running` list: natively its `unverified` key)
-# for the owner to decide: whether a legacy record's malformed `pid` reads `unknown` (the approved policy's "malformed") or `interrupted` (N.4, as today): the 14 accepted `pid-*` cases in records_reference show `interrupted` and would change with the first
+# approved future (E, M2): the live process's own number: `unverified` (DEPARTS, L4); 4194305 (a valid number no process has): `interrupted`; a refused form: `unknown`, with no question asked (decided 2026-12-16, 1A)
+# departs (not a native requirement): L4, and decided 2026-12-16 (1A): a malformed or absent legacy pid does not establish that the supervisor ended: `unknown`, not `interrupted` (the binary's answer today, and in the 14 accepted `pid-*` cases, whose expectations change without their fixtures being rewritten); validation stays strict (a positive JSON integer the system can hold, nothing coerced) and no question is asked of the system
 === ws "runs" "list" (the binary: what it asks the system is ACTUAL)
 exit: 0
 --- stdout

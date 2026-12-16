@@ -1,7 +1,6 @@
 # ws "resume" "--json"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
 # not a native requirement: decided (plan K): native `resume` reads `projects.toml` as TOML 1.1, so this file is read, not ignored
-# for the owner to decide: a `projects.toml` the Python cannot read is said twice (discovery and the session holder's choice each read it); proposed: said once
 exit: 0
 --- stdout
 [

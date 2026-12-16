@@ -3,7 +3,7 @@
 # records_workload.py's `zleader`: the process's first thread has ended and a second runs; /proc shows it `Z` with Threads: 2 (stage 2.5's thread-group lesson)
 # historical: the binary `running`; the Python running (ACTUAL)
 # approved future (E, M2): this record (no member): `unverified`; with its identity: `running` (a thread left, the start unchanged)
-# departs (not a native requirement): L4, M2: a live pid without identity evidence is `unverified`, never `running` (the binary's `runs list`/`show`/`search`, and resume's `running` list: natively its `unverified` key)
+# departs (not a native requirement): L4, M2: a live pid without identity evidence is never `running`: `unverified` when its process started no later than the record's `started` (two seconds' slack), otherwise, or with no usable `started`, `unknown` (decided 2026-12-16, 1E) (the binary's `runs list`/`show`/`search`; in resume, an unverified one in the new `unverified` key, an unknown one in neither list)
 === ws "runs" "list" (the binary: what it asks the system is ACTUAL)
 exit: 0
 --- stdout

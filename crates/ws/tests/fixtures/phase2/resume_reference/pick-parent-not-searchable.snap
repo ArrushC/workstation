@@ -1,6 +1,6 @@
 # ws "resume"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# not a native requirement: L8, M3: the Python decides from what it can still see at the picked path; natively a directory whose identity cannot be read when it is looked at again is refused and nothing is opened (unknown is not permission)
+# not a native requirement: L8, M3, decided 2026-12-16 (8): the Python decides from what it can still see at the picked path; natively a directory whose identity cannot be established, or that is inaccessible or unsearchable, is refused before any terminal or session is made, and nothing is opened (unknown is not permission)
 # compared only under the pinned Python (3.14): Python 3.14's `Path.exists` and `is_dir` answer no where they cannot look; 3.13's `exists` raises, and there the Python stops with a PermissionError traceback (seen on CI's 3.13)
 # started through the seam (support/resume_seam.py): every hand-over to the binary written down; a person at a terminal; steps between the pick and its use
 exit: 1

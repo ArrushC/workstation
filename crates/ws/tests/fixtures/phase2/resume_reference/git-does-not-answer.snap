@@ -1,7 +1,7 @@
 # ws "resume" "--json"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
 # git answers after 4 s; the Python waits 3
-# for the owner to decide: a git status that fails (saying nothing on stdout), does not answer in 3 s or is missing is shown as clean (plan D says so); proposed: shown as unknown, not clean, and said once
+# not a native requirement: decided 2026-12-16 (5): the Python shows a git status that fails, does not answer in 3 s or cannot be started as clean; natively it is unknown: `dirty` null in JSON, `?` in the lines, said on stderr once, never a traceback; a project that is no git repository gets no made-up status
 exit: 0
 --- stdout
 [

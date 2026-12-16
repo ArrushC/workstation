@@ -1,6 +1,6 @@
 # ws "resume" "--list"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# not a native requirement: L4, L5, M2: the Python counts a record from before whose pid is alive, and one whose question the system refuses (permission denied), as running (in `running`, counted in jobs=N); natively neither is: the second is unknown (L5), the first `unverified` (L4) or, since its process started after the record, `unknown` by E's reading table: which of the two is the owner's (identity question 5)
+# not a native requirement: L4, L5, M2, decided 2026-12-16 (1E): the Python counts a record from before whose pid is alive, and one whose question the system refuses (permission denied), as running (in `running`, counted in jobs=N); natively both are unknown (the first because its process started after the record, beyond two seconds; the second L5): in neither `running` nor jobs=N, nor `unverified`
 # started through the seam (support/resume_seam.py): every hand-over to the binary written down; its liveness question watched (default-deny)
 exit: 0
 --- stdout

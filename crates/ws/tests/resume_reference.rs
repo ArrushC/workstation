@@ -42,12 +42,14 @@
 //! run (`<now, UTC to the second>`), only in the Python's form and within two days of now.
 //!
 //! **Marks.** A record of a historical behaviour an owner's decision departs from says so
-//! (`not a native requirement:`, with the decision), as does one the owner has yet to decide
-//! (`for the owner to decide:`) and one that shows the transitional double resolution of
-//! stage 2.4c (`transitional:`), which is not a native requirement: natively the selected
-//! project passes directly into the validated open (M3). Every `--json` record differs
-//! natively by one approved added key in each row (`unverified`, L4); that is said once
-//! here and not in each record.
+//! (`not a native requirement:`, with the decision), as does one whose behaviour the owner
+//! decided to keep (`kept, decided by the owner`) and one that shows the transitional double
+//! resolution of stage 2.4c (`transitional:`), which is not a native requirement: natively
+//! the selected project passes directly into the validated open (M3). The questions these
+//! records raised were decided by the owner on 2026-12-16 (plan, section Q); only the marks
+//! changed, never what was observed. Every `--json` record differs natively by approved
+//! changes said once here and not in each record: one added key in each row (`unverified`,
+//! L4) and `dirty` null where git's answer is unknown (5).
 //!
 //! The records are written only by `WS_BLESS_RESUME_REFERENCE=1`, from the Python, for the
 //! OS it runs on (Windows ones on a Windows runner), and are frozen by a digest once written
@@ -104,8 +106,8 @@ struct Case {
     note: &'static str,
     /// Where it is a historical behaviour an owner's decision departs from.
     departs: &'static str,
-    /// Where it is a behaviour the owner has yet to decide.
-    open: &'static str,
+    /// Where it is a behaviour the owner decided to keep (2026-12-16): a requirement.
+    decided: &'static str,
     /// Where it shows stage 2.4c's double resolution of a picked row.
     transitional: &'static str,
     /// Where what the Python does depends on its version: why, and the record is compared
@@ -123,7 +125,7 @@ const fn case(name: &'static str, args: &'static [&'static str], setup: fn(&Worl
         then: &[],
         note: "",
         departs: "",
-        open: "",
+        decided: "",
         transitional: "",
         pinned: "",
     }
@@ -150,8 +152,8 @@ impl Case {
         self.departs = departs;
         self
     }
-    const fn open(mut self, open: &'static str) -> Case {
-        self.open = open;
+    const fn decided(mut self, decided: &'static str) -> Case {
+        self.decided = decided;
         self
     }
     const fn pinned(mut self, pinned: &'static str) -> Case {
@@ -1466,8 +1468,8 @@ fn pick_list(world: &World) {
 
 // --- the cases ----------------------------------------------------------------------------
 
-const L4: &str = "L4, M2: a record from before whose pid is alive is in `running` and counted in jobs=N; natively it is in neither: `unverified` (L4) or, since this record's process started after the record, `unknown` by E's reading table: which of the two is the owner's (identity question 5)";
-const L4_L5: &str = "L4, L5, M2: the Python counts a record from before whose pid is alive, and one whose question the system refuses (permission denied), as running (in `running`, counted in jobs=N); natively neither is: the second is unknown (L5), the first `unverified` (L4) or, since its process started after the record, `unknown` by E's reading table: which of the two is the owner's (identity question 5)";
+const L4: &str = "L4, M2, decided 2026-12-16 (1E): a record from before whose pid is alive is in `running` and counted in jobs=N; natively its process started after the record (beyond two seconds), so it is unknown: in neither `running` nor jobs=N, nor `unverified`";
+const L4_L5: &str = "L4, L5, M2, decided 2026-12-16 (1E): the Python counts a record from before whose pid is alive, and one whose question the system refuses (permission denied), as running (in `running`, counted in jobs=N); natively both are unknown (the first because its process started after the record, beyond two seconds; the second L5): in neither `running` nor jobs=N, nor `unverified`";
 const L9_TRACEBACK: &str = "L9, M3: the Python stops with a traceback; natively the listing goes on without what could not be read, it is said on stderr, and no byte is changed";
 const L9_SILENT_REGISTRY: &str = "L9, M3: the Python reads a registry it cannot use as empty and says nothing; natively it is said once on stderr and the rows are listed without it";
 const L9_SESSIONS: &str = "L9, M3: the Python reads a session tool that fails or does not answer as \"no sessions\"; natively an unknown state is never taken for no session, and it is said";
@@ -1475,20 +1477,22 @@ const L9_RECORDS: &str = "L9: the Python passes over a record it cannot read wit
 const L10: &str = "L10, M3: the Python counts any exit code but 0, 0.0, false and null as a failure (true, \"0\", 1.5, \"abc\", a list, an object and a number beyond any status included); natively only a JSON integer other than 0, within what a process status can be";
 const L8: &str = "L8, M3: the Python opens whatever is a directory at the picked path when it looks again; natively a directory that has changed (its identity), vanished or cannot be read since the list is refused and nothing is opened";
 const EXISTS: &str = "Python 3.14's `Path.exists` and `is_dir` answer no where they cannot look; 3.13's `exists` raises, and there the Python stops with a PermissionError traceback (seen on CI's 3.13)";
-const L8_UNREADABLE: &str = "L8, M3: the Python decides from what it can still see at the picked path; natively a directory whose identity cannot be read when it is looked at again is refused and nothing is opened (unknown is not permission)";
+const L8_UNREADABLE: &str = "L8, M3, decided 2026-12-16 (8): the Python decides from what it can still see at the picked path; natively a directory whose identity cannot be established, or that is inaccessible or unsearchable, is refused before any terminal or session is made, and nothing is opened (unknown is not permission)";
 const DOUBLE: &str = "the row is named by a word (`_word_for`: its path, or here its session name) and `ws open` resolves that word again (stage 2.4c's window; the words are on record, \"handed to the binary\"). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup";
 const NOT_UNIQUE: &str = "M3: the Python refuses a picked directory inside another worktree whose session name is not one discovered project's alone; natively the selected project is opened directly, with no word and no second lookup";
 const NOTE_REGISTRY: &str = "M3 (L9 amended): writing a note, the Python rewrites a registry it could not use (one that is not JSON: replaced by one holding only its own entry; one of another version: written again as version 1, its entries kept and its other top-level members dropped); natively the registry is validated first and one that is damaged or incompatible is refused, and said, before the note or the registry is touched";
 const NOTE_REFUSED: &str = "M3 (L9 amended): writing a note, the Python stops with a traceback (nothing written); natively a registry that is damaged or incompatible is refused, and said, before the note or the registry is touched, with a nonzero status and no traceback";
 const NOTE_PARTIAL: &str = "M3: the note is saved and the registry cannot be written: the Python stops with a traceback; natively the partial outcome is said, the status is nonzero, nothing is rolled back";
 const NAME_TAKEN: &str = "M3: the Python gives the name to this project, replacing the entry of the directory that had it; natively the project and its identity are validated before anything is written, and the registry never takes a name over";
-const TIMES: &str = "how a `started` or `opened` that is not a UTC time in the Python's form is compared: the Python compares the texts (so \"yesterday\" is later than any date, and an offset is not taken into account); proposed: kept as the Python does it, since the values are shown as they are";
-const CRLF: &str = "the Python reads a note with universal newlines (`\\r\\n` and `\\r` shown as `\\n`); proposed: kept (the file is never changed by reading)";
-const NOT_UNICODE: &str = "a note that is not Unicode text (an argument with an invalid byte, Linux): the Python resolves the project, makes the notes directory and then stops with a traceback, before writing the note or the registry; proposed: refused before anything is written, status 2";
-const EMPTY_NOTE: &str = "the help says \"empty clears it\"; the Python writes an empty file and keeps it, and an empty note shows as nothing (plan D: kept)";
-const HOME_NOTE: &str = "from the home with no project word, the Python writes a note for the home directory itself (labelled `home`), though discovery never lists the home; proposed: kept as the general resolver's answer for `.`";
-const GIT_CLEAN: &str = "a git status that fails (saying nothing on stdout), does not answer in 3 s or is missing is shown as clean (plan D says so); proposed: shown as unknown, not clean, and said once";
-const TWICE: &str = "a `projects.toml` the Python cannot read is said twice (discovery and the session holder's choice each read it); proposed: said once";
+const TIMES: &str = "decided 2026-12-16 (3): the Python compares `started` and `opened` as text (\"yesterday\" is later than any date; an offset is not taken into account); natively the times are parsed (RFC 3339, offsets and fractions included) and compared by their instant, the original text shown; a malformed or missing time outranks no valid one (a malformed nonempty one said once), projects with no valid time follow the dated ones, equal instants keep discovery's order";
+const CRLF: &str = "(6A) a note read with universal newlines (`\\r\\n` and `\\r` shown as `\\n`), its bytes never changed by reading, Unicode outside the BMP kept";
+const NOT_UNICODE: &str = "decided 2026-12-16 (6E): with a note that is not Unicode text (an argument with an invalid byte, Linux) the Python resolves the project, makes the notes directory and then stops with a traceback; natively refused with status 2 before the notes directory is made, the note written or the registry changed, with no lossy conversion";
+const EMPTY_NOTE: &str =
+    "(6C) an empty note is an empty file, kept (the help's \"empty clears it\")";
+const HOME_NOTE: &str = "(6D) a note for the home directory, asked for from the home, is written; the home still does not appear in discovery";
+const GIT_CLEAN: &str = "decided 2026-12-16 (5): the Python shows a git status that fails, does not answer in 3 s or cannot be started as clean; natively it is unknown: `dirty` null in JSON, `?` in the lines, said on stderr once, never a traceback; a project that is no git repository gets no made-up status";
+const TWICE: &str = "decided 2026-12-16 (7): the Python says a `projects.toml` it cannot read twice (discovery and the session holder's choice each read it); natively once an invocation";
+const PUEUE: &str = "decided 2026-12-16 (7): the Python prints the heading and lets a pueue that fails, returns nonzero or does not answer in 5 s pass unsaid (it ends one that does not answer); natively that is reported as it is, what pueue printed kept where it helps, the listing still shown, and no queued workload is ended or controlled";
 const TOML_1_1: &str = "decided (plan K): native `resume` reads `projects.toml` as TOML 1.1, so this file is read, not ignored";
 
 const CASES: &[Case] = &[
@@ -1501,10 +1505,10 @@ const CASES: &[Case] = &[
     case("rows-list-with-pueue", &["resume", "--list"], rows_with_pueue),
     case("rows-json-with-pueue", &["resume", "--json"], rows_with_pueue)
         .note("--json: pueue is not asked"),
-    case("rows-pueue-fails", &["resume", "--list"], rows_pueue_fails),
+    case("rows-pueue-fails", &["resume", "--list"], rows_pueue_fails).departs(PUEUE),
     case("rows-pueue-does-not-answer", &["resume", "--list"], rows_pueue_slow)
         .note("pueue answers after 7 s; the Python waits 5")
-        .open("pueue that does not answer in 5 s is ended and nothing is said after the heading (plan D: within 5 s); proposed: kept, and said on stderr"),
+        .departs(PUEUE),
     case("no-projects", &["resume", "--list"], no_projects),
     case("no-projects-json", &["resume", "--json"], no_projects),
     case("no-projects-with-pueue", &["resume"], no_projects_pueue),
@@ -1512,10 +1516,9 @@ const CASES: &[Case] = &[
     // --- discovery ---
     case("roots-configured", &["resume", "--json"], roots_configured),
     case("roots-from-project-root", &["resume", "--json"], project_root_variable),
-    case("preferences-malformed", &["resume", "--json"], prefs_malformed).open(TWICE),
+    case("preferences-malformed", &["resume", "--json"], prefs_malformed).departs(TWICE),
     case("preferences-toml-1-1", &["resume", "--json"], prefs_toml_1_1)
-        .departs(TOML_1_1)
-        .open(TWICE),
+        .departs(TOML_1_1),
     case("zoxide-fails", &["resume", "--json"], zoxide_fails),
     case("zoxide-prints-other-lines", &["resume", "--json"], zoxide_garbage),
     case("a-project-through-a-link", &["resume", "--json"], linked_project).on(On::Unix),
@@ -1544,14 +1547,14 @@ const CASES: &[Case] = &[
     case("registry-opened-a-number", &["resume", "--json"], registry_opened_a_number)
         .departs(L9_TRACEBACK),
     case("registry-a-name-of-another-directory", &["resume", "--json"], registry_name_of_another)
-        .open("a registry entry under one project's session name whose directory is another's: the Python shows that entry's time on the project whose name it is; proposed: an entry is used only for its own directory"),
+        .departs("decided 2026-12-16 (4): the Python shows the time of an entry under this project's session name whose directory is another's; natively a registry entry counts only for the directory it identifies, by the existing path-identity rules: it gives that project no time and no permission to attach, and nothing is repaired or rewritten"),
     case("registry-only-gone-directories", &["resume", "--json"], registry_only_gone),
     // --- run records ---
     case("exit-code-forms", &["resume", "--json"], exit_code_forms).departs(L10),
     case("runs-by-path-components", &["resume", "--json"], runs_by_components),
     case("runs-whose-directory-is-not-one", &["resume", "--json"], runs_cwd_forms)
         .departs(L9_RECORDS),
-    case("started-forms", &["resume", "--json"], started_forms).open(TIMES),
+    case("started-forms", &["resume", "--json"], started_forms).departs(TIMES),
     case("runs-a-record-unreadable", &["resume", "--json"], runs_unreadable)
         .on(On::Unix)
         .departs(L9_RECORDS),
@@ -1589,39 +1592,39 @@ const CASES: &[Case] = &[
     case("sessions-zellij-named", &["resume", "--json"], sessions_both_zellij_named).on(On::Linux),
     case("sessions-on-windows", &["resume", "--json"], sessions_both_on_windows).on(On::Windows),
     // --- git ---
-    case("git-fails", &["resume", "--json"], git_fails).open(GIT_CLEAN),
+    case("git-fails", &["resume", "--json"], git_fails).departs(GIT_CLEAN),
     case("git-fails-printing-on-stdout", &["resume", "--json"], git_fails_printing)
-        .open("git that fails but prints something on stdout: the Python reads any stdout as dirty, whatever the status; proposed: a failed git status is shown as unknown (neither clean nor dirty), and said"),
+        .departs("decided 2026-12-16 (5): the Python reads any stdout of git as dirty, whatever its status; natively a git that fails is unknown whatever it printed: `dirty` null in JSON, `?` in the lines, said on stderr once"),
     case("git-does-not-answer", &["resume", "--json"], git_slow)
         .note("git answers after 4 s; the Python waits 3")
-        .open(GIT_CLEAN),
-    case("git-absent", &["resume", "--json"], git_absent).open(GIT_CLEAN),
+        .departs(GIT_CLEAN),
+    case("git-absent", &["resume", "--json"], git_absent).departs(GIT_CLEAN),
     // --- notes, read ---
     case("note-not-utf8", &["resume", "--json"], note_not_utf8).departs(L9_TRACEBACK),
-    case("note-crlf", &["resume", "--json"], note_crlf).open(CRLF),
+    case("note-crlf", &["resume", "--json"], note_crlf).decided(CRLF),
     case("note-unreadable", &["resume", "--json"], note_unreadable)
         .on(On::Unix)
         .departs(L9_TRACEBACK),
     case("note-a-directory", &["resume", "--json"], note_a_directory).departs(L9_TRACEBACK),
     case("note-through-a-link", &["resume", "--json"], note_a_link)
         .on(On::Unix)
-        .open("a note that is a link: the Python reads what it points to; proposed: kept for reading"),
+        .departs("decided 2026-12-16 (6B): the Python reads what a note that is a link points to; natively a note that is a link, junction or other reparse point is refused for reading, the reason said, and the project listed without its note; nothing is changed or removed"),
     // --- notes, written ---
     case("note-for-a-name", &["resume", "alpha", "--note", "look again"], projects)
         .then(&[&["resume", "--json"]]),
     case("note-here", &["resume", "--note", "from inside"], note_here),
     case("note-here-not-a-repository", &["resume", "--note", "plain"], note_here_plain),
     case("note-here-the-checkout", &["resume", "--note", "the checkout"], note_here_checkout),
-    case("note-here-the-home", &["resume", "--note", "home"], note_here_home).open(HOME_NOTE),
+    case("note-here-the-home", &["resume", "--note", "home"], note_here_home).decided(HOME_NOTE),
     case("note-replaced", &["resume", "alpha", "--note", "the new note"], note_existing),
     case("note-empty", &["resume", "alpha", "--note", ""], note_existing)
         .then(&[&["resume", "--list"]])
-        .open(EMPTY_NOTE),
+        .decided(EMPTY_NOTE),
     case("note-text", &["resume", "alpha", "--note", "two\nlines \u{1f600}\tand a tab"], projects)
         .then(&[&["resume", "--list"]]),
     case("note-not-unicode", &["resume", "alpha", "--note", "caf<FF>"], projects)
         .on(On::Linux)
-        .open(NOT_UNICODE),
+        .departs(NOT_UNICODE),
     case("note-a-unique-part", &["resume", "gam", "--note", "part"], projects),
     case("note-several", &["resume", "projects", "--note", "which"], projects),
     case("note-no-such", &["resume", "nothing-like-it", "--note", "x"], projects),
@@ -2123,8 +2126,11 @@ fn header(case: &Case) -> String {
     if !case.transitional.is_empty() {
         out.push_str(&format!("# transitional: {}\n", case.transitional));
     }
-    if !case.open.is_empty() {
-        out.push_str(&format!("# for the owner to decide: {}\n", case.open));
+    if !case.decided.is_empty() {
+        out.push_str(&format!(
+            "# kept, decided by the owner (2026-12-16): {}\n",
+            case.decided
+        ));
     }
     if !case.pinned.is_empty() {
         out.push_str(&format!(
