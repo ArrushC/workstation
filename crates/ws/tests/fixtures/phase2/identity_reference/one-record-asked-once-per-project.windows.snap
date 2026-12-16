@@ -3,7 +3,7 @@
 # a record in a project nested in another (alpha/sub in alpha) is related to both: the Python's resume asks about its pid once for each row (two questions: on Linux the os.kill lines below; on Windows the system's tasklist is asked twice, which nothing here records); the binary asks once per record a command shows (`status`, by its source: what_is_not_observed_is_read_from_the_sources). A process ending between two questions is not staged
 # historical: `running` for both records; the Python's two rows each list the nested record
 # approved future (E, M2): `unverified` for both (no member); one question per record and command natively
-# departs (not a native requirement): L4, M2: a live pid without identity evidence is `unverified`, never `running` (the binary's `runs list`/`show`/`search`, and resume's `running` list: natively its `unverified` key)
+# departs (not a native requirement): L4, M2: a live pid without identity evidence is never `running`: `unverified` when its process started no later than the record's `started` (two seconds' slack), otherwise, or with no usable `started`, `unknown` (decided 2026-12-16, 1E) (the binary's `runs list`/`show`/`search`; in resume, an unverified one in the new `unverified` key, an unknown one in neither list)
 === ws "runs" "list" (the binary: what it asks the system is ACTUAL)
 exit: 0
 --- stdout

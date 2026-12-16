@@ -7406,7 +7406,7 @@ changed; every Python implementation kept.
 118 transcripts on Linux (written by the pinned Python 3.14.8 here, and holding under CI's
 3.13 but for two, below) and 97 on Windows (written by CI's Python 3.13 on a Windows runner through a temporary
 step, then compared again there without it), 215 in all, frozen by digest
-(`dcc86fc3…`); the parser record `resume_args.json` by its own (`d5580056…`).
+(`17491b40…`); the parser record `resume_args.json` by its own (`d5580056…`).
 
 **How it is observed.** Each case starts this tree's binary (its release inputs are the
 released 0.1.18's; release state `duplicate`) in a closed world. The binary forwards `resume`
@@ -7619,7 +7619,7 @@ the Python's, and the Linux members. Windows' own: an ended child with its handl
 code of 259, a child terminated through its handle, three children side by side, and the
 Windows member. Each case that runs a binary has the
 dev build's record and the released 0.1.17's (`@0.1.17`): 32 transcripts on Linux (17 + 15),
-28 on Windows (14 + 14), frozen by digest (`2e5a6102…`, `0ebaf9c8…`). Linux's were written
+28 on Windows (14 + 14), frozen by digest (`91dc5240…`, `cc3446e5…`). Linux's were written
 here, Windows' by CI's Python 3.13 on a runner (the same temporary step), each released binary
 downloaded there by its release URL and checked against the archive's SHA-256 (0.1.18's is in
 `mise.lock`; 0.1.17's in the lock as its pin, `f49a871a`, left it).

@@ -2838,13 +2838,13 @@ fn the_records_are_the_ones_that_were_written() {
     // released 0.1.17's (`@0.1.17`).
     const LINUX_RECORDS: (usize, &str) = (
         32,
-        "2e5a6102104155715068e34d356b7f55cab8cefede74b5b299df994d4c86f94c",
+        "91dc5240bbe14d1a65c8626c3f642e9d1b4fbe0a93eaeecd3174bd8e08f55978",
     );
     // Windows: written on a runner under `WS_BLESS_IDENTITY_REFERENCE=1` (with
     // `WS_REFERENCE_WS_0_1_17` set for 0.1.17's own), then compared there again without it.
     const WINDOWS_RECORDS: Option<(usize, &str)> = Some((
         28,
-        "0ebaf9c80ac7ce0ab540860fb3110161084ef0e574e14cfa3953162211ec2db5",
+        "cc3446e5052eac948f852944b843ead149d7a2fec24544846207e72f647b3b6f",
     ));
     if blessing() {
         return;

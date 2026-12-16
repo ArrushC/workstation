@@ -1,6 +1,6 @@
 # ws "resume" "--note" "home"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# for the owner to decide: from the home with no project word, the Python writes a note for the home directory itself (labelled `home`), though discovery never lists the home; proposed: kept as the general resolver's answer for `.`
+# kept, decided by the owner (2026-12-16): (6D) a note for the home directory, asked for from the home, is written; the home still does not appear in discovery
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)

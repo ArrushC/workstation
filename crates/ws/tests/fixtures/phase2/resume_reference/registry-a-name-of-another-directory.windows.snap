@@ -1,6 +1,6 @@
 # ws "resume" "--json"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# for the owner to decide: a registry entry under one project's session name whose directory is another's: the Python shows that entry's time on the project whose name it is; proposed: an entry is used only for its own directory
+# not a native requirement: decided 2026-12-16 (4): the Python shows the time of an entry under this project's session name whose directory is another's; natively a registry entry counts only for the directory it identifies, by the existing path-identity rules: it gives that project no time and no permission to attach, and nothing is repaired or rewritten
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)

@@ -3,8 +3,7 @@
 # records naming the test's live process, each with a malformed `supervisor` member (its label says how)
 # historical: the pid alone: `running` and running for every record the reader can read. The binary passes over the record whose start is `1e400` (its reader refuses a number beyond a float, saying so on stderr): it is not listed, and not rewritten; the Python reads it (`inf`) and says running
 # approved future (E, M2): `unknown` for every one, nothing asked (M2); the record with `1e400` is malformed too
-# departs (not a native requirement): M2: a record whose `supervisor` member is malformed, missing a part, of another kind or out of range is never verified running: unknown, with nothing asked
-# for the owner to decide: whether an extra member inside `supervisor` ("an extra member") makes it malformed (proposed: yes, `unknown`); and whether the new reader should still list a record holding a number beyond a float (today's binary passes over the whole record)
+# departs (not a native requirement): M2, decided 2026-12-16 (1C, 1D): the supervisor object is validated strictly: a member unexpected, duplicated, missing, malformed or unsupported ("an extra member" included) makes the identity `unknown`, never a fall back to the pid alone; unknown top-level members of the record stay kept. A record holding a number beyond what can be carried (`1e400`) keeps today's unreadable-record handling: its bytes kept, a short line said, passed over in listings, an explicit request for it refused; the general record parser is not changed for it
 === ws "runs" "list" (the binary: what it asks the system is ACTUAL)
 exit: 0
 --- stdout

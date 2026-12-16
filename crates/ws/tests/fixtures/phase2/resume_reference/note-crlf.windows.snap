@@ -1,6 +1,6 @@
 # ws "resume" "--json"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# for the owner to decide: the Python reads a note with universal newlines (`\r\n` and `\r` shown as `\n`); proposed: kept (the file is never changed by reading)
+# kept, decided by the owner (2026-12-16): (6A) a note read with universal newlines (`\r\n` and `\r` shown as `\n`), its bytes never changed by reading, Unicode outside the BMP kept
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)

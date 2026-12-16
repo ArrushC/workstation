@@ -2597,7 +2597,7 @@ fn the_records_are_the_ones_the_python_wrote() {
         manifest(transcripts),
         (
             215,
-            "dcc86fc39121a1ea531293a0e91fdd8d64a6a96b280bb883e4ce87b12df47309".to_string()
+            "17491b40a51756a06ade855c4c38e4759971cd231c43136938b6a3ed92d0472d".to_string()
         ),
         "a transcript of the Python's resume was added, removed or changed"
     );

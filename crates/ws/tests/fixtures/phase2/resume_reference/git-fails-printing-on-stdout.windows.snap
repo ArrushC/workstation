@@ -1,6 +1,6 @@
 # ws "resume" "--json"
 # through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
-# for the owner to decide: git that fails but prints something on stdout: the Python reads any stdout as dirty, whatever the status; proposed: a failed git status is shown as unknown (neither clean nor dirty), and said
+# not a native requirement: decided 2026-12-16 (5): the Python reads any stdout of git as dirty, whatever its status; natively a git that fails is unknown whatever it printed: `dirty` null in JSON, `?` in the lines, said on stderr once
 exit: 0
 --- stdout
 (bytes, with \r \t \\ and \xNN written out; a line ends where one does)
