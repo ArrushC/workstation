@@ -3409,10 +3409,12 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
         // --- projects.toml (Q.7, plan K) ---
         "preferences-malformed" => {
             as_held_but(ours, record, &["stderr"])?;
+            // (On Windows the Python reads the file once: it asks what holds workspaces only
+            // elsewhere, and that is its second reading.)
             equal(
-                "the record says it twice",
+                "the record says it twice (Windows: once)",
                 stream(record, 0, "stderr").lines().count(),
-                2,
+                if cfg!(windows) { 1 } else { 2 },
             )?;
             said_once(
                 ours,
