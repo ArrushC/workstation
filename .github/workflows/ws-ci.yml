@@ -106,6 +106,51 @@ jobs:
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
       - run: cargo test --workspace --locked --no-fail-fast
+      # TEMPORARY (stage 2.6b, step 0): the Windows records of resume_reference and
+      # identity_reference, written by the Python on this runner and uploaded; this step and
+      # the upload are taken out of the branch before the PR is presented.
+      - name: Write the Windows reference records (temporary)
+        if: runner.os == 'Windows' && always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dl = Join-Path $env:RUNNER_TEMP 'released-ws'
+          New-Item -ItemType Directory -Path $dl | Out-Null
+          $want = @{
+            '0.1.17' = 'c1916f3baa9d3e83a9ebedf9c3e3c57415fa06db4796e7280ad063724b4f9ce0'
+            '0.1.18' = '3f2c9b860d0776856558d2bb79ed70baff555e104ae9c68ce747157ded069dad'
+          }
+          foreach ($v in $want.Keys) {
+            $zip = Join-Path $dl "ws-$v.zip"
+            Invoke-WebRequest -Uri "https://github.com/ArrushC/workstation/releases/download/ws-v$v/ws-$v-x86_64-pc-windows-msvc.zip" -OutFile $zip
+            $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+            if ($sum -ne $want[$v]) { throw "ws ${v}: the archive's SHA-256 is $sum" }
+            Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $dl $v)
+          }
+          $env:WS_REFERENCE_WS_0_1_17 = Join-Path $dl '0.1.17\ws.exe'
+          $env:WS_REFERENCE_WS_0_1_18 = Join-Path $dl '0.1.18\ws.exe'
+          $env:WS_BLESS_RESUME_REFERENCE = '1'
+          cargo test -p ws --locked --test resume_reference -- resume_does_as_its_records_say
+          if ($LASTEXITCODE -ne 0) { throw "resume_reference: $LASTEXITCODE" }
+          Remove-Item Env:\WS_BLESS_RESUME_REFERENCE
+          # The dev build's records first, then 0.1.17's own (0.1.18 compared with the dev
+          # build's), one test at a time.
+          $env:WS_BLESS_IDENTITY_REFERENCE = '1'
+          cargo test -p ws --locked --test identity_reference -- --test-threads=1 the_readers_do_as_the_records_say the_released_binaries_read_as_recorded
+          if ($LASTEXITCODE -ne 0) { throw "identity_reference: $LASTEXITCODE" }
+          Remove-Item Env:\WS_BLESS_IDENTITY_REFERENCE
+          # Then everything compared again without the variables (the digests excepted: they
+          # are pinned from what is uploaded), the released binaries included.
+          cargo test -p ws --locked --test resume_reference --test identity_reference -- --skip the_records_are
+          if ($LASTEXITCODE -ne 0) { throw "compared again: $LASTEXITCODE" }
+      - name: Upload the Windows reference records (temporary)
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-reference-records
+          path: |
+            crates/ws/tests/fixtures/phase2/resume_reference/*.windows.snap
+            crates/ws/tests/fixtures/phase2/identity_reference/**
       # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
       # binary just built: the Python has no copy of a native command, so the tests that run
       # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
