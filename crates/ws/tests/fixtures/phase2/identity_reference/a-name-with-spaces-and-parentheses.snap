@@ -1,0 +1,51 @@
+# identity reference: a-name-with-spaces-and-parentheses
+# observations: ACTUAL; each section says what was asked, and of whom
+# a process of the test's own named `w) (x y`: its /proc/<pid>/stat read after the last `)` (field 22, the start) and by a naive split on spaces (shifted by the name's spaces)
+# historical: the binary `running`; the Python running: neither reads the stat line (the pid alone)
+# approved future (E, M2): this record (no member): `unverified`; a native reader reads field 22 after the last `)`
+# departs (not a native requirement): L4, M2: a live pid without identity evidence is `unverified`, never `running` (the binary's `runs list`/`show`/`search`, and resume's `running` list: natively its `unverified` key)
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01	    running     0.0s  its supervisor oddly named job  <ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "<now, UTC to the second>",
+    "note": "",
+    "failed_run": "",
+    "running": [
+      "20260101-030405-000000-aaaaaaaaaa01"
+    ]
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- os.kill, as the seam saw it
+os.kill(<pid of named>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  label 'its supervisor oddly named'  pid_of: a pid  running: running
+--- os.kill, as the seam saw it
+os.kill(<pid of named>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the system's own view of the test's processes (ACTUAL: read from /proc; nothing signalled)
+named: /proc/<pid>/stat: the name between the first `(` and the last `)` is "w) (x y"; 50 fields follow the last `)` (52 in all)
+  state (field 3): S
+  field 22 (starttime), read after the last `)`: the start the test read when it made the process
+  field 22 by a naive split of the line on spaces: "1", which is field 20 (num_threads), not the start: the name holds 2 space(s)
+  /proc/<pid>/status Threads: 1
+=== the records the fixture wrote, after every reader
+1 of 1 as they were written, byte for byte

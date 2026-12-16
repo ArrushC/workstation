@@ -1,0 +1,28 @@
+# identity reference: python-indeterminate
+# observations: SIMULATED: the Python's answers are the seam's (os.kill), never the system's; the binary is not run
+# os.kill fails otherwise (EINVAL), given by the seam for 4194307. The binary, by its source (not observed): any other error is `Live::Unknown`, shown `unknown`. Not observable for the Python on Windows (a failing tasklist is not running, by its source: `core.run` returns the failure and no row is found)
+# historical: the Python's history.running raises it: `ws resume` ends in a traceback; the binary `unknown` (by its source)
+# approved future (E, M2): `unknown`; resume shows the row without it and says so on stderr (L9: never a traceback)
+# departs (not a native requirement): L5, L9, M2, M3: an indeterminate answer is `unknown`, and resume never ends in a traceback
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+OSError: [Errno 22] Invalid argument
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- os.kill, as the seam saw it
+os.kill(4194307, 0): SIMULATED, the seam answered invalid; the system was not asked
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  label 'the system cannot say'  pid_of: a pid  running: raised OSError: [Errno 22] Invalid argument
+--- os.kill, as the seam saw it
+os.kill(4194307, 0): SIMULATED, the seam answered invalid; the system was not asked
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+1 of 1 as they were written, byte for byte

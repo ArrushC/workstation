@@ -1,0 +1,111 @@
+# identity reference: future-linux-ended-or-a-thread-left
+# CONSTRUCTED records, not historical: the approved `supervisor` member (plan E, M2), which no released program writes. Observations ACTUAL; each section says what was asked, and of whom
+# a zombie of the test's own (`Z`, Threads: 1) and a process whose first thread ended (`Z`, Threads: 2), each named with its own boot and start
+# historical: the pid alone: both running
+# approved future (E, M2): a `Z` process has ended only when no thread of it is left (`Threads:` at most 1); one with threads left has its start read again, unchanged
+# record 1 "its identity: zombie": historical `running`, running; approved future `interrupted` (`Z` and no thread left); DEPARTS
+# record 2 "its identity: leader": historical `running`, running; approved future `running` (a thread left, the start read again unchanged); the same
+# departs (not a native requirement): L3, M2: identity and thread count, not the pid alone
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260102-030405-000000-aaaaaaaaaa02	    running     0.0s  its identity: leader job  <ROOT>/home/projects/alpha
+20260101-030405-000000-aaaaaaaaaa01	    running     0.0s  its identity: zombie job  <ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "--json" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+[
+  {
+    "cwd": "<ROOT>/home/projects/alpha",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "<now, UTC to the second>",
+    "id": "20260102-030405-000000-aaaaaaaaaa02",
+    "argv": [
+      "job"
+    ],
+    "label": "its identity: leader",
+    "pid": <pid of leader>,
+    "status": "running",
+    "supervisor": {
+      "system": "linux",
+      "boot": "<this boot>",
+      "start": <start of leader>
+    }
+  },
+  {
+    "cwd": "<ROOT>/home/projects/alpha",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "<now, UTC to the second>",
+    "id": "20260101-030405-000000-aaaaaaaaaa01",
+    "argv": [
+      "job"
+    ],
+    "label": "its identity: zombie",
+    "pid": <pid of zombie>,
+    "status": "running",
+    "supervisor": {
+      "system": "linux",
+      "boot": "<this boot>",
+      "start": <start of zombie>
+    }
+  }
+]
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "<now, UTC to the second>",
+    "note": "",
+    "failed_run": "",
+    "running": [
+      "20260102-030405-000000-aaaaaaaaaa02",
+      "20260101-030405-000000-aaaaaaaaaa01"
+    ]
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- os.kill, as the seam saw it
+os.kill(<pid of leader>, 0): ACTUAL, asked of the system about a process of the test's own: success
+os.kill(<pid of zombie>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260102-030405-000000-aaaaaaaaaa02  label 'its identity: leader'  pid_of: a pid  running: running
+20260101-030405-000000-aaaaaaaaaa01  label 'its identity: zombie'  pid_of: a pid  running: running
+--- os.kill, as the seam saw it
+os.kill(<pid of leader>, 0): ACTUAL, asked of the system about a process of the test's own: success
+os.kill(<pid of zombie>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the system's own view of the test's processes (ACTUAL: read from /proc; nothing signalled)
+zombie: /proc/<pid>/stat: the name between the first `(` and the last `)` is the interpreter's file name; 50 fields follow the last `)` (52 in all)
+  state (field 3): Z
+  field 22 (starttime), read after the last `)`: the start the test read when it made the process
+  field 22 by a naive split of the line on spaces: the same (the name holds no space)
+  /proc/<pid>/status Threads: 1
+leader: /proc/<pid>/stat: the name between the first `(` and the last `)` is the interpreter's file name; 50 fields follow the last `)` (52 in all)
+  state (field 3): Z
+  field 22 (starttime), read after the last `)`: the start the test read when it made the process
+  field 22 by a naive split of the line on spaces: the same (the name holds no space)
+  /proc/<pid>/status Threads: 2
+=== the records the fixture wrote, after every reader
+2 of 2 as they were written, byte for byte

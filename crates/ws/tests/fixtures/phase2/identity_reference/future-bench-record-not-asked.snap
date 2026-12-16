@@ -1,0 +1,63 @@
+# identity reference: future-bench-record-not-asked
+# CONSTRUCTED records, not historical: the approved `supervisor` member (plan E, M2), which no released program writes. Observations ACTUAL; each section says what was asked, and of whom
+# a benchmark record saying `running`, naming the test's live process and carrying a `supervisor` member (constructed: no program writes either in a benchmark record)
+# historical: `bench list` shows no liveness (nothing is asked: bench.rs has no question, by its source); the Python reads no benchmark record
+# approved future (E, M2): unchanged: benchmark records are not asked about (E, M2)
+=== ws "bench" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  exit=?  0123456789  <this host>  a benchmark still running  sleep 0.01
+--- on disk: nothing written, changed or removed
+=== ws "bench" "list" "--json" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+[
+  {
+    "cwd": "<ROOT>/home/projects/alpha",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-01T03:04:05+00:00",
+    "id": "20260101-030405-000000-aaaaaaaaaa01",
+    "label": "a benchmark still running",
+    "command": "sleep 0.01",
+    "runs": 10,
+    "warmup": 1,
+    "status": "running",
+    "pid": <pid of live>,
+    "supervisor": {
+      "system": "linux",
+      "boot": "<this boot>",
+      "start": <start of live>
+    }
+  }
+]
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+1 of 1 as they were written, byte for byte
