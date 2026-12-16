@@ -1,0 +1,159 @@
+# identity reference: started-missing-or-malformed
+# observations: ACTUAL; each section says what was asked, and of whom
+# running records naming the test's live process, `started` absent, a number, text that is no time, a time to come, and (control) a time after the process
+# historical: all `running` (binary) and running (Python): neither reads `started` to decide; resume's `opened` takes the newest related record's `started` when it is text
+# approved future (E, M2): the legacy comparison (E): the process's start against `started`, two seconds' slack
+# record 1 "started after the process": approved future `unverified`; DEPARTS (L4)
+# record 2 "started absent": approved future `unknown` (nothing to compare the start with: indeterminate); DEPARTS
+# record 3 "started a number": approved future `unknown` (malformed); DEPARTS
+# record 4 "started not a time": approved future `unknown` (malformed); DEPARTS
+# record 5 "started a time to come": approved future `unverified` (the process started before it); DEPARTS (L4)
+# departs (not a native requirement): L4, and decided 2026-12-16 (1B): a legacy record whose pid is alive and whose `started` is absent, malformed or cannot be parsed (chrono) is `unknown`; no time is guessed from the id, the file system or anything else
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260105-030405-000000-aaaaaaaaaa05\t    running     0.0s  started a time to come job  <ROOT>/home/projects/alpha\r
+20260104-030405-000000-aaaaaaaaaa04\t    running     0.0s  started not a time job  <ROOT>/home/projects/alpha\r
+20260103-030405-000000-aaaaaaaaaa03\t    running     0.0s  started a number job  <ROOT>/home/projects/alpha\r
+20260102-030405-000000-aaaaaaaaaa02\t    running     0.0s  started absent job  <ROOT>/home/projects/alpha\r
+20260101-030405-000000-aaaaaaaaaa01\t    running     0.0s  started after the process job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "--json" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "2999-01-01T00:00:00+00:00",\r
+    "id": "20260105-030405-000000-aaaaaaaaaa05",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "started a time to come",\r
+    "pid": <pid of live>,\r
+    "status": "running"\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "not a time",\r
+    "id": "20260104-030405-000000-aaaaaaaaaa04",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "started not a time",\r
+    "pid": <pid of live>,\r
+    "status": "running"\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": 1767236645,\r
+    "id": "20260103-030405-000000-aaaaaaaaaa03",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "started a number",\r
+    "pid": <pid of live>,\r
+    "status": "running"\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "id": "20260102-030405-000000-aaaaaaaaaa02",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "started absent",\r
+    "pid": <pid of live>,\r
+    "status": "running"\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260101-030405-000000-aaaaaaaaaa01",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "started after the process",\r
+    "pid": <pid of live>,\r
+    "status": "running"\r
+  }\r
+]\r
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "2999-01-01T00:00:00+00:00",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": [\r
+      "20260105-030405-000000-aaaaaaaaaa05",\r
+      "20260104-030405-000000-aaaaaaaaaa04",\r
+      "20260103-030405-000000-aaaaaaaaaa03",\r
+      "20260102-030405-000000-aaaaaaaaaa02",\r
+      "20260101-030405-000000-aaaaaaaaaa01"\r
+    ]\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260105-030405-000000-aaaaaaaaaa05  label 'started a time to come'  pid_of: a pid  running: running\r
+20260104-030405-000000-aaaaaaaaaa04  label 'started not a time'  pid_of: a pid  running: running\r
+20260103-030405-000000-aaaaaaaaaa03  label 'started a number'  pid_of: a pid  running: running\r
+20260102-030405-000000-aaaaaaaaaa02  label 'started absent'  pid_of: a pid  running: running\r
+20260101-030405-000000-aaaaaaaaaa01  label 'started after the process'  pid_of: a pid  running: running\r
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+5 of 5 as they were written, byte for byte

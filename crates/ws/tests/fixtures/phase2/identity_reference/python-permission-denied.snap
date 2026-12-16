@@ -1,0 +1,40 @@
+# identity reference: python-permission-denied
+# observations: SIMULATED: the Python's answers are the seam's (os.kill), never the system's; the binary is not run
+# os.kill answers EPERM (a process of another user has the number), given by the seam for 4194306. The binary, by its source (live.rs `os::ask`; not observed: no process of another user is the test's to ask about): EPERM is `Live::There`, shown `running`; on Windows ERROR_ACCESS_DENIED is `There` too. Not observable for the Python on Windows (its tasklist lists every user's processes; a refusal cannot be given to it without changing the program it starts)
+# historical: the Python running (PermissionError is taken as running); the binary `running` (by its source)
+# approved future (E, M2): `unknown` (L5, M2: permission denied is unknown)
+# departs (not a native requirement): L5, M2: permission denied is `unknown`, never running
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2026-01-01T03:04:05+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": [
+      "20260101-030405-000000-aaaaaaaaaa01"
+    ]
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- the liveness question, as the seam saw it
+os.kill(4194306, 0): SIMULATED, the seam answered not-permitted; the system was not asked
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  label "another user's process has the number"  pid_of: a pid  running: running
+--- the liveness question, as the seam saw it
+os.kill(4194306, 0): SIMULATED, the seam answered not-permitted; the system was not asked
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+1 of 1 as they were written, byte for byte

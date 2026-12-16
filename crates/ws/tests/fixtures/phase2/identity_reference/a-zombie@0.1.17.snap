@@ -1,0 +1,58 @@
+# identity reference: a-zombie
+# observations: ACTUAL; each section says what was asked, and of whom
+# the test's own child, ended and not yet waited for: `Z`, Threads: 1. kill(pid, 0) finds a zombie
+# historical: the binary `running`; the Python running (os.kill on the test's own process, ACTUAL)
+# approved future (E, M2): `interrupted`, this record (no member) and one with its identity alike: a zombie with no thread left has ended (decided 2026-12-16, 1F; with an identity: case future-linux-ended-or-a-thread-left)
+# departs (not a native requirement): decided 2026-12-16 (1F): both readers take a zombie for running; natively a `Z` with no live thread left is `interrupted`, its number still allocated or not; an inaccessible or inconsistent thread-group observation is `unknown`
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01	    running     0.0s  its supervisor a zombie job  <ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "latest" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  exit=running  <ROOT>/home/projects/alpha
+$ job
+
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "<now, UTC to the second>",
+    "note": "",
+    "failed_run": "",
+    "running": [
+      "20260101-030405-000000-aaaaaaaaaa01"
+    ]
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- the liveness question, as the seam saw it
+os.kill(<pid of zombie>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  label 'its supervisor a zombie'  pid_of: a pid  running: running
+--- the liveness question, as the seam saw it
+os.kill(<pid of zombie>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the system's own view of the test's processes (ACTUAL: read from /proc; nothing signalled)
+zombie: /proc/<pid>/stat: the name between the first `(` and the last `)` is the interpreter's file name; 50 fields follow the last `)` (52 in all)
+  state (field 3): Z
+  field 22 (starttime), read after the last `)`: the start the test read when it made the process
+  field 22 by a naive split of the line on spaces: the same (the name holds no space)
+  /proc/<pid>/status Threads: 1
+=== the records the fixture wrote, after every reader
+1 of 1 as they were written, byte for byte

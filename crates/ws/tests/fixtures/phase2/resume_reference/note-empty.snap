@@ -1,0 +1,55 @@
+# ws "resume" "alpha" "--note" ""
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# kept, decided by the owner (2026-12-16): (6C) an empty note is an empty file, kept (the help's "empty clears it")
+exit: 0
+--- stdout
+Note saved for alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- changed: state/notes/ (mode 700)
+--- changed: state/notes/alpha-<digits of home/projects/alpha>.txt (mode 600)
+(nothing)
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "delta-<digits of elsewhere/delta>": {
+   "path": "<ROOT>/elsewhere/delta",
+   "opened": "2025-03-01T10:00:00+00:00"
+  },
+  "gamma-<digits of home/projects/group/gamma>": {
+   "path": "<ROOT>/home/projects/group/gamma",
+   "opened": "2025-03-05T09:30:00+00:00"
+  },
+  "gone-000000": {
+   "path": "<ROOT>/elsewhere/gone",
+   "opened": "2025-03-09T00:00:00+00:00"
+  },
+  "alpha-<digits of home/projects/alpha>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}
+=== then: ws "resume" "--list"
+exit: 0
+--- stdout
+<ROOT>/home/projects/alpha	alpha  main    <now, UTC to the second>  jobs=0  failed=-  
+<ROOT>/home/projects/group/gamma	gamma  main    2025-03-05T09:30:00+00:00  jobs=0  failed=-  
+<ROOT>/elsewhere/delta	delta  main    2025-03-01T10:00:00+00:00  jobs=0  failed=-  
+<ROOT>/elsewhere/zeta	zeta  main      jobs=0  failed=-  
+<ROOT>/elsewhere/epsilon	epsilon  main      jobs=0  failed=-  
+<ROOT>/elsewhere/cargo-only	cargo-only        jobs=0  failed=-  
+<ROOT>/home/projects/alpha-wt	alpha-alpha-wt  feature      jobs=0  failed=-  
+<ROOT>/home/projects/beta tools	beta tools  main      jobs=0  failed=-  
+--- started: git
+-C	<ROOT>/elsewhere/zeta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/epsilon	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/cargo-only	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/alpha-wt	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/beta tools	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/group/gamma	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/delta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work

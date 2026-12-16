@@ -1,0 +1,27 @@
+# ws "resume" "alpha"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down
+exit: 0
+--- stdout
+attaching to alpha-<digits of home/projects/alpha>: the running shell, as you left it
+--- handed to the ws binary (core.owned), one argument a line (the seam)
+[open]
+open
+--
+alpha
+--- started: hc
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+attach	--history	1000	t3	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits of home/projects/alpha>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

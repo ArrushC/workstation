@@ -1,0 +1,5 @@
+# ws "resume" "alpha"
+# through: the Python alone (ws.py), with no ws binary behind it
+exit: 127
+--- stderr
+ws: ws open is the ws program's now, and <ROOT>/home/.local/bin/ws is missing: mise -C ~ run update puts it back

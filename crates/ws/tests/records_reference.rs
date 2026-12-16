@@ -6,7 +6,8 @@
 //!
 //! Each case is the Python started by itself in a closed world (`support/worlds.rs`) whose
 //! PATH holds only that world's stand-ins: `git`, `mise` (which is how hyperfine is
-//! reached), `fzf`, `tasklist` and the commands that are "run" are `wsfake`, which records
+//! reached), `fzf`, `tasklist` (never reached: see below) and the commands that are "run" are
+//! `wsfake`, which records
 //! how it was started and does nothing, or the test's own workload
 //! (`support/records_workload.py`). What was observed is a transcript
 //! (`fixtures/phase2/records_reference/<case>.snap`, and `.windows.snap` on Windows): the
@@ -603,8 +604,12 @@ fn rerun_running(world: &World) {
 
 // list, show, search ----------------------------------------------------------------------
 
-/// On Windows the Python asks `tasklist` whether a pid is alive: a stand-in that answers
-/// that this test's own pid is, and no other.
+/// On Windows the Python asks `tasklist` whether a pid is alive: a stand-in meant to answer
+/// that this test's own pid is, and no other. It was never reached (found in stage 2.6b step
+/// 0, accepted by the owner on 2026-12-16): CPython hands the bare name to CreateProcess,
+/// which looks in the system's directory before PATH, so the Windows records' liveness
+/// answers are the system's own `tasklist` (a read-only listing filtered by pid; nothing
+/// signalled). They stay historical observations, not native requirements.
 fn tasklist(world: &World) {
     world.stand_in("tasklist");
     world.write(

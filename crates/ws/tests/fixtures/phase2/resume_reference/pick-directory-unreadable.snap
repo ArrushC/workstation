@@ -1,0 +1,69 @@
+# ws "resume"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# not a native requirement: L8, M3, decided 2026-12-16 (8): the Python decides from what it can still see at the picked path; natively a directory whose identity cannot be established, or that is inaccessible or unsearchable, is refused before any terminal or session is made, and nothing is opened (unknown is not permission)
+# transitional: the row is named by a word (`_word_for`: its path, or here its session name) and `ws open` resolves that word again (stage 2.4c's window; the words are on record, "handed to the binary"). Natively the selected project passes directly into the validated open (M3); only what is opened is required, not the word or the second lookup
+# compared only under the pinned Python (3.14): Python 3.14's `Path.exists` and `is_dir` answer no where they cannot look; 3.13's `exists` raises, and there the Python stops with a PermissionError traceback (seen on CI's 3.13)
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down; a person at a terminal; steps between the pick and its use
+exit: 127
+--- stdout
+creating alpha-<digits of home/projects/alpha> in <ROOT>/home/projects/alpha: a herdr-core shell (ctrl+\ detaches; it keeps running)
+--- stderr
+ws: could not start hc: Permission denied (os error 13)
+--- handed to the ws binary (core.owned), one argument a line (the seam)
+[open]
+open
+--
+<ROOT>/home/projects/alpha
+--- made between the pick and its use (the seam)
+close	home/projects/alpha
+--- rows offered to the picker (fzf)
+-- call 1
+gamma  main    2025-03-05T09:30:00+00:00  jobs=0  failed=-  
+delta  main    2025-03-01T10:00:00+00:00  jobs=0  failed=-  
+zeta  main      jobs=0  failed=-  
+epsilon  main      jobs=0  failed=-  
+alpha  main      jobs=0  failed=-  
+cargo-only        jobs=0  failed=-  
+alpha-alpha-wt  feature      jobs=0  failed=-  
+beta tools  main      jobs=0  failed=-  
+--- started: fzf
+--ansi	--delimiter	\t	--with-nth	2..	--prompt	resume> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Enter: reopen workspace; notes: ws resume <project> --note TEXT	--header-first	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: git
+-C	<ROOT>/elsewhere/zeta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/epsilon	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/cargo-only	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/alpha-wt	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/beta tools	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/group/gamma	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/delta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: hc
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+run	--bg	--keep	--no-parent	--json	--name	alpha-<digits of home/projects/alpha>	--cwd	<ROOT>/home/projects/alpha	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<set>	cwd=<ROOT>/home/work
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "delta-<digits of elsewhere/delta>": {
+   "path": "<ROOT>/elsewhere/delta",
+   "opened": "2025-03-01T10:00:00+00:00"
+  },
+  "gamma-<digits of home/projects/group/gamma>": {
+   "path": "<ROOT>/home/projects/group/gamma",
+   "opened": "2025-03-05T09:30:00+00:00"
+  },
+  "gone-000000": {
+   "path": "<ROOT>/elsewhere/gone",
+   "opened": "2025-03-09T00:00:00+00:00"
+  },
+  "alpha-<digits of home/projects/alpha>": {
+   "path": "<ROOT>/home/projects/alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

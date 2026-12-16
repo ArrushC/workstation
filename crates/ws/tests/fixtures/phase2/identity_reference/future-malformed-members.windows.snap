@@ -1,0 +1,430 @@
+# identity reference: future-malformed-members
+# CONSTRUCTED records, not historical: the approved `supervisor` member (plan E, M2), which no released program writes. Observations ACTUAL; each section says what was asked, and of whom
+# records naming the test's live process, each with a malformed `supervisor` member (its label says how)
+# historical: the pid alone: `running` and running for every record the reader can read. The binary passes over the record whose start is `1e400` (its reader refuses a number beyond a float, saying so on stderr): it is not listed, and not rewritten; the Python reads it (`inf`) and says running
+# approved future (E, M2): `unknown` for every one, nothing asked (M2); the record with `1e400` is malformed too
+# departs (not a native requirement): M2, decided 2026-12-16 (1C, 1D): the supervisor object is validated strictly: a member unexpected, duplicated, missing, malformed or unsupported ("an extra member" included) makes the identity `unknown`, never a fall back to the pid alone; unknown top-level members of the record stay kept. A record holding a number beyond what can be carried (`1e400`) keeps today's unreadable-record handling: its bytes kept, a short line said, passed over in listings, an explicit request for it refused; the general record parser is not changed for it
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260116-030405-000000-aaaaaaaaaa16\t    running     0.0s  a boot on windows job  <ROOT>/home/projects/alpha\r
+20260115-030405-000000-aaaaaaaaaa15\t    running     0.0s  an empty object job  <ROOT>/home/projects/alpha\r
+20260114-030405-000000-aaaaaaaaaa14\t    running     0.0s  not an object: null job  <ROOT>/home/projects/alpha\r
+20260113-030405-000000-aaaaaaaaaa13\t    running     0.0s  not an object: a list job  <ROOT>/home/projects/alpha\r
+20260112-030405-000000-aaaaaaaaaa12\t    running     0.0s  not an object: text job  <ROOT>/home/projects/alpha\r
+20260111-030405-000000-aaaaaaaaaa11\t    running     0.0s  an extra member job  <ROOT>/home/projects/alpha\r
+20260109-030405-000000-aaaaaaaaaa09\t    running     0.0s  start a fraction job  <ROOT>/home/projects/alpha\r
+20260108-030405-000000-aaaaaaaaaa08\t    running     0.0s  start beyond 64 bits job  <ROOT>/home/projects/alpha\r
+20260107-030405-000000-aaaaaaaaaa07\t    running     0.0s  start negative job  <ROOT>/home/projects/alpha\r
+20260106-030405-000000-aaaaaaaaaa06\t    running     0.0s  start as text job  <ROOT>/home/projects/alpha\r
+20260105-030405-000000-aaaaaaaaaa05\t    running     0.0s  start missing job  <ROOT>/home/projects/alpha\r
+20260104-030405-000000-aaaaaaaaaa04\t    running     0.0s  system a number job  <ROOT>/home/projects/alpha\r
+20260103-030405-000000-aaaaaaaaaa03\t    running     0.0s  system missing job  <ROOT>/home/projects/alpha\r
+20260102-030405-000000-aaaaaaaaaa02\t    running     0.0s  system in capitals job  <ROOT>/home/projects/alpha\r
+20260101-030405-000000-aaaaaaaaaa01\t    running     0.0s  system another name job  <ROOT>/home/projects/alpha\r
+--- stderr
+ws: passed over the runs record 20260110-030405-000000-aaaaaaaaaa10: the number 1e400 is beyond what can be carried (the Python would write it back as Infinity, which is not JSON)
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "--json" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260116-030405-000000-aaaaaaaaaa16",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "a boot on windows",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "boot": "0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f",\r
+      "start": <start of live>\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260115-030405-000000-aaaaaaaaaa15",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "an empty object",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {}\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260114-030405-000000-aaaaaaaaaa14",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "not an object: null",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": null\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260113-030405-000000-aaaaaaaaaa13",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "not an object: a list",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": []\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260112-030405-000000-aaaaaaaaaa12",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "not an object: text",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": "windows"\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260111-030405-000000-aaaaaaaaaa11",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "an extra member",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": <start of live>,\r
+      "note": "x"\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260109-030405-000000-aaaaaaaaaa09",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "start a fraction",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": <start of live>.5\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260108-030405-000000-aaaaaaaaaa08",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+    "label": "start beyond 64 bits",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": 18446744073709551616\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260107-030405-000000-aaaaaaaaaa07",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "start negative",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": -1\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260106-030405-000000-aaaaaaaaaa06",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "start as text",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": "<start of live>"\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260105-030405-000000-aaaaaaaaaa05",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "start missing",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows"\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260104-030405-000000-aaaaaaaaaa04",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "system a number",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": 7,\r
+      "start": <start of live>\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260103-030405-000000-aaaaaaaaaa03",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "system missing",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "start": <start of live>\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260102-030405-000000-aaaaaaaaaa02",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "system in capitals",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "WINDOWS",\r
+      "start": <start of live>\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260101-030405-000000-aaaaaaaaaa01",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "system another name",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "plan9",\r
+      "start": <start of live>\r
+    }\r
+  }\r
+]\r
+--- stderr
+ws: passed over the runs record 20260110-030405-000000-aaaaaaaaaa10: the number 1e400 is beyond what can be carried (the Python would write it back as Infinity, which is not JSON)
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "20260101" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaa01  exit=running  <ROOT>/home/projects/alpha\r
+$ job\r
+\r
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": [\r
+      "20260116-030405-000000-aaaaaaaaaa16",\r
+      "20260115-030405-000000-aaaaaaaaaa15",\r
+      "20260114-030405-000000-aaaaaaaaaa14",\r
+      "20260113-030405-000000-aaaaaaaaaa13",\r
+      "20260112-030405-000000-aaaaaaaaaa12",\r
+      "20260111-030405-000000-aaaaaaaaaa11",\r
+      "20260110-030405-000000-aaaaaaaaaa10",\r
+      "20260109-030405-000000-aaaaaaaaaa09",\r
+      "20260108-030405-000000-aaaaaaaaaa08",\r
+      "20260107-030405-000000-aaaaaaaaaa07",\r
+      "20260106-030405-000000-aaaaaaaaaa06",\r
+      "20260105-030405-000000-aaaaaaaaaa05",\r
+      "20260104-030405-000000-aaaaaaaaaa04",\r
+      "20260103-030405-000000-aaaaaaaaaa03",\r
+      "20260102-030405-000000-aaaaaaaaaa02",\r
+      "20260101-030405-000000-aaaaaaaaaa01"\r
+    ]\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260116-030405-000000-aaaaaaaaaa16  label 'a boot on windows'  pid_of: a pid  running: running\r
+20260115-030405-000000-aaaaaaaaaa15  label 'an empty object'  pid_of: a pid  running: running\r
+20260114-030405-000000-aaaaaaaaaa14  label 'not an object: null'  pid_of: a pid  running: running\r
+20260113-030405-000000-aaaaaaaaaa13  label 'not an object: a list'  pid_of: a pid  running: running\r
+20260112-030405-000000-aaaaaaaaaa12  label 'not an object: text'  pid_of: a pid  running: running\r
+20260111-030405-000000-aaaaaaaaaa11  label 'an extra member'  pid_of: a pid  running: running\r
+20260110-030405-000000-aaaaaaaaaa10  label 'start beyond a float'  pid_of: a pid  running: running\r
+20260109-030405-000000-aaaaaaaaaa09  label 'start a fraction'  pid_of: a pid  running: running\r
+20260108-030405-000000-aaaaaaaaaa08  label 'start beyond 64 bits'  pid_of: a pid  running: running\r
+20260107-030405-000000-aaaaaaaaaa07  label 'start negative'  pid_of: a pid  running: running\r
+20260106-030405-000000-aaaaaaaaaa06  label 'start as text'  pid_of: a pid  running: running\r
+20260105-030405-000000-aaaaaaaaaa05  label 'start missing'  pid_of: a pid  running: running\r
+20260104-030405-000000-aaaaaaaaaa04  label 'system a number'  pid_of: a pid  running: running\r
+20260103-030405-000000-aaaaaaaaaa03  label 'system missing'  pid_of: a pid  running: running\r
+20260102-030405-000000-aaaaaaaaaa02  label 'system in capitals'  pid_of: a pid  running: running\r
+20260101-030405-000000-aaaaaaaaaa01  label 'system another name'  pid_of: a pid  running: running\r
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+16 of 16 as they were written, byte for byte

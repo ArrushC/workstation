@@ -1,0 +1,49 @@
+# identity reference: a-number-no-process-can-have
+# observations: ACTUAL; each section says what was asked, and of whom
+# a supervisor that is gone with its record still `running`, as a number no Linux process can have: 4194305, above PID_MAX_LIMIT (4194304). The binary asks the system (kill(4194305, 0): ACTUAL); the Python's question is answered by the seam (SIMULATED: no such process), which passes only the test's own processes to the system
+# historical: the binary `interrupted`; the Python not running
+# approved future (E, M2): `interrupted` (no process has the number: gone)
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01	interrupted     0.0s  a number no process can have job  <ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "latest" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  exit=interrupted  <ROOT>/home/projects/alpha
+$ job
+
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2026-01-01T03:04:05+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- the liveness question, as the seam saw it
+os.kill(4194305, 0): SIMULATED, the seam answered no-such-process; the system was not asked
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  label 'a number no process can have'  pid_of: a pid  running: not running
+--- the liveness question, as the seam saw it
+os.kill(4194305, 0): SIMULATED, the seam answered no-such-process; the system was not asked
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+1 of 1 as they were written, byte for byte

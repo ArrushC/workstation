@@ -1,0 +1,8 @@
+# ws "resume" "nothing-like-it" "--note" "x"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 2
+--- stderr
+ws: project not found or ambiguous; give its path
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+query	--	nothing-like-it	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work

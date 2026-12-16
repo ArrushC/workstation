@@ -1,0 +1,58 @@
+# identity reference: one-record-asked-once-per-project
+# observations: ACTUAL; each section says what was asked, and of whom
+# a record in a project nested in another (alpha/sub in alpha) is related to both: the Python's resume asks about its pid once for each row (two questions: on Linux the os.kill lines below; on Windows the system's tasklist is asked twice, which nothing here records); the binary asks once per record a command shows (`status`, by its source: what_is_not_observed_is_read_from_the_sources). A process ending between two questions is not staged
+# historical: `running` for both records; the Python's two rows each list the nested record
+# approved future (E, M2): `unverified` for both (no member); one question per record and command natively
+# departs (not a native requirement): L4, M2: a live pid without identity evidence is never `running`: `unverified` when its process started no later than the record's `started` (two seconds' slack), otherwise, or with no usable `started`, `unknown` (decided 2026-12-16, 1E) (the binary's `runs list`/`show`/`search`; in resume, an unverified one in the new `unverified` key, an unknown one in neither list)
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260102-030405-000000-aaaaaaaaaa02\t    running     0.0s  in alpha/sub job  <ROOT>/home/projects/alpha/sub\r
+20260101-030405-000000-aaaaaaaaaa01\t    running     0.0s  in alpha job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": [\r
+      "20260102-030405-000000-aaaaaaaaaa02",\r
+      "20260101-030405-000000-aaaaaaaaaa01"\r
+    ]\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha\\\\sub",\r
+    "label": "sub",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": [\r
+      "20260102-030405-000000-aaaaaaaaaa02"\r
+    ]\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+-C	<ROOT>\home\projects\alpha\sub	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+2 of 2 as they were written, byte for byte

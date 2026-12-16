@@ -1,0 +1,117 @@
+# ws "resume" "--json"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/group/gamma",
+    "label": "gamma",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2025-03-05T09:30:00+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/elsewhere/delta",
+    "label": "delta",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "2025-03-01T10:00:00+00:00",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/elsewhere/zeta",
+    "label": "zeta",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/elsewhere/epsilon",
+    "label": "epsilon",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/elsewhere/cargo-only",
+    "label": "cargo-only",
+    "session": "",
+    "branch": "",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/work/one",
+    "label": "one",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/work/two/three",
+    "label": "three",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  },
+  {
+    "path": "<ROOT>/home/projects/alpha-wt",
+    "label": "alpha-alpha-wt",
+    "session": "",
+    "branch": "feature",
+    "dirty": false,
+    "opened": "",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  }
+]
+--- started: git
+-C	<ROOT>/elsewhere/zeta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/epsilon	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/cargo-only	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/group/gamma	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/work/one	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/work/two/three	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/delta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/alpha-wt	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work

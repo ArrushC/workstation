@@ -1750,7 +1750,7 @@ no release, pin, deployment or change to a release input; the production binary 
   evidence, "Registry interoperability"). No lock protocol and no registry schema
   change before that point.
 
-### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; step 0a merged as #243; 2.6a's implementation, authorised in O, is #244 (0.1.18); the owner accepted it on 2026-12-15 subject to targeted corrections (mise's environment checked where restic is given it, the configuration's presence and TOML diagnostics, the owned directory held from its making, a failed interrupt handler an error), after which its merge and the 0.1.18 release are approved and the pin PR is for the owner's separate decision; #244 merged as `e9658820` and released as 0.1.18, pin #245 merged as `1d104c69` on the owner's approval, deployed on WSL, RHEL 8.10 and Windows on 2026-12-16 (evidence, "Stage 2.6a deployed") and the deployment accepted by the owner that day, the owner's manual acceptance pending; step 0b, native `resume`, supervisor identity, registry locking, 2.6c and 2.7 not begun)
+### 2.6: the plan (approved by the owner on 2026-12-15 with the decisions and amendments in M, which supersede the text of A to L where they differ; step 0a merged as #243; 2.6a's implementation, authorised in O, is #244 (0.1.18); the owner accepted it on 2026-12-15 subject to targeted corrections (mise's environment checked where restic is given it, the configuration's presence and TOML diagnostics, the owned directory held from its making, a failed interrupt handler an error), after which its merge and the 0.1.18 release are approved and the pin PR is for the owner's separate decision; #244 merged as `e9658820` and released as 0.1.18, pin #245 merged as `1d104c69` on the owner's approval, deployed on WSL, RHEL 8.10 and Windows on 2026-12-16 (evidence, "Stage 2.6a deployed") and the deployment accepted by the owner that day, the owner's manual acceptance passed (23 of 23 checks, the owner's own, 2026-12-16) and stage 2.6a accepted; step 0b authorised that day (P), presented as #247 and accepted by the owner with the decisions in Q, its merge approved; 2.6b's implementation authorised after that merge is verified (Q.12); registry locking, 2.6c and 2.7 not begun)
 
 The owner accepted stage 2.5c and authorised planning stage 2.6 (2026-12-15). They set its
 terms: reuse the native infrastructure that already exists and build no parallel framework;
@@ -2630,6 +2630,185 @@ no observed output is rewritten.
     merged, released, pinned or deployed automatically.
 11. **Boundaries.** No Python command removed; no step 0b, native `resume`, supervisor
     identity, registry locking or 2.7. The release and acceptance boundaries of #242 stand.
+
+#### P. Step 0b: the references (2026-12-16, presented for the owner's decision)
+
+The owner accepted stage 2.6a (23 of 23 manual checks, the owner's own) and authorised step
+0b: the references for native `resume` and the supervisor identity (sections D, E and I,
+with M's decisions), for the eventual 0.1.19. Tests, fixtures and documentation only (the
+evidence has the counts, digests and findings: "Stage 2.6b, step 0").
+
+- **`resume`** (`tests/resume_reference.rs`): the Python's `resume` reached through this
+  tree's binary (0.1.18's release inputs), which forwards it and is handed `ws open` back,
+  in closed worlds; an observation seam where a case needs one (a person at a terminal, the
+  liveness question watched default-deny, steps between the pick and its use). Departures
+  from L4, L5, L8, L9, L10 and M3 are marked; the transitional double resolution (2.4c) is
+  marked and is not a native requirement (M3: the selected project passes straight into the
+  validated open; every opening pick is marked, and what `ws open` was handed is on record);
+  eleven behaviours the decisions do not settle are marked for the owner, each with a
+  proposal.
+- **The parser** (`resume_args.json`): argparse's answer for 1,476 command lines.
+- **The supervisor identity** (`tests/identity_reference.rs`): what the binary (this tree's
+  build, and the released 0.1.17 and 0.1.18 by SHA-256) and the Python's reader do with
+  records whose supervisor is live, ended, a zombie, a leader with a thread left, named with
+  `) (`, another host's, with each malformed pid and `started`; and with constructed records
+  carrying the approved `supervisor` member, well formed, of another boot, start or system,
+  and malformed. Only the test's own processes are asked about (or, by the binary on Linux, a
+  number above `PID_MAX_LIMIT`), checked before any reader starts; the Python's question is
+  watched default-deny on both systems (`os.kill`, `tasklist`); actual and
+  simulated observations are said apart. Every reader leaves every record byte for byte as it
+  was; 0.1.17 reads the member as 0.1.18 does (keeps it, decides by the pid). Each departure
+  from E and M2 is marked with the approved classification.
+- **Proposed native expectations** (for 2.6b's implementation; nothing accepted is
+  rewritten): each unmarked `resume` record held as it is, except one approved added key
+  (`unverified`, L4) in each `--json` row; each marked record replaced by an assertion of the
+  decided behaviour; the transitional record held only in what is opened, not in the word.
+  The 18 cases (36 transcripts) of E: only the computed word changes, every other byte held;
+  the 93: only the `supervisor` member, its form checked exactly, left out. Both re-derived
+  from the accepted corpus by a stated rule and pinned
+  (`the_accepted_corpus_is_as_plan_e_counts_it`): both counts are E's, and no other accepted
+  suite is affected.
+- **Asked of the owner** (evidence, "For the owner to decide"): six questions of the
+  identity, among them a conflict inside E (its text gives the 18 cases `unverified`, its
+  reading table gives a live pid whose process started after the record `unknown`, which is
+  what those fixtures hold), and eleven of `resume`.
+
+#### Q. The owner's decisions on step 0b, and 2.6b's terms (2026-12-16)
+
+The owner reviewed #247 at `1ef53cdf` (with the evidence, the decision marks, `records/live.rs`,
+the workspace registry and the dependencies) and accepted the references (evidence, "The
+owner's decisions on the references"). The decisions, which supersede P's proposals where they
+differ:
+
+1. **Supervisor identity.**
+   - (A) A malformed or absent legacy pid is `unknown`, not `interrupted`: it does not show that
+     the supervisor ended. Validation stays strict (a positive JSON integer the system can hold;
+     nothing coerced) and no question is asked for it. The 14 accepted `pid-*` cases change
+     expectation, their fixtures not rewritten. A valid number shown not to exist stays
+     `interrupted`, told apart from malformed metadata.
+   - (B) A legacy record with a live pid and a `started` absent, malformed or unparseable is
+     `unknown`. Times are parsed with chrono (the existing dependency); none is guessed from an
+     id, the file system or anything else. A valid identity needs no legacy comparison.
+   - (C) The `supervisor` object is validated strictly: a member unexpected, duplicated,
+     missing, malformed or unsupported makes the identity `unknown`, never a fall back to
+     pid-only `running` or `unverified`. Unknown top-level members are kept as the record
+     policy has it.
+   - (D) A number beyond what can be carried (`1e400`): the general record parser is not
+     changed. The unreadable-record handling stays (bytes kept, a short diagnostic, passed
+     over in listings, an explicit request refused, never another record run in its place); no
+     new numeric representation. A representable number of the wrong type or range inside
+     `supervisor` is `unknown`.
+   - (E) E's reading table prevails over its earlier description of the 18 cases. A legacy
+     pid seen alive is `unverified` when `started` is valid and the process's creation is
+     compatible with it (two seconds' slack); `unknown` when it started later than that, or
+     when time information is missing or indeterminate. A later start is not called proof of
+     reuse on Linux (the wall clock can move). The 18 cases (36 transcripts) and this step's
+     `running-jobs` become `unknown`. In `resume`: `running` and `jobs=N` hold verified live
+     supervisors only; `unverified` only genuinely unverified legacy records; unknown records
+     are in neither (their uncertainty said where it matters), and no further JSON field is
+     added. Separate native tests cover genuine `unverified` cases with compatible times; no
+     accepted fixture's time is changed to get a classification.
+   - (F) A zombie with no live thread left is `interrupted`, its number allocated or not; a
+     zombie leader with live threads is classified by the identity and legacy-time policy; an
+     inaccessible or inconsistent thread-group observation is `unknown`. The leader's state
+     alone does not show the process ended; identity is read and checked again consistently
+     where several observations are needed.
+2. **Identity, implementation safeguards.** The approved representation (Linux `{"system":
+   "linux", "boot", "start"}`, Windows `{"system": "windows", "start"}`) is of `ws`'s own
+   recording supervisor, not its workload. If collecting it fails unexpectedly on a supported
+   host, the run is still recorded, a diagnostic is said and `"supervisor": null` is written as
+   the explicit "unavailable" marker, read `unknown` while the record says running (the member
+   is not left out: that would read the new record as a legacy one). That is the only other
+   form; no schema version. Successful collection writes exactly the approved object; nothing
+   is made up. Finished records keep their statuses; bench records are unchanged; no recorded
+   pid is signalled, signal zero included. Linux reads `/proc` only; Windows keeps one
+   non-inherited handle across the creation-time and termination queries, closed on every path,
+   and tells a process that returned 259 from a live one. Permission denied and indeterminate
+   stay conservative. The limits (pid namespaces, host names, boot identity, clock changes,
+   time resolution, unsupported shared state) are documented. No process control; the accepted
+   supervisor is not redesigned.
+3. **`resume` activity times.** Times are parsed with chrono (RFC 3339 with offsets; the
+   historical and native forms) and compared by instant, the original text shown and nothing
+   rewritten. A project's time is the latest valid related run `started` or valid registry
+   `opened`; malformed or missing ones outrank no valid one, a malformed nonempty one is said
+   once; projects with no valid time follow the dated ones; equal instants keep discovery's
+   order. The failed-run choice keeps the record-id order. Tests: equal instants in different
+   offsets, fractional seconds, invalid text, missing times, an id order against its valid
+   time, stable ties. No new dependency.
+4. **Registry association.** An entry counts only for the directory it identifies (the existing
+   path-identity and workspace-ownership rules): a matching session name alone establishes
+   nothing, gives no time and no permission to attach. The refusal of a name another
+   directory holds stays; nothing is repaired or rewritten while listing; bytes kept.
+5. **Git.** A successful status: empty stdout clean, else dirty. A failed, timed-out, missing or
+   otherwise indeterminate one: unknown, whatever stdout held. JSON keeps `dirty`: `false`,
+   `true`, or `null` for unknown (no new field); the lines keep `*` and show `?` for unknown;
+   the failure said on stderr once, no traceback; no made-up status for a project that is no
+   git repository. The 3-second bound and the captured execution stay; no parallel git, no
+   performance work.
+6. **Notes.** (A) Read with universal newlines (`\r\n` and `\r` as `\n`), bytes never changed,
+   Unicode kept. (B) A note that is a link, junction or other reparse point is not followed:
+   refused for reading (said; the project listed without it); a write refuses an existing linked
+   note; the notes directory and the path's components are checked so a linked notes directory
+   cannot send a write elsewhere; nothing linked is changed or removed; private modes and the
+   atomic write stay. (C) An empty note is kept as an empty file. (D) A note for the home is
+   kept; the home is not added to discovery. (E) A note argument that cannot be represented:
+   status 2 before the notes directory, the note or the registry is touched; no lossy
+   conversion. (F) M3's ordering stays: the project, the note's destination and the registry
+   validated before either file changes; a damaged or incompatible registry refused without
+   writing the note; identity collisions refused; a partial outcome said if the note was saved
+   and the registry update then failed; no rollback. Registry locking stays 2.6d's.
+7. **Configuration and queued jobs.** A `projects.toml` that cannot be read is said once an
+   invocation (the existing preferences reader). pueue keeps its 5-second bound; a time-out, a
+   failure to run or a nonzero status is reported as it is (output kept where it helps), the
+   listing still shown; read-only and bounded, no queued workload ended or controlled.
+8. **Workspace execution.** The picked `Project` passes into the shared validated open,
+   never back into a word, path, session-name or enclosing-root lookup: `open_project`
+   extracted and reused with every `ws open` guarantee. A non-inherited handle on the directory
+   is kept over the picker's life where practical; before running, the directory is checked
+   again (on Windows the local-drive boundary first). Refused: a vanished or replaced
+   directory, one whose identity cannot be established, an inaccessible or unsearchable one,
+   a malformed, multiple or unoffered answer, a session whose ownership cannot be established.
+   The closed-directory case is refused before any terminal or session is made; tests show
+   the order, not only the status. Pathname races are documented, not called a sandbox.
+   Explicit projects and `--cd`, `--tab`, `WS_OUT` keep their behaviour.
+9. **References and comparisons.** Every accepted fixture byte and digest stays. Approved
+   narrow adjustments: the 18 cases (36 transcripts) `unknown`; the malformed-pid cases; the
+   `supervisor` member in the 93 record-writing transcripts, validated (while the test still
+   owns and can safely observe the supervisor; never by asking about a reaped or possibly
+   reused pid; through a seam or captured during its life) and then alone excluded; the
+   `unverified` key; the nullable `dirty`; chronological activity order; note-link refusal; the
+   other approved departures. Every departure has a meaningful native assertion; no accepted
+   fixture regenerated.
+10. **Stage 2.5's `tasklist` correction** accepted: the answers stay historical observations;
+    the earlier evidence carries the correction; no transcript rewritten. On Windows PATH
+    isolation alone is never relied on where the system's search order can bypass it.
+11. **Merge of #247** approved once its checks pass, then `main` verified (0.1.18 declared and
+    pinned, the released 0.1.18 accepting it, no release input changed, every earlier fixture
+    unchanged, release state `duplicate`). No release or deployment.
+12. **2.6b's implementation (0.1.19), authorised after that verification**, in reviewable steps
+    (reordered where dependencies need it): the shared validated `open_project`, held to the
+    workspace references; native `resume` parsing, discovery, activity association, list and
+    JSON; notes and registry-safe persistence; the picker and direct execution of the selected
+    project; supervisor identity collection and conservative liveness; verified and unverified
+    information in `resume`, `runs list`, `show` and `search`; native routing, `resume` out of
+    `FORWARDED`. Existing infrastructure and dependencies only; no new framework or crate; the
+    production Python unchanged.
+13. **What it must show:** the accepted parser and execution references; a native assertion for
+    every departure; the selected project run without double resolution; refusal before side
+    effects; note and registry failure ordering; real Linux and Windows identity observations of
+    test-owned processes only (legacy, malformed, inaccessible, terminated, zombie, live-thread
+    cases); no recorded pid signalled; strict `supervisor` validation; new records readable by
+    the released 0.1.17 and 0.1.18 and the surviving Python; historical record bytes and bench
+    records unchanged; every existing regression suite; `FORWARDED` empty, its machinery kept
+    until 2.7. An independent review (workspace identity, file-system ownership, note
+    persistence, process identity, liveness, record interoperability, regressions); the
+    approved isolated `resume` measurements with growing project and record counts, git and
+    session costs apart where practical, no speculative optimisation. The PR presented for the
+    owner's separate merge decision; never merged, released, pinned or deployed automatically.
+14. **Boundaries.** 2.6c, registry locking, 2.7 and 2.8 not begun; every remaining Python kept
+    until its cleanup; no real session, automated key press, real backup, service operation or
+    production record-store change; every permanent safety and evidence rule applies to every
+    agent and reviewer.
 
 ### 2.7 The binary that forwards nothing (release)
 

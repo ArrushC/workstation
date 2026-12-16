@@ -1,0 +1,23 @@
+# ws "resume" "alpha" "--note" "x"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# not a native requirement: M3: the Python gives the name to this project, replacing the entry of the directory that had it; natively the project and its identity are validated before anything is written, and the registry never takes a name over
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+Note saved for alpha\r
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+--- written: state/notes/
+--- written: state/notes/alpha-<digits of home/projects/alpha>.txt
+x
+(no line break at its end)
+--- changed: state/workspaces.json
+{
+ "version": 1,
+ "workspaces": {
+  "alpha-<digits of home/projects/alpha>": {
+   "path": "<ROOT>\\home\\projects\\alpha",
+   "opened": "<now, UTC to the second>"
+  }
+ }
+}

@@ -1,0 +1,6 @@
+# ws "resume" "alpha"
+# through: the Python alone (ws.py), with no ws binary behind it
+exit: 127
+--- stderr
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+ws: ws open is the ws program's now, and <ROOT>\\local\\workstation\\bin\\ws.exe is missing: mise -C ~ run update-windows puts it back\r

@@ -1,0 +1,45 @@
+# identity reference: another-hosts-record
+# observations: ACTUAL; each section says what was asked, and of whom
+# a running record of another host's naming a live process of the test's own
+# historical: the binary `interrupted`, the Python not running: nothing is asked
+# approved future (E, M2): as now: another host's record is not asked about (`interrupted`)
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01	interrupted     0.0s  another host's job  <ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "latest" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  exit=interrupted  <ROOT>/home/projects/alpha
+$ job
+
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "<now, UTC to the second>",
+    "note": "",
+    "failed_run": "",
+    "running": []
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260101-030405-000000-aaaaaaaaaa01  label "another host's"  pid_of: a pid  running: not running
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+1 of 1 as they were written, byte for byte

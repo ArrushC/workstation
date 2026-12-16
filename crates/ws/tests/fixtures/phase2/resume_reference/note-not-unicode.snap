@@ -1,0 +1,11 @@
+# ws "resume" "alpha" "--note" "caf<FF>"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# not a native requirement: decided 2026-12-16 (6E): with a note that is not Unicode text (an argument with an invalid byte, Linux) the Python resolves the project, makes the notes directory and then stops with a traceback; natively refused with status 2 before the notes directory is made, the note written or the registry changed, with no lossy conversion
+exit: 1
+--- stderr
+Traceback (most recent call last):
+  (the interpreter's own lines)
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udcff' in position 3: surrogates not allowed
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- written: state/notes/ (mode 700)

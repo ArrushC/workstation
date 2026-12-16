@@ -1,0 +1,52 @@
+# ws "resume"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+# started through the seam (support/resume_seam.py): every hand-over to the binary written down; a person at a terminal; steps between the pick and its use
+exit: 1
+--- stderr
+ws: <ROOT>/home/projects/alpha is no longer a directory; nothing was opened
+--- made between the pick and its use (the seam)
+move-away	home/projects/alpha	elsewhere/alpha-moved
+--- rows offered to the picker (fzf)
+-- call 1
+gamma  main    2025-03-05T09:30:00+00:00  jobs=0  failed=-  
+delta  main    2025-03-01T10:00:00+00:00  jobs=0  failed=-  
+zeta  main      jobs=0  failed=-  
+epsilon  main      jobs=0  failed=-  
+alpha  main      jobs=0  failed=-  
+cargo-only        jobs=0  failed=-  
+alpha-alpha-wt  feature      jobs=0  failed=-  
+beta tools  main      jobs=0  failed=-  
+--- started: fzf
+--ansi	--delimiter	\t	--with-nth	2..	--prompt	resume> 	--layout	reverse	--height	90%	--border	rounded	--info	inline-right	--tiebreak	begin,index	--color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8,fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#cba6f7,marker:#b4befe,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8,border:#6c7086	--header	Enter: reopen workspace; notes: ws resume <project> --note TEXT	--header-first	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: git
+-C	<ROOT>/elsewhere/zeta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/epsilon	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/cargo-only	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/alpha-wt	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/beta tools	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/home/projects/group/gamma	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+-C	<ROOT>/elsewhere/delta	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: hc
+ls	--json	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- written: elsewhere/alpha-moved/ (mode: 777 less the umask)
+--- written: elsewhere/alpha-moved/.git/ (mode: 777 less the umask)
+--- written: elsewhere/alpha-moved/.git/HEAD (mode: 666 less the umask)
+ref: refs/heads/main
+--- written: elsewhere/alpha-moved/.git/worktrees/ (mode: 777 less the umask)
+--- written: elsewhere/alpha-moved/.git/worktrees/alpha-wt/ (mode: 777 less the umask)
+--- written: elsewhere/alpha-moved/.git/worktrees/alpha-wt/HEAD (mode: 666 less the umask)
+ref: refs/heads/feature
+--- written: elsewhere/alpha-moved/.git/worktrees/alpha-wt/gitdir (mode: 666 less the umask)
+<ROOT>/home/projects/alpha-wt/.git
+--- written: elsewhere/alpha-moved/src/ (mode: 777 less the umask)
+--- removed: home/projects/alpha/
+--- removed: home/projects/alpha/.git/
+--- removed: home/projects/alpha/.git/HEAD
+--- removed: home/projects/alpha/.git/worktrees/
+--- removed: home/projects/alpha/.git/worktrees/alpha-wt/
+--- removed: home/projects/alpha/.git/worktrees/alpha-wt/HEAD
+--- removed: home/projects/alpha/.git/worktrees/alpha-wt/gitdir
+--- removed: home/projects/alpha/src/

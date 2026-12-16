@@ -1,0 +1,75 @@
+# identity reference: three-children-side-by-side
+# observations: ACTUAL; each section says what was asked, and of whom
+# three children of the test's own, handles held: running, ended (0) and ended (259). The binary opens each; the Python asks the system's own tasklist about each (both ACTUAL)
+# historical: the binary by the process (open and a wait for no time); the Python as the system's tasklist lists the number
+# approved future (E, M2): the Python's reader goes with 2.6b; natively as the binary's records say, `unverified` for the live one
+# record 3 "ended-259": historical `interrupted` (binary); approved future `interrupted`; the same
+# record 2 "ended": historical `interrupted` (binary); approved future `interrupted`; the same
+# record 1 "live": historical `running` (binary); approved future `unverified` (no member); DEPARTS (L4)
+# departs (not a native requirement): L4, M2: a live pid without identity evidence is never `running`: `unverified` when its process started no later than the record's `started` (two seconds' slack), otherwise, or with no usable `started`, `unknown` (decided 2026-12-16, 1E) (the binary's `runs list`/`show`/`search`; in resume, an unverified one in the new `unverified` key, an unknown one in neither list)
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260103-030405-000000-aaaaaaaaaa03\tinterrupted     0.0s  ended-259 job  <ROOT>/home/projects/alpha\r
+20260102-030405-000000-aaaaaaaaaa02\tinterrupted     0.0s  ended job  <ROOT>/home/projects/alpha\r
+20260101-030405-000000-aaaaaaaaaa01\t    running     0.0s  live job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": [\r
+      "20260101-030405-000000-aaaaaaaaaa01"\r
+    ]\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of ended-259> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of ended> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260103-030405-000000-aaaaaaaaaa03  label 'ended-259'  pid_of: a pid  running: not running\r
+20260102-030405-000000-aaaaaaaaaa02  label 'ended'  pid_of: a pid  running: not running\r
+20260101-030405-000000-aaaaaaaaaa01  label 'live'  pid_of: a pid  running: running\r
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of ended-259> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of ended> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the system's own view of the test's processes (ACTUAL: through the handles the test holds; nothing signalled)
+live: through the child's own handle, which the test has held since it made it
+  creation time (GetProcessTimes, 100 ns since 1601): the one read when the test made it; later than this test's own: yes; the same when read again: yes
+  exit time: none (zero)
+  WaitForSingleObject(handle, 0): WAIT_TIMEOUT: it has not ended
+  GetExitCodeProcess: 259 (STILL_ACTIVE: what a process that has not ended reports, and one that ended with 259)
+ended: through the child's own handle, which the test has held since it made it
+  creation time (GetProcessTimes, 100 ns since 1601): the one read when the test made it; later than this test's own: yes; the same when read again: yes
+  exit time: set, not before its creation
+  WaitForSingleObject(handle, 0): WAIT_OBJECT_0: it has ended
+  GetExitCodeProcess: 0
+ended-259: through the child's own handle, which the test has held since it made it
+  creation time (GetProcessTimes, 100 ns since 1601): the one read when the test made it; later than this test's own: yes; the same when read again: yes
+  exit time: set, not before its creation
+  WaitForSingleObject(handle, 0): WAIT_OBJECT_0: it has ended
+  GetExitCodeProcess: 259 (STILL_ACTIVE: what a process that has not ended reports, and one that ended with 259)
+=== the records the fixture wrote, after every reader
+3 of 3 as they were written, byte for byte

@@ -1,0 +1,206 @@
+# identity reference: future-windows-identity
+# CONSTRUCTED records, not historical: the approved `supervisor` member (plan E, M2), which no released program writes. Observations ACTUAL; each section says what was asked, and of whom
+# records each with a Windows `supervisor` member: the live child's creation time, that plus one, a Linux member, and the ended children's own (exit 0 and exit 259, handles held)
+# historical: every reader ignores the member and decides by the pid
+# approved future (E, M2): by the member (E): the creation time through one handle, and whether it has ended
+# record 1 "its identity": historical `running`, running; approved future `running`; the same
+# record 2 "another start": historical `running`, running; approved future `interrupted`; DEPARTS
+# record 3 "another system's": historical `running`, running; approved future `unknown`; DEPARTS
+# record 4 "its identity: ended": historical `interrupted`, not running; approved future `interrupted`; the same
+# record 5 "its identity: ended with 259": historical `interrupted`, not running; approved future `interrupted`; the same
+# departs (not a native requirement): L3, M2: an identity-bearing record is decided by its identity
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260105-030405-000000-aaaaaaaaaa05\tinterrupted     0.0s  its identity: ended with 259 job  <ROOT>/home/projects/alpha\r
+20260104-030405-000000-aaaaaaaaaa04\tinterrupted     0.0s  its identity: ended job  <ROOT>/home/projects/alpha\r
+20260103-030405-000000-aaaaaaaaaa03\t    running     0.0s  another system's job  <ROOT>/home/projects/alpha\r
+20260102-030405-000000-aaaaaaaaaa02\t    running     0.0s  another start job  <ROOT>/home/projects/alpha\r
+20260101-030405-000000-aaaaaaaaaa01\t    running     0.0s  its identity job  <ROOT>/home/projects/alpha\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "--json" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260105-030405-000000-aaaaaaaaaa05",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "its identity: ended with 259",\r
+    "pid": <pid of ended-259>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": <start of ended-259>\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260104-030405-000000-aaaaaaaaaa04",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "its identity: ended",\r
+    "pid": <pid of ended>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": <start of ended>\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260103-030405-000000-aaaaaaaaaa03",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "another system's",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "linux",\r
+      "boot": "0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f",\r
+      "start": 123456\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260102-030405-000000-aaaaaaaaaa02",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "another start",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": <start of live, plus one>\r
+    }\r
+  },\r
+  {\r
+    "cwd": "<ROOT>/home/projects/alpha",\r
+    "host": "<this host>",\r
+    "platform": "<this platform, as the Python names it>",\r
+    "revision": "0123456789abcdef0123456789abcdef01234567",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "started": "<now, UTC to the second>",\r
+    "id": "20260101-030405-000000-aaaaaaaaaa01",\r
+    "argv": [\r
+      "job"\r
+    ],\r
+    "label": "its identity",\r
+    "pid": <pid of live>,\r
+    "status": "running",\r
+    "supervisor": {\r
+      "system": "windows",\r
+      "start": <start of live>\r
+    }\r
+  }\r
+]\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "20260101" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260101-030405-000000-aaaaaaaaaa01  exit=running  <ROOT>/home/projects/alpha\r
+$ job\r
+\r
+--- on disk: nothing written, changed or removed
+=== ws "runs" "search" "supervisor" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\alpha",\r
+    "label": "alpha",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "<now, UTC to the second>",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": [\r
+      "20260103-030405-000000-aaaaaaaaaa03",\r
+      "20260102-030405-000000-aaaaaaaaaa02",\r
+      "20260101-030405-000000-aaaaaaaaaa01"\r
+    ]\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\home\projects\alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>\home\projects\alpha
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of ended-259> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of ended> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+20260105-030405-000000-aaaaaaaaaa05  label 'its identity: ended with 259'  pid_of: a pid  running: not running\r
+20260104-030405-000000-aaaaaaaaaa04  label 'its identity: ended'  pid_of: a pid  running: not running\r
+20260103-030405-000000-aaaaaaaaaa03  label "another system's"  pid_of: a pid  running: running\r
+20260102-030405-000000-aaaaaaaaaa02  label 'another start'  pid_of: a pid  running: running\r
+20260101-030405-000000-aaaaaaaaaa01  label 'its identity'  pid_of: a pid  running: running\r
+--- the liveness question, as the seam saw it
+tasklist /FI PID eq <pid of ended-259> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of ended> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+tasklist /FI PID eq <pid of live> /FO CSV /NH: ACTUAL, asked of the system about a process of the test's own
+--- on disk: nothing written, changed or removed
+=== the system's own view of the test's processes (ACTUAL: through the handles the test holds; nothing signalled)
+live: through the child's own handle, which the test has held since it made it
+  creation time (GetProcessTimes, 100 ns since 1601): the one read when the test made it; later than this test's own: yes; the same when read again: yes
+  exit time: none (zero)
+  WaitForSingleObject(handle, 0): WAIT_TIMEOUT: it has not ended
+  GetExitCodeProcess: 259 (STILL_ACTIVE: what a process that has not ended reports, and one that ended with 259)
+ended: through the child's own handle, which the test has held since it made it
+  creation time (GetProcessTimes, 100 ns since 1601): the one read when the test made it; later than this test's own: yes; the same when read again: yes
+  exit time: set, not before its creation
+  WaitForSingleObject(handle, 0): WAIT_OBJECT_0: it has ended
+  GetExitCodeProcess: 0
+ended-259: through the child's own handle, which the test has held since it made it
+  creation time (GetProcessTimes, 100 ns since 1601): the one read when the test made it; later than this test's own: yes; the same when read again: yes
+  exit time: set, not before its creation
+  WaitForSingleObject(handle, 0): WAIT_OBJECT_0: it has ended
+  GetExitCodeProcess: 259 (STILL_ACTIVE: what a process that has not ended reports, and one that ended with 259)
+=== the records the fixture wrote, after every reader
+5 of 5 as they were written, byte for byte

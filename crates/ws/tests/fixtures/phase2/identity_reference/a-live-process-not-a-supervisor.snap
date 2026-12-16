@@ -1,0 +1,125 @@
+# identity reference: a-live-process-not-a-supervisor
+# observations: ACTUAL; each section says what was asked, and of whom
+# a live process of the test's own that is no supervisor, named by running records (the number of a supervisor that is gone can be given to anything)
+# historical: the pid alone decides: a live number is running, whatever started it and whenever
+# approved future (E, M2): no `supervisor` member: the process's start against the record's `started`, two seconds' slack
+# record 3 "started after the process": historical `running` (binary), running (Python); approved future `unverified` (there, and started no later than the record); DEPARTS
+# record 2 "started before the process": historical `running`, running; approved future `unknown` ("a process started after this record has its number"); DEPARTS
+# record 1 "finished": historical its exit code, nothing asked; approved future the same
+# departs (not a native requirement): L4, M2: a live pid without identity evidence is never `running`: `unverified` when its process started no later than the record's `started` (two seconds' slack), otherwise, or with no usable `started`, `unknown` (decided 2026-12-16, 1E) (the binary's `runs list`/`show`/`search`; in resume, an unverified one in the new `unverified` key, an unknown one in neither list)
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260103-030405-000000-aaaaaaaaaa03	    running     0.0s  started after the process job  <ROOT>/home/projects/alpha
+20260102-030405-000000-aaaaaaaaaa02	    running     0.0s  started before the process job  <ROOT>/home/projects/alpha
+20260101-030405-000000-aaaaaaaaaa01	          0   125.5s  finished job  <ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== ws "runs" "show" "20260103" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260103-030405-000000-aaaaaaaaaa03  exit=running  <ROOT>/home/projects/alpha
+$ job
+
+--- on disk: nothing written, changed or removed
+=== ws "runs" "list" "--json" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+[
+  {
+    "cwd": "<ROOT>/home/projects/alpha",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "<now, UTC to the second>",
+    "id": "20260103-030405-000000-aaaaaaaaaa03",
+    "argv": [
+      "job"
+    ],
+    "label": "started after the process",
+    "pid": <pid of live>,
+    "status": "running"
+  },
+  {
+    "cwd": "<ROOT>/home/projects/alpha",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-02T03:04:05+00:00",
+    "id": "20260102-030405-000000-aaaaaaaaaa02",
+    "argv": [
+      "job"
+    ],
+    "label": "started before the process",
+    "pid": <pid of live>,
+    "status": "running"
+  },
+  {
+    "cwd": "<ROOT>/home/projects/alpha",
+    "host": "<this host>",
+    "platform": "<this platform, as the Python names it>",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "main",
+    "dirty": false,
+    "started": "2026-01-01T03:04:05+00:00",
+    "id": "20260101-030405-000000-aaaaaaaaaa01",
+    "argv": [
+      "job"
+    ],
+    "label": "finished",
+    "pid": <pid of live>,
+    "status": "finished",
+    "exit_code": 0,
+    "duration": 125.5,
+    "ended": "2026-01-01T03:06:10+00:00"
+  }
+]
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "<now, UTC to the second>",
+    "note": "",
+    "failed_run": "",
+    "running": [
+      "20260103-030405-000000-aaaaaaaaaa03",
+      "20260102-030405-000000-aaaaaaaaaa02"
+    ]
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- the liveness question, as the seam saw it
+os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
+os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260103-030405-000000-aaaaaaaaaa03  label 'started after the process'  pid_of: a pid  running: running
+20260102-030405-000000-aaaaaaaaaa02  label 'started before the process'  pid_of: a pid  running: running
+20260101-030405-000000-aaaaaaaaaa01  label 'finished'  pid_of: a pid  running: not running
+--- the liveness question, as the seam saw it
+os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
+os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the system's own view of the test's processes (ACTUAL: read from /proc; nothing signalled)
+live: /proc/<pid>/stat: the name between the first `(` and the last `)` is the interpreter's file name; 50 fields follow the last `)` (52 in all)
+  state (field 3): R, S or D (live: running, sleeping or waiting at that instant)
+  field 22 (starttime), read after the last `)`: the start the test read when it made the process
+  field 22 by a naive split of the line on spaces: the same (the name holds no space)
+  /proc/<pid>/status Threads: 1
+=== the records the fixture wrote, after every reader
+3 of 3 as they were written, byte for byte

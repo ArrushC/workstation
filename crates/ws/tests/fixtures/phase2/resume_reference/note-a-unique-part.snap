@@ -1,0 +1,29 @@
+# ws "resume" "gam" "--note" "part"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 0
+--- stdout
+Note saved for gamma
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>/home/work
+--- written: state/notes/ (mode 700)
+--- written: state/notes/gamma-<digits of home/projects/group/gamma>.txt (mode 600)
+part
+(no line break at its end)
+--- changed: state/workspaces.json (mode: 666 less the umask)
+{
+ "version": 1,
+ "workspaces": {
+  "delta-<digits of elsewhere/delta>": {
+   "path": "<ROOT>/elsewhere/delta",
+   "opened": "2025-03-01T10:00:00+00:00"
+  },
+  "gamma-<digits of home/projects/group/gamma>": {
+   "path": "<ROOT>/home/projects/group/gamma",
+   "opened": "<now, UTC to the second>"
+  },
+  "gone-000000": {
+   "path": "<ROOT>/elsewhere/gone",
+   "opened": "2025-03-09T00:00:00+00:00"
+  }
+ }
+}

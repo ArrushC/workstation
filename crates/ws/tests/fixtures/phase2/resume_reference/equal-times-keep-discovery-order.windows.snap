@@ -1,0 +1,70 @@
+# ws "resume" "--json"
+# through: the ws binary of this tree (the release inputs of 0.1.18), which forwards resume to the Python
+exit: 0
+--- stdout
+(bytes, with \r \t \\ and \xNN written out; a line ends where one does)
+[\r
+  {\r
+    "path": "<ROOT>\\\\elsewhere\\\\e",\r
+    "label": "e",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\elsewhere\\\\d",\r
+    "label": "d",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\elsewhere\\\\c",\r
+    "label": "c",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\a",\r
+    "label": "a",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  },\r
+  {\r
+    "path": "<ROOT>\\\\home\\\\projects\\\\b",\r
+    "label": "b",\r
+    "session": "",\r
+    "branch": "main",\r
+    "dirty": false,\r
+    "opened": "",\r
+    "note": "",\r
+    "failed_run": "",\r
+    "running": []\r
+  }\r
+]\r
+--- started: git
+-C	<ROOT>\\elsewhere\\e	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\elsewhere\\d	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\elsewhere\\c	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\a	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+-C	<ROOT>\\home\\projects\\b	status	--porcelain	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work
+--- started: zoxide
+query	--list	--score	NO_COLOR=	EDITOR=ws-test-editor	VISUAL=	WS_SELF=<unset>	WS_NATIVE=<unset>	WS_DISPATCH_DEPTH=<unset>	cwd=<ROOT>\\home\\work

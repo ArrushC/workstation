@@ -1,0 +1,81 @@
+# identity reference: pid-forms
+# observations: ACTUAL; each section says what was asked, and of whom
+# one running record a form of `pid`, each labelled with its form, naming the test's live process or nothing. The binary's pid_of and the Python's refuse every form but a positive integer in range; Linux 4194305 is asked of the system by the binary (ACTUAL: ESRCH) and answered by the seam for the Python (SIMULATED)
+# historical: a refused form: `interrupted` (binary) and not running (Python), nothing asked; the live process's own number: `running`, running
+# approved future (E, M2): the live process's own number: `unverified` (DEPARTS, L4); 4194305 (a valid number no process has): `interrupted`; a refused form: `unknown`, with no question asked (decided 2026-12-16, 1A)
+# departs (not a native requirement): L4, and decided 2026-12-16 (1A): a malformed or absent legacy pid does not establish that the supervisor ended: `unknown`, not `interrupted` (the binary's answer today, and in the 14 accepted `pid-*` cases, whose expectations change without their fixtures being rewritten); validation stays strict (a positive JSON integer the system can hold, nothing coerced) and no question is asked of the system
+=== ws "runs" "list" (the binary: what it asks the system is ACTUAL)
+exit: 0
+--- stdout
+20260118-030405-000000-aaaaaaaaaa18	interrupted     0.0s  pid 4194305 job  <ROOT>/home/projects/alpha
+20260117-030405-000000-aaaaaaaaaa17	interrupted     0.0s  pid 2147483648 job  <ROOT>/home/projects/alpha
+20260116-030405-000000-aaaaaaaaaa16	    running     0.0s  pid of the live process job  <ROOT>/home/projects/alpha
+20260115-030405-000000-aaaaaaaaaa15	interrupted     0.0s  pid 99999999999999999999 job  <ROOT>/home/projects/alpha
+20260114-030405-000000-aaaaaaaaaa14	interrupted     0.0s  pid 4294967296 job  <ROOT>/home/projects/alpha
+20260113-030405-000000-aaaaaaaaaa13	interrupted     0.0s  pid {} job  <ROOT>/home/projects/alpha
+20260112-030405-000000-aaaaaaaaaa12	interrupted     0.0s  pid [] job  <ROOT>/home/projects/alpha
+20260111-030405-000000-aaaaaaaaaa11	interrupted     0.0s  pid absent job  <ROOT>/home/projects/alpha
+20260110-030405-000000-aaaaaaaaaa10	interrupted     0.0s  pid 4.2e3 job  <ROOT>/home/projects/alpha
+20260109-030405-000000-aaaaaaaaaa09	interrupted     0.0s  pid with .9 job  <ROOT>/home/projects/alpha
+20260108-030405-000000-aaaaaaaaaa08	interrupted     0.0s  pid with .0 job  <ROOT>/home/projects/alpha
+20260107-030405-000000-aaaaaaaaaa07	interrupted     0.0s  pid as text job  <ROOT>/home/projects/alpha
+20260106-030405-000000-aaaaaaaaaa06	interrupted     0.0s  pid null job  <ROOT>/home/projects/alpha
+20260105-030405-000000-aaaaaaaaaa05	interrupted     0.0s  pid false job  <ROOT>/home/projects/alpha
+20260104-030405-000000-aaaaaaaaaa04	interrupted     0.0s  pid true job  <ROOT>/home/projects/alpha
+20260103-030405-000000-aaaaaaaaaa03	interrupted     0.0s  pid -4194304 job  <ROOT>/home/projects/alpha
+20260102-030405-000000-aaaaaaaaaa02	interrupted     0.0s  pid -1 job  <ROOT>/home/projects/alpha
+20260101-030405-000000-aaaaaaaaaa01	interrupted     0.0s  pid 0 job  <ROOT>/home/projects/alpha
+--- on disk: nothing written, changed or removed
+=== the Python: ws "resume" "--json" (os.kill through the seam)
+exit: 0
+--- stdout
+[
+  {
+    "path": "<ROOT>/home/projects/alpha",
+    "label": "alpha",
+    "session": "",
+    "branch": "main",
+    "dirty": false,
+    "opened": "<now, UTC to the second>",
+    "note": "",
+    "failed_run": "",
+    "running": [
+      "20260116-030405-000000-aaaaaaaaaa16"
+    ]
+  }
+]
+--- started: git
+-C	<ROOT>/home/projects/alpha	status	--porcelain	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- started: zoxide
+query	--list	--score	NO_COLOR=	cwd=<ROOT>/home/projects/alpha
+--- the liveness question, as the seam saw it
+os.kill(4194305, 0): SIMULATED, the seam answered no-such-process; the system was not asked
+os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the Python: history.running of each record (os.kill through the seam)
+exit: 0
+--- stdout
+20260118-030405-000000-aaaaaaaaaa18  label 'pid 4194305'  pid_of: a pid  running: not running
+20260117-030405-000000-aaaaaaaaaa17  label 'pid 2147483648'  pid_of: None  running: not running
+20260116-030405-000000-aaaaaaaaaa16  label 'pid of the live process'  pid_of: a pid  running: running
+20260115-030405-000000-aaaaaaaaaa15  label 'pid 99999999999999999999'  pid_of: None  running: not running
+20260114-030405-000000-aaaaaaaaaa14  label 'pid 4294967296'  pid_of: None  running: not running
+20260113-030405-000000-aaaaaaaaaa13  label 'pid {}'  pid_of: None  running: not running
+20260112-030405-000000-aaaaaaaaaa12  label 'pid []'  pid_of: None  running: not running
+20260111-030405-000000-aaaaaaaaaa11  label 'pid absent'  pid_of: None  running: not running
+20260110-030405-000000-aaaaaaaaaa10  label 'pid 4.2e3'  pid_of: None  running: not running
+20260109-030405-000000-aaaaaaaaaa09  label 'pid with .9'  pid_of: None  running: not running
+20260108-030405-000000-aaaaaaaaaa08  label 'pid with .0'  pid_of: None  running: not running
+20260107-030405-000000-aaaaaaaaaa07  label 'pid as text'  pid_of: None  running: not running
+20260106-030405-000000-aaaaaaaaaa06  label 'pid null'  pid_of: None  running: not running
+20260105-030405-000000-aaaaaaaaaa05  label 'pid false'  pid_of: None  running: not running
+20260104-030405-000000-aaaaaaaaaa04  label 'pid true'  pid_of: None  running: not running
+20260103-030405-000000-aaaaaaaaaa03  label 'pid -4194304'  pid_of: None  running: not running
+20260102-030405-000000-aaaaaaaaaa02  label 'pid -1'  pid_of: None  running: not running
+20260101-030405-000000-aaaaaaaaaa01  label 'pid 0'  pid_of: None  running: not running
+--- the liveness question, as the seam saw it
+os.kill(4194305, 0): SIMULATED, the seam answered no-such-process; the system was not asked
+os.kill(<pid of live>, 0): ACTUAL, asked of the system about a process of the test's own: success
+--- on disk: nothing written, changed or removed
+=== the records the fixture wrote, after every reader
+18 of 18 as they were written, byte for byte
