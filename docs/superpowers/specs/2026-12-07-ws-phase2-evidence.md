@@ -7878,3 +7878,116 @@ stages (the 18 cases, the 14 `pid-*` cases, the 93 record-writing transcripts) a
 their changed expectations are the implementation's to assert (Q). The stage 2.5 passages that
 called the Windows liveness answers the stand-in's carry the correction above, and
 `records_reference.rs`'s comments say so (comments only).
+
+## Stage 2.6b: native `resume` and the supervisor identity, 0.1.19 (2026-12-16)
+
+Authorised by the owner after #247's merge and `main`'s verification (plan, Q.12). PR #248,
+branch `ws/stage-2.6b`; never merged, released, pinned or deployed automatically.
+
+### How it was built
+
+Two tracks in worktrees of their own, each a subagent briefed with section Q and every safety
+rule, then reviewed and merged here, then made right on Windows:
+- **The supervisor identity** (`records/live.rs`, `records/runs.rs`): `ws runs start` records its
+  own identity right after `pid`, or `null` when it cannot be collected (said); every reader asks
+  one question, `runs::state`, which classifies a running record as Q.1 decides; no recorded pid
+  is signalled (`kill(pid, 0)` is gone: Linux reads `/proc` as bytes, Windows one non-inherited
+  handle closed by `Drop`); `runs list <words>` and `search` leave the member out (L7).
+- **Native `resume`** (`workspace/resume/`): `open::open_project` extracted from `ws open` (gather,
+  validate, carry out, with a `still` check immediately before the first effect); the parser on
+  `core/argparse.rs` held to all 1,476 lines of `resume_args.json`; discovery, rows, list and JSON
+  (Q.3 times by instant, Q.4 registry entries only for their own directory, Q.5 `dirty` null and
+  `?`, Q.7 `projects.toml` said once and pueue failures said, L9, L10); notes and the registry
+  (Q.6, M3); the picker opening the picked `Project` directly (Q.8); then routed: `resume` in
+  `NATIVE`, `FORWARDED` empty, the forwarding code kept until 2.7.
+- **Integration:** the version (0.1.19) and the shared `runs::state` came first; the two tracks
+  merged cleanly; the two accepted cases that show `resume`'s rows (`resume-reads-the-runs`,
+  `held-running-then-finished`) are held to the decided rows (the `unverified` key; Q.1E's
+  unknown legacy pid in neither list). The Python tests' mirrors of the command lists moved
+  `resume` among the commands on their way (the owner's explicit approval; no production Python
+  changed).
+
+### Where the decisions are held
+
+- **18 / 14 / 93** (`records_reference.rs`): only the computed word changes (`running` to
+  `unknown`; a malformed pid's `interrupted` to `unknown`); the `supervisor` member found once in
+  each written run record, checked exactly against the identity read while the test still held
+  the supervisor, then alone set aside (48 Linux transcripts, the others refusing before writing).
+- **Identity** (`identity_reference.rs`): the frozen records stay 0.1.18's (the released 0.1.18 and
+  0.1.17 compared with them when provided); the 0.1.19 build is held to a per-case table of the
+  decided words, each of which must change something and none be undecided; new observations of
+  test-owned processes (a held `ws runs start`, wrong boot or start, a zombie, a leader with a
+  thread left, a name with `) (` and non-UTF-8 bytes, genuine unverified and later-started legacy
+  cases, `null`, Windows 259 and ended or live children).
+- **`resume`** (`resume_reference.rs` `the_binary_does_as_the_records_say`): every unmarked and
+  kept record equal; every departure asserted as decided; the transitional picks held in what is
+  opened; the added `unverified` key and the nullable `dirty` allowed exactly. The Python side is
+  replayed through 0.1.18's forwarding (emulated, or the released 0.1.18 by its SHA-256) and still
+  holds byte for byte. Further native tests: times (offsets, fractions, invalid, missing, an id
+  order against its time, ties), genuine `unverified`, notes through links, a linked notes
+  directory, the last look before the first effect (the directory replaced while `gather` asks
+  herdr-core: exit 1, no terminal made, no registry entry, nothing handed back).
+
+### Choices made within the decisions (for the owner's attention)
+
+| | Choice |
+|---|---|
+| A running record with no `host` as text, or this host's name unreadable | `unknown` (0.1.18: `interrupted`) |
+| Linux states `X`, `x` | as `Z`: ended only with no thread left |
+| A system other than Linux or Windows | every running record `unknown`; `runs start` writes `null` |
+| Windows access denied (the kept `live::ask`) | `Unknown` (0.1.18: `There`) |
+| Testing the `null` identity | a debug-only `WS_DEBUG_NO_IDENTITY` (as `WS_DEBUG_NO_JOB`); absent from release builds |
+| `resume`'s own output on Windows | the Python's text-mode `\r\n`, as `runs` and `bench` (`records::show::lines`); what `ws open` prints stays `\n` (it came from the binary in the records too) |
+| A session state that is unknown | shown as the word `unknown` |
+| A time with no offset | malformed (said; outranks nothing) |
+| An exit code's range | a whole number from `i32::MIN` to `u32::MAX` (L10) |
+| A linked notes directory | refused for reading as well as writing |
+| `runs-by-path-components` | Q.3 overrides the unmarked record (its order is by instant) |
+
+### Reviews
+
+One independent review at `5a82cd2b` (read-only, its own worktree, the suites run there with the
+released binaries): no must-fix; it verified the workspace path, the notes and registry ordering,
+the identity's validation and legacy rules, no signal anywhere, interoperability, release builds
+free of the debug switches, and no fixture, production Python or guard changed. Its should-fix
+items were all resolved: the `still` check now tested; `running-jobs` pinned to the decided values;
+Windows' boundary checked on the path resolved at listing before anything is held; `/proc` read as
+bytes; the debug forwarding switch no longer telling the Python `resume` is native; the
+partial-outcome wording; stale test documentation. One question went to the owner (below).
+
+### Windows
+
+The first Windows run showed native `resume` held to records the Python wrote in text mode
+(`\r\n`), and test helpers that assumed plain text and `/`. Fixed by the line-ending choice above
+(the precedent of `runs`), a non-printing `discover::read_prefs` so `resume` says the
+`projects.toml` warning itself (`ws open` unchanged), and Windows-aware helpers (`exact()` decoded
+before any parse; paths with the system's separator). One narrow per-system assertion: the
+Python warned about `projects.toml` twice on Linux and once on Windows (it never asks what holds
+workspaces there); natively once on both. ws-ci then passed on both systems.
+
+### Measurements (isolated, development release build, WSL, 14 CPUs)
+
+`resume --json` (ms, hyperfine -N, 3 warm-ups, 15 runs; a stand-in git that answers at once
+unless said; `--list` alike):
+
+| Workload | Python | 0.1.18 (forwards) | 0.1.19 (native) | one git call |
+|---|---|---|---|---|
+| 10 projects, 200 records | 122 | 144 | 65 | 0.8 |
+| 100 projects, 200 records | 596 | 586 | 567 | 1.3 |
+| 500 projects, 200 records | 2,459 | 2,308 | 2,783 | 0.9 |
+| 100 projects, 0 records | 194 | 224 | 594 | 1.9 |
+| 100 projects, 2,000 records | 3,306 | 3,647 | 622 | 1.3 |
+| 100 real repositories (real git), 200 records | 688 | 685 | 567 | 1.5 |
+
+Native is far faster with many records (the Python relates every record to every project) and at
+small counts, and about 4 ms a project slower than the Python where git is cheap. Read from the
+code, not profiled: the shared timed run native `resume` uses for git (`palette::catalog::run_within`)
+polls every 5 ms and starts two reader threads a call. No optimisation was made (Q.13); whether to
+make that wait blocking is the owner's to decide. The worlds were removed by exact path.
+
+### Open, for the owner
+
+- Q.6B "the path's components": `<state>/notes` and the note file are refused when linked; a linked
+  `<state>` (or an ancestor) is followed, as the registry always has been. Confirm, or refuse a
+  linked `<state>` (which would break hosts whose `~/.local/state` is a link).
+- The 4 ms a project above.
