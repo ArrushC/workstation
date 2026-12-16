@@ -15,8 +15,9 @@
 //!   back (strictly: what cannot be read is said to be so and never taken for another).
 //! - `context`: the members that say where and when a record was made, and the native
 //!   `platform` with the one comparison that sets the Python's libc suffix aside.
-//! - `live`: whether a record's run can still be running (a pid, validated before the
-//!   system is asked).
+//! - `live`: whether a record's run can still be running: its supervisor's identity,
+//!   collected when the run starts and checked when it is read; for a record from before,
+//!   its pid (validated before the system is asked) and its start against the record's.
 //!
 //! The Python (`scripts/ws/wslib/history.py`) reads and writes the same files, and goes on
 //! reading them while `ws resume` is its own: what is written here is what it writes.

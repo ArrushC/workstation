@@ -591,7 +591,22 @@ refuses a record whose command, label or directory is malformed. A record that c
 stderr, and refused by name (`latest` included: a rerun never falls back to an older record).
 A store that cannot be listed is said to be so, never shown as empty. The picker reads back only one of the
 rows it offered. A process killed outright (SIGKILL) or a power cut leaves a record saying
-`running`, shown as `interrupted` once its `ws` has gone. A record directory with no `record.json`
+`running`; what `list`, `show` and the picker show for it depends on what can be known. From
+0.1.19 a record names its `ws` (the one waiting for the command) by identity, not only by its
+process number, which the system reuses: on Linux this boot's id and the process's start, on
+Windows its creation time (`list --json` shows it as the record's `supervisor` member; `list
+<words>` does not match it). Such a record shows `running` only while that same process is
+there, and `interrupted` once it has gone. A record from before 0.1.19 shows `unverified` when a
+process has its number and started no later than the record (it may be its `ws`; nothing shows
+that it is), `unknown` when that process started later or the record's time cannot be read, and
+`interrupted` when no process has the number. Anything that cannot be established (a process
+the system will not let `ws` ask about, a malformed record, an identity that could not be
+collected) shows `unknown`; a
+record of another host's shows `interrupted`. Nothing is signalled to find out: Linux reads
+`/proc`, Windows opens the process once. An identity is evidence, not proof: a start is counted
+in clock ticks, a container or another WSL distribution sharing the state directory has numbers
+of its own, a host name can be shared, and a clock set forward can make an older record's `ws`
+look later (`unknown`, never `running`). A record directory with no `record.json`
 (ws was killed, or the disk filled, between making the directory and the first save) is not a record:
 `list`, `search` and `show` pass it over, and nothing removes it; but `rerun latest` refuses
 while the newest directory is one (name the record to rerun), rather than run an older record.

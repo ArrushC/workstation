@@ -23,6 +23,15 @@
 //! not to reproduce (the owner's decisions of 2026-12-13, phase 2 plan, "2.5: the plan",
 //! section L): the record says what the Python did, the note says what was decided.
 //!
+//! Stage 2.6b (the owner's decisions of 2026-12-16, "2.6: the plan", Q.1 and Q.9) changes
+//! three expectations, and only these, the records untouched: the word computed for a record
+//! from before whose pid is the test's own live process (plan E's eighteen cases but
+//! `resume`'s: `unknown`, its `started` predating the process) and for a `pid` that is no pid
+//! (the fourteen `pid-*` cases: `unknown`) (`changed_word`); and the `supervisor` member the
+//! binary writes in each run record (plan E's 93), checked to be exactly the identity of the
+//! `ws` that wrote it, read while the test held it, and only then set aside
+//! (`members_as_written`).
+//!
 //! Processes. A case that holds a process starts `ws` in a process group of its own and
 //! signals only that group, which the test made and whose leader it holds unreaped. The
 //! workloads are the test's own script: each ends when the test says so and ends by
@@ -31,6 +40,8 @@
 //! deadline of its own (the small questions asked of the interpreter itself, what it
 //! calls this machine, a signal sent, a record checked, are plain waits).
 
+#[path = "support/plan_e.rs"]
+mod plan_e;
 #[path = "support/transcript.rs"]
 mod transcript;
 #[path = "support/worlds.rs"]
@@ -46,8 +57,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use transcript::{
-    DEADLINE, Held, exact, mode_words, replace, roles, settle_interpreter, signal, signal_of,
-    wait_for,
+    DEADLINE, Held, Member as Found, Supervisor, exact, mode_words, replace, roles,
+    set_aside_members, settle_interpreter, signal, signal_of, supervisor_of, wait_for,
 };
 use worlds::{Content, World};
 
@@ -2048,6 +2059,11 @@ struct Transcript<'a> {
     state: State,
     calls: BTreeMap<String, Vec<u8>>,
     supervisors: Vec<u32>,
+    /// Each `ws` the case started, its identity read while the test held it: the
+    /// `supervisor` member of a record it wrote is checked against it and set aside.
+    identities: Vec<Supervisor>,
+    /// What was found of those members, and where (the stream, or the file's path).
+    members: Vec<(String, Found)>,
     known: BTreeSet<String>,
 }
 
@@ -2082,12 +2098,25 @@ impl Transcript<'_> {
     fn ran(&mut self, output: &Output) {
         let calls_then = self.calls_then.take();
         let hidden = self.hidden();
+        // The `supervisor` member of a record a `ws` of the case's wrote, wherever one is
+        // shown: checked to be exactly that `ws`'s identity, then set aside.
+        let mut found: Vec<(String, Found)> = Vec::new();
+        let identities = &self.identities;
+        let mut aside = |bytes: &[u8], place: &str| -> Vec<u8> {
+            let (kept, members) = set_aside_members(bytes, identities);
+            found.extend(
+                members
+                    .into_iter()
+                    .map(|member| (place.to_string(), member)),
+            );
+            kept
+        };
         let code = match output.status.code() {
             Some(code) => format!("exit: {code}\n"),
             None => format!("ended by a signal: {}\n", signal_of(&output.status)),
         };
-        let out = exact(&hidden.bytes(&output.stdout));
-        let err = exact(&hidden.bytes(&settle_interpreter(&output.stderr)));
+        let out = exact(&hidden.bytes(&aside(&output.stdout, "stdout")));
+        let err = exact(&hidden.bytes(&aside(&settle_interpreter(&output.stderr), "stderr")));
         let now = calls_of(self.world);
         let calls = calls_then.unwrap_or_else(|| now.clone());
         let state = state_of(self.world);
@@ -2103,7 +2132,7 @@ impl Transcript<'_> {
             if all.len() > before {
                 parts.push((
                     format!("started: {name}"),
-                    exact(&hidden.bytes(&all[before..])),
+                    exact(&hidden.bytes(&aside(&all[before..], name))),
                 ));
             }
         }
@@ -2117,7 +2146,7 @@ impl Transcript<'_> {
             let body = match content {
                 Content::Directory => String::new(),
                 Content::Link(target) => format!("(a link to {target})\n"),
-                Content::File(bytes) => exact(&hidden.bytes(bytes)),
+                Content::File(bytes) => exact(&hidden.bytes(&aside(bytes, path))),
             };
             let path = String::from_utf8_lossy(&hidden.bytes(path.as_bytes())).into_owned();
             parts.push((
@@ -2130,6 +2159,7 @@ impl Transcript<'_> {
             parts.push((format!("removed: {path}"), String::new()));
         }
         drop(hidden);
+        self.members.extend(found);
         self.out.push_str(&code);
         for (title, body) in parts {
             self.part(&title, &body);
@@ -2331,8 +2361,9 @@ fn refuse_reused(pids: &[u32], whose: &str) {
     }
 }
 
-/// What the binary does with a case, as a transcript of the record's shape.
-fn observe_as(case: &Case) -> String {
+/// What the binary does with a case, as a transcript of the record's shape, and what was
+/// found of the `supervisor` members of the records it wrote (set aside from the transcript).
+fn observe_as(case: &Case) -> (String, Vec<(String, Found)>) {
     let facts = facts().expect("a Python");
     refuse_a_reused_number(facts);
     let world = World::build(case.name, "rust", &case.setup);
@@ -2361,6 +2392,8 @@ fn observe_as(case: &Case) -> String {
         state: state_of(&world),
         calls: calls_of(&world),
         supervisors: Vec::new(),
+        identities: Vec::new(),
+        members: Vec::new(),
         known,
     };
     transcript.out.push_str(&header(case));
@@ -2375,6 +2408,7 @@ fn observe_as(case: &Case) -> String {
         case.act == Act::ReaderLeaves,
     );
     transcript.supervisors.push(held.child.id());
+    transcript.identities.push(supervisor_of(&held.child));
     let log_of = |world: &World| -> u64 {
         std::fs::read_dir(world.root.join("state/runs"))
             .ok()
@@ -2427,6 +2461,8 @@ fn observe_as(case: &Case) -> String {
                 state: state_of(&world),
                 calls: calls_of(&world),
                 supervisors: transcript.supervisors.clone(),
+                identities: transcript.identities.clone(),
+                members: Vec::new(),
                 known: transcript.known.clone(),
             };
             for args in case.during {
@@ -2438,6 +2474,7 @@ fn observe_as(case: &Case) -> String {
                 while_held.ran(&output);
             }
             during = while_held.out;
+            transcript.members.extend(while_held.members);
             world.write("work/stop", "");
         }
         Act::ReaderLeaves => {
@@ -2500,10 +2537,14 @@ fn observe_as(case: &Case) -> String {
         );
         let one = Held::start(rust_command(&world, args, None), typed(&world), false);
         transcript.supervisors.push(one.child.id());
+        transcript.identities.push(supervisor_of(&one.child));
         let output = one.finish(case.name);
         transcript.ran(&output);
     }
-    std::mem::take(&mut transcript.out)
+    (
+        std::mem::take(&mut transcript.out),
+        std::mem::take(&mut transcript.members),
+    )
 }
 
 /// Directories a case took write permission from, given it back (the transcript has the
@@ -3365,11 +3406,14 @@ fn rust_expectation(case: &Case) -> Expect {
             exit(ours, 0)?;
             has(ours, "          0       ?s   job  <ROOT>/home/work\n")
         },
+        // Decided 2026-12-16 (Q.1A): a `pid` that is no pid does not show that the
+        // supervisor ended: `unknown`, nothing asked (2.5's N.4 read it `interrupted`).
         name if name.starts_with("pid-") => |ours, _| {
             exit(ours, 0)?;
             let shown = part(ours, "--- stdout").unwrap_or_default();
-            has(&shown, "\tinterrupted     0.0s   job")?;
+            has(&shown, "\t    unknown     0.0s   job")?;
             lacks(&shown, "running")?;
+            lacks(&shown, "interrupted")?;
             lacks(ours, "os.kill")
         },
         "show-a-damaged-one" => |ours, _| {
@@ -3574,14 +3618,36 @@ fn the_rust_keeps_records_as_the_records_say_or_as_was_decided() {
         .collect();
     refuse_an_unsupported_machine(&selected);
     let mut problems = Vec::new();
+    let mut members_set_aside = 0;
     for case in selected {
-        let ours = observe_as(case);
+        let (ours, members) = observe_as(case);
         let Ok(kept) = std::fs::read_to_string(record_of(case)) else {
             problems.push(format!("{}: no record", case.name));
             continue;
         };
-        let theirs = comparable(&kept.replace("\r\n", "\n"), false);
+        let kept = kept.replace("\r\n", "\n");
+        match members_as_written(&ours, &members) {
+            Ok(set_aside) => members_set_aside += set_aside,
+            Err(why) => problems.push(format!("{}: {why}", case.name)),
+        }
+        let mut theirs = comparable(&kept, false);
         let ours_shown = comparable(&ours, true);
+        if let Some((from, to)) = changed_word(case) {
+            match with_word(&theirs, from, to) {
+                Ok(changed) => theirs = changed,
+                Err(why) => problems.push(format!("{}: {why}", case.name)),
+            }
+            // Whatever else the case is held to: every word computed for a record of the
+            // fixture's is the one decided, in the record's places.
+            let (ours_words, theirs_words) = (computed_words(&ours_shown), computed_words(&theirs));
+            if ours_words != theirs_words {
+                problems.push(format!(
+                    "{}: the words computed for the fixture's records: {ours_words:?}, not \
+                     {theirs_words:?}",
+                    case.name
+                ));
+            }
+        }
         let differs = || {
             format!(
                 "{}: the Rust does not do what the Python's record says.\n--- record\n{theirs}\n--- the Rust\n{ours_shown}",
@@ -3614,6 +3680,143 @@ fn the_rust_keeps_records_as_the_records_say_or_as_was_decided() {
         }
     }
     assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
+    eprintln!("the `supervisor` member checked and set aside in {members_set_aside} transcripts");
+}
+
+// --- stage 2.6b: what the owner's decisions change (Q.1, Q.9) --------------------------------
+
+/// The word the binary computes for a record of a fixture's where the record shows another
+/// (the owner's decisions of 2026-12-16): in plan E's eighteen cases but `resume`'s, whose
+/// own adjustment is `resume`'s (Q.1E: a record from before whose pid is the test's live
+/// process, whose `started` predates that process: `running` becomes `unknown`); and in the
+/// two `pid-*` cases held to their records whole (Q.1A: a `pid` that is no pid: `interrupted`
+/// becomes `unknown`; the other twelve are checked as decided, `rust_expectation`).
+fn changed_word(case: &Case) -> Option<(&'static str, &'static str)> {
+    if plan_e::PLAN_E_RUNNING.contains(&case.name) && case.name != plan_e::RESUME_OWNS {
+        return Some(("running", "unknown"));
+    }
+    if plan_e::PID_CASES.contains(&case.name) && case.not_required.is_empty() {
+        return Some(("interrupted", "unknown"));
+    }
+    None
+}
+
+/// Whether `id` is one a fixture gave a record (`YYYYMMDD-HHMMSS-ffffff-<12>`), not the
+/// `<id N>` of one written during the case.
+fn a_fixtures_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() == 35
+        && bytes.iter().enumerate().all(|(at, b)| match at {
+            8 | 15 | 22 => *b == b'-',
+            0..=21 => b.is_ascii_digit(),
+            _ => b.is_ascii_alphanumeric(),
+        })
+}
+
+/// The lines of a transcript that show a word computed for a record of the fixture's, each
+/// as `(where, the word)`: a `runs list` row (`<id><TAB><word, 11 wide> `, its tab written
+/// `\t` where a stream is shown as bytes), a `runs show` head (`<id>  exit=<word>  `), a row
+/// offered to the picker (`<word, 11 wide> `, the id not shown).
+fn computed_lines(text: &str) -> Vec<(String, String, usize)> {
+    const COMPUTED: [&str; 4] = ["running", "unverified", "unknown", "interrupted"];
+    let field = |rest: &str| -> Option<String> {
+        let word = rest.get(..11)?;
+        (rest.as_bytes().get(11) == Some(&b' ') && COMPUTED.contains(&word.trim_start()))
+            .then(|| word.trim_start().to_string())
+    };
+    let mut found = Vec::new();
+    let mut offered = false;
+    for (at, line) in text.split_inclusive('\n').enumerate() {
+        if line.starts_with("--- ") {
+            offered = line.trim_end() == "--- started: fzf (rows offered)";
+            continue;
+        }
+        let row = ["\t", "\\t"].iter().find_map(|tab| {
+            let (id, rest) = line.split_once(tab)?;
+            if !a_fixtures_id(id) {
+                return None;
+            }
+            Some((format!("row {id}"), field(rest)?))
+        });
+        let head = line.split_once("  exit=").and_then(|(id, rest)| {
+            let (word, _) = rest.split_once("  ")?;
+            (a_fixtures_id(id) && COMPUTED.contains(&word))
+                .then(|| (format!("head {id}"), word.to_string()))
+        });
+        let picked = offered
+            .then(|| field(line).map(|word| ("offered".to_string(), word)))
+            .flatten();
+        if let Some((place, word)) = row.or(head).or(picked) {
+            found.push((place, word, at));
+        }
+    }
+    found
+}
+
+/// What `computed_lines` finds, without where in the transcript it is.
+fn computed_words(text: &str) -> Vec<(String, String)> {
+    computed_lines(text)
+        .into_iter()
+        .map(|(place, word, _)| (place, word))
+        .collect()
+}
+
+/// `text` with each word computed for a record of the fixture's that is `from` made `to`,
+/// in the same column; an error if there is none (a change that changes nothing asserts
+/// nothing).
+fn with_word(text: &str, from: &str, to: &str) -> Result<String, String> {
+    let at: Vec<usize> = computed_lines(text)
+        .into_iter()
+        .filter(|(_, word, _)| word == from)
+        .map(|(_, _, at)| at)
+        .collect();
+    if at.is_empty() {
+        return Err(format!(
+            "its record shows no `{from}` computed for a record of the fixture's"
+        ));
+    }
+    let wide = |word: &str| format!("{word:>11} ");
+    Ok(text
+        .split_inclusive('\n')
+        .enumerate()
+        .map(|(n, line)| {
+            if !at.contains(&n) {
+                line.to_string()
+            } else if line.contains(&format!("  exit={from}  ")) {
+                line.replacen(&format!("  exit={from}  "), &format!("  exit={to}  "), 1)
+            } else {
+                line.replacen(&wide(from), &wide(to), 1)
+            }
+        })
+        .collect())
+}
+
+/// Plan E's 93 (Q.9): the binary writes its supervisor's identity in each run record, which
+/// no record of the Python's can show. Each member found is exactly the identity of the `ws`
+/// that wrote it, read while the test held it (`set_aside_members`, never by asking about a
+/// number the test no longer holds); there is one in each run record the binary's transcript
+/// (`ours`) shows written (`plan_e::writes_a_run_record`: where it is held to the record, the
+/// record's; where it refuses as decided, none), in that record's file, and none anywhere
+/// else (a bench record has none). It was set aside from the transcript, and nothing else.
+/// How many were.
+fn members_as_written(ours: &str, members: &[(String, Found)]) -> Result<usize, String> {
+    for (place, member) in members {
+        if let Err(why) = member {
+            return Err(format!("{place}: {why}"));
+        }
+    }
+    let in_records = members
+        .iter()
+        .filter(|(place, _)| place.starts_with("state/runs/") && place.ends_with("/record.json"))
+        .count();
+    let wanted = usize::from(plan_e::writes_a_run_record(ours));
+    if in_records == wanted && members.len() == wanted {
+        Ok(wanted)
+    } else {
+        Err(format!(
+            "the `supervisor` member: {wanted} expected, in the record it writes; found {members:?}"
+        ))
+    }
 }
 
 // --- the Rust: what the records could not show ------------------------------------------------
@@ -3676,6 +3879,21 @@ fn a_record_either_writes_the_other_reads_alike() {
         "the binary and the Python read the store differently"
     );
     assert_eq!(ours.as_array().unwrap().len(), 3);
+    // The binary's records carry its supervisor's identity (from 0.1.19), right after `pid`,
+    // which the Python's reader keeps as it is (the bytes above); the Python's record has none.
+    for record in ours.as_array().unwrap() {
+        let names: Vec<&String> = record.as_object().unwrap().keys().collect();
+        if record["label"] == "from the python" {
+            assert!(record.get("supervisor").is_none(), "{record}");
+            continue;
+        }
+        let pid = names.iter().position(|name| *name == "pid").unwrap();
+        assert_eq!(names[pid + 1], "supervisor", "{record}");
+        let member = &record["supervisor"];
+        let system = if cfg!(windows) { "windows" } else { "linux" };
+        assert_eq!(member["system"], system, "{record}");
+        assert!(member["start"].as_u64().is_some(), "{record}");
+    }
     assert_eq!(
         String::from_utf8_lossy(&listed.stdout).replace("\r\n", "\n"),
         String::from_utf8_lossy(&python.stdout).replace("\r\n", "\n"),

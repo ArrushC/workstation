@@ -400,3 +400,162 @@ pub fn signal_of(status: &std::process::ExitStatus) -> String {
 pub fn signal_of(_: &std::process::ExitStatus) -> String {
     "?".to_string()
 }
+
+// --- the supervisor's identity (stage 2.6b) ------------------------------------------------
+
+/// The identity of a `ws` the test started, as `ws runs start` (from 0.1.19) records its own
+/// in the member `supervisor`: read by the test through what it holds, while it holds it.
+#[derive(Clone, Debug)]
+pub struct Supervisor {
+    pub pid: u32,
+    /// Linux: this boot's id; elsewhere empty.
+    pub boot: String,
+    /// Linux: field 22 of `/proc/<pid>/stat` (clock ticks since boot); Windows: the creation
+    /// time (100 ns since 1601).
+    pub start: u64,
+}
+
+impl Supervisor {
+    /// The member's lines exactly as a record written with `indent` spaces before its
+    /// members shows them (the last one `},`: `status` always follows).
+    pub fn member_lines(&self, indent: &str) -> Vec<String> {
+        let mut lines = vec![format!("{indent}\"supervisor\": {{")];
+        if cfg!(windows) {
+            lines.push(format!("{indent}  \"system\": \"windows\","));
+        } else {
+            lines.push(format!("{indent}  \"system\": \"linux\","));
+            lines.push(format!("{indent}  \"boot\": \"{}\",", self.boot));
+        }
+        lines.push(format!("{indent}  \"start\": {}", self.start));
+        lines.push(format!("{indent}}},"));
+        lines
+    }
+}
+
+/// The identity of the process `child` is, read through what the test holds (never by
+/// asking about a number it no longer holds): on Linux the child is not yet waited for, so
+/// its number is its own, and `/proc/<pid>/stat` (field 22, after the last `)`) and the boot
+/// id are read; on Windows its creation time is read through its handle.
+pub fn supervisor_of(child: &Child) -> Supervisor {
+    let pid = child.id();
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        Supervisor {
+            pid,
+            boot: String::new(),
+            start: windows_creation(child.as_raw_handle())
+                .expect("the creation time of the test's own child, through its handle"),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .expect("/proc/<pid>/stat of the test's own child, not yet waited for");
+        let start = stat
+            .rsplit_once(')')
+            .and_then(|(_, after)| after.split_whitespace().nth(19)?.parse().ok())
+            .expect("field 22 of the test's own child's stat");
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .expect("this boot's id")
+            .trim()
+            .to_string();
+        Supervisor { pid, boot, start }
+    }
+}
+
+#[cfg(windows)]
+fn windows_creation(handle: std::os::windows::io::RawHandle) -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetProcessTimes(
+            process: std::os::windows::io::RawHandle,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+    let (mut creation, mut exit) = (FileTime::default(), FileTime::default());
+    let (mut kernel, mut user) = (FileTime::default(), FileTime::default());
+    // SAFETY: a handle the test holds, and four structures the call fills.
+    let done = unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+    (done != 0).then(|| (u64::from(creation.high) << 32) | u64::from(creation.low))
+}
+
+/// What was found of one `supervisor` member: the pid of the record it was in, and whether
+/// it was exactly that supervisor's identity (then taken out) or not (left where it was).
+pub type Member = Result<u32, String>;
+
+/// `bytes` with the `supervisor` member of each record that names one of `supervisors` in
+/// its `pid` taken out, after it is checked to be exactly that supervisor's identity, and
+/// what was found. A member is looked for only right after a `"pid": <n>,` line (where `ws`
+/// writes it), at that line's indent, whatever the line ends with (`\n` or `\r\n`); one in a
+/// record naming no supervisor of the test's (a record a fixture wrote) is left alone and is
+/// not counted. Nothing else is changed.
+pub fn set_aside_members(bytes: &[u8], supervisors: &[Supervisor]) -> (Vec<u8>, Vec<Member>) {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        let found = if bytes
+            .windows(b"\"supervisor\": ".len())
+            .any(|w| w == b"\"supervisor\": ")
+        {
+            vec![Err("a member in bytes that are not UTF-8".to_string())]
+        } else {
+            Vec::new()
+        };
+        return (bytes.to_vec(), found);
+    };
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let bare = |line: &str| -> String {
+        line.strip_suffix('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line))
+            .unwrap_or(line)
+            .to_string()
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = bare(lines[at]);
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let pid = line
+            .trim_start()
+            .strip_prefix("\"pid\": ")
+            .and_then(|rest| rest.strip_suffix(','))
+            .and_then(|digits| digits.parse::<u32>().ok());
+        out.push_str(lines[at]);
+        at += 1;
+        let Some(pid) = pid else { continue };
+        let Some(next) = lines.get(at).map(|next| bare(next)) else {
+            continue;
+        };
+        if !next.starts_with(&format!("{indent}\"supervisor\": ")) {
+            continue;
+        }
+        let Some(supervisor) = supervisors.iter().find(|s| s.pid == pid) else {
+            continue;
+        };
+        let expected = supervisor.member_lines(indent);
+        let seen: Vec<String> = lines[at..]
+            .iter()
+            .take(expected.len())
+            .map(|line| bare(line))
+            .collect();
+        if seen == expected {
+            at += expected.len();
+            found.push(Ok(pid));
+        } else {
+            found.push(Err(format!(
+                "the member of the record naming {pid} is not that supervisor's identity: \
+                 {seen:?}, not {expected:?}"
+            )));
+        }
+    }
+    (out.into_bytes(), found)
+}
