@@ -7,9 +7,13 @@
 //! The readers: the ws binary (the dev build, 0.1.19 from stage 2.6b, and the released 0.1.17
 //! and 0.1.18 when `WS_REFERENCE_WS_0_1_17` and `WS_REFERENCE_WS_0_1_18` name them, each
 //! checked against its pinned SHA-256 and `--version` first): `runs list`, `list --json`,
-//! `list <words>`, `show`, `search`, `bench list`. And the Python's, which serves `ws resume`
-//! until 2.6b is deployed: `ws resume --json` (its `running` lists) and `history.running` of
-//! each record, a table.
+//! `list <words>`, `show`, `search`, `bench list`. And the Python's, which served `ws resume`
+//! until 2.6b was deployed: `ws resume --json` (its `running` lists) and `history.running` of
+//! each record, a table. The Python's reader went with its `resume` (stage 2.6c): its sections
+//! of the records (headed `the Python: …`) are as they were observed, frozen with the rest,
+//! and are set aside before a record is compared (`without_the_python`); every other byte of
+//! every record is held as before. Until 2.6c the Python was run again for those sections and
+//! held to them too.
 //!
 //! How each is held. The released 0.1.18 to the records; the released 0.1.17 to its own
 //! (`<case>@0.1.17.snap`); the dev build to each record as the owner's decisions change it
@@ -19,8 +23,8 @@
 //! build whichever binary reads, and from 0.1.19 it records its own identity: the member of a
 //! record it wrote is checked to be exactly the identity the test read of that `ws` while
 //! holding it, and only then set aside, before anything is compared
-//! (`transcript::set_aside_members`). So the released binaries and the Python are shown
-//! reading a record the new binary wrote, as they read one from before.
+//! (`transcript::set_aside_members`). So the released binaries (and, until 2.6c, the Python)
+//! are shown reading a record the new binary wrote, as they read one from before.
 //!
 //! Each case is a closed world (`support/worlds.rs`: its PATH the world's stand-ins only)
 //! holding records, and processes of the test's own whose numbers the records name. What
@@ -37,16 +41,15 @@
 //! which. Actual: the system was asked, about the test's own processes only (an unreaped
 //! child on Linux, a child whose handle the test holds on Windows), or, by the binary on
 //! Linux, about 4194305, above PID_MAX_LIMIT (4194304), which no process can have.
-//! Simulated: the Python is started through a seam that is default-deny: every `os.kill` it
-//! makes is written down; a number the case lists with an answer gets that answer, a number
-//! of the test's own processes is passed to the system (on Unix only), and any other number
-//! ends the Python at once (status 86) without the system being asked. On Windows the
-//! Python asks the system's own `tasklist` (a read-only enumeration filtered by pid: its
-//! bare name is given to `CreateProcess`, which looks in the system's directory before
-//! PATH, so no stand-in can answer), and its answers there are ACTUAL; it and the binary
-//! (which opens the process) are only ever asked about the test's own children, whose
-//! handles the test holds. A simulated answer on Windows is not observable without
-//! changing the program the Python starts, and is not staged.
+//! Simulated (the records' Python sections): the Python was started through a seam that was
+//! default-deny: every `os.kill` it made was written down; a number the case listed with an
+//! answer got that answer, a number of the test's own processes was passed to the system (on
+//! Unix only), and any other number ended the Python at once (status 86) without the system
+//! being asked. On Windows the Python asked the system's own `tasklist` (a read-only
+//! enumeration filtered by pid: its bare name is given to `CreateProcess`, which looks in the
+//! system's directory before PATH, so no stand-in can answer), and its answers there were
+//! ACTUAL; it and the binary (which opens the process) were only ever asked about the test's
+//! own children, whose handles the test holds. (The seam went with the Python at stage 2.6c.)
 //!
 //! No process a record names is signalled by this test's own code, not even with signal 0:
 //! a process's state is read from `/proc` (Linux) or through the handle the test holds
@@ -95,9 +98,9 @@ const IDENTITY_WORKLOAD: &str = include_str!("support/identity_workload.py");
 const RECORDS_WORKLOAD: &str = include_str!("support/records_workload.py");
 const BLESS: &str = "WS_BLESS_IDENTITY_REFERENCE";
 
-/// A number no Linux process can have: above PID_MAX_LIMIT (4194304, the largest
-/// `kernel.pid_max` a 64-bit kernel allows; a pid is below it).
-const NO_PROCESS: u32 = 4_194_305;
+// (4194305, the number no Linux process can have, above PID_MAX_LIMIT: the largest
+// `kernel.pid_max` a 64-bit kernel allows, 4194304. Until stage 2.6c `NO_PROCESS` named it for
+// the answers the Python's seam gave; the records' fixtures write it out.)
 
 // --- the cases' vocabulary -----------------------------------------------------------------
 
@@ -123,9 +126,10 @@ enum Kind {
 enum Read {
     /// The binary (the dev build, or a released one in its place): `ws <args>`.
     Ws(&'static [&'static str]),
-    /// The Python's `ws resume --json`, through the seam.
+    /// The Python's `ws resume --json`, through the seam: a section of the record, which
+    /// nothing reads any more (the Python is gone, stage 2.6c; `without_the_python`).
     Resume,
-    /// The Python's `history.running` of each record, through the seam.
+    /// The Python's `history.running` of each record, through the seam: likewise.
     Table,
     /// The test's processes as the system has them: read, nothing signalled.
     Facts,
@@ -406,9 +410,6 @@ struct Scene {
     /// A `ws runs start` held running (the dev build's), and its pid.
     held: Option<Held>,
     supervisor: Option<u32>,
-    /// Numbers the seam answers for the Python without asking the system: the number,
-    /// its answer, how the transcript names it.
-    simulated: Vec<(u32, &'static str, String)>,
     /// Each record a fixture wrote: its path under the world, and its bytes.
     written: BTreeMap<String, Vec<u8>>,
     /// The ids a fixture gave records (never hidden).
@@ -445,7 +446,6 @@ impl Scene {
             owned: Vec::new(),
             held: None,
             supervisor: None,
-            simulated: Vec::new(),
             written: BTreeMap::new(),
             seeded: BTreeSet::new(),
             now: None,
@@ -616,10 +616,6 @@ impl Scene {
         now
     }
 
-    fn simulate(&mut self, pid: u32, answer: &'static str) {
-        self.simulated.push((pid, answer, pid.to_string()));
-    }
-
     /// Text of a record with what only this run knows put in.
     fn filled(&mut self, text: &str) -> String {
         let facts = facts().expect("a Python");
@@ -671,29 +667,6 @@ impl Scene {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("output.log"), text).unwrap();
         private(&self.world.root.join("state"));
-    }
-
-    /// The seam's table: the test's own processes (passed to the system), and the answers
-    /// it simulates.
-    fn write_seam(&self) {
-        let mut lines = String::new();
-        // (On Windows they are asked about only through `tasklist`: the seam never passes an
-        // `os.kill` to the system there, since it ends a process.)
-        for owned in self.owned.iter() {
-            if owned.held.is_some() {
-                lines.push_str(&format!(
-                    "{}\ttest-owned\t<pid of {}>\n",
-                    owned.pid, owned.role
-                ));
-            }
-        }
-        if let (Some(pid), Some(_)) = (self.supervisor, self.held.as_ref()) {
-            lines.push_str(&format!("{pid}\ttest-owned\t<pid of the held ws>\n"));
-        }
-        for (pid, answer, token) in &self.simulated {
-            lines.push_str(&format!("{pid}\t{answer}\t{token}\n"));
-        }
-        self.world.write("work/seam.table", &lines);
     }
 
     /// The numbers a transcript names by role: every process's, and the held ws's.
@@ -979,7 +952,8 @@ fn not_a_supervisor(scene: &mut Scene) {
 }
 
 fn no_process(scene: &mut Scene) {
-    scene.simulate(NO_PROCESS, "no-such-process");
+    // (The seam answered the Python's question about it, "no such process": the record's
+    // Python sections. Until stage 2.6c, `scene.simulate`.)
     scene.seed(
         "runs",
         1,
@@ -1082,7 +1056,7 @@ fn pid_forms(scene: &mut Scene) {
     if cfg!(target_os = "linux") {
         forms.push(("pid 2147483648", "2147483648".into()));
         forms.push(("pid 4194305", "4194305".into()));
-        scene.simulate(NO_PROCESS, "no-such-process");
+        // (The seam answered the Python's question about it, "no such process".)
     }
     for (n, (label, pid)) in forms.iter().enumerate() {
         let label = format!("\"{label}\"");
@@ -1193,7 +1167,7 @@ fn three_children(scene: &mut Scene) {
 }
 
 fn python_permission_denied(scene: &mut Scene) {
-    scene.simulate(NO_PROCESS + 1, "not-permitted");
+    // (The seam answered the Python's question about it, "not permitted".)
     scene.seed(
         "runs",
         1,
@@ -1205,7 +1179,7 @@ fn python_permission_denied(scene: &mut Scene) {
 }
 
 fn python_indeterminate(scene: &mut Scene) {
-    scene.simulate(NO_PROCESS + 2, "invalid");
+    // (The seam answered the Python's question about it, "invalid argument".)
     scene.seed(
         "runs",
         1,
@@ -2009,110 +1983,35 @@ fn native_expected(case: &Case, kept: &str) -> Result<String, String> {
     Ok(out)
 }
 
-// --- the Python, through the seam ----------------------------------------------------------
+// --- the Python, which is gone ---------------------------------------------------------------
 
-/// The Python with `os.kill` default-deny, then its own entry point (or, `table`, its
-/// `history.running` of each record). Arguments: the directory holding `wslib`, the seam's
-/// table (`pid<TAB>answer<TAB>token` a line: `test-owned`, or an answer to simulate), the
-/// log it appends to, then `table` or `ws` and the command's words. Nothing else of the
-/// Python is changed (on Windows its `tasklist` is the system's).
-const SEAM: &str = r#"import errno, os, subprocess, sys
-folder, table, log, mode = sys.argv[1:5]
-WINDOWS = os.name == 'nt'
-entries = {}
-with open(table, encoding='utf-8') as fh:
-    for line in fh:
-        if line.strip():
-            pid, answer, token = line.rstrip('\n').split('\t')
-            entries[int(pid)] = (answer, token)
-def said(text):
-    with open(log, 'a', encoding='utf-8', newline='\n') as fh:
-        fh.write(text + '\n')
-def refuse(asked):
-    said('%s: REFUSED by the seam: not a question about a process of the test\'s own or a number it answers for; the system was not asked' % asked)
-    sys.stderr.write('identity seam: %s refused\n' % asked)
-    sys.stderr.flush()
-    os._exit(86)
-real = os.kill
-def kill(pid, sig):
-    # (On Windows `os.kill` ends a process: it is never passed to the system there.)
-    entry = entries.get(pid) if type(pid) is int and int(sig) == 0 and not WINDOWS else None
-    if entry is None:
-        refuse('os.kill(%r, %r)' % (pid, sig))
-    answer, token = entry
-    if answer == 'test-owned':
-        try:
-            real(pid, sig)
-        except OSError as error:
-            said('os.kill(%s, %r): ACTUAL, asked of the system about a process of the test\'s own: %s' % (token, sig, errno.errorcode.get(error.errno, error.errno)))
-            raise
-        said('os.kill(%s, %r): ACTUAL, asked of the system about a process of the test\'s own: success' % (token, sig))
-        return None
-    said('os.kill(%s, %r): SIMULATED, the seam answered %s; the system was not asked' % (token, sig, answer))
-    if answer == 'success':
-        return None
-    code = {'no-such-process': errno.ESRCH, 'not-permitted': errno.EPERM, 'invalid': errno.EINVAL}[answer]
-    raise OSError(code, os.strerror(code))
-os.kill = kill
-sys.path.insert(0, folder)
-sys.argv[0] = os.path.join(folder, 'ws.py')
-from wslib import core
-system_run = core.run
-def run(argv, *args, **kwargs):
-    # Windows' question (`history.running`): the system's own tasklist, which no stand-in on
-    # PATH can answer; only about a process of the test's own.
-    if not argv or argv[0] != 'tasklist':
-        return system_run(argv, *args, **kwargs)
-    asked = ' '.join(argv)
-    found = argv[2][len('PID eq '):] if len(argv) > 2 and argv[2].startswith('PID eq ') else ''
-    entry = entries.get(int(found)) if found.isdigit() else None
-    if entry is None or entry[0] != 'test-owned':
-        refuse(asked)
-    said('%s: ACTUAL, asked of the system about a process of the test\'s own' % asked.replace('PID eq ' + found, 'PID eq ' + entry[1]))
-    return system_run(argv, *args, **kwargs)
-core.run = run
-if mode == 'table':
-    from wslib import history
-    for record in history.records('runs'):
-        try:
-            answer = 'running' if history.running(record) else 'not running'
-        except Exception as error:
-            answer = 'raised %s: %s' % (type(error).__name__, error)
-        print('%s  label %r  pid_of: %s  running: %s' % (record.get('id'), record.get('label'), 'None' if history.pid_of(record) is None else 'a pid', answer))
-    sys.exit(0)
-from wslib import cli
-sys.exit(cli.main(sys.argv[5:]))
-"#;
+// Until stage 2.6c the Python's readers were run here, through a seam (`SEAM`,
+// `python_command`): `os.kill` default-deny on Unix (the test's own processes passed to the
+// system, the numbers a case named answered by the seam, any other refused, status 86), the
+// system's own `tasklist` on Windows asked only about the test's own children; `ws resume
+// --json` (mode `ws`) or `history.running` of each record (mode `table`). They went with the
+// Python's `resume`; their sections of the records are set aside (`without_the_python`).
 
-/// The Python in `scene`'s world through the seam: `ws <words>` (mode `ws`) or the table.
-fn python_command(scene: &Scene, mode: &str, words: &[&str]) -> Command {
-    let facts = facts().expect("a Python");
-    let world = &scene.world;
-    // The world's environment and directory for the Python, as `ws resume` is given them.
-    let built = world.python_command(&facts.python, "zsh", &["resume", "--json"]);
-    let mut command = Command::new(&facts.python);
-    command
-        .args(["-B", "-c", SEAM])
-        .arg(world.ws_py().parent().unwrap())
-        .arg(world.root.join("work").join("seam.table"))
-        .arg(world.root.join("work").join("seam.log"))
-        .arg(mode)
-        .args(words);
-    if let Some(dir) = built.get_current_dir() {
-        command.current_dir(dir);
+/// A record (or a transcript) without the Python's sections: each section headed as the
+/// Python's `ws resume --json` or its `history.running` table was (`PYTHON_RESUME`,
+/// `PYTHON_TABLE`, on this system), up to the next section's heading. Every other line is
+/// kept as it is, in its order.
+fn without_the_python(record: &str) -> String {
+    let python = [
+        format!("=== {PYTHON_RESUME}\n"),
+        format!("=== {PYTHON_TABLE}\n"),
+    ];
+    let mut out = String::with_capacity(record.len());
+    let mut skipping = false;
+    for line in record.split_inclusive('\n') {
+        if line.starts_with("=== ") {
+            skipping = python.iter().any(|heading| heading == line);
+        }
+        if !skipping {
+            out.push_str(line);
+        }
     }
-    for (name, value) in built.get_envs() {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
-    // A workspace command: refused unless the world reaches nothing of the machine's.
-    command.env("WS_TEST_WORKSPACE", "1");
-    not_inherited(&mut command);
-    world.refuse_unless_isolated(&command);
-    refuse_a_program_found_before_path(&facts.python);
-    command
+    out
 }
 
 /// What a reader must not get from whoever runs the tests: the terminal's width and height
@@ -2684,8 +2583,6 @@ struct Transcript {
     out: String,
     state: State,
     calls: BTreeMap<String, Vec<u8>>,
-    /// How much of the seam's log has been shown.
-    seam: usize,
 }
 
 impl Transcript {
@@ -2694,7 +2591,6 @@ impl Transcript {
             out: String::new(),
             state: state_of(&scene.world),
             calls: calls_of(&scene.world),
-            seam: 0,
         }
     }
 
@@ -2706,8 +2602,9 @@ impl Transcript {
         self.out.push_str(&format!("--- {title}\n{body}"));
     }
 
-    /// What one start did: its status, its two streams, the stand-ins it started, what the
-    /// seam saw, and what it changed on disk.
+    /// What one start did: its status, its two streams, the stand-ins it started, and what it
+    /// changed on disk. (Until stage 2.6c also what the Python's seam saw, in a section of its
+    /// own: only the Python went through it.)
     fn ran(&mut self, scene: &Scene, output: &Output) {
         match output.status.code() {
             Some(code) => self.out.push_str(&format!("exit: {code}\n")),
@@ -2734,18 +2631,6 @@ impl Transcript {
             }
         }
         self.calls = calls;
-        let log = std::fs::read(scene.world.root.join("work/seam.log")).unwrap_or_default();
-        // A refusal is a failure of the case, written or compared alike: never a record.
-        assert!(
-            !String::from_utf8_lossy(&log).contains("REFUSED") && output.status.code() != Some(86),
-            "the seam refused a question about a process that is not the test's:\n{}",
-            String::from_utf8_lossy(&log)
-        );
-        if log.len() > self.seam {
-            let body = whole(&hidden(scene, &log[self.seam..]));
-            self.part("the liveness question, as the seam saw it", &body);
-            self.seam = log.len();
-        }
         self.changed(scene);
     }
 
@@ -2874,6 +2759,7 @@ fn refuse_a_misleading_place(case: &Case, world: &World) {
     );
 }
 
+// The headings of the Python's sections in the records of this system (`without_the_python`).
 const PYTHON_RESUME: &str = if cfg!(windows) {
     "the Python: ws \"resume\" \"--json\" (its tasklist through the seam, passed on only for the test's own children: the system's own, ACTUAL, a read-only enumeration filtered by pid)"
 } else {
@@ -2885,17 +2771,18 @@ const PYTHON_TABLE: &str = if cfg!(windows) {
     "the Python: history.running of each record (os.kill through the seam)"
 };
 
-/// What the readers of a case do, as a transcript, with `binary` as the ws binary.
+/// What the readers of a case do, as a transcript, with `binary` as the ws binary: the
+/// record's shape without the Python's sections (`without_the_python`; the Python's readers
+/// are gone, stage 2.6c).
 fn observe(case: &Case, binary: &Binary) -> String {
     let world = World::build(case.name, binary.side(), &base);
     let mut scene = Scene::new(world);
     (case.setup)(&mut scene);
-    scene.write_seam();
     refuse_a_misleading_place(case, &scene.world);
     let mut transcript = Transcript::new(&scene);
     transcript.out.push_str(&header(case));
     for read in case.reads {
-        if matches!(read, Read::Ws(_) | Read::Resume | Read::Table) {
+        if matches!(read, Read::Ws(_)) {
             refuse_a_pid_that_is_not_the_tests(case.name, &scene);
         }
         match read {
@@ -2909,22 +2796,10 @@ fn observe(case: &Case, binary: &Binary) -> String {
                     .finish(case.name);
                 transcript.ran(&scene, &output);
             }
-            Read::Resume => {
-                transcript.heading(PYTHON_RESUME);
-                let output = Held::start(
-                    python_command(&scene, "ws", &["resume", "--json"]),
-                    None,
-                    false,
-                )
-                .finish(case.name);
-                transcript.ran(&scene, &output);
-            }
-            Read::Table => {
-                transcript.heading(PYTHON_TABLE);
-                let output = Held::start(python_command(&scene, "table", &[]), None, false)
-                    .finish(case.name);
-                transcript.ran(&scene, &output);
-            }
+            // The Python's readers, gone with its `resume` (stage 2.6c): nothing is started,
+            // and nothing they did is in the transcript (they wrote nothing, and the stand-ins
+            // they started are in their own sections of the record).
+            Read::Resume | Read::Table => {}
             Read::Facts => {
                 transcript.heading(if cfg!(windows) {
                     "the system's own view of the test's processes (ACTUAL: through the handles the test holds; nothing signalled)"
@@ -2939,8 +2814,6 @@ fn observe(case: &Case, binary: &Binary) -> String {
                 scene.world.write("work/stop", "");
                 let held = scene.held.take().expect("a held ws");
                 let output = held.finish(case.name);
-                // Its number is no longer the test's to have asked about.
-                scene.write_seam();
                 transcript.ran(&scene, &output);
             }
         }
@@ -3092,8 +2965,9 @@ fn kept(file: &Path) -> String {
         .unwrap_or_else(|_| format!("(no record at {})\n", file.display()))
 }
 
+/// `seen` against the record at `file`, the Python's sections set aside (stage 2.6c).
 fn compare(case: &Case, file: &Path, seen: &str, wrong: &mut Vec<String>) {
-    let kept = kept(file);
+    let kept = without_the_python(&kept(file));
     if kept != seen {
         wrong.push(format!(
             "{} ({}):\n--- the record\n{kept}--- now\n{seen}",
@@ -3120,10 +2994,11 @@ fn refuse_an_unsupported_machine() {
 
 // --- the tests ------------------------------------------------------------------------------
 
-/// Every case, its readers the dev build (0.1.19) and the Python, compared with its record
-/// (0.1.18's) as the owner's decisions change it (`native_expected`): the word computed for
-/// each running record the binary shows, and what `list <words>` matches; every other byte
-/// as recorded, the Python's included.
+/// Every case, its reader the dev build (0.1.19), compared with its record (0.1.18's) as the
+/// owner's decisions change it (`native_expected`): the word computed for each running record
+/// the binary shows, and what `list <words>` matches; every other byte as recorded, but the
+/// Python's sections (`without_the_python`: its readers went with its `resume`, stage 2.6c;
+/// until then they were run here too, and held to those sections byte for byte).
 #[test]
 fn the_readers_do_as_the_records_say() {
     refuse_a_blessing();
@@ -3141,7 +3016,7 @@ fn the_readers_do_as_the_records_say() {
     {
         let seen = observe(case, &Binary::Dev);
         let file = record_of(case, None);
-        match native_expected(case, &kept(&file)) {
+        match native_expected(case, &without_the_python(&kept(&file))) {
             Ok(expected) if expected == seen => {}
             Ok(expected) => wrong.push(format!(
                 "{} ({}, as decided for 0.1.19):\n--- expected\n{expected}--- now\n{seen}",
@@ -3271,48 +3146,10 @@ fn the_records_are_the_ones_that_were_written() {
     }
 }
 
-/// The seam is default-deny: the Python's question about a number that is neither the
-/// test's own process nor one it answers for ends the Python (86) without the system being
-/// asked (`os.kill` on Unix, `tasklist` on Windows).
-#[test]
-fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
-    if facts().is_none() {
-        return;
-    }
-    let world = World::build("seam-refuses", "dev", &base);
-    let mut scene = Scene::new(world);
-    scene.seed(
-        "runs",
-        1,
-        &[
-            ("status", "\"running\""),
-            ("pid", "4194309"),
-            ("exit_code", "<absent>"),
-            ("duration", "<absent>"),
-            ("ended", "<absent>"),
-        ],
-    );
-    scene.write_seam();
-    let output = Held::start(
-        python_command(&scene, "ws", &["resume", "--json"]),
-        None,
-        false,
-    )
-    .finish("seam-refuses");
-    assert_eq!(output.status.code(), Some(86), "{output:?}");
-    let log = std::fs::read_to_string(scene.world.root.join("work/seam.log")).unwrap();
-    let question = if cfg!(windows) {
-        "tasklist /FI PID eq 4194309 /FO CSV /NH"
-    } else {
-        "os.kill(4194309, 0)"
-    };
-    assert_eq!(
-        log,
-        format!(
-            "{question}: REFUSED by the seam: not a question about a process of the test's own or a number it answers for; the system was not asked\n"
-        )
-    );
-}
+// Until stage 2.6c `the_seam_refuses_a_question_about_a_process_that_is_not_the_tests` held
+// the Python's seam to its default-deny (a question about a number neither the test's own nor
+// one it answered for ended the Python, status 86, the system not asked). The seam went with
+// the Python it watched.
 
 // --- what the records could not show -------------------------------------------------------
 
@@ -3340,10 +3177,11 @@ fn the_record(scene: &Scene) -> String {
 /// Q.2: a run whose supervisor's identity cannot be collected (a debug build told so,
 /// `WS_DEBUG_NO_IDENTITY`) is still recorded, with `"supervisor": null` right after `pid`,
 /// and said on stderr; while it runs the dev build reads it `unknown`, and the released
-/// binaries (when given) and the Python read it by its pid, as a record from before; when it
-/// has finished, its exit code is shown and the member is kept. ACTUAL: the held `ws` is the
-/// test's own child, asked about by the Python through the seam and by the released binaries
-/// as their own reading does; the dev build asks nothing.
+/// binaries (when given) read it by its pid, as a record from before; when it has finished,
+/// its exit code is shown and the member is kept. ACTUAL: the held `ws` is the test's own
+/// child, asked about by the released binaries as their own reading does; the dev build asks
+/// nothing. (Until stage 2.6c the Python's `history.running` was asked too, through the seam,
+/// and read it by its pid as running; it went with the Python's `resume`.)
 #[test]
 fn an_identity_that_cannot_be_collected_is_null_and_reads_as_unknown() {
     refuse_a_blessing();
@@ -3384,7 +3222,6 @@ fn an_identity_that_cannot_be_collected_is_null_and_reads_as_unknown() {
     }
     scene.supervisor = Some(pid);
     scene.held = Some(held);
-    scene.write_seam();
     let running = the_record(&scene);
     assert!(
         running.contains(&format!(
@@ -3413,12 +3250,8 @@ fn an_identity_that_cannot_be_collected_is_null_and_reads_as_unknown() {
         }
     }
     refuse_a_pid_that_is_not_the_tests(name, &scene);
-    let table = Held::start(python_command(&scene, "table", &[]), None, false).finish(name);
-    let table = String::from_utf8_lossy(&table.stdout).replace("\r\n", "\n");
-    assert!(table.contains("pid_of: a pid  running: running"), "{table}");
     scene.world.write("work/stop", "");
     let output = scene.held.take().unwrap().finish(name);
-    scene.write_seam();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -3574,11 +3407,14 @@ fn a_record_says_what_it_is() {
 
 /// What the binary answers where it is not observed here (a process of another user's, an
 /// error that is neither "no such process" nor "denied", a process that changes between two
-/// looks), and what the Python asks, are read from the sources: if they change, what relies on
-/// them is to be read again. The records' headers say what 0.1.18 did, by its source then
-/// (`live.rs` at `ws-v0.1.18`: `kill(pid, 0)`, `EPERM` and Windows' access denied taken as
-/// there); the dev build's (0.1.19) is pinned here, and `records::live`'s own tests hold each
-/// of these answers through a seam.
+/// looks) is read from the sources: if they change, what relies on them is to be read again.
+/// The records' headers say what 0.1.18 did, by its source then (`live.rs` at `ws-v0.1.18`:
+/// `kill(pid, 0)`, `EPERM` and Windows' access denied taken as there); the dev build's
+/// (0.1.19) is pinned here, and `records::live`'s own tests hold each of these answers through
+/// a seam. (Until stage 2.6c what the Python asked was read from its sources here too: one
+/// `os.kill` or `tasklist` a call of `history.running`, a denied answer running, `resume`
+/// asking once a row a record is related to. Those sources went with its `resume`; the
+/// records' headers say what they did.)
 #[test]
 fn what_is_not_observed_is_read_from_the_sources() {
     // (A Windows checkout may end each line with a carriage return: read as `\n`.)
@@ -3668,26 +3504,6 @@ fn what_is_not_observed_is_read_from_the_sources() {
         !bench.contains("live::") && !bench.contains("state("),
         "bench.rs"
     );
-    // The Python: one os.kill (Unix) or one tasklist (Windows) per call of `running`; a
-    // denied answer is running; resume calls it once per row a record is related to.
-    let history = read("../../scripts/ws/wslib/history.py");
-    for text in [
-        "os.kill(pid, 0)\n        return True\n    except ProcessLookupError:\n        return False\n    except PermissionError:\n        return True",
-        "result = core.run([\"tasklist\", \"/FI\", f\"PID eq {pid}\", \"/FO\", \"CSV\", \"/NH\"], timeout=5)",
-        "if record.get(\"status\") != \"running\" or record.get(\"host\") != platform.node():",
-    ] {
-        assert!(
-            history.contains(text),
-            "history.py no longer holds {text:?}"
-        );
-    }
-    let resume = read("../../scripts/ws/wslib/resume.py");
-    for text in [
-        "related = [r for r in runs if Path(r[\"cwd\"]).is_relative_to(p.path)]",
-        "\"running\": [r[\"id\"] for r in related if history.running(r)]",
-    ] {
-        assert!(resume.contains(text), "resume.py no longer holds {text:?}");
-    }
 }
 
 // --- item 7: plan E's counts, from the accepted corpus ------------------------------------

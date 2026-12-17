@@ -1,14 +1,20 @@
-//! What the Python's `ws services`, `ws debug` and `ws backup` do, on record (stage 2.6a,
-//! step 0), before any of them is ported. Nothing here is a requirement on the native code
-//! yet: the owner accepts these records (or marks what in them is not to be reproduced)
-//! before 2.6a's implementation, which is then held to them.
+//! What the Python's `ws services`, `ws debug` and `ws backup` did, on record (stage 2.6a,
+//! step 0), and the binary held to it (stage 2.6a, 0.1.18): to each record, or where the
+//! owner marked what in it is not to be reproduced, to the decision
+//! (`the_binary_does_as_the_records_say`). The Python's three are gone (stage 2.6c): the
+//! records are frozen, held to a digest (`the_records_are_the_ones_the_python_wrote`), and
+//! nothing writes them any more. Until 2.6c the Python was run again at each run and held to
+//! its records (`the_python_does_as_its_records_say`), and its parsers asked the parser record
+//! again (`the_parser_record_is_what_the_python_says`, `support/tools_args.py`); both went
+//! with it. What follows describes how the records were made.
 //!
-//! Each case is the Python started by itself in a closed world (`support/worlds.rs`): its
+//! Each case was the Python started by itself in a closed world (`support/worlds.rs`): its
 //! PATH is the world's stand-ins and nothing of the machine's, and every program these
 //! commands start or could start (mise, and through it restic and process-compose; rr; the
 //! editor) is checked to be the world's own or nothing before anything starts
 //! (`World::refuse_unless_isolated`). No real repository, service, trace store or editor
-//! is reached, and no setting of restic, process-compose, rr or pueue is inherited.
+//! is reached, and no setting of restic, process-compose, rr or pueue is inherited. The
+//! binary is run in the same closed worlds.
 //!
 //! What was observed is a transcript (`fixtures/phase2/tools_reference/<case>.snap`, and
 //! `.windows.snap` on Windows): the exit status, stdout and stderr as bytes, every
@@ -20,9 +26,10 @@
 //! argument list). A service's key and port are hidden only after they are checked to be
 //! the ones the Python's formula gives for that directory.
 //!
-//! The records are written only by `WS_BLESS_TOOLS_REFERENCE=1`, from the Python, for the
-//! OS it runs on (Windows ones on a Windows runner), and are frozen by a digest once
-//! accepted (`the_records_are_the_ones_the_python_wrote`).
+//! The records were written only by `WS_BLESS_TOOLS_REFERENCE=1`, from the Python, for the
+//! OS it ran on (Windows ones on a Windows runner), and frozen by a digest once accepted
+//! (`the_records_are_the_ones_the_python_wrote`); that way to write them went with the
+//! Python.
 //!
 //! Interrupts (Linux): `ws` is started in a process group of its own, and the interrupt
 //! goes to that group, as a terminal's Ctrl-C does. The tool it reaches is the test's own
@@ -49,7 +56,6 @@ use transcript::{Held, exact, mode_words, replace, roles, settle_interpreter, si
 use worlds::{Content, World};
 
 const WORKLOAD: &str = include_str!("support/records_workload.py");
-const BLESS: &str = "WS_BLESS_TOOLS_REFERENCE";
 
 #[derive(Clone, Copy, PartialEq)]
 enum On {
@@ -72,14 +78,6 @@ enum Act {
     Terminate,
     /// SIGHUP to `ws` alone once the tool has said it is ready (Linux).
     HangUp,
-}
-
-/// Which implementation a transcript is of: the Python's (what the records are), or the
-/// binary's (held to them, and to the owner's decisions where they depart: stage 2.6a).
-#[derive(Clone, Copy, PartialEq)]
-enum Side {
-    Python,
-    Rust,
 }
 
 /// How long the binary's interrupt cases leave the tool running after the interrupt before
@@ -1686,15 +1684,11 @@ fn deaf_ones(world: &World) -> BTreeMap<String, String> {
     found
 }
 
-/// What an implementation did in a case, as a record shows it (the Python's is the
-/// record).
-fn observe(case: &Case, side: Side) -> String {
+/// What the binary did in a case, as a record shows it (the record is the Python's; until
+/// stage 2.6c this observed the Python too).
+fn observe(case: &Case) -> String {
     let python = python().expect("a Python");
-    let world = World::build(
-        &world_name(case, side),
-        if side == Side::Rust { "rust" } else { "python" },
-        &case.setup,
-    );
+    let world = World::build(&world_name(case), "rust", &case.setup);
     assert!(
         world.root.join("only-world-path").exists(),
         "{}: the machine's PATH must be kept out",
@@ -1706,24 +1700,19 @@ fn observe(case: &Case, side: Side) -> String {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // The binary asks mise where the pinned restic is before it starts it (the owner's
     // decision on #244, item 1): mise's stand-in answers that the restic is the world's.
-    if side == Side::Rust {
-        world.write(
-            "fake/restic-path",
-            &format!("{}\n", pinned_restic(&world).display()),
-        );
-        let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
-        world.write(
-            "fake/mise.rules",
-            &format!("which --tool restic restic\trestic-path\t0\n{rules}"),
-        );
-    }
+    world.write(
+        "fake/restic-path",
+        &format!("{}\n", pinned_restic(&world).display()),
+    );
+    let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap_or_default();
+    world.write(
+        "fake/mise.rules",
+        &format!("which --tool restic restic\trestic-path\t0\n{rules}"),
+    );
     // (Made before the world is looked at: the binary's command line puts the trap for a
     // Python in the world, which is then part of what was there before.)
     #[allow(unused_mut)]
-    let mut command = match side {
-        Side::Python => world.python_command(python, "zsh", &args),
-        Side::Rust => world.command("zsh", &args),
-    };
+    let mut command = world.command("zsh", &args);
     #[cfg(unix)]
     if case.odd_cwd {
         use std::os::unix::ffi::OsStrExt;
@@ -1773,7 +1762,7 @@ fn observe(case: &Case, side: Side) -> String {
             signalled = Some(Instant::now());
             // The binary leaves an interrupt to the tool and waits for it: the tool is
             // looked at after a grace far longer than the Python gave it, then released.
-            if side == Side::Rust && case.act == Act::Interrupt {
+            if case.act == Act::Interrupt {
                 std::thread::sleep(GRACE);
                 after_grace = Some(roles(&world));
                 world.write("work/stop", "");
@@ -2002,8 +1991,8 @@ fn observe(case: &Case, side: Side) -> String {
 /// services cases are the exception: short (`t` and the case's place in `CASES`), so that
 /// a socket's path under it fits a Unix socket's 107 bytes (their records hold nothing of
 /// the world's name: its path is hidden, and their stand-ins have no rules).
-fn world_name(case: &Case, side: Side) -> String {
-    if side == Side::Rust && case.name.starts_with("services") {
+fn world_name(case: &Case) -> String {
+    if case.name.starts_with("services") {
         let at = CASES
             .iter()
             .position(|each| each.name == case.name)
@@ -2059,52 +2048,21 @@ fn record_of(case: &Case) -> PathBuf {
     directory().join(format!("{}{suffix}", case.name))
 }
 
-fn blessing() -> bool {
-    std::env::var_os(BLESS).is_some_and(|value| value == "1")
-}
-
 // --- the tests ------------------------------------------------------------------------------
 
-/// Every case, the Python run again and compared with its record (written instead under
-/// `WS_BLESS_TOOLS_REFERENCE=1`).
-#[test]
-fn the_python_does_as_its_records_say() {
-    if python().is_none() {
-        return;
-    }
-    refuse_an_unsupported_machine(python().unwrap());
-    let mut wrong = Vec::new();
-    for case in CASES.iter().filter(|case| here(case)) {
-        let seen = observe(case, Side::Python);
-        let file = record_of(case);
-        if blessing() {
-            std::fs::create_dir_all(directory()).unwrap();
-            std::fs::write(&file, &seen).unwrap();
-            continue;
-        }
-        let kept = std::fs::read_to_string(&file)
-            .map(|text| text.replace("\r\n", "\n"))
-            .unwrap_or_else(|_| format!("(no record at {})", file.display()));
-        if kept != seen {
-            wrong.push(format!(
-                "{}:\n--- the record\n{kept}--- now\n{seen}",
-                case.name
-            ));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
+// Until stage 2.6c `the_python_does_as_its_records_say` ran every case of this system through
+// the Python again (`observe` on the Python's side, under a Python the records were checked
+// with) and compared it with its record, or wrote the records under
+// `WS_BLESS_TOOLS_REFERENCE=1`. It went with the Python: the records are frozen (below), and
+// the binary is held to each (`the_binary_does_as_the_records_say`).
 
 /// The records, frozen: what the Python wrote, held to a digest, so that none is changed,
-/// added or removed by accident (the parser record and the transcripts of both systems).
-/// A record holds no carriage return; a Windows checkout may put one before each line
-/// feed, and only that is undone, and only there.
+/// added or removed (the parser record and the transcripts of both systems). Nothing writes
+/// them any more (stage 2.6c). A record holds no carriage return; a Windows checkout may put
+/// one before each line feed, and only that is undone, and only there.
 #[test]
 fn the_records_are_the_ones_the_python_wrote() {
     use sha2::{Digest, Sha256};
-    if blessing() {
-        return;
-    }
     let hex = |bytes: &[u8]| -> String {
         Sha256::digest(bytes)
             .iter()
@@ -2160,17 +2118,16 @@ fn the_records_are_the_ones_the_python_wrote() {
     );
 }
 
-/// A record names a case, a case that runs here has its record, and every name is once.
+/// A record names a case, a case that runs here has its record, every name is once, and
+/// each record, of either system, begins with the lines its case says (`header`: with or
+/// without the line that says a tool was given the repository in an argument).
 #[test]
 fn every_record_has_its_case() {
     let mut names = std::collections::BTreeSet::new();
     for case in CASES {
         assert!(names.insert(case.name), "{} twice", case.name);
     }
-    let Ok(entries) = std::fs::read_dir(directory()) else {
-        assert!(blessing(), "no records");
-        return;
-    };
+    let entries = std::fs::read_dir(directory()).expect("the records");
     for entry in entries.flatten() {
         let file = entry.file_name().to_string_lossy().into_owned();
         let name = file
@@ -2189,86 +2146,26 @@ fn every_record_has_its_case() {
             },
             "{file}: a record for a system the case is not run on"
         );
+        let kept = std::fs::read_to_string(entry.path())
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(
+            kept.starts_with(&header(case, false)) || kept.starts_with(&header(case, true)),
+            "{file}: does not begin with its case's lines:\n{}",
+            header(case, false)
+        );
     }
-    if !blessing() {
-        for case in CASES.iter().filter(|case| here(case)) {
-            assert!(record_of(case).exists(), "{}: no record", case.name);
-        }
+    for case in CASES.iter().filter(|case| here(case)) {
+        assert!(record_of(case).exists(), "{}: no record", case.name);
     }
 }
 
-/// The parser record: what the Python's own parsers of `backup` and `debug` answer for
-/// 11,080 command lines (`support/tools_args.py`), compared with the Python at hand. What a
-/// line parses to and its exit status are compared under any Python; the words argparse
-/// prints (usage, help, errors) change between Python versions and are compared only under
-/// the Python that wrote the record (3.14, the pinned one; CI's is another). Written instead
-/// under `WS_BLESS_TOOLS_REFERENCE=1`, by that Python only.
-#[test]
-fn the_parser_record_is_what_the_python_says() {
-    const PINNED: &str = "3.14";
-    let Some(python) = python() else {
-        return;
-    };
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let made = Command::new(python)
-        .args(["-I", "-B"])
-        .arg(tests.join("support/tools_args.py"))
-        .arg(worlds::repo().join("scripts").join("ws"))
-        .env_remove("COLUMNS")
-        .env_remove("LINES")
-        .output()
-        .expect("the Python starts");
-    assert!(made.status.success(), "{made:?}");
-    let now_text = String::from_utf8(made.stdout)
-        .unwrap()
-        .replace("\r\n", "\n");
-    let now: serde_json::Value = serde_json::from_str(&now_text).unwrap();
-    let file = tests.join("fixtures/phase2/tools_args.json");
-    if blessing() {
-        assert_eq!(
-            now["python"], PINNED,
-            "the parser record is written only by Python {PINNED}"
-        );
-        std::fs::write(&file, &now_text).unwrap();
-        return;
-    }
-    let kept_text = std::fs::read_to_string(&file)
-        .unwrap()
-        .replace("\r\n", "\n");
-    if now["python"] == PINNED {
-        assert!(
-            kept_text == now_text,
-            "the parser record differs from what Python {PINNED} says now"
-        );
-        return;
-    }
-    let kept: serde_json::Value = serde_json::from_str(&kept_text).unwrap();
-    let outcome = |record: &serde_json::Value, case: &serde_json::Value| {
-        let found = &record["outcomes"][case[2].as_u64().unwrap() as usize];
-        match found.get("parsed") {
-            Some(parsed) => format!("parsed {parsed}"),
-            None => format!("exit {}", found["exit"]),
-        }
-    };
-    let (kept_cases, now_cases) = (
-        kept["cases"].as_array().unwrap(),
-        now["cases"].as_array().unwrap(),
-    );
-    assert_eq!(kept_cases.len(), now_cases.len());
-    let mut wrong = Vec::new();
-    for (k, n) in kept_cases.iter().zip(now_cases) {
-        assert_eq!((&k[0], &k[1]), (&n[0], &n[1]), "the command lines differ");
-        let (was, is) = (outcome(&kept, k), outcome(&now, n));
-        if was != is {
-            wrong.push(format!("{} {}: recorded {was}, now {is}", k[0], k[1]));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    eprintln!(
-        "compared what each line parses to and its exit status; the words only under Python {PINNED} (this is {})",
-        now["python"]
-    );
-}
+// Until stage 2.6c `the_parser_record_is_what_the_python_says` had the Python's own parsers of
+// `backup` and `debug` answer every command line again (`support/tools_args.py`) and compared
+// it with the record (the words only under the pinned 3.14), or wrote it under
+// `WS_BLESS_TOOLS_REFERENCE=1`. Both went with the Python; the record is held to its digest
+// above, and the binary's parsers to every line of it (`workflows.rs`,
+// `every_command_line_is_read_as_the_pythons_parser_read_it`).
 
 /// The parser record is whole: its form, and every case naming an outcome it holds.
 #[test]
@@ -3010,15 +2907,12 @@ fn the_binary_does_as_the_records_say() {
     let Some(python) = python() else {
         return;
     };
-    if blessing() {
-        return;
-    }
     refuse_an_unsupported_machine(python);
     #[cfg(unix)]
     refuse_a_long_temporary_directory();
     let mut wrong = Vec::new();
     for case in CASES.iter().filter(|case| here(case)) {
-        let ours = without_asking_for_restic(&observe(case, Side::Rust));
+        let ours = without_asking_for_restic(&observe(case));
         let record = std::fs::read_to_string(record_of(case))
             .map(|text| text.replace("\r\n", "\n"))
             .unwrap_or_else(|_| format!("(no record at {})", record_of(case).display()));
