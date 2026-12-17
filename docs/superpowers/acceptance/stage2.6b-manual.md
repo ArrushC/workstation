@@ -45,13 +45,23 @@ steps once, in order.
   and answers one row, or nothing with 130 as Esc does, as `work/fzf-mode` says. It has no
   terminal and reads no keys; you press no key in any picker.
 - **Bounded workloads, never signalled.** Only step 10 starts any: `ws runs start` running the
-  workload, and the workload alone. They end by themselves within 15 seconds; nothing in this
-  list signals or stops a process, and the cleanup waits for them.
-- **Cleanup of what this list made, and of what `ws` wrote in the scratch state, nothing else.**
-  It works from setup's record: every directory above a file must be one the list made (not a
-  link or junction, not replaced) before the file is touched; anything unexpected (a link, or
-  something `ws` should not have written) is kept and named, and "removed everything" is said
-  only when nothing was kept.
+  workload, and the workload alone. The first ends by itself after 15 seconds; the workload
+  alone ends when step 11 writes its stop file (WSL) or after 15 seconds (Windows), and in any
+  case by itself. Nothing in this list signals or stops a process. A record naming a workload's
+  pid is asked about only while that workload cannot have been reaped (WSL: bash still lists it
+  as running; Windows: its handle is held), and a workload that ended too early is reported as
+  `NOT VERIFIED`, never as passing.
+- **Cleanup of what this list made, and of what `ws` is expected to write, nothing else.** It
+  works from setup's record, every line checked (a confined relative path, a known kind, no
+  conflicting duplicates; a malformed record removes nothing). A recorded file, link or
+  junction is removed only while it is still the very one recorded (its identity, and a file's
+  content); every directory above it must be one the list made, still as it was, or `ws`'s own
+  `notes` (never a link). Of what `ws` writes, only its expected outputs are removed, by name: the
+  registry, a note for one of the world's projects, a recorded run's `record.json` and
+  `output.log`. Anything else (an unrelated file, a replacement, a link) is kept and named;
+  nothing is removed recursively; when anything is kept, the list's record and helper are kept
+  too, and "removed everything" is said only when nothing was kept. Cleanup works from the
+  directory you started from, and refuses if that is a system directory.
 
 **Covered here:** `--list` and `--json` in a scratch world; the order by activity; a note
 written and read back; a damaged registry refused; a linked state directory used and a linked
@@ -112,6 +122,11 @@ wsm_calls() {   # what the stand-ins were given since last asked, then forget it
   [ -f "$WSM/work/calls" ] && [ ! -L "$WSM/work/calls" ] && /usr/bin/cat -- "$WSM/work/calls" && : >"$WSM/work/calls" ||
     { echo "NOT READ: $WSM/work/calls"; return 1; }
 }
+wsm_alive() {   # a job this shell started is still running (bash's own job table; no signal, no /proc):
+  local p         # while it is listed, bash has not reaped it, so its number is still that process's
+  for p in $(jobs -rp); do [ "$p" = "$1" ] && return 0; done
+  return 1
+}
 wsm_setup() {
   local v
   [ -z "${WSM-}" ] || { echo "STOP: setup has already run in this shell; exit it and start again"; return 1; }
@@ -148,7 +163,8 @@ inside the scratch directory: `made` (the list's record of what it made), `world
   leaks                      the names of inherited settings (never their values); exit 1 if any
   count DIR                  what DIR holds, by name; exit 1 if it cannot be listed
   only DIR                   the name of the one entry DIR holds; exit 1 unless it holds exactly one
-  made ROOT REL...           record that the list made these (plain directories, plain files, links)
+  made ROOT REL...           record that the list made these (plain directories, plain files, links);
+                             each REL a confined relative path under the scratch directory's parts
   world ROOT                 make the scratch world: four projects, their stand-in git answers,
                              zoxide's answer, projects.toml, three finished run records
   rows FILE [LABEL...]       the rows `ws resume --json` wrote to FILE; with labels, their order checked
@@ -161,7 +177,10 @@ inside the scratch directory: `made` (the list's record of what it made), `world
   handback FILE DIR          what ws asked the shell in FILE: exactly one cd to DIR ('-': nothing)
   unchanged ROOT             the run records the list wrote, still as they were written
   putback ROOT REL           the directory the stand-in picker set aside put back in its place
-  clean ROOT                 remove what the list made, and what ws wrote where it is expected to
+  clean ROOT                 remove what the list made (each recorded entry only while it is still the
+                             one recorded) and the outputs ws is expected to write, by their names;
+                             anything else is kept and named, and so are the record and this helper
+                             whenever anything is kept
 """
 import datetime
 import hashlib
@@ -175,16 +194,16 @@ import time
 
 REPARSE = 0x400
 WINDOWS = os.name == "nt"
-KNOWN_FILES = [  # files the steps write under fixed names: removed by `clean` when they are files
-    "bin/git", "bin/zoxide", "bin/fzf", "bin/workload",
-    "bin/git.exe", "bin/zoxide.exe", "bin/fzf.exe", "bin/workload.exe",
-    "work/standin.cs", "work/standin.exe", "work/calls", "work/zoxide-answer", "work/fzf-mode",
-    "work/handback", "work/out.json", "work/out.txt", "work/run.out", "work/run.err",
-    "work/note-target.txt", "cfg/projects.toml",
+KNOWN_FILES = [  # outputs the steps write under fixed names, not recorded: removed by `clean` when plain files
+    "work/calls", "work/zoxide-answer", "work/fzf-mode", "work/handback", "work/out.json", "work/out.txt",
+    "work/run.out", "work/run.err", "work/note-target.txt", "work/stop", "cfg/projects.toml",
 ]
-LAST = ["work/made", "work/wsm.py"]  # the record, then this helper
-WS_WRITES = ["state", "work/lstate-target"]  # where ws itself is expected to write
+LAST = ["work/made", "work/wsm.py"]  # the record, then this helper (kept whenever anything else is kept)
+WS_WRITES = ["state", "work/lstate-target"]  # where ws itself is expected to write (recorded directories)
+NOTE_NAME = re.compile(r"^(alpha|beta|gamma|delta)-[0-9a-f]{6}\.txt$")  # a note ws writes for a world's project
+RUN_FILES = ("record.json", "output.log")  # what ws writes in a run's directory
 PARTS = ["bin", "state", "cfg", "work", "home", "tmp"]
+REL_PART = re.compile(r"^[A-Za-z0-9._-]+$")
 SETTINGS = re.compile(r"^(RESTIC_|MISE_|PC_|RR_|_RR_|PUEUE_|HC_|HERDR|ZELLIJ|_ZO_|FZF_|GIT_|WEZTERM_)", re.I)
 NAMED = {"WT_SESSION", "PROJECT_ROOT", "VISUAL", "EDITOR"}
 ALLOWED_WS = {"WS_STATE_DIR", "WS_CONFIG_DIR"}
@@ -223,8 +242,9 @@ def kind(st):
 
 def ident(path, st):
     birth = getattr(st, "st_birthtime_ns", None)
-    if birth is None:  # Linux: Python does not say; coreutils does (statx)
-        out = subprocess.run(["/usr/bin/stat", "-c", "%W", "--", path], capture_output=True, text=True)
+    if birth is None:  # Linux: Python does not say; coreutils does (statx), to the nanosecond: an inode
+        # number freed and given again within the same second is then not taken for the same file
+        out = subprocess.run(["/usr/bin/stat", "-c", "%.9W", "--", path], capture_output=True, text=True)
         birth = out.stdout.strip() if out.returncode == 0 else "?"
     return f"{st.st_dev}:{st.st_ino}:{birth}"
 
@@ -353,14 +373,35 @@ def only(path):
     return 0
 
 
-def record_of(root):
-    with open(at(root, "work/made"), encoding="utf-8") as fh:
-        return {parts[0]: parts[1:] for parts in (line.rstrip("\n").split("\t") for line in fh) if len(parts) == 4}
+def confined(rel):  # "." or a relative path under one of the scratch directory's parts: no "..", no oddity
+    if rel == ".":
+        return True
+    parts = rel.split("/")
+    return parts[0] in PARTS and all(REL_PART.match(p) and p not in (".", "..") for p in parts)
+
+
+def record_of(root):  # the list's record, every line checked; ValueError for anything malformed
+    record = {}
+    with open(at(root, "work/made"), encoding="utf-8") as fh:  # (Windows writes it with \r\n)
+        for n, line in enumerate(fh, 1):
+            parts = line.rstrip("\n").split("\t")
+            if (len(parts) != 4 or not confined(parts[0]) or parts[1] not in ("dir", "file", "link")
+                    or not re.fullmatch(r"\d+:\d+:[^\s:]+", parts[2])
+                    or not (parts[3] == "-" or re.fullmatch(r"[0-9a-f]{64}", parts[3]))
+                    or (parts[1] == "file") != (parts[3] != "-")):
+                raise ValueError(f"line {n} of the record is malformed: {show(line.rstrip(chr(10)))}")
+            if parts[0] in record and record[parts[0]] != parts[1:]:
+                raise ValueError(f"the record names {show(parts[0])} twice, differently")
+            record[parts[0]] = parts[1:]
+    return record
 
 
 def made(root, rels):
     lines = []
     for rel in rels:
+        if not confined(rel):
+            print(f"STOP: {show(rel)} is not a path under the scratch directory's parts")
+            return 1
         p = at(root, rel)
         try:
             st = os.lstat(p)
@@ -583,8 +624,8 @@ def handback(path, want):
 def unchanged(root):
     try:
         record = record_of(root)
-    except OSError as error:
-        print(f"NOT READ: the list's record ({error.strerror})")
+    except (OSError, ValueError) as error:
+        print(f"NOT READ: the list's record ({getattr(error, 'strerror', None) or error})")
         return 1
     bad, n = 0, 0
     for rel, (k, _, sha) in record.items():
@@ -617,6 +658,9 @@ def putback(root, rel):
         if ident(p, os.lstat(p)) != mine[1]:
             print(f"NOT put back as it was: {show(p)}")
             return 1
+    except ValueError as error:
+        print(f"NOT put back: {error}")
+        return 1
     except OSError as error:
         print(f"NOT put back: {error.strerror} ({show(error.filename)})")
         return 1
@@ -627,10 +671,12 @@ def putback(root, rel):
 def clean(root):
     try:
         record = record_of(root)
-    except OSError as error:
-        print(f"REFUSED: the list's record of what it made could not be read ({error.strerror})")
+    except (OSError, ValueError) as error:
+        print(f"REFUSED: the list's record of what it made could not be used ({getattr(error, 'strerror', None) or error}); "
+              "nothing was removed")
         return 1
     kept = []
+    ws_dirs = {top + "/notes" for top in WS_WRITES}  # directories ws makes where it writes: never recorded
 
     def look(rel):  # (kind, stat or error, path); kind "missing" or "inaccessible" when it cannot be had
         p = at(root, rel)
@@ -642,64 +688,105 @@ def clean(root):
         except OSError as error:
             return "inaccessible", error, p
 
-    def same_dir(rel):  # a directory the list made (or ws made where it writes), still there as it was
+    def same(rel):  # a recorded entry, still the very one recorded: its kind and its identity
         k, st, p = look(rel)
-        return k == "dir" and rel in record and record[rel][0] == "dir" and record[rel][1] == ident(p, st)
+        return rel in record and k == record[rel][0] and k in ("dir", "file", "link") and record[rel][1] == ident(p, st)
 
-    def ancestors_ok(rel):  # every directory above `rel` is one of those; "missing" if one is gone
+    def trusted_dir(rel):  # a recorded directory still the one recorded, or ws's own `notes` there (not a link)
+        return same(rel) and record[rel][0] == "dir" if rel in record else rel in ws_dirs and look(rel)[0] == "dir"
+
+    def ancestors_ok(rel):  # every directory above `rel` trusted (none followed); "missing" if one is gone
         parts = rel.split("/")[:-1]
         for i in range(0, len(parts) + 1):
             a = "/".join(parts[:i]) or "."
-            k, st, p = look(a)
+            k, _, p = look(a)
             if k == "missing":
                 return "missing"
-            if not same_dir(a):
-                kept.append(f"kept: {show(p)} is not a directory this list made (or is a link); nothing under it was touched")
+            if not trusted_dir(a):
+                kept.append(f"kept: {show(p)} is not a directory this list made, or ws's own, as it was (a link, "
+                            "or replaced); nothing under it was touched")
                 return "no"
         return "yes"
 
-    if not same_dir(".") or any(not same_dir(part) for part in PARTS if look(part)[0] != "missing"):
-        print("REFUSED: the scratch directory or a part of it is not what setup made (or is a link)")
+    def names(rel):  # what a trusted directory holds, or None (said)
+        try:
+            return sorted(os.listdir(at(root, rel)))
+        except OSError as error:
+            kept.append(f"kept: {show(at(root, rel))} could not be listed ({error.strerror})")
+            return None
+
+    def unexpected(rel):
+        kept.append(f"kept, unexpected: {show(at(root, rel))} was not made by this list and is not something ws "
+                    "is expected to write there; it was not touched")
+
+    if not same(".") or any(not same(part) for part in PARTS if look(part)[0] != "missing"):
+        print("REFUSED: the scratch directory or a part of it is not what setup made (or is a link); nothing was removed")
         return 1
-    # What ws wrote where it is expected to write: plain files and directories, never a link.
+    targets = []  # (rel, the kind it must be, whether its identity was recorded)
+    # What ws is expected to write, by name, in the recorded places it writes; anything else there is kept.
     for top in WS_WRITES:
-        if look(top)[0] == "missing" or ancestors_ok(top) != "yes" or not same_dir(top):
+        if top not in record or look(top)[0] == "missing" or ancestors_ok(top + "/-") != "yes":
             continue
+        for name in names(top) or []:
+            rel = top + "/" + name
+            if rel in record or rel in ws_dirs:
+                continue
+            if name == "workspaces.json":
+                targets.append((rel, "file", False))
+            else:
+                unexpected(rel)
+        notes = top + "/notes"
+        if look(notes)[0] == "dir":
+            for name in names(notes) or []:
+                rel = notes + "/" + name
+                if rel in record:
+                    continue
+                if NOTE_NAME.match(name):
+                    targets.append((rel, "file", False))
+                else:
+                    unexpected(rel)
+        elif look(notes)[0] not in ("missing",):
+            unexpected(notes)
+    runs = "state/runs"
+    if runs in record and look(runs)[0] != "missing" and ancestors_ok(runs + "/-") == "yes":
+        for name in names(runs) or []:
+            rel = runs + "/" + name
+            if not (rel in record and record[rel][0] == "dir"):
+                unexpected(rel)
+                continue
+            if not same(rel):
+                continue  # said when its contents are looked at below
+            for child in names(rel) or []:
+                crel = rel + "/" + child
+                if crel in record:
+                    continue
+                if child in RUN_FILES:
+                    targets.append((crel, "file", False))
+                else:
+                    unexpected(crel)
+    # What the list made and recorded (identity checked), then its fixed-name outputs (not recorded).
+    targets += [(rel, v[0], True) for rel, v in record.items() if v[0] in ("file", "link") and rel not in LAST]
+    targets += [(rel, "file", False) for rel in KNOWN_FILES if rel not in record]
 
-        def walk(rel):
-            k, st, p = look(rel)
-            if k == "dir":
-                record.setdefault(rel, ["dir", ident(p, st), "-"])
-                try:
-                    names = sorted(os.listdir(p))
-                except OSError as error:
-                    kept.append(f"kept: {show(p)} could not be listed ({error.strerror})")
-                    return
-                for name in names:
-                    walk(rel + "/" + name)
-            elif k == "file":
-                record.setdefault(rel, ["file", ident(p, st), "?"])
-            elif k == "inaccessible":
-                kept.append(f"kept: {show(p)} could not be looked at ({st.strerror})")
-            elif rel not in record:
-                kept.append(f"kept, unexpected: {show(p)} is a {k} that this list did not make")
-
-        walk(top)
-    targets = [rel for rel in dict.fromkeys(KNOWN_FILES + [r for r, v in record.items() if v[0] in ("file", "link")])
-               if rel not in LAST] + LAST  # the record is in memory now: it and this helper go last
-    for rel in targets:
+    def remove(rel, want, recorded):
         if ancestors_ok(rel) != "yes":
-            continue
+            return
         k, st, p = look(rel)
-        want = record[rel][0] if rel in record else "file"
         if k == "missing":
-            continue
+            return
         if k == "inaccessible":
             kept.append(f"kept: {show(p)} could not be looked at ({st.strerror})")
-            continue
+            return
         if k != want:
-            kept.append(f"kept, unexpected: {show(p)} is a {k}")
-            continue
+            kept.append(f"kept, unexpected: {show(p)} is a {k}, not a {want}; it was not touched")
+            return
+        if recorded:
+            if record[rel][1] != ident(p, st):
+                kept.append(f"kept: {show(p)} is not the {k} this list made (another is in its place); it was not touched")
+                return
+            if k == "file" and record[rel][2] != sha256_of(p, st):
+                kept.append(f"kept: {show(p)} is the file this list made, but its content changed; it was not touched")
+                return
         try:
             if k == "link" and WINDOWS and stat.S_ISDIR(st.st_mode):
                 os.rmdir(p)  # a junction, removed as itself
@@ -707,17 +794,25 @@ def clean(root):
                 os.unlink(p)
         except OSError as error:
             kept.append(f"kept: {show(p)} could not be removed ({error.strerror})")
-    dirs = sorted((rel for rel, v in record.items() if v[0] == "dir" and rel != "."),
-                  key=lambda r: r.count("/"), reverse=True) + ["."]
-    for rel in dirs:
+
+    for rel, want, recorded in targets:
+        remove(rel, want, recorded)
+    # Directories, deepest first: only empty ones (never a recursive removal), each still the one
+    # recorded or ws's own `notes`; the list's own `work` and the scratch directory last.
+    dirs = sorted({rel for rel, v in record.items() if v[0] == "dir" and rel not in (".", "work")}
+                  | {rel for rel in ws_dirs if look(rel)[0] == "dir"},
+                  key=lambda r: (r.count("/"), r), reverse=True)
+
+    def rmdir(rel):
         if rel != "." and ancestors_ok(rel) != "yes":
-            continue
-        k, st, p = look(rel)
+            return
+        k, _, p = look(rel)
         if k == "missing":
-            continue
-        if not same_dir(rel):
-            kept.append(f"kept: {show(p)} is not the directory this list made (or is a link)")
-            continue
+            return
+        if not trusted_dir(rel):
+            kept.append(f"kept: {show(p)} is not the directory this list made, or ws's own, as it was (a link, or "
+                        "replaced); it was not touched")
+            return
         try:
             os.rmdir(p)
         except OSError as error:
@@ -726,10 +821,23 @@ def clean(root):
             except OSError as listing:
                 left = f"(could not be listed: {listing.strerror})"
             kept.append(f"kept (not removed: {error.strerror}): {show(p)}: {left}")
+
+    for rel in dirs:
+        rmdir(rel)
+    if not kept:  # complete so far: the record and this helper go last, then `work` and the scratch directory
+        for rel in LAST:
+            remove(rel, "file", rel in record)
+        for rel in ("work", "."):
+            if not kept:
+                rmdir(rel)
     for line in dict.fromkeys(kept):
         print(line)
-    print("left in place for you to look at: see above" if kept else "removed everything this list made")
-    return 1 if kept else 0
+    if kept:
+        print("left in place for you to look at: see above; the list's record (work/made) and its helper "
+              "(work/wsm.py) are kept with it, unless named above")
+        return 1
+    print("removed everything this list made")
+    return 0
 
 
 def main(argv):
@@ -815,12 +923,24 @@ exit 0
 SH
   cat >"$WSM/bin/workload" <<'SH' || { echo "STOP: could not write the workload"; return 1; }
 #!/bin/sh
-# The list's bounded workload: it records that it started, then ends by itself after 15 seconds.
+# The list's bounded workload: it records that it started, then ends by itself after 15 seconds;
+# given a file's path, it ends once that file is there (looked for each second), and in any case
+# by itself within 10 minutes.
 root=$(/usr/bin/dirname -- "$(/usr/bin/dirname -- "$0")")
-printf 'workload: started, pid %s; it ends by itself in 15 s\n' "$$" >>"$root/work/calls" || exit 70
-exec /usr/bin/sleep 15
+if [ "$#" -eq 0 ]; then
+  printf 'workload: started, pid %s; it ends by itself in 15 s\n' "$$" >>"$root/work/calls" || exit 70
+  exec /usr/bin/sleep 15
+fi
+printf 'workload: started, pid %s; it ends when step 11 says so, or by itself within 10 minutes\n' "$$" >>"$root/work/calls" || exit 70
+i=0
+while [ ! -e "$1" ] && [ "$i" -lt 600 ]; do
+  /usr/bin/sleep 1
+  i=$((i + 1))
+done
+exit 0
 SH
   /usr/bin/chmod 755 -- "$WSM/bin/git" "$WSM/bin/zoxide" "$WSM/bin/fzf" "$WSM/bin/workload" || { echo "STOP: chmod failed"; return 1; }
+  wsm_h made "$WSM" bin/git bin/zoxide bin/fzf bin/workload work/wsm.py || { echo "STOP: the stand-ins could not be recorded"; return 1; }   # (F)
   wsm_h world "$WSM" || { echo "STOP: the scratch world could not be made"; return 1; }                                   # (F)
   WSM_FILES=$(wsm_fileids) || { WSM_FILES=; echo "STOP: a stand-in or ws is not a plain file"; return 1; }
   cd -- "$WSM/work" && [ "$(pwd -P)" = "$WSM/work" ] || { echo "STOP: could not change to $WSM/work"; return 1; }
@@ -995,22 +1115,30 @@ and `fzf: given 4 rows; answered the row [… beta  main* …]`; `nothing was as
 ### 10. A verified supervisor while a bounded run lasts; older records (F)(P)(W)
 
 `ws runs start` runs the workload in alpha (it ends by itself after 15 seconds); the workload
-is also started alone, and the list writes two records as 0.1.18 and before wrote them: one
-naming that workload's pid, one naming a number no process can have.
+is also started alone (it ends when step 11 says so, or by itself within 10 minutes), and the
+list writes two records as 0.1.18 and before wrote them: one naming that workload's pid, one
+naming a number no process can have. Every question about either workload is asked only while
+bash still lists it as running (`wsm_alive`): until bash has reaped a process, its number cannot
+be another's.
 
 ```bash
 wsm_ready && if [ -z "$WSM_RUN_PID" ] && : >"$WSM/work/run.out" && wsm_calls >/dev/null
 then
   ( cd -- "$WSM/work/projects/alpha" && exec "$WSB" runs start --label wsm-verified -- workload ) </dev/null >"$WSM/work/run.out" 2>&1 &
   WSM_RUN_PID=$!
-  "$WSM/bin/workload" </dev/null >/dev/null 2>&1 &
+  "$WSM/bin/workload" "$WSM/work/stop" </dev/null >/dev/null 2>&1 &
   WSM_BARE_PID=$!
-  if WSM_RUN_ID=$(wsm_h runid "$WSM/work/run.out") && wsm_h legacy "$WSM" "$WSM_RUN_ID" "$WSM_BARE_PID"; then
-    wsm_h supervisor "$WSM" "$WSM_RUN_ID" "$WSM_RUN_PID"
-    "$WSB" resume --json >"$WSM/work/out.json"; echo "exit: $?"; wsm_h jobs "$WSM/work/out.json" alpha "$WSM_RUN_ID" 20261201-000000-000000-0000000000d1
-    "$WSB" runs list >"$WSM/work/out.txt"; echo "exit: $?"; /usr/bin/cat -- "$WSM/work/out.txt"
-    wsm_h statuses "$WSM/work/out.txt" "$WSM_RUN_ID=running" 20261201-000000-000000-0000000000d1=unverified 20261201-000000-000000-0000000000d2=unknown
-  else echo "STOP: the run's id or the older records could not be had; the workloads end by themselves in 15 s; then go on to step 11"; fi
+  if WSM_RUN_ID=$(wsm_h runid "$WSM/work/run.out") && wsm_h made "$WSM" "state/runs/$WSM_RUN_ID" &&
+    wsm_h legacy "$WSM" "$WSM_RUN_ID" "$WSM_BARE_PID"; then
+    if wsm_alive "$WSM_RUN_PID" && wsm_alive "$WSM_BARE_PID"; then
+      wsm_h supervisor "$WSM" "$WSM_RUN_ID" "$WSM_RUN_PID"
+      "$WSB" resume --json >"$WSM/work/out.json"; echo "exit: $?"; wsm_h jobs "$WSM/work/out.json" alpha "$WSM_RUN_ID" 20261201-000000-000000-0000000000d1
+      "$WSB" runs list >"$WSM/work/out.txt"; echo "exit: $?"; /usr/bin/cat -- "$WSM/work/out.txt"
+      wsm_h statuses "$WSM/work/out.txt" "$WSM_RUN_ID=running" 20261201-000000-000000-0000000000d1=unverified 20261201-000000-000000-0000000000d2=unknown
+      if wsm_alive "$WSM_RUN_PID" && wsm_alive "$WSM_BARE_PID"; then echo "both workloads ran throughout these questions"
+      else echo "NOT VERIFIED: a workload ended during these questions; what is above is not an acceptance"; fi
+    else echo "NOT VERIFIED: a workload ended before its identity could be observed; nothing was asked about it"; fi
+  else echo "STOP: the run's id or the older records could not be had; go on to step 11, which ends the workloads"; fi
 else echo "STOP: preparing this step failed (or this step has run already); nothing was started"; fi
 ```
 
@@ -1019,25 +1147,36 @@ records; `<run id>: pid <n>, supervisor {"system": "linux", "boot": "…", "star
 list started (its pid, boot and start)`; gamma's git line, `exit: 0` and `alpha: running ["<run
 id>"], unverified ["20261201-000000-000000-0000000000d1"]: as expected` (the record with no
 process number is in neither list); `exit: 0` and the run list: the new run `running`, `…d2`
-`unknown`, `…d1` `unverified`, then the world's three (`3`, `0`, `0`); and `statuses: as
-expected`.
+`unknown`, `…d1` `unverified`, then the world's three (`3`, `0`, `0`); `statuses: as expected`;
+and `both workloads ran throughout these questions`. A `NOT VERIFIED` line means the timing went
+wrong (paste the block at once); it is not an acceptance.
 
 ### 11. The bounded run completed (P)
 
 ```bash
 wsm_ready && if [ -n "$WSM_RUN_PID" ] && [ -n "$WSM_BARE_PID" ]; then
-  wait "$WSM_RUN_PID"; echo "ws runs start: exit $?"; wait "$WSM_BARE_PID"; echo "the workload alone: exit $?"
-  "$WSB" runs list >"$WSM/work/out.txt"; echo "exit: $?"
-  wsm_h statuses "$WSM/work/out.txt" "$WSM_RUN_ID=0" 20261201-000000-000000-0000000000d1=interrupted 20261201-000000-000000-0000000000d2=unknown
-  "$WSB" resume --json >"$WSM/work/out.json"; echo "exit: $?"; wsm_h jobs "$WSM/work/out.json" alpha - -
+  wait "$WSM_RUN_PID"; echo "ws runs start: exit $?"
+  if wsm_alive "$WSM_BARE_PID"; then
+    "$WSB" runs list >"$WSM/work/out.txt"; echo "exit: $?"
+    wsm_h statuses "$WSM/work/out.txt" "$WSM_RUN_ID=0" 20261201-000000-000000-0000000000d1=unverified 20261201-000000-000000-0000000000d2=unknown
+    "$WSB" resume --json >"$WSM/work/out.json"; echo "exit: $?"; wsm_h jobs "$WSM/work/out.json" alpha - 20261201-000000-000000-0000000000d1
+    if wsm_alive "$WSM_BARE_PID"; then echo "the workload alone ran throughout these questions"
+    else echo "NOT VERIFIED: the workload alone ended during these questions; what is above is not an acceptance"; fi
+  else echo "NOT VERIFIED: the workload alone had ended (it was not asked to); no question was asked about its record"; fi
+  : >"$WSM/work/stop" && wait "$WSM_BARE_PID"; echo "the workload alone: exit $?"
 else echo "STOP: step 10 started nothing to wait for"; fi
 ```
 
-This waits until both have ended (at most 15 seconds after step 10). Expect `ws runs start:
-exit 0` and `the workload alone: exit 0` (bash may also print `Done` for the two jobs); `exit:
-0`; the run `0` (its own exit code), `…d1` `interrupted` (its process has ended), `…d2` still
-`unknown`, and `statuses: as expected`; then gamma's git line, `exit: 0` and `alpha: running [],
-unverified []: as expected`.
+This waits for the run (at most 15 seconds after step 10), asks while the workload alone is
+still running, then tells that workload to end and waits for it (about a second). Expect `ws
+runs start: exit 0`; `exit: 0`; the run `0` (its own exit code), `…d1` still `unverified` (its
+process is still running), `…d2` `unknown`, and `statuses: as expected`; then gamma's git line,
+`exit: 0` and `alpha: running [], unverified ["20261201-000000-000000-0000000000d1"]: as
+expected`; `the workload alone ran throughout these questions`; and `the workload alone: exit 0`
+(bash may also print `Done` for the two jobs). Once bash has reaped that workload its number
+may be another process's, so on WSL no question is asked about its record afterwards: that the
+record then reads `interrupted` is held by the automated checks (a zombie and a held identity),
+not by this list.
 
 ### 12. Records kept; production state and configuration as they were
 
@@ -1057,18 +1196,31 @@ unchanged`. (Anything you ran elsewhere meanwhile with your own `ws` changes the
 Paste, then run `wsm_cleanup`:
 
 ```bash
-wsm_cleanup() {   # out of the scratch directory first; then the list's own cleanup, which works from setup's record
+wsm_cleanup() {   # out of the scratch directory first, to where you started; then the list's own cleanup
+  local here
   [ -n "${WSM-}" ] && [ -n "${WSM_PY-}" ] || { echo "nothing to clean in this shell"; return 1; }
-  if [ -n "$(jobs -rp)" ]; then echo "a workload of step 10 is still running; it ends by itself within 15 s: wait, then try again"; return 1; fi
-  cd -- / || return 1
+  if [ -n "$(jobs -rp)" ]; then echo "a workload of step 10 is still running: run step 11 (it ends it), then try again"; return 1; fi
+  # Where you started, if it is a directory outside the scratch directory and not a system one:
+  # otherwise nothing is removed, and the scratch directory stays for you to look at.
+  case "${WSM_START_DIR-}" in /*) ;; *) echo "REFUSED: no place to clean up from (the start directory is not known); nothing was removed"; return 1 ;; esac
+  here=$(/usr/bin/realpath -e -- "$WSM_START_DIR" 2>/dev/null) && [ -d "$here" ] ||   # resolved without entering it
+    { echo "REFUSED: $WSM_START_DIR cannot be entered; nothing was removed"; return 1; }
+  case "$here/" in
+    "$WSM"/* | // | /tmp/* | /var/tmp/* | /bin/* | /boot/* | /dev/* | /etc/* | /lib/* | /lib32/* | /lib64/* | /libx32/* | /proc/* | /run/* | /sbin/* | /sys/* | /usr/* | /var/*)
+      echo "REFUSED: $here is inside the scratch directory or a system directory; start the child shell from your own directory; nothing was removed"; return 1 ;;
+  esac
   [ -n "${WSM_PY_SHA-}" ] && [ "$(/usr/bin/sha256sum <"$WSM/work/wsm.py" | /usr/bin/cut -c1-64)" = "$WSM_PY_SHA" ] ||
-    { echo "REFUSED: the list's helper is not the one setup wrote"; return 1; }
+    { echo "REFUSED: the list's helper is not the one setup wrote; nothing was removed"; return 1; }
+  cd -- "$here" && [ "$(pwd -P)" = "$here" ] || { echo "REFUSED: could not change to $here; nothing was removed"; return 1; }
   "$WSM_PY" -I "$WSM/work/wsm.py" clean "$WSM"
 }
 ```
 
-Expect `removed everything this list made`. Otherwise each line names what was kept and why.
-Then:
+Expect `removed everything this list made`. Otherwise each line names what was kept and why, and
+the list's record and helper are kept with it for you to look at: nothing the list did not make,
+nothing in another's place and nothing it cannot name is removed, and nothing is removed
+recursively. Cleanup works from the directory you started from; it refuses (removing nothing)
+if that is inside the scratch directory or a system directory. Then:
 
 ```bash
 exit
@@ -1117,7 +1269,8 @@ inside the scratch directory: `made` (the list's record of what it made), `world
   leaks                      the names of inherited settings (never their values); exit 1 if any
   count DIR                  what DIR holds, by name; exit 1 if it cannot be listed
   only DIR                   the name of the one entry DIR holds; exit 1 unless it holds exactly one
-  made ROOT REL...           record that the list made these (plain directories, plain files, links)
+  made ROOT REL...           record that the list made these (plain directories, plain files, links);
+                             each REL a confined relative path under the scratch directory's parts
   world ROOT                 make the scratch world: four projects, their stand-in git answers,
                              zoxide's answer, projects.toml, three finished run records
   rows FILE [LABEL...]       the rows `ws resume --json` wrote to FILE; with labels, their order checked
@@ -1130,7 +1283,10 @@ inside the scratch directory: `made` (the list's record of what it made), `world
   handback FILE DIR          what ws asked the shell in FILE: exactly one cd to DIR ('-': nothing)
   unchanged ROOT             the run records the list wrote, still as they were written
   putback ROOT REL           the directory the stand-in picker set aside put back in its place
-  clean ROOT                 remove what the list made, and what ws wrote where it is expected to
+  clean ROOT                 remove what the list made (each recorded entry only while it is still the
+                             one recorded) and the outputs ws is expected to write, by their names;
+                             anything else is kept and named, and so are the record and this helper
+                             whenever anything is kept
 """
 import datetime
 import hashlib
@@ -1144,16 +1300,16 @@ import time
 
 REPARSE = 0x400
 WINDOWS = os.name == "nt"
-KNOWN_FILES = [  # files the steps write under fixed names: removed by `clean` when they are files
-    "bin/git", "bin/zoxide", "bin/fzf", "bin/workload",
-    "bin/git.exe", "bin/zoxide.exe", "bin/fzf.exe", "bin/workload.exe",
-    "work/standin.cs", "work/standin.exe", "work/calls", "work/zoxide-answer", "work/fzf-mode",
-    "work/handback", "work/out.json", "work/out.txt", "work/run.out", "work/run.err",
-    "work/note-target.txt", "cfg/projects.toml",
+KNOWN_FILES = [  # outputs the steps write under fixed names, not recorded: removed by `clean` when plain files
+    "work/calls", "work/zoxide-answer", "work/fzf-mode", "work/handback", "work/out.json", "work/out.txt",
+    "work/run.out", "work/run.err", "work/note-target.txt", "work/stop", "cfg/projects.toml",
 ]
-LAST = ["work/made", "work/wsm.py"]  # the record, then this helper
-WS_WRITES = ["state", "work/lstate-target"]  # where ws itself is expected to write
+LAST = ["work/made", "work/wsm.py"]  # the record, then this helper (kept whenever anything else is kept)
+WS_WRITES = ["state", "work/lstate-target"]  # where ws itself is expected to write (recorded directories)
+NOTE_NAME = re.compile(r"^(alpha|beta|gamma|delta)-[0-9a-f]{6}\.txt$")  # a note ws writes for a world's project
+RUN_FILES = ("record.json", "output.log")  # what ws writes in a run's directory
 PARTS = ["bin", "state", "cfg", "work", "home", "tmp"]
+REL_PART = re.compile(r"^[A-Za-z0-9._-]+$")
 SETTINGS = re.compile(r"^(RESTIC_|MISE_|PC_|RR_|_RR_|PUEUE_|HC_|HERDR|ZELLIJ|_ZO_|FZF_|GIT_|WEZTERM_)", re.I)
 NAMED = {"WT_SESSION", "PROJECT_ROOT", "VISUAL", "EDITOR"}
 ALLOWED_WS = {"WS_STATE_DIR", "WS_CONFIG_DIR"}
@@ -1192,8 +1348,9 @@ def kind(st):
 
 def ident(path, st):
     birth = getattr(st, "st_birthtime_ns", None)
-    if birth is None:  # Linux: Python does not say; coreutils does (statx)
-        out = subprocess.run(["/usr/bin/stat", "-c", "%W", "--", path], capture_output=True, text=True)
+    if birth is None:  # Linux: Python does not say; coreutils does (statx), to the nanosecond: an inode
+        # number freed and given again within the same second is then not taken for the same file
+        out = subprocess.run(["/usr/bin/stat", "-c", "%.9W", "--", path], capture_output=True, text=True)
         birth = out.stdout.strip() if out.returncode == 0 else "?"
     return f"{st.st_dev}:{st.st_ino}:{birth}"
 
@@ -1322,14 +1479,35 @@ def only(path):
     return 0
 
 
-def record_of(root):
-    with open(at(root, "work/made"), encoding="utf-8") as fh:
-        return {parts[0]: parts[1:] for parts in (line.rstrip("\n").split("\t") for line in fh) if len(parts) == 4}
+def confined(rel):  # "." or a relative path under one of the scratch directory's parts: no "..", no oddity
+    if rel == ".":
+        return True
+    parts = rel.split("/")
+    return parts[0] in PARTS and all(REL_PART.match(p) and p not in (".", "..") for p in parts)
+
+
+def record_of(root):  # the list's record, every line checked; ValueError for anything malformed
+    record = {}
+    with open(at(root, "work/made"), encoding="utf-8") as fh:  # (Windows writes it with \r\n)
+        for n, line in enumerate(fh, 1):
+            parts = line.rstrip("\n").split("\t")
+            if (len(parts) != 4 or not confined(parts[0]) or parts[1] not in ("dir", "file", "link")
+                    or not re.fullmatch(r"\d+:\d+:[^\s:]+", parts[2])
+                    or not (parts[3] == "-" or re.fullmatch(r"[0-9a-f]{64}", parts[3]))
+                    or (parts[1] == "file") != (parts[3] != "-")):
+                raise ValueError(f"line {n} of the record is malformed: {show(line.rstrip(chr(10)))}")
+            if parts[0] in record and record[parts[0]] != parts[1:]:
+                raise ValueError(f"the record names {show(parts[0])} twice, differently")
+            record[parts[0]] = parts[1:]
+    return record
 
 
 def made(root, rels):
     lines = []
     for rel in rels:
+        if not confined(rel):
+            print(f"STOP: {show(rel)} is not a path under the scratch directory's parts")
+            return 1
         p = at(root, rel)
         try:
             st = os.lstat(p)
@@ -1552,8 +1730,8 @@ def handback(path, want):
 def unchanged(root):
     try:
         record = record_of(root)
-    except OSError as error:
-        print(f"NOT READ: the list's record ({error.strerror})")
+    except (OSError, ValueError) as error:
+        print(f"NOT READ: the list's record ({getattr(error, 'strerror', None) or error})")
         return 1
     bad, n = 0, 0
     for rel, (k, _, sha) in record.items():
@@ -1586,6 +1764,9 @@ def putback(root, rel):
         if ident(p, os.lstat(p)) != mine[1]:
             print(f"NOT put back as it was: {show(p)}")
             return 1
+    except ValueError as error:
+        print(f"NOT put back: {error}")
+        return 1
     except OSError as error:
         print(f"NOT put back: {error.strerror} ({show(error.filename)})")
         return 1
@@ -1596,10 +1777,12 @@ def putback(root, rel):
 def clean(root):
     try:
         record = record_of(root)
-    except OSError as error:
-        print(f"REFUSED: the list's record of what it made could not be read ({error.strerror})")
+    except (OSError, ValueError) as error:
+        print(f"REFUSED: the list's record of what it made could not be used ({getattr(error, 'strerror', None) or error}); "
+              "nothing was removed")
         return 1
     kept = []
+    ws_dirs = {top + "/notes" for top in WS_WRITES}  # directories ws makes where it writes: never recorded
 
     def look(rel):  # (kind, stat or error, path); kind "missing" or "inaccessible" when it cannot be had
         p = at(root, rel)
@@ -1611,64 +1794,105 @@ def clean(root):
         except OSError as error:
             return "inaccessible", error, p
 
-    def same_dir(rel):  # a directory the list made (or ws made where it writes), still there as it was
+    def same(rel):  # a recorded entry, still the very one recorded: its kind and its identity
         k, st, p = look(rel)
-        return k == "dir" and rel in record and record[rel][0] == "dir" and record[rel][1] == ident(p, st)
+        return rel in record and k == record[rel][0] and k in ("dir", "file", "link") and record[rel][1] == ident(p, st)
 
-    def ancestors_ok(rel):  # every directory above `rel` is one of those; "missing" if one is gone
+    def trusted_dir(rel):  # a recorded directory still the one recorded, or ws's own `notes` there (not a link)
+        return same(rel) and record[rel][0] == "dir" if rel in record else rel in ws_dirs and look(rel)[0] == "dir"
+
+    def ancestors_ok(rel):  # every directory above `rel` trusted (none followed); "missing" if one is gone
         parts = rel.split("/")[:-1]
         for i in range(0, len(parts) + 1):
             a = "/".join(parts[:i]) or "."
-            k, st, p = look(a)
+            k, _, p = look(a)
             if k == "missing":
                 return "missing"
-            if not same_dir(a):
-                kept.append(f"kept: {show(p)} is not a directory this list made (or is a link); nothing under it was touched")
+            if not trusted_dir(a):
+                kept.append(f"kept: {show(p)} is not a directory this list made, or ws's own, as it was (a link, "
+                            "or replaced); nothing under it was touched")
                 return "no"
         return "yes"
 
-    if not same_dir(".") or any(not same_dir(part) for part in PARTS if look(part)[0] != "missing"):
-        print("REFUSED: the scratch directory or a part of it is not what setup made (or is a link)")
+    def names(rel):  # what a trusted directory holds, or None (said)
+        try:
+            return sorted(os.listdir(at(root, rel)))
+        except OSError as error:
+            kept.append(f"kept: {show(at(root, rel))} could not be listed ({error.strerror})")
+            return None
+
+    def unexpected(rel):
+        kept.append(f"kept, unexpected: {show(at(root, rel))} was not made by this list and is not something ws "
+                    "is expected to write there; it was not touched")
+
+    if not same(".") or any(not same(part) for part in PARTS if look(part)[0] != "missing"):
+        print("REFUSED: the scratch directory or a part of it is not what setup made (or is a link); nothing was removed")
         return 1
-    # What ws wrote where it is expected to write: plain files and directories, never a link.
+    targets = []  # (rel, the kind it must be, whether its identity was recorded)
+    # What ws is expected to write, by name, in the recorded places it writes; anything else there is kept.
     for top in WS_WRITES:
-        if look(top)[0] == "missing" or ancestors_ok(top) != "yes" or not same_dir(top):
+        if top not in record or look(top)[0] == "missing" or ancestors_ok(top + "/-") != "yes":
             continue
+        for name in names(top) or []:
+            rel = top + "/" + name
+            if rel in record or rel in ws_dirs:
+                continue
+            if name == "workspaces.json":
+                targets.append((rel, "file", False))
+            else:
+                unexpected(rel)
+        notes = top + "/notes"
+        if look(notes)[0] == "dir":
+            for name in names(notes) or []:
+                rel = notes + "/" + name
+                if rel in record:
+                    continue
+                if NOTE_NAME.match(name):
+                    targets.append((rel, "file", False))
+                else:
+                    unexpected(rel)
+        elif look(notes)[0] not in ("missing",):
+            unexpected(notes)
+    runs = "state/runs"
+    if runs in record and look(runs)[0] != "missing" and ancestors_ok(runs + "/-") == "yes":
+        for name in names(runs) or []:
+            rel = runs + "/" + name
+            if not (rel in record and record[rel][0] == "dir"):
+                unexpected(rel)
+                continue
+            if not same(rel):
+                continue  # said when its contents are looked at below
+            for child in names(rel) or []:
+                crel = rel + "/" + child
+                if crel in record:
+                    continue
+                if child in RUN_FILES:
+                    targets.append((crel, "file", False))
+                else:
+                    unexpected(crel)
+    # What the list made and recorded (identity checked), then its fixed-name outputs (not recorded).
+    targets += [(rel, v[0], True) for rel, v in record.items() if v[0] in ("file", "link") and rel not in LAST]
+    targets += [(rel, "file", False) for rel in KNOWN_FILES if rel not in record]
 
-        def walk(rel):
-            k, st, p = look(rel)
-            if k == "dir":
-                record.setdefault(rel, ["dir", ident(p, st), "-"])
-                try:
-                    names = sorted(os.listdir(p))
-                except OSError as error:
-                    kept.append(f"kept: {show(p)} could not be listed ({error.strerror})")
-                    return
-                for name in names:
-                    walk(rel + "/" + name)
-            elif k == "file":
-                record.setdefault(rel, ["file", ident(p, st), "?"])
-            elif k == "inaccessible":
-                kept.append(f"kept: {show(p)} could not be looked at ({st.strerror})")
-            elif rel not in record:
-                kept.append(f"kept, unexpected: {show(p)} is a {k} that this list did not make")
-
-        walk(top)
-    targets = [rel for rel in dict.fromkeys(KNOWN_FILES + [r for r, v in record.items() if v[0] in ("file", "link")])
-               if rel not in LAST] + LAST  # the record is in memory now: it and this helper go last
-    for rel in targets:
+    def remove(rel, want, recorded):
         if ancestors_ok(rel) != "yes":
-            continue
+            return
         k, st, p = look(rel)
-        want = record[rel][0] if rel in record else "file"
         if k == "missing":
-            continue
+            return
         if k == "inaccessible":
             kept.append(f"kept: {show(p)} could not be looked at ({st.strerror})")
-            continue
+            return
         if k != want:
-            kept.append(f"kept, unexpected: {show(p)} is a {k}")
-            continue
+            kept.append(f"kept, unexpected: {show(p)} is a {k}, not a {want}; it was not touched")
+            return
+        if recorded:
+            if record[rel][1] != ident(p, st):
+                kept.append(f"kept: {show(p)} is not the {k} this list made (another is in its place); it was not touched")
+                return
+            if k == "file" and record[rel][2] != sha256_of(p, st):
+                kept.append(f"kept: {show(p)} is the file this list made, but its content changed; it was not touched")
+                return
         try:
             if k == "link" and WINDOWS and stat.S_ISDIR(st.st_mode):
                 os.rmdir(p)  # a junction, removed as itself
@@ -1676,17 +1900,25 @@ def clean(root):
                 os.unlink(p)
         except OSError as error:
             kept.append(f"kept: {show(p)} could not be removed ({error.strerror})")
-    dirs = sorted((rel for rel, v in record.items() if v[0] == "dir" and rel != "."),
-                  key=lambda r: r.count("/"), reverse=True) + ["."]
-    for rel in dirs:
+
+    for rel, want, recorded in targets:
+        remove(rel, want, recorded)
+    # Directories, deepest first: only empty ones (never a recursive removal), each still the one
+    # recorded or ws's own `notes`; the list's own `work` and the scratch directory last.
+    dirs = sorted({rel for rel, v in record.items() if v[0] == "dir" and rel not in (".", "work")}
+                  | {rel for rel in ws_dirs if look(rel)[0] == "dir"},
+                  key=lambda r: (r.count("/"), r), reverse=True)
+
+    def rmdir(rel):
         if rel != "." and ancestors_ok(rel) != "yes":
-            continue
-        k, st, p = look(rel)
+            return
+        k, _, p = look(rel)
         if k == "missing":
-            continue
-        if not same_dir(rel):
-            kept.append(f"kept: {show(p)} is not the directory this list made (or is a link)")
-            continue
+            return
+        if not trusted_dir(rel):
+            kept.append(f"kept: {show(p)} is not the directory this list made, or ws's own, as it was (a link, or "
+                        "replaced); it was not touched")
+            return
         try:
             os.rmdir(p)
         except OSError as error:
@@ -1695,10 +1927,23 @@ def clean(root):
             except OSError as listing:
                 left = f"(could not be listed: {listing.strerror})"
             kept.append(f"kept (not removed: {error.strerror}): {show(p)}: {left}")
+
+    for rel in dirs:
+        rmdir(rel)
+    if not kept:  # complete so far: the record and this helper go last, then `work` and the scratch directory
+        for rel in LAST:
+            remove(rel, "file", rel in record)
+        for rel in ("work", "."):
+            if not kept:
+                rmdir(rel)
     for line in dict.fromkeys(kept):
         print(line)
-    print("left in place for you to look at: see above" if kept else "removed everything this list made")
-    return 1 if kept else 0
+    if kept:
+        print("left in place for you to look at: see above; the list's record (work/made) and its helper "
+              "(work/wsm.py) are kept with it, unless named above")
+        return 1
+    print("removed everything this list made")
+    return 0
 
 
 def main(argv):
@@ -1857,6 +2102,7 @@ function wsm-setup {
         } finally { $env:PSModulePath = $keep; Remove-Item Env:\WSM_CS_SOURCE, Env:\WSM_CS_OUTPUT -ErrorAction SilentlyContinue }
         if (-not (Test-Path -LiteralPath "$WSM\work\standin.exe" -PathType Leaf)) { throw "the stand-in was not built: $said" }
         foreach ($n in 'git', 'zoxide', 'fzf', 'workload') { Copy-Item -LiteralPath "$WSM\work\standin.exe" -Destination "$WSM\bin\$n.exe" -ErrorAction Stop }
+        wsm-h made $WSM bin/git.exe bin/zoxide.exe bin/fzf.exe bin/workload.exe work/standin.cs work/standin.exe work/wsm.py; if ($LASTEXITCODE -ne 0) { throw 'the stand-ins could not be recorded' }   # (F)
         wsm-h world $WSM; if ($LASTEXITCODE -ne 0) { throw 'the scratch world could not be made' }   # (F)
         $script:wsmFiles = (wsm-h files @(wsm-filelist) | Out-String).Trim(); if ($LASTEXITCODE -ne 0 -or -not $wsmFiles) { throw 'a stand-in or ws is not a plain file' }
         Set-Location -LiteralPath "$WSM\work" -ErrorAction Stop   # (Windows may spell it differently: long names for short ones)
@@ -2078,13 +2324,19 @@ if (wsm-ready) {
         $wsmBare = Start-Process -FilePath "$WSM\bin\workload.exe" -NoNewWindow -PassThru
         $null = $wsmBare.Handle
         $wsmRunId = (wsm-h runid "$WSM\work\run.out" | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0) { wsm-h made $WSM "state/runs/$wsmRunId" }
         if ($LASTEXITCODE -eq 0) { wsm-h legacy $WSM $wsmRunId $wsmBare.Id }
         if ($wsmRunId -and $LASTEXITCODE -eq 0) {
-            $started = $wsmRun.StartTime.ToFileTimeUtc()
-            wsm-h supervisor $WSM $wsmRunId $wsmRun.Id $started
-            & $WSB resume --json > "$WSM\work\out.json"; "exit: $LASTEXITCODE"; wsm-h jobs "$WSM\work\out.json" alpha $wsmRunId 20261201-000000-000000-0000000000d1
-            & $WSB runs list > "$WSM\work\out.txt"; "exit: $LASTEXITCODE"; Get-Content -LiteralPath "$WSM\work\out.txt"
-            wsm-h statuses "$WSM\work\out.txt" "$wsmRunId=running" 20261201-000000-000000-0000000000d1=unverified 20261201-000000-000000-0000000000d2=unknown
+            if ($wsmRun.HasExited -or $wsmBare.HasExited) { 'NOT VERIFIED: a workload ended before its identity could be observed; nothing was asked about it' }
+            else {
+                $started = $wsmRun.StartTime.ToFileTimeUtc()
+                wsm-h supervisor $WSM $wsmRunId $wsmRun.Id $started
+                & $WSB resume --json > "$WSM\work\out.json"; "exit: $LASTEXITCODE"; wsm-h jobs "$WSM\work\out.json" alpha $wsmRunId 20261201-000000-000000-0000000000d1
+                & $WSB runs list > "$WSM\work\out.txt"; "exit: $LASTEXITCODE"; Get-Content -LiteralPath "$WSM\work\out.txt"
+                wsm-h statuses "$WSM\work\out.txt" "$wsmRunId=running" 20261201-000000-000000-0000000000d1=unverified 20261201-000000-000000-0000000000d2=unknown
+                if ($wsmRun.HasExited -or $wsmBare.HasExited) { 'NOT VERIFIED: a workload ended during these questions; what is above is not an acceptance' }
+                else { 'both workloads ran throughout these questions' }
+            }
         } else { "STOP: the run's id or the older records could not be had; the workloads end by themselves in 15 s; then go on to step 11" }
     }
 }
@@ -2094,7 +2346,9 @@ Expect `written, as before 0.1.19 …` naming the two records; `<run id>: pid <n
 {"system": "windows", "start": …}: the ws this list started (its pid, creation time)`; `exit:
 0` and `alpha: running ["<run id>"], unverified ["20261201-000000-000000-0000000000d1"]: as
 expected`; `exit: 0` and the run list: the new run `running`, `…d2` `unknown`, `…d1`
-`unverified`, then the world's three; and `statuses: as expected`.
+`unverified`, then the world's three; `statuses: as expected`; and `both workloads ran
+throughout these questions`. A `NOT VERIFIED` line means the timing went wrong (paste the block
+at once); it is not an acceptance.
 
 ### 11. The bounded run completed (P)
 
@@ -2130,18 +2384,30 @@ Expect `the 5 run records the list wrote: as they were written`, then the finger
 Paste, then run `wsm-cleanup`:
 
 ```powershell
-function wsm-cleanup {   # out of the scratch directory first; then the list's own cleanup, which works from setup's record
+function wsm-cleanup {   # out of the scratch directory first, to where you started; then the list's own cleanup
     if (-not $WSM -or -not $wsmPy) { 'nothing to clean in this shell'; return }
     foreach ($p in $wsmRun, $wsmBare) { if ($p -and -not $p.HasExited) { 'a workload of step 10 is still running; it ends by itself within 15 s: wait, then try again'; return } }
-    Set-Location -LiteralPath $env:SystemRoot
+    # Where you started pwsh, if it is a directory outside the scratch directory and not a system one:
+    # otherwise nothing is removed, and the scratch directory stays for you to look at.
+    $here = try { if ($wsmStart) { Get-Item -LiteralPath $wsmStart -Force -ErrorAction Stop } } catch { $null }
+    if (-not $here -or -not $here.PSIsContainer) { "REFUSED: no place to clean up from ($wsmStart); nothing was removed"; return }
+    $full = [IO.Path]::GetFullPath($here.FullName).TrimEnd('\') + '\'
+    $system = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $WSM) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') + '\' }
+    if ($full -eq [IO.Path]::GetPathRoot($full) -or @($system | Where-Object { $full.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) {
+        "REFUSED: $($here.FullName) is a drive's root, inside the scratch directory or a system directory; start pwsh from your own directory; nothing was removed"; return
+    }
     $sha = try { (Get-FileHash -LiteralPath "$WSM\work\wsm.py" -Algorithm SHA256 -ErrorAction Stop).Hash } catch { $null }
-    if (-not $wsmPySha -or $sha -ne $wsmPySha) { "REFUSED: the list's helper is not the one setup wrote"; return }
+    if (-not $wsmPySha -or $sha -ne $wsmPySha) { "REFUSED: the list's helper is not the one setup wrote; nothing was removed"; return }
+    Set-Location -LiteralPath $here.FullName -ErrorAction Stop
     & $wsmPy -I "$WSM\work\wsm.py" clean $WSM
 }
 ```
 
-Expect `removed everything this list made`. Otherwise each line names what was kept and why.
-Then:
+Expect `removed everything this list made`. Otherwise each line names what was kept and why, and
+the list's record and helper are kept with it for you to look at: nothing the list did not make,
+nothing in another's place and nothing it cannot name is removed, and nothing is removed
+recursively. Cleanup works from the directory you started from; it refuses (removing nothing)
+if that is inside the scratch directory or a system directory. Then:
 
 ```powershell
 exit

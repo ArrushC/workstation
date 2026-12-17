@@ -8578,15 +8578,92 @@ helper in both sections, the stand-ins) to its source byte for byte and refuses 
 return in a code block. WSL: 104 of 104 (the whole list step by step; 44 guard cases: stand-ins
 changed, replaced or linked, a real tool appearing on PATH, 19 inherited settings; setup failing
 closed four ways; cleanup refusing what it did not make and never following a link; failed
-preparations running nothing; 17 checks that must fail and did). Windows: 70 (17 from the full
-run before the incident below, 53 read afterwards from the recorded output, nothing re-run);
-every block parses in PowerShell 7.7 and 5.1. Not validated on Windows: setup stopping on a
-production directory that cannot be read (WSL validates it). Defects the validation found in
-the list, fixed and validated again: step 9 did nothing when `TEMP` is spelled with an 8.3 short
-name (the stand-in now finds the directory by the project's label); step 5's `ln -s` onto an
-existing directory made the link inside it (now `ln -sT`); steps 4 to 6 now record each thing as
-soon as it is made; the hand-back's display garbled a path holding `\t` (the verdict was right);
-the cleanup now refuses when setup recorded no hash for the helper.
+preparations running nothing; 17 checks that must fail and did). Windows, by kind of evidence
+(all in the driver's third run, of the list as it was then; the owner's corrections below came
+after, see "The owner's corrections to the checklist"):
+- **Executed and judged during the run (17):** the whole list in order, steps 1 to 13 in one
+  session, judged by the driver from that session's own captured output before the incident.
+- **Executed in that run, judged afterwards from its recorded output (53):** the guard's 42
+  answers and the other cases (the 0.1.18 binary refused by its hash; junctions it did not make
+  kept and never followed; steps out of order; the helper's checks that must fail), read after
+  the stop by a read-only script from the streams the run had recorded; nothing re-run. The
+  guard session was read only up to the stray line.
+- **Not completed:** whatever that guard session would have shown after the stray line; and
+  setup stopping on a production directory that cannot be read (the input used did not make
+  that happen on Windows; WSL validates it).
+- **Static:** every block parses in PowerShell 7.7 and 5.1.
+
+Defects the validation found in the list, fixed and validated again then: step 9 did nothing
+when `TEMP` is spelled with an 8.3 short name (the stand-in now finds the directory by the
+project's label); step 5's `ln -s` onto an existing directory made the link inside it (now
+`ln -sT`); steps 4 to 6 now record each thing as soon as it is made; the hand-back's display
+garbled a path holding `\t` (the verdict was right); the cleanup now refuses when setup recorded
+no hash for the helper.
+
+### The owner's corrections to the checklist (2026-12-17, before #250's merge)
+
+The owner reviewed the checklist and its helper at `9bdf788d` and asked for narrow corrections,
+made in the helper and the steps it serves (no new framework):
+- **A. No adoption.** `clean` no longer adopts what it finds where `ws` writes. It removes only
+  what the list recorded and, by name, what `ws` is expected to write in the recorded places:
+  the registry (`workspaces.json`), a note for one of the world's projects
+  (`<alpha|beta|gamma|delta>-<6 hex>.txt`), and in a recorded run's directory `record.json` and
+  `output.log` (step 10 now records its run's directory). Anything else there (an unrelated
+  file in the state directory, in `notes` or in a run's directory) is kept, untouched, and named.
+  Nothing is removed recursively: directories go only by `rmdir`, empty.
+- **B. Identity before removal.** A recorded file, link or junction is removed only while it is
+  still the very one recorded (device, inode or file id, and birth time, on Linux to the
+  nanosecond: an inode freed and given again within a second was otherwise taken for the same);
+  a recorded file whose content changed is kept. Setup now records the stand-ins and the helper.
+  Every line of the record is checked (a relative path under the scratch directory's parts, no
+  `..`, no odd character, a known kind, a well-formed identity and hash, no conflicting
+  duplicate): a malformed record removes nothing. Every directory above an entry must be one
+  the list made, still as it was, or `ws`'s own `notes`, never a link. When anything is kept,
+  the record and the helper are kept too.
+- **C. Where cleanup works from.** No longer `/` or the Windows directory: the directory the
+  owner started from, resolved without entering it (`realpath -e`; `Get-Item`), refused if it is
+  inside the scratch directory, a drive root or a system directory (`/tmp`, `/usr`, `/etc`, …;
+  the Windows, Program Files and ProgramData directories); then the helper's hash is checked;
+  only then does the shell move there. A refusal removes nothing and leaves the location as it
+  was.
+- **D. Process ownership.** On WSL the workload alone now ends when step 11 writes its stop file
+  (or by itself within 10 minutes), and every question about its record is asked only while
+  bash still lists it as running (`wsm_alive`, bash's own job table: no signal, no `/proc`), so
+  its number cannot yet be another process's. The post-reap `interrupted` observation is dropped
+  from the WSL list (the automated checks hold it: a zombie and a held identity); Windows keeps
+  it, the workload's handle being held throughout. A workload that ends before or during the
+  identity questions is reported as `NOT VERIFIED`, on both systems, never as passing.
+- **E.** The Windows validation above, by kind of evidence.
+
+**Focused verification of the corrections** (directly invoked, test-owned processes and scratch
+directories only; no terminal typing, no real `ws` session or tool):
+- The helper's `clean`, by a driver that builds a scratch root as setup and the steps leave it
+  and calls the helper as a process: everything removed when nothing is amiss; an unexpected
+  ordinary file in the state directory, in `notes`, in a run's directory, in the linked state
+  directory and a note-like name of no world project: each kept, untouched and named; a
+  replacement file at a recorded path (a run record, a stand-in), a file changed in place, a link
+  or junction made again: kept; `notes` replaced by a link out (its outside files untouched),
+  a recorded run's directory replaced (its replacement's files untouched), a part replaced by a
+  link (refused, nothing removed); nine malformed records (an absolute path, `..`, an unknown
+  part, an unknown kind, a malformed identity, a file with no hash, too few fields, a
+  backslash, a conflicting duplicate): refused, nothing removed; `made` refusing `..`; the
+  record and helper kept in every incomplete case; a fixed-name output with no recorded
+  identity removed by its name. Linux 40 of 40; Windows (junctions) 40 of 40.
+- The WSL functions, from the list's text copied verbatim into a test file (nothing sourced or
+  evaluated) and run by `bash --noprofile --norc` with every value an argument: `wsm_alive`
+  (running, reaped, this shell, nothing); the workload alone running until its stop file and
+  ending within a second of it, the run's workload ending by itself after 15 s, both starts
+  recorded; `wsm_cleanup` refusing, with nothing removed, no start directory, `/`, `/usr/bin`,
+  `/etc`, a directory under `/tmp`, one inside the scratch directory, one that is not there and
+  a helper that is not setup's, and removing everything from a directory of one's own: 18 of 18.
+- The Windows `wsm-cleanup`, likewise by `pwsh -NoProfile -File`: refusing, with nothing removed
+  and the location unchanged, no start directory, the Windows directory, a drive root, Program
+  Files, ProgramData, the scratch directory and one that is not there and a helper that is not
+  setup's; removing everything from a directory of one's own: 9 of 9.
+- Syntax: every WSL block `bash -n`, every Windows block parsed by PowerShell 7.7 and 5.1: all
+  16 and 16. The guards (`wsm_ready`, `wsm-ready`) are unchanged, byte for byte; every embedded
+  copy is its source (the read-only checker). The whole list was not run again, on either
+  system: the owner's steps are the owner's.
 
 ### Incidents and slips
 
@@ -8614,10 +8691,15 @@ built from nothing, PATH the scratch `bin`, already removed by the list's cleanu
   sessions' captures, the dumps, the driver and its logs, in its scratch directories); I reported
   it before any further work. The owner decided to continue with the measurements and this
   evidence and to keep those directories until their own decision.
-- Prevention, beyond the rules already in `CLAUDE.md`: a driver types only literal commands it
-  holds as constants, never a value it captured; a variable that holds captured text never
-  shares a name, in any case, with one that holds a command; a scratch session's working
-  directory is the scratch directory, never a system one.
+- Prevention, the owner's rule (now in `CLAUDE.md`): automated test drivers never derive
+  terminal input from captured console output, screen contents, the clipboard or another
+  command's output; they prefer direct process invocation, explicit argument arrays, redirected
+  input and controlled scripts; an automated console test, only where genuinely necessary, uses
+  an independently established test-owned console, a verified process identity and explicitly
+  authored literal input; never a live owner-operated shell; no automated scratch session uses a
+  system directory as its working directory. (And in PowerShell no two variables may differ only
+  in case.) The owner accepted the reported resulting state, not the execution, and authorised
+  no further investigation, recovery or host change.
 
 **Slips of mine.** A one-line loop in zsh (the Bash tool's shell) passed `ws` the words
 `resume --help` as one argument (zsh does not split an unquoted variable): `ws` took it for a
@@ -8641,8 +8723,12 @@ PowerShell), so it ran nothing; corrected to `${id}`.
 
 ### Open, for the owner
 
-- The owner's manual acceptance (the list above), and their decision on this PR. Not begun:
-  stage 2.6c, registry locking, 2.7, 2.8. Production Python unchanged; the forwarding kept.
-- The checklist validation's evidence directories (Windows `%TEMP%`: `wsm0119-v`,
-  `wsm0119-probe`, `wsm0119-probe-drive.ps1`; WSL `/tmp/claude-1000/w/m0119`), kept until the
-  owner decides.
+- The owner accepted, on 2026-12-17, the deployment on the three hosts, the 330 released
+  compatibility checks, the release and pin verification and the released measurements (with
+  the RHEL and Windows limitations, the medians and the omitted 500-project Windows workload);
+  the incident record with its correction, and the `--version` slip. Stage 2.6b stays open for
+  the owner's own manual acceptance (the list above, as corrected). Not begun: stage 2.6c,
+  registry locking, 2.7, 2.8. Production Python unchanged; the forwarding kept.
+- Kept as the owner decided, neither deleted, changed nor moved: the checklist validation's
+  evidence (Windows `%TEMP%`: `wsm0119-v`, `wsm0119-probe`, `wsm0119-probe-drive.ps1`; WSL
+  `/tmp/claude-1000/w/m0119`) and the compatibility checks' export and base directory.

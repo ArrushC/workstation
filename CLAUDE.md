@@ -44,10 +44,15 @@
   - Never assume Ctrl-C cleared a command line: closing a completion menu and clearing the buffer
     are different operations. End a test session from the controlling process (close the terminal,
     kill the process), never by typing `clear`, `exit` or anything else into a buffer of unknown content.
-  - A test driver types into a scratch shell only literal commands it holds as constants, never a
-    value it captured, and the session works in its scratch directory, never a system one
-    (2026-12-17: a driver whose `$dump` and `$DUMP` were one PowerShell variable typed a captured
-    screen into a scratch pwsh; evidence, "Stage 2.6b deployed").
+  - Test drivers (the owner's rule, 2026-12-17, after a driver whose `$dump` and `$DUMP` were one
+    PowerShell variable typed a captured screen into a scratch pwsh; evidence, "Stage 2.6b
+    deployed"): never derive terminal input from captured console output, screen contents, the
+    clipboard or another command's output. Prefer direct process invocation, explicit argument
+    arrays, redirected input and controlled scripts. Where an automated console test is genuinely
+    necessary: an independently established test-owned console, a verified process identity and
+    explicitly authored literal input. Never automate interaction with a live owner-operated
+    shell. No automated scratch session uses a system directory as its working directory, not
+    even to resolve a path.
   - Before and after anything that could affect persistent state, capture enough to compare
     (tree status, the state directory, the registry, the files the command could create).
   - A stand-in that records how it was started must not depend on unsynchronised writes to a
