@@ -2907,11 +2907,11 @@ Why this one:
   in this or any other process, may acquire another lock" (std's `try_lock`); the probe and
   Microsoft's page say the same. So a nested take on a second handle would time out, never
   succeed unseen. Taking the same handle twice is unspecified in std ("including the
-  possibility that it will deadlock"), so the guard never takes its own handle again. (Not
-  on a Linux NFS mount, where `flock` is emulated with byte-range locks: there a second take
-  in the same process succeeds, and closing any descriptor of the file releases the lock.
-  Hence a rule for every Unix: while it is held, the lock file is never opened a second
-  time. H says what else NFS changes.)
+  possibility that it will deadlock"), so the guard never takes its own handle again. On a
+  Linux NFS mount `flock` is emulated "as fcntl(2) byte-range locks on the entire file"
+  (flock(2)); how a second take, or another descriptor's close, behaves there within one
+  process is not documented and not verified (H, J10). As a precaution on every Unix, the
+  lock file is opened once per take and never again while it is held.
 
 Rejected: locking `workspaces.json` itself (the owner excluded it: every write replaces it,
 so a lock would be on the file that was there); locking the state directory (no `LockFileEx`
@@ -2930,7 +2930,8 @@ lines with its tests: `take(<configured state directory>)` gives a guard, and th
 written only by a method of the guard, which derives the registry's path from the directory
 it locked (so a guard for one directory cannot write another's). `record_at` and
 `record_also_at` stay, as wrappers that take the guard in the file's directory and write
-through it, so their callers (`wsstore`, the tests) keep compiling; `--note` takes the guard
+through it (refusing a file not named `workspaces.json`, which the guard's path would
+otherwise silently replace), so their callers (`wsstore`, the tests) keep compiling; `--note` takes the guard
 itself, to hold it across the note (E). Within the registry module a write without the lock
 does not compile; `fs::atomic_write_if` stays a public function, as it is for other files.
 
@@ -2951,7 +2952,7 @@ does not compile; `fs::atomic_write_if` stays a public function, as it is for ot
   deletion, so nothing can delete or rename it while it is held. Through that handle it must
   be a plain file (not a link, junction or other reparse point, directory, pipe or device),
   or it is refused and left as it is. On Unix it is opened once per take and never again
-  while held (B: on NFS a second open's close would release the lock).
+  while held (a precaution: B, H).
 - **Owned** by one transaction of one process. The guard is a value of the function that
   takes it, released (unlocked, then closed) on every return; it is never stored, returned
   past the transaction or held while a program is started. A process takes it at most once
@@ -2979,9 +2980,9 @@ the lock is let go if either fails:
 |---|---|---|
 | Another `ws` holds it past the deadline | refuses; nothing written, made, started or handed back | that another `ws` has been updating the registry for 10 s (the lock file named); that nothing was changed; to try again; that a stopped `ws` (Ctrl-Z) holds it until resumed or ended |
 | The file system refuses the lock (`ENOLCK`, unsupported) | retries to the deadline (it can pass), then refuses | the error, and that the registry is not updated without its lock |
-| A file system that only appears to lock (a Linux NFS mount with `nolock`: `flock` succeeds and is local to the host) | cannot be told from a lock that works, so is not detected | nothing; H and J10 say what this means |
+| A file system that only appears to lock (a Linux NFS mount with `nolock`, or with `local_lock=flock` or `all`: `flock` succeeds and excludes only on that host) | cannot be told from a lock that works, so is not detected | nothing; H and J10 say what this means |
 | A link, junction, directory or anything but a plain file at the lock's path | refuses at once; it is left as it is | what it is, and to move it away (on Windows, a directory or junction there fails to open with "access denied", so what is there is looked at after a failed open, as `notes.rs:133` does) |
-| The lock file cannot be made or opened (permissions, a read-only file system) | refuses at once; but on Windows "access denied" (5) and "sharing violation" (32) are retried within the deadline, since endpoint protection can hold a just-closed file for a moment (as `fs.rs`'s `rename_over` retries) | the error |
+| The lock file cannot be made or opened (permissions, a read-only file system) | refuses at once; but on Windows "access denied" (5) and "sharing violation" (32) are retried within the deadline, since endpoint protection can hold a just-closed file for a moment (as `fs.rs`'s `rename_over` retries). Before retrying a 5, the path is looked at: a directory or junction there is refused at once (the row above), not after the bound | the error |
 | The lock file removed or replaced under it (check 1) | takes the new one within the deadline, else refuses | what changed |
 | The state directory re-pointed (check 2) | refuses; nothing written | where it resolved and where it resolves now |
 
@@ -3090,11 +3091,14 @@ writers, or against the person rearranging their own state directory during an o
   domain. A `WS_STATE_DIR` pointed into `/mnt/c` from WSL is not supported for locking
   between the two systems (drvfs), untested, and said in the README.
 - **Network home directories** (NFS, SMB): not tested and not to be (the owner excluded
-  network file-system experiments). A Linux NFS client emulates `flock` with POSIX byte-range
-  locks when the mount has locking: they reach other hosts, but within one process a second
-  take succeeds and closing any descriptor of the file releases the lock (hence C's rule of
-  one open per take). Mounted `nolock`, it locks only on the local host, and `ws` cannot tell
-  (D's table): writers on two hosts sharing the directory would not exclude each other. The
+  network file-system experiments). What is documented: a Linux NFS client emulates `flock`
+  "as fcntl(2) byte-range locks on the entire file", so the two kinds of lock interact over
+  NFS and an exclusive lock needs the file open for writing (flock(2); C opens it so). With
+  `nolock`, or `local_lock=flock` or `all`, locks "provide exclusion only against other
+  applications running on the same client" (nfs(5)), and `ws` cannot tell (D's table):
+  writers on two hosts sharing the directory would not exclude each other. What is not
+  documented, and not verified here: how a second take or another descriptor's close
+  behaves within one process on NFS (C's one open per take is a precaution against it). The
   behaviour on a host whose state directory is on such a mount is the owner's to confirm
   (J10).
 - **Advisory:** only `ws` 0.1.20 and later is excluded by it.
@@ -3116,16 +3120,20 @@ under the root but `fake/` and `bin/`), so every frozen `open` and `resume` reco
 differ by a `written: state/workspaces.lock` (`open_reference.rs:1881`), and a refusal made
 inside the lock (the `--note` route) would no longer be "nothing written". The records are
 frozen behind digests and cannot be written again (their Python is gone), so the comparison
-changes, not the records: `seen_of` (which `resume_reference` reads directly) and `open_reference`'s `Settled::state` (`open_reference.rs:1794`) leave out exactly one
-path, `state/workspaces.lock`, and only while it is an empty plain file; a test holds that it
-is the only path left out and that the lock file is empty after every case. The assertions
+changes, not the records, at one point: `World::seen_of`, through which both references
+observe (`resume_reference.rs:1880` directly; `open_reference` through `binary_alone`, its
+`Settled::state` at `open_reference.rs:1794` building on it), leaves out exactly one path,
+`state/workspaces.lock`, and only while it is an empty plain file; a test holds that it is
+the only path left out and that the lock file is empty after every case. The assertions
 that change with it, and nothing else:
 
 - `tests/registry.rs` (lines 151, 181, 413, 483): `left_in(...) == ["workspaces.json"]`
-  becomes the registry and its lock file;
+  becomes the registry and its lock file; and lines 524-527, the listing with another
+  writer's temporary file, gains it too;
 - `tests/registry_race_reference.rs`: the state listings (lines 1192, 1229) gain the lock file,
   and the comparison of the seam's directory with `record_at`'s (lines 596-600) leaves it out
-  (the seam takes no lock; `record_at` will). Its seamed conclusions stay true, of a writer
+  (the seam takes no lock; `record_at` will); and `a_reader_while_the_file_is_replaced`'s
+  writer thread pauses between takes (T7). Its seamed conclusions stay true, of a writer
   that does not lock;
 - `tests/open_plan.rs`: the order of effects (E);
 - the calls of `record_at` and `record_also_at` compile as they are (B).
@@ -3137,7 +3145,7 @@ that change with it, and nothing else:
 | T3 | Complete, valid contents | after every round of T1 and T2: the file reads whole by the registry's reader and by `serde_json`, holding exactly what was said recorded and the seed |
 | T4 | Malformed data never modified | writers at once against each refused form (2.4b's 12): each refuses, the bytes are as they were, no temporary file. `ws open` refuses at `validate`, before the lock, and makes nothing; `--note` takes the lock before it validates, so the lock file is all it may make |
 | T5 | The bound | a holder that does not let go: `ws open` refuses within the bound plus slack, with the message, and changes nothing |
-| T6 | Released after success, failure and an ended holder | a holder that finishes; failures inside the critical section (an open held by the seam while the test makes the registry malformed, so its read under the lock refuses; `--note` against a refused registry; on Unix a state directory the temporary file cannot be written in); and a holder ended through its handle while holding: each time the next take succeeds within the bound (Windows: with the system's delay). (A registry refused at `gather` refuses before the lock and tests nothing here) |
+| T6 | Released after success, failure and an ended holder | a holder that finishes; failures inside the critical section (an open held by the seam while the test makes the registry malformed, so the look sees the change and the re-read under the lock refuses; `--note` against a refused registry; on Unix a state directory the temporary file cannot be written in, its lock file made beforehand, since opening an existing one needs no write permission on the directory); and a holder ended through its handle while holding: each time the next take succeeds within the bound (Windows: with the system's delay). (A registry refused at `gather` refuses before the lock and tests nothing here) |
 | T7 | Atomic replacement still holds | a reader in a loop while writers replace the file: never a torn or refused read (Unix asserted; on Windows measured first by this test, asserted if none is seen, else bounded and said). The reference's busy writer, now locking, pausing outside the lock between takes and its whole run well inside the bound (D, fairness): every `ws open` started meanwhile waits and records, none gives up (0.1.19: most gave up). A writer that does not lock (the reference's seam) is still caught by the look when it writes before it, and still loses an update when it writes after: held as the stated limit |
 | T8 | One lock across aliases | a holder through one spelling, a writer through another, waits: a linked state directory, a linked ancestor, a relative and an unnormalised path; on Windows a junction, a case variant and a short name where the volume has them |
 | T9 | No deadlock, no nested take | the executor's recorded effects show the lock's span inside `record` and never around `live`, `capture`, `run`, `hand_back_cd` or `hand_over`; a nested take fails the debug assertion |
