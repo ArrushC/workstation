@@ -315,8 +315,9 @@ After `bootstrap.ps1` and the dotfiles apply, restart WT, then:
   `tests/palette.rs` (refusals, picker answers, preview paths, who asks). `World::person(picks,
   typed)` puts a stand-in picker (`wsfake` as `fzf`, answering each call from `fzf.pick`, recording
   the rows offered and what the preview command printed for the pick) and only the world's own
-  programs on PATH; the binary is told a person is there by `WS_DEBUG_TTY=1` (debug builds only),
-  the Python by three lines that answer `core.interactive` for it. With the real fzf on a pty:
+  programs on PATH; the binary is told a person is there by `WS_DEBUG_TTY=1` (debug builds only;
+  the Python, which asks nothing from stage 2.6c, was told by three lines that answered its
+  `core.interactive`). With the real fzf on a pty:
   `scripts/ws/tests/test_fzf.py` (`Isolated`: scratch home, checkout, state, config, cwd and
   TMPDIR; PATH is the stand-ins, fzf and `/usr/bin:/bin`; the session is closed by the test,
   never by typing).
@@ -331,7 +332,8 @@ After `bootstrap.ps1` and the dotfiles apply, restart WT, then:
   check-templates.sh does), copy it under `%TEMP%`, and parse it with `powershell.exe` (the
   Windows section's recipe). On Windows itself, run `ws.exe help`/`actions`/`reconcile --list`
   (`%LOCALAPPDATA%\workstation\bin`) with `WS_STATE_DIR` set to a temp dir.
-- A layout with startup commands: `wslib.workspace.inject()` on `~/.config/zellij/layouts/dev.kdl`, then
+- A layout with startup commands: `ws::workspace::layout::inject` (`crates/ws/src/workspace/layout.rs`;
+  the Python's `wslib.workspace.inject()` went at stage 2.4c, its module at 2.6c) on `~/.config/zellij/layouts/dev.kdl`, then
   `zellij attach --create-background <throwaway> options --default-layout <file>`; `action dump-layout`
   shows the `cwd` and the commands; kill and delete the session after.
 

@@ -6,8 +6,8 @@ apply`, and with no pointer say how to get one and return 127.
 
 And the wrappers as they were before they switched (tests/old_wrappers), which a shell
 opened before that update still has in memory: they run ws.py on Python, and ws.py takes
-everything ported to the binary: commands, and the routes that are not commands (the
-palette, the usage text, the preview callback).
+everything to the binary: every command (from stage 2.6c it serves none itself), and the
+routes that are not commands (the palette, the usage text, the preview callback).
 Nushell's wrapper is covered by scripts/test-config-nu.sh, PowerShell's by test_commands.py."""
 
 from __future__ import annotations
@@ -242,7 +242,8 @@ sys.exit(4 if args[:1] == ["apply"] else 9 if "exit-nine" in args else 0)
 class OldWrappers(Scratch):
     """A shell opened before stage 9.1 keeps the `ws` function it loaded, which runs ws.py on
     Python. Those functions, exactly as they were (tests/old_wrappers), against this tree's
-    real ws.py: a ported command still lands in the binary, a forwarded one stays in Python."""
+    real ws.py: every command lands in the binary (until stage 2.6c the four the binary had
+    forwarded stayed in Python)."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -318,16 +319,12 @@ class OldWrappers(Scratch):
         native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
         assert native
         # (`open` among them from stage 2.4c: the binary's since 0.1.16, its Python gone;
-        # `runs` and `bench` from stage 2.5c: the binary's since 0.1.17, their Python gone.
-        # A shell running ws.py sends both to the binary, as this test holds above.)
-        # `backup`, `debug` and `services` are the binary's from 0.1.18, `resume` from
-        # 0.1.19, and their Python stays until stage 2.6c: a shell running ws.py still runs
-        # them here, as test_an_old_wrapper_runs_a_forwarded_command_in_python holds.
-        on_their_way = {"backup", "debug", "resume", "services"}
-        self.assertEqual(set(core.PORTED) - set(cli.ROUTES),
-                         set(re.findall(r'"([a-z_-]+)"', native.group(1))) - on_their_way)
-        self.assertFalse(on_their_way & set(core.PORTED))
-        self.assertTrue({"open", "runs", "bench"} <= set(core.PORTED))
+        # `runs` and `bench` from stage 2.5c: the binary's since 0.1.17, their Python gone;
+        # `backup`, `debug` and `services`, the binary's from 0.1.18, and `resume`, from
+        # 0.1.19, from stage 2.6c, their Python gone. A shell running ws.py sends each to the
+        # binary, as this test holds above: nothing is on its way any more.)
+        self.assertEqual(set(core.PORTED) - set(cli.ROUTES), set(re.findall(r'"([a-z_-]+)"', native.group(1))))
+        self.assertTrue({"open", "runs", "bench", "backup", "debug", "services", "resume"} <= set(core.PORTED))
 
     def test_an_old_wrapper_sends_the_palette_the_usage_text_previews_and_health_to_the_binary(self) -> None:
         # Stage 2.3's routes (plan, section 6b), their Python deleted: a shell still running
@@ -362,14 +359,36 @@ class OldWrappers(Scratch):
                 p = self.run_old(shell, "ws exit-nine; echo rc=$?; ws hand-back; echo rc=$?; pwd")
                 self.assertEqual(p.stdout.splitlines(), ["the binary ran: exit-nine", "rc=9", "the binary ran: hand-back", "rc=0", str(self.target)], p.stderr)
 
-    def test_an_old_wrapper_runs_a_forwarded_command_in_python(self) -> None:
+    def test_an_old_wrapper_sends_resume_backup_services_and_debug_to_the_binary(self) -> None:
+        # The binary's from 0.1.18 and 0.1.19, their Python deleted at stage 2.6c (until then
+        # a shell still running ws.py ran them here): that shell reaches the active binary for
+        # each, their help included, with the words exactly as typed, the binary's exit status,
+        # the shell's name, and what the binary asks the shell to do.
+        asked = [
+            ("ws resume --help", ["resume", "--help"]),
+            ("ws resume 'a project' --cd", ["resume", "a project", "--cd"]),
+            ("ws resume --note '' -- -dash", ["resume", "--note", "", "--", "-dash"]),
+            ("ws backup --help", ["backup", "--help"]),
+            ("ws backup restore latest --target 'a dir'", ["backup", "restore", "latest", "--target", "a dir"]),
+            ("ws services --help", ["services", "--help"]),
+            ("ws services up -- 'two words'", ["services", "up", "--", "two words"]),
+            ("ws debug --help", ["debug", "--help"]),
+            ("ws debug record -- './a b' -x", ["debug", "record", "--", "./a b", "-x"]),
+        ]
         for shell in self.shells():
             with self.subTest(shell):
                 self.forget()
-                for command in ("backup", "debug", "resume", "services"):
-                    p = self.run_old(shell, f"ws {command} --help | head -n 3; echo rc=${{PIPESTATUS[0]:-$pipestatus[1]}}")
-                    self.assertIn(f"usage: ws {command}", p.stdout, p.stderr)
-                self.assertEqual(self.binary_calls(), [], "a forwarded command went to the binary")
+                p = self.run_old(shell, "\n".join(f"{line}; echo rc=$?" for line, _ in asked))
+                self.assertEqual(p.stderr, "")
+                self.assertEqual(p.stdout.splitlines(),
+                                 [line for _, argv in asked for line in ("the binary ran: " + " ".join(argv), "rc=0")])
+                self.assertEqual(self.binary_argv(), [[argv, shell] for _, argv in asked])
+                self.assertEqual(self.binary_calls(), [" ".join(argv) + "|depth=1" for _, argv in asked])
+                # Its exit status, and the directory it hands back (`resume --cd`'s).
+                self.forget()
+                p = self.run_old(shell, "ws resume exit-nine; echo rc=$?; ws resume hand-back --cd; echo rc=$?; pwd")
+                self.assertEqual(p.stdout.splitlines(), ["the binary ran: resume exit-nine", "rc=9",
+                                                         "the binary ran: resume hand-back --cd", "rc=0", str(self.target)], p.stderr)
 
     def test_an_old_wrapper_sends_help_and_actions_to_the_binary(self) -> None:
         # The binary's since 0.1.13, their Python deleted: a shell still running ws.py
@@ -433,15 +452,17 @@ class OldWrappers(Scratch):
                     self.assertEqual(p.stderr.count("\n"), 1, p.stderr)
                     self.assertIn(f"ws: {said} is the ws program's now", p.stderr)
                     self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", p.stderr)
-        # A command the binary still forwards works with no binary at all; `runs` and
-        # `bench`, whose Python is gone (stage 2.5c), say whose they are and the way back.
-        p = self.run_old("bash", "ws resume --help | head -n 3")
-        self.assertIn("usage: ws resume", p.stdout, p.stderr)
-        for command in ("runs", "bench"):
-            p = self.run_old("bash", f"ws {command} --help; echo rc=$?")
-            self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
-            self.assertIn(f"ws: ws {command} is the ws program's now", p.stderr)
-            self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", p.stderr)
+        # `runs` and `bench`, whose Python is gone (stage 2.5c), and `resume`, `backup`,
+        # `services` and `debug`, whose Python went at stage 2.6c (until then they worked with
+        # no binary at all), say whose they are and the way back, their help included.
+        for shell in self.shells():
+            for command in ("runs", "bench", "resume", "backup", "services", "debug"):
+                with self.subTest(shell, command=command):
+                    p = self.run_old(shell, f"ws {command} --help; echo rc=$?; ws {command} 'two words'; echo rc=$?")
+                    self.assertEqual(p.stdout.splitlines(), ["rc=127", "rc=127"], p.stderr)
+                    self.assertEqual(p.stderr.count(f"ws: ws {command} is the ws program's now"), 2, p.stderr)
+                    self.assertEqual(p.stderr.count(".local/bin/ws is missing: mise -C ~ run update puts it back"), 2, p.stderr)
+                    self.assertEqual(p.stderr.count("\n"), 2, p.stderr)
 
     def test_an_old_completion_function_still_completes(self) -> None:
         old = Path(__file__).parent / "old_wrappers"
@@ -558,7 +579,9 @@ PIN = '"github:ArrushC/workstation" = {{ version = "{version}", version_prefix =
 @unittest.skipUnless(WS_BIN, "needs the ws binary (WS_BIN)")
 class RealBinary(Scratch):
     """The wrappers, new and old, with the real ws binary as this host's pointer: a native
-    command, a forwarded one, and a pointer older than the checkout it is asked about."""
+    command, one whose Python is gone, and a pointer older than the checkout it is asked
+    about. (Nothing is forwarded to the Python from 0.1.19, and it has no command of its own
+    from stage 2.6c.)"""
 
     def setUp(self) -> None:
         super().setUp()
@@ -609,11 +632,12 @@ esac''')
                     self.assertIn("reconcile", p.stdout.split(), p.stderr)
                     self.assertIn("rc=0", p.stdout.split(), p.stderr)
 
-
-    def test_new_and_old_wrappers_run_a_forwarded_command_in_the_python(self) -> None:
-        # What the binary has not taken over still runs in the Python, through the real
-        # binary and each wrapper: the new one starts the binary, which forwards; the old one
-        # runs ws.py itself.
+    def test_new_and_old_wrappers_reach_the_binary_for_a_command_whose_python_is_gone(self) -> None:
+        # A command whose Python is gone (`runs`, stage 2.5c), through the real binary and each
+        # wrapper: the new one starts the binary, which answers it itself; the old one runs
+        # ws.py, which hands it to the same binary. (This test was written for a command the
+        # binary forwarded to the Python; from 0.1.19 there is none, and from stage 2.6c the
+        # Python has no command of its own.)
         for shell in ("zsh", "bash") if shutil.which("zsh") else ("bash",):
             for age, source in (("new", self.new(shell)), ("old", self.old(shell))):
                 with self.subTest(shell=shell, wrapper=age):

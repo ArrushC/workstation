@@ -22,6 +22,11 @@
 # - every command in either list is one of cli.py's SUBCOMMANDS (or the Python would take
 #   it for the palette's search words).
 #
+# From stage 2.6c the Python has no command of its own: PORTED is every NATIVE command and
+# every route, and cli.py has no branch, so a NATIVE command left out of PORTED would be
+# served by nobody (the fourth rule). The rules about a command between its release and the
+# deletion of its Python stay, true of the tree as it is.
+#
 # This is a necessary condition, read from text. It does not show that a branch's code
 # works: a deletion is justified by the deployed pin, the dependency audit and the suites
 # (phase 2 plan, section 6a). That each route reaches the binary, with its arguments, is

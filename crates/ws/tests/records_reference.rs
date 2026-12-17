@@ -2991,8 +2991,9 @@ fn the_bytes_record_is_whole() {
 /// cases (text that was not Unicode, `NaN`, `Infinity`), and what it read written again by the
 /// store's writer (`store::save`), byte for byte. Before stage 2.5c the Python's writer was
 /// held to these bytes (`the_bytes_record_is_what_the_python_writes`); this holds the writer
-/// that remains. The Python's reader, which `resume` uses, is held to all 39 in
-/// `scripts/ws/tests/test_commands.py` (`SurvivingHistory`).
+/// that remains. From 2.5c to 2.6c the Python's reader, which its `resume` used, was held to
+/// all 39 too (`scripts/ws/tests/test_commands.py`, `SurvivingHistory`); it went with its
+/// `resume`, and the native `resume` reads records through this store.
 #[test]
 fn the_store_reads_and_writes_the_bytes_record_as_recorded() {
     const ID: &str = "20260102-030405-000001-0123456789ab";
@@ -3045,46 +3046,12 @@ fn the_store_reads_and_writes_the_bytes_record_as_recorded() {
     assert_eq!(same, 36);
 }
 
-/// On Windows the Python asks `tasklist` whether a record's pid is alive: what `ws resume`
-/// (the Python's still) shows as running, through `history.running`. Here it is the
-/// system's own (PATH is the system directory, nothing else), asked about two processes of
-/// this test's: itself, and one that has ended. The Python's module is asked directly, as
-/// the Python's `runs list` was before stage 2.5c: `ws resume` is a workspace command, which
-/// a test starts only from a world that reaches nothing of the machine's (the system's
-/// `tasklist` included), and its rows' `running` is `history.running` of each record
-/// (`resume.rows`; `ResumeReadsRecords` in scripts/ws/tests/test_commands.py).
-#[cfg(windows)]
-#[test]
-fn on_windows_liveness_is_what_the_systems_tasklist_says() {
-    let Some(facts) = facts() else {
-        return;
-    };
-    fn two(world: &World) {
-        base(world);
-        running(world, 1, &[("pid", "<LIVE>")]);
-        running(world, 2, &[("pid", "<DEAD>")]);
-    }
-    let world = World::build("tasklist", "python", &two);
-    let system = std::env::var("SystemRoot").expect("SystemRoot");
-    let python = Command::new(&facts.python)
-        .args([
-            "-I",
-            "-B",
-            "-c",
-            "import json, sys; sys.path.insert(0, sys.argv[1]); from wslib import history; \
-             print(json.dumps([r['id'] for r in history.records('runs') if history.running(r)]))",
-        ])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws"))
-        .env("WS_STATE_DIR", world.root.join("state"))
-        .env("PATH", format!("{system}\\System32"))
-        .current_dir(&world.root)
-        .output()
-        .expect("the Python starts");
-    let out = String::from_utf8_lossy(&python.stdout);
-    assert!(python.status.success(), "{python:?}");
-    let running: Vec<String> = serde_json::from_str(out.trim()).expect("a list of ids");
-    assert_eq!(running, vec![id(1)], "{out}");
-}
+// From 2.5c to 2.6c a Windows test here asked the Python's `history.running` (what its
+// `ws resume` showed as running) about two records with the system's own `tasklist`
+// (`on_windows_liveness_is_what_the_systems_tasklist_says`). That reader went with the
+// Python's `resume`; the binary's Windows liveness (one handle on the recorded process,
+// never `tasklist`) is held by `identity_reference.rs`'s Windows cases and
+// `records::live`'s own tests.
 
 /// The harness's own bound, on a program that is not `ws`: one that ends while a
 /// descendant of its own keeps the stream the test reads. Collecting its output fails at
@@ -3881,11 +3848,14 @@ fn members_as_written(ours: &str, members: &[(String, Found)]) -> Result<usize, 
 
 // --- the Rust: what the records could not show ------------------------------------------------
 
-/// A record either program writes is read by the other as by itself: the Python's `runs
-/// list --json`, `list`, `show` and `search` and the binary's give the same bytes over a
-/// store holding one record of each.
+/// A record the Python wrote is read by the binary as one of its own: over a store holding
+/// one record in the Python's form and two the binary writes, `runs list --json` gives all
+/// three, the Python's member for member as it is on disk, and the whole listing byte for byte
+/// as the Python's reader (`history.records`, which its `ws resume` read through, gone with it
+/// at stage 2.6c) gave it: written by an oracle of the test's own, the standard library's
+/// `json` following that reader's rules, independent of ws's JSON code.
 #[test]
-fn a_record_either_writes_the_other_reads_alike() {
+fn a_record_the_python_wrote_is_listed_with_the_binarys_alike() {
     let Some(facts) = facts() else { return };
     // A record as the Python wrote it (the case's own template), and two the binary writes.
     fn both(world: &World) {
@@ -3909,9 +3879,6 @@ fn a_record_either_writes_the_other_reads_alike() {
         .finish("interop");
         assert!(matches!(started.status.code(), Some(0 | 3)), "{started:?}");
     }
-    // What the binary lists and what the Python's reader (history.records, all that is
-    // left of the Python's store: `ws resume` reads through it) reads are the same records,
-    // member for member, in the same order.
     let listed = Held::start(
         rust_command(&world, &["runs", "list", "--json"], None),
         None,
@@ -3919,28 +3886,97 @@ fn a_record_either_writes_the_other_reads_alike() {
     )
     .finish("interop");
     assert_eq!(listed.status.code(), Some(0), "{listed:?}");
-    let python = Command::new(&facts.python)
-        .args([
-            "-I",
-            "-B",
-            "-c",
-            "import json, sys; sys.path.insert(0, sys.argv[1]); from wslib import history; \
-             print(json.dumps(history.records('runs'), indent=2))",
-        ])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws"))
-        .env("WS_STATE_DIR", world.root.join("state"))
-        .output()
-        .expect("the Python starts");
-    assert!(python.status.success(), "{python:?}");
     let ours: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
-    let theirs: serde_json::Value = serde_json::from_slice(&python.stdout).unwrap();
-    assert_eq!(
-        ours, theirs,
-        "the binary and the Python read the store differently"
-    );
     assert_eq!(ours.as_array().unwrap().len(), 3);
-    // The binary's records carry its supervisor's identity (from 0.1.19), right after `pid`,
-    // which the Python's reader keeps as it is (the bytes above); the Python's record has none.
+    // The Python's record, member for member as it is on disk.
+    let on_disk: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(
+            world
+                .root
+                .join("state/runs")
+                .join(id(1))
+                .join("record.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let theirs: Vec<&serde_json::Value> = ours
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|record| record["label"] == "from the python")
+        .collect();
+    assert_eq!(
+        theirs,
+        [&on_disk],
+        "the Python's record is not listed as written"
+    );
+    // What the Python's reader gave (`history.records`, until stage 2.6c), from an oracle
+    // independent of ws's own JSON code (the owner's decision on #251): the test's isolated
+    // Python and its standard library's `json`, following that reader's rules, written out
+    // here (no wslib module): every `*/record.json` of the store, the paths sorted newest
+    // first, each a JSON object whose `id` is its directory's name (one that cannot be read
+    // passed over), the list printed with `json.dumps(…, indent=2)`. The store's path is its
+    // one argument. The listing is held to those very bytes: the three records' contents,
+    // their members, their order and the layout. (Line endings: `\r\n` read as `\n` on both
+    // sides, as the records do.)
+    const ORACLE: &str = r#"import json, pathlib, sys
+result = []
+for path in sorted(pathlib.Path(sys.argv[1]).glob("*/record.json"), reverse=True):
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and doc.get("id") == path.parent.name:
+            result.append(doc)
+    except (OSError, ValueError):
+        continue
+print(json.dumps(result, indent=2))
+"#;
+    let oracle = Command::new(&facts.python)
+        .args(["-I", "-B", "-c", ORACLE])
+        .arg(world.root.join("state/runs"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the test's Python starts");
+    assert!(oracle.status.success(), "{oracle:?}");
+    let expected = String::from_utf8(oracle.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+    let text = String::from_utf8_lossy(&listed.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        text, expected,
+        "the listing is not the store's records as the Python's reader gave them"
+    );
+    // The comparison fails on each kind of difference a faulty listing could have: the
+    // members of a record in another order, one left out, a value changed, another layout.
+    let members: Vec<usize> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("    \"") && line.ends_with(','))
+        .map(|(at, _)| at)
+        .collect();
+    assert!(members.len() >= 2 && members[1] == members[0] + 1, "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    let joined = |lines: &[&str]| lines.join("\n") + "\n";
+    let mut reordered = lines.clone();
+    reordered.swap(members[0], members[1]);
+    let mut missing = lines.clone();
+    missing.remove(members[0]);
+    let mutants = [
+        ("members in another order", joined(&reordered)),
+        ("a member left out", joined(&missing)),
+        (
+            "a value changed",
+            text.replacen("\"from the python\"", "\"from the Python\"", 1),
+        ),
+        ("another layout", text.replace("\n  ", "\n    ")),
+        ("no layout", serde_json::to_string(&ours).unwrap() + "\n"),
+    ];
+    for (what, mutant) in &mutants {
+        assert_ne!(mutant, &text, "{what}: the mutant is not one");
+        assert_ne!(mutant, &expected, "{what}: the comparison would not see it");
+    }
+    // The binary's records carry its supervisor's identity (from 0.1.19), right after `pid`;
+    // the Python's record has none.
     for record in ours.as_array().unwrap() {
         let names: Vec<&String> = record.as_object().unwrap().keys().collect();
         if record["label"] == "from the python" {
@@ -3954,11 +3990,6 @@ fn a_record_either_writes_the_other_reads_alike() {
         assert_eq!(member["system"], system, "{record}");
         assert!(member["start"].as_u64().is_some(), "{record}");
     }
-    assert_eq!(
-        String::from_utf8_lossy(&listed.stdout).replace("\r\n", "\n"),
-        String::from_utf8_lossy(&python.stdout).replace("\r\n", "\n"),
-        "the same records, written alike"
-    );
     // The binary's records name their platform natively and this host as the Python names
     // it (H2); the Python's names its platform as the Python does.
     for record in ours.as_array().unwrap() {

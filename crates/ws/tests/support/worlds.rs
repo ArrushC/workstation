@@ -96,11 +96,10 @@ pub const TOOLS: &[&str] = &[
     "vi",
 ];
 
-/// Starts the Python as if a person were at a terminal: see `World::python`.
-const AT_A_TERMINAL: &str = "import sys; sys.path.insert(0, sys.argv[1]); sys.argv[0] = sys.argv[1] + '/ws.py'\n\
-from wslib import core, cli\n\
-core.interactive = lambda: True\n\
-sys.exit(cli.main(sys.argv[2:]))\n";
+// (Until stage 2.6c `AT_A_TERMINAL` started the Python as if a person were at a terminal,
+// answering its one question "is a person there?" (`core.interactive`) and then calling its
+// own entry point. The Python asks nothing now: it hands every command to a binary, and the
+// question and its helper went with the commands that asked it.)
 
 /// Everything observed of one run.
 #[derive(Debug, PartialEq, Eq)]
@@ -424,17 +423,9 @@ impl World {
             );
         }
         let mut command = Command::new(python);
-        if self.at_a_terminal() {
-            // The Python asks the operating system whether it is at a terminal, and a test
-            // has none to give it. So it is started through three lines that answer that
-            // one question for it and then call its own entry point: the implementation is
-            // not touched, and everything after "is a person there?" is its own code.
-            command
-                .args(["-c", AT_A_TERMINAL])
-                .arg(self.ws_py().parent().unwrap());
-        } else {
-            command.arg(self.ws_py());
-        }
+        // (At a terminal or not alike: the Python asks nothing of the terminal from stage
+        // 2.6c. Until then a case of a person at one started it through `AT_A_TERMINAL`.)
+        command.arg(self.ws_py());
         command.args(args);
         self.env(&mut command, shell);
         self.refuse_unless_isolated(&command);

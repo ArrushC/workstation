@@ -2827,7 +2827,8 @@ PY
   # binary. Its list (PORTED) is what the Python no longer has, the binary's (NATIVE, and
   # ROUTES for what is not a command name) what it serves itself: every ported name is the
   # binary's, a native command that is not ported yet is still served by cli.py, and no
-  # route is a command name (scripts/lib/ws-ported.sh; scripts/test-ws-ported.sh).
+  # route is a command name (scripts/lib/ws-ported.sh; scripts/test-ws-ported.sh). From
+  # stage 2.6c every command is ported and cli.py has no branch: the Python serves nothing.
   local line
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -2858,7 +2859,7 @@ PY
     diff <(printf '%s\n' "$zsh_body") <(printf '%s\n' "$bash_body") | sed 's/^/       /' | head -20
     errs=$((errs + 1))
   fi
-  [ "$errs" -eq 0 ] && ok "ws in zshrc/bashrc (same body), config.nu and the PowerShell profile starts the active ws by its path (127 without it); wsh and wsa hand over to it; what ws.py hands to the binary is native there, and what is native but not handed over the Python still serves"
+  [ "$errs" -eq 0 ] && ok "ws in zshrc/bashrc (same body), config.nu and the PowerShell profile starts the active ws by its path (127 without it); wsh and wsa hand over to it; what ws.py hands to the binary is native there, and what is native but not handed over the Python still serves (nothing, from stage 2.6c)"
 }
 
 # Every test script is run by something, every PowerShell script is linted, and lint.yml's

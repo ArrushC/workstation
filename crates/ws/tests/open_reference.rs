@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use worlds::{Content, Seen, World, python};
+use worlds::{Content, Seen, World};
 
 #[derive(Clone, Copy, PartialEq)]
 enum On {
@@ -2540,36 +2540,13 @@ fn every_record_has_its_case() {
     assert_eq!(kept, wanted);
 }
 
-/// The registry's bytes, as the Python's own writer leaves them (`registry_reference.json`,
-/// written by `support/registry_reference.py`): the record is what the Python at hand
-/// writes now, on this OS.
-#[test]
-fn the_registry_record_is_what_the_python_writes() {
-    let Some(python) = python() else {
-        eprintln!("no Python: the registry record was not compared");
-        return;
-    };
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/registry_reference.py");
-    let scratch = World::build("registry-reference", "check", &|_| {});
-    let checked = std::process::Command::new(&python)
-        .arg(script)
-        .arg("--check")
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .env("PYTHONUTF8", "1")
-        // Its temporary state directories are made here and go with this world.
-        .env("TMPDIR", scratch.root.join("tmp"))
-        .env("TEMP", scratch.root.join("tmp"))
-        .env("TMP", scratch.root.join("tmp"))
-        .env_remove("WS_STATE_DIR")
-        .output()
-        .unwrap();
-    assert!(
-        checked.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&checked.stdout),
-        String::from_utf8_lossy(&checked.stderr)
-    );
-}
+// The registry's bytes, as the Python's own writer left them (`registry_reference.json`),
+// were until stage 2.6c also written again by that writer at each run and compared with the
+// record (`the_registry_record_is_what_the_python_writes`, through
+// `support/registry_reference.py`). The writer (`workspace.remember`) went with the Python's
+// `ws resume`, and with it that test and its script: the record is frozen, held to a digest
+// (`the_records_are_the_ones_the_python_wrote`), and the binary's writer is held to every
+// case of it (`registry.rs`).
 
 /// The record's own shape, with no Python: every case has the bytes before and after
 /// (the Python raised in none), the writer's output is ASCII with a final line break and LF
@@ -2722,12 +2699,17 @@ fn the_registry_record_is_whole() {
 /// The fixtures make some of their inputs with the Rust's own identity functions (a
 /// registry's keys, what herdr-core and zellij list) and hide a run's hashes by them. So
 /// that a later change to those functions cannot move the "expected" names along with
-/// the implementation, the names are held here to two things that are not the Rust:
-/// constants worked out from the Python's rule by the Python (SHA-256 of the resolved
-/// path's text, six digits; the label cleaned; herdr-core's folding), and the Python's
-/// own answer, asked now, for every project the fixtures name.
+/// the implementation, the names are held here to things that are not the Rust's identity
+/// functions: constants worked out from the Python's rule by the Python (SHA-256 of the
+/// resolved path's text, six digits; the label cleaned; herdr-core's folding), and, for
+/// every project the fixtures name, the same rule applied here: the label as the Python's
+/// rule cleaned and folded it, written out, and the digits of the SHA-256 of the directory's
+/// resolved path, worked out by this test. (Until stage 2.6c the second was the Python's own
+/// answer, asked at each run; its `workspace` module went with its `ws resume`. The cleaned
+/// labels written here are what it answered, and the binary was held equal to it then.)
 #[test]
 fn the_fixtures_names_are_the_pythons_and_not_only_the_rusts() {
+    use sha2::{Digest, Sha256};
     // A path that is nowhere resolves to itself: its name is a constant.
     let (fixed, name, folded) = if cfg!(windows) {
         (
@@ -2750,10 +2732,6 @@ fn the_fixtures_names_are_the_pythons_and_not_only_the_rusts() {
     );
     assert_eq!(ws::workspace::identity::hc_name(&ours), folded);
 
-    let Some(python) = python() else {
-        eprintln!("no Python: the fixtures' names were held to the constants only");
-        return;
-    };
     let world = World::build("reference-names", "both", &|world: &World| {
         odd_names(world);
         world.project("home/projects/Project.Dev");
@@ -2761,46 +2739,73 @@ fn the_fixtures_names_are_the_pythons_and_not_only_the_rusts() {
         world.project("elsewhere/other");
         world.project("elsewhere/far away");
     });
+    // (Under the world, its label, the label as the Python's rule cleaned it, and as
+    // herdr-core's folding then made it.)
     let mut projects = vec![
-        ("home/projects/alpha", "alpha"),
-        ("home/projects/beta tools", "beta tools"),
-        ("home/projects/group/gamma", "gamma"),
-        ("home/projects/group/alpha", "alpha"),
-        ("home/projects/Project.Dev", "Project.Dev"),
-        ("home/projects/caf\u{e9} \u{1f600}", "caf\u{e9} \u{1f600}"),
-        ("elsewhere/other", "other"),
-        ("elsewhere/far away", "far away"),
+        ("home/projects/alpha", "alpha", "alpha", "alpha"),
+        (
+            "home/projects/beta tools",
+            "beta tools",
+            "beta-tools",
+            "beta-tools",
+        ),
+        ("home/projects/group/gamma", "gamma", "gamma", "gamma"),
+        ("home/projects/group/alpha", "alpha", "alpha", "alpha"),
+        (
+            "home/projects/Project.Dev",
+            "Project.Dev",
+            "Project.Dev",
+            "project-dev",
+        ),
+        (
+            "home/projects/caf\u{e9} \u{1f600}",
+            "caf\u{e9} \u{1f600}",
+            "caf",
+            "caf",
+        ),
+        ("elsewhere/other", "other", "other", "other"),
+        ("elsewhere/far away", "far away", "far-away", "far-away"),
     ];
     projects.push(if cfg!(windows) {
-        ("home/projects/it's here & there", "it's here & there")
+        (
+            "home/projects/it's here & there",
+            "it's here & there",
+            "it-s-here-there",
+            "it-s-here-there",
+        )
     } else {
-        ("home/projects/it's \"here\"", "it's \"here\"")
+        (
+            "home/projects/it's \"here\"",
+            "it's \"here\"",
+            "it-s-here",
+            "it-s-here",
+        )
     });
-    let code = "import sys, json; sys.path.insert(0, sys.argv[1])\n\
-                from pathlib import Path\n\
-                from wslib import workspace\n\
-                out = []\n\
-                for p in sys.argv[2:]:\n\
-                \x20   s = workspace.describe(Path(p)).session\n\
-                \x20   out.append([s, workspace.hc_name(s)])\n\
-                print(json.dumps(out))\n";
-    let asked: Vec<String> = projects
-        .iter()
-        .map(|(path, _)| world.root.join(path).display().to_string())
-        .collect();
-    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
-    let theirs = world.python_code(&python, code, &asked);
-    assert_eq!(theirs.code, 0, "{theirs:#?}");
-    let theirs: Vec<Vec<String>> = serde_json::from_str(&theirs.out).unwrap();
-    assert_eq!(theirs.len(), projects.len());
     let known = digits_of(&world);
-    for ((path, label), theirs) in projects.iter().zip(&theirs) {
-        assert_eq!(session(&world, path, label), theirs[0], "{path}");
-        assert_eq!(hc_name(&world, path, label), theirs[1], "{path}");
-        // And what is hidden in a record as "a directory of the world's hash" is the
-        // Python's hash of that directory.
-        let digits = &theirs[0][theirs[0].len() - 6..];
-        assert!(known.contains(digits), "{path}: {digits} is not hidden");
+    for (path, label, cleaned, folded) in &projects {
+        // The directory's resolved path, as Python's `os.path.realpath` gives it: the
+        // system's own resolution (on Windows without the `\\?\` it puts in front, as the
+        // world's own root is spelled), and its text's UTF-8 bytes hashed.
+        let real = std::fs::canonicalize(world.root.join(path)).unwrap();
+        let real = real.to_str().unwrap();
+        let real = real.strip_prefix(r"\\?\").unwrap_or(real);
+        let digits: String = Sha256::digest(real.as_bytes())[..3]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            session(&world, path, label),
+            format!("{cleaned}-{digits}"),
+            "{path}"
+        );
+        assert_eq!(
+            hc_name(&world, path, label),
+            format!("{folded}-{digits}"),
+            "{path}"
+        );
+        // And what is hidden in a record as "a directory of the world's hash" is that hash
+        // of that directory.
+        assert!(known.contains(&digits), "{path}: {digits} is not hidden");
     }
 }
 

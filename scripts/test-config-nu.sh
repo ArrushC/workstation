@@ -140,7 +140,7 @@ run_nu "ws-complete [ws re] | length"
 check "...and completion offers nothing, quietly" is "0"
 check "...and mise was asked for no interpreter" bash -c '! grep -q "which python" "$1"' _ "$LOG"
 
-echo "-- ws (this PC's active ws: the ws binary when WS_BIN names one, else a stand-in for what the Python serves)"
+echo "-- ws (this PC's active ws: the ws binary when WS_BIN names one, else a stand-in)"
 WSPY=""
 for p in wpy python3; do
   if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import tomllib' 2>/dev/null; then
@@ -156,9 +156,10 @@ if [ -n "$WSPY" ]; then
   # which Python and ws.py to forward to. Without, a stand-in: `open <words> <dir>` (the
   # binary's own since 0.1.16, its Python gone) hands back a `cd` to its last word the way
   # the binary does (one line, `cd<TAB><dir>`, in the file WS_OUT names), which is all the
-  # shell's own part of it needs; everything else goes to this tree's ws.py. The checks of
-  # what only the binary has (the dotfile commands, completion, the cheatsheet, an open
-  # that is refused) are skipped and counted.
+  # shell's own part of it needs; everything else goes to this tree's ws.py, which serves
+  # no command itself (from stage 2.6c) and, started by a binary that lists nothing, refuses
+  # it. The checks of what only the binary has (the dotfile commands, completion, the
+  # cheatsheet, an open that is refused) are skipped and counted.
   mkdir -p "$LOCALAPPDATA/workstation/bin"
   # Either way it first records the arguments it was started with, each as [argument], when
   # WS_ARGS names a file: what Nushell's completion hands it is checked below.
@@ -173,7 +174,7 @@ if [ -n "$WSPY" ]; then
 
   echo "-- ws* commands"
   # `ws help` is the binary's alone since 0.1.13 (its Python was deleted): the stand-in
-  # for what the Python serves cannot print the cheatsheet, so these two need WS_BIN.
+  # cannot print the cheatsheet, so these two need WS_BIN.
   if [ -n "${WS_BIN:-}" ]; then
     run_nu 'wsh'
     check "wsh prints the catalogue for Nushell (its per-machine override dir)" has 'nushell\autoload'
@@ -182,14 +183,14 @@ if [ -n "$WSPY" ]; then
   run_nu "ws open --cd '$T/proj dir'; pwd"
   check "ws open --cd changes Nushell's directory (def --env)" has "$T/proj dir"
   # An open that is refused leaves Nushell where it was (the real binary only: the
-  # stand-in for what the Python serves does not have these refusals).
+  # stand-in does not have these refusals).
   if [ -n "${WS_BIN:-}" ]; then
     run_nu "cd '$T/proj dir'; try { ws open no-such-project-anywhere --cd } catch { }; pwd"
     check "an open that matches nothing leaves Nushell where it was" has "$T/proj dir"
     check "...and says so" has "no project matches"
   fi
   # Completion is answered by the binary alone (its Python was deleted after 0.1.12): the
-  # stand-in for what the Python serves cannot answer it, so the checks of what is OFFERED
+  # stand-in cannot answer it, so the checks of what is OFFERED
   # need WS_BIN (answered()). The checks of what ws is ASKED hold either way.
   answered() {
     if [ -n "${WS_BIN:-}" ]; then check "$@"; fi

@@ -1,9 +1,10 @@
-"""The commands this Python still serves, and the one place it hands the ws binary's own
-commands to it: nothing here has a copy of them."""
+"""The one place this Python hands the ws binary's commands and routes to it. It serves none
+of them itself: nothing here has a copy of any (stage 2.6c removed the last four, `resume`,
+`backup`, `services` and `debug`, after 0.1.19 ran them all natively), and what each command
+does is tested in crates/ws, held to the records of what this Python did."""
 
 from __future__ import annotations
 
-import contextlib
 import io
 import json
 import os
@@ -17,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import REPO, WS_BIN, WS_CMD, Scratch, needs_binary
-from wslib import backup, cli, core, history, resume, workflows, workspace
+from wslib import cli, core
 
 
 class Commands(Scratch):
@@ -38,18 +39,20 @@ class Commands(Scratch):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn(cmd, p.stdout.splitlines())
 
-    def test_all_public_commands_have_help(self):
-        # Help for workflows must not invoke tools, open an editor, or write state.
-        for cmd in ("resume", "backup", "services", "debug"):
-            with mock.patch.object(core, "run", side_effect=AssertionError("help ran a command")), redirect_stdout(io.StringIO()):
-                try:
-                    code = cli.main([cmd, "--help"])
-                except SystemExit as error:
-                    code = error.code
-                self.assertEqual(code, 0)
+    # (Until stage 2.6c `test_all_public_commands_have_help` held the Python's own help for
+    # `resume`, `backup`, `services` and `debug` to running nothing. Their help is the
+    # binary's: the parser records' help lines and the tools' and resume's references hold
+    # it there, starting nothing; here each is handed over, whoever asks: NativeDispatch.)
 
 
-DELETED = ("apply", "reconcile", "baseline", "dotfiles", "diffs", "commands", "palette", "catalog", "runs", "bench")
+DELETED = ("apply", "reconcile", "baseline", "dotfiles", "diffs", "commands", "palette", "catalog", "runs", "bench",
+           "resume", "backup", "workflows", "workspace", "history", "ui")
+# What core.py had for the commands that went at stage 2.6c, and nothing that stays uses;
+# and the three it had kept with no caller at all (`read_bytes`, `stamp`, `OS`), removed by the
+# owner's decision on #251.
+CORE_DELETED = ("WS_DIR", "home", "repo", "state_dir", "config_dir", "expand", "tilde", "which", "run", "mise_argv",
+                "atomic_write", "private_dir", "now_iso", "color_on", "paint", "interactive", "shell_join",
+                "read_bytes", "stamp", "OS")
 # What the binary of each release listed as its own when it started this program (WS_NATIVE).
 COMMANDS_0_1_13 = ("edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions")
 LISTED_0_1_14 = (*COMMANDS_0_1_13, "health", "palette", "_preview", "usage")
@@ -58,12 +61,10 @@ LISTED_0_1_14 = (*COMMANDS_0_1_13, "health", "palette", "_preview", "usage")
 LISTED_0_1_16 = (*LISTED_0_1_14, "open")
 # 0.1.17 runs `runs` and `bench` itself (stage 2.5); their Python is gone (stage 2.5c).
 LISTED_0_1_17 = (*LISTED_0_1_16, "runs", "bench")
-# 0.1.18 runs `backup`, `debug` and `services` itself (stage 2.6a); their Python stays until
-# stage 2.6c, for a binary that still forwards them and for a shell still running ws.py.
+# 0.1.18 runs `backup`, `debug` and `services` itself (stage 2.6a), and forwarded `resume`.
 LISTED_0_1_18 = (*LISTED_0_1_17, "backup", "debug", "services")
-# 0.1.19 runs `resume` itself too (stage 2.6b) and forwards nothing; the Python of all four
-# stays until stage 2.6c, for an older binary that still forwards them and for a shell still
-# running ws.py.
+# 0.1.19 runs `resume` itself too (stage 2.6b) and forwards nothing. The Python of all four
+# is gone (stage 2.6c): an older binary that forwards one of them is told to update.
 LISTED_0_1_19 = (*LISTED_0_1_18, "resume")
 # Every kind of invocation, with the route it must take (phase 2 plan, section 6b). The
 # words are chosen to be awkward: a search word that is a route's name, a search word that
@@ -97,12 +98,21 @@ INVOCATIONS = (
     (["runs"], "runs"),
     (["runs", "start", "--", "two words", ""], "runs"),
     (["bench", "compare", "a b", "--", "-x"], "bench"),
+    (["resume"], "resume"),
+    (["resume", "a project", "--cd"], "resume"),
+    (["resume", "--note", "", "--", "-dash"], "resume"),
+    (["backup", "restore", "latest", "--target", "a dir"], "backup"),
+    (["services"], "services"),
+    (["services", "--", "two words", ""], "services"),
+    (["debug", "record", "--", "./a b", "-x"], "debug"),
 )
-# What this program still has, and of it what the current binary forwards to it.
-STILL_PYTHON = ("backup", "debug", "resume", "services")
+# What this program still has (nothing, from stage 2.6c), and of it what the current binary
+# forwards to it (nothing, from 0.1.19).
+STILL_PYTHON = ()
 FORWARDED = ()
-# Native in the binary, still served here for whoever forwards them (until stage 2.6c).
-MOVING = ("backup", "debug", "resume", "services")
+# Native in the binary and still served here for whoever forwarded them: none (until stage
+# 2.6c, `backup`, `debug`, `resume` and `services`).
+MOVING = ()
 
 
 class BinaryRecorder(Scratch):
@@ -154,15 +164,20 @@ class NativeDispatch(BinaryRecorder):
 
     def test_nothing_that_remains_needs_what_is_deleted(self):
         # Every Python file that stays, parsed: no import of a deleted module anywhere in it
-        # (inside a function included), no module looked up by a name made at run time other
-        # than the four workflow commands, and the files themselves are gone.
+        # (inside a function included), no module looked up by a name made at run time (the
+        # one there was, for `resume` and `backup`, went at stage 2.6c), no use of a helper
+        # that went, and the files themselves are gone: what is left of the package is the
+        # entry, cli.py and core.py.
         import ast
 
         ws = REPO / "scripts/ws"
         for name in DELETED:
             self.assertFalse((ws / "wslib" / f"{name}.py").exists(), name)
+        self.assertEqual(sorted(p.name for p in (ws / "wslib").glob("*.py")), ["__init__.py", "cli.py", "core.py"])
+        for name in CORE_DELETED:
+            self.assertFalse(hasattr(core, name), name)
         files = [ws / "ws.py", *sorted((ws / "wslib").glob("*.py")), *sorted((ws / "tests").glob("*.py"))]
-        self.assertGreater(len(files), 16)
+        self.assertGreaterEqual(len(files), 12)
         for file in files:
             for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
                 where = f"{file.relative_to(REPO)}:{getattr(node, 'lineno', 0)}"
@@ -178,30 +193,32 @@ class NativeDispatch(BinaryRecorder):
                         if alias.name.startswith("wslib."):
                             self.assertNotIn(alias.name.split(".")[-1], DELETED, where)
                 elif isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in ("import_module", "__import__"):
-                    # One dynamic import, and the names it is given are these four.
-                    self.assertEqual(file.name, "cli.py", where)
+                    self.fail(f"{where}: a module looked up by a name made at run time")
                 elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ("ui", "core"):
-                    # Nothing that stays calls a helper that went with the palette.
-                    self.assertNotIn((node.value.id, node.attr), (("ui", "confirm"), ("ui", "pager"), ("core", "shell_name"), ("core", "mise"),
-                                                                  ("core", "self_argv"), ("core", "WS_PY")), where)
+                    # Nothing that stays uses a helper that went: with the palette, or with
+                    # the last of the commands (stage 2.6c).
+                    self.assertNotEqual(node.value.id, "ui", where)
+                    self.assertNotIn((node.value.id, node.attr), (("core", "shell_name"), ("core", "mise"), ("core", "self_argv"),
+                                                                  ("core", "WS_PY")), where)
+                    self.assertNotIn(node.attr, CORE_DELETED, where)
         source = (ws / "wslib/cli.py").read_text(encoding="utf-8")
-        self.assertEqual(source.count("import_module("), 1)
-        self.assertIn('if cmd in ("resume", "backup"):\n        from importlib import import_module', source)
-        # The two modules that one dynamic import can name are there.
-        for name in ("resume", "backup"):
-            self.assertTrue((ws / "wslib" / f"{name}.py").is_file(), name)
+        self.assertNotIn("import_module", source)
+        self.assertNotIn("importlib", source)
 
     def test_the_lists_say_who_serves_what(self):
         # PORTED is what this program no longer has: every name in it is the binary's (a
         # command in cli.rs NATIVE or a route in ROUTES), the routes are the binary's three
         # by the same names, no route is a command name (it would stop being a search word),
-        # and every command is either the binary's or one this program still serves.
+        # and every command is either the binary's or one this program still serves. From
+        # stage 2.6c nothing is on its way and this program serves nothing: PORTED is every
+        # command the binary has and every route.
         rust = (REPO / "crates/ws/src/cli.rs").read_text(encoding="utf-8")
         listed = lambda name: tuple(re.findall(r'"([^"]+)"', re.search(rf"pub const {name}: &\[&str\] = &\[(.*?)\];", rust, re.S).group(1)))  # noqa: E731
         native, routes, forwarded = listed("NATIVE"), listed("ROUTES"), listed("FORWARDED")
         self.assertEqual(cli.ROUTES, routes)
         # A command on its way (native, its Python not yet deleted) is not PORTED.
         self.assertEqual(set(core.PORTED), (set(native) - set(MOVING)) | set(routes))
+        self.assertEqual(set(core.PORTED), set(native) | set(routes))
         self.assertEqual(set(LISTED_0_1_19), set(native) | set(routes))
         self.assertFalse(set(cli.ROUTES) & set(cli.SUBCOMMANDS))
         self.assertEqual(set(cli.SUBCOMMANDS), set(native) | set(forwarded))
@@ -331,17 +348,21 @@ class NativeDispatch(BinaryRecorder):
     def test_what_a_binary_listed_is_believed_only_when_a_binary_started_this(self):
         # WS_NATIVE without WS_SELF (a stray variable in a shell): nobody started this
         # program, so nothing is "the binary's own" on that variable's word, and a command
-        # this program has is still served here. Both are taken out of the environment.
+        # goes where it goes for a shell still running ws.py: to this host's active binary.
+        # Both are taken out of the environment. (Until stage 2.6c the command here was one
+        # this program still had, `resume --help`, and it was served here.)
         code = ("import os, sys; sys.path.insert(0, sys.argv[1]); from wslib import core; "
                 "print(core.BINARY, sorted(core.BINARY_NATIVE), 'WS_NATIVE' in os.environ)")
         env = {k: v for k, v in os.environ.items() if k != "WS_SELF"}
         out = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/ws")], env=dict(env, WS_NATIVE="open,resume"),
                              capture_output=True, text=True)
         self.assertEqual(out.stdout.strip(), "None [] False", out.stderr)
+        self.a_pointer()
         p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "resume", "--help"], env=dict(env, WS_NATIVE="open,resume"),
                            capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("usage: ws resume", p.stdout)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (6, "", ""))
+        self.assertEqual(self.seen(), [{"argv": ["resume", "--help"], "depth": "1", "out": None, "shell": "zsh", "self": None,
+                                        "native": None}])
 
     @unittest.skipIf(os.name == "nt", "signals to a process group")
     def test_an_interrupt_is_left_to_the_binary_and_its_status_is_returned(self):
@@ -525,39 +546,69 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
             self.assertIn("this is a bug in ws", err)
         self.assertEqual(self.seen(), [])
 
-    def test_what_the_binary_forwards_is_still_served_here_whoever_asks(self):
-        # The four commands this program still has are never handed over: started by the
-        # current binary, by an older one, or by nothing, with a pointer present.
-        self.a_pointer()
-        for how, commands in ((self.started_by_the_binary, FORWARDED),
-                              (lambda: self.started_by_the_binary(native=LISTED_0_1_18), ("resume",)),
-                              (lambda: self.started_by_the_binary(native=LISTED_0_1_17), STILL_PYTHON),
-                              (lambda: self.started_by_the_binary(native=LISTED_0_1_16), STILL_PYTHON),
-                              (lambda: self.started_by_the_binary(native=COMMANDS_0_1_13), STILL_PYTHON),
-                              (self.started_by_nothing, STILL_PYTHON)):
-            for command in commands:
-                with how(), mock.patch.object(core, "run", side_effect=AssertionError("help ran a command")):
-                    rc, out, _ = self.quietly([command, "--help"])
-                self.assertEqual(rc, 0, command)
-                self.assertIn(f"ws {command}", out)
-        self.assertEqual(self.seen(), [])
+    # (Until stage 2.6c `test_what_the_binary_forwards_is_still_served_here_whoever_asks`
+    # held `resume`, `backup`, `services` and `debug` to being served here, whoever started
+    # this program. Their Python is gone: they are handed over or refused like every other
+    # command, `test_resume_backup_services_and_debug_are_never_served_by_this_program`.)
 
-    def test_backup_debug_and_services_go_back_to_a_binary_that_runs_them(self):
-        # Started by 0.1.18, which lists them as its own: handed back, arguments and exit
-        # status as they are, and nothing of this program's `backup`, `debug` or `services`
-        # runs (their Python stays, until stage 2.6c, for an older binary and old shells).
-        asked = (["backup", "snapshots", "--json"], ["debug", "record", "--", "a b"], ["services", "up", "-D"])
+    def test_resume_backup_debug_and_services_go_back_to_a_binary_that_runs_them(self):
+        # Started by 0.1.19, which lists all four as its own: handed back, arguments and exit
+        # status as they are, and nothing else is started here (only the hand-over's own
+        # start: no `subprocess.run`, what the commands' Python ran its tools through).
+        asked = (["backup", "snapshots", "--json"], ["debug", "record", "--", "a b"], ["services", "up", "-D"],
+                 ["resume", "--", "-dash"], ["resume", "a project", "--cd", "--tab"])
         for argv in asked:
-            with self.started_by_the_binary(), mock.patch.object(core, "run", side_effect=AssertionError("ran here")):
+            with self.started_by_the_binary(), mock.patch.object(subprocess, "run", side_effect=AssertionError("ran here")):
                 rc, _, _ = self.quietly(argv)
             self.assertEqual(rc, 5, argv)
         self.assertEqual([call["argv"] for call in self.seen()], [list(argv) for argv in asked])
 
+    def test_resume_backup_services_and_debug_are_never_served_by_this_program(self):
+        # Their Python is gone (stage 2.6c). A binary too old to run one of them is told so,
+        # and nothing is started: 0.1.18 forwarded `resume`, 0.1.17 and older all four. A
+        # shell still running ws.py reaches the active binary, with the arguments as they came
+        # and that binary's exit status; with no active binary, the way back is the update.
+        asked = (["resume"], ["resume", "--json"], ["resume", "a project", "--cd"], ["resume", "--note", "two words", "--", "-x"],
+                 ["backup", "config"], ["backup", "restore", "latest", "--target", "a dir"], ["services"],
+                 ["services", "up", "--", "two words", ""], ["debug", "check"], ["debug", "record", "--", "./a b"])
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("ran here")):
+            for native, refused in ((LISTED_0_1_18, ("resume",)), (LISTED_0_1_17, ("resume", "backup", "services", "debug")),
+                                    (COMMANDS_0_1_13, ("resume", "backup", "services", "debug"))):
+                for argv in asked:
+                    with self.started_by_the_binary(native=native):
+                        rc, out, err = self.quietly(argv)
+                    if argv[0] in refused:
+                        self.assertEqual((rc, out), (127, ""), (native, argv))
+                        self.assertIn(f"ws {argv[0]} is the ws program's now, and the one that started this ({self.binary}) is "
+                                      "too old to have it: mise -C ~ run update brings it up to date", err)
+                        self.assertEqual(err.count("\n"), 1, err)
+                    else:
+                        # (0.1.18 lists backup, debug and services as its own: back to it.)
+                        self.assertEqual((rc, out, err), (5, "", ""), (native, argv))
+            self.assertEqual([call["argv"] for call in self.seen()], [list(argv) for argv in asked if argv[0] != "resume"])
+            self.calls.unlink()
+            for argv in asked:
+                with self.started_by_nothing():
+                    rc, out, err = self.quietly(argv)
+                self.assertEqual((rc, out), (127, ""), argv)
+                self.assertIn(f"ws {argv[0]} is the ws program's now, and ", err)
+                self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", err.replace("\\", "/"))
+            self.assertEqual(self.seen(), [])
+            self.a_pointer()
+            for argv in asked:
+                with self.started_by_nothing():
+                    rc, out, err = self.quietly(argv)
+                self.assertEqual((rc, out, err), (6, "", ""), argv)
+        self.assertEqual([call["argv"] for call in self.seen()], [list(argv) for argv in asked])
+        self.assertEqual({call["depth"] for call in self.seen()}, {"1"})
+        for name in ("resume", "backup", "workflows", "workspace", "history", "ui"):
+            self.assertFalse((REPO / "scripts/ws/wslib" / f"{name}.py").exists(), name)
+
     def test_runs_and_bench_go_back_to_a_binary_that_runs_them(self):
         # Started by 0.1.17, which lists them as its own: handed back, arguments and exit
-        # status as they are, and nothing of this program's `runs` or `bench` runs.
+        # status as they are, and nothing else is started here.
         for argv in (["runs", "list", "--json"], ["bench", "compare", "a b", "--", "-x"], ["runs"]):
-            with self.started_by_the_binary(), mock.patch.object(core, "run", side_effect=AssertionError("ran here")):
+            with self.started_by_the_binary(), mock.patch.object(subprocess, "run", side_effect=AssertionError("ran here")):
                 rc, _, _ = self.quietly(argv)
             self.assertEqual(rc, 5, argv)
         self.assertEqual([call["argv"] for call in self.seen()],
@@ -569,7 +620,7 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
         # active binary, with the arguments as they came and that binary's exit status; with
         # no active binary, the way back is the update. Nothing of `runs` or `bench` runs here.
         asked = (["runs", "list", "--json"], ["runs", "start", "--", "two words", ""], ["bench", "compare", "a b", "--", "-x"], ["bench"])
-        with mock.patch.object(core, "run", side_effect=AssertionError("ran here")):
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("ran here")):
             for argv in asked:
                 with self.started_by_the_binary(native=LISTED_0_1_16):
                     rc, out, err = self.quietly(argv)
@@ -619,6 +670,25 @@ exec "{sys.executable}" -c 'import signal, sys; open(sys.argv[1], "w").write(str
         out = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/ws")], env=env, capture_output=True, text=True)
         self.assertEqual(out.stdout.strip(), "/x/ws 2 ['status', 'update'] False False False", out.stderr)
 
+    def test_nothing_in_this_package_opens_a_workspace(self):
+        # The modules that listed, noted and opened workspaces are gone (`workspace.py` and
+        # `resume.py`, stage 2.6c; `open`'s own code, 2.4c), and no source here holds the
+        # commands that create, type into, attach to or lay out a session, open a tab or
+        # edit the preferences. The one hand-over is the dispatcher's.
+        for name in ("workspace", "resume", "ui"):
+            self.assertFalse((REPO / "scripts/ws/wslib" / f"{name}.py").exists(), name)
+        self.assertFalse(hasattr(cli, "_open_parser"))
+        self.assertTrue({"open", "resume"} <= core.PORTED)
+        owned = 0
+        for file in sorted((REPO / "scripts/ws/wslib").glob("*.py")):
+            text = file.read_text(encoding="utf-8")
+            for words in ('"attach"', '"send"', "--new-session-with-layout", "--create-background", "switch-session",
+                          '"spawn"', "new-tab", "--no-parent", "open_project", "_open_parser"):
+                self.assertNotIn(words, text, f"{file.name}: {words}")
+            owned += text.count("core.owned(")
+        self.assertEqual(owned, 1)
+        self.assertEqual((REPO / "scripts/ws/wslib/cli.py").read_text(encoding="utf-8").count("core.owned("), 1)
+
 
 class ThroughTheBinary(Scratch):
     """Two checks of the binary as a program that lived beside the Python palette's tests
@@ -649,573 +719,16 @@ class ThroughTheBinary(Scratch):
         self.assertIn("ws reconcile", p.stdout)
 
 
-class SurvivingHistory(Scratch):
-    """What is left of the Python's record store (stage 2.5c): what `ws resume` reads. A
-    record's pid reaches the system only when it is one (plan, section N.4)."""
-
-    def put(self, rid: str, record: dict, text: str | None = None) -> Path:
-        path = self.state / "runs" / rid / "record.json"
-        self.write(path, text if text is not None else json.dumps({**record, "id": rid}, indent=2) + "\n")
-        return path
-
-    def running_record(self, pid) -> dict:
-        import platform
-
-        return {"status": "running", "host": platform.node(), "pid": pid}
-
-    def test_records_reads_what_either_writer_made_newest_first(self):
-        # A record as the Python wrote it and one as the binary writes it (the same bytes:
-        # records_bytes.json), with the members either kept; one whose id is not its
-        # directory's name, and one that is not JSON, are not records.
-        self.put("20260101-000000-000000-aaaaaaaaaaa1", {"cwd": "/w", "exit_code": 0})
-        self.put("20260102-000000-000000-aaaaaaaaaaa2", {"cwd": "/w", "exit_code": None, "status": "finished"})
-        self.put("20260103-000000-000000-aaaaaaaaaaa3", {}, '{"id": "another"}\n')
-        self.put("20260104-000000-000000-aaaaaaaaaaa4", {}, "not json\n")
-        got = history.records("runs")
-        self.assertEqual([r["id"] for r in got], ["20260102-000000-000000-aaaaaaaaaaa2", "20260101-000000-000000-aaaaaaaaaaa1"])
-        self.assertEqual(history.records("bench"), [])
-
-    def test_records_reads_every_case_of_the_bytes_record(self):
-        # The 39 records of bytes (crates/ws/tests/fixtures/phase2/records_bytes.json, frozen):
-        # what the Python wrote and the binary writes alike, and three only the Python wrote
-        # (text that was not Unicode, NaN, Infinity), which the binary's store refuses
-        # (records_reference.rs, the_store_reads_and_writes_the_bytes_record_as_recorded).
-        # `resume` reads every one through `records`, as it was written: each, written again
-        # as the Python wrote records, is its bytes.
-        cases = json.loads((REPO / "crates/ws/tests/fixtures/phase2/records_bytes.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(cases), 39)
-        for case in cases:
-            rid = json.loads(case["bytes"])["id"]
-            path = self.put(rid, {}, case["bytes"])
-            got = history.records("runs")
-            self.assertEqual(len(got), 1, case["name"])
-            self.assertEqual(json.dumps(got[0], indent=2) + "\n", case["bytes"], case["name"])
-            path.unlink()
-            path.parent.rmdir()
-
-    def test_a_pid_that_is_not_one_never_reaches_the_system(self):
-        # Booleans, text, fractions, zero, negative numbers (a process group to the
-        # system), numbers no pid can be, and no pid at all: none is converted, and the
-        # system is never asked, on either system's path.
-        never = mock.Mock(side_effect=AssertionError("the system was asked"))
-        for windows in (False, True):
-            most = 0xFFFFFFFF if windows else 0x7FFFFFFF
-            invalid = (True, False, "4242", "0x10", 4242.0, 0.5, 0, -1, -4194304, most + 1, 2 ** 64, None, [4242], {"pid": 4242})
-            with mock.patch.object(core, "IS_WINDOWS", windows), mock.patch.object(history, "MOST_PID", most), \
-                    mock.patch.object(history.os, "kill", never), mock.patch.object(core, "run", never):
-                for pid in invalid:
-                    self.assertIsNone(history.pid_of({"pid": pid}), pid)
-                    self.assertFalse(history.running(self.running_record(pid)), (windows, pid))
-                record = self.running_record(1)
-                del record["pid"]
-                self.assertFalse(history.running(record))
-        never.assert_not_called()
-
-    def test_a_valid_pid_is_asked_once_and_the_answer_believed(self):
-        record = self.running_record(4242)
-        for raised, want in ((None, True), (ProcessLookupError(), False), (PermissionError(), True)):
-            kill = mock.Mock(side_effect=raised)
-            with mock.patch.object(core, "IS_WINDOWS", False), mock.patch.object(history.os, "kill", kill):
-                self.assertEqual(history.running(record), want)
-            kill.assert_called_once_with(4242, 0)
-        # Windows asks tasklist about exactly that number, and believes only its own row.
-        for stdout, want in (('"python.exe","4242","Console","1","10,000 K"\n', True),
-                             ('"python.exe","42421","Console","1","10,000 K"\n', False), ("", False)):
-            run = mock.Mock(return_value=mock.Mock(stdout=stdout, returncode=0))
-            with mock.patch.object(core, "IS_WINDOWS", True), mock.patch.object(history, "MOST_PID", 0xFFFFFFFF), \
-                    mock.patch.object(core, "run", run):
-                self.assertEqual(history.running(record), want)
-            run.assert_called_once_with(["tasklist", "/FI", "PID eq 4242", "/FO", "CSV", "/NH"], timeout=5)
-        # The largest pid each system can name is asked about; it is a number, not a group.
-        with mock.patch.object(core, "IS_WINDOWS", False), mock.patch.object(history, "MOST_PID", 0x7FFFFFFF), \
-                mock.patch.object(history.os, "kill", side_effect=ProcessLookupError()) as kill:
-            self.assertFalse(history.running(self.running_record(0x7FFFFFFF)))
-            kill.assert_called_once_with(0x7FFFFFFF, 0)
-
-    def test_another_host_or_a_finished_record_is_not_asked_about(self):
-        never = mock.Mock(side_effect=AssertionError("the system was asked"))
-        with mock.patch.object(history.os, "kill", never), mock.patch.object(core, "run", never):
-            self.assertFalse(history.running({**self.running_record(4242), "host": "another host"}))
-            self.assertFalse(history.running({**self.running_record(4242), "status": "finished"}))
-            self.assertFalse(history.running({"status": "running", "pid": 4242}))
-
-    @unittest.skipIf(os.name == "nt", "a Unix process of this test's own")
-    def test_a_real_process_of_this_tests_own_is_running_and_then_not(self):
-        # The one real question: this test's own child, alive, then ended and reaped.
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-        try:
-            self.assertTrue(history.running(self.running_record(child.pid)))
-        finally:
-            child.kill()
-            child.wait()
-        self.assertFalse(history.running(self.running_record(child.pid)))
-
-
-class ResumeReadsRecords(Scratch):
-    """`ws resume`'s rows from the run records: the most recent start, the latest failed run
-    and what is still running, from records either program wrote; a record it cannot read
-    is passed over, said, and never guessed at (stage 2.5c)."""
-
-    def project(self) -> Path:
-        path = self.home / "projects" / "alpha"
-        self.write(path / ".git" / "HEAD", "ref: refs/heads/main\n")
-        return path
-
-    def put(self, rid: str, text: str) -> None:
-        self.write(self.state / "runs" / rid / "record.json", text)
-
-    def record(self, rid: str, cwd, **over) -> str:
-        import platform
-
-        doc = {"cwd": cwd, "host": platform.node(), "platform": "p", "revision": "", "branch": "", "dirty": False,
-               "started": f"{rid[:4]}-{rid[4:6]}-{rid[6:8]}T00:00:00+00:00", "id": rid, "argv": ["job"], "label": "",
-               "pid": 4242, "status": "finished", "exit_code": 0, "duration": 1.0, "ended": "x"}
-        doc.update(over)
-        return json.dumps(doc, indent=2) + "\n"
-
-    def rows(self):
-        # git and zoxide answer nothing here; tasklist (Windows' liveness) is the system's own.
-        real = core.run
-
-        def run(argv, **kw):
-            return real(argv, **kw) if argv[0] == "tasklist" else mock.Mock(stdout="", returncode=0)
-
-        with mock.patch.object(workspace, "sessions", return_value={}), mock.patch.object(core, "run", run), \
-                redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
-            got = resume.rows()
-        return got, err.getvalue()
-
-    def test_recent_failed_and_running_come_from_the_records(self):
-        path = self.project()
-        # Oldest first: a failed run; a finished one; one still running (this test's own
-        # process, so the one real question asked is about a process that is there).
-        self.put("20260101-000000-000000-aaaaaaaaaaa1", self.record("20260101-000000-000000-aaaaaaaaaaa1", str(path), exit_code=3))
-        self.put("20260102-000000-000000-aaaaaaaaaaa2", self.record("20260102-000000-000000-aaaaaaaaaaa2", str(path)))
-        self.put("20260103-000000-000000-aaaaaaaaaaa3", self.record("20260103-000000-000000-aaaaaaaaaaa3", str(path),
-                                                                     status="running", exit_code=None, pid=os.getpid()))
-        got, err = self.rows()
-        row = next(r for r in got if r["path"] == str(path))
-        self.assertEqual((row["failed_run"], row["running"], row["opened"]),
-                         ("20260101-000000-000000-aaaaaaaaaaa1", ["20260103-000000-000000-aaaaaaaaaaa3"], "2026-01-03T00:00:00+00:00"))
-        self.assertEqual(err, "")
-
-    def test_a_record_it_cannot_read_is_passed_over_and_said(self):
-        path = self.project()
-        good = "20260105-000000-000000-aaaaaaaaaaa5"
-        self.put(good, self.record(good, str(path), started=7, pid=True, status="running"))
-        # The fifth names the project relative to where `ws resume` is started (the home
-        # here): never taken from there.
-        relative = os.path.relpath(path, self.home)
-        for n, cwd in ((1, None), (2, 42), (3, ""), (4, "/a\u0000b"), (6, relative)):
-            rid = f"2026010{n}-000000-000000-aaaaaaaaaaa{n}"
-            self.put(rid, self.record(rid, cwd, exit_code=9))
-        never = mock.Mock(side_effect=AssertionError("the system was asked"))
-        with mock.patch.object(history.os, "kill", never), contextlib.chdir(self.home):
-            got, err = self.rows()
-        row = next(r for r in got if r["path"] == str(path))
-        # The good record is read as it is: its start time that is not text says nothing,
-        # its pid that is not one makes it "not running" without a question, and the five
-        # records with no usable directory are none of its runs (none of their exit codes 9)
-        # and make no row of their own.
-        self.assertEqual((row["failed_run"], row["running"]), ("", []))
-        self.assertEqual([r["path"] for r in got], [str(path)])
-        self.assertEqual(sorted(line.split(":")[1].split()[-1] for line in err.splitlines()),
-                         [f"2026010{n}-000000-000000-aaaaaaaaaaa{n}" for n in (1, 2, 3, 4, 6)])
-        self.assertTrue(all("its directory (cwd) is not text naming one by its whole path" in line
-                            for line in err.splitlines()), err)
-
-
-class ResumeOpens(BinaryRecorder):
-    """`ws resume` opens a workspace in two ways, and both hand it to the ws binary (stage
-    2.4c: the Python that opened workspaces is gone). An explicit project is `ws open` with
-    that word; a row picked from the list is `ws open` of exactly the directory that row
-    names. Neither creates, attaches, changes directory or reads a preference here."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        os.environ["WS_OUT"] = str(self.root / "hand back")
-        os.environ["WS_SHELL"] = "nu"
-        self.projects = self.home / "projects"
-        self.dirs = {}
-        for name in ("repo", "with space", "café", "-dash"):
-            d = self.projects / name
-            (d / ".git").mkdir(parents=True)
-            (d / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
-            self.dirs[name] = d.resolve()
-        # A linked worktree of repo.
-        wt = self.projects / "repo-wt"
-        gd = self.dirs["repo"] / ".git" / "worktrees" / "wt"
-        gd.mkdir(parents=True)
-        wt.mkdir()
-        (wt / ".git").write_text(f"gitdir: {gd}\n")
-        (gd / "gitdir").write_text(f"{wt / '.git'}\n")
-        (gd / "HEAD").write_text("ref: refs/heads/wt\n")
-        self.dirs["worktree"] = wt.resolve()
-        # A directory in no repository, and one nested in a repository: each recorded as a
-        # workspace of its own (the registry is one of the places the list comes from).
-        plain = self.home / "plain" / "dir"
-        plain.mkdir(parents=True)
-        nested = self.dirs["repo"] / "nested" / "deep"
-        nested.mkdir(parents=True)
-        self.dirs["plain"], self.dirs["nested"] = plain.resolve(), nested.resolve()
-        self.write(self.root / "cfg/projects.toml", f'roots = ["{self.projects}"]\n')
-        entries = {workspace.describe(d).session: {"path": str(d), "opened": "2026-12-01T10:00:00+00:00"}
-                   for d in (self.dirs["plain"], self.dirs["nested"])}
-        self.write(self.state / "workspaces.json", json.dumps({"version": 1, "workspaces": entries}, indent=1) + "\n")
-        # Nothing of the machine's is asked anything: no zoxide, no session holder, no pueue.
-        for target, value in ((workspace, {"zoxide_dirs": lambda: [], "sessions": lambda: {}}),):
-            patcher = mock.patch.multiple(target, **value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def picking(self, ids, before=None):
-        """The list at a terminal, with a picker that answers `ids` (None: cancelled)."""
-        from wslib import ui
-
-        def fzf(lines, **kw):
-            self.offered = [line.split("\t", 1)[0] for line in lines]
-            if before:
-                before()
-            return None if ids is None else ui.Pick(list(ids))
-
-        real_which = core.which
-        return mock.patch.multiple(core, interactive=lambda: True,
-                                   which=lambda name: "/stand-in/fzf" if name == "fzf" else None if name in ("pueue", "zoxide", "hc", "zellij") else real_which(name)), \
-            mock.patch.object(ui, "fzf", side_effect=fzf)
-
-    def resume(self, argv, ids="unset", before=None, how=None):
-        self.calls.unlink(missing_ok=True)
-        how = how or self.started_by_the_binary
-        if ids == "unset":
-            with how():
-                return self.quietly_resume(argv)
-        a, b = self.picking(ids, before)
-        with how(), a, b:
-            return self.quietly_resume(argv)
-
-    def quietly_resume(self, argv):
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = resume.main(list(argv))
-        return rc, out.getvalue(), err.getvalue()
-
-    def argvs(self):
-        return [c["argv"] for c in self.seen()]
-
-    def test_an_explicit_project_is_ws_open_with_that_word(self):
-        # The word goes on whole, after `--`, with the two flags `ws resume` has; the
-        # binary's status comes back; one hand-off is counted; the shell's hand-back file
-        # and name are still in the environment the binary gets.
-        for argv, want in (
-            (["repo"], ["open", "--", "repo"]),
-            (["with space", "--cd"], ["open", "--cd", "--", "with space"]),
-            (["--tab", "café"], ["open", "--tab", "--", "café"]),
-            (["--cd", "--tab", str(self.dirs["nested"])], ["open", "--cd", "--tab", "--", str(self.dirs["nested"])]),
-            (["--cd", "--", "-dash"], ["open", "--cd", "--", "-dash"]),
-            (["two  spaces and a 'quote'"], ["open", "--", "two  spaces and a 'quote'"]),
-        ):
-            rc, out, err = self.resume(argv)
-            self.assertEqual((rc, out, err), (5, "", ""), argv)
-            self.assertEqual(self.seen(), [{"argv": want, "depth": "2", "out": str(self.root / "hand back"),
-                                            "shell": "nu", "self": None, "native": None}], argv)
-
-    def test_a_picked_row_opens_exactly_the_directory_it_names(self):
-        # Every kind of row: a repository, a linked worktree, names with a space, a letter
-        # that is not ASCII and a leading dash, a directory in no repository. The absolute
-        # path names each exactly, and goes after `--`.
-        for kind in ("repo", "worktree", "with space", "café", "-dash", "plain"):
-            d = self.dirs[kind]
-            rc, out, err = self.resume([], ids=[str(d)])
-            self.assertEqual((rc, err), (5, ""), kind)
-            self.assertIn(str(d), self.offered, kind)
-            self.assertEqual(self.argvs(), [["open", "--", str(d)]], kind)
-        # --cd and --tab go with it.
-        self.resume(["--cd", "--tab"], ids=[str(self.dirs["repo"])])
-        self.assertEqual(self.argvs(), [["open", "--cd", "--tab", "--", str(self.dirs["repo"])]])
-
-    def test_a_row_nested_in_another_worktree_is_opened_by_its_own_name_not_its_path(self):
-        # `ws open <path>` opens the worktree a path lies in, which here is `repo`, not the
-        # row. The row's own session name resolves to it and to nothing else, so that is the
-        # word: the directory opened is the one picked, not its enclosing repository.
-        nested = self.dirs["nested"]
-        name = workspace.describe(nested).session
-        self.assertEqual(workspace.resolve(str(nested), [])[0].path, self.dirs["repo"])
-        rc, out, err = self.resume(["--cd"], ids=[str(nested)])
-        self.assertEqual((rc, err), (5, ""))
-        self.assertEqual(self.argvs(), [["open", "--cd", "--", name]])
-        # ... and when that name would not resolve to it alone (another project is called
-        # exactly that), nothing is opened, and it is said: never the enclosing repository,
-        # never a search.
-        twin = self.projects / name
-        (twin / ".git").mkdir(parents=True)
-        rc, out, err = self.resume([], ids=[str(nested)])
-        self.assertEqual((rc, out), (1, ""))
-        self.assertIn(f"ws open has no word that names exactly {nested}", err)
-        self.assertIn("nothing was opened", err)
-        self.assertEqual(self.seen(), [])
-
-    def test_only_an_exact_unique_match_lets_a_name_stand_for_a_nested_row(self):
-        # The name is handed over only when exactly one discovered project answers to it by
-        # a label, a directory's name or a session name, and that one is the row. The general
-        # resolver is not asked: its partial matches, its "a directory of that name" and its
-        # zoxide lookup guess at a typed word, and cannot authorise this.
-        nested = self.dirs["nested"]
-        name = workspace.describe(nested).session
-        found = workspace.discover()
-        refuse = AssertionError("the general resolver was asked")
-        with mock.patch.object(workspace, "resolve", side_effect=refuse), mock.patch.object(core, "run", side_effect=refuse):
-            self.assertEqual(resume._word_for(nested), name)
-            self.assertEqual(resume._word_for(self.dirs["repo"]), str(self.dirs["repo"]))
-            # Not among what discovery finds: no name, whatever else could be found.
-            with mock.patch.object(workspace, "discover", return_value=[p for p in found if p.path != nested]):
-                self.assertIsNone(resume._word_for(nested))
-        # A partial match: one project whose label and path merely contain the name, and
-        # which leads to this very directory (a link to it). `resolve` would return it (its
-        # partial step), and it is this directory; it is not an exact match, so the name is
-        # not handed over.
-        link = self.projects / f"zz-{name}-zz"
-        link.symlink_to(nested, target_is_directory=True)
-        from types import SimpleNamespace
-        partial = SimpleNamespace(label=f"x {name} y", session="other-000000", path=link)
-        self.assertIs(workspace.resolve(name, [partial])[0], partial)
-        self.assertEqual(os.path.realpath(partial.path), str(nested))
-        with mock.patch.object(workspace, "discover", return_value=[partial]):
-            self.assertIsNone(resume._word_for(nested))
-        link.unlink()
-        # zoxide knows the directory, and discovery does not: `resolve` would take zoxide's
-        # answer (its last step); here zoxide is never asked, and there is no name.
-        zoxide = self.fake("zoxide", f'echo "{nested}"')
-        with mock.patch.object(workspace, "discover", return_value=[]), \
-                mock.patch.object(core, "which", side_effect=lambda tool: str(zoxide) if tool == "zoxide" else None):
-            with mock.patch.object(core, "run", side_effect=refuse):
-                self.assertIsNone(resume._word_for(nested))
-        # Two exact matches by different fields (another project's label, another's
-        # directory name) are each a collision.
-        for field in ("label", "dirname"):
-            twin = self.projects / (name if field == "dirname" else f"twin-{field}")
-            (twin / ".git").mkdir(parents=True)
-            other = workspace.describe(twin.resolve())
-            if field == "label":
-                other = mock.Mock(label=name.upper(), session="twin-000000", path=twin.resolve())
-            with mock.patch.object(workspace, "discover", return_value=[*found, other]):
-                self.assertIsNone(resume._word_for(nested), field)
-        # And through the whole route: nothing is handed over.
-        with mock.patch.object(workspace, "discover", return_value=[p for p in found if p.path != nested] + [workspace.describe(nested), other]):
-            rc, out, err = self.resume([], ids=[str(nested)])
-        self.assertEqual((rc, out), (1, ""))
-        self.assertIn("its own name is not one discovered project's alone", err)
-        self.assertEqual(self.seen(), [])
-
-    def test_a_cancelled_picker_opens_nothing(self):
-        rc, out, err = self.resume([], ids=None)
-        self.assertEqual((rc, out, err), (0, "", ""))
-        self.assertEqual(self.seen(), [])
-
-    def test_an_answer_that_is_not_an_offered_row_opens_nothing(self):
-        # Whatever the picker's output is taken to be, only a row that was offered is ever
-        # opened: not a path nobody was shown, not two rows, not an empty one, not a row's
-        # text with something added, not a word that `ws open` would search for.
-        elsewhere = self.home / "elsewhere"
-        (elsewhere / ".git").mkdir(parents=True)
-        for ids in ([str(elsewhere)], [str(self.dirs["repo"]), str(self.dirs["plain"])], [""], [str(self.dirs["repo"]) + "/"],
-                    ["repo"], ["--prefs"], [str(self.dirs["repo"]) + "\n" + str(elsewhere)], []):
-            rc, out, err = self.resume([], ids=ids)
-            self.assertEqual((rc, out), (1, ""), ids)
-            self.assertIn("is not one of the rows it was given; nothing was opened", err, ids)
-            self.assertEqual(self.seen(), [], ids)
-
-    def test_a_row_whose_directory_has_gone_is_not_taken_for_a_search_word(self):
-        # Removed between the list and the pick: `ws open <that path>` would look for
-        # projects whose path contains it. Nothing is handed over.
-        import shutil
-
-        gone = self.dirs["with space"]
-        rc, out, err = self.resume([], ids=[str(gone)], before=lambda: shutil.rmtree(gone))
-        self.assertEqual((rc, out), (1, ""))
-        self.assertIn(f"{gone} is no longer a directory; nothing was opened", err)
-        self.assertEqual(self.seen(), [])
-
-    def test_a_binary_too_old_for_open_is_refused_on_both_routes(self):
-        # 0.1.15 and earlier forward `resume` here and do not have `open`: nothing can open
-        # a workspace for them, and they are told how to get a binary that can. A pointer is
-        # there to show it is not used on their behalf.
-        self.a_pointer()
-        old = lambda: self.started_by_the_binary(native=LISTED_0_1_14)  # noqa: E731
-        for argv, ids in ((["repo", "--cd"], "unset"), ([], [str(self.dirs["repo"])])):
-            rc, out, err = self.resume(argv, ids=ids, how=old)
-            self.assertEqual((rc, out), (127, ""), argv)
-            self.assertIn(f"ws open is the ws program's now, and the one that started this ({self.binary}) is too old to have it: "
-                          "mise -C ~ run update brings it up to date", err)
-            self.assertEqual(self.seen(), [])
-
-    def test_a_shell_from_before_the_wrappers_reaches_the_active_binary_or_is_told_the_update(self):
-        # ws.py run by itself (no binary started it): the opening goes to this host's
-        # active binary, with its status; with none there it stops and names the update.
-        rc, out, err = self.resume(["repo"], how=self.started_by_nothing)
-        self.assertEqual(rc, 127)
-        self.assertIn("ws open is the ws program's now, and", err)
-        self.assertIn("is missing: mise -C ~ run update puts it back", err)
-        self.assertEqual(self.seen(), [])
-        self.a_pointer()
-        for argv, ids, want in ((["repo", "--tab"], "unset", ["open", "--tab", "--", "repo"]),
-                                ([], [str(self.dirs["plain"])], ["open", "--", str(self.dirs["plain"])])):
-            rc, out, err = self.resume(argv, ids=ids, how=self.started_by_nothing)
-            self.assertEqual((rc, err), (6, ""), argv)
-            self.assertEqual(self.seen(), [{"argv": want, "depth": "1", "out": str(self.root / "hand back"),
-                                            "shell": "nu", "self": None, "native": None}])
-
-    @needs_binary
-    def test_the_real_binary_opens_what_was_asked_for_and_what_was_picked(self):
-        # The same two routes with the ws binary itself in place of the recorder (the
-        # others show what it is handed; this shows what it then does with it): `--cd`, so
-        # nothing holds a session and all it does is record the workspace and hand the
-        # directory back. zoxide and mise are stand-ins that say nothing.
-        self.fake("zoxide", "exit 1")
-        self.fake("mise", "exit 0")
-        out = Path(os.environ["WS_OUT"])
-        real = lambda: mock.patch.multiple(core, BINARY=WS_BIN, BINARY_NATIVE=frozenset(LISTED_0_1_16), DEPTH=1)  # noqa: E731
-        opened = {}
-        for kind, argv, ids in (("with space", ["with space", "--cd"], "unset"),
-                                ("-dash", ["--cd", "--", "-dash"], "unset"),
-                                ("worktree", ["--cd"], [str(self.dirs["worktree"])]),
-                                ("plain", ["--cd"], [str(self.dirs["plain"])]),
-                                ("nested", ["--cd"], [str(self.dirs["nested"])])):
-            out.unlink(missing_ok=True)
-            rc, _, err = self.resume(argv, ids=ids, how=real)
-            self.assertEqual((rc, err), (0, ""), kind)
-            self.assertEqual(out.read_text(), f"cd\t{self.dirs[kind]}\n", kind)
-            opened[kind] = workspace.describe(self.dirs[kind]).session
-        # Each is recorded under its own name, for its own directory: the nested one as
-        # itself, not as the repository around it.
-        registry = workspace.load_registry()
-        for kind, session in opened.items():
-            self.assertEqual(registry[session]["path"], str(self.dirs[kind]), kind)
-        self.assertNotIn(workspace.describe(self.dirs["repo"]).session, registry)
-
-    def test_the_hand_off_count_still_bounds_it(self):
-        with self.started_by_the_binary(depth=core.MAX_DEPTH):
-            rc, out, err = self.quietly_resume(["repo"])
-        self.assertEqual((rc, out), (70, ""))
-        self.assertIn("refusing to hand a command over again", err)
-        self.assertEqual(self.seen(), [])
-
-    def test_listing_json_and_notes_are_this_programs_and_open_nothing(self):
-        note = resume.note_path(workspace.describe(self.dirs["plain"]))
-        with self.started_by_the_binary():
-            self.assertEqual(self.quietly_resume([str(self.dirs["plain"]), "--note", "look at the logs"])[0], 0)
-        self.assertEqual(note.read_text(), "look at the logs")
-        rc, out, err = self.resume(["--json"])
-        rows = json.loads(out)
-        self.assertEqual(rc, 0)
-        self.assertEqual({r["path"] for r in rows}, {str(d) for d in self.dirs.values()})
-        self.assertEqual(set(rows[0]), {"path", "label", "session", "branch", "dirty", "opened", "note", "failed_run", "running"})
-        by_path = {r["path"]: r for r in rows}
-        self.assertEqual(by_path[str(self.dirs["plain"])]["note"], "look at the logs")
-        self.assertEqual(by_path[str(self.dirs["worktree"])]["branch"], "wt")
-        # The list, not at a terminal: one line a project, its path first, then what is known.
-        real_which = core.which
-        with mock.patch.object(core, "which", side_effect=lambda name: None if name == "pueue" else real_which(name)):
-            rc, out, err = self.resume(["--list"])
-        lines = out.splitlines()
-        self.assertEqual((rc, len(lines)), (0, len(self.dirs)))
-        self.assertTrue(all("\t" in line for line in lines))
-        self.assertIn("look at the logs", next(line for line in lines if line.startswith(str(self.dirs["plain"]) + "\t")))
-        self.assertEqual(self.seen(), [], "listing or noting handed something to the binary")
-
-    def test_nothing_in_this_package_opens_a_workspace_any_more(self):
-        # The names that did are gone, and no source here holds the commands that create,
-        # type into, attach to or lay out a session, open a tab or edit the preferences.
-        for name in ("open_project", "_open_hc", "_fallback", "_pick", "_exec", "main", "preview", "inject", "layout_file",
-                     "kdl_str", "startup_commands", "project_tasks", "project_prefs", "ordered", "state_of",
-                     "PREFS_TEMPLATE", "DEFAULT_LAYOUT"):
-            self.assertFalse(hasattr(workspace, name), name)
-        self.assertFalse(hasattr(cli, "_open_parser"))
-        self.assertIn("open", core.PORTED)
-        for file in sorted((REPO / "scripts/ws/wslib").glob("*.py")):
-            text = file.read_text(encoding="utf-8")
-            for words in ('"attach"', '"send"', "--new-session-with-layout", "--create-background", "switch-session",
-                          '"spawn"', "new-tab", "--no-parent", "open_project", "_open_parser"):
-                self.assertNotIn(words, text, f"{file.name}: {words}")
-        # The two openings in resume.py are the hand-over, and there is one hand-over.
-        source = (REPO / "scripts/ws/wslib/resume.py").read_text(encoding="utf-8")
-        self.assertEqual(source.count("core.owned("), 1)
-        self.assertEqual(source.count("_open(["), 2)
-
-
-
-class Workflows(Scratch):
-    def test_service_worktrees_get_different_endpoints(self):
-        paths = [self.root / "project", self.root / "other"]
-        endpoints = []
-        for path in paths:
-            (path / ".git").mkdir(parents=True)
-            with mock.patch("pathlib.Path.cwd", return_value=path), mock.patch.object(core, "run") as run:
-                run.return_value.returncode = 0
-                workflows.main(["up", "-D"], command="services")
-            args = run.call_args.args[0]
-            self.assertEqual(args[:5], ["mise", "exec", "process-compose", "--", "process-compose"])
-            self.assertIn("--use-uds", args)
-            self.assertEqual(args[-2:], ["up", "-D"])
-            endpoints.append(args[args.index("--unix-socket") + 1])
-        self.assertNotEqual(*endpoints)
-
-    def test_debug_check_stops_when_recording_fails(self):
-        with mock.patch.object(core, "which", return_value="/usr/bin/rr"), mock.patch.object(core, "run") as run:
-            run.return_value.returncode = 2
-            self.assertEqual(workflows.main(["check"], command="debug"), 2)
-            self.assertEqual(run.call_count, 1)
-            self.assertEqual(run.call_args.args[0][:2], ["rr", "record"])
-
-    def test_resume_note_is_kept_for_the_project(self):
-        path = self.home / "projects" / "example"
-        (path / ".git").mkdir(parents=True)
-        with mock.patch.object(workspace, "discover", return_value=[workspace.describe(path)]):
-            self.assertEqual(resume.main([str(path), "--note", "Investigate the flaky test"]), 0)
-        self.assertIn("flaky", resume.note_path(workspace.describe(path)).read_text())
-        # The note also records the project as opened (the registry's writer, still here).
-        self.assertIn(workspace.describe(path).session, workspace.load_registry())
-
-
-class Backups(Scratch):
-    def configure_backup(self):
-        data = self.home / "notes with spaces"
-        data.mkdir()
-        self.write(core.config_dir() / "backup.toml",
-                   f'repository = "{self.root}/backup"\npaths = [{json.dumps(str(data))}]\nexclude = ["node_modules"]\n')
-        return data
-
-    def test_backup_requires_explicit_configuration(self):
-        for key in ("RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE"):
-            os.environ.pop(key, None)
-        with mock.patch.object(core, "run", side_effect=AssertionError("must not run restic")):
-            self.assertEqual(backup.main(["run"]), 2)
-
-    def test_backup_delegates_paths_and_failure_to_mise_restic(self):
-        path = self.configure_backup()
-        with mock.patch.object(core, "run") as run:
-            run.return_value.returncode = 3
-            self.assertEqual(backup.main(["run", "--dry-run"]), 3)
-        args = run.call_args.args[0]
-        self.assertEqual(args[:7], ["mise", "-C", str(self.home), "exec", "restic", "--", "restic"])
-        self.assertEqual(args[-6:], ["backup", "--dry-run", "--exclude", "node_modules", "--", str(path)])
-
-    def test_restore_refuses_nonempty_target(self):
-        self.configure_backup()
-        target = self.root / "restore"
-        self.write(target / "keep", "valuable")
-        with mock.patch.object(core, "run", side_effect=AssertionError("must not restore")):
-            self.assertEqual(backup.main(["restore", "latest", "--target", str(target)]), 2)
-        self.assertEqual((target / "keep").read_text(), "valuable")
-
-    def test_verify_uses_disposable_target_and_propagates_failure(self):
-        self.configure_backup()
-        with mock.patch.object(core, "run") as run:
-            run.return_value.returncode = 9
-            self.assertEqual(backup.main(["verify", "latest", "--include", "/notes"]), 9)
-        args = run.call_args.args[0]
-        self.assertIn("--verify", args)
-        self.assertIn("/notes", args)
-        self.assertFalse(Path(args[args.index("--target") + 1]).exists())
+# Until stage 2.6c this file also held the Python's own `resume`, `backup`, `services` and
+# `debug`, and what they read: `SurvivingHistory` (history.records and history.running, the
+# pid rule), `ResumeReadsRecords` (resume's rows from the run records), `ResumeOpens` (its two
+# openings handed to the binary), `Workflows` (services' endpoints, debug check, a resume
+# note) and `Backups`. That Python went at stage 2.6c, after 0.1.19 (all four native) was
+# deployed and accepted; each of their guarantees is held natively (crates/ws/tests:
+# resume_reference.rs, tools_reference.rs, identity_reference.rs, records_reference.rs,
+# workflows.rs and the native tests in each, against the records this Python wrote). What
+# stays here is the hand-over, which these commands now take like every other
+# (NativeDispatch).
 
 
 @unittest.skipUnless(shutil.which("pwsh"), "PowerShell not installed")
@@ -1232,9 +745,10 @@ class PowerShell(Scratch):
         self.profile = self.write(self.root / "profile.ps1", "\n".join(definitions))
         # This PC's active ws, where the profile looks for it: the ws binary when the suite has
         # one (WS_BIN; helpers.py tells it which Python and ws.py to forward to), else a
-        # stand-in that hands every command to this tree's ws.py, which is enough for what the
-        # Python serves (completion, help and open need the binary). mise is asked for no interpreter: a `which` would
-        # be answered with nothing.
+        # stand-in that hands every command to this tree's ws.py as a binary that lists
+        # nothing, which ws.py then refuses (it serves no command itself, from stage 2.6c): the
+        # tests that need an answer need the binary. mise is asked for no interpreter: a
+        # `which` would be answered with nothing.
         self.local = self.root / "local app data"
         self.pointer = self.local / "workstation/bin/ws.exe"
         if WS_BIN:

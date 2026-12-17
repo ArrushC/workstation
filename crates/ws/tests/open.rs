@@ -420,9 +420,10 @@ fn what_the_python_stops_on_or_carries_on_with_is_a_usage_error() {
 }
 
 /// What `ws open --prefs` writes for a first `projects.toml` is the Python's template,
-/// byte for byte: the record of it, now that the Python has none (stage 2.4c). The Python
-/// that is left (`ws resume`) still reads the file this makes, with a TOML 1.0 parser:
-/// `scripts/ws/tests/test_workspace.py` holds the same record to that.
+/// byte for byte: the record of it, now that the Python has none (stage 2.4c). Until stage
+/// 2.6c the Python's `ws resume` read the file this makes, with a TOML 1.0 parser; no Python
+/// reads it now, and `scripts/ws/tests/test_workspace.py` (`ShippedPreferencesAreToml10`)
+/// still holds the same record to TOML 1.0.
 #[test]
 fn the_preferences_template_is_the_pythons() {
     assert_eq!(ws::workspace::prefs::TEMPLATE, kept("prefs_template.toml"));
@@ -1233,32 +1234,227 @@ fn shapes(world: &World) {
     world.write("fake/hc.stdout", "{\"terminals\": []}\n");
 }
 
-/// The Python and the Rust, in one world: both only read it, one after the other, and the
-/// two find the same projects and give each the same session name (digits included) and
-/// label. The world is as it was afterwards.
+/// What each path asked about in `shapes` is named, as the Python named it: (the path under
+/// the world, its label, the label cleaned for a session name, folded for herdr-core, its
+/// branch, the directory under the world whose resolved path the six digits are of, Unix
+/// only). Until stage 2.6c these were asked of the Python's own `workspace` module at each
+/// run (`the_python_and_the_rust_give_the_same_paths_the_same_names`); its answers, at
+/// `43660d39`, are written out here, the digits apart: they are of the world's own path,
+/// new in every run, and are worked out here by the Python's rule (`digits_under`).
+const NAMED: &[(&str, &str, &str, &str, &str, &str, bool)] = &[
+    (
+        "home/projects/app",
+        "app",
+        "app",
+        "app",
+        "0123456789",
+        "home/projects/app",
+        false,
+    ),
+    (
+        "home/projects/group/app",
+        "app",
+        "app",
+        "app",
+        "main",
+        "home/projects/group/app",
+        false,
+    ),
+    (
+        "home/projects/with space",
+        "with space",
+        "with-space",
+        "with-space",
+        "main",
+        "home/projects/with space",
+        false,
+    ),
+    (
+        "home/projects/caf\u{e9} na\u{ef}ve",
+        "caf\u{e9} na\u{ef}ve",
+        "caf-na-ve",
+        "caf-na-ve",
+        "main",
+        "home/projects/caf\u{e9} na\u{ef}ve",
+        false,
+    ),
+    (
+        "home/projects/..weird--name!!",
+        "..weird--name!!",
+        "weird--name",
+        "weird--name",
+        "main",
+        "home/projects/..weird--name!!",
+        false,
+    ),
+    (
+        "home/projects/a-label-that-is-longer-than-twenty-four-characters",
+        "a-label-that-is-longer-than-twenty-four-characters",
+        "a-label-that-is-longer-t",
+        "a-label-that-is-longer-t",
+        "main",
+        "home/projects/a-label-that-is-longer-than-twenty-four-characters",
+        false,
+    ),
+    (
+        "home/projects/UPPER.Case_x",
+        "UPPER.Case_x",
+        "UPPER.Case_x",
+        "upper-case_x",
+        "main",
+        "home/projects/UPPER.Case_x",
+        false,
+    ),
+    (
+        "home/projects/main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "home/projects/main",
+        false,
+    ),
+    (
+        "home/projects/main-fix",
+        "main-main-fix",
+        "main-main-fix",
+        "main-main-fix",
+        "topic",
+        "home/projects/main-fix",
+        false,
+    ),
+    (
+        "elsewhere/main",
+        "main",
+        "main",
+        "main",
+        "topic",
+        "elsewhere/main",
+        false,
+    ),
+    // A path inside a project is that project.
+    (
+        "home/projects/app/does/not/exist",
+        "app",
+        "app",
+        "app",
+        "0123456789",
+        "home/projects/app",
+        false,
+    ),
+    // A path that is in no project, and not there: itself.
+    (
+        "nowhere", "nowhere", "nowhere", "nowhere", "", "nowhere", false,
+    ),
+    // A root reached through a link: the name is of where it leads.
+    (
+        "home/through/linked-project",
+        "linked-project",
+        "linked-project",
+        "linked-project",
+        "main",
+        "real/linked-project",
+        true,
+    ),
+    // A link that leads nowhere is followed all the same, as the Python followed it: the
+    // name is of where it points, and of what is asked for beyond it.
+    (
+        "home/dangling",
+        "dangling",
+        "dangling",
+        "dangling",
+        "",
+        "nowhere/at all",
+        true,
+    ),
+    (
+        "home/dangling/x",
+        "x",
+        "x",
+        "x",
+        "",
+        "nowhere/at all/x",
+        true,
+    ),
+    (
+        "home/dangling/..",
+        "..",
+        "project",
+        "project",
+        "",
+        "nowhere",
+        true,
+    ),
+];
+
+/// Of `NAMED`, what discovery finds in `shapes` (the Python's `discover`, until stage 2.6c):
+/// nine everywhere, and on Unix the one reached through a link. The directory whose name
+/// begins with a dot is not found by looking under a root: it is asked about by path.
+const FOUND: &[&str] = &[
+    "home/projects/app",
+    "home/projects/group/app",
+    "home/projects/with space",
+    "home/projects/caf\u{e9} na\u{ef}ve",
+    "home/projects/a-label-that-is-longer-than-twenty-four-characters",
+    "home/projects/UPPER.Case_x",
+    "home/projects/main",
+    "home/projects/main-fix",
+    "elsewhere/main",
+    "home/through/linked-project",
+];
+
+/// The six digits the Python's rule ends a session name with, for the directory `under` the
+/// world: the SHA-256 of its resolved path's text (the world's root, which is resolved
+/// already, and the parts under it, none a link), its first three bytes in hexadecimal.
+/// Worked out here, apart from `identity`.
+fn digits_under(world: &World, under: &str) -> String {
+    use sha2::Digest;
+    let separator = if cfg!(windows) { "\\" } else { "/" };
+    let text = format!(
+        "{}{separator}{}",
+        world.root.display(),
+        under.replace('/', separator)
+    );
+    sha2::Sha256::digest(text.as_bytes())[..3]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The Rust, in a world it only reads: it finds the projects the Python found and gives
+/// each path the name the Python gave it (label, session name with its digits, herdr-core's
+/// name, branch). The world is as it was afterwards. (Until stage 2.6c the Python was asked
+/// the same at each run: `NAMED`.)
 #[test]
-fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
-    let Some(python) = python() else { return };
+fn the_rust_gives_each_path_the_name_the_python_gave_it() {
     let world = World::build("open-identity", "both", &shapes);
     let before = world.binary_alone("zsh", &["--version"]).state;
-    // What the Python finds in this world, by its own discovery (which `ws resume` still
-    // uses): each project's session name, with its digits. The listing itself was the
-    // Python's until stage 2.4c and was compared whole here; its text and order are held
-    // by the records (`phase2.rs`, `open-ro-list-*`), and what is still asked live is
-    // that the two programs find the same projects and give each the same name.
-    let found = world.python_code(
-        &python,
-        "import sys, json; sys.path.insert(0, sys.argv[1])\n\
-         from wslib import workspace\n\
-         print(json.dumps(sorted([p.session, p.label] for p in workspace.discover())))\n",
-        &[],
-    );
-    assert_eq!(found.code, 0, "{found:#?}");
-    let found: Vec<(String, String)> = serde_json::from_str(&found.out).unwrap();
-    // (Nine everywhere, and on Unix the one reached through a link. The directory whose
-    // name begins with a dot is not found by looking under a root, here or by the
-    // Python: it is asked about by path below.)
-    assert!(found.len() >= if cfg!(unix) { 10 } else { 9 }, "{found:?}");
+    let here = |unix_only: bool| !unix_only || cfg!(unix);
+    let expected = |row: &(&str, &str, &str, &str, &str, &str, bool)| {
+        let digits = digits_under(&world, row.5);
+        [
+            row.1.to_string(),
+            format!("{}-{digits}", row.2),
+            format!("{}-{digits}", row.3),
+            row.4.to_string(),
+        ]
+    };
+    // What discovery finds: each project's session name, with its digits, and its label.
+    let found: Vec<(String, String)> = FOUND
+        .iter()
+        .map(|under| {
+            NAMED
+                .iter()
+                .find(|row| row.0 == *under)
+                .expect("a row of NAMED")
+        })
+        .filter(|row| here(row.6))
+        .map(|row| {
+            let [label, session, _, _] = expected(row);
+            (session, label)
+        })
+        .collect();
+    assert_eq!(found.len(), if cfg!(unix) { 10 } else { 9 }, "{found:?}");
     for form in ["--list", "--names"] {
         let ours = world.binary_alone("zsh", &["open", form]);
         assert!(!ours.calls.contains_key("python-trap"));
@@ -1291,54 +1487,13 @@ fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
         }
         assert_eq!(ours.state, before, "{form}: something was written");
     }
-    // And each name, asked of the Python's own function for each path: the label it is
-    // given, the digits, and what herdr-core is told.
-    let code = "import sys, json; sys.path.insert(0, sys.argv[1])\n\
-                from pathlib import Path\n\
-                from wslib import workspace\n\
-                out = []\n\
-                for p in sys.argv[2:]:\n\
-                \x20   proj = workspace.describe(workspace.toplevel(Path(p)) or Path(p))\n\
-                \x20   out.append([proj.label, proj.session, workspace.hc_name(proj.session), proj.branch])\n\
-                print(json.dumps(out))\n";
-    let mut paths: Vec<PathBuf> = [
-        "home/projects/app",
-        "home/projects/group/app",
-        "home/projects/with space",
-        "home/projects/caf\u{e9} na\u{ef}ve",
-        "home/projects/..weird--name!!",
-        "home/projects/a-label-that-is-longer-than-twenty-four-characters",
-        "home/projects/UPPER.Case_x",
-        "home/projects/main",
-        "home/projects/main-fix",
-        "elsewhere/main",
-        "home/projects/app/does/not/exist",
-        "nowhere",
-    ]
-    .iter()
-    .map(|path| world.root.join(path))
-    .collect();
-    if cfg!(unix) {
-        paths.push(world.root.join("home/through/linked-project"));
-        // A link that leads nowhere is followed all the same, as the Python follows it:
-        // the name is of where it points, and of what is asked for beyond it.
-        for path in ["home/dangling", "home/dangling/x", "home/dangling/.."] {
-            paths.push(world.root.join(path));
-        }
-    }
-    let asked: Vec<String> = paths
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect();
-    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
-    let theirs = world.python_code(&python, code, &asked);
-    assert_eq!(theirs.code, 0, "{theirs:#?}");
-    // (`python_code` puts `<ROOT>` for the world's path in what it prints: no path is
-    // printed here, only names.)
-    let theirs: Vec<Vec<String>> = serde_json::from_str(&theirs.out).unwrap();
-    assert_eq!(theirs.len(), paths.len());
-    for (path, theirs) in paths.iter().zip(&theirs) {
-        let project = match discover::toplevel_of_any(path) {
+    // And each name, for each path: the label it is given, the digits, what herdr-core is
+    // told, and the branch.
+    let rows: Vec<_> = NAMED.iter().filter(|row| here(row.6)).collect();
+    let mut sessions = Vec::new();
+    for row in &rows {
+        let path = world.root.join(row.0);
+        let project = match discover::toplevel_of_any(&path) {
             Some(top) => discover::describe(top),
             None => discover::describe(path.clone()),
         };
@@ -1349,7 +1504,7 @@ fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
             identity::hc_name(&session),
             project.branch.clone(),
         ];
-        assert_eq!(&ours[..], &theirs[..], "{}", path.display());
+        assert_eq!(ours, expected(row), "{}", path.display());
         // The shape that is the contract: a cleaned label of at most 24, `-`, six digits.
         let (label, digits) = session.rsplit_once('-').unwrap();
         assert!(
@@ -1360,34 +1515,38 @@ fn the_python_and_the_rust_give_the_same_paths_the_same_names() {
             digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()),
             "{session}"
         );
+        sessions.push((session, ours[0].clone()));
     }
     // Two directories of one name are two workspaces; a worktree named as its main one too.
-    assert_ne!(theirs[0][1], theirs[1][1]);
-    assert_ne!(theirs[7][1], theirs[9][1]);
+    assert_ne!(sessions[0].0, sessions[1].0);
+    assert_ne!(sessions[7].0, sessions[9].0);
     assert_eq!(
-        (theirs[8][0].as_str(), theirs[9][0].as_str()),
+        (sessions[8].1.as_str(), sessions[9].1.as_str()),
         ("main-main-fix", "main")
     );
 }
 
-/// Stage 2.4b, step 0: the forms of a local Windows path, asked of both. Measured first on
-/// a Windows 11 host with the released 0.1.15 (evidence, "Windows identity"), and held
-/// here in CI. What is asserted is what the boundary in the plan rests on:
+/// Stage 2.4b, step 0: the forms of a local Windows path. Measured first on a Windows 11
+/// host with the released 0.1.15 (evidence, "Windows identity"), and held here in CI. What
+/// is asserted is what the boundary in the plan rests on:
 ///
 /// - another case, forward slashes, a trailing separator, a path inside the project, and a
-///   junction to it all name the one workspace, in both programs;
+///   junction to it all name the one workspace;
 /// - a path asked for in the extended form (`\\?\C:\…`) is named differently from the same
-///   directory asked for plainly, in both programs alike: one directory, two names, which
-///   is why that form is refused before anything is written;
-/// - under 260 UTF-16 units the two agree, a name outside the BMP included.
+///   directory asked for plainly: one directory, two names, which is why that form is
+///   refused before anything is written;
+/// - under 260 UTF-16 units a name is the Python's rule's, a name outside the BMP included.
 ///
-/// At 260 units and beyond nothing is asserted: what the Python does there depends on the
-/// system's long-path setting (on the host measured, with it off, the two differed). Both
-/// answers are printed.
+/// Until stage 2.6c each form was also asked of the Python's `workspace` module, and the two
+/// programs were held to agree (they did, on every form asserted here). That module went
+/// with the Python's `ws resume`: the plain form and the forms under 260 units are now held
+/// to the Python's rule worked out here (the label cleaned, the SHA-256 of the resolved
+/// path's text). At 260 units and beyond nothing is asserted: what the Python did there
+/// depended on the system's long-path setting (on the host measured, with it off, the two
+/// differed). The names are printed.
 #[cfg(windows)]
 #[test]
-fn the_forms_of_a_local_windows_path_name_one_workspace_in_both() {
-    let Some(python) = python() else { return };
+fn the_forms_of_a_local_windows_path_name_one_workspace() {
     let world = World::build("open-identity", "windows-forms", &isolated);
     world.project("home/projects/alpha");
     std::fs::create_dir_all(world.root.join("home/projects/alpha/src")).unwrap();
@@ -1446,20 +1605,6 @@ fn the_forms_of_a_local_windows_path_name_one_workspace_in_both() {
             long(260, "\u{1f600}"),
         ),
     ];
-    let code = "import sys, json; sys.path.insert(0, sys.argv[1])\n\
-                from pathlib import Path\n\
-                from wslib import workspace\n\
-                out = []\n\
-                for p in sys.argv[2:]:\n\
-                \x20   try:\n\
-                \x20       out.append(workspace.describe(workspace.toplevel(Path(p)) or Path(p)).session)\n\
-                \x20   except Exception as e:\n\
-                \x20       out.append('!' + type(e).__name__)\n\
-                print(json.dumps(out))\n";
-    let asked: Vec<&str> = forms.iter().map(|(_, path)| path.as_str()).collect();
-    let theirs = world.python_code(&python, code, &asked);
-    assert_eq!(theirs.code, 0, "{theirs:#?}");
-    let theirs: Vec<String> = serde_json::from_str(&theirs.out).unwrap();
     let ours: Vec<String> = forms
         .iter()
         .map(|(_, path)| {
@@ -1471,40 +1616,61 @@ fn the_forms_of_a_local_windows_path_name_one_workspace_in_both() {
             identity::of(&project).unwrap_or_else(|why| format!("!{why}"))
         })
         .collect();
-    for (((what, path), theirs), ours) in forms.iter().zip(&theirs).zip(&ours) {
-        println!(
-            "{what} ({} units): the Python {theirs}, the Rust {ours}",
-            units(path)
-        );
+    for ((what, path), ours) in forms.iter().zip(&ours) {
+        println!("{what} ({} units): {ours}", units(path));
     }
-    // One workspace, whatever the spelling.
+    // The Python's rule for a directory asked for plainly (none of these is a link): its
+    // label cleaned (here only `c`s, and a character outside the BMP, which becomes a `-`
+    // and is then stripped), at most 24, and the SHA-256 of its path's text.
+    let by_the_rule = |path: &str| -> String {
+        use sha2::Digest;
+        let last = path
+            .rsplit('\\')
+            .next()
+            .unwrap()
+            .trim_end_matches('\u{1f600}');
+        let label: String = last.chars().take(24).collect();
+        let digits: String = sha2::Sha256::digest(path.as_bytes())[..3]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!(
+            "{}-{digits}",
+            if label.is_empty() { "project" } else { &label }
+        )
+    };
+    // One workspace, whatever the spelling, and the plain form's name is the rule's.
     for at in 1..8 {
-        assert_eq!(theirs[at], theirs[0], "the Python: {}", forms[at].0);
-        assert_eq!(ours[at], ours[0], "the Rust: {}", forms[at].0);
+        assert_eq!(ours[at], ours[0], "{}", forms[at].0);
     }
-    assert_eq!(ours[0], theirs[0]);
-    // The extended form: the same in both, and not the plain form's name.
-    assert_eq!(ours[8], theirs[8], "the extended form");
+    assert_eq!(
+        ours[0],
+        format!("alpha-{}", digits_under(&world, "home/projects/alpha"))
+    );
+    // The extended form: not the plain form's name.
+    assert!(!ours[8].starts_with('!'), "the extended form: {}", ours[8]);
     assert_ne!(
-        theirs[8], theirs[0],
+        ours[8], ours[0],
         "the extended form is named as the plain one"
     );
-    // Under 260 units the two agree.
-    assert_eq!(ours[9], theirs[9], "259 units");
+    // Under 260 units, the rule's.
+    assert_eq!(ours[9], by_the_rule(&forms[9].1), "259 units");
     assert_eq!(
-        ours[10], theirs[10],
+        ours[10],
+        by_the_rule(&forms[10].1),
         "258 units with a character outside the BMP"
     );
 }
 
 /// A name that is not UTF-8 (Unix): the digits are of the path's own bytes, which is what
-/// the Python hashes (it holds such a name with its bytes escaped and writes them back).
-/// The Python cannot print such a label, so it is asked for the name alone.
+/// the Python hashed (it held such a name with its bytes escaped and wrote them back).
+/// (Until stage 2.6c the Python's own `workspace` module was asked for the name too, and
+/// the two were held equal; it went with the Python's `ws resume`. What it answered is the
+/// rule held below: the label cleaned, the digits of the path's own bytes.)
 #[cfg(unix)]
 #[test]
 fn a_path_that_is_not_utf8_is_named_from_its_own_bytes() {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    let Some(python) = python() else { return };
     let world = World::build("open-identity", "bytes", &isolated);
     let odd = OsString::from_vec(b"caf\xe9-latin1".to_vec());
     let dir = world.root.join("home/projects").join(&odd);
@@ -1513,26 +1679,23 @@ fn a_path_that_is_not_utf8_is_named_from_its_own_bytes() {
         return;
     }
     std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-    let code = "import sys, os; sys.path.insert(0, sys.argv[1])\n\
-                from pathlib import Path\n\
-                from wslib import workspace\n\
-                root = Path(sys.argv[2])\n\
-                (name,) = [n for n in os.listdir(root) if n.startswith('caf')]\n\
-                print(workspace.describe(root / name).session)\n";
-    let parent = world.root.join("home/projects").display().to_string();
-    let theirs = world.python_code(&python, code, &[&parent]);
-    assert_eq!(theirs.code, 0, "{theirs:#?}");
     let ours = identity::of(&discover::describe(dir.clone())).unwrap();
-    assert_eq!(ours, theirs.out.trim());
     // (The byte that is no character is one `-`, and the `-` after it is kept.)
     assert!(ours.starts_with("caf--latin1-"), "{ours}");
-    // The digits are of those bytes and no others.
+    // The digits are of those bytes and no others: the whole name is the label and they.
     use sha2::Digest;
     let digest = sha2::Sha256::digest(dir.as_os_str().as_bytes());
     assert!(ours.ends_with(&format!(
         "{:02x}{:02x}{:02x}",
         digest[0], digest[1], digest[2]
     )));
+    assert_eq!(
+        ours,
+        format!(
+            "caf--latin1-{:02x}{:02x}{:02x}",
+            digest[0], digest[1], digest[2]
+        )
+    );
     // And the listing names it, with the label's bytes as they are, where the Python's
     // listing stops (it cannot print the label).
     let seen = world.binary_alone("zsh", &["open", "--list"]);
@@ -1668,13 +1831,75 @@ fn a_path_is_resolved_as_pythons_realpath_resolves_it() {
 
 // --- argument resolution -------------------------------------------------------------------
 
-/// A word resolved by the Rust and by the Python's `resolve`, over the same projects: an
-/// exact label, a directory name, a session name in any case, a part of a label or of a
-/// path, a word several match, a path, a path inside a project, what zoxide makes of it,
-/// and nothing.
+/// What the Python's `resolve` answered for each word `a_word_resolves_to_what_the_python_
+/// resolved_it_to` asks, over the projects of its world, at `43660d39` (it was asked live
+/// until stage 2.6c, when its `workspace` module went with its `ws resume`): one project
+/// (its path under the world, and its label), or the candidates (their paths under the
+/// world; the one reached through a link only where the world has it, on Unix).
+enum Answered {
+    One(&'static str, &'static str),
+    Among(&'static [&'static str]),
+}
+
+const RESOLVED: &[Answered] = &[
+    // main, MAIN
+    Answered::Among(&["elsewhere/main", "home/projects/main"]),
+    Answered::Among(&["elsewhere/main", "home/projects/main"]),
+    // main-fix, main-main-fix
+    Answered::One("home/projects/main-fix", "main-main-fix"),
+    Answered::One("home/projects/main-fix", "main-main-fix"),
+    // app
+    Answered::Among(&["home/projects/app", "home/projects/group/app"]),
+    // app's session name in capitals
+    Answered::One("home/projects/app", "app"),
+    // with space
+    Answered::One("home/projects/with space", "with space"),
+    // weird
+    Answered::Among(&[]),
+    // label-that-is-longer
+    Answered::One(
+        "home/projects/a-label-that-is-longer-than-twenty-four-characters",
+        "a-label-that-is-longer-than-twenty-four-characters",
+    ),
+    // caf
+    Answered::One("home/projects/caf\u{e9} na\u{ef}ve", "caf\u{e9} na\u{ef}ve"),
+    // group
+    Answered::One("home/projects/group/app", "app"),
+    // a
+    Answered::Among(&[
+        "elsewhere/main",
+        "home/projects/UPPER.Case_x",
+        "home/projects/a-label-that-is-longer-than-twenty-four-characters",
+        "home/projects/app",
+        "home/projects/caf\u{e9} na\u{ef}ve",
+        "home/projects/group/app",
+        "home/projects/main",
+        "home/projects/main-fix",
+        "home/projects/with space",
+        "real/linked-project",
+    ]),
+    // zzz-nothing
+    Answered::Among(&[]),
+    // deepword (zoxide's)
+    Answered::One("home/projects/app", "app"),
+    // the paths: a project, inside it, a plain directory, a marked one, nowhere
+    Answered::One("home/projects/app", "app"),
+    Answered::One("home/projects/app", "app"),
+    Answered::One("plain/dir", "dir"),
+    Answered::One("marked/dir", "dir"),
+    Answered::Among(&[]),
+    // ~/projects/main, ~/projects, ~nobody
+    Answered::One("home/projects/main", "main"),
+    Answered::One("home/projects", "projects"),
+    Answered::Among(&[]),
+];
+
+/// A word resolved by the Rust, over the projects it lists, as the Python's `resolve`
+/// resolved it (`RESOLVED`): an exact label, a directory name, a session name in any case,
+/// a part of a label or of a path, a word several match, a path, a path inside a project,
+/// what zoxide makes of it, and nothing.
 #[test]
-fn a_word_resolves_to_what_the_python_resolves_it_to() {
-    let Some(python) = python() else { return };
+fn a_word_resolves_to_what_the_python_resolved_it_to() {
     let setup = |world: &World| {
         shapes(world);
         std::fs::create_dir_all(world.root.join("home/projects/app/src")).unwrap();
@@ -1718,18 +1943,31 @@ fn a_word_resolves_to_what_the_python_resolves_it_to() {
         "~/projects".to_string(),
         "~nobody".to_string(),
     ];
-    let code = "import sys, json; sys.path.insert(0, sys.argv[1])\n\
-                from wslib import workspace\n\
-                projects = workspace.discover()\n\
-                out = []\n\
-                for word in sys.argv[2:]:\n\
-                \x20   one, among = workspace.resolve(word, projects)\n\
-                \x20   out.append(['one', str(one.path), one.label] if one else ['among', sorted(str(p.path) for p in among)])\n\
-                print(json.dumps(out))\n";
-    let words: Vec<&str> = asked.iter().map(String::as_str).collect();
-    let theirs = world.python_code(&python, code, &words);
-    assert_eq!(theirs.code, 0, "{theirs:#?}");
-    let theirs: Vec<serde_json::Value> = serde_json::from_str(&theirs.out).unwrap();
+    // The Python's answers, as `world.normalise` writes a path: the world's own path
+    // `<ROOT>`, and the rest as the system spells it.
+    assert_eq!(RESOLVED.len(), asked.len());
+    let under = |path: &str| {
+        if cfg!(windows) {
+            format!("{}\\{}", worlds::ROOT, path.replace('/', "\\"))
+        } else {
+            format!("{}/{path}", worlds::ROOT)
+        }
+    };
+    let theirs: Vec<serde_json::Value> = RESOLVED
+        .iter()
+        .map(|answered| match answered {
+            Answered::One(path, label) => serde_json::json!(["one", under(path), label]),
+            Answered::Among(paths) => {
+                let mut paths: Vec<String> = paths
+                    .iter()
+                    .filter(|path| cfg!(unix) || **path != "real/linked-project")
+                    .map(|path| under(path))
+                    .collect();
+                paths.sort();
+                serde_json::json!(["among", paths])
+            }
+        })
+        .collect();
 
     // The same projects for the Rust, described from the same directories (this process
     // has another home and PATH than the world: the home and zoxide are handed in).

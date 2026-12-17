@@ -1,24 +1,24 @@
 //! What `ws resume` did, on record (stage 2.6b, step 0), and the native `resume` (stage
 //! 2.6b, 0.1.19) held to it.
 //!
-//! **What was observed.** `resume` was the Python's (`scripts/ws/wslib/resume.py`), and a
-//! person reached it through the ws binary, which forwarded it. So each record was made by
-//! starting the ws binary this tree then built (its release inputs those of the released
-//! 0.1.18) in a closed world (`support/worlds.rs`), which forwarded `resume` to the world's
-//! own copy of the Python, as it does on a host. Where `resume` opens a workspace it hands
-//! `ws open` back to that same binary (`core.owned`), which opens natively: what the binary
-//! was asked, and what it did with the world's stand-ins, is part of the record. A few
-//! cases start the Python by itself, with no binary behind it (`through: the Python
-//! alone`).
+//! **What was observed.** `resume` was the Python's (`scripts/ws/wslib/resume.py`, removed
+//! at stage 2.6c), and a person reached it through the ws binary, which forwarded it. So
+//! each record was made by starting the ws binary this tree then built (its release inputs
+//! those of the released 0.1.18) in a closed world (`support/worlds.rs`), which forwarded
+//! `resume` to the world's own copy of the Python, as it did on a host. Where `resume` opened
+//! a workspace it handed `ws open` back to that same binary (`core.owned`), which opened
+//! natively: what the binary was asked, and what it did with the world's stand-ins, is part
+//! of the record. A few cases started the Python by itself, with no binary behind it
+//! (`through: the Python alone`).
 //!
-//! **How the Python's side is observed now** (`resume_does_as_its_records_say`): this
-//! tree's binary runs `resume` itself and forwards nothing, so the Python is started as the
-//! released 0.1.18 started it when it forwarded `resume` (`forwarded`: the interpreter, the
-//! script, the words, the binary's environment and the three hand-off variables 0.1.18
-//! added, `WS_SELF` naming this tree's binary, whose `ws open` the Python hands back to), or
-//! through the released 0.1.18 itself when `WS_REFERENCE_WS_0_1_18` names it (checked
-//! against its pinned SHA-256). Either way the records hold byte for byte; they are never
-//! rewritten.
+//! **The Python is gone** (stage 2.6c). From 0.1.19 to 2.6c the Python was started again at
+//! each run, as the released 0.1.18 started it when it forwarded `resume` (or through the
+//! released 0.1.18 itself), and held to its records byte for byte
+//! (`resume_does_as_its_records_say`); the parser record was asked of its parser again
+//! (`the_parser_record_is_what_the_python_says`). Both went with the Python, and with them
+//! the way to write the records: what they guarded (the records are the Python's, unchanged)
+//! is the digest (`the_records_are_the_ones_the_python_wrote`). The binary is held to every
+//! record as before.
 //!
 //! **The binary** (`the_binary_does_as_the_records_say`): every case is run again natively
 //! in a world of its own and held to its record (`as_held`, whose few rules are each the
@@ -37,7 +37,9 @@
 //! (`World::refuse_unless_isolated`, unchanged) refuses to start `resume` from any world
 //! that could reach the machine's programs, home, state or sessions, whether this tree's
 //! binary runs it, the Python is started as a forwarding binary started it, or the Python
-//! runs alone; on top of it, for this suite, the terminal's `COLUMNS` and `LINES` and
+//! runs alone (the Python that remains, `ws.py`, hands `resume` to a binary, and the guard
+//! holds for each of those command lines all the same); on top of it, for this suite, the
+//! terminal's `COLUMNS` and `LINES` and
 //! herdr-core's `HC_*` variables are not inherited, and on Windows a case refuses to start
 //! if a program it could start would be found in the starting program's directory or the
 //! system's, which are searched before `PATH`. The binary asks about a running record's
@@ -45,17 +47,18 @@
 //! allowed in a world it reads (`refuse_an_unowned_liveness_question`). No real session,
 //! terminal, picker, editor, registry, note or record of the machine's is touched.
 //!
-//! **The observation seam** (`support/resume_seam.py`), only for the cases that need it:
-//! the binary is told to start it in place of `ws.py` (`WS_FORWARD_SCRIPT`), and it runs the
-//! Python's own entry point after setting up at most these: a person at a terminal (the
-//! Python's one question "is a person there?"); its liveness question (`os.kill(pid, 0)` on
-//! Unix, `tasklist /FI "PID eq <pid>"` on Windows) watched, default-deny: the test's own
-//! process is asked of the system, a listed pid is answered by the test (simulated, and said
-//! so), and any other pid is refused unasked and fails the test; and steps made to the world
-//! between the picker's answer and its use (a directory moved away or replaced). (On Windows
-//! a stand-in `tasklist` on PATH would never be reached: CreateProcess looks in the system
-//! directory first, so the Python's question is intercepted inside it, before it starts
-//! anything.)
+//! **The observation seam** (`support/resume_seam.py`, removed with the Python at stage
+//! 2.6c), only for the cases that needed it: the binary was told to start it in place of
+//! `ws.py` (`WS_FORWARD_SCRIPT`), and it ran the Python's own entry point after setting up
+//! at most these: a person at a terminal (the Python's one question "is a person there?");
+//! its liveness question (`os.kill(pid, 0)` on Unix, `tasklist /FI "PID eq <pid>"` on
+//! Windows) watched, default-deny: the test's own process was asked of the system, a listed
+//! pid was answered by the test (simulated, and said so), and any other pid was refused
+//! unasked and failed the test; and steps made to the world between the picker's answer and
+//! its use (a directory moved away or replaced). Its sections of a record (what it answered
+//! or did, what was handed to the binary) are as they were observed. Natively the picker's
+//! stand-in makes the same steps (`natively`), and a person is the debug build's
+//! `WS_DEBUG_TTY`.
 //!
 //! **What a record holds** (`fixtures/phase2/resume_reference/<case>.snap`, and
 //! `.windows.snap` on Windows): the exit status, stdout and stderr as bytes, each
@@ -76,10 +79,12 @@
 //! changes said once here and not in each record: one added key in each row (`unverified`,
 //! L4) and `dirty` null where git's answer is unknown (5).
 //!
-//! The records are written only by `WS_BLESS_RESUME_REFERENCE=1`, from the Python, for the
-//! OS it runs on (Windows ones on a Windows runner), and are frozen by a digest once written
+//! The records were written only by `WS_BLESS_RESUME_REFERENCE=1`, from the Python, for the
+//! OS it ran on (Windows ones on a Windows runner), and frozen by a digest once written
 //! (`the_records_are_the_ones_the_python_wrote`). The parser record
-//! (`fixtures/phase2/resume_args.json`, `support/resume_args.py`) is held the same way.
+//! (`fixtures/phase2/resume_args.json`, written by `support/resume_args.py`, removed at
+//! 2.6c) is held the same way. Nothing writes either any more, and each record still begins
+//! with the lines its case says (`every_record_has_its_case`).
 
 #[path = "support/transcript.rs"]
 mod transcript;
@@ -94,9 +99,6 @@ use std::sync::OnceLock;
 
 use transcript::{Held, exact, mode_words, settle_interpreter};
 use worlds::{Content, World};
-
-const BLESS: &str = "WS_BLESS_RESUME_REFERENCE";
-const SEAM: &str = include_str!("support/resume_seam.py");
 
 #[derive(Clone, Copy, PartialEq)]
 enum On {
@@ -411,30 +413,15 @@ fn running(world: &World, n: u32, cwd: &str, pid: &str) {
     record(world, n, cwd, &over);
 }
 
-/// The Python started through the seam (`support/resume_seam.py`) in place of `ws.py`.
-fn seam(world: &World) {
-    world.write("work/resume_seam.py", SEAM);
-    env(
-        world,
-        &format!("WS_FORWARD_SCRIPT={}", native(world, "work/resume_seam.py")),
-    );
-}
+// Until stage 2.6c the setups that needed it started the Python through the observation
+// seam (`seam`, `support/resume_seam.py`), which also watched its liveness question
+// (`liveness`: the test's own pid asked of the system, the pids a case named answered by
+// the test). Both went with the Python; what the seam answered is in the records, and
+// natively the binary asks the system itself (`refuse_an_unowned_liveness_question`).
 
-/// The Python's liveness question watched, default-deny (`os.kill` on Unix, `tasklist` on
-/// Windows): the test's own pid asked of the system, these pids answered by the test.
-fn liveness(world: &World, simulated: &[(&str, &str)]) {
-    seam(world);
-    let mut text = format!("{} real\n", std::process::id());
-    for (pid, answer) in simulated {
-        text.push_str(&format!("{pid} {answer}\n"));
-    }
-    world.write("liveness", &text);
-}
-
-/// A person at a terminal, whose picker answers as `picks` says; the Python is told there is
-/// a person (through the seam), and so is the binary (`WS_DEBUG_TTY`, the debug build's).
+/// A person at a terminal, whose picker answers as `picks` says: the binary is told there is
+/// a person (`WS_DEBUG_TTY`, the debug build's).
 fn person(world: &World, picks: &[&str]) {
-    seam(world);
     world.person(picks, "");
 }
 
@@ -1011,14 +998,12 @@ fn running_jobs(world: &World) {
         &alpha,
         &[("status", "\"running\""), ("pid", "<absent>")],
     );
-    liveness(
-        world,
-        &[("4194305", "no-such-process"), ("4194306", "not-permitted")],
-    );
+    // (The seam answered the Python for 4194305, no such process, and 4194306, not
+    // permitted: the record says so.)
 }
 
 /// A running record whose liveness question ends in an error the Python does not expect
-/// (simulated: invalid argument).
+/// (simulated: invalid argument; the seam answered the Python for 4194307).
 fn running_indeterminate(world: &World) {
     projects(world);
     running(
@@ -1027,7 +1012,6 @@ fn running_indeterminate(world: &World) {
         &json_path(world, "home/projects/alpha"),
         "4194307",
     );
-    liveness(world, &[("4194307", "invalid")]);
 }
 
 // sessions -----------------------------------------------------------------------------------
@@ -1269,8 +1253,7 @@ fn note_notes_a_file(world: &World) {
 /// workspaces, and `ws open` hands a directory change back).
 fn openable(world: &World) {
     projects(world);
-    // (Through the seam, so that what `ws open` is handed is on record.)
-    seam(world);
+    // (The record was made through the seam, so that what `ws open` was handed is on it.)
     if cfg!(not(windows)) {
         hc(world, &[]);
     }
@@ -1292,7 +1275,6 @@ fn open_zoxide(world: &World) {
 /// zellij installed (and herdr-core not), with no session yet (Linux).
 fn open_with_zellij(world: &World) {
     projects(world);
-    seam(world);
     world.stand_in("zellij");
 }
 
@@ -1314,7 +1296,6 @@ fn open_in_wezterm(world: &World) {
 /// alpha's terminal is live and the registry has alpha's name for alpha's directory.
 fn open_attach(world: &World) {
     projects(world);
-    seam(world);
     let alpha = hc_name(world, "home/projects/alpha", "alpha");
     hc(world, &[(&alpha, "t3"), ("main", "t1")]);
     registry(
@@ -1483,7 +1464,6 @@ fn pick_linked_worktree(world: &World) {
 fn pick_without_fzf(world: &World) {
     rows_with_pueue(world);
     world.write("tty", "");
-    seam(world);
 }
 
 fn pick_list(world: &World) {
@@ -1746,7 +1726,8 @@ fn running_jobs_windows(world: &World) {
     ] {
         running(world, n, &alpha, value);
     }
-    liveness(world, &[("4194304", "no-such-process")]);
+    // (The seam answered the Python for 4194304, no such process: the record says so.
+    // Natively that record is left out on Windows, `native_setup`.)
 }
 
 /// A file the run finds closed (mode 000): closed only while `ws` runs, so that what the
@@ -2252,110 +2233,12 @@ fn refuse_a_program_found_before_path(case: &str, python: &Path) {
 #[cfg(not(windows))]
 fn refuse_a_program_found_before_path(_: &str, _: &Path) {}
 
-/// What the seam was set up to do in this world, said in the record.
-fn seam_said(case: &Case, world: &World) -> String {
-    if case.through != Through::Binary || !world.root.join("work/resume_seam.py").exists() {
-        return String::new();
-    }
-    let mut what = vec!["every hand-over to the binary written down"];
-    if world.root.join("tty").exists() {
-        what.push("a person at a terminal");
-    }
-    if world.root.join("liveness").exists() {
-        what.push("its liveness question watched (default-deny)");
-    }
-    if world.root.join("between").exists() {
-        what.push("steps between the pick and its use");
-    }
-    format!(
-        "# started through the seam (support/resume_seam.py): {}\n",
-        what.join("; ")
-    )
-}
-
-/// A running record of this host's would have the Python ask the system about its pid: only
-/// through the seam's default-deny watch.
-fn refuse_an_unwatched_liveness_question(case: &Case, world: &World) {
-    let runs = world.root.join("state/runs");
-    for entry in std::fs::read_dir(&runs).into_iter().flatten().flatten() {
-        let text = std::fs::read_to_string(entry.path().join("record.json")).unwrap_or_default();
-        if text.contains("\"running\"") {
-            // (The seam is started by the binary in place of ws.py: the Python started by
-            // itself, `.alone()`, never goes through it.)
-            assert!(
-                world.root.join("liveness").exists() && case.through == Through::Binary,
-                "{}: a running record without the seam's liveness watch",
-                case.name
-            );
-        }
-    }
-}
-
-/// Which side a case is observed on.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Side {
-    /// The Python, as the records were made: started as the released 0.1.18 started it when
-    /// it forwarded `resume` (`forwarded`), or by itself (`Through::Python`).
-    Python,
-    /// This tree's binary, which runs `resume` itself.
-    Native,
-}
-
-/// What the released 0.1.18 listed as its own when it handed a command to the Python
-/// (`cli::NATIVE` and `cli::ROUTES` of that release, in order): the `WS_NATIVE` the records
-/// were made with.
-const NATIVE_0_1_18: &str = "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions,health,open,runs,bench,backup,debug,services,palette,_preview,usage";
-
-/// The released 0.1.18, when `WS_REFERENCE_WS_0_1_18` names it: the binary the records
-/// were made through (this tree's at the time had its release inputs; release state
-/// `duplicate`), checked against its pinned SHA-256 (the release's, as
-/// `identity_reference.rs` pins it) before it is used.
-fn released_0_1_18() -> Option<PathBuf> {
-    const PINNED: &str = if cfg!(windows) {
-        "3eaa53879388b1d49b08428630a9be0dd6df98b44cc02fb81f4b25d45d904cfd"
-    } else {
-        "346bed2b41e674954d3447a56d648f6effef7b05318b176e9b3fbda5f6aff59d"
-    };
-    let named = std::env::var_os("WS_REFERENCE_WS_0_1_18").filter(|value| !value.is_empty())?;
-    let program = PathBuf::from(named);
-    let bytes = std::fs::read(&program)
-        .unwrap_or_else(|error| panic!("WS_REFERENCE_WS_0_1_18: {} ({error})", program.display()));
-    assert_eq!(
-        transcript::hex(&bytes),
-        PINNED,
-        "WS_REFERENCE_WS_0_1_18: {} is not the released 0.1.18 (its SHA-256 is not the pinned one)",
-        program.display()
-    );
-    Some(program)
-}
-
-/// How a record's Python is started now: as the released 0.1.18 started it when it
-/// forwarded `resume` (`forward::to_python` of that release: the interpreter, `ws.py` or the
-/// script `WS_FORWARD_SCRIPT` names, the words, the binary's environment with `WS_SELF` (the
-/// binary the Python hands `ws open` back to: this tree's, whose `open` is the release's),
-/// `WS_NATIVE` and `WS_DISPATCH_DEPTH` one more than it had, 1); or through the released
-/// 0.1.18 itself when `WS_REFERENCE_WS_0_1_18` names it.
-fn forwarded(world: &World, python: &Path, words: &[OsString]) -> Command {
-    if let Some(released) = released_0_1_18() {
-        return world.released_command(&released, python, "zsh", words);
-    }
-    let script = std::fs::read_to_string(world.root.join("env"))
-        .unwrap_or_default()
-        .lines()
-        .find_map(|line| line.strip_prefix("WS_FORWARD_SCRIPT=").map(PathBuf::from))
-        .unwrap_or_else(|| world.ws_py());
-    world.forwarded_command(
-        python,
-        "zsh",
-        &script,
-        words,
-        &[
-            ("WS_SELF", worlds::WS),
-            ("WS_NATIVE", NATIVE_0_1_18),
-            ("WS_DISPATCH_DEPTH", "1"),
-        ],
-    )
-}
+// Until stage 2.6c the Python was observed here too: started as the released 0.1.18 started
+// it when it forwarded `resume` (`forwarded`, with that release's `WS_NATIVE`, or the
+// released 0.1.18 itself when `WS_REFERENCE_WS_0_1_18` named it, checked by its SHA-256),
+// with what the seam was set up to do said in the record's head (`seam_said`), and a running
+// record of this host's refused unless the seam watched the Python's liveness question
+// (`refuse_an_unwatched_liveness_question`). All of it went with the Python.
 
 /// `ws <words>` run natively by this tree's binary in `world` (its Python the trap).
 fn native_command(world: &World, words: &[OsString]) -> Command {
@@ -2371,6 +2254,10 @@ fn native_command(world: &World, words: &[OsString]) -> Command {
 fn natively(case: &Case, world: &World) {
     if let Ok(steps) = std::fs::read_to_string(world.root.join("between")) {
         world.write("fake/fzf.between", &steps);
+        // Where the stand-in writes down the modes it changed (`work/restore`), which are
+        // given back as soon as `ws` returns (`given_back`). (Until stage 2.6c the seam's own
+        // file was there in every world that had steps, and so was this directory.)
+        std::fs::create_dir_all(world.root.join("work")).unwrap();
     }
     refuse_an_unowned_liveness_question(case, world);
 }
@@ -2419,7 +2306,9 @@ fn refuse_an_unowned_liveness_question(case: &Case, world: &World) {
     }
 }
 
-fn observe(case: &Case, side: Side) -> String {
+/// What this tree's binary does with a case, natively, as a transcript of the record's
+/// shape (its head says it is the binary's).
+fn observe(case: &Case) -> String {
     let python = python().expect("a Python");
     // (A world is named by the case's place in CASES, not its name: a case's name holds
     // words other cases look for, and the world's path is in what they search.)
@@ -2427,10 +2316,7 @@ fn observe(case: &Case, side: Side) -> String {
         .iter()
         .position(|each| std::ptr::eq(each, case))
         .expect("a case of CASES");
-    let world = match side {
-        Side::Python => World::build(&format!("r{at}"), "python", &case.setup),
-        Side::Native => World::build(&format!("n{at}"), "rust", &native_setup(case)),
-    };
+    let world = World::build(&format!("n{at}"), "rust", &native_setup(case));
     assert!(
         world.root.join("only-world-path").exists(),
         "{}: the machine's PATH must be kept out",
@@ -2440,22 +2326,15 @@ fn observe(case: &Case, side: Side) -> String {
     refuse_a_misleading_place(&world);
     // (Made before the world is looked at: the binary's command line puts the trap for a
     // Python in the world, which is then part of what was there before.)
-    if side == Side::Native {
-        natively(case, &world);
-        let _ = world.command("zsh", &[]);
-    } else {
-        refuse_an_unwatched_liveness_question(case, &world);
-    }
+    natively(case, &world);
+    let _ = world.command("zsh", &[]);
     let mut known = BTreeMap::new();
     digits_of(&world, &mut known);
     let live = std::process::id().to_string();
-    let mut out = match side {
-        Side::Python => header(case) + &seam_said(case, &world),
-        Side::Native => format!(
-            "# ws {}\n# through: the ws binary of this tree, natively\n",
-            shown_words(case.args)
-        ),
-    };
+    let mut out = format!(
+        "# ws {}\n# through: the ws binary of this tree, natively\n",
+        shown_words(case.args)
+    );
     for under in std::fs::read_to_string(world.root.join("work/close"))
         .unwrap_or_default()
         .lines()
@@ -2475,14 +2354,7 @@ fn observe(case: &Case, side: Side) -> String {
         let records = records_of(&world);
         let handed = hand_back(&world);
         let words = words(args, &world);
-        let mut command = match (side, case.through) {
-            (Side::Python, Through::Binary) => forwarded(&world, python, &words),
-            (Side::Python, Through::Python) => {
-                let plain: Vec<&str> = words.iter().map(|w| w.to_str().unwrap()).collect();
-                world.python_command(python, "zsh", &plain)
-            }
-            (Side::Native, _) => native_command(&world, &words),
-        };
+        let mut command = native_command(&world, &words);
         not_inherited(&mut command);
         world.refuse_unless_isolated(&command);
         refuse_a_program_found_before_path(case.name, python);
@@ -2520,7 +2392,7 @@ fn observe(case: &Case, side: Side) -> String {
         let mut part = |title: &str, body: String| out.push_str(&format!("--- {title}\n{body}"));
         if !output.stdout.is_empty() {
             let stdout = settle(&output.stdout);
-            if side == Side::Native && args.contains(&"--json") && output.status.success() {
+            if args.contains(&"--json") && output.status.success() {
                 // The decided addition, taken out after it is checked (`as_recorded`), and
                 // shown on its own when it holds anything.
                 let (recorded, unverified) = as_recorded(case.name, &stdout);
@@ -2677,94 +2549,18 @@ fn record_of(case: &Case) -> PathBuf {
     directory().join(format!("{}{suffix}", case.name))
 }
 
-fn blessing() -> bool {
-    std::env::var_os(BLESS).is_some_and(|value| value == "1")
-}
-
-/// Refuse what the records cannot be compared under: another Python than the ones they
-/// were checked with, root on Unix (a closed file stops nothing), a umask other than 022 or
-/// 002 (a mode would read otherwise).
-fn python_version(python: &Path) -> String {
-    let asked = Command::new(python)
-        .args([
-            "-I",
-            "-c",
-            "import sys; print('%d.%d' % sys.version_info[:2])",
-        ])
-        .output()
-        .expect("the Python starts");
-    String::from_utf8_lossy(&asked.stdout).trim().to_string()
-}
-
-fn refuse_an_unsupported_machine(python: &Path) {
-    let version = python_version(python);
-    let known: &[&str] = if cfg!(windows) {
-        &["3.13"]
-    } else {
-        &["3.13", "3.14"]
-    };
-    assert!(
-        known.contains(&version.as_str()),
-        "the records were checked under Python {known:?}; this is {version}"
-    );
-    #[cfg(unix)]
-    {
-        // SAFETY: a plain call with no arguments.
-        assert!(
-            unsafe { libc::geteuid() } != 0,
-            "run as an ordinary user: as root a closed file is no obstacle"
-        );
-        let mask = transcript::umask().unwrap_or(0o022);
-        assert!(
-            mask == 0o022 || mask == 0o002,
-            "the records were made with the umask 022 or 002; this is {mask:03o}"
-        );
-    }
-}
-
 // --- the tests ------------------------------------------------------------------------------
 
-/// Every case, run again and compared with its record (written instead under
-/// `WS_BLESS_RESUME_REFERENCE=1`).
-#[test]
-fn resume_does_as_its_records_say() {
-    let Some(python) = python() else {
-        return;
-    };
-    refuse_an_unsupported_machine(python);
-    let version = python_version(python);
-    let mut wrong = Vec::new();
-    for case in CASES.iter().filter(|case| here(case)) {
-        if !case.pinned.is_empty() && version != "3.14" {
-            assert!(!blessing(), "{}: written only by Python 3.14", case.name);
-            eprintln!(
-                "{}: not compared under Python {version} ({})",
-                case.name, case.pinned
-            );
-            continue;
-        }
-        let seen = observe(case, Side::Python);
-        let file = record_of(case);
-        if blessing() {
-            std::fs::create_dir_all(directory()).unwrap();
-            std::fs::write(&file, &seen).unwrap();
-            continue;
-        }
-        let kept = std::fs::read_to_string(&file)
-            .map(|text| text.replace("\r\n", "\n"))
-            .unwrap_or_else(|_| format!("(no record at {})\n", file.display()));
-        if kept != seen {
-            wrong.push(format!(
-                "{}:\n--- the record\n{kept}--- now\n{seen}",
-                case.name
-            ));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
+// Until stage 2.6c `resume_does_as_its_records_say` ran every case of this system through the
+// Python again (`observe` on the Python's side, under a Python the records were checked
+// with, as an ordinary user with the umask 022 or 002) and compared it with its record, or
+// wrote the records under `WS_BLESS_RESUME_REFERENCE=1`. It went with the Python: the records
+// are frozen (`the_records_are_the_ones_the_python_wrote`), and the binary is held to each
+// (`the_binary_does_as_the_records_say`).
 
-/// A record names a case, a case that runs here has its record, and every name is once
-/// for each system.
+/// A record names a case, a case that runs here has its record, every name is once for each
+/// system, and each record, of either system, begins with the lines its case says
+/// (`header`: the command, how it was observed, and its marks).
 #[test]
 fn every_record_has_its_case() {
     let mut names = BTreeSet::new();
@@ -2784,10 +2580,7 @@ fn every_record_has_its_case() {
             }
         }
     }
-    let Ok(entries) = std::fs::read_dir(directory()) else {
-        assert!(blessing(), "no records");
-        return;
-    };
+    let entries = std::fs::read_dir(directory()).expect("the records");
     for entry in entries.flatten() {
         let file = entry.file_name().to_string_lossy().into_owned();
         let windows = file.ends_with(".windows.snap");
@@ -2800,23 +2593,38 @@ fn every_record_has_its_case() {
             names.contains(&(name, system)),
             "{file}: no case of that name for that system"
         );
+        // (`running-jobs` is two cases, one for each system.)
+        let case = CASES
+            .iter()
+            .find(|case| {
+                case.name == name
+                    && match case.on {
+                        On::Both => true,
+                        On::Unix | On::Linux => !windows,
+                        On::Windows => windows,
+                    }
+            })
+            .expect("a case of that name for that system");
+        let kept = std::fs::read_to_string(entry.path())
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(
+            kept.starts_with(&header(case)),
+            "{file}: does not begin with its case's lines:\n{}",
+            header(case)
+        );
     }
-    if !blessing() {
-        for case in CASES.iter().filter(|case| here(case)) {
-            assert!(record_of(case).exists(), "{}: no record", case.name);
-        }
+    for case in CASES.iter().filter(|case| here(case)) {
+        assert!(record_of(case).exists(), "{}: no record", case.name);
     }
 }
 
 /// The records, frozen: what the Python wrote, held to a digest, so that none is changed,
-/// added or removed by accident (the parser record and the transcripts of both systems).
-/// A record holds no carriage return; a Windows checkout may put one before each line
-/// feed, and only that is undone, and only there.
+/// added or removed (the parser record and the transcripts of both systems). Nothing
+/// writes them any more (stage 2.6c). A record holds no carriage return; a Windows checkout
+/// may put one before each line feed, and only that is undone, and only there.
 #[test]
 fn the_records_are_the_ones_the_python_wrote() {
-    if blessing() {
-        return;
-    }
     let manifest = |files: Vec<PathBuf>| -> (usize, String) {
         let mut files = files;
         files.sort_by_key(|file| file.file_name().unwrap().to_os_string());
@@ -2866,78 +2674,12 @@ fn the_records_are_the_ones_the_python_wrote() {
     );
 }
 
-/// The parser record: what the Python's own parser of `resume` answers for each command
-/// line (`support/resume_args.py`), compared with the Python at hand. What a line parses to
-/// and its exit status are compared under any Python; the words argparse prints (usage,
-/// help, errors) change between Python versions and are compared only under the Python that
-/// wrote the record (3.14, the pinned one; CI's is another). Written instead under
-/// `WS_BLESS_RESUME_REFERENCE=1`, by that Python only.
-#[test]
-fn the_parser_record_is_what_the_python_says() {
-    const PINNED: &str = "3.14";
-    let Some(python) = python() else {
-        return;
-    };
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let made = Command::new(python)
-        .args(["-I", "-B"])
-        .arg(tests.join("support/resume_args.py"))
-        .arg(worlds::repo().join("scripts").join("ws"))
-        .env_remove("COLUMNS")
-        .env_remove("LINES")
-        .output()
-        .expect("the Python starts");
-    assert!(made.status.success(), "{made:?}");
-    let now_text = String::from_utf8(made.stdout)
-        .unwrap()
-        .replace("\r\n", "\n");
-    let now: serde_json::Value = serde_json::from_str(&now_text).unwrap();
-    let file = tests.join("fixtures/phase2/resume_args.json");
-    if blessing() {
-        assert_eq!(
-            now["python"], PINNED,
-            "the parser record is written only by Python {PINNED}"
-        );
-        std::fs::write(&file, &now_text).unwrap();
-        return;
-    }
-    let kept_text = std::fs::read_to_string(&file)
-        .unwrap()
-        .replace("\r\n", "\n");
-    if now["python"] == PINNED {
-        assert!(
-            kept_text == now_text,
-            "the parser record differs from what Python {PINNED} says now"
-        );
-        return;
-    }
-    let kept: serde_json::Value = serde_json::from_str(&kept_text).unwrap();
-    let outcome = |record: &serde_json::Value, case: &serde_json::Value| {
-        let found = &record["outcomes"][case[2].as_u64().unwrap() as usize];
-        match found.get("parsed") {
-            Some(parsed) => format!("parsed {parsed}"),
-            None => format!("exit {}", found["exit"]),
-        }
-    };
-    let (kept_cases, now_cases) = (
-        kept["cases"].as_array().unwrap(),
-        now["cases"].as_array().unwrap(),
-    );
-    assert_eq!(kept_cases.len(), now_cases.len());
-    let mut wrong = Vec::new();
-    for (k, n) in kept_cases.iter().zip(now_cases) {
-        assert_eq!((&k[0], &k[1]), (&n[0], &n[1]), "the command lines differ");
-        let (was, is) = (outcome(&kept, k), outcome(&now, n));
-        if was != is {
-            wrong.push(format!("{} {}: recorded {was}, now {is}", k[0], k[1]));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    eprintln!(
-        "compared what each line parses to and its exit status; the words only under Python {PINNED} (this is {})",
-        now["python"]
-    );
-}
+// Until stage 2.6c `the_parser_record_is_what_the_python_says` had the Python's own parser of
+// `resume` answer every command line again (`support/resume_args.py`) and compared it with the
+// record (the words only under the pinned 3.14), or wrote it under
+// `WS_BLESS_RESUME_REFERENCE=1`. Both went with the Python; the record is held to its digest
+// above, and the binary's parser to every line of it
+// (`the_binary_reads_every_command_line_as_the_record_says`).
 
 /// The parser record is whole: its form, and every case naming an outcome it holds.
 #[test]
@@ -2961,54 +2703,14 @@ fn the_parser_record_is_whole() {
     }
 }
 
-/// The seam is default-deny: a liveness question about a pid it was not told of is refused
-/// without the system being asked, and the test that met it fails (`os.kill` on Unix,
-/// `tasklist` on Windows).
-#[test]
-fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
-    let Some(python) = python() else {
-        return;
-    };
-    let world = World::build("seam-refuses", "python", &|world: &World| {
-        projects(world);
-        running(
-            world,
-            1,
-            &json_path(world, "home/projects/alpha"),
-            "4194309",
-        );
-        liveness(world, &[]);
-    });
-    let _leaving = Leaving(&world);
-    // (The Python as the released 0.1.18 started it: this tree's binary runs `resume`
-    // itself.)
-    let mut command = forwarded(
-        &world,
-        python,
-        &[OsString::from("resume"), OsString::from("--json")],
-    );
-    not_inherited(&mut command);
-    world.refuse_unless_isolated(&command);
-    refuse_a_program_found_before_path("seam-refuses", python);
-    let output = Held::start(command, None, false).finish("seam-refuses");
-    assert!(!output.status.success());
-    let question = if cfg!(windows) {
-        "tasklist /FI PID eq 4194309 /FO CSV /NH"
-    } else {
-        "os.kill(4194309, 0)"
-    };
-    let refused = std::fs::read_to_string(world.root.join("work/seam-refused")).unwrap();
-    assert_eq!(refused, format!("{question}\n"));
-    let asked = std::fs::read_to_string(world.root.join("fake/liveness.asked")).unwrap();
-    assert_eq!(
-        asked,
-        format!("{question}: refused by the seam: the system was not asked\n")
-    );
-}
+// Until stage 2.6c `the_seam_refuses_a_question_about_a_process_that_is_not_the_tests` held
+// the observation seam to its default-deny (a liveness question about a pid it was not told
+// of refused without the system being asked). The seam went with the Python it watched.
 
 /// `resume` is not started from a world that could reach the machine's programs: the guard
 /// holds for the binary (which runs it natively), for the Python as a forwarding binary
-/// started it, for the released 0.1.18's command line, and for the Python alone.
+/// started it, for the released 0.1.18's command line, and for the Python alone. (The Python
+/// that remains, `ws.py`, hands `resume` to a binary; its command lines are held all the same.)
 #[test]
 fn resume_is_not_started_from_a_world_that_is_not_closed_off() {
     let Some(python) = python() else {
@@ -3996,12 +3698,12 @@ fn held_as_recorded(case: &Case) -> bool {
 /// must hold nothing but where `running-jobs` says.
 #[test]
 fn the_binary_does_as_the_records_say() {
-    if python().is_none() || blessing() {
+    if python().is_none() {
         return;
     }
     let mut wrong = Vec::new();
     for case in CASES.iter().filter(|case| here(case)) {
-        let ours = observe(case, Side::Native);
+        let ours = observe(case);
         let record = std::fs::read_to_string(record_of(case))
             .map(|text| text.replace("\r\n", "\n"))
             .unwrap_or_else(|_| format!("(no record at {})\n", record_of(case).display()));

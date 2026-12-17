@@ -9,12 +9,15 @@
 //! - The look before the replacement: another writer arriving after the replacement was
 //!   prepared is seen, everything is done again on a fresh read, and after three tries it
 //!   fails without replacing anything.
-//! - Several writers at once, Rust and Python, in processes of their own.
+//! - Several writers at once, in processes of their own. (Until stage 2.6c a Rust writer
+//!   was also raced against the Python's `remember`, and each read what the other wrote;
+//!   that writer and reader went with the Python's `ws resume`, and no Python writes or
+//!   reads the registry any more. What the Python wrote is still read here, from its record.)
 //! - The Windows boundary for an identity, as text.
 //!
 //! Every file is in a scratch directory of the test's own; no workspace is opened and no
-//! tool is started. The writers that are processes are this test's (`wsstore`, and the
-//! Python's `remember` by itself), each waited for under a limit and ended by its handle.
+//! tool is started. The writers that are processes are this test's (`wsstore`), each waited
+//! for under a limit and ended by its handle.
 
 #[path = "support/worlds.rs"]
 mod worlds;
@@ -24,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use worlds::{World, python};
+use worlds::World;
 use ws::workspace::identity::{self, Drive};
 use ws::workspace::registry::{self, Found};
 
@@ -608,7 +611,7 @@ fn after_a_round(file: &Path) -> (Vec<String>, usize) {
         Some(Some("/seed")),
         "the earlier entry is gone"
     );
-    // What the Rust reads, the Python's reader reads: it is strict JSON.
+    // Strict JSON, whatever reads it (the Python's reader did, until stage 2.6c).
     let text = std::fs::read_to_string(file).unwrap();
     serde_json::from_str::<serde_json::Value>(&text).unwrap();
     let names: Vec<String> = registry
@@ -673,128 +676,6 @@ fn rust_writers(at_once: usize, rounds: usize) {
          the same instant), {gave_up} gave up after three tries"
     );
     assert!(recorded > 0);
-}
-
-/// One Rust writer and one Python writer at the same moment (the Python's `remember` by
-/// itself, in the test's own state directory). The Python looks at nothing before it
-/// replaces: a Rust entry can be lost to it, and is counted. Held: the file is whole and
-/// read by both, and the earlier entry stays.
-#[test]
-fn a_rust_writer_and_a_python_writer_at_the_same_moment() {
-    let Some(python) = python() else {
-        eprintln!("no Python: the mixed writers were not run");
-        return;
-    };
-    let (world, file) = scratch("mixed-writers");
-    let project = world.root.join("home").join("p");
-    std::fs::create_dir_all(&project).unwrap();
-    let one = "import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; \
-               from wslib import workspace; workspace.remember(workspace.describe(Path(sys.argv[2])))";
-    let (mut rust_lost, mut python_lost, mut rust_gave_up, mut python_failed) = (0, 0, 0, 0);
-    let rounds = 25;
-    for round in 0..rounds {
-        std::fs::write(&file, SEED).unwrap();
-        let spawn_python = || {
-            Command::new(&python)
-                .arg("-c")
-                .arg(one)
-                .arg(world.ws_py().parent().unwrap())
-                .arg(&project)
-                .env("WS_STATE_DIR", file.parent().unwrap())
-                .env("HOME", world.home())
-                .env("USERPROFILE", world.home())
-                .env("PYTHONDONTWRITEBYTECODE", "1")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap()
-        };
-        // Who starts first alternates.
-        let (rust, py) = if round % 2 == 0 {
-            let rust = rust_writer(&file, 1);
-            (rust, spawn_python())
-        } else {
-            let py = spawn_python();
-            (rust_writer(&file, 1), py)
-        };
-        let (rust_ok, rust_err) = finish(rust);
-        let (python_ok, python_err) = finish(py);
-        if !rust_ok {
-            assert!(rust_err.contains("kept being changed"), "{rust_err}");
-            rust_gave_up += 1;
-        }
-        if !python_ok {
-            // (On Windows the Python's replace can be refused: step 0's measurement.)
-            if cfg!(unix) {
-                panic!("{python_err}");
-            }
-            python_failed += 1;
-        }
-        let (names, temporary) = after_a_round(&file);
-        if cfg!(unix) {
-            assert_eq!(temporary, 0);
-        }
-        for stray in left_in(file.parent().unwrap()) {
-            if stray.contains(".ws-tmp-") {
-                std::fs::remove_file(file.parent().unwrap().join(stray)).unwrap();
-            }
-        }
-        let has = |prefix: &str| names.iter().any(|name| name.starts_with(prefix));
-        if rust_ok && !has("rust1-") {
-            rust_lost += 1;
-        }
-        if python_ok && !has("p-") {
-            python_lost += 1;
-        }
-    }
-    println!(
-        "registry: one Rust and one Python writer at once, {rounds} rounds: the Rust's \
-         entry lost {rust_lost} (to the Python, which replaces without looking), the \
-         Python's lost {python_lost} (the Rust's check-to-rename instant), the Rust gave up \
-         {rust_gave_up}, the Python failed {python_failed}"
-    );
-}
-
-/// A file the Python wrote is read by the Rust and the reverse, entry for entry.
-#[test]
-fn each_reads_what_the_other_wrote() {
-    let Some(python) = python() else { return };
-    let (world, file) = scratch("both-ways");
-    record(&file, "rust-0a1b2c", "/r/caf\u{e9} \u{1f600}").unwrap();
-    let project = world.root.join("home").join("p");
-    std::fs::create_dir_all(&project).unwrap();
-    let one = "import sys, json; sys.path.insert(0, sys.argv[1]); from pathlib import Path; \
-               from wslib import workspace; workspace.remember(workspace.describe(Path(sys.argv[2]))); \
-               print(json.dumps(workspace.load_registry()))";
-    let out = Command::new(&python)
-        .arg("-c")
-        .arg(one)
-        .arg(world.ws_py().parent().unwrap())
-        .arg(&project)
-        .env("WS_STATE_DIR", file.parent().unwrap())
-        .env("HOME", world.home())
-        .env("USERPROFILE", world.home())
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let theirs: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(theirs["rust-0a1b2c"]["path"], "/r/caf\u{e9} \u{1f600}");
-    assert_eq!(theirs["rust-0a1b2c"]["opened"], WHEN);
-    let registry = registry::load(&file).unwrap().unwrap();
-    let names: Vec<&str> = registry.names().collect();
-    assert_eq!(names.len(), 2);
-    assert_eq!(names[0], "rust-0a1b2c");
-    assert!(names[1].starts_with("p-"));
-    // And the Rust writes over the Python's file without changing the Python's entry.
-    let before = std::fs::read_to_string(&file).unwrap();
-    record(&file, "rust-0a1b2c", "/r/caf\u{e9} \u{1f600}").unwrap();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
 }
 
 /// The boundary for a Windows path's identity, as text (the same on every system).
