@@ -8832,7 +8832,7 @@ In the surviving production Python (`ws.py`, `wslib/`): no mention of `workspace
 `registry`, `remember`, `state_dir`, `WS_STATE_DIR` or `atomic_write`; no file-writing call
 (`open(`, `write_text`, `write_bytes`, `os.replace`, `os.rename`, `shutil`, `json.dump`,
 `mkdir`, `tempfile`, `os.open`, `fdopen`: the one match is `subprocess.Popen` of the binary);
-its imports are `os`, `sys`, `datetime`, `signal`, `subprocess`, `pathlib` and its own two
+its imports are `os`, `sys`, `signal`, `subprocess`, `pathlib` and its own two
 modules; the one process it can start is the binary. In the whole repository no Python names
 `workspaces.json` but a test's comment. So `registry.rs` is the only writer left: the
 prerequisite for 2.6d's lock. `registry.rs`, locking and the schema are not changed here.
