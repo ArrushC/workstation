@@ -407,10 +407,11 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   nothing to hold and returns at once (plan 2.6 C); a binary that still forwards (0.1.18 and older) is
   refused by it, since 2.6c, for each of the four it forwards (0.1.18: `resume`; 0.1.17: all four).
   The binary reads TOML 1.1; no Python reads
-  `projects.toml` since 2.6c (the Python's `ws resume` read it with a 1.0 parser), and what we ship for
+  `projects.toml` since 2.6c (the Python's `ws resume` read it with a 1.0 parser). What we ship for
   it (the `--prefs` template, the README example) is still held to TOML 1.0
-  (`ShippedPreferencesAreToml10`). From 0.1.19 the binary forwards nothing (`FORWARDED` is empty;
-  `forward.rs` stays until 2.7, tested through the debug-only `WS_DEBUG_FORWARD=<cmd>`).
+  (`ShippedPreferencesAreToml10`), now as an independent check that the shipped examples are valid,
+  portable TOML (the owner's decision on #251), never as a limit on a person's own file. From
+  0.1.19 the binary forwards nothing (`FORWARDED` is empty; `forward.rs` stays until 2.7, tested through the debug-only `WS_DEBUG_FORWARD=<cmd>`).
   `backup`, `services` and `debug` are native from 0.1.18 (`crates/ws/src/workflows/`: the tool
   started through `core::delegate`, never in a kill-on-close job; a temporary directory a
   `core::owned::OwnedDir`, removed only after the tool has ended), held to the Python's records

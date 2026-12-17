@@ -27,11 +27,13 @@ class ShippedPreferencesAreToml10(unittest.TestCase):
     """What the repository gives a person for projects.toml reads with a TOML 1.0 parser
     (Python's tomllib).
 
-    The ws binary reads TOML 1.1 (0.1.12 on) and writes the template (`ws open --prefs`,
-    native from 0.1.16). Until stage 2.6c the Python's `ws resume` read the same file with
-    tomllib, a TOML 1.0 parser, so the template and the README's example had to be files both
-    read. No Python reads the file now; the shipped files are still held to TOML 1.0, which a
-    TOML 1.1 reader reads alike. The template is read here from the record of it
+    Its purpose (the owner's decision on #251): an independent check, by a parser that is not
+    ws's, that the configuration examples we ship are valid and portable TOML, readable by any
+    TOML 1.0 or 1.1 reader. It is no longer compatibility with a production reader: until
+    stage 2.6c the Python's `ws resume` read the file with tomllib, and no Python reads it now.
+    It holds only what is shipped (the `ws open --prefs` template and the README's example);
+    it puts no TOML 1.0 limit on a person's own projects.toml, which the ws binary reads as
+    TOML 1.1 (0.1.12 on). The template is read here from the record of it
     (crates/ws/tests/fixtures/phase2/prefs_template.toml), which the binary's own template is
     held equal to (crates/ws/tests/open.rs).
     """

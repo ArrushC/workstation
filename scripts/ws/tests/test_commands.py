@@ -47,9 +47,12 @@ class Commands(Scratch):
 
 DELETED = ("apply", "reconcile", "baseline", "dotfiles", "diffs", "commands", "palette", "catalog", "runs", "bench",
            "resume", "backup", "workflows", "workspace", "history", "ui")
-# What core.py had for the commands that went at stage 2.6c, and nothing that stays uses.
+# What core.py had for the commands that went at stage 2.6c, and nothing that stays uses;
+# and the three it had kept with no caller at all (`read_bytes`, `stamp`, `OS`), removed by the
+# owner's decision on #251.
 CORE_DELETED = ("WS_DIR", "home", "repo", "state_dir", "config_dir", "expand", "tilde", "which", "run", "mise_argv",
-                "atomic_write", "private_dir", "now_iso", "color_on", "paint", "interactive", "shell_join")
+                "atomic_write", "private_dir", "now_iso", "color_on", "paint", "interactive", "shell_join",
+                "read_bytes", "stamp", "OS")
 # What the binary of each release listed as its own when it started this program (WS_NATIVE).
 COMMANDS_0_1_13 = ("edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions")
 LISTED_0_1_14 = (*COMMANDS_0_1_13, "health", "palette", "_preview", "usage")

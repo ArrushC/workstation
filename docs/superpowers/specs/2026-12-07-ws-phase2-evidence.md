@@ -8776,11 +8776,11 @@ tests' embedded Python included) before anything was deleted.
 | `wslib/history.py` | 67 | gone | `root`, `records`, `pid_of`, `running` | `resume` |
 | `wslib/ui.py` | 87 | gone | `fzf`, `Pick`, `edit`, `editor_argv`, `choose` (no caller) | `resume`, `backup` |
 | `wslib/cli.py` | 89 | 82 | the `services`/`debug` branch and the `resume`/`backup` branch (with their dynamic import) removed; `route`, `SUBCOMMANDS`, `COMPLETED`, `ROUTES` name for name, the one hand-over | `ws.py` |
-| `wslib/core.py` | 339 | 198 | 17 helpers removed (below); the four in `PORTED` | `cli` |
+| `wslib/core.py` | 339 | 184 | 20 helpers removed (below); the four in `PORTED` | `cli` |
 | `wslib/__init__.py`, `ws.py` | 1, 33 | 2, 34 | docstrings | |
 
 Production Python, files and lines: `ws.py` and nine `wslib` files, 1,262 lines, before; `ws.py`
-and three `wslib` files (`__init__`, `cli`, `core`), 316 lines, after (`wslib` 1,229 to 282).
+and three `wslib` files (`__init__`, `cli`, `core`), 302 lines, after (`wslib` 1,229 to 268).
 
 `core.py` helpers removed, each with the callers that went with the modules (and no retained
 production or test code calling it, checked by `rg` of `core.<name>` and of the tests' patches):
@@ -8796,12 +8796,13 @@ production or test code calling it, checked by `rg` of `core.<name>` and of the 
 | `mise_argv` | `backup` |
 | `atomic_write`, `private_dir`, `now_iso` | `backup`, `resume`, `workflows`, `workspace.remember` |
 | `paint`, `color_on`, `interactive`, `shell_join` | `ui`, `resume` (and the test harness's `AT_A_TERMINAL`, removed with it) |
+| `read_bytes`, `stamp`, `OS` (and the `datetime` import only `stamp` used) | none: no caller before this stage either; removed by the owner's decision on #251 |
 
 Kept, each with who calls it: `BINARY`, `BINARY_NATIVE`, `DEPTH` (from the environment;
 `cli`, `owned`, `native`); `PORTED` (`cli`, `scripts/lib/ws-ported.sh`, the binary's gate);
 `UPDATE`, `MAX_DEPTH`, `IS_WINDOWS`; `pointer` (`native`); `owned` (`cli`, the only hand-over);
-`native` and the interrupt hold (`owned`); `die`. Left as they were: `read_bytes`, `stamp` and
-`OS`, which had no caller before this stage either (as 2.5c left `ui.choose`): for the owner.
+`native` and the interrupt hold (`owned`); `die`. `test_commands.py`'s `CORE_DELETED` names all
+twenty removed helpers and fails if any comes back.
 
 ### What the bridge still does
 
@@ -8850,7 +8851,7 @@ guarantee is accounted for:
 | `resume_reference.rs` `the_seam_refuses_a_question_about_a_process_that_is_not_the_tests` | the removed replay's harness; natively `refuse_an_unowned_liveness_question` guards every world |
 | `tools_reference.rs` `the_python_does_as_its_records_say` (196 records) and `the_parser_record_is_what_the_python_says` (11,080 lines, `support/tools_args.py`) | removed with their generator and bless path; the digest and the binary to every record and line (`workflows.rs`); added: the same header check |
 | `identity_reference.rs`: the Python's `resume --json` and `history.running` table, run through a seam, their sections held byte for byte | the Python readers are no longer started; exactly their four sections (`=== the Python: …`) are set aside when the binary's output is compared, every other byte held as before; the records' digest unchanged. The null-identity case's assertion about the Python's table went with it; the binary's `unknown`, the released binaries' readings and the finished record are still asserted |
-| `records_reference.rs` `a_record_either_writes_the_other_reads_alike` (the Python's `history.records` against `runs list --json`) | `a_record_the_python_wrote_is_listed_with_the_binarys_alike`: the listing of a record in the Python's form and two the binary wrote held, byte for byte, to what the deleted reader gave, built from the store itself (every `record.json` named for its directory, newest first, each as on disk, in the Python's `indent=2` layout): all three records, their members and their order. (`core::json`'s reader and writer, on both sides here, are held to the Python's own bytes by `the_store_reads_and_writes_the_bytes_record_as_recorded` and the `list-json` records) |
+| `records_reference.rs` `a_record_either_writes_the_other_reads_alike` (the Python's `history.records` against `runs list --json`) | `a_record_the_python_wrote_is_listed_with_the_binarys_alike`: the listing of a record in the Python's form and two the binary wrote held, byte for byte, to what the deleted reader gave, computed by an independent oracle: the test's isolated Python (`-I -B`) and its standard library's `json`, reading the scratch store's `record.json` files by the deleted reader's rules (every one named for its directory, newest first, each as on disk) and writing them in its `indent=2` layout; nothing of `wslib` imported or restored. All three records, their members and their order; line endings normalised as before. The comparison is shown to fail on members in another order, a member left out, a changed value, another indentation and no layout |
 | `records_reference.rs` `on_windows_liveness_is_what_the_systems_tasklist_says` (the Python's Windows `history.running`) | removed; the binary's Windows liveness by `identity_reference.rs`'s Windows cases and `records::live` |
 | `open_reference.rs` `the_registry_record_is_what_the_python_writes` (`support/registry_reference.py --check`) | removed with the script; the record's digest, and `registry.rs` holds the binary's writer to all 24 cases |
 | `open_reference.rs` `the_fixtures_names_are_the_pythons_and_not_only_the_rusts` and `open.rs`'s three tests that asked the Python's `workspace` module live (`discover`, `describe`, `toplevel`, `hc_name`, `resolve`) | held to the Python's answers at `43660d39`, written into the tests and said to be so (captured from the old tests before the removal); a session name's six digits worked out in the test by the Python's rule (SHA-256 of the resolved path), independent of `identity`; the same listing, label, session, fold, branch, shape and distinctness assertions; the Windows spelling test likewise |
@@ -8874,7 +8875,7 @@ new ones, 84 kept (7 of them changed). Removed, and what holds each:
 | `Backups` (4) | `tools_reference` `backup-*`; native `a_replaced_temporary_directory_is_kept_said_and_fails_the_check` |
 | `test_workspace` `Identity`, `Workspaces` (5), `RegistryWriters` | `identity.rs`, `open.rs` and `open_reference.rs` names and resolution, `complete-open-*`, `open-ro-list-*`, `word-*`, `mux-*`, `resume_reference` `sessions-*`, `worktrees-odd`; `registry.rs` `rust_writers_at_the_same_moment` |
 
-Replaced: the dispatch tests now say the four are the binary's (`test_resume_backup_services_and_debug_are_never_served_by_this_program`: 0.1.18, 0.1.17 and 0.1.13 refused, 0.1.18's three handed back, no pointer 127, a pointer handed to at depth 1; `test_resume_backup_debug_and_services_go_back_to_a_binary_that_runs_them`); `test_nothing_in_this_package_opens_a_workspace` (exactly one hand-over, in `cli.py`); the old wrappers send the four to the binary (nine command lines, their boundaries, the shell's name, the status, `--cd`); the real-binary wrapper test reaches the binary for a command whose Python is gone. Kept because they test what remains: the bridge's interrupt, exit-status, depth and environment tests, `ThroughTheBinary`, `test_fzf.py`, `test_mise.py`, `test_hook_tasks.py`, the wrapper tests, `OpenKeepsItsPromisesToTheShell` and `ShippedPreferencesAreToml10` (no Python reads `projects.toml` now; kept, for the owner). No assertion was weakened, no comparison relaxed and no skip added; the CI suites still fail on any skip.
+Replaced: the dispatch tests now say the four are the binary's (`test_resume_backup_services_and_debug_are_never_served_by_this_program`: 0.1.18, 0.1.17 and 0.1.13 refused, 0.1.18's three handed back, no pointer 127, a pointer handed to at depth 1; `test_resume_backup_debug_and_services_go_back_to_a_binary_that_runs_them`); `test_nothing_in_this_package_opens_a_workspace` (exactly one hand-over, in `cli.py`); the old wrappers send the four to the binary (nine command lines, their boundaries, the shell's name, the status, `--cd`); the real-binary wrapper test reaches the binary for a command whose Python is gone. Kept because they test what remains: the bridge's interrupt, exit-status, depth and environment tests, `ThroughTheBinary`, `test_fzf.py`, `test_mise.py`, `test_hook_tasks.py`, the wrapper tests, `OpenKeepsItsPromisesToTheShell` and `ShippedPreferencesAreToml10` (no Python reads `projects.toml` now; kept by the owner's decision on #251 as an independent check, by a parser that is not ws's, that the shipped examples are valid, portable TOML; it limits nothing a person writes, the binary reading TOML 1.1). No assertion was weakened, no comparison relaxed and no skip added; the CI suites still fail on any skip.
 
 Rust tests: 659 before and 650 after (12 names gone: 9 removed, 3 renamed and converted; 7
 converted in place; 2 strengthened; on Windows 1 removed and 1 converted).
@@ -8940,7 +8941,7 @@ terms but for one test.
 | `CLAUDE.md`: a binary that still forwards is refused "for every one of the four" | for each of the four it forwards (0.1.18: `resume`; 0.1.17: all four) |
 | README: "Comparing with the Python (while both exist)" described live comparisons no longer made | rewritten: the binary held to the Python's records, the reference sets held to digests, the bridge checked |
 | The released-binary script compared only standard output and status for `--help` (so its 127 cases showed little), and passed no empty word in its completion cases (unquoted) | standard error compared too; the words passed one by one, the empty word included; 40 of 40 |
-| Questions: `core.read_bytes`, `stamp`, `OS` kept with no caller; `ShippedPreferencesAreToml10` kept | for the owner (below) |
+| Questions: `core.read_bytes`, `stamp`, `OS` kept with no caller; `ShippedPreferencesAreToml10` kept | decided by the owner (below) |
 
 The same reviewer looked again at the resolution (`32dbd9f8`): the must-fix sound (it ran the
 test: the listing is held to the store's three records, their members and their order, byte
@@ -8951,11 +8952,28 @@ One should-fix, taken: this section's table still described the test as first co
 taken: the plain `ws.py --help` case now compares standard error too. The released-binary
 checks were run again on `32dbd9f8`'s tree: 40 of 40.
 
-### Open, for the owner
+### The owner's decisions on #251 (2026-12-17)
 
-- `core.read_bytes`, `core.stamp`, `core.OS`: no caller before this stage either; left, as 2.5c
-  left `ui.choose`. Removed only on the owner's word.
-- `ShippedPreferencesAreToml10`: kept; no Python reads `projects.toml` now (README says so).
-- Comments in `crates/ws/src` that still name the Python (`core.run`, `core.tilde`,
-  `history.py`): left, `crates/ws/src` being a release input; for a later release.
-- The merge decision on #251. Not begun: 2.6d, registry locking, 2.7, 2.8.
+The owner accepted the cleanup, the mapping, the released-binary checks, the review and the CI,
+subject to four corrections, all made:
+
+- `core.read_bytes`, `core.stamp` and `core.OS` removed, with the `datetime` import only `stamp`
+  used. `IS_WINDOWS` and every helper the bridge needs kept. Production Python is now 302 lines
+  (`core.py` 184); `CORE_DELETED` names all twenty removed helpers.
+- `ShippedPreferencesAreToml10` kept, its purpose now independent validation and portability of
+  the shipped examples (the README example and the `--prefs` template), not compatibility with
+  a Python reader, which no longer exists. The binary reads TOML 1.1, and nothing limits a
+  person's own `projects.toml` to TOML 1.0: the test's docstring, the README and `CLAUDE.md` say so.
+- `a_record_the_python_wrote_is_listed_with_the_binarys_alike` holds the listing to an
+  independent oracle: the test's isolated Python and its standard library's `json`, reading the
+  scratch store by the deleted reader's rules (the table above). The test belongs to the harness
+  alone; no framework or dependency added. Its mutation checks (order, a missing member, a
+  changed value, two layouts) each fail the comparison.
+- The comments in `crates/ws/src` that still name the Python (`core.run`, `core.tilde`,
+  `history.py`) stay as they are: `crates/ws/src` is a release input, and no release is made for
+  comments. They are for the next release that changes that code (0.1.20 or 0.2.0).
+
+After the corrections: `cargo test -p ws` 650 passed, 0 failed (the oracle test among them);
+clippy clean for Linux and `x86_64-pc-windows-msvc`; `scripts/ws-suites.sh` through the released
+0.1.19, Python 89 and Nushell 56, nothing skipped. Merge approved by the owner once these and
+the final CI pass. Not begun: 2.6d (registry locking), 2.7, 2.8.

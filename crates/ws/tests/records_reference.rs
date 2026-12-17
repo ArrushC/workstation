@@ -3850,12 +3850,12 @@ fn members_as_written(ours: &str, members: &[(String, Found)]) -> Result<usize, 
 
 /// A record the Python wrote is read by the binary as one of its own: over a store holding
 /// one record in the Python's form and two the binary writes, `runs list --json` gives all
-/// three, the Python's member for member as it is on disk, in the Python's JSON layout.
-/// (Until stage 2.6c the Python's reader, `history.records`, which its `ws resume` read
-/// through, was also asked and held to give the same bytes; it went with its `resume`.)
+/// three, the Python's member for member as it is on disk, and the whole listing byte for byte
+/// as the Python's reader (`history.records`, which its `ws resume` read through, gone with it
+/// at stage 2.6c) gave it: written by an oracle of the test's own, the standard library's
+/// `json` following that reader's rules, independent of ws's JSON code.
 #[test]
 fn a_record_the_python_wrote_is_listed_with_the_binarys_alike() {
-    use ws::core::json;
     let Some(facts) = facts() else { return };
     // A record as the Python wrote it (the case's own template), and two the binary writes.
     fn both(world: &World) {
@@ -3911,38 +3911,70 @@ fn a_record_the_python_wrote_is_listed_with_the_binarys_alike() {
         [&on_disk],
         "the Python's record is not listed as written"
     );
-    // What the Python's reader gave (`history.records`, until stage 2.6c: every
-    // `record.json` whose `id` is its directory's name, newest first by that name, each as it
-    // is on disk, printed with `json.dumps(…, indent=2)`), built here from the store itself:
-    // the listing is held to those very bytes, the three records' contents, members and order.
-    let runs = world.root.join("state/runs");
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&runs)
+    // What the Python's reader gave (`history.records`, until stage 2.6c), from an oracle
+    // independent of ws's own JSON code (the owner's decision on #251): the test's isolated
+    // Python and its standard library's `json`, following that reader's rules, written out
+    // here (no wslib module): every `*/record.json` of the store, the paths sorted newest
+    // first, each a JSON object whose `id` is its directory's name (one that cannot be read
+    // passed over), the list printed with `json.dumps(…, indent=2)`. The store's path is its
+    // one argument. The listing is held to those very bytes: the three records' contents,
+    // their members, their order and the layout. (Line endings: `\r\n` read as `\n` on both
+    // sides, as the records do.)
+    const ORACLE: &str = r#"import json, pathlib, sys
+result = []
+for path in sorted(pathlib.Path(sys.argv[1]).glob("*/record.json"), reverse=True):
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and doc.get("id") == path.parent.name:
+            result.append(doc)
+    except (OSError, ValueError):
+        continue
+print(json.dumps(result, indent=2))
+"#;
+    let oracle = Command::new(&facts.python)
+        .args(["-I", "-B", "-c", ORACLE])
+        .arg(world.root.join("state/runs"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the test's Python starts");
+    assert!(oracle.status.success(), "{oracle:?}");
+    let expected = String::from_utf8(oracle.stdout)
         .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    dirs.sort();
-    dirs.reverse();
-    let mut docs = Vec::new();
-    for dir in &dirs {
-        let text = std::fs::read_to_string(dir.join("record.json"))
-            .unwrap()
-            .replace("\r\n", "\n");
-        let doc = json::read(text.trim_end_matches('\n')).unwrap();
-        let name = dir.file_name().unwrap().to_str().unwrap();
-        assert!(
-            matches!(&doc, json::Json::Object(_))
-                && doc.get("id").and_then(json::Json::as_str) == Some(name),
-            "{dir:?} holds no record named for it"
-        );
-        docs.push(doc);
-    }
-    assert_eq!(docs.len(), 3);
-    let expected = json::write_indented(&json::Json::Array(docs), 2).unwrap();
+        .replace("\r\n", "\n");
     let text = String::from_utf8_lossy(&listed.stdout).replace("\r\n", "\n");
     assert_eq!(
         text, expected,
-        "the listing is not the store's records, newest first, in the Python's layout"
+        "the listing is not the store's records as the Python's reader gave them"
     );
+    // The comparison fails on each kind of difference a faulty listing could have: the
+    // members of a record in another order, one left out, a value changed, another layout.
+    let members: Vec<usize> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("    \"") && line.ends_with(','))
+        .map(|(at, _)| at)
+        .collect();
+    assert!(members.len() >= 2 && members[1] == members[0] + 1, "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    let joined = |lines: &[&str]| lines.join("\n") + "\n";
+    let mut reordered = lines.clone();
+    reordered.swap(members[0], members[1]);
+    let mut missing = lines.clone();
+    missing.remove(members[0]);
+    let mutants = [
+        ("members in another order", joined(&reordered)),
+        ("a member left out", joined(&missing)),
+        (
+            "a value changed",
+            text.replacen("\"from the python\"", "\"from the Python\"", 1),
+        ),
+        ("another layout", text.replace("\n  ", "\n    ")),
+        ("no layout", serde_json::to_string(&ours).unwrap() + "\n"),
+    ];
+    for (what, mutant) in &mutants {
+        assert_ne!(mutant, &text, "{what}: the mutant is not one");
+        assert_ne!(mutant, &expected, "{what}: the comparison would not see it");
+    }
     // The binary's records carry its supervisor's identity (from 0.1.19), right after `pid`;
     // the Python's record has none.
     for record in ours.as_array().unwrap() {

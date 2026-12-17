@@ -533,7 +533,7 @@ startup = { editor = "nvim .", run = "mise run dev" }   # opt-in; pane name = co
 suspended = true                                        # startup commands wait for Enter
 ```
 
-`ws` reads the file as TOML 1.1 (completion from 0.1.12, `ws open` from 0.1.16, `ws resume` from 0.1.19), and nothing reads it with a TOML 1.0 parser any more: a shell still running `ws.py` once did, through the Python's own `ws resume`, which is gone (it reported a file it could not read and ignored it). The example above keeps to TOML 1.0 (an inline table on one line, no trailing comma), which a 1.1 reader reads alike.
+`ws` reads the file as TOML 1.1 (completion from 0.1.12, `ws open` from 0.1.16, `ws resume` from 0.1.19), and nothing reads it with a TOML 1.0 parser any more: a shell still running `ws.py` once did, through the Python's own `ws resume`, which is gone (it reported a file it could not read and ignored it). Your own file may use TOML 1.1. The example above, and the file `ws open --prefs` writes, keep to TOML 1.0 (an inline table on one line, no trailing comma) so that any TOML reader, 1.0 or 1.1, reads them alike; a test checks them with a parser that is not ws's.
 
 Startup commands come only from this file or `--run`, never from the project, and run only when a session is created. Nothing a project carries is executed by `ws open`. The picker previews each project's branch, worktree, session state, preferences and mise tasks.
 

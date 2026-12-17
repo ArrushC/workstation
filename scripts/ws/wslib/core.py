@@ -9,7 +9,6 @@ for it with an interrupt left to it, its exit status, and what to say when none 
 
 from __future__ import annotations
 
-import datetime as _dt
 import os
 import signal
 import subprocess
@@ -17,19 +16,6 @@ import sys
 from pathlib import Path
 
 IS_WINDOWS = os.name == "nt"
-OS = "windows" if IS_WINDOWS else "linux"
-
-
-# (`read_bytes`, `stamp` and `OS` had no caller before stage 2.6c either: left as they were.)
-def read_bytes(path: Path) -> bytes | None:
-    try:
-        return path.read_bytes()
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
-        return None
-
-
-def stamp() -> str:
-    return _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 # The ws binary that started this program, and how many hand-offs led here. Taken out of the
