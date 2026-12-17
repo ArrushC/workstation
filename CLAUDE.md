@@ -405,7 +405,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   still forwards, or hands over a route it does not have, is refused (`checkrepo::forwarding_target`);
   releases before it read only `SUBCOMMANDS`. From 0.1.19 nothing is forwarded, so that check has
   nothing to hold and returns at once (plan 2.6 C); a binary that still forwards (0.1.18 and older) is
-  refused by it, since 2.6c, for every one of the four. The binary reads TOML 1.1; no Python reads
+  refused by it, since 2.6c, for each of the four it forwards (0.1.18: `resume`; 0.1.17: all four).
+  The binary reads TOML 1.1; no Python reads
   `projects.toml` since 2.6c (the Python's `ws resume` read it with a 1.0 parser), and what we ship for
   it (the `--prefs` template, the README example) is still held to TOML 1.0
   (`ShippedPreferencesAreToml10`). From 0.1.19 the binary forwards nothing (`FORWARDED` is empty;

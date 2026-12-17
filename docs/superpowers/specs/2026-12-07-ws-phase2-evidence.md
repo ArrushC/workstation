@@ -8732,3 +8732,221 @@ PowerShell), so it ran nothing; corrected to `${id}`.
 - Kept as the owner decided, neither deleted, changed nor moved: the checklist validation's
   evidence (Windows `%TEMP%`: `wsm0119-v`, `wsm0119-probe`, `wsm0119-probe-drive.ps1`; WSL
   `/tmp/claude-1000/w/m0119`) and the compatibility checks' export and base directory.
+
+## Stage 2.6b accepted by the owner (2026-12-17)
+
+The owner formally accepted stage 2.6b and ws 0.1.19 on the three hosts, having performed all
+28 checks of the manual list (`docs/superpowers/acceptance/stage2.6b-manual.md`, as corrected)
+themselves:
+
+| | Result |
+|---|---|
+| WSL Bash | 14 of 14 passed |
+| Windows PowerShell 7 | 14 of 14 passed |
+| Failed, skipped, unexpected | none |
+| Covered | native `resume`, activity in time order, a note kept and a damaged registry refused, a linked state directory used and a linked note refused, the exact project picked, the directory handed back, the picker cancelled, a replaced directory refused, a supervisor's identity, the older records' classifications, a completed run's status |
+| Production state and configuration | unchanged (the list's before-and-after fingerprints); the run records the list wrote unchanged |
+| Scratch cleanup, the child shell's environment | both as they should be, on both systems |
+
+These are the owner's own results, not automated checks of mine. On the same day the owner
+authorised stage 2.6c (below), the repository-only cleanup of plan section A; no release, pin
+or deployment, and the production release stays 0.1.19.
+
+## Stage 2.6c: the Python's `resume`, `backup`, `services` and `debug` removed (repository only) (2026-12-17)
+
+PR #251. No release: nothing under `crates/ws/src`, no manifest, lock, toolchain, cargo
+configuration, release workflow, version, pin, configuration, record schema or registry schema
+changes; `git diff 43660d39 -- <the release inputs>` and `-- crates/ws/tests/fixtures` are
+empty, and the release state is `duplicate`. The four commands have been the binary's alone
+since 0.1.19 (`FORWARDED` empty). `forward.rs`, `WS_FORWARD_SCRIPT` and the binary's forwarding
+are untouched (stage 2.7); `ws.py` is not yet the notice (2.8a). Not begun: 2.6d, registry
+locking, 2.7, 2.8.
+
+### The audit, and what was removed
+
+Every module was read and every caller of every name looked up (`rg` over the tree, the Rust
+tests' embedded Python included) before anything was deleted.
+
+| File | Before | After | Held | Called by (all gone with it) |
+|---|---|---|---|---|
+| `wslib/resume.py` | 168 | gone | `main`, `rows`, `_runs`, `note_path`, `_open`, `_word_for`, `_open_picked` | `cli` |
+| `wslib/backup.py` | 109 | gone | `TEMPLATE`, `settings`, `restic`, `main` | `cli` |
+| `wslib/workflows.py` | 54 | gone | `main` (`services`, `debug`) | `cli` |
+| `wslib/workspace.py` | 315 | gone | `Project`, `session_name`, `toplevel`, `describe`, `discover`, `resolve`, the registry's reader and writer (`load_registry`, `remember`), `sessions`, `mux`, preferences, `hc_name` | `resume`, `workflows`; tests |
+| `wslib/history.py` | 67 | gone | `root`, `records`, `pid_of`, `running` | `resume` |
+| `wslib/ui.py` | 87 | gone | `fzf`, `Pick`, `edit`, `editor_argv`, `choose` (no caller) | `resume`, `backup` |
+| `wslib/cli.py` | 89 | 82 | the `services`/`debug` branch and the `resume`/`backup` branch (with their dynamic import) removed; `route`, `SUBCOMMANDS`, `COMPLETED`, `ROUTES` name for name, the one hand-over | `ws.py` |
+| `wslib/core.py` | 339 | 198 | 17 helpers removed (below); the four in `PORTED` | `cli` |
+| `wslib/__init__.py`, `ws.py` | 1, 33 | 2, 34 | docstrings | |
+
+Production Python, files and lines: `ws.py` and nine `wslib` files, 1,262 lines, before; `ws.py`
+and three `wslib` files (`__init__`, `cli`, `core`), 316 lines, after (`wslib` 1,229 to 282).
+
+`core.py` helpers removed, each with the callers that went with the modules (and no retained
+production or test code calling it, checked by `rg` of `core.<name>` and of the tests' patches):
+
+| Removed | Its callers, all deleted |
+|---|---|
+| `WS_DIR`, `repo` | `workspace.discover` |
+| `home` | `workspace`, and the helpers below |
+| `state_dir` | `resume`, `history`, `workflows`, `workspace` |
+| `config_dir` | `backup`, `workspace` |
+| `expand`, `tilde` | `backup`, `workspace` |
+| `which`, `run` | `resume`, `ui`, `workflows`, `workspace`, `backup`, `history` |
+| `mise_argv` | `backup` |
+| `atomic_write`, `private_dir`, `now_iso` | `backup`, `resume`, `workflows`, `workspace.remember` |
+| `paint`, `color_on`, `interactive`, `shell_join` | `ui`, `resume` (and the test harness's `AT_A_TERMINAL`, removed with it) |
+
+Kept, each with who calls it: `BINARY`, `BINARY_NATIVE`, `DEPTH` (from the environment;
+`cli`, `owned`, `native`); `PORTED` (`cli`, `scripts/lib/ws-ported.sh`, the binary's gate);
+`UPDATE`, `MAX_DEPTH`, `IS_WINDOWS`; `pointer` (`native`); `owned` (`cli`, the only hand-over);
+`native` and the interrupt hold (`owned`); `die`. Left as they were: `read_bytes`, `stamp` and
+`OS`, which had no caller before this stage either (as 2.5c left `ui.choose`): for the owner.
+
+### What the bridge still does
+
+`ws.py` (parseable by Python 3.6, its version notice unchanged) → `cli.main` → `route` (the
+first word only) → `core.owned` for every route, all of them in `PORTED` now (22 names: every
+`NATIVE` command and the three routes) → back to the binary that started it if it lists the
+route; refused, 127, naming the update (`mise -C ~ run update`, or `update-windows`) if a binary
+started it without listing it; otherwise this host's pointer (`~/.local/bin/ws`,
+`%LOCALAPPDATA%\workstation\bin\ws.exe`), 127 naming the update when it is missing or cannot be
+started; at 8 hand-offs, 70. The arguments, `WS_OUT` and `WS_SHELL` go on as they came; an
+interrupt is held and left to the binary; the exit status comes back. `SUBCOMMANDS`,
+`COMPLETED` and `ROUTES` keep every name. The Python reads and writes nothing but its own
+environment.
+
+| Started by | `ws resume`, `ws backup`, `ws services`, `ws debug` |
+|---|---|
+| 0.1.19 (lists all four) | back to it, arguments and status as they are |
+| 0.1.18 (lists `backup`, `debug`, `services`) | those three back to it; `resume` refused, 127, naming the update (in practice 0.1.18 refuses the tree first: it is older than the pin) |
+| 0.1.17 and older | each refused, 127, naming the update |
+| nothing (a shell still running `ws.py`) | the active binary; with none there, 127 naming the update |
+
+### No Python writer of the registry
+
+The only Python writer of `workspaces.json` was `workspace.remember` (plan A: it read a damaged
+registry as empty and replaced it whole), called only by `ws resume --note`; both are gone.
+In the surviving production Python (`ws.py`, `wslib/`): no mention of `workspaces.json`,
+`registry`, `remember`, `state_dir`, `WS_STATE_DIR` or `atomic_write`; no file-writing call
+(`open(`, `write_text`, `write_bytes`, `os.replace`, `os.rename`, `shutil`, `json.dump`,
+`mkdir`, `tempfile`, `os.open`, `fdopen`: the one match is `subprocess.Popen` of the binary);
+its imports are `os`, `sys`, `datetime`, `signal`, `subprocess`, `pathlib` and its own two
+modules; the one process it can start is the binary. In the whole repository no Python names
+`workspaces.json` but a test's comment. So `registry.rs` is the only writer left: the
+prerequisite for 2.6d's lock. `registry.rs`, locking and the schema are not changed here.
+
+### Records and regression coverage
+
+**No accepted record changed** (`git diff 43660d39 -- crates/ws/tests/fixtures` is empty), and
+every record stays held to its digest; the binary stays held to every one. As at 2.4c and
+2.5c, each live comparison with the deleted Python went, with its regeneration path, and its
+guarantee is accounted for:
+
+| Was | Now |
+|---|---|
+| `resume_reference.rs` `resume_does_as_its_records_say`: the Python replayed (as 0.1.18 forwarded it, or through the released 0.1.18) against its 215 records | removed with its seam (`support/resume_seam.py`) and the bless path; the records by `the_records_are_the_ones_the_python_wrote`, the binary by `the_binary_does_as_the_records_say`; added: every record of both systems begins with its own case's lines |
+| `resume_reference.rs` `the_parser_record_is_what_the_python_says` (1,476 lines, `support/resume_args.py`) | removed with its generator; the digest, `the_parser_record_is_whole`, and the binary's parser to every line |
+| `resume_reference.rs` `the_seam_refuses_a_question_about_a_process_that_is_not_the_tests` | the removed replay's harness; natively `refuse_an_unowned_liveness_question` guards every world |
+| `tools_reference.rs` `the_python_does_as_its_records_say` (196 records) and `the_parser_record_is_what_the_python_says` (11,080 lines, `support/tools_args.py`) | removed with their generator and bless path; the digest and the binary to every record and line (`workflows.rs`); added: the same header check |
+| `identity_reference.rs`: the Python's `resume --json` and `history.running` table, run through a seam, their sections held byte for byte | the Python readers are no longer started; exactly their four sections (`=== the Python: …`) are set aside when the binary's output is compared, every other byte held as before; the records' digest unchanged. The null-identity case's assertion about the Python's table went with it; the binary's `unknown`, the released binaries' readings and the finished record are still asserted |
+| `records_reference.rs` `a_record_either_writes_the_other_reads_alike` (the Python's `history.records` against `runs list --json`) | `a_record_the_python_wrote_is_listed_with_the_binarys_alike`: a record in the Python's form listed member for member as on disk, in the Python's `json.dumps(indent=2)` layout |
+| `records_reference.rs` `on_windows_liveness_is_what_the_systems_tasklist_says` (the Python's Windows `history.running`) | removed; the binary's Windows liveness by `identity_reference.rs`'s Windows cases and `records::live` |
+| `open_reference.rs` `the_registry_record_is_what_the_python_writes` (`support/registry_reference.py --check`) | removed with the script; the record's digest, and `registry.rs` holds the binary's writer to all 24 cases |
+| `open_reference.rs` `the_fixtures_names_are_the_pythons_and_not_only_the_rusts` and `open.rs`'s three tests that asked the Python's `workspace` module live (`discover`, `describe`, `toplevel`, `hc_name`, `resolve`) | held to the Python's answers at `43660d39`, written into the tests and said to be so (captured from the old tests before the removal); a session name's six digits worked out in the test by the Python's rule (SHA-256 of the resolved path), independent of `identity`; the same listing, label, session, fold, branch, shape and distinctness assertions; the Windows spelling test likewise |
+| `open.rs` `a_path_that_is_not_utf8_is_named_from_its_own_bytes` (asked the Python's name) | the whole name asserted equal to its label and the SHA-256 of the path's bytes |
+| `registry.rs` `a_rust_writer_and_a_python_writer_at_the_same_moment`, `each_reads_what_the_other_wrote` | removed: no Python writer or reader is left; reading registries the Python wrote is held by `registry_reference.json`'s cases, the binary's writers racing by `rust_writers_at_the_same_moment` |
+| `phase2.rs` `which_implementation_answered_can_be_told` (the Python alone answered `resume --help`) | the Python alone hands the four on (127, "is the ws program's now") |
+
+Found while converting: `wsfake`'s `between` steps wrote `work/restore` without making `work/`,
+which the removed seam had made; `resume_reference.rs`'s native harness now makes it.
+
+The Python's own tests (`scripts/ws/tests`), 124 before and 89 after: 35 removed, 5 replaced by
+new ones, 84 kept (7 of them changed). Removed, and what holds each:
+
+| Removed | Held by |
+|---|---|
+| `test_all_public_commands_have_help` | the binary's help: the parser records' help outcomes, `resume_reference` `help`, `tools_reference` `*-help`; here the four are handed over (`NativeDispatch`) |
+| `SurvivingHistory` (6) | `records_reference` `the_store_reads_and_writes_the_bytes_record_as_recorded`; `resume_reference` `runs-*`, `exit-code-forms`, `started-forms`, `running-jobs*`; `identity_reference` `pid-forms`, `another-hosts-record`, `a-number-no-process-can-have`, `an-ended-child`, `a-zombie`, `held-ws-runs-start`; `records::live` |
+| `ResumeReadsRecords` (2) | `resume_reference` `exit-code-forms`, `runs-whose-directory-is-not-one`, `runs-a-record-unreadable`, `started-forms`, `running-jobs` |
+| `ResumeOpens` (12) | `resume_reference` `open-*`, `pick-*`, `rows-*`, `note-*` (the picked `Project` itself, M3); native `a_directory_replaced_after_the_pick_is_refused_before_the_first_effect`; the bridge by `NativeDispatch` |
+| `Workflows` (3) | `tools_reference` `services-*`, `debug-check-record-fails`; `resume_reference` `note-*` |
+| `Backups` (4) | `tools_reference` `backup-*`; native `a_replaced_temporary_directory_is_kept_said_and_fails_the_check` |
+| `test_workspace` `Identity`, `Workspaces` (5), `RegistryWriters` | `identity.rs`, `open.rs` and `open_reference.rs` names and resolution, `complete-open-*`, `open-ro-list-*`, `word-*`, `mux-*`, `resume_reference` `sessions-*`, `worktrees-odd`; `registry.rs` `rust_writers_at_the_same_moment` |
+
+Replaced: the dispatch tests now say the four are the binary's (`test_resume_backup_services_and_debug_are_never_served_by_this_program`: 0.1.18, 0.1.17 and 0.1.13 refused, 0.1.18's three handed back, no pointer 127, a pointer handed to at depth 1; `test_resume_backup_debug_and_services_go_back_to_a_binary_that_runs_them`); `test_nothing_in_this_package_opens_a_workspace` (exactly one hand-over, in `cli.py`); the old wrappers send the four to the binary (nine command lines, their boundaries, the shell's name, the status, `--cd`); the real-binary wrapper test reaches the binary for a command whose Python is gone. Kept because they test what remains: the bridge's interrupt, exit-status, depth and environment tests, `ThroughTheBinary`, `test_fzf.py`, `test_mise.py`, `test_hook_tasks.py`, the wrapper tests, `OpenKeepsItsPromisesToTheShell` and `ShippedPreferencesAreToml10` (no Python reads `projects.toml` now; kept, for the owner). No assertion was weakened, no comparison relaxed and no skip added; the CI suites still fail on any skip.
+
+Rust tests: 659 before and 650 after (12 names gone: 9 removed, 3 renamed and converted; 7
+converted in place; 2 strengthened; on Windows 1 removed and 1 converted).
+
+Updated with them: `scripts/lib/ws-ported.sh` and `scripts/test-ws-ported.sh` (the final state:
+every native command in `PORTED`, no branch left), `check-invariants.sh`, `test-ws.sh`,
+`test-config-nu.sh`, `ws-bench.sh` and `.ps1` (they name no deleted module now), README (what
+the remaining Python does), `CLAUDE.md`, `docs/claude/verification.md`, the plan and the project
+memory. `actions.toml`, completion and the documentation of the commands are unchanged.
+
+### Released-binary compatibility (isolated)
+
+`compat26c.sh`, written with the file tool and run under `env -i`, on plain exports of the
+proposed tree (`6a8d41dc`) and of `main` before it (`43660d39`); each release checked by its
+SHA-256; every `ws` and Python start given an environment built from nothing (a scratch home
+whose pointer is a copy of the release named, scratch state and configuration) and a PATH of
+links to `/usr/bin` without any workstation tool (this host has `rr` and `fzf` there). 40 of 40
+(after the review's two corrections to the script, below):
+
+| | Result |
+|---|---|
+| The released 0.1.19's gate | "can operate" on the proposed tree (and on `main`, the control) |
+| The released 0.1.18 and 0.1.17 on the proposed tree | refused for the pin ("older than this checkout's pin 0.1.19") |
+| The same, on a copy pinned at their own version | refused for the cleanup itself ("forwarding target: … this binary forwards `ws resume` [0.1.17: `backup`, `debug`, `resume`, `services`] to the tree's Python, which no longer has it"); `main`'s tree pinned the same way is accepted (the control), so the refusal is the cleanup's, not the pin's |
+| A legacy `ws.py`, each of the 19 command names with `--help` | handed to the released 0.1.19: the same exit status, standard output and standard error as the binary started directly (the dotfile commands' answer in a world with no mise is the binary's own "could not start mise", 127, both ways) |
+| `ws.py --help`, `ws.py resume` with a usage error, `ws.py complete` (five queries, among them `backup`, `debug` and `services` with an empty word to complete) | the binary's usage, its argparse message (2) and its completions (9, 4 and 7 candidates for those three), the same both ways |
+| `ws.py resume` started by a binary that does not list it (0.1.18's list) | 127, "too old", naming `mise -C ~ run update` |
+| `ws.py resume`, `backup`, `services`, `debug` with no binary on the host | 127, "is missing", naming the update |
+| The released 0.1.18's refusal of the tree | names the update as the way back |
+
+The guards were not bypassed: the older releases' refusals are their own, and the
+controls show which rule refused. No live host was changed and no real tool was run.
+
+### Checks
+
+| | |
+|---|---|
+| Here | `cargo test -p ws` 650 passed, 0 failed; clippy for Linux and the Windows target, `fmt`; the Python suite and Nushell's `ws` through the tree's debug build and through the released 0.1.19 (89 tests, 0 skipped; 56 passed); `test-config-nu.sh`, `test-ci-scope.sh` (50 of 50), `test-ws-ported.sh` (26 of 26), the repository lint at each commit |
+| CI on `6a8d41dc` | every job passed: Rust on Linux and Windows (the Windows-only test changes ran there), the invariants, templates, `powershell` and `windows-http` jobs, the version rule, and the released binary's gate on AlmaLinux 8, 9 and Windows |
+| Release state | `duplicate` (declared 0.1.19, published) |
+| The released 0.1.19's gate on the tree | can operate |
+
+### Independent review
+
+One reviewer, at `6a8d41dc`, read-only in a worktree of its own and briefed with the owner's
+terms and every safety rule, on the owner's eight points: the removal's completeness, the
+bridge, the Python that remains, the guarantee mapping, the registry writer, the released-binary
+checks (their script and conclusions), the records and the release inputs. It ran
+`cargo test -p ws` (650 passed), clippy for both targets and `fmt`, the Python and Nushell
+suites through the released 0.1.19 and through a debug build (89 tests and 56, none skipped),
+`test-ws-ported.sh` and `test-ci-scope.sh`, and `identity_reference` with the released 0.1.17
+and 0.1.18 in its scratch worlds (the step that sets the Python's sections aside also holds
+for the released readers). It checked about 50 case names the mapping cites; that the Python's
+rule (read from the base) reproduces the answers written into `open.rs`; that the four
+headings set aside are exactly those; and that no skip was added. Verdict: within the owner's
+terms but for one test.
+
+| Finding | Resolution |
+|---|---|
+| **Must fix**: `a_record_the_python_wrote_is_listed_with_the_binarys_alike` held less than the test it replaced: it compared only the Python-form record (as a value), its "layout" check re-wrote the listing with the same writer and so could not fail, and nothing about the binary's two records or the listing's order was held | now built from the store itself, as the deleted reader read it (every `record.json` named for its directory, newest first, each as it is on disk, in the Python's `indent=2` layout) and the listing held to those bytes: all three records, their members and their order |
+| The audit and the mapping were only in a scratch report; the PR description a placeholder | this section; the PR description |
+| `open.rs`: a doc comment still said the Python's `ws resume` reads `projects.toml` | corrected |
+| `CLAUDE.md`: a binary that still forwards is refused "for every one of the four" | for each of the four it forwards (0.1.18: `resume`; 0.1.17: all four) |
+| README: "Comparing with the Python (while both exist)" described live comparisons no longer made | rewritten: the binary held to the Python's records, the reference sets held to digests, the bridge checked |
+| The released-binary script compared only standard output and status for `--help` (so its 127 cases showed little), and passed no empty word in its completion cases (unquoted) | standard error compared too; the words passed one by one, the empty word included; 40 of 40 |
+| Questions: `core.read_bytes`, `stamp`, `OS` kept with no caller; `ShippedPreferencesAreToml10` kept | for the owner (below) |
+
+### Open, for the owner
+
+- `core.read_bytes`, `core.stamp`, `core.OS`: no caller before this stage either; left, as 2.5c
+  left `ui.choose`. Removed only on the owner's word.
+- `ShippedPreferencesAreToml10`: kept; no Python reads `projects.toml` now (README says so).
+- Comments in `crates/ws/src` that still name the Python (`core.run`, `core.tilde`,
+  `history.py`): left, `crates/ws/src` being a release input; for a later release.
+- The merge decision on #251. Not begun: 2.6d, registry locking, 2.7, 2.8.

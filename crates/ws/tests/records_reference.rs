@@ -3911,14 +3911,37 @@ fn a_record_the_python_wrote_is_listed_with_the_binarys_alike() {
         [&on_disk],
         "the Python's record is not listed as written"
     );
-    // In the Python's layout (`json.dumps(…, indent=2)`): the listing, read and written
-    // again by the writer that keeps that layout, is the very bytes printed.
+    // What the Python's reader gave (`history.records`, until stage 2.6c: every
+    // `record.json` whose `id` is its directory's name, newest first by that name, each as it
+    // is on disk, printed with `json.dumps(…, indent=2)`), built here from the store itself:
+    // the listing is held to those very bytes, the three records' contents, members and order.
+    let runs = world.root.join("state/runs");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&runs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    dirs.sort();
+    dirs.reverse();
+    let mut docs = Vec::new();
+    for dir in &dirs {
+        let text = std::fs::read_to_string(dir.join("record.json"))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let doc = json::read(text.trim_end_matches('\n')).unwrap();
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        assert!(
+            matches!(&doc, json::Json::Object(_))
+                && doc.get("id").and_then(json::Json::as_str) == Some(name),
+            "{dir:?} holds no record named for it"
+        );
+        docs.push(doc);
+    }
+    assert_eq!(docs.len(), 3);
+    let expected = json::write_indented(&json::Json::Array(docs), 2).unwrap();
     let text = String::from_utf8_lossy(&listed.stdout).replace("\r\n", "\n");
-    let doc = json::read(text.trim_end_matches('\n')).unwrap();
     assert_eq!(
-        json::write_indented(&doc, 2).unwrap(),
-        text,
-        "not the Python's layout"
+        text, expected,
+        "the listing is not the store's records, newest first, in the Python's layout"
     );
     // The binary's records carry its supervisor's identity (from 0.1.19), right after `pid`;
     // the Python's record has none.

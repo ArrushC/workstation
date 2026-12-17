@@ -420,9 +420,10 @@ fn what_the_python_stops_on_or_carries_on_with_is_a_usage_error() {
 }
 
 /// What `ws open --prefs` writes for a first `projects.toml` is the Python's template,
-/// byte for byte: the record of it, now that the Python has none (stage 2.4c). The Python
-/// that is left (`ws resume`) still reads the file this makes, with a TOML 1.0 parser:
-/// `scripts/ws/tests/test_workspace.py` holds the same record to that.
+/// byte for byte: the record of it, now that the Python has none (stage 2.4c). Until stage
+/// 2.6c the Python's `ws resume` read the file this makes, with a TOML 1.0 parser; no Python
+/// reads it now, and `scripts/ws/tests/test_workspace.py` (`ShippedPreferencesAreToml10`)
+/// still holds the same record to TOML 1.0.
 #[test]
 fn the_preferences_template_is_the_pythons() {
     assert_eq!(ws::workspace::prefs::TEMPLATE, kept("prefs_template.toml"));
