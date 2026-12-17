@@ -1,4 +1,4 @@
-//! Project workspaces: `ws open`.
+//! Project workspaces: `ws open` and `ws resume`.
 //!
 //! - `discover`: the one model of a project and how projects are found (completion and
 //!   `ws open` both take theirs from it).
@@ -16,7 +16,9 @@
 //! - `layout`: a zellij layout with a project's startup commands put into it.
 //! - `plan` (and its child `execute`): an open decided whole, then carried out; nothing
 //!   reaches the executor but a plan `plan::validate` made.
-//! - `open`: the command.
+//! - `open`: the command, and `open_project`, the one way a chosen project is opened.
+//! - `resume`: `ws resume`, which lists projects and opens the one picked through
+//!   `open_project`.
 //! - `shlex`: a startup command split into words, as the Python's `shlex.split` does.
 
 pub mod args;
@@ -28,6 +30,7 @@ pub mod open;
 pub mod plan;
 pub mod prefs;
 pub mod registry;
+pub mod resume;
 pub mod select;
 pub mod sessions;
 pub mod shlex;

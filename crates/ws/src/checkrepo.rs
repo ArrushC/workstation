@@ -827,6 +827,11 @@ pub fn python_ported(source: &str) -> Option<Vec<String>> {
 ///
 /// (Whether a forwarded command's own module is whole is still the Python suite's to say,
 /// not something read from here.)
+///
+/// From 0.1.19 this binary forwards nothing (`FORWARDED` is empty): it hands nothing to the
+/// Python and is handed nothing back, so none of the above has anything to hold, and the
+/// check returns at once (plan 2.6 C). A tree whose Python still lists commands as `PORTED`
+/// is no concern of this binary's then.
 fn forwarding_target(tree: &mut Tree) {
     const CONTRACT: &str = "forwarding target";
     if cli::FORWARDED.is_empty() {

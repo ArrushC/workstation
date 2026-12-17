@@ -69,7 +69,12 @@
 //! - anything else: the first row whose shown part (after the first tab) contains that
 //!   text is printed whole; none is exit 1.
 //!
-//! The shown part of every row is appended to `<name>.offered`. When it was given
+//! The shown part of every row is appended to `<name>.offered`. When `<name>.between`
+//! exists, the steps it lists are then made to the world before the answer (`between`).
+//!
+//! Any stand-in, when `<name>.between-at` holds `text<TAB>n`: the steps of `<name>.between`
+//! are made at the n-th call whose arguments hold `text`, before it is answered (herdr-core's
+//! `ls --json` that an open asks after a pick's first look, say). When it was given
 //! `--preview <command>`, the command is run for the chosen row as fzf runs it (through
 //! the shell, the row's first field added) and what it prints is appended to
 //! `<name>.preview`.
@@ -200,6 +205,33 @@ fn main() -> ExitCode {
             {
                 let _ = std::fs::copy(dir.join(file), to);
             }
+        }
+    }
+
+    // `<name>.between-at` (`text<TAB>n`): the steps of `<name>.between` made at the n-th
+    // call whose arguments hold `text`, before it is answered (a picker's are made by
+    // `pick`, after it reads its rows).
+    if let Ok(at) = std::fs::read_to_string(dir.join(format!("{name}.between-at")))
+        && let Some((text, nth)) = at.trim_end().split_once('\t')
+        && std::env::args()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains(text)
+    {
+        let counted = dir.join(format!("{name}.between-count"));
+        let count = std::fs::read_to_string(&counted)
+            .ok()
+            .and_then(|count| count.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+            + 1;
+        let _ = std::fs::write(&counted, count.to_string());
+        if nth.parse::<u32>() == Ok(count)
+            && let Ok(steps) = std::fs::read_to_string(dir.join(format!("{name}.between")))
+            && let Err(why) = between(&dir, &steps)
+        {
+            eprintln!("{name} (stand-in): {why}");
+            return ExitCode::from(99);
         }
     }
 
@@ -465,6 +497,12 @@ fn pick(dir: &std::path::Path, name: &str, answer: &str, nth: usize) -> ExitCode
         offered.push('\n');
     }
     append(dir.join(format!("{name}.offered")), &offered);
+    if let Ok(steps) = std::fs::read_to_string(dir.join(format!("{name}.between")))
+        && let Err(why) = between(dir, &steps)
+    {
+        eprintln!("{name} (stand-in): {why}");
+        return ExitCode::from(99);
+    }
     match answer {
         "!cancel" => return ExitCode::from(130),
         "!none" => return ExitCode::from(1),
@@ -511,6 +549,96 @@ fn pick(dir: &std::path::Path, name: &str, answer: &str, nth: usize) -> ExitCode
     }
     println!("{row}");
     ExitCode::SUCCESS
+}
+
+/// The steps of `<name>.between`, made to the world (the directory above `WSFAKE_DIR`)
+/// once the rows are read and before the answer: what happens to a directory between the
+/// list and the pick (`tests/resume_reference.rs`, natively; the Python's seam makes the
+/// same steps after its picker answers). Each line is `step<TAB>path[<TAB>path]`, paths
+/// under the world: `move-away a b`, `make-dir a`, `make-file a` (`a file` and a line ending
+/// as the seam's text mode writes one), `make-link a b` (a link
+/// at `a` to the directory `b`; Unix), `close a` (mode 000) and `unsearchable a` (mode
+/// 600; Unix, never on a link: the old mode is written to `work/restore` for the test to
+/// give back). A path outside the world, its links followed, refuses everything. What was
+/// done is appended to `between.done`.
+fn between(dir: &std::path::Path, steps: &str) -> Result<(), String> {
+    let world = dir
+        .parent()
+        .ok_or("WSFAKE_DIR has no parent")?
+        .to_path_buf();
+    let real_world = world
+        .canonicalize()
+        .map_err(|error| format!("the world: {error}"))?;
+    let at = |relative: &str| -> Result<std::path::PathBuf, String> {
+        let path = world.join(relative);
+        let plain = !relative.is_empty()
+            && std::path::Path::new(relative)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        // With links followed, as far as it is there.
+        let mut real = path.clone();
+        while !real.exists() {
+            match real.parent() {
+                Some(parent) => real = parent.to_path_buf(),
+                None => break,
+            }
+        }
+        let real = real.canonicalize().unwrap_or(real);
+        if plain && real.starts_with(&real_world) {
+            Ok(path)
+        } else {
+            Err(format!("{relative:?} is not inside the world"))
+        }
+    };
+    let mut done = String::new();
+    for line in steps.lines().filter(|line| !line.trim().is_empty()) {
+        let step: Vec<&str> = line.split('\t').collect();
+        let path = at(step.get(1).copied().unwrap_or_default())?;
+        let other = || at(step.get(2).copied().unwrap_or_default());
+        match step[0] {
+            "move-away" => std::fs::rename(&path, other()?).map_err(|e| e.to_string())?,
+            "make-dir" => std::fs::create_dir_all(&path).map_err(|e| e.to_string())?,
+            "make-file" => {
+                use std::io::Write;
+                // As the Python's seam writes it, in text mode: `\r\n` on Windows.
+                let line: &[u8] = if cfg!(windows) {
+                    b"a file\r\n"
+                } else {
+                    b"a file\n"
+                };
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                    .and_then(|mut file| file.write_all(line))
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(unix)]
+            "make-link" => {
+                std::os::unix::fs::symlink(other()?, &path).map_err(|e| e.to_string())?
+            }
+            #[cfg(unix)]
+            "close" | "unsearchable" => {
+                use std::os::unix::fs::PermissionsExt;
+                let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+                if meta.file_type().is_symlink() {
+                    return Err(format!("{:?} is a link", step[1]));
+                }
+                append(
+                    world.join("work").join("restore"),
+                    &format!("{}\t{:o}\n", step[1], meta.permissions().mode() & 0o7777),
+                );
+                let mode = if step[0] == "close" { 0o000 } else { 0o600 };
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+                    .map_err(|e| e.to_string())?;
+            }
+            other => return Err(format!("no step {other:?} here")),
+        }
+        done.push_str(line);
+        done.push('\n');
+    }
+    append(dir.join("between.done"), &done);
+    Ok(())
 }
 
 #[cfg(unix)]

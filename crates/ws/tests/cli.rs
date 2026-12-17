@@ -110,11 +110,16 @@ fn check_repo_needs_one_directory() {
 }
 
 /// A world closed off from the machine (`support/worlds.rs`) for a test of handing a
-/// command to the Python: the one command still handed over is `resume`, a workspace
-/// command, and a workspace command is started by a test only from such a world
-/// (`World::refuse_unless_isolated`). Its Python is the trap stand-in (`python-trap`).
+/// command to the Python: nothing is handed over since 0.1.19 (`cli::FORWARDED` is empty),
+/// and the forwarding kept until stage 2.7 is reached through the debug build's
+/// `WS_DEBUG_FORWARD`, which hands `resume` over as 0.1.18 did. `resume` is a workspace
+/// command, started by a test only from such a world (`World::refuse_unless_isolated`). Its
+/// Python is the trap stand-in (`python-trap`).
 fn forwarding_world(name: &str) -> World {
-    World::build(name, "rust", &|world| world.write("only-world-path", ""))
+    World::build(name, "rust", &|world| {
+        world.write("only-world-path", "");
+        world.write("env", "WS_DEBUG_FORWARD=resume\n");
+    })
 }
 
 /// The trap's calls in a world.
@@ -150,6 +155,31 @@ fn forwarding_passes_arguments_and_exit_code() {
         )),
         "{calls:?}"
     );
+}
+
+/// From 0.1.19 `resume` is this program's own: the Python is never started for it, its
+/// help included, whatever words follow (without the debug build's `WS_DEBUG_FORWARD`).
+#[test]
+fn resume_never_starts_the_python() {
+    let world = World::build("native-resume", "rust", &|world| {
+        world.write("only-world-path", "")
+    });
+    for args in [
+        &["resume", "--help"][..],
+        &["resume", "--json"],
+        &["resume", "--list"],
+        &["resume", "--bogus"],
+    ] {
+        let mut command = world.command("zsh", args);
+        let out = run_in(&world, &mut command);
+        assert_ne!(
+            out.status.code(),
+            Some(97),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+    assert_eq!(trap_calls(&world), Vec::<String>::new());
 }
 
 /// From 0.1.14 the palette (no words, or words that begin with no command), the usage
@@ -319,9 +349,9 @@ fn native_commands_are_python_subcommands() {
     }
 }
 
-/// After phase 2's stage 2.6a exactly this is still the Python's: everything else it had
-/// is native, the palette, `_preview` and the usage text included (`ROUTES`: they are not
-/// subcommands there).
+/// After phase 2's stage 2.6b nothing is the Python's alone: everything it had is native,
+/// the palette, `_preview` and the usage text included (`ROUTES`: they are not subcommands
+/// there).
 #[test]
 fn the_forward_list_is_exactly_this() {
     let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
@@ -331,7 +361,7 @@ fn the_forward_list_is_exactly_this() {
         .into_iter()
         .filter(|name| !native.contains(name.as_str()))
         .collect();
-    let want = ["resume"];
+    let want: [&str; 0] = [];
     assert_eq!(
         forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
         want
@@ -360,13 +390,16 @@ fn the_forward_list_is_exactly_this() {
             "bench",
             "backup",
             "debug",
-            "services"
+            "services",
+            "resume"
         ]
     );
     assert_eq!(ws::cli::ROUTES, ["palette", "_preview", "usage"]);
 }
 
-/// The Python hands back only what this binary says it runs itself.
+/// The Python hands back only what this binary says it runs itself; and the command handed
+/// over (here `resume`, which this binary runs itself and the debug build hands over as
+/// 0.1.18 did) is not among them, or a real Python would hand it straight back.
 #[test]
 fn forwarding_names_the_native_commands() {
     let world = forwarding_world("native-env");
@@ -375,10 +408,15 @@ fn forwarding_names_the_native_commands() {
     let out = run_in(&world, &mut command);
     assert_eq!(out.status.code(), Some(97), "{}", text(&out.stderr));
     let call = trap_calls(&world).pop().unwrap();
+    let listed: Vec<&str> = ws::cli::NATIVE
+        .iter()
+        .copied()
+        .filter(|name| *name != "resume")
+        .collect();
     assert!(
         call.ends_with(&format!(
             "\tWS_NATIVE={},palette,_preview,usage",
-            ws::cli::NATIVE.join(",")
+            listed.join(",")
         )),
         "{call}"
     );

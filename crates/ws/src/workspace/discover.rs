@@ -91,15 +91,31 @@ impl Project {
 /// `projects.toml`, or nothing. A file that cannot be read as TOML is said on stderr and
 /// then ignored, so a typo there never takes completion or `ws open` away.
 pub fn load_prefs() -> toml::Table {
+    let (prefs, said) = read_prefs();
+    if let Some(said) = said {
+        eprintln!("{said}");
+    }
+    prefs
+}
+
+/// `load_prefs`, saying nothing: the preferences, and the line `load_prefs` would print
+/// (`ws: <file>: <why> (ignored)`, without its line ending) when the file is ignored. For a
+/// command that writes its own stderr (`ws resume`, with the line ending the Python's text
+/// streams wrote).
+pub fn read_prefs() -> (toml::Table, Option<String>) {
     let Ok(path) = paths::config_dir().map(|dir| dir.join("projects.toml")) else {
-        return toml::Table::new();
+        return (toml::Table::new(), None);
     };
     let text = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return toml::Table::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (toml::Table::new(), None);
+        }
         Err(error) => {
-            eprintln!("ws: {}: {error} (ignored)", tilde(&path));
-            return toml::Table::new();
+            return (
+                toml::Table::new(),
+                Some(format!("ws: {}: {error} (ignored)", tilde(&path))),
+            );
         }
     };
     let parsed = String::from_utf8(text)
@@ -113,11 +129,11 @@ pub fn load_prefs() -> toml::Table {
             toml::from_str::<toml::Table>(&text).map_err(|e| reason(&e))
         });
     match parsed {
-        Ok(table) => table,
-        Err(why) => {
-            eprintln!("ws: {}: {why} (ignored)", tilde(&path));
-            toml::Table::new()
-        }
+        Ok(table) => (table, None),
+        Err(why) => (
+            toml::Table::new(),
+            Some(format!("ws: {}: {why} (ignored)", tilde(&path))),
+        ),
     }
 }
 

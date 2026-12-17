@@ -53,6 +53,23 @@
   - If something unintended runs: stop that testing at once, keep the evidence, report it, and get
     approval before any further state-changing repair.
   - Ordinary authorised deployment and narrow read-only host verification remain allowed.
+- **Generating scripts and test content** (the owner's rule, 2026-12-16, after an unquoted heredoc
+  that was writing a measurement script ran the backquoted `ws resume --json` in it against the
+  real home, which very probably asked the real herdr-core and set off an NFS automount; phase 2
+  evidence, "Incident: an unquoted heredoc ran `ws resume --json` against the real home"): the
+  isolation boundary covers preparing and generating a test, not only
+  running it.
+  - Write source code, scripts, Markdown and other literal content with the file-editing tools.
+    Where a shell must write it, the heredoc delimiter is quoted (`<<'EOF'`).
+  - Pass a value a generated script needs as an explicit argument; never interpolate it into the
+    executable content. No `eval`, `source` or command substitution to interpret generated content
+    without need.
+  - Generate and run inside the established isolated environment where practical, isolated before
+    the outer shell reads anything that could execute: a test-generation environment must not be
+    able to reach the production `ws`, `hc`, `zoxide`, `mise` or another workstation tool.
+  - Before running a generated script, check the identity of each program it starts and the
+    environment overrides it relies on. A syntax check (`bash -n`) proves nothing about what runs.
+  - This holds for every delegated agent and reviewer.
 - **Real `$HOME`:** agents never run `mise dot apply`, `wsa` or a bulk `mise bootstrap` against the
   real `$HOME` or host. Render into a scratch `$HOME` (`docs/claude/verification.md`) and hand real
   applies and sudo steps to the user.
@@ -70,7 +87,7 @@ Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
 `%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
-`scripts/ws/` (Python 3.11+ stdlib on mise's Python: `resume`; completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, their Python kept until stage 2.6c); `actions.toml` is the one catalogue (palette and `wsh`).
+`scripts/ws/` (Python 3.11+ stdlib on mise's Python) only what an older binary or a shell still running `ws.py` asks of it: from 0.1.19 the binary forwards nothing (completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, `ws resume` from 0.1.19, the Python of the last four kept until stage 2.6c); `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -370,9 +387,11 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   Who asks before a `change` is one function (`dispatch::confirmation`). The gate reads
   `core.PORTED` (one line) from 0.1.14: a tree whose Python has given up a command this binary
   still forwards, or hands over a route it does not have, is refused (`checkrepo::forwarding_target`);
-  releases before it read only `SUBCOMMANDS`. The binary reads TOML 1.1 and the Python 1.0: what we ship for
+  releases before it read only `SUBCOMMANDS`. From 0.1.19 nothing is forwarded, so that check has
+  nothing to hold and returns at once (plan 2.6 C). The binary reads TOML 1.1 and the Python 1.0: what we ship for
   `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
-  (`ShippedPreferencesAreToml10`). `scripts/ws` is what the binary forwards to: `resume`.
+  (`ShippedPreferencesAreToml10`). From 0.1.19 the binary forwards nothing (`FORWARDED` is empty;
+  `forward.rs` stays until 2.7, tested through the debug-only `WS_DEBUG_FORWARD=<cmd>`).
   `backup`, `services` and `debug` are native from 0.1.18 (`crates/ws/src/workflows/`: the tool
   started through `core::delegate`, never in a kill-on-close job; a temporary directory a
   `core::owned::OwnedDir`, removed only after the tool has ended), held to the Python's records
@@ -386,19 +405,42 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   what `resume` reads, `records` and `running`, until 2.6, and `running` asks the system only
   about a pid that is a positive JSON integer a pid can be: never coerced, never 0 or below;
   the records of the Python's `runs`, `bench` and store are frozen behind a digest,
-  `records_reference.rs` `the_records_are_the_ones_the_python_wrote`). `open` is native, all of it, from 0.1.16
+  `records_reference.rs` `the_records_are_the_ones_the_python_wrote`). From 0.1.19 `ws runs start` records
+  its own identity as `"supervisor"`, right after `pid` (Linux `{"system", "boot", "start"}`:
+  the boot id and field 22 of `/proc/self/stat` after the last `)`; Windows `{"system", "start"}`:
+  the creation time), or `null` when it cannot be collected (said; never left out, never made
+  up). A record that says `running` is read by `records::runs::state` alone (`live::classify`):
+  `Running` only when that process is identified; a record from before identities at most
+  `Unverified` (its process started no later than `started` plus 2 s), else `Unknown`; a
+  malformed member, pid or `started`: `Unknown`, nothing asked; a zombie with no thread left,
+  or a valid pid with no process: `Interrupted`. No recorded pid is ever signalled (no
+  `kill(pid, 0)`): Linux reads `/proc`, Windows one non-inherited handle closed on every path.
+  `runs list <words>` and `search` never match the member; bench records carry none. `open` is native, all of it, from 0.1.16
   (stage 2.4b; `crates/ws/src/workspace/`), and its Python is gone (stage 2.4c: `open` is in
   `PORTED`; `cli.py` has no parser or branch for it; `workspace.py` keeps only what `resume`,
   `services` and `debug` use: discovery, `describe`, identity, `resolve`, the registry's reader
   and writer, `mux`/`sessions`, `toplevel`, and nothing that opens, lays out, types, previews or
-  edits preferences). `ws resume` hands both of its openings to the binary through the one
-  hand-over (`core.owned`, which the dispatcher uses too): an explicit project is `open [--cd]
-  [--tab] -- <word>`; a picked row must be one of the rows offered and still a directory, and
-  goes as its absolute path, or as its session name when the path would resolve to an enclosing
-  worktree and exactly one discovered project answers to that name (`resume._word_for`: an
-  exact, unique match; never the general resolver's partial, directory or zoxide steps);
-  otherwise nothing is opened. The binary resolves the word again itself: two lookups until
-  `resume` is native, which must pass the selected project straight to `plan::validate`. Never give `open` a Python
+  edits preferences). `resume` is native from 0.1.19 (stage 2.6b; `crates/ws/src/workspace/resume/`),
+  its Python kept as `MOVING` until 2.6c. An explicit project is `ws open [--cd] [--tab] -- <word>`
+  in the same process (`open::run_with`); a picked row is opened as the `Project` it was listed
+  from, straight into `open::open_project` (gather, validate, carry out: `ws open`'s one path),
+  never turned back into a word, path, session name or enclosing root. The picked directory is
+  held (a non-inherited handle) from the list to the open, its identity checked again before
+  the plan and again immediately before the first effect (`open_project`'s `still`), on Windows
+  the local-drive boundary checked first, on the path resolved at listing; vanished, replaced,
+  unidentifiable, unsearchable, a malformed, multiple or unoffered answer: refused before any
+  effect. Notes and the registry: validated before either file changes; a damaged or
+  incompatible registry or a name another directory holds refused; a linked note or notes
+  directory refused, never followed or changed; a linked state directory (or ancestor, or a
+  junction) followed, being the person's own (the owner's decision on #248): where it resolves is
+  the boundary, one leading nowhere refused, the note and the registry both written in that
+  resolved directory, and before each write the configured one asked again whether it still
+  resolves there (`notes::persist`; a change between that question and the write is not seen,
+  as `notes.rs` documents); a partial outcome said, no rollback. Its own
+  output keeps the Python's text-mode line endings (`records::show::lines`); what `open` prints
+  stays `open`'s. Held to the Python's records (`resume_reference.rs`
+  `the_binary_does_as_the_records_say`; the Python side replayed through 0.1.18's forwarding,
+  emulated or the released binary). Never give `open` a Python
   fallback. Its parser is argparse's procedure for that one parser, held to the Python's answer
   for 20,477 command lines and its message for 12,834 (`tests/fixtures/phase2/open_args.json`,
   never rewritten: its digest is pinned; `open_messages.json`, written by `tests/support/open_messages.py`

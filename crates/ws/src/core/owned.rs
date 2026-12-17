@@ -93,6 +93,19 @@ pub fn identity(path: &Path) -> io::Result<Identity> {
     }
 }
 
+/// Windows: what `path` leads to (a link or junction followed), opened to read its
+/// attributes and held: the handle, its identity, and whether it is a directory. Every
+/// sharing mode is allowed, so the holder disturbs no one's use of it (`ws resume` holds a
+/// picker's directories this way).
+#[cfg(windows)]
+pub(crate) fn followed_directory(path: &Path) -> io::Result<(std::fs::File, Identity, bool)> {
+    let file = windows::open_followed(path)?;
+    let info = windows::information(&file)?;
+    let directory = info.attributes & windows::DIRECTORY != 0;
+    let identity = windows::identity_of(&file, &info);
+    Ok((file, identity, directory))
+}
+
 /// A directory made by this invocation, with its identity when made and a descriptor
 /// (Unix) or handle (Windows) on it opened then and held until it is removed: never
 /// inherited by a program this process starts (opened close-on-exec, and not inheritable).
@@ -838,6 +851,16 @@ mod windows {
             .access_mode(FILE_READ_ATTRIBUTES)
             .share_mode(0x7)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+    }
+
+    /// What `path` leads to, opened to read its attributes (a link or junction followed),
+    /// with every sharing mode allowed.
+    pub fn open_followed(path: &Path) -> io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(0x7)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)
     }
 

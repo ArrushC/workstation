@@ -1,14 +1,26 @@
-//! Supervisor identity, step 0b (phase 2 plan, sections E, L3 to L7, M2): what the readers of
-//! run records do today with a record whose supervisor may or may not be there, and with a
-//! record carrying the approved (not yet written) `supervisor` member. Tests and fixtures
-//! only: nothing here is a requirement on the native code until the owner accepts it.
+//! Supervisor identity (phase 2 plan, sections E, L3 to L7, M2, and the owner's decisions of
+//! 2026-12-16, Q.1 and Q.2): what the readers of run records do with a record whose
+//! supervisor may or may not be there, and with a record carrying the `supervisor` member.
+//! The records were written at step 0b, when the dev build was 0.1.18 in its release inputs:
+//! they are what 0.1.18 did, they are frozen, and nothing writes them any more.
 //!
-//! The readers: the ws binary (the dev build, which is 0.1.18 in its release inputs, and
-//! the released 0.1.17 and 0.1.18 when `WS_REFERENCE_WS_0_1_17` and `WS_REFERENCE_WS_0_1_18`
-//! name them, each checked against its pinned SHA-256 and `--version` first): `runs list`,
-//! `list --json`, `list <words>`, `show`, `search`, `bench list`. And the Python's, which
-//! serves `ws resume` until 2.6b: `ws resume --json` (its `running` lists) and
-//! `history.running` of each record, a table.
+//! The readers: the ws binary (the dev build, 0.1.19 from stage 2.6b, and the released 0.1.17
+//! and 0.1.18 when `WS_REFERENCE_WS_0_1_17` and `WS_REFERENCE_WS_0_1_18` name them, each
+//! checked against its pinned SHA-256 and `--version` first): `runs list`, `list --json`,
+//! `list <words>`, `show`, `search`, `bench list`. And the Python's, which serves `ws resume`
+//! until 2.6b is deployed: `ws resume --json` (its `running` lists) and `history.running` of
+//! each record, a table.
+//!
+//! How each is held. The released 0.1.18 to the records; the released 0.1.17 to its own
+//! (`<case>@0.1.17.snap`); the dev build to each record as the owner's decisions change it
+//! (`Native`: the word computed for a record, or what one command prints), every other byte
+//! held, and every word computed for a running record that a record shows is one its case
+//! decides (`native_expected`). The held `ws runs start` of `held-ws-runs-start` is the dev
+//! build whichever binary reads, and from 0.1.19 it records its own identity: the member of a
+//! record it wrote is checked to be exactly the identity the test read of that `ws` while
+//! holding it, and only then set aside, before anything is compared
+//! (`transcript::set_aside_members`). So the released binaries and the Python are shown
+//! reading a record the new binary wrote, as they read one from before.
 //!
 //! Each case is a closed world (`support/worlds.rs`: its PATH the world's stand-ins only)
 //! holding records, and processes of the test's own whose numbers the records name. What
@@ -44,26 +56,39 @@
 //! through the child the test holds. The Windows child that is terminated is terminated
 //! through its handle before any record names it.
 //!
-//! The records are written only under `WS_BLESS_IDENTITY_REFERENCE=1`, from the dev build
-//! (and from the released 0.1.17 for its own), for the OS it runs on, and are frozen by a
-//! digest (`the_records_are_the_ones_that_were_written`).
+//! The records were written under `WS_BLESS_IDENTITY_REFERENCE=1` at step 0b, from the dev
+//! build of then (and from the released 0.1.17 for its own), and are frozen by a digest
+//! (`the_records_are_the_ones_that_were_written`); the variable is now refused.
+//!
+//! What the records cannot show has tests of its own, with assertions and no records: an
+//! identity that could not be collected (`null`, a debug build told so), and a name holding
+//! `) (` read through an identity. `records::live`'s own tests hold every branch of the
+//! classification through a seam, the answers no process of the test's can give (permission
+//! denied, an observation that cannot be made) included; how the system's answers become
+//! those (a zombie's second look among them) is read from the sources.
 //!
 //! The reconciliation of plan E's counts with the accepted corpus is
 //! `the_accepted_corpus_is_as_plan_e_counts_it`, and what is established from the sources
 //! rather than observed is `what_is_not_observed_is_read_from_the_sources`.
 
+#[path = "support/plan_e.rs"]
+mod plan_e;
 #[path = "support/transcript.rs"]
 mod transcript;
 #[path = "support/worlds.rs"]
 mod worlds;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use transcript::{Held, exact, hex, mode_words, replace, settle_interpreter, signal_of};
+use transcript::{
+    Held, Supervisor, exact, hex, mode_words, replace, set_aside_members, settle_interpreter,
+    signal_of, supervisor_of,
+};
 use worlds::{Content, World};
 
 const IDENTITY_WORKLOAD: &str = include_str!("support/identity_workload.py");
@@ -124,6 +149,20 @@ struct Case {
     records: &'static [&'static str],
     /// Where the historical behaviour is not the approved native one: which decision.
     departs: &'static str,
+}
+
+/// What the dev build shows where a record (0.1.18's) shows otherwise: the owner's decisions
+/// (Q.1, L7), each a narrow change to the record.
+#[derive(Clone, Copy)]
+enum Native {
+    /// The word computed for the record a fixture made as number `n` (`id(n)`), wherever the
+    /// binary shows one: a `runs list` row's status column, a `runs show` head.
+    Word(u32, &'static str),
+    /// The same, of the record written during the case (`<id 1>`).
+    Written(&'static str),
+    /// All that the binary's `ws <words>` prints on stdout (its lines ending `\n`, `\r\n` on
+    /// Windows).
+    Stdout(&'static [&'static str], &'static str),
 }
 
 const fn case(
@@ -376,6 +415,11 @@ struct Scene {
     seeded: BTreeSet<String>,
     /// `<NOW>`: a time after every process of the case was made, to the second.
     now: Option<String>,
+    /// The identity of each `ws runs start` the case holds, read while it is held: the member
+    /// of a record it writes is checked against it and set aside (`hidden`).
+    supervisors: Vec<Supervisor>,
+    /// What was found of those members, wherever a record was shown.
+    members: RefCell<Vec<transcript::Member>>,
     world: World,
 }
 
@@ -405,6 +449,8 @@ impl Scene {
             written: BTreeMap::new(),
             seeded: BTreeSet::new(),
             now: None,
+            supervisors: Vec::new(),
+            members: RefCell::new(Vec::new()),
             world,
         }
     }
@@ -882,8 +928,10 @@ fn held_ws(scene: &mut Scene) {
         "ready",
         "linger",
     ]);
-    // The writer is the dev build, whichever binary reads.
+    // The writer is the dev build, whichever binary reads; its identity read while it is
+    // held (not yet waited for: its number is its own).
     let mut held = Held::start(Binary::Dev.command(&scene.world, &words), None, false);
+    scene.supervisors.push(supervisor_of(&held.child));
     let world = &scene.world;
     transcript::wait_for("held-ws-runs-start", &mut held, |_| {
         world.root.join("work/ready").exists()
@@ -1692,6 +1740,275 @@ const CASES: &[Case] = &[
     .future("unchanged: benchmark records are not asked about (E, M2)"),
 ];
 
+// --- what the dev build is held to ---------------------------------------------------------
+
+use Native::{Stdout, Word, Written};
+
+const NO_MATCH: &str = "No recorded runs match.\n";
+
+/// Plan E's `pid-forms` (its records' numbers by `pid_forms`): every form that is no pid
+/// `unknown` (Q.1A), the live process's own `unverified` (Q.1E), and on Linux 4194305, a
+/// valid number no process has, `interrupted`.
+const PID_FORMS: &[Native] = &[
+    Word(1, "unknown"),
+    Word(2, "unknown"),
+    Word(3, "unknown"),
+    Word(4, "unknown"),
+    Word(5, "unknown"),
+    Word(6, "unknown"),
+    Word(7, "unknown"),
+    Word(8, "unknown"),
+    Word(9, "unknown"),
+    Word(10, "unknown"),
+    Word(11, "unknown"),
+    Word(12, "unknown"),
+    Word(13, "unknown"),
+    Word(14, "unknown"),
+    Word(15, "unknown"),
+    Word(16, "unverified"),
+    // Linux's own: 2147483648 (beyond a `pid_t`) and 4194305.
+    Word(17, "unknown"),
+    Word(18, "interrupted"),
+];
+
+/// `future-malformed-members` (by `malformed_members`): every one `unknown`, `null` (14)
+/// included (Q.1C, Q.2); the one holding `1e400` (10) is passed over unread, as it was
+/// (Q.1D), and has no word.
+const MALFORMED: &[Native] = &[
+    Word(1, "unknown"),
+    Word(2, "unknown"),
+    Word(3, "unknown"),
+    Word(4, "unknown"),
+    Word(5, "unknown"),
+    Word(6, "unknown"),
+    Word(7, "unknown"),
+    Word(8, "unknown"),
+    Word(9, "unknown"),
+    Word(11, "unknown"),
+    Word(12, "unknown"),
+    Word(13, "unknown"),
+    Word(14, "unknown"),
+    Word(15, "unknown"),
+    Word(16, "unknown"),
+    // Linux's own: "boot a number".
+    Word(17, "unknown"),
+];
+
+/// What the dev build (0.1.19) shows of each case where its record (0.1.18's) shows
+/// otherwise, and the word it computes for every running record the binary shows: the
+/// approved classification (plan E and M2, as the owner decided it in Q.1), case by case and
+/// record by record. A case not named here is refused.
+fn native(case: &Case) -> &'static [Native] {
+    let linux = cfg!(target_os = "linux");
+    match case.name {
+        // Its record is the new binary's, with the member: verified, then finished.
+        "held-ws-runs-start" => &[Written("running")],
+        // 3 started no later than its record; 2's record predates the process (Q.1E).
+        "a-live-process-not-a-supervisor" => &[Word(3, "unverified"), Word(2, "unknown")],
+        "a-number-no-process-can-have" => &[Word(1, "interrupted")],
+        "an-ended-child" => &[Word(1, "interrupted")],
+        // `Z` and no thread left: ended (Q.1F).
+        "a-zombie" => &[Word(1, "interrupted")],
+        // `Z` with a thread left: the legacy comparison (Q.1F, Q.1E).
+        "a-leader-gone-a-thread-left" => &[Word(1, "unverified")],
+        "a-name-with-spaces-and-parentheses" => &[Word(1, "unverified")],
+        "another-hosts-record" => &[Word(1, "interrupted")],
+        "pid-forms" if linux => PID_FORMS,
+        "pid-forms" => &PID_FORMS[..16],
+        // After the process, absent, a number, not a time, a time to come (Q.1B, Q.1E).
+        "started-missing-or-malformed" => &[
+            Word(1, "unverified"),
+            Word(2, "unknown"),
+            Word(3, "unknown"),
+            Word(4, "unknown"),
+            Word(5, "unverified"),
+        ],
+        "one-record-asked-once-per-project" => &[Word(1, "unverified"), Word(2, "unverified")],
+        "a-child-that-exited-259" => &[Word(1, "interrupted")],
+        "a-terminated-child" => &[Word(1, "interrupted")],
+        "three-children-side-by-side" => &[
+            Word(1, "unverified"),
+            Word(2, "interrupted"),
+            Word(3, "interrupted"),
+        ],
+        // The Python alone.
+        "python-permission-denied" | "python-indeterminate" => &[],
+        // Its identity; its start plus one; another boot; a Windows member.
+        "future-linux-identity" => &[
+            Word(1, "running"),
+            Word(2, "interrupted"),
+            Word(3, "interrupted"),
+            Word(4, "unknown"),
+        ],
+        // A zombie with no thread left; a leader with a thread left, its start unchanged.
+        "future-linux-ended-or-a-thread-left" => &[Word(1, "interrupted"), Word(2, "running")],
+        // Its identity; plus one; a Linux member; ended; ended with 259.
+        "future-windows-identity" => &[
+            Word(1, "running"),
+            Word(2, "interrupted"),
+            Word(3, "unknown"),
+            Word(4, "interrupted"),
+            Word(5, "interrupted"),
+        ],
+        "future-malformed-members" if linux => MALFORMED,
+        "future-malformed-members" => &MALFORMED[..15],
+        // L7: the member is not what `list <words>` matches; `--json` shows records whole.
+        "future-member-and-matching" => &[
+            Stdout(&["runs", "list", "supervisor"], NO_MATCH),
+            Stdout(&["runs", "list", "4242424242"], NO_MATCH),
+            Stdout(&["runs", "list", "system"], NO_MATCH),
+            Stdout(&["runs", "list", "--json", "supervisor"], "[]\n"),
+        ],
+        "future-bench-record-not-asked" => &[],
+        other => panic!("{other}: the dev build's expectation is not written"),
+    }
+}
+
+/// The words a reader computes for a record that says it is running.
+const COMPUTED: [&str; 4] = ["running", "unverified", "unknown", "interrupted"];
+
+/// A line of the binary's that shows a word computed for a record: a `runs list` row
+/// (`<id><TAB><word, 11 wide> `; the tab written `\t` where a stream is shown as bytes) or a
+/// `runs show` head (`<id>  exit=<word>  `).
+struct ComputedLine<'a> {
+    /// The record's id.
+    id: &'a str,
+    /// The line before the word, and after it.
+    before: &'a str,
+    after: &'a str,
+    /// Whether the word is right-aligned in eleven columns (a row), or as it is (a head).
+    column: bool,
+}
+
+impl ComputedLine<'_> {
+    /// The line with `to` in the word's place.
+    fn with(&self, to: &str) -> String {
+        if self.column {
+            format!("{}{to:>11}{}", self.before, self.after)
+        } else {
+            format!("{}{to}{}", self.before, self.after)
+        }
+    }
+}
+
+fn computed_word(line: &str) -> Option<ComputedLine<'_>> {
+    let record = |id: &str| seeded_id(id) || (id.starts_with("<id ") && id.ends_with('>'));
+    for tab in ["\t", "\\t"] {
+        if let Some((id, rest)) = line.split_once(tab)
+            && record(id)
+            && rest.len() > 11
+            && rest.is_char_boundary(11)
+            && rest.as_bytes()[11] == b' '
+            && COMPUTED.contains(&rest[..11].trim_start())
+        {
+            let at = id.len() + tab.len();
+            return Some(ComputedLine {
+                id,
+                before: &line[..at],
+                after: &line[at + 11..],
+                column: true,
+            });
+        }
+    }
+    let (id, rest) = line.split_once("  exit=")?;
+    let (word, _) = rest.split_once("  ")?;
+    if !record(id) || !COMPUTED.contains(&word) {
+        return None;
+    }
+    let at = id.len() + "  exit=".len();
+    Some(ComputedLine {
+        id,
+        before: &line[..at],
+        after: &line[at + word.len()..],
+        column: false,
+    })
+}
+
+/// `kept` (a case's record, 0.1.18's) as the dev build is to show it: in the binary's
+/// sections every word computed for a running record replaced by the one `native` decides
+/// for that record, and each `Stdout` put in place of what the record shows. A word computed
+/// for a record the case does not decide, or a decision the record gives no place to, is an
+/// error: every one is asserted, none vacuously.
+fn native_expected(case: &Case, kept: &str) -> Result<String, String> {
+    let decided = native(case);
+    let mut used = vec![0usize; decided.len()];
+    let mut out = String::new();
+    let mut binary = false;
+    for line in kept.split_inclusive('\n') {
+        if line.starts_with("=== ") {
+            binary = line.starts_with("=== ws \"");
+        }
+        let Some(shown) = binary.then(|| computed_word(line)).flatten() else {
+            out.push_str(line);
+            continue;
+        };
+        let found = decided.iter().position(|native| match native {
+            Word(n, _) => shown.id == id(*n),
+            Written(_) => shown.id == "<id 1>",
+            Stdout(..) => false,
+        });
+        let Some(at) = found else {
+            return Err(format!(
+                "{}: the record shows a word computed for {}, and the case does not decide \
+                 the dev build's ({line:?})",
+                case.name, shown.id
+            ));
+        };
+        used[at] += 1;
+        let (Word(_, to) | Written(to)) = decided[at] else {
+            unreachable!()
+        };
+        out.push_str(&shown.with(to));
+    }
+    for (at, native) in decided.iter().enumerate() {
+        let Stdout(words, text) = native else {
+            continue;
+        };
+        let heading = format!(
+            "=== {} (the binary: what it asks the system is ACTUAL)\n",
+            shown_words(words)
+        );
+        let Some(start) = out
+            .find(&heading)
+            .filter(|_| out.matches(&heading).count() == 1)
+        else {
+            return Err(format!("{}: no one section {heading:?}", case.name));
+        };
+        let section = start + heading.len();
+        let end = out[section..]
+            .find("\n=== ")
+            .map_or(out.len(), |end| section + end + 1);
+        let Some(body) = out[section..end]
+            .find("--- stdout\n")
+            .map(|at| section + at + 11)
+        else {
+            return Err(format!("{}: {heading:?} shows no stdout", case.name));
+        };
+        let body_end = out[body..end]
+            .find("\n--- ")
+            .map_or(end, |at| body + at + 1);
+        let bytes = if cfg!(windows) {
+            text.replace('\n', "\r\n")
+        } else {
+            text.to_string()
+        };
+        out.replace_range(body..body_end, &whole(bytes.as_bytes()));
+        used[at] += 1;
+    }
+    if let Some(at) = used.iter().position(|n| *n == 0) {
+        return Err(format!(
+            "{}: the record gives no place to what is decided ({})",
+            case.name,
+            match decided[at] {
+                Word(n, word) => format!("record {n} {word}"),
+                Written(word) => format!("<id 1> {word}"),
+                Stdout(words, _) => shown_words(words),
+            }
+        ));
+    }
+    Ok(out)
+}
+
 // --- the Python, through the seam ----------------------------------------------------------
 
 /// The Python with `os.kill` default-deny, then its own entry point (or, `table`, its
@@ -2270,7 +2587,11 @@ fn number_parts(value: &str) -> Option<(&'static str, &str, &str)> {
 
 fn hidden(scene: &Scene, bytes: &[u8]) -> Vec<u8> {
     let facts = facts().expect("a Python");
-    let mut out = scene.world.rooted(bytes);
+    // The member of a record the case's own `ws runs start` wrote: checked to be exactly its
+    // identity, then set aside (what was found is checked by `observe`).
+    let (bytes, found) = set_aside_members(bytes, &scene.supervisors);
+    scene.members.borrow_mut().extend(found);
+    let mut out = scene.world.rooted(&bytes);
     let python = facts.python.display().to_string();
     for spelling in [python.replace('\\', "\\\\"), python] {
         out = replace(&out, spelling.as_bytes(), b"<PYTHON>");
@@ -2575,7 +2896,7 @@ fn observe(case: &Case, binary: &Binary) -> String {
     transcript.out.push_str(&header(case));
     for read in case.reads {
         if matches!(read, Read::Ws(_) | Read::Resume | Read::Table) {
-            refuse_a_pid_that_is_not_the_tests(case, &scene);
+            refuse_a_pid_that_is_not_the_tests(case.name, &scene);
         }
         match read {
             Read::Ws(args) => {
@@ -2625,9 +2946,46 @@ fn observe(case: &Case, binary: &Binary) -> String {
         }
     }
     transcript.afterwards(&scene);
+    members_found(case.name, &scene, shown_whole(case.reads));
     let out = std::mem::take(&mut transcript.out);
     drop(scene);
     out
+}
+
+/// How many times `reads` show a run record whole: `runs list --json`, and the held `ws runs
+/// start` let go (its record as it finished).
+fn shown_whole(reads: &[Read]) -> usize {
+    reads
+        .iter()
+        .filter(|read| match read {
+            Read::Ws(args) => args.starts_with(&["runs", "list"]) && args.contains(&"--json"),
+            Read::Release => true,
+            _ => false,
+        })
+        .count()
+}
+
+/// The members of the records the case's own `ws runs start` wrote, as `hidden` found them:
+/// each exactly that `ws`'s identity (from 0.1.19 every record it writes has it, right after
+/// `pid`), once each time such a record was shown whole (`shown`); none where the case holds
+/// no `ws runs start`.
+fn members_found(name: &str, scene: &Scene, shown: usize) {
+    let found = scene.members.take();
+    let wanted = if scene.supervisors.is_empty() {
+        0
+    } else {
+        shown
+    };
+    let ours = |member: &transcript::Member| {
+        member
+            .as_ref()
+            .is_ok_and(|pid| scene.supervisors.iter().any(|s| s.pid == *pid))
+    };
+    assert!(
+        found.len() == wanted && found.iter().all(ours),
+        "{name}: the `supervisor` member of a record its `ws runs start` wrote: {wanted} \
+         expected, each its identity; found {found:?}"
+    );
 }
 
 /// Every running run record of this host's on disk that names a pid a reader would ask the
@@ -2636,7 +2994,7 @@ fn observe(case: &Case, binary: &Binary) -> String {
 /// no process can have (above PID_MAX_LIMIT): checked before every read, whatever the seam and
 /// the fixtures do (a record the held `ws runs start` left running after it was let go would
 /// be refused here).
-fn refuse_a_pid_that_is_not_the_tests(case: &Case, scene: &Scene) {
+fn refuse_a_pid_that_is_not_the_tests(name: &str, scene: &Scene) {
     let facts = facts().expect("a Python");
     let mut ours: BTreeSet<u64> = scene
         .owned
@@ -2688,8 +3046,7 @@ fn refuse_a_pid_that_is_not_the_tests(case: &Case, scene: &Scene) {
         let impossible = cfg!(target_os = "linux") && pid > 4_194_304;
         assert!(
             ours.contains(&pid) || impossible,
-            "{}: {path} names pid {pid}, which is not one of the test's own processes",
-            case.name
+            "{name}: {path} names pid {pid}, which is not one of the test's own processes"
         );
     }
 }
@@ -2720,19 +3077,23 @@ fn record_of(case: &Case, version: Option<&str>) -> PathBuf {
     directory().join(format!("{}{at}{suffix}", case.name))
 }
 
-fn blessing() -> bool {
-    std::env::var_os(BLESS).is_some_and(|value| value == "1")
+/// The records are 0.1.18's and frozen (stage 2.6b): the dev build is no longer what they
+/// record, and nothing writes them. The variable that wrote them is refused.
+fn refuse_a_blessing() {
+    assert!(
+        std::env::var_os(BLESS).is_none(),
+        "{BLESS}: the identity reference's records are frozen: nothing writes them any more"
+    );
 }
 
-fn compare(case: &Case, file: &Path, seen: &str, bless: bool, wrong: &mut Vec<String>) {
-    if bless {
-        std::fs::create_dir_all(directory()).unwrap();
-        std::fs::write(file, seen).unwrap();
-        return;
-    }
-    let kept = std::fs::read_to_string(file)
+fn kept(file: &Path) -> String {
+    std::fs::read_to_string(file)
         .map(|text| text.replace("\r\n", "\n"))
-        .unwrap_or_else(|_| format!("(no record at {})\n", file.display()));
+        .unwrap_or_else(|_| format!("(no record at {})\n", file.display()))
+}
+
+fn compare(case: &Case, file: &Path, seen: &str, wrong: &mut Vec<String>) {
+    let kept = kept(file);
     if kept != seen {
         wrong.push(format!(
             "{} ({}):\n--- the record\n{kept}--- now\n{seen}",
@@ -2759,10 +3120,13 @@ fn refuse_an_unsupported_machine() {
 
 // --- the tests ------------------------------------------------------------------------------
 
-/// Every case, its readers the dev build and the Python, compared with its record (written
-/// instead under `WS_BLESS_IDENTITY_REFERENCE=1`).
+/// Every case, its readers the dev build (0.1.19) and the Python, compared with its record
+/// (0.1.18's) as the owner's decisions change it (`native_expected`): the word computed for
+/// each running record the binary shows, and what `list <words>` matches; every other byte
+/// as recorded, the Python's included.
 #[test]
 fn the_readers_do_as_the_records_say() {
+    refuse_a_blessing();
     if facts().is_none() {
         eprintln!("no Python: the identity reference was not run");
         return;
@@ -2776,18 +3140,30 @@ fn the_readers_do_as_the_records_say() {
         .filter(|case| only.as_deref().is_none_or(|only| case.name.contains(only)))
     {
         let seen = observe(case, &Binary::Dev);
-        compare(case, &record_of(case, None), &seen, blessing(), &mut wrong);
+        let file = record_of(case, None);
+        match native_expected(case, &kept(&file)) {
+            Ok(expected) if expected == seen => {}
+            Ok(expected) => wrong.push(format!(
+                "{} ({}, as decided for 0.1.19):\n--- expected\n{expected}--- now\n{seen}",
+                case.name,
+                file.display()
+            )),
+            Err(why) => wrong.push(why),
+        }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The released 0.1.17 and 0.1.18 as the binary of every case that runs one, when
 /// `WS_REFERENCE_WS_0_1_17` and `WS_REFERENCE_WS_0_1_18` name them (checked against their
-/// pins first). 0.1.18's transcripts must be the dev build's records; 0.1.17's are its own
-/// (`<case>@0.1.17.snap`, written under the bless variable). Without the variables nothing
+/// pins first). 0.1.18's transcripts must be the records (the dev build's when it was
+/// 0.1.18); 0.1.17's are its own (`<case>@0.1.17.snap`). The held `ws runs start` is the dev
+/// build's, 0.1.19, whichever binary reads: both are shown reading a record with the member
+/// (checked and set aside, `members_found`) as one from before. Without the variables nothing
 /// is run, and it says so.
 #[test]
 fn the_released_binaries_read_as_recorded() {
+    refuse_a_blessing();
     if facts().is_none() {
         eprintln!("no Python: the released binaries were not compared");
         return;
@@ -2812,7 +3188,7 @@ fn the_released_binaries_read_as_recorded() {
         {
             let seen = observe(case, &binary);
             let file = record_of(case, own.then_some(release.version));
-            compare(case, &file, &seen, own && blessing(), &mut wrong);
+            compare(case, &file, &seen, &mut wrong);
             compared += 1;
         }
         eprintln!(
@@ -2846,9 +3222,7 @@ fn the_records_are_the_ones_that_were_written() {
         28,
         "cc3446e5052eac948f852944b843ead149d7a2fec24544846207e72f647b3b6f",
     ));
-    if blessing() {
-        return;
-    }
+    refuse_a_blessing();
     let manifest = |windows: bool| -> (usize, String) {
         let mut names: Vec<String> = std::fs::read_dir(directory())
             .into_iter()
@@ -2940,6 +3314,179 @@ fn the_seam_refuses_a_question_about_a_process_that_is_not_the_tests() {
     );
 }
 
+// --- what the records could not show -------------------------------------------------------
+
+/// `ws runs <words>` of `binary` in `scene`'s world, after the pids of its running records
+/// are checked to be the test's own: its stdout.
+fn runs_of(scene: &Scene, binary: &Binary, words: &[&str], name: &str) -> String {
+    refuse_a_pid_that_is_not_the_tests(name, scene);
+    let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    let output = Held::start(binary.command(&scene.world, &words), None, false).finish(name);
+    assert_eq!(output.status.code(), Some(0), "{name}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+}
+
+/// The one run record in `scene`'s world.
+fn the_record(scene: &Scene) -> String {
+    let dirs: Vec<PathBuf> = std::fs::read_dir(scene.world.root.join("state/runs"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(dirs.len(), 1, "{dirs:?}");
+    std::fs::read_to_string(dirs[0].join("record.json")).unwrap()
+}
+
+/// Q.2: a run whose supervisor's identity cannot be collected (a debug build told so,
+/// `WS_DEBUG_NO_IDENTITY`) is still recorded, with `"supervisor": null` right after `pid`,
+/// and said on stderr; while it runs the dev build reads it `unknown`, and the released
+/// binaries (when given) and the Python read it by its pid, as a record from before; when it
+/// has finished, its exit code is shown and the member is kept. ACTUAL: the held `ws` is the
+/// test's own child, asked about by the Python through the seam and by the released binaries
+/// as their own reading does; the dev build asks nothing.
+#[test]
+fn an_identity_that_cannot_be_collected_is_null_and_reads_as_unknown() {
+    refuse_a_blessing();
+    if facts().is_none() {
+        return;
+    }
+    refuse_an_unsupported_machine();
+    let name = "no-identity";
+    let mut scene = Scene::new(World::build(name, "dev", &base));
+    scene.world.write("work/w.py", RECORDS_WORKLOAD);
+    std::fs::create_dir_all(scene.world.root.join("work/pids")).unwrap();
+    let words = scene.words(&[
+        "runs",
+        "start",
+        "--label",
+        "held",
+        "--",
+        "<PY>",
+        "<W>",
+        "who:child",
+        "ready",
+        "linger",
+    ]);
+    let mut command = Binary::Dev.command(&scene.world, &words);
+    command.env("WS_DEBUG_NO_IDENTITY", "1");
+    let mut held = Held::start(command, None, false);
+    let pid = held.child.id();
+    {
+        let root = scene.world.root.clone();
+        transcript::wait_for(name, &mut held, |_| {
+            root.join("work/ready").exists()
+                && std::fs::read_dir(root.join("state/runs"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|entry| entry.path().join("record.json").exists())
+        });
+    }
+    scene.supervisor = Some(pid);
+    scene.held = Some(held);
+    scene.write_seam();
+    let running = the_record(&scene);
+    assert!(
+        running.contains(&format!(
+            "  \"pid\": {pid},\n  \"supervisor\": null,\n  \"status\": \"running\"\n}}\n"
+        )),
+        "{running}"
+    );
+    let shown = runs_of(&scene, &Binary::Dev, &["runs", "list"], name);
+    assert!(shown.contains("\t    unknown "), "{shown}");
+    let shown = runs_of(&scene, &Binary::Dev, &["runs", "list", "--json"], name);
+    assert!(shown.contains("    \"supervisor\": null,\n"), "{shown}");
+    for release in RELEASES {
+        if let Some(binary) = released(release) {
+            let shown = runs_of(&scene, &binary, &["runs", "list"], name);
+            assert!(
+                shown.contains("\t    running "),
+                "{}: {shown}",
+                release.version
+            );
+            let shown = runs_of(&scene, &binary, &["runs", "list", "--json"], name);
+            assert!(
+                shown.contains("    \"supervisor\": null,\n"),
+                "{}: {shown}",
+                release.version
+            );
+        }
+    }
+    refuse_a_pid_that_is_not_the_tests(name, &scene);
+    let table = Held::start(python_command(&scene, "table", &[]), None, false).finish(name);
+    let table = String::from_utf8_lossy(&table.stdout).replace("\r\n", "\n");
+    assert!(table.contains("pid_of: a pid  running: running"), "{table}");
+    scene.world.write("work/stop", "");
+    let output = scene.held.take().unwrap().finish(name);
+    scene.write_seam();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        err.contains(
+            "ws: this run's supervisor could not be identified (WS_DEBUG_NO_IDENTITY); it is \
+             recorded without an identity, and reads as unknown while it is running"
+        ),
+        "{err}"
+    );
+    let finished = the_record(&scene);
+    assert!(
+        finished.contains(&format!(
+            "  \"pid\": {pid},\n  \"supervisor\": null,\n  \"status\": \"finished\",\n  \"exit_code\": 0,\n"
+        )),
+        "{finished}"
+    );
+    let shown = runs_of(&scene, &Binary::Dev, &["runs", "list"], name);
+    assert!(shown.contains("\t          0 "), "{shown}");
+}
+
+/// A process named `w) (x y`: its start is field 22 read after the line's last `)`, not
+/// by a split of the line on spaces. A record naming it with that start reads `running`;
+/// with what a naive reader takes for field 22 (field 20, `num_threads`), `interrupted`;
+/// without the member, `unverified` (it started before the record). ACTUAL: the test's own
+/// child, read from `/proc`, nothing signalled.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_holding_parentheses_is_read_after_its_last_parenthesis() {
+    refuse_a_blessing();
+    if facts().is_none() {
+        return;
+    }
+    refuse_an_unsupported_machine();
+    let name = "named-identity";
+    let mut scene = Scene::new(World::build(name, "dev", &base));
+    scene.named("named", "w) (x y");
+    let stat = proc_stat(scene.owned[0].pid).expect("the test's own child's stat");
+    assert_eq!(stat.comm, "w) (x y");
+    let naive: u64 = stat.naive[21]
+        .parse()
+        .expect("a number where a naive reader looks for the start");
+    assert_ne!(naive, scene.owned[0].start);
+    let member = LINUX_MEMBER.replace("<START:live>", "<START:named>");
+    let naive_member = LINUX_MEMBER.replace("<START:live>", &naive.to_string());
+    for (n, label, over) in [
+        (1, "\"its identity\"", Some(member.as_str())),
+        (2, "\"a naive reader's start\"", Some(naive_member.as_str())),
+        (3, "\"no member\"", None),
+    ] {
+        let mut members = vec![
+            ("label", label),
+            ("pid", "<PID:named>"),
+            ("started", "\"<NOW>\""),
+        ];
+        if let Some(over) = over {
+            members.push(("supervisor", over));
+        }
+        scene.seed("runs", n, &members);
+    }
+    let shown = runs_of(&scene, &Binary::Dev, &["runs", "list"], name);
+    for (n, word) in [(1, "running"), (2, "interrupted"), (3, "unverified")] {
+        assert!(
+            shown.contains(&format!("{}\t{word:>11} ", id(n))),
+            "record {n}: {shown}"
+        );
+    }
+}
+
 /// A record names a case of the system it is for (and a released binary's only a case that
 /// runs one); a case that runs here has its record; every name is once.
 #[test]
@@ -2983,17 +3530,20 @@ fn every_record_has_its_case() {
             assert!(case.reads_a_binary(), "{file}: its case runs no binary");
         }
     }
-    if !blessing() {
-        let seventeen = std::env::var_os("WS_REFERENCE_WS_0_1_17").is_some();
-        for case in CASES.iter().filter(|case| here(case)) {
-            assert!(record_of(case, None).exists(), "{}: no record", case.name);
-            if seventeen && case.reads_a_binary() {
-                assert!(
-                    record_of(case, Some("0.1.17")).exists(),
-                    "{}: no record of the released 0.1.17",
-                    case.name
-                );
-            }
+    refuse_a_blessing();
+    let seventeen = std::env::var_os("WS_REFERENCE_WS_0_1_17").is_some();
+    for case in CASES.iter().filter(|case| here(case)) {
+        assert!(record_of(case, None).exists(), "{}: no record", case.name);
+        if seventeen && case.reads_a_binary() {
+            assert!(
+                record_of(case, Some("0.1.17")).exists(),
+                "{}: no record of the released 0.1.17",
+                case.name
+            );
+        }
+        // Every case's decisions are written, and give each word a place.
+        if let Ok(kept) = std::fs::read_to_string(record_of(case, None)) {
+            native_expected(case, &kept.replace("\r\n", "\n")).unwrap();
         }
     }
 }
@@ -3022,10 +3572,13 @@ fn a_record_says_what_it_is() {
     }
 }
 
-/// What the binary would answer where it is not observed (a process of another user, an
-/// error that is neither "no such process" nor "denied", a process ending between two
-/// questions), and what the Python asks, are read from the sources: if they change, the
-/// cases' headers that rely on them are to be read again.
+/// What the binary answers where it is not observed here (a process of another user's, an
+/// error that is neither "no such process" nor "denied", a process that changes between two
+/// looks), and what the Python asks, are read from the sources: if they change, what relies on
+/// them is to be read again. The records' headers say what 0.1.18 did, by its source then
+/// (`live.rs` at `ws-v0.1.18`: `kill(pid, 0)`, `EPERM` and Windows' access denied taken as
+/// there); the dev build's (0.1.19) is pinned here, and `records::live`'s own tests hold each
+/// of these answers through a seam.
 #[test]
 fn what_is_not_observed_is_read_from_the_sources() {
     // (A Windows checkout may end each line with a carriage return: read as `\n`.)
@@ -3034,29 +3587,53 @@ fn what_is_not_observed_is_read_from_the_sources() {
             .unwrap_or_else(|error| panic!("{path}: {error}"))
             .replace("\r\n", "\n")
     };
-    let live = read("src/records/live.rs");
+    // The program's own lines, its tests set apart.
+    let program = |text: String| -> String {
+        match text.find("#[cfg(test)]") {
+            Some(at) => text[..at].to_string(),
+            None => text,
+        }
+    };
+    let live = program(read("src/records/live.rs"));
+    let runs = program(read("src/records/runs.rs"));
+    // No signal to any recorded pid, signal 0 included: the readers call no `kill`.
+    for (path, text) in [("live.rs", &live), ("runs.rs", &runs)] {
+        assert!(!text.contains("kill("), "{path} calls kill");
+    }
     for line in [
-        "if unsafe { libc::kill(pid, 0) } == 0 {",
-        "Some(libc::ESRCH) => Live::NotThere,",
-        "Some(libc::EPERM) => Live::There,",
-        "_ => Live::Unknown(error.to_string()),",
-        "unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };",
-        "Some(ERROR_INVALID_PARAMETER) => Live::NotThere,",
-        "Some(ERROR_ACCESS_DENIED) => Live::There,",
-        "let waited = unsafe { WaitForSingleObject(handle, 0) };",
-        "WAIT_OBJECT_0 => Live::NotThere,",
-        "WAIT_TIMEOUT => Live::There,",
+        // Linux: `/proc` only. No process has the number only where `/proc` is there to say
+        // so; any other failure to read (permission denied included) is unknown.
+        "let line = std::fs::read(&path).map_err(|error| absent_or(&error, &path))?;",
+        "if gone && std::path::Path::new(\"/proc/self/stat\").exists() {",
+        "Unread::Unreadable(format!(\"{path}: {error}\"))",
+        "Err(Unread::Unreadable(why)) => return Look::Unknown(why),",
+        // A zombie: its threads counted, then its start read again; a change is unknown.
+        "Ok(again) if again.start == first.start => Look::Process {",
+        "ended: count <= 1,",
+        // Windows: one handle, not inheritable, with the access it needs, closed on every
+        // path; denied is unknown; ended is ended whatever its exit code.
+        "let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };",
+        "Some(ERROR_INVALID_PARAMETER) => Look::Nothing,",
+        "Look::Unknown(format!(\"the process cannot be asked about ({error})\"))",
+        "unsafe { CloseHandle(self.0) };",
+        "WAIT_OBJECT_0 => Look::Process { start, ended: true },",
     ] {
         assert!(live.contains(line), "live.rs no longer holds {line:?}");
     }
-    // One question per record and command: `status` asks `running` once, `running` asks
-    // the system once, and only `line` (the list, the picker's rows) and `show_one` (show,
-    // a picked row, the preview) call `status`.
-    let runs = read("src/records/runs.rs");
-    assert_eq!(runs.matches("live::ask(").count(), 1, "runs.rs");
-    assert_eq!(runs.matches("match running(record)").count(), 1, "runs.rs");
+    assert!(
+        !live.contains("GetExitCodeProcess"),
+        "live.rs reads an exit code"
+    );
+    // One look a record and command: `status` asks `state` once, `state` asks `classify`
+    // once, `classify` looks once on either path (an identity's, a record's from before), and
+    // only `line` (the list, the picker's rows) and `show_one` (show, a picked row, the
+    // preview) call `status`.
+    assert_eq!(runs.matches("live::classify(").count(), 1, "runs.rs");
+    assert_eq!(runs.matches("state(record)").count(), 1, "runs.rs");
     assert_eq!(runs.matches("status(record)").count(), 2, "runs.rs");
-    // Nothing else in the binary asks about a pid, or shows a run's status.
+    assert_eq!(live.matches("ask.look(pid)").count(), 2, "live.rs");
+    // Nothing else in the binary asks about a pid (`runs::state` is the one question other
+    // readers ask).
     let mut sources = Vec::new();
     let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     while let Some(dir) = dirs.pop() {
@@ -3074,17 +3651,23 @@ fn what_is_not_observed_is_read_from_the_sources() {
         let name = path.file_name().unwrap().to_string_lossy();
         if name != "live.rs" && name != "runs.rs" {
             for call in [
+                "live::classify(",
+                "live::look(",
                 "live::ask(",
                 "live::pid_of(",
-                "runs::status(",
                 "runs::running(",
+                "runs::status(",
             ] {
                 assert!(!text.contains(call), "{} calls {call}", path.display());
             }
         }
     }
     // Benchmark records are never asked about.
-    assert!(!read("src/records/bench.rs").contains("live::"));
+    let bench = read("src/records/bench.rs");
+    assert!(
+        !bench.contains("live::") && !bench.contains("state("),
+        "bench.rs"
+    );
     // The Python: one os.kill (Unix) or one tasklist (Windows) per call of `running`; a
     // denied answer is running; resume calls it once per row a record is related to.
     let history = read("../../scripts/ws/wslib/history.py");
@@ -3225,16 +3808,7 @@ fn marked_no_pid(text: &str) -> bool {
         .any(|line| line.contains("only a positive, representable JSON integer is a pid"))
 }
 
-fn writes_a_run_record(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.strip_prefix("--- written: state/runs/<id ")
-            .and_then(|rest| rest.split_once('>'))
-            .is_some_and(|(n, rest)| {
-                n.bytes().all(|b| b.is_ascii_digit())
-                    && (rest == "/record.json" || rest.starts_with("/record.json ("))
-            })
-    })
-}
+use plan_e::{PID_CASES, PLAN_E_RUNNING, writes_a_run_record};
 
 fn case_of(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
@@ -3244,28 +3818,10 @@ fn case_of(path: &str) -> String {
         .to_string()
 }
 
-/// Plan E's eighteen cases: a record from before whose pid is the test's live process,
-/// computed `running`.
-const PLAN_E_RUNNING: &[&str] = &[
-    "list",
-    "list-damaged",
-    "list-query-as-json-escapes-it",
-    "list-query-empty",
-    "no-action",
-    "picker-an-answer-never-offered",
-    "picker-another-key",
-    "picker-cancel",
-    "picker-enter",
-    "picker-latest-never-offered",
-    "picker-list-at-a-terminal",
-    "picker-no-key-line",
-    "picker-nothing-matches",
-    "picker-rerun",
-    "picker-terminal-without-fzf",
-    "picker-two-rows",
-    "resume-reads-the-runs",
-    "show-running",
-];
+// Plan E's eighteen cases (`plan_e::PLAN_E_RUNNING`): a record from before whose pid is the
+// test's live process, computed `running`; and its fourteen `pid-*` cases
+// (`plan_e::PID_CASES`). `records_reference.rs` holds the binary to them as decided (Q.1A,
+// Q.1E), from the same lists.
 
 /// Plan E's five `pid-*` cases computed `running` for a value that is no pid (marked under
 /// N.4), by transcript.
@@ -3352,6 +3908,23 @@ fn the_accepted_corpus_is_as_plan_e_counts_it() {
         }
     }
     assert_eq!(marked, MARKED_NO_PID_RUNNING, "the N.4-marked pid cases");
+    // The fourteen `pid-*` cases (decided 2026-12-16, Q.1A: `unknown`), on both systems.
+    let pid_cases: BTreeSet<String> = corpus
+        .iter()
+        .filter(|(path, _)| path.starts_with("records_reference/pid-"))
+        .map(|(path, _)| case_of(path))
+        .collect();
+    assert_eq!(
+        pid_cases.iter().map(String::as_str).collect::<Vec<_>>(),
+        PID_CASES,
+        "the `pid-*` cases"
+    );
+    for case in PID_CASES {
+        for suffix in [".snap", ".windows.snap"] {
+            let path = format!("records_reference/{case}{suffix}");
+            assert!(corpus.iter().any(|(kept, _)| *kept == path), "{path}");
+        }
+    }
     assert_eq!(
         own,
         ["records_reference/held-running-then-finished.snap"],

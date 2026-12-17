@@ -7878,3 +7878,351 @@ stages (the 18 cases, the 14 `pid-*` cases, the 93 record-writing transcripts) a
 their changed expectations are the implementation's to assert (Q). The stage 2.5 passages that
 called the Windows liveness answers the stand-in's carry the correction above, and
 `records_reference.rs`'s comments say so (comments only).
+
+## Stage 2.6b: native `resume` and the supervisor identity, 0.1.19 (2026-12-16)
+
+Authorised by the owner after #247's merge and `main`'s verification (plan, Q.12). PR #248,
+branch `ws/stage-2.6b`; never merged, released, pinned or deployed automatically.
+
+### How it was built
+
+Two tracks in worktrees of their own, each a subagent briefed with section Q and every safety
+rule, then reviewed and merged here, then made right on Windows:
+- **The supervisor identity** (`records/live.rs`, `records/runs.rs`): `ws runs start` records its
+  own identity right after `pid`, or `null` when it cannot be collected (said); every reader asks
+  one question, `runs::state`, which classifies a running record as Q.1 decides; no recorded pid
+  is signalled (`kill(pid, 0)` is gone: Linux reads `/proc` as bytes, Windows one non-inherited
+  handle closed by `Drop`); `runs list <words>` and `search` leave the member out (L7).
+- **Native `resume`** (`workspace/resume/`): `open::open_project` extracted from `ws open` (gather,
+  validate, carry out, with a `still` check immediately before the first effect); the parser on
+  `core/argparse.rs` held to all 1,476 lines of `resume_args.json`; discovery, rows, list and JSON
+  (Q.3 times by instant, Q.4 registry entries only for their own directory, Q.5 `dirty` null and
+  `?`, Q.7 `projects.toml` said once and pueue failures said, L9, L10); notes and the registry
+  (Q.6, M3); the picker opening the picked `Project` directly (Q.8); then routed: `resume` in
+  `NATIVE`, `FORWARDED` empty, the forwarding code kept until 2.7.
+- **Integration:** the version (0.1.19) and the shared `runs::state` came first; the two tracks
+  merged cleanly; the two accepted cases that show `resume`'s rows (`resume-reads-the-runs`,
+  `held-running-then-finished`) are held to the decided rows (the `unverified` key; Q.1E's
+  unknown legacy pid in neither list). The Python tests' mirrors of the command lists moved
+  `resume` among the commands on their way (the owner's explicit approval; no production Python
+  changed).
+
+### Where the decisions are held
+
+- **18 / 14 / 93** (`records_reference.rs`): only the computed word changes (`running` to
+  `unknown`; a malformed pid's `interrupted` to `unknown`); the `supervisor` member found once in
+  each written run record, checked exactly against the identity read while the test still held
+  the supervisor, then alone set aside (48 Linux transcripts, the others refusing before writing).
+- **Identity** (`identity_reference.rs`): the frozen records stay 0.1.18's (the released 0.1.18 and
+  0.1.17 compared with them when provided); the 0.1.19 build is held to a per-case table of the
+  decided words, each of which must change something and none be undecided; new observations of
+  test-owned processes (a held `ws runs start`, wrong boot or start, a zombie, a leader with a
+  thread left, a name with `) (` and non-UTF-8 bytes, genuine unverified and later-started legacy
+  cases, `null`, Windows 259 and ended or live children).
+- **`resume`** (`resume_reference.rs` `the_binary_does_as_the_records_say`): every unmarked and
+  kept record equal; every departure asserted as decided; the transitional picks held in what is
+  opened; the added `unverified` key and the nullable `dirty` allowed exactly. The Python side is
+  replayed through 0.1.18's forwarding (emulated, or the released 0.1.18 by its SHA-256) and still
+  holds byte for byte. Further native tests: times (offsets, fractions, invalid, missing, an id
+  order against its time, ties), genuine `unverified`, notes through links, a linked notes
+  directory, the last look before the first effect (the directory replaced while `gather` asks
+  herdr-core: exit 1, no terminal made, no registry entry, nothing handed back).
+
+### Choices made within the decisions (for the owner's attention)
+
+| | Choice |
+|---|---|
+| A running record with no `host` as text, or this host's name unreadable | `unknown` (0.1.18: `interrupted`) |
+| Linux states `X`, `x` | as `Z`: ended only with no thread left |
+| A system other than Linux or Windows | every running record `unknown`; `runs start` writes `null` |
+| Windows access denied (the kept `live::ask`) | `Unknown` (0.1.18: `There`) |
+| Testing the `null` identity | a debug-only `WS_DEBUG_NO_IDENTITY` (as `WS_DEBUG_NO_JOB`); absent from release builds |
+| `resume`'s own output on Windows | the Python's text-mode `\r\n`, as `runs` and `bench` (`records::show::lines`); what `ws open` prints stays `\n` (it came from the binary in the records too) |
+| A session state that is unknown | shown as the word `unknown` |
+| A time with no offset | malformed (said; outranks nothing) |
+| An exit code's range | a whole number from `i32::MIN` to `u32::MAX` (L10) |
+| A linked notes directory | refused for reading as well as writing |
+| `runs-by-path-components` | Q.3 overrides the unmarked record (its order is by instant) |
+
+### Reviews
+
+One independent review at `5a82cd2b` (read-only, its own worktree, the suites run there with the
+released binaries): no must-fix; it verified the workspace path, the notes and registry ordering,
+the identity's validation and legacy rules, no signal anywhere, interoperability, release builds
+free of the debug switches, and no fixture, production Python or guard changed. Its should-fix
+items were all resolved: the `still` check now tested; `running-jobs` pinned to the decided values;
+Windows' boundary checked on the path resolved at listing before anything is held; `/proc` read as
+bytes; the debug forwarding switch no longer telling the Python `resume` is native; the
+partial-outcome wording; stale test documentation. One question went to the owner (below).
+
+### Windows
+
+The first Windows run showed native `resume` held to records the Python wrote in text mode
+(`\r\n`), and test helpers that assumed plain text and `/`. Fixed by the line-ending choice above
+(the precedent of `runs`), a non-printing `discover::read_prefs` so `resume` says the
+`projects.toml` warning itself (`ws open` unchanged), and Windows-aware helpers (`exact()` decoded
+before any parse; paths with the system's separator). One narrow per-system assertion: the
+Python warned about `projects.toml` twice on Linux and once on Windows (it never asks what holds
+workspaces there); natively once on both. ws-ci then passed on both systems.
+
+### Measurements (isolated, development release build, WSL, 14 CPUs)
+
+`resume --json` (ms, hyperfine -N, 3 warm-ups, 15 runs; a stand-in git that answers at once
+unless said; `--list` alike):
+
+| Workload | Python | 0.1.18 (forwards) | 0.1.19 (native) | one git call |
+|---|---|---|---|---|
+| 10 projects, 200 records | 122 | 144 | 65 | 0.8 |
+| 100 projects, 200 records | 596 | 586 | 567 | 1.3 |
+| 500 projects, 200 records | 2,459 | 2,308 | 2,783 | 0.9 |
+| 100 projects, 0 records | 194 | 224 | 594 | 1.9 |
+| 100 projects, 2,000 records | 3,306 | 3,647 | 622 | 1.3 |
+| 100 real repositories (real git), 200 records | 688 | 685 | 567 | 1.5 |
+
+Native is far faster with many records (the Python relates every record to every project) and at
+small counts, and about 4 ms a project slower than the Python where git is cheap. Read from the
+code, not profiled: the shared timed run native `resume` uses for git (`palette::catalog::run_within`)
+polls every 5 ms and starts two reader threads a call. No optimisation was made (Q.13); whether to
+make that wait blocking is the owner's to decide. The worlds were removed by exact path.
+
+(Superseded by the owner's decisions below: the polling was corrected and measured again.)
+
+### The owner's decisions on #248 at `bf21b64e` (2026-12-16)
+
+The owner accepted the Windows corrections, the review follow-ups and the green CI, and decided
+the two open questions:
+1. **Linked state directories: allow.** A linked `~/.local/state`, a linked workstation state
+   directory, `WS_STATE_DIR` through a link, and Windows junctions are supported; the resolved
+   state directory is the boundary. Within it a linked notes directory and a linked note stay
+   refused (never written through, replaced or removed); the registry's validation and its order
+   are kept; a dangling, inaccessible or unusable state directory is refused; the note and the
+   registry refer to the same established location, checked again before they are written; a
+   failure after the note is saved keeps the note and is said; residual pathname races are
+   documented. No sandbox and no registry locking.
+2. **The polling slowdown: fixed in this PR,** narrowly, in `run_within`, with the requirements
+   listed under "The timed run's wait" below; no crate, runtime, parallel or cached git, record
+   redesign or supervision framework.
+
+They also asked for a controlled measurement establishing the penalty, the six workloads again
+before and after, focused tests, one independent review of both changes, and green CI on both
+systems.
+
+### Linked state directories (decision 1)
+
+`workspace/resume/notes.rs` (`ee4a4fb4`, then the review's findings below):
+- `established_state` runs before the registry is read. An absent state directory is made (as the
+  note's and the registry's writes always made it); a link or junction, the directory's own or an
+  ancestor's, is followed; one that leads nowhere ("leads nowhere that can be used"), one that
+  cannot be looked at, and anything but a directory are refused, nothing written. What it
+  returns, the resolved directory (`discover::resolve`), is the established location.
+- The registry's checks and their order are unchanged (damaged or of another version refused, a
+  name another directory holds refused), then the note's destination (a linked or non-directory
+  notes directory, a linked or non-file note refused), each read in the established directory.
+- `persist` does the writes, all three in the established directory itself (its resolved path),
+  so the note and the registry are in one directory whatever a link does meanwhile. Before each
+  (the notes directory made, the note, the registry) `still_established` asks again whether the
+  configured directory resolves to the established one: a change before the notes directory or
+  the note refuses, nothing written (the notes directory, if it was made just before, excepted);
+  a change after the note is the partial outcome: the note kept, the registry not updated, and
+  the message names where the note really is (the established directory, where the configured
+  one no longer leads) and that the opening is not recorded; status 1.
+- Messages name the paths as configured, so every one keeps the form its record has; the
+  resolved path is shown only where the state directory has moved.
+- The partial-outcome message's lost line continuation (spaces inside the sentence) is fixed.
+- Residual races, in the module's documentation: what is checked is checked on paths a moment
+  before use; a link put in place between the last check and the write (in the notes directory,
+  or among the established directory's own ancestors), or the configured directory pointed
+  elsewhere between the last question and a write, is not seen. The directories are the
+  person's own; this is no sandbox against the person's own filesystem.
+- Messages that changed, for cases no record holds (all still exit 1 and write nothing): a state
+  directory that is a file (was the registry's "cannot be looked at: Not a directory", now "the
+  state directory (…) is not a directory"); a dangling state link (was "the notes directory …
+  could not be made: File exists", now "leads nowhere that can be used"); a state directory
+  that cannot be made (was a notes-directory message, now a state-directory one). On Windows a
+  state directory that `canonicalize` cannot resolve (some third-party or virtual filesystems)
+  is now refused ("cannot be resolved"), where it was used: unusable, under the decision.
+
+Tests (`resume_reference.rs`, native, in closed worlds; links are symbolic on Unix, junctions on
+Windows by `cmd /c mklink /J`): a linked state directory written through (note and registry entry
+where it leads, the link left) and a note kept there read back; a state directory reached through
+a linked ancestor (`WS_STATE_DIR` through the link, `natively_with_state`); a dangling link and a
+file in the directory's place refused, the missing target not made and the moved registry
+untouched; on Windows a notes directory that is a junction refused for writing and reading. A note
+that is a link stays a Unix case (`a_note_is_not_written_through_a_link`): a file symbolic link
+needs a privilege on Windows, and a junction cannot be a file. Unit tests (`notes.rs`, Unix):
+`still_established` held to a link pointed elsewhere and to one removed, `established_state` to
+making an absent directory, and `persist` with the link pointed elsewhere just before each of its
+three steps (before the notes directory or the note: refused, nothing in either directory but the
+notes directory made before the move; before the registry: the note kept in the established
+directory and named there, the registry not written anywhere) and never (both in the established
+directory alone).
+
+### The timed run's wait (decision 2)
+
+**What established the penalty.** Measured, not read: two release builds that differ only in
+`run_within`'s wait (before: `bf21b64e`; after: the same with the change below), timed in the same
+isolated worlds, one after the other, the `--json` rows checked equal across the Python, before
+and after first in each world (the `unverified` key, which only the native rows have, set aside).
+Before to after removes 43 ms at 10 projects, 406 to 422 ms at 100, and 1,985 to 2,009 ms at 500:
+4.0 to 4.3 ms a project, whatever the number of records, which is the 5 ms pause less the
+stand-in git's own millisecond. Inferred,
+not profiled: what remains after (about 1.4 ms a project with the stand-in git) is the git call
+itself and the two reader threads a call.
+
+**The change** (`646d8eff`, `palette/catalog.rs`): the pause between `try_wait`s starts at 100 µs
+and doubles to the old 5 ms, never past the deadline (`pause.min(time left)`). Unchanged: every
+caller's limit and deadline (git's 3 s), the two reader threads draining stdout and stderr at once,
+127 for a program that is not there, the status as it was, 124 at the deadline, the kill and wait
+through the one `Child` handle held (never a pid), the readers awaited only until the deadline
+(so a descendant that keeps the output open holds nothing past it: 124), and only the child's own
+end counted (output reaching its end is not its end). By 6.3 ms a program has been asked seven
+times where it was asked twice; after that every 5 ms, as before. (The review's finding made the
+schedule a function, `next_pause`, unchanged in effect from the measured build.) Two things
+noticed and left alone as outside the decision: the 124 message names `TASKS_LIMIT` (20 s)
+whatever the limit, as before; `discover::output_within` has its own 5 ms poll, which `resume`'s
+git does not use.
+
+**Tests** (`catalog.rs`, unit): the test binary is run again as the workload, each kind ending by
+itself within six seconds: a program that ends (its stdout and stderr, promptly) and a nonzero
+status (3); a silent program past a 1 s limit (124, stopped in under 4 s); both outputs flooding
+300,000 bytes each, stderr first (read at once: no stall); a program that leaves a descendant
+holding its output and ends (124 at the 1 s deadline, not the descendant's six seconds); on Unix a
+program that closes its output and goes on (`/bin/sh`, 124: EOF is not the end); a program that is
+not there (127, the Python's message). None of these would fail with the old 5 ms poll: the
+saving is measured, not tested; what is tested is the schedule that makes it
+(`the_pauses_start_short_and_grow_to_five_milliseconds`: 100, 200, 400, 800, 1,600, 3,200 µs,
+then 5 ms).
+
+### Measurements after the correction (isolated, release builds, WSL, 14 CPUs)
+
+`perf0119ab.sh`, written with the file tool and run under `env -i PATH=/usr/bin:/bin`: it refuses to
+start if `ws`, `hc`, `herdr-core`, `zoxide`, `mise`, `zellij`, `pueue` or `fzf` can be found, or if
+`HOME`, any `WS_*` or `HC_*` is set; every program is named by absolute path and recorded with its
+SHA-256 (Python 3.14.8 `60b25006…`, before `cc3fca66…`, after `de852014…`, hyperfine 2.0.0, git
+2.52.0 for the real-git case only). Each world is new under a scratch directory; the real-git case
+is 100 disposable local repositories made there by `git init`. hyperfine `-N`, 3 warm-ups, 20
+runs; mean ± standard deviation in ms; "saved" is before less after. (Both binaries report the
+stale build stamp `5a82cd2b`: cargo did not rerun the stamp's build script; their hashes identify
+them.)
+
+| Workload (`--json`) | Python | 0.1.19 before | 0.1.19 after | saved | relative |
+|---|---|---|---|---|---|
+| 10 projects, 200 records | 97.8 ± 7.0 | 64.2 ± 1.3 | 20.6 ± 0.9 | 43.5 | 67.8% |
+| 100 projects, 0 records | 206.5 ± 22.5 | 556.5 ± 4.4 | 145.2 ± 18.3 | 411.3 | 73.9% |
+| 100 projects, 200 records | 532.8 ± 54.8 | 566.3 ± 4.2 | 144.6 ± 13.4 | 421.7 | 74.5% |
+| 500 projects, 200 records | 2,379.8 ± 215.1 | 2,792.6 ± 39.0 | 808.1 ± 86.1 | 1,984.5 | 71.1% |
+| 100 projects, 2,000 records | 3,393.6 ± 171.0 | 606.7 ± 7.8 | 196.9 ± 13.7 | 409.8 | 67.5% |
+| 100 real repositories, 200 records | 611.7 ± 44.5 | 559.6 ± 6.4 | 336.1 ± 37.6 | 223.5 | 39.9% |
+
+| Workload (`--list`) | Python | 0.1.19 before | 0.1.19 after | saved | relative |
+|---|---|---|---|---|---|
+| 10 projects, 200 records | 114.4 ± 15.9 | 63.9 ± 0.5 | 21.3 ± 1.2 | 42.7 | 66.8% |
+| 100 projects, 0 records | 195.6 ± 24.4 | 553.6 ± 4.4 | 147.0 ± 21.8 | 406.5 | 73.4% |
+| 100 projects, 200 records | 532.8 ± 41.0 | 567.4 ± 4.7 | 188.9 ± 34.8 | 378.4 | 66.7% |
+| 500 projects, 200 records | 2,244.4 ± 169.1 | 2,768.2 ± 16.3 | 759.3 ± 72.5 | 2,008.9 | 72.6% |
+| 100 projects, 2,000 records | 3,448.5 ± 224.8 | 615.6 ± 17.8 | 221.4 ± 15.5 | 394.2 | 64.0% |
+| 100 real repositories, 200 records | 602.1 ± 85.4 | 560.8 ± 3.8 | 272.3 ± 49.2 | 288.5 | 51.4% |
+
+The correction removes the penalty: native `resume` is now faster than the Python in every
+workload (about 1.4 ms a project against the Python's 2 ms with a stand-in git; 336 ms against
+612 ms with real git). After's spread is wider than before's (the short first pauses make the
+total more sensitive to scheduling); it stays below the Python's. No further optimisation was
+made. The six worlds were removed by exact path afterwards.
+
+### Incident: an unquoted heredoc ran `ws resume --json` against the real home (2026-12-16)
+
+**Cause.** While preparing the measurement above (about 21:51 UTC, WSL), I ran through the Bash
+tool, from the live checkout, a `python3 - <<EOF` heredoc whose delimiter was not quoted, to write
+a new measurement script from an old one. The Python source carried backquoted words from the
+script's comments, `` `ws resume --json` `` and `` `--list` ``, twice each. The outer shell
+performed command substitution on them before Python ran. The script being generated was never
+run (kept, corrupted, as evidence).
+
+**Confirmed observations** (the tool's output and read-only checks made at the time):
+- `ws resume --json` ran twice; `--list` was attempted twice and was not found.
+- `ws` was the installed 0.1.18 release (no wrapper in that shell), which forwards `resume` to the
+  live checkout's Python, against the real home.
+- Both runs ended in a traceback in discovery: `OSError: [Errno 19] No such device` on the `.git`
+  of a directory from zoxide's history that is an NFS automount point (a corporate file server;
+  its names are withheld here).
+- Afterwards the workstation state directory held no registry and no notes directory, and its
+  newest entry predated the incident (09:13 UTC); `findmnt` showed the automount point unmounted;
+  zellij is not installed.
+
+**Concluded from the Python's source** (`resume.rows()`'s order: registry, session holder, run
+records, discovery): the registry was read (absent); the session holder was asked: `hc` is on
+`PATH`, so `hc ls --json` was very probably put to the real herdr-core; the run records were read;
+zoxide was asked `query --list --score`; its directories were looked at, and looking at the one on
+the automount set off an automount attempt, which failed; no git ran (the crash came first).
+`resume --json` itself writes nothing by design.
+
+**Probable or possible effects, not checked** (no further investigation was authorised, and none
+was made): whatever `hc ls` does when no core is running was not established; zoxide's `query` can
+age out entries for missing directories and save its database, and whether it did is not known;
+the Python ran from the live checkout without `PYTHONDONTWRITEBYTECODE` and may have written or
+refreshed bytecode caches there; how the 0.1.18 binary found its Python was not traced; the failed
+mount may have left system log entries. It is not claimed that the host was unchanged: only that
+no change to workstation application data (the state directory) was found.
+
+**Limits of the evidence.** What ran is known from the tool's captured stderr and from source,
+not from a trace or process accounting; herdr-core's, zoxide's and the system's own logs were not
+examined; the state directory's timestamps show only that nothing was written there.
+
+**Response.** I stopped at once, kept the evidence (an incident note and the corrupted script, in
+the session's scratch directory), reported, and asked before anything else. The owner accepted the
+resulting state, not the execution, and authorised no forensics, production query, mount attempt,
+recovery or rollback; none was made.
+
+**Prevention.** The owner's rule, now in `CLAUDE.md` ("Generating scripts and test content") and in
+a project memory (`61648cda`): content is written with the file tools or a quoted heredoc; values
+go to a generated script as arguments, never interpolated into what it executes; no `eval`, `source`
+or command substitution of generated content; generation and running happen in isolation that
+cannot reach the production `ws`, `hc`, `zoxide` or `mise`; program identities and environment
+overrides are checked first; a syntax check proves nothing; the same holds for every delegated
+agent and reviewer. The measurement above was rewritten that way, and the review brief below
+carries the rule.
+
+### The focused review of both decisions
+
+One independent review at `ee4a4fb4` (read-only, a worktree of its own, briefed with every safety
+rule including the script-generation rule; it ran only cargo there, generated no script, and
+reported nothing unintended). It ran the unit tests, the catalogue, palette, records, registry,
+`open` and `resume` suites and the whole `cargo test -p ws` (all pass, `WS_TEST_PYTHON` 3.14.8 so
+the Python-guarded tests ran), clippy for Linux and Windows and `fmt` (clean), and found no
+fixture, record or digest changed. No must-fix.
+- **Decision 2:** correct as required (the deadline-bounded pause, no busy wait, everything else
+  unchanged, the handle never a pid; on Windows Rust's `sleep` uses a high-resolution timer, and
+  an older timer would be no worse than before). A question: no test fails if the speed-up is
+  lost. Answered with the schedule test above; the saving itself stays measured. A wording nit
+  in the comment, corrected.
+- **Decision 1, should-fix, all resolved:** (1) when the link moved after the note, the message
+  named the note's configured path (where it no longer was) and advised running the command
+  again (which would write a second note): now the real location and "not recorded"; (2) the
+  notes directory could be made before the location was asked again: now asked before it too;
+  (3) neither question inside `save` was tested: now `persist`, with a test hook between its
+  steps, is tested at each; (4) `CLAUDE.md` said "written only while it still resolves there":
+  now it says each write is preceded by the question, and that a change in between is not seen;
+  (5) the evidence lacked the incident and still listed both decisions as open (it was not yet
+  committed), and the memory pointed at a scratch file: both corrected.
+- **Questions:** the softer words in `CLAUDE.md`'s rule ("without need", "where practical") are
+  the owner's ("unnecessarily", "wherever practical"); the README now says how a linked state
+  directory is used; writing through the configured path rather than the established one was
+  my choice to keep messages unchanged, and the review's point that the resolved path closes the
+  repointing window for both files was taken: the writes now go to the established directory,
+  the messages still name the configured paths; the Windows `canonicalize` refusal is listed
+  above as a change.
+- **Not verified by the review:** every Windows branch and test (CI only), and the
+  measurements (not rerun).
+
+The corrections: `2ab191a5` (`persist`, `next_pause`, the tests, `CLAUDE.md`, README, the memory),
+then this evidence. After them: clippy for both systems and `fmt` clean, the whole suite 659
+passed, 0 failed, across 28 test binaries. CI on the final head: in #248's description.
+
+### Open, for the owner
+
+- The merge decision on #248. Not done: merge, release of 0.1.19, its pin, deployment, stage 2.6c,
+  registry locking, 2.7, 2.8.
+- The new memory file's first version (`61648cda`, on the PR branch) named the automount's path;
+  the next commit withholds it. It stays in that commit's history unless the branch is rewritten,
+  which needs a force-push and is the owner's to decide. The file server's host name was already
+  in older committed memory files.

@@ -2941,11 +2941,22 @@ fn which_implementation_answered_can_be_told() {
     let seen = world.binary_alone("zsh", &["baseline", "status"]);
     assert_eq!(seen.code, 0, "{seen:#?}");
     assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
-    // Forwarded: the trap is what answers, with its own exit status.
-    let world = World::build("which", "forwarded", &closed);
-    // (`resume`, the one command the binary still forwards from 0.1.18; a workspace
-    // command, started only from a closed world.)
+    // `resume`, native from 0.1.19 (a workspace command, started only from a closed
+    // world): the trap is never started.
+    let world = World::build("which", "resume", &closed);
     let seen = world.binary_alone("zsh", &["resume", "--help"]);
+    assert_eq!(seen.code, 0, "{seen:#?}");
+    assert!(seen.out.starts_with("usage: ws resume"), "{seen:#?}");
+    assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
+    // Forwarded: the trap is what answers, with its own exit status. (Nothing is forwarded
+    // from 0.1.19; the forwarding kept until stage 2.7 is reached through the debug build's
+    // `WS_DEBUG_FORWARD`, which hands `resume` over as 0.1.18 did.)
+    let world = World::build("which", "forwarded", &closed);
+    let seen = world.binary_alone_with(
+        "zsh",
+        &["resume", "--help"],
+        &[("WS_DEBUG_FORWARD", "resume")],
+    );
     assert_eq!(seen.code, 97, "{seen:#?}");
     let trap = &seen.calls["python-trap"];
     assert!(trap.contains("ws.py\tresume\t--help"), "{trap}");
@@ -2991,8 +3002,9 @@ fn which_implementation_answered_can_be_told() {
         );
         assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
     }
-    // And for what it still has (a command the binary forwards), it is the Python that
-    // answers: no binary is anywhere.
+    // And for what it still has (a command the binary served by forwarding it until 0.1.19,
+    // whose Python stays until stage 2.6c), it is the Python that answers: no binary is
+    // anywhere.
     let seen = world.python(&python, "zsh", &["resume", "--help"]);
     assert_eq!(seen.code, 0, "{seen:#?}");
     assert!(seen.out.starts_with("usage: ws resume") && !seen.err.contains(HANDED_ON));

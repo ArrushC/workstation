@@ -63,9 +63,11 @@ fn python() -> Option<PathBuf> {
     found
 }
 
-/// A world closed off from the machine (`support/worlds.rs`): the one command still handed
-/// to the Python is `resume`, a workspace command, which a test starts only from such a
-/// world (`World::refuse_unless_isolated`). `dir` is where the stand-in writes.
+/// A world closed off from the machine (`support/worlds.rs`): nothing is handed to the
+/// Python from 0.1.19, and the forwarding kept until stage 2.7 is reached through the debug
+/// build's `WS_DEBUG_FORWARD`, which hands `resume` over as 0.1.18 did; `resume` is a
+/// workspace command, which a test starts only from such a world
+/// (`World::refuse_unless_isolated`). `dir` is where the stand-in writes.
 struct Scratch {
     world: World,
     dir: PathBuf,
@@ -89,6 +91,7 @@ impl Scratch {
         command
             .env("WS_PYTHON", python)
             .env("WS_FORWARD_SCRIPT", &path)
+            .env("WS_DEBUG_FORWARD", "resume")
             .creation_flags(CREATE_NEW_PROCESS_GROUP);
         self.world.refuse_unless_isolated(&command);
         command.spawn().unwrap()

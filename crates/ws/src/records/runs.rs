@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use super::args::{self, Namespace, Parsed};
 use super::casefold;
-use super::live::{self, Live};
+use super::live;
 use super::show::{self, NL, die, python_str};
 use super::store::{self, Kind, Record};
 use super::{context, signals, supervise};
@@ -92,15 +92,18 @@ fn entries(root: &Path) -> Result<Vec<store::Entry>, Failure> {
     store::entries(Kind::Runs, root).map_err(|unlisted| Failure::Said(unlisted.said()))
 }
 
-/// What a record's status is shown as: `running` while its supervisor is, `interrupted`
-/// when that is gone without finishing the record, else its exit code (`unknown` when it
-/// is `null`), else its status, else `unknown`.
+/// What a record's status is shown as. While it says it is running (`state`): `running`
+/// when its supervisor is there and identified as itself, `unverified` when a process has
+/// its number and nothing identifies it (a record from before identities), `interrupted`
+/// when its supervisor has gone without finishing it, `unknown` when that cannot be said.
+/// Otherwise its exit code (`unknown` when it is `null`), else its status, else `unknown`.
 pub fn status(record: &Record) -> String {
-    if record.text("status") == Some("running") {
-        return match running(record) {
-            Live::There => "running",
-            Live::NotThere => "interrupted",
-            Live::Unknown(_) => "unknown",
+    if let Some(state) = state(record) {
+        return match state {
+            State::Running => "running",
+            State::Unverified => "unverified",
+            State::Unknown(_) => "unknown",
+            State::Interrupted => "interrupted",
         }
         .to_string();
     }
@@ -113,19 +116,35 @@ pub fn status(record: &Record) -> String {
     }
 }
 
-/// Whether a record's run is still running here (`records::live`).
-pub fn running(record: &Record) -> Live {
+/// What is known of a record that says it is running (stage 2.6b: the one question every
+/// reader asks, `runs list`, `show`, `search` and `resume` alike).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Its supervisor is there and was identified as itself: still running.
+    Running,
+    /// A process has its number, and nothing contradicts that it is the supervisor, but
+    /// nothing identifies it either (a record from before identities were recorded).
+    Unverified,
+    /// Nothing can be said: an observation failed, was refused, or the record's members
+    /// say too little or are malformed. Why, for a person.
+    Unknown(String),
+    /// Its supervisor has ended without finishing the record.
+    Interrupted,
+}
+
+/// The state of a record whose `status` is `running`; `None` for any other record (its
+/// own status and exit code are what is shown). Asked once a record, of the system only
+/// what the record calls for, and no process is signalled (`live::classify`: the owner's
+/// decisions, plan "2.6: the plan", Q.1).
+pub fn state(record: &Record) -> Option<State> {
     if record.text("status") != Some("running") {
-        return Live::NotThere;
+        return None;
     }
-    let here = super::context::host().ok();
-    if here.is_none() || record.text("host") != here.as_deref() {
-        return Live::NotThere;
-    }
-    match live::pid_of(record.get("pid")) {
-        Some(pid) => live::ask(pid),
-        None => Live::NotThere,
-    }
+    Some(live::classify(
+        &record.value,
+        &live::here(),
+        &mut live::System,
+    ))
 }
 
 /// The command a record names, as it would be typed; a record that holds no list of text
@@ -178,12 +197,23 @@ fn failed(record: &Record) -> bool {
 }
 
 /// Whether `query` is in the record as the Python looks for it: lower-cased, in the
-/// record's JSON text on one line (`json.dumps`), which is ASCII.
+/// record's JSON text on one line (`json.dumps`), which is ASCII; its supervisor's identity
+/// is left out of what is matched (L7, M2: `--json` still shows the record whole).
 fn matches(record: &Record, query: &str) -> bool {
     let Some(query) = casefold::lower_ascii(query) else {
         return false;
     };
-    json::write_compact(&record.value).is_ok_and(|text| text.to_ascii_lowercase().contains(&query))
+    let matched = match &record.value {
+        Json::Object(members) => Json::Object(
+            members
+                .iter()
+                .filter(|(name, _)| name != "supervisor")
+                .cloned()
+                .collect(),
+        ),
+        other => other.clone(),
+    };
+    json::write_compact(&matched).is_ok_and(|text| text.to_ascii_lowercase().contains(&query))
 }
 
 const NONE: &str = "No recorded runs. Start one with: ws runs start -- mise run <task>";
@@ -480,6 +510,18 @@ fn start(
     if let Some(signal) = signals::noted() {
         return die("interrupted; nothing was started", signal.status() as u8);
     }
+    // This process's own identity: the supervisor the record names (`records::live`). One
+    // that cannot be collected is not made up: the run is recorded with `null`, and said so.
+    let supervisor = match live::own() {
+        Ok(identity) => identity.to_json(),
+        Err(why) => {
+            show::warn(&format!(
+                "this run's supervisor could not be identified ({why}); it is recorded without \
+                 an identity, and reads as unknown while it is running"
+            ));
+            Json::Null
+        }
+    };
     let made = match store::create(root) {
         Ok(made) => made,
         Err(not_made) => return die(&not_made.said(), 1),
@@ -492,6 +534,8 @@ fn start(
     );
     record.set("label", Json::text(label));
     record.set("pid", Json::Number(std::process::id().to_string()));
+    // Right after `pid`: the member every record made from 0.1.19 has.
+    record.set("supervisor", supervisor);
     record.set("status", Json::text("running"));
     if let Err(error) = store::save(&made.dir, &record) {
         let temp = made

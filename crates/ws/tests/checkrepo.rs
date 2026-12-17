@@ -2033,6 +2033,17 @@ fn each_broken_contract_is_named() {
         };
         breakage(&tree);
         let found = findings(&tree);
+        // A binary that forwards nothing (from 0.1.19, stage 2.6b: `cli::FORWARDED` is
+        // empty) has nothing in the forwarding-target contract to check (plan, 2.6 C; the
+        // contract itself is unchanged, and returns at once): these breakages of the Python
+        // are then no findings of this binary's.
+        if contract == "forwarding target" && ws::cli::FORWARDED.is_empty() {
+            assert!(
+                found.is_empty(),
+                "case {n} ({contract}, {words}): {found:?}"
+            );
+            continue;
+        }
         assert!(
             !found.is_empty(),
             "case {n} ({contract}, {words}): nothing found"
