@@ -8145,9 +8145,12 @@ run (kept, corrupted, as evidence).
 - Both runs ended in a traceback in discovery: `OSError: [Errno 19] No such device` on the `.git`
   of a directory from zoxide's history that is an NFS automount point (a corporate file server;
   its names are withheld here).
-- Afterwards the workstation state directory held no registry and no notes directory, and its
-  newest entry predated the incident (09:13 UTC); `findmnt` showed the automount point unmounted;
-  zellij is not installed.
+- Afterwards the workstation state directory held no notes directory, and its newest entry
+  predated the incident (09:13 UTC); `findmnt` showed the automount point unmounted; zellij is
+  not installed. (Corrected 2026-12-17: this said the directory held no registry. It holds one,
+  whose modification, change and birth times are all 2026-12-08, so it was there throughout and
+  unchanged; found by the 0.1.19 deployment's preflight. The conclusion, nothing written there,
+  stands.)
 
 **Concluded from the Python's source** (`resume.rows()`'s order: registry, session holder, run
 records, discovery): the registry was read (absent); the session holder was asked: `hc` is on
@@ -8226,3 +8229,420 @@ passed, 0 failed, across 28 test binaries. CI on the final head: in #248's descr
   the next commit withholds it. It stays in that commit's history unless the branch is rewritten,
   which needs a force-push and is the owner's to decide. The file server's host name was already
   in older committed memory files.
+
+## Stage 2.6b deployed: 0.1.19 (2026-12-17)
+
+The owner reviewed #248 at `e6b867d7` independently (the linked-state implementation, the
+polling correction, the supervisor identity, the release scope and the changed files), accepted
+the implementation, the focused review, the 659 passing tests, green CI and the six
+measurements, and approved a squash merge and the 0.1.19 release, with the pin PR for their
+separate decision; then, having verified the pin diff, the release's metadata and digests, the
+squash merge and the routing, approved merging #249 and deploying 0.1.19 on the three hosts.
+Their decisions recorded with it:
+- **History.** No force-push. #248 squash-merged, so the intermediate commit that named an
+  internal mount path is not an ancestor of `main`. That removes nothing already published:
+  GitHub's retained objects, the PR's references, caches and existing clones may still hold it.
+  The older committed server references are a separate matter, not touched in this migration.
+  Internal infrastructure identifiers are kept out of the repository's documentation, memory,
+  PR descriptions, fixtures and commit messages from now on.
+- **Accepted:** the changed `--note` diagnostics (a state directory that is a file, a dangling
+  state link, one that cannot be made: what matters is status 1 and nothing written); refusing a
+  state directory Windows cannot resolve; the linked-state policy as implemented; the polling
+  correction (no further optimisation, polling redesign, parallel git or measurement campaign);
+  the incident record and the script-generation rules; `WS_FORWARD_SCRIPT` as part of the
+  forwarding kept until 2.7 (it is not a debug switch).
+
+### #248, squash-merged
+
+| | |
+|---|---|
+| Merge | `7c4966da`, a squash of #248 with one parent, `a595548b` (`main` had not moved) |
+| Tree | `e62e1214`, the approved head `e6b867d7`'s exactly |
+| History | `61648cda` is not an ancestor of `main` |
+| Declaration, pin | 0.1.19 declared; the production pin still 0.1.18 |
+| Released 0.1.18 on a plain export of `7c4966da` | "ws 0.1.18 can operate" (exit 0) |
+| Routing | `FORWARDED` empty; `resume` in `NATIVE`; the Python's 19 subcommands are exactly `NATIVE`'s 19 names, its three routes native |
+| Production Python | unchanged across the PR (only the two test files the owner approved) |
+| Accepted fixtures | none changed across the PR (`a595548b..7c4966da -- crates/ws/tests/fixtures`) |
+| Release inputs | only the two version lines in `Cargo.toml`/`Cargo.lock` besides the reviewed sources |
+| `main`'s checks on `7c4966da` | lint, ws-ci, ws-compat, ws-release: all passed |
+
+### Release (verified before the pin's decision)
+
+| | |
+|---|---|
+| Tag and target | `ws-v0.1.19` at `7c4966da` (a lightweight tag naming that commit) |
+| Immutable | yes; not a draft or a prerelease; published 2026-12-17T08:18:15Z |
+| Assets (SHA-256) | `ws-0.1.19-x86_64-unknown-linux-musl.tar.gz` `430ff75a8cb27d39792d872737eb14095963746bb7a8618d3c7c1324c4c294e5`; `ws-0.1.19-x86_64-pc-windows-msvc.zip` `d873143e46fec51c1582c5d9fa000fa2eed34768ddf47b412e92656cb5877828` (equal to the release API's digests) |
+| Attestations | both assets verify against `.github/workflows/ws-release.yml`, `refs/heads/main` and `7c4966da`; a control against the commit before on `main` (`a595548b`) fails for both ("expected SourceRepositoryDigest to be a595548b…, got 7c4966da…") |
+| Archives | `ws` alone (static-pie ELF); `ws.exe` alone (PE32+) |
+| Executables (SHA-256) | Linux `3156a18be29a6555cea59d76819e7a477987c6f78dad245ee21475a10ee4922b`; Windows `3cdf4d0fa6a49b26136d00982117d4cd8d3584b7a4861692594fce995c2bc1ff` |
+| Identity | `ws 0.1.19 (7c4966da4756)`: run here (Linux); the release's own smoke runs on AlmaLinux 8 and 9 and from Windows PowerShell 5.1 printed the same; the commit is in `ws.exe` |
+| Debug switches | no `WS_DEBUG_` name in either executable (every one is compiled only into debug builds) |
+| Released 0.1.19 on `main`'s tree | "ws 0.1.19 can operate" |
+
+### The pin
+
+#249 (`94d977d2` on `7c4966da`, by the release workflow) changes three files: the version in
+`config.toml`; the two `mise.lock` entries, whose checksums are the assets' digests and whose
+`url_api` ids are the release's assets; the generated inventory line. On a plain export of its
+tree the released 0.1.19 says "can operate" (exit 0) and the released 0.1.18 refuses (exit 1,
+"older than this checkout's pin 0.1.19"). Checks at `94d977d2`: `production-pin`; cold installs
+on AlmaLinux 8 and 9 and from Windows PowerShell 5.1, each installing only
+`github:ArrushC/workstation` 0.1.19 (the steps ran, not only their gates); the pinned-binary
+gates; Rust on Linux and Windows; lint (invariants, templates, `windows-http`); the dependency
+environments; disk-budget.
+
+**The Windows upgrade matrix, failed once.** `windows-http` first failed: "FAIL: could not get
+the tree of: 762ce8b", 1 of 127 checks. The step fetches each historical revision with
+`git fetch --depth=1` and hides that fetch's error. `762ce8b` exists and is an ancestor of
+`main`; the same step passed on the 0.1.18 pin PR and the run's other revisions were fetched.
+Recorded as an apparent transient failure to fetch that revision, not a diagnosed
+infrastructure fault. Only that job was run again, unchanged: "all 144 Windows upgrade-matrix
+checks passed" (the 17 checks of that revision ran this time). No workaround and no further
+investigation.
+
+#249 was merged as `11aeaf6b` (a merge commit whose tree is `94d977d2`'s, checked). `main`'s
+lint, ws-ci, ws-compat and disk-budget runs on it all passed; disk-budget then committed
+`ed0bf271`, its generated `disk-budget.toml` alone.
+
+### Deployment
+
+Before each update, the read-only preflight (`docs/claude/verification.md`, "Deploying a ws
+release"), run once early and again immediately before the update, which the update script
+itself looked at once more and would have stopped on: no unfinished mise dotfile operation (no
+history checkpoint, no `operation.json`), no mise operation running (on Windows only shims of
+running tools: two MCP clients, an open Nushell and this run's own PowerShell), the tree at the
+0.1.18 pin (WSL with its two local changes, equal to their backup), and, new for this release,
+a fingerprint of the registry, the notes and the run and bench records (names, sizes,
+contents), taken before and after the update. No workspace command was run on any real home.
+
+**Windows' preflight found drift, and the deployment stopped before any host was updated.**
+`dot status` said 47 of 49 entries up to date (49 of 49 the day before): the Nushell `config.nu`
+and the PowerShell 7 profile differed from their renders. Read-only, the difference was one
+header comment, `User: {{ env.USERNAME }}`: the live files (last written 2026-12-08, as were
+their templates) carry the name as it was then cased, and this logon session's `USERNAME` is in
+another case (Windows keeps the case typed at sign-in). Nothing had edited the files. The owner
+decided to deploy all three; on Windows the update re-rendered that comment line. Its pre-apply
+backup found nothing at risk (both files matched their recorded baselines), so no backup set
+was made, and it updated three baselines (one on Linux).
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| Update | `mise run update`, exit 0 (`pull.rebase` off for that process, as before) | `mise run update`, exit 0 | `mise run update-windows`, exit 0 (a PowerShell whose own PATH lacks the Store alias directory, as before) |
+| Pre-apply backup hook | "nothing to back up" (109 checked) | the same (109) | the same (120) |
+| Baseline hook | baselines updated (1) | the same (1) | baselines updated (3) |
+| Activation | "now names ws 0.1.19" | the same | the same |
+| Tree after | `ed0bf271`; ` M .gitignore`, `?? .ignore`, both equal to the backup | `ed0bf27`, clean | `ed0bf271`, clean |
+| Declaration and pin | 0.1.19, 0.1.19 | 0.1.19, 0.1.19 | 0.1.19, 0.1.19 |
+| Active = installed = released (SHA-256) | yes | yes | yes |
+| `ws check-repo` on the live tree | can operate | can operate | can operate |
+| Managed files | all 109 match | all 109 match | all 120 match |
+| Backup sets, `config.local.toml` | 3, unchanged | 5, unchanged | 9, unchanged |
+| Registry, notes, run and bench records | unchanged by the update (fingerprint) | unchanged | unchanged |
+| `ws --help`, `ws help` | native, exit 0 (traced: only `ws` started) | the same | exit 0 (17 and 107 lines) |
+| `backup`, `services`, `debug --help`; `runs list` (scratch state) | native, traced | native, traced | native with no Python to be had; `debug check` "rr requires Linux", 2 |
+| `resume --help`; a `resume` usage error | exit 0, 15 lines; exit 2 with argparse's message; both from an empty scratch home, state and configuration with no tool on PATH (`env -i`), traced: only `ws` started | the same | the same, with home, local data, state, configuration and PATH scratch |
+| The update task (the way back) | present | present | present |
+| State directory's fingerprint before and after the checks | the same | the same | the same |
+
+On Windows the pre-dotfiles hook printed `mise ERROR github:ArrushC/workstation@0.1.19 not
+installed` and then installed it, as in the 0.1.15 to 0.1.18 logs. Every normal command route
+is native: with `FORWARDED` empty, each of the Python's subcommands is in `NATIVE`, and the
+`resume` checks above started no Python. The process-local workarounds changed no persistent
+Git or Windows setting, environment setting or executable pointer. Kept as they were, looked at
+afterwards: the WSL local changes and their backup, both incident evidence directories (WSL's
+`SHA256SUMS` verify; Windows' present), the RHEL recovery evidence (its `SHA256SUMS` verify;
+mode 0700), the three `ws-palette-*` directories in the Windows `%TEMP%`,
+`/tmp/ws-test-a9csojp8`, the zsh histories (hashes unchanged), the scratch incident evidence
+(unchanged; a separate correction note added beside it), and #164.
+
+### Compatibility, in isolation, with the released binary
+
+On each host the released 0.1.19, 0.1.18 and 0.1.17 (each checked by its release SHA-256; on
+RHEL and Windows the installed ones, which are the released ones), and the surviving Python
+from an export of `main`, in closed worlds of their own: home, state, configuration, working,
+temporary, runtime and XDG directories, and a PATH of stand-ins (git, zoxide, hc, herdr-core,
+zellij, fzf, mise, rr, restic, process-compose, pueue, a terminal, and Python traps that record
+and refuse) before the system's directories. Every start is refused unless the program is one
+of those binaries (by hash) or the given Python, its environment was built from nothing, each
+tool name resolves to the world's stand-in, every directory it is given is inside the world and
+no `HC_*`, `ZELLIJ*`, `WS_MUX`, `RESTIC_*`, `PC_*`, `RR_*`, `PUEUE_*` or `_ZO_*` setting is set;
+the Linux script also refuses a base directory on a network filesystem. Workloads are the
+repository's bounded test workloads (each ends at its own stop file and by itself); a record
+that names a pid names only the script's own live or unreaped process, a malformed value, or a
+number no process can have, and the older releases and the Python read only records of the
+first and last kind. Linux: one script (`compat0119.py`, the same on WSL and RHEL; Python
+stdlib, 3.6-parseable); the picker given a pseudo-terminal in a session of its own, with a
+stand-in fzf. Windows: its own script, with stand-ins compiled by `csc.exe` from a fixed source
+(their paths passed as arguments); the picker given a pipe pair named as an MSYS terminal, which
+Rust treats as a terminal, so no real console was involved; junctions made by `mklink /J`.
+Every world was removed by the script that made it.
+
+| | WSL | RHEL | Windows |
+|---|---|---|---|
+| Routing: native, no Python started (traps, and on Linux strace); `--help`; usage errors | 3 | 3 | 2 |
+| Discovery (a `projects.toml` root, a stand-in zoxide, run directories), `--list`, `--json`; pueue | 8 | 8 | 13 (with the next four rows) |
+| Sessions: a live stand-in hc; one that fails or answers malformed JSON gives `unknown`, said once | 4 | 4 | n/a (nothing holds workspaces on Windows) |
+| Git clean, dirty, failing (`null`, `?`), missing (said once), slow (stopped at 3 s) | 6 | 6 | (above) |
+| Order by instant (offsets, fractions), equal instants in discovery order, `p-a-extra` not `p-a`, the failed run (integer exits only) | 5 | 5 | (above) |
+| Missing, malformed and unreadable data said and passed over; no record rewritten | 5 | 5 | (above) |
+| Notes read: `\r\n` and `\r`, Unicode, not UTF-8 (said), a linked note, an empty note | 6 | 6 | 10 (with the next row) |
+| Notes written: 0600 file, 0700 directory, replacement, empty kept, the worktree from the working directory, a non-Unicode `--note` 2 with nothing made | 6 | 6 | (above; non-Unicode arguments do not exist on Windows) |
+| The state directory through a link (or junction), through a linked ancestor; one leading nowhere refused, nothing made | 3 | 3 | 9 (with the next two rows) |
+| Refused before anything is written: a linked notes directory (a junction on Windows), a linked note (Linux), a damaged registry, a name held by another directory | 5 | 5 | (above) |
+| The partial outcome (note saved, registry not updated, 1) | 1 | 1 | 2 ways: a read-only registry, and one held open without delete sharing |
+| The picker: the exact pick to `WS_OUT`; cancel; a row not offered; a directory replaced, or removed, between list and pick (refused before any effect); `--cd`, `--tab` (a stand-in terminal asked exactly once), `WS_OUT` | 9 | 9 | 14 |
+| A held `ws runs start`: `supervisor` right after `pid`, matching the process's identity; `running` in `runs list` and `resume --json`; the record keeps the workload's exit status; 0.1.18, 0.1.17 and the Python read it held and finished; nothing rewritten | 20 | 20 | 14 |
+| Constructed records: legacy `unverified` (process started before `started` + 2 s) and `unknown` (started later); a matching identity `running`; another boot or other start (Windows: creation time) `interrupted`; a zombie (Linux) or an ended child whose handle is held (Windows) `interrupted`; running and unverified kept apart in `resume`; a bench record unchanged | 14 | 14 | 20 (with the next row) |
+| Malformed pids (text, 0, -1, 2^32; Windows also 1.5), `supervisor` null, malformed or another system's: `unknown`; another host's record: `interrupted`; strace shows no `/proc/<pid>` read for them (with a control that it would) | 13 | 13 | (above) |
+| Regressions: `open --help` and a usage error, `backup`, `services`, `debug --help` (Windows: `debug check` refused, rr requires Linux), `runs start`/`list`/`show`; the Python trap's own control | 10 | 10 | 6 |
+| Total | 121 of 121 | 121 of 121 | 88 of 88 |
+
+Not tested, and why: an observation the system refuses or cannot answer (access denied,
+`/proc` unreadable) needs another user's process, which no test may ask about; it is held by
+the `records::live` unit tests and CI. Windows has no Linux identity cases, no session holder for
+workspaces, no pueue, no non-Unicode arguments, and no WezTerm on that host. The state directory
+moving between the note and the registry write is a race inside one process, held by the unit
+tests. On RHEL 8 the strace observations ran (strace is installed).
+
+Corrections to the checks while they were written, none of `ws`'s: on Linux, a wrong expected
+spacing, a wrong count of git calls, an unguarded index, a pseudo-terminal loop's exit; after a
+first run that passed, the strace check was made to see every record opened, with a positive
+control, and a trap control was added. On Windows, a stand-in's answer cut at tabs, two
+variables that were one (PowerShell names ignore case), records labelled at the wrong point,
+`$null` turned into `''` by a `[string]` parameter (which gave one case an empty record: `ws`'s
+answer to it was right), and a check that took the Python's own directory for a search before
+PATH. One slip: before the Linux script existed, the subagent writing it ran each released
+binary's `--version` once outside a world (an `env -i` environment with no home, from the live
+checkout's directory); `--version` prints a compiled-in line and nothing else.
+
+### Performance, released
+
+One bounded campaign: `ws resume --json` and `--list` by the surviving Python directly (`ws.py`),
+by the released 0.1.18 (which forwards `resume` to it) and by the released 0.1.19 (native), each
+binary checked by its release SHA-256 before anything started. A new world per workload: home,
+a copy of `main`'s `scripts/ws` (no `config.toml`, so no pin refuses the older release), state,
+configuration, temporary and working directories; projects with a `.git/HEAD`; run records
+spread over the projects (every seventh failed); a stand-in git that answers at once as a clean
+checkout and a stand-in zoxide that lists nothing; no session holder, picker, queue, mise or
+`ws` on the world's PATH (checked before anything ran), so no session query is started. Linux:
+`perf0119rel.sh`, written with the file tool, run under `env -i` with only `/usr/bin:/bin` (on
+RHEL, which has a system `fzf`, a directory of links to `/usr/bin` without it), refusing to
+start if a workstation tool could be reached or any `HOME`, `WS_*`, `HC_*` or `MISE_ENV` was
+set; every value an argument, nothing generated or evaluated. Windows: its own script, the
+stand-in a fixed program compiled by `csc.exe`, PATH the world's stand-ins and `System32`.
+Before anything was timed, in every world, the three gave the same `--json` rows (0.1.19's added
+`unverified` key, the approved difference, set aside) and the same `--list` text. hyperfine
+2.0.0 `-N`, input closed, output to a pipe, 3 warm-ups, 20 runs (Windows 10), each hyperfine
+under its own deadline. Milliseconds, mean ± standard deviation; "saved" is the difference of
+the means, the speedup their ratio, the reduction the share of the latency removed. Program
+starts in one run (Linux, strace): the Python 1 Python + 1 zoxide + one git a project; 0.1.18
+the same plus its own `ws`; 0.1.19 its `ws` + 1 zoxide + one git a project.
+
+#### WSL (AlmaLinux 9, 14 CPUs)
+
+| Workload | Python | 0.1.18 → Python | 0.1.19 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.18 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| 10 projects, 200 records, `--json` | 113.0 ± 13.5 | 110.1 ± 5.2 | 27.0 ± 2.2 | 85.9 | 4.2× | 76% | 83.1 | 4.1× | 75% |
+| 100 projects, 0 records | 202.7 ± 28.2 | 194.0 ± 20.6 | 153.6 ± 23.9 | 49.1 | 1.3× | 24% | 40.4 | 1.3× | 21% |
+| 100 projects, 200 records | 528.5 ± 39.1 | 623.6 ± 129.0 | 146.1 ± 4.3 | 382.4 | 3.6× | 72% | 477.5 | 4.3× | 77% |
+| 500 projects, 200 records | 2340.1 ± 150.9 | 2272.5 ± 136.3 | 731.1 ± 87.0 | 1609.0 | 3.2× | 69% | 1541.4 | 3.1× | 68% |
+| 100 projects, 2,000 records | 3271.6 ± 332.6 | 3187.0 ± 129.1 | 234.7 ± 25.2 | 3036.9 | 13.9× | 93% | 2952.3 | 13.6× | 93% |
+| 100 disposable real repositories, 200 records | 582.0 ± 27.3 | 565.5 ± 22.7 | 254.7 ± 24.8 | 327.3 | 2.3× | 56% | 310.7 | 2.2× | 55% |
+| 10 projects, 200 records, `--list` | 117.1 ± 13.0 | 134.3 ± 24.2 | 30.1 ± 3.4 | 87.0 | 3.9× | 74% | 104.2 | 4.5× | 78% |
+| 100 projects, 0 records | 226.9 ± 32.2 | 211.0 ± 30.5 | 149.8 ± 17.2 | 77.1 | 1.5× | 34% | 61.3 | 1.4× | 29% |
+| 100 projects, 200 records | 522.8 ± 26.2 | 514.1 ± 41.8 | 149.9 ± 10.3 | 373.0 | 3.5× | 71% | 364.3 | 3.4× | 71% |
+| 500 projects, 200 records | 2273.0 ± 106.2 | 2481.8 ± 252.8 | 772.8 ± 61.1 | 1500.2 | 2.9× | 66% | 1709.0 | 3.2× | 69% |
+| 100 projects, 2,000 records | 3068.5 ± 86.8 | 3503.8 ± 379.2 | 227.9 ± 22.1 | 2840.6 | 13.5× | 93% | 3275.9 | 15.4× | 93% |
+| 100 disposable real repositories, 200 records | 601.7 ± 37.3 | 614.8 ± 38.1 | 246.4 ± 7.4 | 355.3 | 2.4× | 59% | 368.4 | 2.5× | 60% |
+
+The real-git workload is 100 local repositories made by `git init` in the world (every third
+dirty), the real `/usr/bin/git` 2.52.0 asked; nothing else of the host.
+
+#### RHEL 8.10 (4 CPUs, a shared server)
+
+| Workload | Python | 0.1.18 → Python | 0.1.19 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.18 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| 10 projects, 200 records, `--json` | 292.1 ± 27.2 | 291.0 ± 24.2 | 93.1 ± 12.7 | 199.0 | 3.1× | 68% | 197.9 | 3.1× | 68% |
+| 100 projects, 0 records | 547.0 ± 78.0 | 582.8 ± 80.2 | 585.6 ± 77.0 | -38.7 | 0.9× | -7% | -2.8 | 1.0× | 0% |
+| 100 projects, 200 records | 1478.8 ± 86.8 | 1697.4 ± 74.1 | 672.3 ± 57.2 | 806.6 | 2.2× | 55% | 1025.2 | 2.5× | 60% |
+| 500 projects, 200 records | 7416.4 ± 343.7 | 7283.3 ± 234.2 | 3019.2 ± 192.6 | 4397.2 | 2.5× | 59% | 4264.1 | 2.4× | 59% |
+| 100 projects, 2,000 records | 6451.8 ± 160.2 | 6536.6 ± 132.1 | 858.3 ± 94.6 | 5593.5 | 7.5× | 87% | 5678.3 | 7.6× | 87% |
+| 10 projects, 200 records, `--list` | 298.0 ± 25.1 | 292.4 ± 37.2 | 88.9 ± 13.3 | 209.1 | 3.4× | 70% | 203.5 | 3.3× | 70% |
+| 100 projects, 0 records | 609.3 ± 69.5 | 501.6 ± 78.6 | 585.8 ± 50.2 | 23.6 | 1.0× | 4% | -84.2 | 0.9× | -17% |
+| 100 projects, 200 records | 1651.4 ± 103.1 | 1534.3 ± 142.4 | 615.1 ± 115.0 | 1036.3 | 2.7× | 63% | 919.1 | 2.5× | 60% |
+| 500 projects, 200 records | 7095.3 ± 279.6 | 6916.2 ± 330.1 | 2977.7 ± 126.9 | 4117.6 | 2.4× | 58% | 3938.5 | 2.3× | 57% |
+| 100 projects, 2,000 records | 6530.1 ± 121.1 | 6610.3 ± 165.1 | 898.1 ± 94.2 | 5632.0 | 7.3× | 86% | 5712.2 | 7.4× | 86% |
+
+On RHEL with 100 projects and no records the three are equal within their spread: there the
+cost is almost all git starts, and each costs more on that host. Inferred from the schedule, not
+profiled: a child that takes about 2 ms is first seen ended by the adaptive wait at its 3.1 ms
+question, about a millisecond late, which the Python's blocking wait does not pay. No further
+optimisation is authorised.
+
+#### External costs separated (approximate)
+
+One git question (the stand-in, or the real git) and one Python start were timed alone in each
+world; "rest" is the workload's mean less one git question a project and, for the Python and
+0.1.18, one Python start (and 0.1.18's own start): preparation, record reading and waiting.
+Approximate: the parts were timed apart from the workloads, and on RHEL one git question
+measured 1.9 to 5.1 ms between workloads (a shared host).
+
+| Workload | git, one (ms) | git, all | Python start | Python: rest | 0.1.18: rest | 0.1.19: rest |
+|---|---|---|---|---|---|---|
+| WSL, 10 projects, 200 records | 1.68 | 17 | 13.3 | 83 | 80 | 10 |
+| WSL, 100, 0 | 1.00 | 100 | 9.4 | 93 | 84 | 53 |
+| WSL, 100, 200 | 0.95 | 95 | 9.4 | 424 | 519 | 51 |
+| WSL, 500, 200 | 1.37 | 683 | 11.2 | 1645 | 1577 | 47 |
+| WSL, 100, 2,000 | 0.95 | 95 | 9.0 | 3168 | 3083 | 140 |
+| WSL, 100 real repositories, 200 | 1.89 | 189 | 9.6 | 384 | 367 | 66 |
+| RHEL, 10, 200 | 4.81 | 48 | 28.9 | 215 | 213 | 44 |
+| RHEL, 100, 0 | 5.06 | 506 | 25.7 | 15 | 50 | 79 |
+| RHEL, 100, 200 | 1.92 | 192 | 20.0 | 1267 | 1485 | 480 |
+| RHEL, 500, 200 | 4.23 | 2115 | 25.6 | 5276 | 5142 | 903 |
+| RHEL, 100, 2,000 | 4.59 | 459 | 25.8 | 5967 | 6051 | 398 |
+
+Where records are many, the Python's own work (relating every record to every project)
+dominates and native `resume` removes most of it; where they are few, the git starts are most of
+the time for all three.
+
+#### Windows 11 (14 CPUs; 3 warm-ups, 10 runs)
+
+| Workload | Python | 0.1.18 → Python | 0.1.19 | Saved vs Python | Speedup | Reduction | Saved vs 0.1.18 | Speedup | Reduction |
+|---|---|---|---|---|---|---|---|---|---|
+| 10 projects, 200 records, `--json` | 730.3 ± 52.5 | 711.4 ± 42.1 | 718.2 ± 82.3 | 12.1 | 1.0× | 2% | -6.8 | 1.0× | -1% |
+| 100 projects, 0 records | 4491.2 ± 127.2 | 4587.2 ± 191.3 | 4822.3 ± 126.9 | -331.1 | 0.9× | -7% | -235.0 | 1.0× | -5% |
+| 100 projects, 200 records | 5365.9 ± 255.6 | 5482.9 ± 405.5 | 4717.2 ± 1320.3 | 648.6 | 1.1× | 12% | 765.7 | 1.2× | 14% |
+| 100 projects, 2,000 records | 16579.6 ± 3020.2 | 28935.5 ± 49273.8 | 5637.8 ± 385.1 | 10941.8 | 2.9× | 66% | 23297.6 | 5.1× | 81% |
+| 10 projects, 200 records, `--list` | 744.9 ± 97.1 | 846.9 ± 149.2 | 624.3 ± 69.2 | 120.6 | 1.2× | 16% | 222.6 | 1.4× | 26% |
+| 100 projects, 0 records | 4689.1 ± 268.8 | 4673.3 ± 159.9 | 4816.2 ± 215.0 | -127.1 | 1.0× | -3% | -142.9 | 1.0× | -3% |
+| 100 projects, 200 records | 4883.1 ± 141.7 | 4966.7 ± 170.6 | 4367.8 ± 135.4 | 515.3 | 1.1× | 11% | 598.9 | 1.1× | 12% |
+| 100 projects, 2,000 records | 12423.5 ± 670.9 | 12783.1 ± 525.3 | 5698.9 ± 435.1 | 6724.6 | 2.2× | 54% | 7084.2 | 2.2× | 55% |
+
+Two means carry an outlier: 0.1.18's `--json` with 2,000 records had one run of 168.9 s (median
+12.2 s, minimum 10.1 s), and 0.1.19's `--json` with 200 records one of 8.5 s (median 4.3 s).
+By medians, `--json` with 2,000 records is Python 17.3 s, 0.1.18 12.2 s, 0.1.19 5.5 s, and with
+200 records 5.3, 5.4 and 4.3 s.
+
+On this host every process start is expensive: the stand-in git (a program that does nothing)
+took 39 to 44 ms a start, a Python start 33 to 57 ms, `ws --version` about 20 ms (inferred: the
+endpoint protection's scan of each start and file open; not measured apart). With 100 projects,
+4 to 4.4 s of each run is the git starts alone, for all three; native `resume` removes what is
+left of the Python's own work where records are many (2,000: about 12 s of Python work against
+1.4 s), and little where they are few. The 500-project workload was not run on Windows: with
+the same start cost it would take some 22 s a run for each of the three, about an hour for the
+campaign, to show again what the 100-project rows show; the 10- and 100-project rows stand for
+it. No real-git workload on Windows (the owner approved it for WSL only).
+
+| Windows, external costs | git, one (ms) | git, all | Python start | Python: rest | 0.1.18: rest | 0.1.19: rest |
+|---|---|---|---|---|---|---|
+| 10 projects, 200 records | 42.60 | 426 | 56.5 | 248 | 202 | 265 |
+| 100, 0 | 44.42 | 4442 | 35.1 | 14 | 90 | 358 |
+| 100, 200 | 39.04 | 3904 | 33.0 | 1429 | 1527 | 796 |
+| 100, 2,000 | 41.89 | 4189 | 41.7 | 12349 | 24683 | 1429 |
+
+(0.1.18's rest with 2,000 records carries the 168.9 s outlier.)
+
+### Manual acceptance (the owner's; not performed here)
+
+`docs/superpowers/acceptance/stage2.6b-manual.md` is a step-by-step list for WSL Bash and
+Windows PowerShell 7 (steps 0 to 13 on each), built on the 2.6a list's accepted design rather
+than a new framework: a child shell whose environment is cleaned (and restored by leaving it);
+the released binary identified by its SHA-256 before it starts; production's state and
+configuration worked out by `ws`'s own rules and fingerprinted first, read-only, links never
+followed; a fail-closed setup in a directory of its own that records the identity of every
+directory it makes and of every stand-in, the helper and `ws`; one guard (`wsm_ready`,
+`wsm-ready`) before every step that answers exactly yes or no; stand-ins written by setup from
+fixed texts (a quoted heredoc, a single-quoted here-string), values reaching them only as
+arguments and data files; the one helper byte-identical in both sections; and a cleanup that
+works from setup's record and keeps and names anything unexpected. It covers: `--list` and
+`--json` in a scratch world and the order by activity; a note written and read back; a damaged
+registry refusing the note with nothing written; a linked state directory used (a junction on
+Windows) and a linked note (on Windows a notes directory that is a junction) refused; the
+picker's row opened exactly and the `--cd` hand-back; a cancelled picker; a directory replaced
+before the picker answers, refused; a supervisor verified while a bounded run (15 s, ending by
+itself, never signalled) lasts, then its completed status; older records `unverified` and
+`unknown`; the records kept; production unchanged. No real herdr-core, zellij, git, zoxide,
+fzf or pueue is started, no session is asked about, attached to or created, no terminal or tab
+is opened, and the picker is a stand-in (the accepted 2.6a list started no real fzf). Setup asks
+the owner's own `mise`, once and read-only, where the pinned Python is, as 2.6a's did.
+
+**Validated in test-owned environments only, not performed.** The steps were never written to
+a file, sourced or evaluated: a driver read the list as data and typed its blocks into a scratch
+interactive shell as a paste arrives (WSL: `bash --noprofile --norc` under a pseudo-terminal
+with bracketed paste; Windows: an interactive `pwsh` in a headless console host, so that `ws.exe`
+saw a console), each with its environment built from nothing and the released binaries copied,
+by their hashes, into test-owned directories. A read-only checker holds every embedded copy (the
+helper in both sections, the stand-ins) to its source byte for byte and refuses a tab or carriage
+return in a code block. WSL: 104 of 104 (the whole list step by step; 44 guard cases: stand-ins
+changed, replaced or linked, a real tool appearing on PATH, 19 inherited settings; setup failing
+closed four ways; cleanup refusing what it did not make and never following a link; failed
+preparations running nothing; 17 checks that must fail and did). Windows: 70 (17 from the full
+run before the incident below, 53 read afterwards from the recorded output, nothing re-run);
+every block parses in PowerShell 7.7 and 5.1. Not validated on Windows: setup stopping on a
+production directory that cannot be read (WSL validates it). Defects the validation found in
+the list, fixed and validated again: step 9 did nothing when `TEMP` is spelled with an 8.3 short
+name (the stand-in now finds the directory by the project's label); step 5's `ln -s` onto an
+existing directory made the link inside it (now `ln -sT`); steps 4 to 6 now record each thing as
+soon as it is made; the hand-back's display garbled a path holding `\t` (the verdict was right);
+the cleanup now refuses when setup recorded no hash for the helper.
+
+### Incidents and slips
+
+**Unintended input typed into two scratch Windows sessions (2026-12-17, the checklist's
+validation).** The subagent's Windows test driver, not the checklist, kept a captured console in
+`$script:dump` and a command in `$DUMP`; PowerShell names ignore case, so they were one variable.
+In the session after the full-sequence case the driver typed that case's captured screen,
+about 77,000 characters as one line, then Enter: once in one run and three times in the next,
+in two scratch sessions (an interactive `pwsh` in a headless console host, its environment
+built from nothing, PATH the scratch `bin`, already removed by the list's cleanup, and
+`System32`; its working directory `C:\Windows`, where the list's cleanup moves).
+- Confirmed (the sessions' recorded output): before its first `#`, the rest being a comment, the
+  line was one command named `PowerShell` with bare words, script-block literals, `>`
+  redirections and one parenthesised `Get-Command`; each of the four times the session answered
+  "The term 'PowerShell' is not recognized" (`powershell.exe` is not in `System32` itself), and
+  nothing else: no parser error, no access denied.
+- Concluded, not traced: no program started and no redirection file was opened (a command not
+  found stops the pipeline before its redirections are set up). Possibly evaluated first: the
+  read-only `Get-Command` argument.
+- My read-only checks afterwards: no process of those sessions remained (the console hosts
+  started meanwhile belonged to two MCP clients of another program); the entries directly in
+  `C:\Windows` written since the work began were Windows' own (Prefetch, Temp, SystemTemp,
+  SensorFramework, `bootstat.dat`, `WindowsUpdate.log`), none from the line.
+- Response: the subagent stopped all Windows session testing at once and kept the evidence (the
+  sessions' captures, the dumps, the driver and its logs, in its scratch directories); I reported
+  it before any further work. The owner decided to continue with the measurements and this
+  evidence and to keep those directories until their own decision.
+- Prevention, beyond the rules already in `CLAUDE.md`: a driver types only literal commands it
+  holds as constants, never a value it captured; a variable that holds captured text never
+  shares a name, in any case, with one that holds a command; a scratch session's working
+  directory is the scratch directory, never a system one.
+
+**Slips of mine.** A one-line loop in zsh (the Bash tool's shell) passed `ws` the words
+`resume --help` as one argument (zsh does not split an unquoted variable): `ws` took it for a
+palette search in a scratch environment with no fzf to find, so nothing ran; caught from its
+trace and run again correctly. The first RHEL measurement refused to start (RHEL has a system
+`fzf`): the script was given a PATH of links to `/usr/bin` without it rather than a weaker
+guard. A read-only Windows probe of mine did not parse (`$id:` is a drive-qualified variable in
+PowerShell), so it ran nothing; corrected to `${id}`.
+
+### Limitations (documented, not closed)
+
+- On RHEL with 100 projects and no records, native `resume` is no faster than the Python within
+  the noise (above): each git question costs a ~2 ms child there, first seen ended by the
+  adaptive wait at 3.1 ms (inferred, not profiled). No further optimisation is authorised.
+- On Windows, where each process start costs about 40 ms, native `resume` with few records is
+  no faster than the Python (equal within the spread); with many it is 2.2 to 5.1 times faster.
+  Windows measurements stop at 100 projects (above).
+- Access-denied and unreadable process observations are held by unit tests and CI only.
+- The residual pathname races of the note and registry writes, and the registry's lack of a
+  lock (stage 2.6d), stand as documented.
+
+### Open, for the owner
+
+- The owner's manual acceptance (the list above), and their decision on this PR. Not begun:
+  stage 2.6c, registry locking, 2.7, 2.8. Production Python unchanged; the forwarding kept.
+- The checklist validation's evidence directories (Windows `%TEMP%`: `wsm0119-v`,
+  `wsm0119-probe`, `wsm0119-probe-drive.ps1`; WSL `/tmp/claude-1000/w/m0119`), kept until the
+  owner decides.

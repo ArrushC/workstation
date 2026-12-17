@@ -24,4 +24,9 @@ heredoc ran `ws resume --json` against the real home" (the corporate names withh
 **How to apply:** before any shell command that writes content containing backquotes, `$(`, `$`
 or quotes, use the Write/Edit tools instead, or a quoted delimiter; run generated scripts under
 `env -i` with a PATH that holds no workstation tool, and check the programs they start.
+A driver that types into a scratch shell types only literal commands it holds as constants, never
+a value it captured; in PowerShell no two variables may differ only in case (`$dump` is `$DUMP`:
+on 2026-12-17 a validation driver typed a 77,000-character captured screen into a scratch pwsh
+that way); a scratch session works in its scratch directory, never a system one. The Bash tool's
+shell is zsh: an unquoted `$var` is not word-split there.
 Related: [[project-ws-rust-migration]].
