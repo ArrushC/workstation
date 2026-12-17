@@ -24,4 +24,13 @@ heredoc ran `ws resume --json` against the real home" (the corporate names withh
 **How to apply:** before any shell command that writes content containing backquotes, `$(`, `$`
 or quotes, use the Write/Edit tools instead, or a quoted delimiter; run generated scripts under
 `env -i` with a PATH that holds no workstation tool, and check the programs they start.
+Test drivers (the owner's rule, 2026-12-17) never derive terminal input from captured console
+output, screen contents, the clipboard or another command's output; prefer direct process
+invocation, explicit argument arrays, redirected input and controlled scripts; a console test,
+only where genuinely necessary, uses an independently established test-owned console, a verified
+process identity and explicitly authored literal input; never a live owner-operated shell; no
+automated scratch session works in a system directory (not even a subshell resolving a path:
+use `realpath -e`). In PowerShell no two variables may differ only in case (`$dump` is `$DUMP`:
+on 2026-12-17 a validation driver typed a 77,000-character captured screen into a scratch pwsh
+that way). The Bash tool's shell is zsh: an unquoted `$var` is not word-split there.
 Related: [[project-ws-rust-migration]].
