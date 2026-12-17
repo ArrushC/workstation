@@ -8,7 +8,8 @@
 # For each case it measures, with hyperfine and no shell in between:
 #   <label>@<case>@ws       the binary, as a shell's ws function starts it
 #   <label>@<case>@python   the Python started directly (only with --python-ws, and only
-#                           meaningful for a command the Python still has)
+#                           meaningful for a command the Python still has: none from
+#                           stage 2.6c, when ws.py hands every command to the binary)
 # and once per run the parts a ws command is made of: the binary starting, mise starting,
 # mise finding Python, mise's dotfile status, the interpreter starting. It also counts how
 # many times each side starts mise, with a logging stand-in ahead of mise on PATH.

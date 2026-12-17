@@ -9,7 +9,8 @@
     For each case, with hyperfine and no shell in between:
       <label>@<case>@ws       the binary, as the profile's ws function starts it
       <label>@<case>@python   the Python started directly (only with -PythonWs, and only
-                              meaningful for a command the Python still has)
+                              meaningful for a command the Python still has: none from
+                              stage 2.6c, when ws.py hands every command to the binary)
     and once per run the parts: the binary starting, mise starting, mise finding Python,
     mise's dotfile status, the interpreter starting.
 

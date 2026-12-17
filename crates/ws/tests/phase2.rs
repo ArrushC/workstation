@@ -3002,10 +3002,23 @@ fn which_implementation_answered_can_be_told() {
         );
         assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
     }
-    // And for what it still has (a command the binary served by forwarding it until 0.1.19,
-    // whose Python stays until stage 2.6c), it is the Python that answers: no binary is
-    // anywhere.
-    let seen = world.python(&python, "zsh", &["resume", "--help"]);
-    assert_eq!(seen.code, 0, "{seen:#?}");
-    assert!(seen.out.starts_with("usage: ws resume") && !seen.err.contains(HANDED_ON));
+    // And the last four went after 0.1.19 (stage 2.6c: `resume`, which the binary forwarded
+    // until 0.1.19, and `backup`, `services` and `debug`, which it forwarded until 0.1.18):
+    // the Python answered them, their help included, with no binary anywhere; now it hands
+    // each on, and with no pointer that is the same refusal.
+    for args in [
+        &["resume", "--help"][..],
+        &["resume", "--json"],
+        &["backup", "--help"],
+        &["services", "--help"],
+        &["debug", "--help"],
+    ] {
+        let seen = world.python(&python, "zsh", args);
+        assert_eq!(
+            (seen.code, seen.out.as_str()),
+            (127, ""),
+            "{args:?}: {seen:#?}"
+        );
+        assert!(seen.err.contains(HANDED_ON), "{seen:#?}");
+    }
 }

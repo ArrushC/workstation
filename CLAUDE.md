@@ -95,8 +95,7 @@
 Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and `bootstrap.ps1`).
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
-`%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which forwards what it hasn't ported to
-`scripts/ws/` (Python 3.11+ stdlib on mise's Python) only what an older binary or a shell still running `ws.py` asks of it: from 0.1.19 the binary forwards nothing (completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, `ws resume` from 0.1.19, the Python of the last four kept until stage 2.6c); `actions.toml` is the one catalogue (palette and `wsh`).
+`%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which runs every command itself: from 0.1.19 it forwards nothing (completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, `ws resume` from 0.1.19). What is left of `scripts/ws/` (Python 3.11+ stdlib on mise's Python: `ws.py`, `wslib/cli.py`, `wslib/core.py`) is the bridge for a shell still running `ws.py`: it has no command of its own (stage 2.6c) and hands every one to the binary; `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -358,13 +357,21 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - Never add `zellij-autolock` or an unmaintained plugin untested against the pinned zellij. Judge
   whether a plugin loaded from zellij's log, not `dump-layout`.
 
-**ws (`crates/ws`, and `scripts/ws` for what it forwards)**
+**ws (`crates/ws`, and `scripts/ws`, the bridge that remains)**
+- Stage 2.6c (repository only, after 0.1.19 was deployed and accepted): the Python has no command
+  of its own. `wslib` is `cli.py` (the route, `SUBCOMMANDS`, `COMPLETED`, `ROUTES`, the one
+  hand-over) and `core.py` (`PORTED`, which is every `NATIVE` command and every route, `owned`,
+  `native` with the interrupt hold, `pointer`, `WS_SELF`/`WS_NATIVE`/`WS_DISPATCH_DEPTH`, `UPDATE`,
+  `die`; `read_bytes`, `stamp` and `OS` have had no caller since before 2.6c and are left);
+  `resume.py`, `backup.py`, `workflows.py`, `workspace.py`, `history.py` and `ui.py` are gone, and
+  no Python writes or reads the workspace registry, notes or run records. Their references are
+  frozen by digest and the binary is held to them; no live replay of a deleted Python remains.
 - The dotfile commands (`edit`, `diff`, `status`, `record`, `update`, `baseline`, `apply`,
   `reconcile`) exist only in the binary (`crates/ws/src/dotfiles/`, `commands.rs`); the Python has
   no copy. `ws complete` and the read-only project discovery it needs (`complete.rs`,
   `workspace/discover.rs`) are native from 0.1.12 and the Python has no copy (deleted after 0.1.12 was
-  deployed and accepted; `complete` is in `PORTED`; the Python's `workspace.discover` stays for
-  `ws open` and `ws resume`). Its differential cases are now the Rust against the Python's recorded
+  deployed and accepted; `complete` is in `PORTED`; the Python's `workspace.discover`, kept for
+  its `ws resume`, went at 2.6c). Its differential cases are now the Rust against the Python's recorded
   answers (`tests/phase2.rs` `RECORDED`; `WS_BLESS` leaves those snapshots alone). The catalogue
   (`palette/catalog.rs`: the action model, `actions.toml`, mise's tasks, `ws help`, `ws actions`) is
   native from 0.1.13; the Python's `help` and `actions` branches and `help_text` are deleted
@@ -397,22 +404,24 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `core.PORTED` (one line) from 0.1.14: a tree whose Python has given up a command this binary
   still forwards, or hands over a route it does not have, is refused (`checkrepo::forwarding_target`);
   releases before it read only `SUBCOMMANDS`. From 0.1.19 nothing is forwarded, so that check has
-  nothing to hold and returns at once (plan 2.6 C). The binary reads TOML 1.1 and the Python 1.0: what we ship for
-  `projects.toml` (the `--prefs` template, the README example) stays TOML 1.0 while a Python reads it
+  nothing to hold and returns at once (plan 2.6 C); a binary that still forwards (0.1.18 and older) is
+  refused by it, since 2.6c, for every one of the four. The binary reads TOML 1.1; no Python reads
+  `projects.toml` since 2.6c (the Python's `ws resume` read it with a 1.0 parser), and what we ship for
+  it (the `--prefs` template, the README example) is still held to TOML 1.0
   (`ShippedPreferencesAreToml10`). From 0.1.19 the binary forwards nothing (`FORWARDED` is empty;
   `forward.rs` stays until 2.7, tested through the debug-only `WS_DEBUG_FORWARD=<cmd>`).
   `backup`, `services` and `debug` are native from 0.1.18 (`crates/ws/src/workflows/`: the tool
   started through `core::delegate`, never in a kill-on-close job; a temporary directory a
   `core::owned::OwnedDir`, removed only after the tool has ended), held to the Python's records
-  (`tools_reference.rs` `the_binary_does_as_the_records_say`); their Python stays, as `MOVING`
-  in its tests, until stage 2.6c. restic is started as `mise -C <home> exec restic -- <ws>
+  (`tools_reference.rs` `the_binary_does_as_the_records_say`); their Python went at stage 2.6c
+  (its replay against the records and the parser record's regeneration with it). restic is started as `mise -C <home> exec restic -- <ws>
   _restic <the pinned restic> …`: `_restic` is internal (no usage, completion or catalogue;
   refused without `WS_RESTIC_INTENT`), runs only the restic `mise which --tool restic restic` named, and
   holds the environment mise resolved to the repository ws chose (by SHA-256, never the
   value). Never give it another program to run or turn it into a general launcher. `runs` and `bench` are native from 0.1.17 and their
-  Python is gone (stage 2.5c: both in `PORTED`, no branch in `cli.py`; `history.py` keeps only
-  what `resume` reads, `records` and `running`, until 2.6, and `running` asks the system only
-  about a pid that is a positive JSON integer a pid can be: never coerced, never 0 or below;
+  Python is gone (stage 2.5c: both in `PORTED`, no branch in `cli.py`; what `history.py` kept
+  for the Python's `resume`, `records` and `running`, went with it at 2.6c, so nothing of the
+  Python reads a run record or asks about a pid;
   the records of the Python's `runs`, `bench` and store are frozen behind a digest,
   `records_reference.rs` `the_records_are_the_ones_the_python_wrote`). From 0.1.19 `ws runs start` records
   its own identity as `"supervisor"`, right after `pid` (Linux `{"system", "boot", "start"}`:
@@ -426,11 +435,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `kill(pid, 0)`): Linux reads `/proc`, Windows one non-inherited handle closed on every path.
   `runs list <words>` and `search` never match the member; bench records carry none. `open` is native, all of it, from 0.1.16
   (stage 2.4b; `crates/ws/src/workspace/`), and its Python is gone (stage 2.4c: `open` is in
-  `PORTED`; `cli.py` has no parser or branch for it; `workspace.py` keeps only what `resume`,
-  `services` and `debug` use: discovery, `describe`, identity, `resolve`, the registry's reader
-  and writer, `mux`/`sessions`, `toplevel`, and nothing that opens, lays out, types, previews or
-  edits preferences). `resume` is native from 0.1.19 (stage 2.6b; `crates/ws/src/workspace/resume/`),
-  its Python kept as `MOVING` until 2.6c. An explicit project is `ws open [--cd] [--tab] -- <word>`
+  `PORTED`; `cli.py` has no parser or branch for it; what `workspace.py` kept for `resume`,
+  `services` and `debug`, discovery, identity, `resolve`, the registry's reader and its one
+  Python writer `remember`, went with them at 2.6c). `resume` is native from 0.1.19 (stage 2.6b;
+  `crates/ws/src/workspace/resume/`), its Python gone at 2.6c. An explicit project is `ws open [--cd] [--tab] -- <word>`
   in the same process (`open::run_with`); a picked row is opened as the `Project` it was listed
   from, straight into `open::open_project` (gather, validate, carry out: `ws open`'s one path),
   never turned back into a word, path, session name or enclosing root. The picked directory is
@@ -448,8 +456,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   as `notes.rs` documents); a partial outcome said, no rollback. Its own
   output keeps the Python's text-mode line endings (`records::show::lines`); what `open` prints
   stays `open`'s. Held to the Python's records (`resume_reference.rs`
-  `the_binary_does_as_the_records_say`; the Python side replayed through 0.1.18's forwarding,
-  emulated or the released binary). Never give `open` a Python
+  `the_binary_does_as_the_records_say`; frozen by digest, each beginning with its case's lines;
+  until 2.6c the Python side was replayed through 0.1.18's forwarding). The identity reference
+  (`identity_reference.rs`) holds every byte of its records but the Python's reader sections,
+  set aside since 2.6c (`without_the_python`). Never give `open` a Python
   fallback. Its parser is argparse's procedure for that one parser, held to the Python's answer
   for 20,477 command lines and its message for 12,834 (`tests/fixtures/phase2/open_args.json`,
   never rewritten: its digest is pinned; `open_messages.json`, written by `tests/support/open_messages.py`
@@ -464,8 +474,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   (`workspace/registry.rs`, `json.rs`) is read whole or never rewritten (no rename, no repair;
   only an absent one is created), written in the Python's bytes, never takes a name over, and
   looks again immediately before its rename (three tries, then it fails); it is not a lock, and
-  writers started in the same instant lose entries (measured; a lock waits until no Python writes
-  the file, after 2.6). herdr-core: a terminal is typed into and attached to only by its
+  writers started in the same instant lose entries (measured; no Python writes the file since 2.6c,
+  and the lock is stage 2.6d's). herdr-core: a terminal is typed into and attached to only by its
   address, never by its name (`hc run --json` always; the address from that answer, read
   strictly by `execute::made_terminal`, or the one `hc ls` gave and the second look saw again;
   no fallback to the name), and a line is typed only where herdr-core's own `config.toml` sets
@@ -547,11 +557,13 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - A wrapper never looks `ws` up (no PATH, shim or `mise which`) and never falls back to the Python:
   with no pointer it prints one line naming the update and returns 127 (`check_ws`). `ws.py` run by
   itself (a shell opened before stage 9.1; `tests/old_wrappers/` are those functions, never edited)
-  sends every `core.PORTED` command to the pointer; `PORTED` equals `cli.rs` `NATIVE` (`check_ws`).
-  That bridge stays until phase 2 removes `ws.py`. While a command moves (phase 2 plan, section 5),
-  `PORTED` is a subset of `NATIVE` and a native command not yet in `PORTED` keeps its branch in
-  `cli.py` (`scripts/lib/ws-ported.sh`, `check_ws`): the binary gets a command first, and its Python
-  is deleted only after that binary is pinned and deployed. A Python test that runs a ported command needs a
+  sends every `core.PORTED` command to the pointer; `PORTED` equals `cli.rs` `NATIVE` and `ROUTES`
+  (`check_ws`). That bridge stays until phase 2 removes `ws.py` (2.8). While a command moved (phase 2
+  plan, section 5), `PORTED` was a subset of `NATIVE` and a native command not yet in `PORTED` kept
+  its branch in `cli.py` (`scripts/lib/ws-ported.sh`, `check_ws`): the binary got a command first,
+  and its Python was deleted only after that binary was pinned and deployed. Since 2.6c none is
+  moving: `cli.py` has no branch, and a native command out of `PORTED` would be served by nobody (the
+  rule refuses it). A Python test that runs a ported command needs a
   binary (`WS_BIN`, `helpers.needs_binary`): lint's run skips those, `ws-ci.yml` runs them all
   through `scripts/ws-suites.sh`, which fails on any skip (`scripts/test-ws-suites.sh`).
 - The picker returns an action id; the argv comes from the catalogue or mise's task list. A `change`
@@ -571,8 +583,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   every file its Item read (live, source; a template's `.tera`, not its variables); `execute`
   refuses if any changed, and backs up the bytes it checked. (`ws apply`'s recheck, above, goes
   through mise's render, so there a template's variables count too.)
-- Baselines, backups and the workspace registry are host state (`state_dir()`, the same rule in
-  `core/paths.rs` and `wslib/core.py`); per-host
+- Baselines, backups and the workspace registry are host state (`state_dir()` in `core/paths.rs`;
+  `wslib/core.py` had the same rule until 2.6c, when its last users went); per-host
   preferences are `~/.config/workstation/projects.toml`. Startup commands come only from there or
   `--run`, never from a project.
 - `ws.py` stays parseable by EL8's python3.6 and imports `wslib` only after its version check

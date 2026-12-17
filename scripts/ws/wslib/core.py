@@ -1,11 +1,16 @@
-"""Paths, host state, subprocess and terminal helpers shared by every ws command."""
+"""The bridge to the ws binary: how what is left of ws's Python (ws.py, cli.py) hands every
+command and route to the binary that serves it. Standard library only.
+
+From stage 2.6c the Python has no command of its own: the helpers the commands shared
+(paths, host state, running programs, the terminal) went with the last of them (`resume`,
+`backup`, `services`, `debug`). What stays is the hand-over: which binary started this
+program and what it lists as its own, the hand-off count, the active binary's path, waiting
+for it with an interrupt left to it, its exit status, and what to say when none can serve."""
 
 from __future__ import annotations
 
 import datetime as _dt
 import os
-import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -14,93 +19,8 @@ from pathlib import Path
 IS_WINDOWS = os.name == "nt"
 OS = "windows" if IS_WINDOWS else "linux"
 
-WS_DIR = Path(__file__).resolve().parent.parent  # scripts/ws
 
-
-def home() -> Path:
-    # $HOME on Linux (a scratch HOME in tests), %USERPROFILE% on Windows: the home
-    # `mise -C` is pinned to, as every ws* command pins it.
-    return Path(os.path.expanduser("~"))
-
-
-def repo() -> Path:
-    """This checkout (mise's global config dir)."""
-    env = os.environ.get("WS_REPO")
-    return Path(env) if env else WS_DIR.parent.parent
-
-
-def state_dir() -> Path:
-    """Host-specific state, never in the checkout: ~/.local/state/workstation (bootstrap.sh's
-    marker dir) or %LOCALAPPDATA%\\workstation."""
-    env = os.environ.get("WS_STATE_DIR")
-    if env:
-        return Path(env)
-    if IS_WINDOWS:
-        base = os.environ.get("LOCALAPPDATA") or str(home() / "AppData" / "Local")
-        return Path(base) / "workstation"
-    base = os.environ.get("XDG_STATE_HOME") or str(home() / ".local" / "state")
-    return Path(base) / "workstation"
-
-
-def config_dir() -> Path:
-    """Per-host user settings for ws (projects.toml): ~/.config/workstation on both OSes."""
-    env = os.environ.get("WS_CONFIG_DIR")
-    if env:
-        return Path(env)
-    base = (not IS_WINDOWS and os.environ.get("XDG_CONFIG_HOME")) or str(home() / ".config")
-    return Path(base) / "workstation"
-
-
-def expand(target: str) -> Path:
-    """mise's "~/x" spelling to a real path."""
-    if target == "~":
-        return home()
-    if target.startswith(("~/", "~\\")):
-        return home() / target[2:]
-    return Path(target)
-
-
-def tilde(path: Path | str) -> str:
-    """A path for display, "~/..." under the home."""
-    p = Path(path)
-    try:
-        rel = p.relative_to(home())
-    except ValueError:
-        return str(p)
-    return "~" if str(rel) == "." else "~/" + rel.as_posix()
-
-
-def which(name: str) -> str | None:
-    return shutil.which(name)
-
-
-def run(argv: list[str], *, cwd: Path | str | None = None, env: dict[str, str] | None = None,
-        capture: bool = True, input: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
-    """Run an argv (never a shell string). Captured output is text; a missing program is
-    returned as exit code 127 rather than raised."""
-    full_env: dict[str, str] | None = None
-    if env is not None:
-        full_env = dict(os.environ)
-        full_env.update(env)
-    try:
-        return subprocess.run(
-            argv, cwd=cwd, env=full_env, input=input, timeout=timeout,
-            stdout=subprocess.PIPE if capture else None,
-            stderr=subprocess.PIPE if capture else None,
-            text=True, encoding="utf-8", errors="replace",
-        )
-    except FileNotFoundError as e:
-        return subprocess.CompletedProcess(argv, 127, "", str(e))
-    except subprocess.TimeoutExpired as e:
-        return subprocess.CompletedProcess(argv, 124, "", f"timed out after {e.timeout}s")
-
-
-def mise_argv(*args: str) -> list[str]:
-    # Pinned to the home like every ws* alias: mise finds its config root by walking up
-    # from the cwd, and a stray .config/mise on the way would be managed instead.
-    return ["mise", "-C", str(home()), *args]
-
-
+# (`read_bytes`, `stamp` and `OS` had no caller before stage 2.6c either: left as they were.)
 def read_bytes(path: Path) -> bytes | None:
     try:
         return path.read_bytes()
@@ -108,69 +28,8 @@ def read_bytes(path: Path) -> bytes | None:
         return None
 
 
-def atomic_write(path: Path, data: bytes, mode: int | None = None) -> None:
-    """Write via a sibling temp file and a rename, so a crash never leaves half a file. The
-    temp file is created with `mode`, so a private file is never readable on the way."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.ws-tmp-{os.getpid()}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
-    with os.fdopen(os.open(tmp, flags, 0o666 if mode is None else mode), "wb") as fh:
-        fh.write(data)
-    if mode is not None and not IS_WINDOWS:
-        os.chmod(tmp, mode)  # noqa
-    os.replace(tmp, path)
-
-
-def private_dir(path: Path) -> Path:
-    """`path` as a directory only its owner can enter (0700): created so, or tightened."""
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not IS_WINDOWS and path.stat().st_mode & 0o077:
-        os.chmod(path, 0o700)
-    return path
-
-
 def stamp() -> str:
     return _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-
-
-def now_iso() -> str:
-    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
-
-
-# --- terminal -------------------------------------------------------------------
-
-def color_on(stream: object = None) -> bool:
-    stream = stream or sys.stdout
-    if os.environ.get("NO_COLOR"):
-        return False
-    if os.environ.get("WS_COLOR") == "1":
-        return True
-    isatty = getattr(stream, "isatty", None)
-    return bool(isatty and isatty())
-
-
-_CODES = {"red": "31", "green": "32", "yellow": "33", "blue": "34", "mauve": "35", "cyan": "36",
-          "dim": "2", "bold": "1"}
-
-
-def paint(text: str, *styles: str, on: bool | None = None) -> str:
-    if on is None:
-        on = color_on()
-    if not on or not styles:
-        return text
-    codes = ";".join(_CODES[s] for s in styles)
-    return f"\033[{codes}m{text}\033[0m"
-
-
-def interactive() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("WS_NONINTERACTIVE") != "1"
-
-
-def shell_join(argv: list[str]) -> str:
-    """An argv as the user would type it, for display."""
-    if IS_WINDOWS:
-        return subprocess.list2cmdline(argv)
-    return shlex.join(argv)
 
 
 # The ws binary that started this program, and how many hand-offs led here. Taken out of the
@@ -194,13 +53,13 @@ except ValueError:
 # other cases: a shell opened before the wrappers switched to the binary (stage 9.1) still
 # runs ws.py directly, and what is here must reach the binary all the same; and a binary
 # too old to have one of these, which is told so. Every name here is in cli.rs's NATIVE or
-# ROUTES (scripts/lib/ws-ported.sh): a name joins this list when its Python is deleted,
-# after the binary that has it is pinned and deployed (`complete`: 0.1.12; `help`,
+# ROUTES (scripts/lib/ws-ported.sh): a name joined this list when its Python was deleted,
+# after the binary that has it was pinned and deployed (`complete`: 0.1.12; `help`,
 # `actions`: 0.1.13; `health` and the routes `palette`, `_preview`, `usage`: 0.1.14;
-# `open`: 0.1.16, which `ws resume` hands its openings to through `owned`; `runs` and
-# `bench`: 0.1.17).
+# `open`: 0.1.16; `runs` and `bench`: 0.1.17; `backup`, `debug` and `services`: 0.1.18, and
+# `resume`: 0.1.19, all four at stage 2.6c). It is now every command and every route.
 # (One line: scripts/lib/ws-ported.sh and the binary's own check-repo read it as text.)
-PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions", "health", "palette", "_preview", "usage", "open", "runs", "bench"})
+PORTED = frozenset({"edit", "diff", "status", "record", "update", "baseline", "apply", "reconcile", "complete", "help", "actions", "health", "palette", "_preview", "usage", "open", "runs", "bench", "backup", "debug", "services", "resume"})
 # What puts this host's ws binary back, or brings it up to date.
 UPDATE = "mise -C ~ run update-windows" if IS_WINDOWS else "mise -C ~ run update"
 # One more hand-off than any real chain has (the palette, a native command, fzf's preview).
@@ -229,8 +88,8 @@ def owned(cmd: str, argv: list[str], said: str) -> int:
       runs ws.py itself): what this program no longer has goes to this host's active
       binary, and with none there it fails with the way to get one.
 
-    Every hand-over in this program goes through here: the dispatcher's (cli.main) and
-    `ws resume`'s openings of a workspace. There is no Python to fall back to."""
+    Every hand-over in this program goes through here: the dispatcher's (cli.main). There
+    is no Python to fall back to."""
     if BINARY and cmd not in BINARY_NATIVE:
         return die(f"{said} is the ws program's now, and the one that started this ({BINARY}) is "
                    f"too old to have it: {UPDATE} brings it up to date", 127)

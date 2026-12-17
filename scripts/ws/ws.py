@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""ws.py: what is left of ws's Python while the ws binary (crates/ws) takes it over.
+"""ws.py: what is left of ws's Python now that the ws binary (crates/ws) has taken it over.
 
-The binary is `ws`: every shell's wrapper starts it, and it forwards here only the commands
-it has not ported (resume, backup, services, debug). The palette, the previews, health, the
-usage text, help, actions, completion, the dotfile commands, open, runs and bench are the
-binary's; run by itself (a shell opened before the wrappers switched), this program
-hands those to the host's active binary (wslib/cli.py, wslib/core.py).
+The binary is `ws`: every shell's wrapper starts it, and from 0.1.19 it forwards nothing
+here. Every command and route is the binary's (the dotfile commands, completion, help,
+actions, health, the palette, its previews, the usage text, open, runs, bench, backup,
+services, debug and resume), and this program has none of its own (stage 2.6c). Run by
+itself (a shell opened before the wrappers switched), it hands each to the host's active
+binary (wslib/cli.py, wslib/core.py).
 
 This file stays parseable by the oldest system python3 a host has (EL8's 3.6), so a hook
 that reaches it before mise's Python is installed gets a message instead of a SyntaxError.

@@ -111,6 +111,15 @@ expect 1 'no `PORTED = frozenset' "a PORTED that cannot be read is a failure, no
 files "edit" "edit" "$BRANCHES"
 printf 'pub const OTHER: &[&str] = &[];\n' >"$T/cli.rs"
 expect 1 'no `pub const NATIVE' "a NATIVE that cannot be read is a failure too"
+# The tree from stage 2.6c on: every command and every route handed over, and cli.py with no
+# branch at all (the Python serves nothing). Then a native command left out of PORTED is
+# served by nobody.
+PY_ROUTES=$THREE files "edit,status,complete,runs,bench,palette,_preview,usage" "edit status complete runs bench" ""
+echo "pub const ROUTES: &[&str] = &[$THREE];" >>"$T/cli.rs"
+expect 0 "" "everything ported, the routes too, and cli.py with no branch (stage 2.6c on)"
+PY_ROUTES=$THREE files "edit,status,complete,bench,palette,_preview,usage" "edit status complete runs bench" ""
+echo "pub const ROUTES: &[&str] = &[$THREE];" >>"$T/cli.rs"
+expect 1 '`runs` is NATIVE in cli.rs, is not in PORTED, and cli.py has no branch for it' "...and with no branch left, a native command out of PORTED is served by nobody"
 
 # And the real files pass, which is what lint asserts.
 out=$(bash "$ROOT/scripts/lib/ws-ported.sh" "$ROOT/scripts/ws/wslib/core.py" "$ROOT/crates/ws/src/cli.rs" "$ROOT/scripts/ws/wslib/cli.py" 2>&1)
