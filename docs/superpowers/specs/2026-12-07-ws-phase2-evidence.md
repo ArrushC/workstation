@@ -8850,7 +8850,7 @@ guarantee is accounted for:
 | `resume_reference.rs` `the_seam_refuses_a_question_about_a_process_that_is_not_the_tests` | the removed replay's harness; natively `refuse_an_unowned_liveness_question` guards every world |
 | `tools_reference.rs` `the_python_does_as_its_records_say` (196 records) and `the_parser_record_is_what_the_python_says` (11,080 lines, `support/tools_args.py`) | removed with their generator and bless path; the digest and the binary to every record and line (`workflows.rs`); added: the same header check |
 | `identity_reference.rs`: the Python's `resume --json` and `history.running` table, run through a seam, their sections held byte for byte | the Python readers are no longer started; exactly their four sections (`=== the Python: …`) are set aside when the binary's output is compared, every other byte held as before; the records' digest unchanged. The null-identity case's assertion about the Python's table went with it; the binary's `unknown`, the released binaries' readings and the finished record are still asserted |
-| `records_reference.rs` `a_record_either_writes_the_other_reads_alike` (the Python's `history.records` against `runs list --json`) | `a_record_the_python_wrote_is_listed_with_the_binarys_alike`: a record in the Python's form listed member for member as on disk, in the Python's `json.dumps(indent=2)` layout |
+| `records_reference.rs` `a_record_either_writes_the_other_reads_alike` (the Python's `history.records` against `runs list --json`) | `a_record_the_python_wrote_is_listed_with_the_binarys_alike`: the listing of a record in the Python's form and two the binary wrote held, byte for byte, to what the deleted reader gave, built from the store itself (every `record.json` named for its directory, newest first, each as on disk, in the Python's `indent=2` layout): all three records, their members and their order. (`core::json`'s reader and writer, on both sides here, are held to the Python's own bytes by `the_store_reads_and_writes_the_bytes_record_as_recorded` and the `list-json` records) |
 | `records_reference.rs` `on_windows_liveness_is_what_the_systems_tasklist_says` (the Python's Windows `history.running`) | removed; the binary's Windows liveness by `identity_reference.rs`'s Windows cases and `records::live` |
 | `open_reference.rs` `the_registry_record_is_what_the_python_writes` (`support/registry_reference.py --check`) | removed with the script; the record's digest, and `registry.rs` holds the binary's writer to all 24 cases |
 | `open_reference.rs` `the_fixtures_names_are_the_pythons_and_not_only_the_rusts` and `open.rs`'s three tests that asked the Python's `workspace` module live (`discover`, `describe`, `toplevel`, `hc_name`, `resolve`) | held to the Python's answers at `43660d39`, written into the tests and said to be so (captured from the old tests before the removal); a session name's six digits worked out in the test by the Python's rule (SHA-256 of the resolved path), independent of `identity`; the same listing, label, session, fold, branch, shape and distinctness assertions; the Windows spelling test likewise |
@@ -8941,6 +8941,15 @@ terms but for one test.
 | README: "Comparing with the Python (while both exist)" described live comparisons no longer made | rewritten: the binary held to the Python's records, the reference sets held to digests, the bridge checked |
 | The released-binary script compared only standard output and status for `--help` (so its 127 cases showed little), and passed no empty word in its completion cases (unquoted) | standard error compared too; the words passed one by one, the empty word included; 40 of 40 |
 | Questions: `core.read_bytes`, `stamp`, `OS` kept with no caller; `ShippedPreferencesAreToml10` kept | for the owner (below) |
+
+The same reviewer looked again at the resolution (`32dbd9f8`): the must-fix sound (it ran the
+test: the listing is held to the store's three records, their members and their order, byte
+for byte, and the test fails on any reordering, a dropped or added member, a changed value or
+another layout; that `core::json` is on both sides is covered by the bytes record), the three
+documentation corrections right, the script's corrections sound and its conclusions following.
+One should-fix, taken: this section's table still described the test as first converted. A nit,
+taken: the plain `ws.py --help` case now compares standard error too. The released-binary
+checks were run again on `32dbd9f8`'s tree: 40 of 40.
 
 ### Open, for the owner
 
