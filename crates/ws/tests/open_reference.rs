@@ -1790,13 +1790,15 @@ impl Settled<'_> {
         }
     }
 
-    /// path -> (what is there, shown; its mode; whether it is a directory).
+    /// path -> (what is there, shown; its mode; whether it is a directory). The records are
+    /// frozen from before 0.1.20: the registry's lock file, while it is an empty ordinary
+    /// file, is the one thing left out (`worlds::left_out_of_frozen_records`, J11).
     fn state(
         &self,
         state: &BTreeMap<String, (Content, u32)>,
         before: &BTreeMap<String, String>,
     ) -> BTreeMap<String, (String, u32, bool)> {
-        state
+        worlds::as_frozen_records_saw_it(state)
             .iter()
             .map(|(path, (content, mode))| {
                 let path = settle_digits(path, self.known);
@@ -2028,6 +2030,88 @@ fn the_records_are_the_ones_the_python_wrote() {
         ),
         "the registry record or the layout fixture was changed"
     );
+}
+
+/// The one exclusion of the comparison with the frozen records (the owner's amended J11,
+/// plan 2.6d I): the registry's lock file, exactly at `state/workspaces.lock` and only while
+/// it is an empty ordinary file, is left out of what is compared. Every other form at that
+/// path, and an empty file at any other path, is still compared and shown, and nothing else
+/// is touched.
+#[test]
+fn the_lock_file_is_the_one_thing_the_records_are_not_compared_with() {
+    let known = std::collections::BTreeSet::new();
+    let settled = Settled { known: &known };
+    let shown = |entries: &[(&str, Content)]| -> Vec<String> {
+        let state: BTreeMap<String, (Content, u32)> = entries
+            .iter()
+            .map(|(path, content)| (path.to_string(), (content.clone(), 0o600)))
+            .collect();
+        settled
+            .state(&state, &BTreeMap::new())
+            .into_keys()
+            .collect()
+    };
+    let registry = ("state/workspaces.json", Content::File(b"{}\n".to_vec()));
+    assert_eq!(
+        shown(&[
+            registry.clone(),
+            (worlds::LOCK_FILE, Content::File(Vec::new()))
+        ]),
+        ["state/workspaces.json"]
+    );
+    for (what, entry) in [
+        (
+            "a lock file with something in it",
+            (worlds::LOCK_FILE, Content::File(b"x".to_vec())),
+        ),
+        (
+            "a directory at its path",
+            (worlds::LOCK_FILE, Content::Directory),
+        ),
+        (
+            "a directory there, as a listing names one",
+            ("state/workspaces.lock/", Content::Directory),
+        ),
+        (
+            "a link at its path",
+            (worlds::LOCK_FILE, Content::Link("elsewhere".to_string())),
+        ),
+        (
+            "an empty file at another path",
+            ("workspaces.lock", Content::File(Vec::new())),
+        ),
+        (
+            "an empty file below it",
+            ("state/sub/workspaces.lock", Content::File(Vec::new())),
+        ),
+        (
+            "an empty file of another name",
+            ("state/workspaces.lock.tmp", Content::File(Vec::new())),
+        ),
+        (
+            "an empty file of another case",
+            ("state/Workspaces.lock", Content::File(Vec::new())),
+        ),
+        (
+            "an empty file in another state directory",
+            ("home/state/workspaces.lock", Content::File(Vec::new())),
+        ),
+        (
+            "an empty registry",
+            ("state/workspaces.json", Content::File(Vec::new())),
+        ),
+    ] {
+        let mut expected = vec![entry.0.to_string()];
+        if entry.0 != registry.0 {
+            expected.push(registry.0.to_string());
+        }
+        expected.sort();
+        assert_eq!(
+            shown(&[registry.clone(), entry.clone()]),
+            expected,
+            "{what}"
+        );
+    }
 }
 
 /// What the binary does for a case: the same world, the same words, the same transcript.

@@ -1234,11 +1234,16 @@ fn note_registry_not_an_object(world: &World) {
 }
 
 /// The state directory cannot be written, its `notes` directory can: the note is saved,
-/// the registry is not (Unix).
+/// the registry is not (Unix). From 0.1.20 the registry's lock file is there already, as any
+/// earlier write of the registry leaves it (empty, and so not compared with the record):
+/// opening it needs no write permission on the directory, and without it a state directory
+/// that cannot be written refuses the lock file it cannot make, before the note (plan 2.6d,
+/// T6), which is not what this case is about.
 fn note_registry_unwritable(world: &World) {
     projects(world);
     mkdir(world, "state/notes");
     set_mode(world, "state/notes", 0o700);
+    world.write(worlds::LOCK_FILE, "");
     set_mode(world, "state", 0o500);
 }
 
@@ -1883,6 +1888,44 @@ fn state_of(world: &World) -> State {
     state
 }
 
+/// `state_of`, as a record frozen before 0.1.20 is compared with it: less the one exclusion
+/// of the owner's amended J11 (`worlds::left_out_of_frozen_records`: the registry's lock file,
+/// while it is an empty ordinary file at `state/workspaces.lock`), and nothing else.
+fn compared_state_of(world: &World) -> State {
+    worlds::as_frozen_records_saw_it(&state_of(world))
+}
+
+/// The one exclusion, as this file's comparison makes it: the lock file left out only while
+/// it is an empty ordinary file at `state/workspaces.lock`; with something in it, or a
+/// directory or (Unix) a link there, it is compared like anything else; nothing else is
+/// left out.
+#[test]
+fn the_lock_file_is_the_one_thing_the_records_are_not_compared_with() {
+    let world = World::build("lock-file", "compared", &|world: &World| {
+        world.write("state/workspaces.json", "{}\n");
+        world.write("state/notes/x.txt", "");
+    });
+    let lock = world.root.join("state").join("workspaces.lock");
+    assert_eq!(compared_state_of(&world), state_of(&world));
+    world.write(worlds::LOCK_FILE, "");
+    let mut all = state_of(&world);
+    assert!(all.contains_key(worlds::LOCK_FILE));
+    all.remove(worlds::LOCK_FILE);
+    assert_eq!(compared_state_of(&world), all);
+    world.write(worlds::LOCK_FILE, "x");
+    assert!(compared_state_of(&world).contains_key(worlds::LOCK_FILE));
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    assert!(compared_state_of(&world).contains_key("state/workspaces.lock/"));
+    std::fs::remove_dir(&lock).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("workspaces.json", &lock).unwrap();
+        assert!(compared_state_of(&world).contains_key(worlds::LOCK_FILE));
+        std::fs::remove_file(&lock).unwrap();
+    }
+}
+
 /// Each stand-in's record of calls, the picker's rows, what the seam answered or did.
 fn records_of(world: &World) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
@@ -2350,7 +2393,7 @@ fn observe(case: &Case) -> String {
         if n > 0 {
             out.push_str(&format!("=== then: ws {}\n", shown_words(args)));
         }
-        let state = state_of(&world);
+        let state = compared_state_of(&world);
         let records = records_of(&world);
         let handed = hand_back(&world);
         let words = words(args, &world);
@@ -2370,7 +2413,7 @@ fn observe(case: &Case) -> String {
                 case.name
             );
         }
-        let after = state_of(&world);
+        let after = compared_state_of(&world);
         digits_of(&world, &mut known);
         let settle = |bytes: &[u8]| -> Vec<u8> {
             let rooted = world.rooted(bytes);

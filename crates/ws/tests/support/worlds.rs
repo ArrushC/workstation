@@ -144,6 +144,32 @@ impl std::fmt::Debug for Content {
     }
 }
 
+/// The workspace registry's lock file (stage 2.6d, 0.1.20), where a world's state directory
+/// is: `ws` makes it, empty, with the first write of the registry, and never removes it.
+pub const LOCK_FILE: &str = "state/workspaces.lock";
+
+/// Whether an entry of what a run left is the one thing left out when that run is compared
+/// with a record frozen before 0.1.20 (`open_reference`, `resume_reference`; the owner's
+/// amended J11, plan 2.6d I): exactly `LOCK_FILE`, and only while it is an empty ordinary
+/// file. A directory, a link, a file with anything in it, or an empty file at any other path
+/// is not left out, and differs from the record as anything else would. `World::seen_of` is
+/// never filtered: every other test sees the lock file as it is.
+pub fn left_out_of_frozen_records(path: &str, content: &Content) -> bool {
+    path == LOCK_FILE && matches!(content, Content::File(bytes) if bytes.is_empty())
+}
+
+/// What a run left, as a record frozen before 0.1.20 is compared with it: every entry but the
+/// one `left_out_of_frozen_records` names.
+pub fn as_frozen_records_saw_it(
+    state: &BTreeMap<String, (Content, u32)>,
+) -> BTreeMap<String, (Content, u32)> {
+    state
+        .iter()
+        .filter(|(path, (content, _))| !left_out_of_frozen_records(path, content))
+        .map(|(path, entry)| (path.clone(), entry.clone()))
+        .collect()
+}
+
 impl World {
     /// A new world: home, checkout (with the Python and the fixture catalogue), state and
     /// configuration directories, and stand-ins for mise and zoxide. `setup` adds the rest.
