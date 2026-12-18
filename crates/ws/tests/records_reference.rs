@@ -2146,6 +2146,8 @@ impl Transcript<'_> {
             let body = match content {
                 Content::Directory => String::new(),
                 Content::Link(target) => format!("(a link to {target})\n"),
+                // (No record holds one: it differs from any.)
+                Content::Special(what) => format!("({what}, never read)\n"),
                 Content::File(bytes) => exact(&hidden.bytes(&aside(bytes, path))),
             };
             let path = String::from_utf8_lossy(&hidden.bytes(path.as_bytes())).into_owned();

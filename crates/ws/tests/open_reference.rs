@@ -1775,6 +1775,8 @@ impl Settled<'_> {
         match content {
             Content::Directory => "(a directory)\n".to_string(),
             Content::Link(target) => format!("(a link to {target})\n"),
+            // (No record holds one: it differs from any.)
+            Content::Special(what) => format!("({what}, never read)\n"),
             Content::File(bytes) if bytes.is_empty() => "(an empty file)\n".to_string(),
             Content::File(bytes) => match std::str::from_utf8(bytes) {
                 Ok(text) => {
@@ -2035,8 +2037,8 @@ fn the_records_are_the_ones_the_python_wrote() {
 /// The one exclusion of the comparison with the frozen records (the owner's amended J11,
 /// plan 2.6d I): the registry's lock file, exactly at `state/workspaces.lock` and only while
 /// it is an empty ordinary file, is left out of what is compared. Every other form at that
-/// path, and an empty file at any other path, is still compared and shown, and nothing else
-/// is touched.
+/// path (a special entry included: a pipe, a reparse point that is not a link), and an empty
+/// file at any other path, is still compared and shown, and nothing else is touched.
 #[test]
 fn the_lock_file_is_the_one_thing_the_records_are_not_compared_with() {
     let known = std::collections::BTreeSet::new();
@@ -2077,6 +2079,20 @@ fn the_lock_file_is_the_one_thing_the_records_are_not_compared_with() {
             (worlds::LOCK_FILE, Content::Link("elsewhere".to_string())),
         ),
         (
+            "a named pipe at its path",
+            (
+                worlds::LOCK_FILE,
+                Content::Special("a named pipe".to_string()),
+            ),
+        ),
+        (
+            "a reparse point that is not a link at its path",
+            (
+                worlds::LOCK_FILE,
+                Content::Special("a reparse point that is not a link".to_string()),
+            ),
+        ),
+        (
             "an empty file at another path",
             ("workspaces.lock", Content::File(Vec::new())),
         ),
@@ -2112,6 +2128,16 @@ fn the_lock_file_is_the_one_thing_the_records_are_not_compared_with() {
             "{what}"
         );
     }
+    // A special entry is shown for what it is, never as the empty file it is not.
+    let special = settled.shown(
+        &Content::Special("a reparse point that is not a link".to_string()),
+        "",
+    );
+    assert_eq!(
+        special,
+        "(a reparse point that is not a link, never read)\n"
+    );
+    assert_ne!(special, settled.shown(&Content::File(Vec::new()), ""));
 }
 
 /// What the binary does for a case: the same world, the same words, the same transcript.

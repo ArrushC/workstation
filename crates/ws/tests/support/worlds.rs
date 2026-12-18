@@ -9,7 +9,8 @@
 //! What a run yields, all of it compared: stdout, stderr, the exit status, every call made
 //! to a stand-in program (argv, and the variables asked for), the shell hand-back file
 //! (`WS_OUT`), and everything under the world afterwards: each file byte for byte, each
-//! directory, each link's target, with Unix permission bits (`Content`).
+//! directory, each link's target, and anything else said for what it is and never read, with
+//! Unix permission bits (`Content`).
 //!
 //! The checkout in each world holds a copy of the Python (`scripts/ws/ws.py`, `wslib`) and
 //! a fixture catalogue, so "the Python" is started explicitly and reads nothing of the real
@@ -121,12 +122,20 @@ pub struct Seen {
 /// `\n`) differ here. The single change made to them is the one two correct runs in two
 /// directories need: the world's own path, as a sequence of bytes, is replaced by `ROOT`
 /// (a registry holds the paths of the projects it lists). A directory is itself an entry,
-/// and a link is where it points.
+/// and a link is where it points. Anything else is said for what it is and never read
+/// (`Special`): only an ordinary file is ever a `File` (`listed_as`).
 #[derive(Clone, PartialEq, Eq)]
 pub enum Content {
+    /// An ordinary file, by its own metadata (never a link, a junction or another reparse
+    /// point, a pipe, a socket or a device), and its bytes.
     File(Vec<u8>),
     Directory,
     Link(String),
+    /// Neither an ordinary file, a directory nor a link, by its own metadata: what it is (a
+    /// named pipe, a socket, a device; on Windows a reparse point that std does not call a
+    /// link). It is never opened or read, and a directory that is one is not entered. No
+    /// frozen record holds one, so it differs from any.
+    Special(String),
 }
 
 impl std::fmt::Debug for Content {
@@ -134,6 +143,7 @@ impl std::fmt::Debug for Content {
         match self {
             Content::Directory => write!(f, "(directory)"),
             Content::Link(target) => write!(f, "(link to {target})"),
+            Content::Special(what) => write!(f, "({what}, never read)"),
             // As text where it is text, so a difference can be read; as bytes where it is
             // not, so two different invalid sequences are not shown as the same thing.
             Content::File(bytes) => match std::str::from_utf8(bytes) {
@@ -151,11 +161,107 @@ pub const LOCK_FILE: &str = "state/workspaces.lock";
 /// Whether an entry of what a run left is the one thing left out when that run is compared
 /// with a record frozen before 0.1.20 (`open_reference`, `resume_reference`; the owner's
 /// amended J11, plan 2.6d I): exactly `LOCK_FILE`, and only while it is an empty ordinary
-/// file. A directory, a link, a file with anything in it, or an empty file at any other path
-/// is not left out, and differs from the record as anything else would. `World::seen_of` is
-/// never filtered: every other test sees the lock file as it is.
+/// file: `Content::File` with no bytes, which `World::list` gives only to an entry whose own
+/// metadata says ordinary file (`listed_as`: never a link, a junction or any other reparse
+/// point, a pipe, a socket or a device). A directory, a link, a special entry, a file with
+/// anything in it, or an empty file at any other path is not left out, and differs from the
+/// record as anything else would. `World::seen_of` is never filtered: every other test sees
+/// the lock file as it is.
 pub fn left_out_of_frozen_records(path: &str, content: &Content) -> bool {
     path == LOCK_FILE && matches!(content, Content::File(bytes) if bytes.is_empty())
+}
+
+/// Windows' `FILE_ATTRIBUTE_REPARSE_POINT`.
+pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+/// What `World::list` is told of one entry, all of it from the entry's own metadata (never
+/// followed): std's `is_dir`, `is_symlink` and `is_file` of its file type; on Windows its file
+/// attributes (0 elsewhere); on Unix what special file it is, when it is a pipe, a socket or a
+/// device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EntryFacts {
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub is_file: bool,
+    pub attributes: u32,
+    pub special: Option<&'static str>,
+}
+
+impl EntryFacts {
+    /// The facts of `meta`, an entry's own metadata (`symlink_metadata`).
+    pub fn of(meta: &std::fs::Metadata) -> EntryFacts {
+        let kind = meta.file_type();
+        #[cfg(windows)]
+        let attributes = {
+            use std::os::windows::fs::MetadataExt;
+            meta.file_attributes()
+        };
+        #[cfg(not(windows))]
+        let attributes = 0;
+        #[cfg(unix)]
+        let special = {
+            use std::os::unix::fs::FileTypeExt;
+            if kind.is_fifo() {
+                Some("a named pipe")
+            } else if kind.is_socket() {
+                Some("a socket")
+            } else if kind.is_char_device() {
+                Some("a character device")
+            } else if kind.is_block_device() {
+                Some("a block device")
+            } else {
+                None
+            }
+        };
+        #[cfg(not(unix))]
+        let special = None;
+        EntryFacts {
+            is_dir: kind.is_dir(),
+            is_symlink: kind.is_symlink(),
+            is_file: kind.is_file(),
+            attributes,
+            special,
+        }
+    }
+}
+
+/// How `World::list` records an entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    /// An entry of its own, and what it holds listed.
+    Directory,
+    /// Where it points (read, never followed).
+    Link,
+    /// Its bytes: an ordinary file, and nothing else, is read.
+    File,
+    /// What it is; never opened, read or entered.
+    Special(&'static str),
+}
+
+/// How an entry with `facts` is recorded: what std calls a link (on Windows a symbolic link or
+/// a junction, the name-surrogate reparse points) is a link; any other reparse point (a cloud
+/// placeholder, a deduplicated file, another product's tag), whatever std calls it (std calls
+/// such a file a file), is special, and so are a pipe, a socket and a device; then a directory
+/// is a directory; a file is a file only when nothing above has said otherwise; anything else
+/// is special. A pure function of the facts, so that each rule is tested on every system
+/// with the attributes another system would give.
+pub fn listed_as(facts: EntryFacts) -> Listed {
+    if facts.is_symlink {
+        return Listed::Link;
+    }
+    if facts.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Listed::Special("a reparse point that is not a link");
+    }
+    if let Some(what) = facts.special {
+        return Listed::Special(what);
+    }
+    if facts.is_dir {
+        return Listed::Directory;
+    }
+    if facts.is_file {
+        return Listed::File;
+    }
+    Listed::Special("neither a file, a directory nor a link")
 }
 
 /// What a run left, as a record frozen before 0.1.20 is compared with it: every entry but the
@@ -931,18 +1037,23 @@ impl World {
             };
             #[cfg(not(unix))]
             let mode = 0;
-            if meta.is_dir() {
-                // A directory is an entry too, with its own permissions: an empty one a
-                // side creates, or one made 0755 where the other made it 0700, differs.
-                into.insert(format!("{name}/"), (Content::Directory, mode));
-                self.list(&path, into);
-                continue;
-            }
-            let content = if meta.file_type().is_symlink() {
-                let target = std::fs::read_link(&path).unwrap_or_default();
-                Content::Link(self.normalise(&target.to_string_lossy()))
-            } else {
-                Content::File(self.rooted(&std::fs::read(&path).unwrap()))
+            // Recorded as it really is (`listed_as`), and nothing left out: only an ordinary
+            // file is read, so a pipe never holds the listing, and nothing but an ordinary
+            // file can be taken for one (an empty lock file, say).
+            let content = match listed_as(EntryFacts::of(&meta)) {
+                Listed::Directory => {
+                    // A directory is an entry too, with its own permissions: an empty one a
+                    // side creates, or one made 0755 where the other made it 0700, differs.
+                    into.insert(format!("{name}/"), (Content::Directory, mode));
+                    self.list(&path, into);
+                    continue;
+                }
+                Listed::Link => {
+                    let target = std::fs::read_link(&path).unwrap_or_default();
+                    Content::Link(self.normalise(&target.to_string_lossy()))
+                }
+                Listed::File => Content::File(self.rooted(&std::fs::read(&path).unwrap())),
+                Listed::Special(what) => Content::Special(what.to_string()),
             };
             into.insert(name, (content, mode));
         }
