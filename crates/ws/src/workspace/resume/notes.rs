@@ -344,8 +344,9 @@ fn persist(
     record(guard).map_err(|why| NotWritten::Unrecorded { why })
 }
 
-/// The note's critical section, under the registry's lock (`guard`): the registry read whole
-/// and the name held to it, the note's destination checked, then `persist`. `taken` is set
+/// The note's critical section, under the registry's lock (`guard`): the project looked at
+/// again (still a directory), the registry read whole and the name held to it, the note's
+/// destination checked, then `persist`. `taken` is set
 /// when the registry's own writer finds the name given to another directory (which, with
 /// every writer locking, only one that does not lock can have done since the first read).
 fn locked(
