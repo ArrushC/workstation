@@ -22,10 +22,18 @@
 //! (0700), the destination is checked again, the note is written whole and private (0600)
 //! through a temporary file and a rename, and the registry's entry for the project is written.
 //! All three are done in the established directory itself (its resolved path), so the note
-//! and the registry are in one directory whatever a link does meanwhile; and before each, the
-//! configured state directory is asked again whether it still leads to that directory, by its
-//! identity, and a change stops it. The lock is let go before anything is said. Messages name
-//! the paths as configured.
+//! and the registry are in one directory whatever a link does meanwhile. Before the notes
+//! directory and before the note, the whole of the lock is asked again (`Guard::still`: the
+//! lock file's path still names the file held, and the configured state directory still
+//! leads to the directory established, by its identity), and once more as the last thing
+//! before the note's rename, its temporary file already written and flushed
+//! (`fs::atomic_write_if`): a change at any of those stops it, and nothing is written (the
+//! temporary file is removed; a notes directory already made is left). After the note, the
+//! state directory is asked again before the registry (a change then is the partial outcome
+//! below), and the registry's own writer asks the whole of the lock again as the last thing
+//! before its rename (`registry::write`): a lock file removed or replaced after the note is
+//! that partial outcome too. The lock is let go before anything is said. Messages name the
+//! paths as configured.
 //!
 //! **Two writes, not one** (the owner's amendment, 2.6d L). The note and the registry's entry
 //! are each written whole (a temporary file and a rename), one after the other, and never as
@@ -33,16 +41,18 @@
 //! other writer that locks: a claim on the name by another directory is seen before the note
 //! is written, so a note is not left under another directory's name. It does not join the two
 //! writes: when the note is saved and the registry then is not written (a writer that does not
-//! lock changing it three times, a full disk, the state directory moved), that partial outcome
-//! is said (with where the note is, when the state directory has moved) and the status is 1;
+//! lock changing it three times, a full disk, the state directory moved, the lock file removed
+//! or replaced), that partial outcome is said (with where the note is, when the state
+//! directory has moved) and the status is 1;
 //! the note is kept, and nothing is rolled back. After a power loss each of the two files may
 //! be the old or the new one, independently of the other (`fs.rs`).
 //!
 //! What is checked is checked on paths, a moment before they are used: a link put in place
 //! between the last check and the write (in the notes directory, or among the established
-//! directory's own ancestors), or the configured directory pointed elsewhere between the last
-//! question and a write, is not seen. That window is narrow (the directories are the person's
-//! own) and is not closed: this is no sandbox against the person's own filesystem.
+//! directory's own ancestors), the configured directory pointed elsewhere between the last
+//! question and a write, or (Unix) the lock file removed or replaced between the last question
+//! and a rename, is not seen. That window is narrow (the directories are the person's own)
+//! and is not closed: this is no sandbox against the person's own filesystem.
 
 use std::cell::Cell;
 use std::ffi::OsString;
@@ -305,11 +315,23 @@ enum NotWritten {
 /// The writes, after every check of `save`, under the registry's lock (`guard`): the notes
 /// directory made private, then the note, then the registry (`record`, given the lock). Each
 /// is done in the established directory itself (`guard.established()`), so the two files are
-/// in the one directory whatever happens to a link meanwhile, and only while the configured
-/// one (`guard.configured()`, which names the paths in messages) still leads to it, by its
-/// identity: asked again before each of the three (and the destination with it, before the
-/// note). `between` is told which is next before it is asked (for tests: `"notes"`, `"note"`,
-/// `"registry"`).
+/// in the one directory whatever happens to a link meanwhile.
+///
+/// Before the notes directory, and before the note (with the destination), the whole of the
+/// lock is asked again (`guard.still()`: the lock file's path still names the file held, and
+/// the configured state directory, `guard.configured()`, which names the paths in messages,
+/// still leads to the established one by its identity); and once more as the last thing
+/// before the note's rename, its temporary file written and flushed (`fs::atomic_write_if`,
+/// which removes the temporary file when the answer is no). A change at any of those is a
+/// refusal with nothing written (a notes directory already made is left). After the note, the
+/// state directory alone is asked before the registry (`Moved` when it no longer leads there),
+/// and `record` (`registry::write`) asks the whole of the lock again as its last look, so a
+/// lock file removed or replaced after the note is `Unrecorded`. The note and the registry
+/// stay two writes: what changes between a last question and a rename is not seen.
+///
+/// `between` is told which is next before it is asked (for tests: `"notes"`, `"note"`,
+/// `"rename"`, the last-moment question of the note's rename, its temporary file written,
+/// and `"registry"`).
 fn persist(
     guard: &Guard,
     session: &str,
@@ -319,7 +341,7 @@ fn persist(
 ) -> Result<(), NotWritten> {
     let (shown, established) = (guard.configured(), guard.established());
     between("notes");
-    guard.still_established().map_err(NotWritten::Refused)?;
+    guard.still().map_err(NotWritten::Refused)?;
     let dir = directory(established);
     fs::private_dir(&dir).map_err(|error| {
         NotWritten::Refused(format!(
@@ -329,14 +351,40 @@ fn persist(
     })?;
     between("note");
     let note = destination_checked(established, shown, session)
-        .and_then(|note| guard.still_established().map(|()| note))
+        .and_then(|note| guard.still().map(|()| note))
         .map_err(NotWritten::Refused)?;
-    fs::atomic_write(&note, text.as_bytes(), Some(fs::PRIVATE)).map_err(|error| {
-        NotWritten::Refused(format!(
-            "the note ({}) could not be written: {error}",
-            file(shown, session).display()
-        ))
-    })?;
+    // The last look before the note's rename: why it was refused, when it was.
+    let lost = Cell::new(None);
+    let mut still = || {
+        between("rename");
+        match guard.still() {
+            Ok(()) => true,
+            Err(why) => {
+                lost.set(Some(why));
+                false
+            }
+        }
+    };
+    let written = fs::atomic_write_if(&note, text.as_bytes(), Some(fs::PRIVATE), &mut still);
+    match written {
+        Ok(true) => {}
+        Ok(false) => {
+            // (`still` says why whenever it answers no.)
+            return Err(NotWritten::Refused(lost.take().unwrap_or_else(|| {
+                format!(
+                    "the registry's lock was found changed as the note ({}) was about to be \
+                     replaced",
+                    file(shown, session).display()
+                )
+            })));
+        }
+        Err(error) => {
+            return Err(NotWritten::Refused(format!(
+                "the note ({}) could not be written: {error}",
+                file(shown, session).display()
+            )));
+        }
+    }
     between("registry");
     if let Err(why) = guard.still_established() {
         return Err(NotWritten::Moved { note, why });
@@ -346,7 +394,9 @@ fn persist(
 
 /// The note's critical section, under the registry's lock (`guard`): the project looked at
 /// again (still a directory), the registry read whole and the name held to it, the note's
-/// destination checked, then `persist`. `taken` is set
+/// destination checked, then `persist`, which asks the whole of the lock again (the lock
+/// file still the one held, the state directory still the one established) before each of
+/// its writes and at the last moment before the note's rename. `taken` is set
 /// when the registry's own writer finds the name given to another directory (which, with
 /// every writer locking, only one that does not lock can have done since the first read).
 fn locked(
@@ -578,7 +628,11 @@ mod tests {
         assert!(!two.join("notes").exists());
         std::fs::remove_dir_all(&root).unwrap();
 
-        for (name, when) in [("before-notes", "notes"), ("before-note", "note")] {
+        for (name, when) in [
+            ("before-notes", "notes"),
+            ("before-note", "note"),
+            ("before-rename", "rename"),
+        ] {
             let (root, one, two, outcome, recorded) = persisted_moving(name, Some(when));
             assert!(
                 matches!(&outcome, Err(NotWritten::Refused(why)) if why.contains(") no longer leads to ")),
@@ -586,8 +640,12 @@ mod tests {
             );
             assert!(!recorded, "{name}");
             assert!(!note_in(&one).exists(), "{name}");
-            // The notes directory is made (in `one`) before the note's question, and only there.
-            assert_eq!(one.join("notes").exists(), when == "note", "{name}");
+            // The notes directory is made (in `one`) before the note's questions, and only
+            // there; the note's temporary file is not left in it.
+            assert_eq!(one.join("notes").exists(), when != "notes", "{name}");
+            if when != "notes" {
+                assert_eq!(left_in(&one.join("notes")), Vec::<String>::new(), "{name}");
+            }
             assert!(!two.join("notes").exists(), "{name}");
             std::fs::remove_dir_all(&root).unwrap();
         }
@@ -605,5 +663,134 @@ mod tests {
         assert_eq!(std::fs::read_to_string(note_in(&one)).unwrap(), "the note");
         assert!(!two.join("notes").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The names in `dir`, sorted.
+    #[cfg(unix)]
+    fn left_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// `persist` in a scratch directory of this test's own (made new: one already there is
+    /// neither used nor removed), its state directory `state` (a plain one), under the
+    /// registry's lock, with the registry's own writer as `record`; the lock file is removed
+    /// (`how`: `"removed"`) or another file is renamed over it (`"replaced"`) just before the
+    /// step `when` (or never). Gives the scratch directory, the state directory and what came
+    /// of it.
+    #[cfg(unix)]
+    fn persisted_with_the_lock_file(
+        how: &str,
+        when: Option<&str>,
+    ) -> (PathBuf, PathBuf, Result<(), NotWritten>) {
+        let root = std::env::temp_dir().join(format!(
+            "ws-notes-lock-{how}-{}-{}-{}",
+            when.unwrap_or("never"),
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos())
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let state = root.join("state");
+        let guard = lock::take(&state).unwrap();
+        let lock_file = guard.lock_file();
+        let record = |guard: &Guard| {
+            registry::write(
+                guard,
+                "s-1",
+                "/p",
+                &[],
+                "2026-12-18T00:00:00+00:00",
+                &|_| Ok(()),
+                &mut |_| {},
+            )
+        };
+        let outcome = persist(&guard, "s-1", "the note", &record, &mut |step| {
+            if Some(step) == when {
+                if how == "removed" {
+                    std::fs::remove_file(&lock_file).unwrap();
+                } else {
+                    let other = root.join("another-file");
+                    std::fs::write(&other, b"").unwrap();
+                    std::fs::rename(&other, &lock_file).unwrap();
+                }
+            }
+        });
+        drop(guard);
+        (root, state, outcome)
+    }
+
+    /// The whole of the lock (the lock file still the one held, as well as the state directory
+    /// still the one established) is asked before each of the note's writes: the lock file
+    /// removed, or replaced, before the notes directory, before the note, or at the last moment
+    /// before the note's rename (its temporary file written) is a refusal, with no note and no
+    /// temporary file left, and nothing but the notes directory (when it was already made) and
+    /// what the test left at the lock's path in the state directory. After the note, the
+    /// registry's own last look refuses it, and that is the partial outcome: the note kept,
+    /// the registry not written.
+    #[cfg(unix)]
+    #[test]
+    fn the_whole_of_the_lock_is_asked_before_each_write_of_a_note() {
+        let (root, state, outcome) = persisted_with_the_lock_file("unchanged", None);
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(
+            std::fs::read_to_string(state.join("notes").join("s-1.txt")).unwrap(),
+            "the note"
+        );
+        assert!(state.join("workspaces.json").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let gone = ") was removed or replaced while it was held";
+        for how in ["removed", "replaced"] {
+            for when in ["notes", "note", "rename"] {
+                let (root, state, outcome) = persisted_with_the_lock_file(how, Some(when));
+                let case = format!("the lock file {how} before {when}");
+                assert!(
+                    matches!(&outcome, Err(NotWritten::Refused(why)) if why.starts_with("the workspace registry's lock file (") && why.ends_with(gone)),
+                    "{case}: {outcome:?}"
+                );
+                let mut expected = Vec::new();
+                if how == "replaced" {
+                    expected.push(lock::NAME.to_string());
+                }
+                if when != "notes" {
+                    expected.push("notes".to_string());
+                    assert_eq!(
+                        left_in(&state.join("notes")),
+                        Vec::<String>::new(),
+                        "{case}"
+                    );
+                }
+                expected.sort();
+                assert_eq!(left_in(&state), expected, "{case}");
+                std::fs::remove_dir_all(&root).unwrap();
+            }
+
+            let (root, state, outcome) = persisted_with_the_lock_file(how, Some("registry"));
+            match &outcome {
+                Err(NotWritten::Unrecorded { why }) => assert!(
+                    why.contains(gone) && why.contains(", so the workspace registry ("),
+                    "{how}: {why}"
+                ),
+                other => panic!("the lock file {how} after the note: {other:?}"),
+            }
+            assert_eq!(
+                std::fs::read_to_string(state.join("notes").join("s-1.txt")).unwrap(),
+                "the note"
+            );
+            assert_eq!(left_in(&state.join("notes")), ["s-1.txt"]);
+            let mut expected = vec!["notes".to_string()];
+            if how == "replaced" {
+                expected.push(lock::NAME.to_string());
+            }
+            expected.sort();
+            assert_eq!(left_in(&state), expected, "{how}: the registry was written");
+            std::fs::remove_dir_all(&root).unwrap();
+        }
     }
 }

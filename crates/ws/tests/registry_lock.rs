@@ -661,6 +661,23 @@ fn listing(dir: &Path) -> Vec<String> {
     names
 }
 
+/// Everything under the world's state directory as `World::seen_of` lists it, unfiltered: each
+/// file's bytes, each directory, each link's target, with its Unix mode.
+#[cfg(unix)]
+fn state_entries(world: &World) -> BTreeMap<String, (Content, u32)> {
+    let nothing = std::process::Output {
+        status: Default::default(),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    world
+        .seen_of(&nothing)
+        .state
+        .into_iter()
+        .filter(|(path, _)| path.starts_with("state/"))
+        .collect()
+}
+
 fn temporaries(dir: &Path) -> Vec<String> {
     listing(dir)
         .into_iter()
@@ -2623,8 +2640,12 @@ fn kind_of(path: &Path) -> String {
 /// writer each refuse at once in D's words, it is left as it is (a link's target too, and a
 /// link that leads nowhere still does), and nothing is written. Then, on Unix, the lock file
 /// unlinked, or replaced, while an open holds it (seam): the holder's last look refuses, the
-/// registry unchanged, and what is at the path left as it is; on Windows the held lock file
-/// can be neither deleted nor renamed.
+/// registry unchanged, and what is at the path left as it is; and the same while a note holds
+/// it (seam, right after its registry is read): the whole of the lock is asked before the
+/// notes directory, so it refuses, saying so and that nothing was written, with no note and
+/// no notes directory, the registry's bytes as they were, and nothing in the state directory
+/// changed but what the test did at the lock's path. On Windows the held lock file can be
+/// neither deleted nor renamed.
 #[test]
 fn t12_the_lock_file_is_never_followed_or_removed() {
     for kind in squatters() {
@@ -2736,6 +2757,89 @@ fn t12_the_lock_file_is_never_followed_or_removed() {
                     "the new file"
                 },
                 again.said()
+            ),
+        );
+    }
+
+    // A note, held inside its critical section (right after it read the registry) while the
+    // lock file is removed, or replaced by another file renamed over it.
+    #[cfg(unix)]
+    for how in ["removed", "replaced"] {
+        let world = closed_world(&format!("t12-note-{how}"));
+        let (state, file, lock) = (state_dir(&world), registry_file(&world), lock_file(&world));
+        std::fs::write(&file, SEED).unwrap();
+        let before = state_entries(&world);
+        assert!(!before.contains_key(worlds::LOCK_FILE), "{before:?}");
+        let seam = Seam::new(&world, &format!("note-{how}"));
+        let mut note = start(
+            &world,
+            &["resume", "--note", "never written", "p0"],
+            &[seam.var()],
+        );
+        seam.reached(&mut note);
+        // Inside the lock: the lock file made (empty, 0600), and nothing else.
+        let mut held = before.clone();
+        held.insert(
+            worlds::LOCK_FILE.to_string(),
+            (Content::File(Vec::new()), 0o600),
+        );
+        assert_eq!(state_entries(&world), held, "{how}: at the seam");
+        if how == "removed" {
+            std::fs::remove_file(&lock).unwrap();
+        } else {
+            let other = world.root.join("holds").join("another-file");
+            std::fs::write(&other, b"").unwrap();
+            std::fs::rename(&other, &lock).unwrap();
+        }
+        // What the test itself did at the lock's path, and all else as it was.
+        let acted = state_entries(&world);
+        let now = owned::identity(&lock).ok();
+        seam.go();
+        let ended = note.finish();
+        assert_eq!(ended.code, Some(1), "{how}: {ended:?}");
+        assert_eq!(
+            ended.err,
+            format!(
+                "ws: the workspace registry's lock file ({}) was removed or replaced while it was \
+                 held. Nothing was written\n",
+                lock.display()
+            ),
+            "{how}"
+        );
+        assert_eq!(ended.out, "", "{how}");
+        let notes = state.join("notes");
+        assert!(
+            notes.symlink_metadata().is_err(),
+            "{how}: a notes directory was made"
+        );
+        assert!(
+            notes
+                .join(format!("{}.txt", session_of(&world, "p0")))
+                .symlink_metadata()
+                .is_err(),
+            "{how}: a note was written"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), SEED.as_bytes(), "{how}");
+        assert_eq!(
+            state_entries(&world),
+            acted,
+            "{how}: the state directory changed"
+        );
+        assert_eq!(
+            owned::identity(&lock).ok(),
+            now,
+            "{how}: what is at the lock's path was changed"
+        );
+        no_python(&world);
+        say(
+            "T12",
+            format!(
+                "the lock file {how} while a note held it: {}, \"{}\"; no note and no notes \
+                 directory, the registry's bytes unchanged, the state directory as the test left \
+                 it ({} entries)",
+                ended.said(),
+                world.normalise(ended.err.trim()),
+                acted.len()
             ),
         );
     }
