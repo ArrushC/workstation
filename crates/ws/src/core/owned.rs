@@ -93,6 +93,54 @@ pub fn identity(path: &Path) -> io::Result<Identity> {
     }
 }
 
+/// The identity of what `path` leads to, a link or junction followed (Unix: `stat`; Windows:
+/// through a handle on it, `followed_directory`): what a state directory reached through a link
+/// is, whatever it is called (the workspace registry's lock, `workspace::lock`).
+pub(crate) fn followed_identity(path: &Path) -> io::Result<Identity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path)?;
+        Ok(Identity {
+            device: meta.dev(),
+            file: u128::from(meta.ino()),
+        })
+    }
+    #[cfg(windows)]
+    {
+        followed_directory(path).map(|(_, identity, _)| identity)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err(io::Error::other("no file identity on this system"))
+    }
+}
+
+/// The identity of a file this process has open, through its descriptor or handle (Unix:
+/// `fstat`), whatever its path now names.
+pub(crate) fn identity_of_open(file: &std::fs::File) -> io::Result<Identity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata()?;
+        Ok(Identity {
+            device: meta.dev(),
+            file: u128::from(meta.ino()),
+        })
+    }
+    #[cfg(windows)]
+    {
+        let info = windows::information(file)?;
+        Ok(windows::identity_of(file, &info))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = file;
+        Err(io::Error::other("no file identity on this system"))
+    }
+}
+
 /// Windows: what `path` leads to (a link or junction followed), opened to read its
 /// attributes and held: the handle, its identity, and whether it is a directory. Every
 /// sharing mode is allowed, so the holder disturbs no one's use of it (`ws resume` holds a

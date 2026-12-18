@@ -12,7 +12,8 @@
 //! - `prefs`: `projects.toml`'s template, and a project's preferences typed before they
 //!   are acted on.
 //! - `json` (`core::json`, shared with the run records), `registry`: the workspace
-//!   registry, read whole or not rewritten, written as the Python writes it.
+//!   registry, read whole or not rewritten, written as the Python wrote it, and only under
+//!   `lock`: the registry's lock and the state directory it is taken in (stage 2.6d).
 //! - `layout`: a zellij layout with a project's startup commands put into it.
 //! - `plan` (and its child `execute`): an open decided whole, then carried out; nothing
 //!   reaches the executor but a plan `plan::validate` made.
@@ -26,6 +27,7 @@ pub mod discover;
 pub mod identity;
 pub use crate::core::json;
 pub mod layout;
+pub mod lock;
 pub mod open;
 pub mod plan;
 pub mod prefs;
