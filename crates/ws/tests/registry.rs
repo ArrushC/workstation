@@ -641,13 +641,12 @@ fn after_a_round(file: &Path) -> (Vec<String>, usize) {
 }
 
 /// Rust writers started in the same instant, each a process. Held: the file is always
-/// whole, the entry that was there stays, no temporary file is left, and nothing is in
-/// the file that no writer wrote. NOT held, because it is not true: that every writer's
-/// entry is there. Writers that start together prepare together and look together, each
-/// sees the file unchanged, and the last rename wins: the count is printed, and it is
-/// large (more than half, measured). That is the limit of looking without a lock, and it
-/// is stated in `registry.rs`; the case the look does catch (a writer arriving while
-/// this one works) is held exactly by the two tests above.
+/// whole, the entry that was there stays, no temporary file is left, nothing is in the file
+/// that no writer wrote, and (from 0.1.20, stage 2.6d) every writer records and every
+/// writer's entry is there: each takes the registry's lock for its whole transaction, so
+/// they no longer prepare and look together. Until 0.1.19 that last part was not true, and
+/// this test printed the count instead (more than half lost, measured; the evidence keeps
+/// those counts, and `registry_race_reference.rs` keeps a writer that does not lock).
 #[test]
 fn rust_writers_at_the_same_moment() {
     for (at_once, rounds) in [(2, 20), (4, 15)] {
@@ -686,10 +685,15 @@ fn rust_writers(at_once: usize, rounds: usize) {
     }
     println!(
         "registry: {at_once} Rust writers at once, {rounds} rounds: {recorded} said recorded, \
-         {lost} of those not there afterwards (started in the same instant, they look at \
-         the same instant), {gave_up} gave up after three tries"
+         {lost} of those not there afterwards, {gave_up} gave up after three tries"
     );
-    assert!(recorded > 0);
+    assert_eq!(
+        recorded,
+        at_once * rounds,
+        "every writer records under the lock"
+    );
+    assert_eq!(lost, 0, "an entry said recorded is not there");
+    assert_eq!(gave_up, 0, "a writer gave up");
 }
 
 /// The boundary for a Windows path's identity, as text (the same on every system).
