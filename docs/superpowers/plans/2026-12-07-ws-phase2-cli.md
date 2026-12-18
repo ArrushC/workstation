@@ -2810,7 +2810,7 @@ differ:
     production record-store change; every permanent safety and evidence rule applies to every
     agent and reviewer.
 
-### 2.6d: registry concurrency safety, the plan (presented for the owner's review; nothing implemented)
+### 2.6d: registry concurrency safety, the plan (accepted by the owner on 2026-12-18 with the decisions and amendments in L; the implementation, 0.1.20, follows in a separate PR)
 
 The owner accepted stage 2.6c on 2026-12-17, approved #251's merge (merged as `1c2c8fc7` and
 verified: evidence, "Stage 2.6c merged and verified") and authorised the planning and
@@ -2959,6 +2959,15 @@ does not compile; `fs::atomic_write_if` stays a public function, as it is for ot
   at a time: a debug-build assertion catches a nested take in tests.
 - **Older binaries** (0.1.19 and before) ignore it; it is harmless to them and to a rollback.
   The fingerprint look stays (D) for any writer that does not lock.
+- **Compatibility is sequential interoperability** (the owner's amendment, L): 0.1.19 and
+  0.1.20 each read and write what the other wrote, one after the other, in either order (the
+  registry's format and bytes do not change; 0.1.19 ignores the lock file). Writers of mixed
+  versions at the same time are outside the lock's guarantee: a 0.1.19 writer takes no lock,
+  so its races with a 0.1.20 writer are 0.1.19's, narrowed by the look and not ended.
+  **Deployment precondition:** no older `ws` writer is in flight when 0.1.20 becomes the
+  pointer (no 0.1.19 `ws open` or `ws resume --note` still running; a person's open shells
+  are no obstacle, since every `ws` they start afterwards is the pointer's); and no rollback
+  to 0.1.19 while a 0.1.20 writer runs.
 
 #### D. Taking it: the bound, the checks, the errors
 
@@ -2972,20 +2981,28 @@ the lock is let go if either fails:
    within the same deadline. That opening makes a lock file only where something else removed
    the last one; `ws` never removes, recreates or breaks one itself, and a lock file that is
    there is never treated as stale;
-2. the configured state directory still resolves to the one established. If not, the
-   transaction is refused, as `--note` refuses today (`still_established`): a state
-   directory re-pointed during a write is not followed to its new place.
+2. the configured state directory still leads to the same directory: its **file-system
+   identity** (`core::owned::Identity`: device and inode, or the volume and file id through a
+   handle), taken when it was established, compared with the identity of what the configured
+   path leads to now (Unix: the followed `stat`; Windows: `owned::followed_directory`), not
+   only the equality of two canonical path strings (the owner's amendment, L). The same
+   comparison replaces the string comparison of `--note`'s `still_established` today. If it
+   differs, the transaction is refused: a state directory re-pointed or replaced during a
+   write is not followed to its new place. The residual path-based races of F remain.
 
 | Situation | What `ws` does | It says |
 |---|---|---|
 | Another `ws` holds it past the deadline | refuses; nothing written, made, started or handed back | that another `ws` has been updating the registry for 10 s (the lock file named); that nothing was changed; to try again; that a stopped `ws` (Ctrl-Z) holds it until resumed or ended |
-| The file system refuses the lock (`ENOLCK`, unsupported) | retries to the deadline (it can pass), then refuses | the error, and that the registry is not updated without its lock |
+| The file system cannot lock at all (a permanent error: Unix `EOPNOTSUPP`, `ENOSYS`, `EINVAL`, std's `Unsupported`; Windows "not supported" (50) or "invalid function" (1)) | refuses at once: waiting cannot help (fail closed, J3: no override, no unlocked write) | the error, that the file system cannot lock, and that the registry is not updated without its lock |
+| A transient error taking it (Unix `ENOLCK`, `EINTR`; anything else not known to be permanent) | retries to the deadline, then refuses | the last error (not "another `ws` holds it"), and that the registry is not updated without its lock |
 | A file system that only appears to lock (a Linux NFS mount with `nolock`, or with `local_lock=flock` or `all`: `flock` succeeds and excludes only on that host) | cannot be told from a lock that works, so is not detected | nothing; H and J10 say what this means |
 | A link, junction, directory or anything but a plain file at the lock's path | refuses at once; it is left as it is | what it is, and to move it away (on Windows, a directory or junction there fails to open with "access denied", so what is there is looked at after a failed open, as `notes.rs:133` does) |
 | The lock file cannot be made or opened (permissions, a read-only file system) | refuses at once; but on Windows "access denied" (5) and "sharing violation" (32) are retried within the deadline, since endpoint protection can hold a just-closed file for a moment (as `fs.rs`'s `rename_over` retries). Before retrying a 5, the path is looked at: a directory or junction there is refused at once (the row above), not after the bound | the error |
 | The lock file removed or replaced under it (check 1) | takes the new one within the deadline, else refuses | what changed |
-| The state directory re-pointed (check 2) | refuses; nothing written | where it resolved and where it resolves now |
+| The state directory re-pointed or replaced (check 2: another identity) | refuses; nothing written | the configured path, and that it no longer leads to the directory established |
 
+Contention (std's `TryLockError::WouldBlock`, which on Windows is the system's "lock
+violation", 33) is waited for; a permanent error is refused at once; a transient one is retried within the bound.
 Never: proceeding without the lock, waiting without bound, breaking or removing a lock,
 or losing an update silently. Under the lock the three-try look stays as it is: with every
 writer locking, the look can only find a change made by something that does not lock (an
@@ -3028,10 +3045,16 @@ changes accordingly, and its new order is what the tests hold.
 outside) and holds it through the registry's validation (`also`, a name another directory
 holds), the destination's checks and all of `persist`: the notes directory, the note, the
 registry. One critical section, so a competing claim is seen before the note is written and
-a note can no longer be left under another directory's name. The two files are still not
-one transaction, and nothing is rolled back: a note written and a registry that then cannot
-be written (a writer that does not lock, three times; a full disk; the state directory
-moved) is said, with status 1, exactly as today.
+a note can no longer be left under another directory's name.
+
+**Note persistence and registry persistence stay two separate operations** (the owner's
+amendment, L), each atomic on its own (a temporary file and a rename), never one together.
+The lock protects a successful transaction from competing claims by cooperating writers: a
+note and its entry, both written, agree with each other and with every other 0.1.20 writer.
+It does not join the two writes. A registry write that fails after the note was written (a
+writer that does not lock, three times; a full disk; the state directory replaced) leaves a
+note with no entry: that is said, with status 1, the note kept and nothing rolled back,
+exactly as today. No two-file atomicity is claimed, before or after a crash (G).
 
 What the lock does not cover: whether a session is live (asked of herdr-core or zellij
 before, outside); the window between that answer and the registry, which the executor
@@ -3054,7 +3077,7 @@ by D's checks.
 | Relative `WS_STATE_DIR` | resolved against the working directory, as today, and established to an absolute path. Two relative values from different directories are different state directories, not aliases |
 | A linked state directory or ancestor, a junction | followed (#248); the lock and the registry in where it resolves |
 | Case, short names, separators (Windows) | the same file, so the same lock (in a case-sensitive directory another case is another directory); the comparison in D is by identity, never by spelling |
-| The state directory replaced or re-pointed | seen by D's checks at the take and at the last look; between that look and the rename, not seen (as `notes.rs:30` documents) |
+| The state directory replaced or re-pointed | seen by D's check 2, by file-system identity (not path strings), at the take and at the last look; between that look and the rename, not seen (as `notes.rs:30` documents) |
 | `workspaces.json` itself a link | as today: read through, replaced by a file (`registry.rs:241`, a test holds it). The lock never follows a link |
 | A link or reparse point at `workspaces.lock` | refused, left as it is |
 | A missing state directory | made, as today's writes make it |
@@ -3071,14 +3094,26 @@ writers, or against the person rearranging their own state directory during an o
 
 #### G. Crash and interruption
 
+Two different things (the owner's amendment, L). **The process ending** (killed, crashed,
+interrupted) while the system keeps running: what the rename guarantees, as today.
+
 | When | The registry | The lock |
 |---|---|---|
 | Killed or ended while waiting | unchanged | never held |
 | Killed while holding, before the rename | unchanged; this process's `.ws-tmp-<pid>` may stay, as today | released by the system |
 | Killed after the rename, before letting go | the new one, whole | released by the system |
+| Killed between the note's rename and the registry's (`--note`) | the old one: a note with no entry, as an unsuccessful registry write leaves (E) | released by the system |
 | Ctrl-C during the transaction | as killed (no handler is installed then; `process.rs`'s is for a child's wait, which is later) | as killed |
 | Stopped (Ctrl-Z, `SIGSTOP`) while holding | unchanged until resumed | held: others wait to the bound and say so. No heuristic breaks it |
-| Power loss | old or new, never mixed (`fs.rs`) | nothing on disk to recover |
+
+**Power loss or a system crash** is another matter, and this stage adds nothing to what
+`fs.rs` provides (its header): each file's new content is flushed before its rename, but the
+rename itself is not (the directory is not synced, which Windows does not offer), so after a
+power cut the registry, and the note, may each be the old or the new one, independently of
+each other and of the order they were written in, as the file system leaves them; whether a
+file is ever "a mixture" rests on the file system honouring a flushed file and an atomic
+rename. Nothing promises that the newest write survives. The lock file has no state to recover:
+only its existence matters, and it is empty.
 
 #### H. Platform and file-system limits
 
@@ -3100,7 +3135,9 @@ writers, or against the person rearranging their own state directory during an o
   documented, and not verified here: how a second take or another descriptor's close
   behaves within one process on NFS (C's one open per take is a precaution against it). The
   behaviour on a host whose state directory is on such a mount is the owner's to confirm
-  (J10).
+  (J10). The owner decided (L): local file systems are the supported target for this stage;
+  each host's actual resolved state directory is verified before deployment, never assumed
+  local, and no network file-system experiment is made.
 - **Advisory:** only `ws` 0.1.20 and later is excluded by it.
 
 #### I. Verification proposed for 0.1.20
@@ -3120,12 +3157,24 @@ under the root but `fake/` and `bin/`), so every frozen `open` and `resume` reco
 differ by a `written: state/workspaces.lock` (`open_reference.rs:1881`), and a refusal made
 inside the lock (the `--note` route) would no longer be "nothing written". The records are
 frozen behind digests and cannot be written again (their Python is gone), so the comparison
-changes, not the records, at one point: `World::seen_of`, through which both references
-observe (`resume_reference.rs:1880` directly; `open_reference` through `binary_alone`, its
-`Settled::state` at `open_reference.rs:1794` building on it), leaves out exactly one path,
-`state/workspaces.lock`, and only while it is an empty plain file; a test holds that it is
-the only path left out and that the lock file is empty after every case. The assertions
-that change with it, and nothing else:
+changes, not the records. As the owner amended J11 (L): `World::seen_of` stays complete and
+unfiltered, and every other test sees the lock file as it is. The exclusion is made only at
+the boundary where a run is compared with a frozen record: in `open_reference`'s comparison
+(over `Settled::state`, `open_reference.rs:1794`) and in `resume_reference`'s (over the state
+it observes, `resume_reference.rs:1880`). There exactly `state/workspaces.lock` is left out,
+and only when it is an empty ordinary file (`Content::File` with no bytes): never a
+directory, a link, a reparse point, a file with content, or any other path, each of which
+still differs from the record. A test holds that this is the one exclusion and that each of
+those other forms at that path is still seen. Every frozen record and digest stays as it is.
+
+The lock file is tested on its own instead (T14): made by a transaction that writes (an
+open that records; `--note`), with the expected type (an ordinary file, never a link), content
+(none) and, on Unix, mode (0600); and **not** made, or taken, by read-only commands (`ws open
+--list`, `--names`, a preview, `--prefs` without a change; `ws resume --list` and `--json`;
+`ws runs`, `ws health`), a cancelled picker, or an early refusal (a usage error; a refusal at
+`validate`, such as a registry that cannot be read or a name another directory holds; a
+project not found; for `--note`, everything refused before the lock). The assertions that
+change with it, and nothing else:
 
 - `tests/registry.rs` (lines 151, 181, 413, 483): `left_in(...) == ["workspaces.json"]`
   becomes the registry and its lock file; and lines 524-527, the listing with another
@@ -3153,17 +3202,22 @@ that change with it, and nothing else:
 | T11 | Notes and workspaces | `--note` and `ws open` for one name from two directories at once, in both orders: exactly one is recorded; a refused note writes no note; an accepted note's name is its own directory's. Every #248 linked-state test and every partial-outcome message unchanged |
 | T12 | The lock file is never followed or removed | a link, a directory or a pipe at its path: refused, left as it is, nothing written; on Unix the lock file unlinked while held (seam): the holder's last look refuses; on Windows a deletion while held fails |
 | T13 | Messages | each row of D's table, by its words |
+| T14 | The lock file itself | made only by a writing transaction; an empty ordinary file (0600 on Unix), never written, truncated, replaced or removed by `ws` (its identity the same before and after many transactions); absent after every read-only command, cancelled picker and early refusal listed above; the reference comparison's exclusion is exactly that path in exactly that form |
+| T15 | Sequential interoperability with 0.1.19 | the released 0.1.19 (by SHA-256) and the 0.1.20 build, one after the other on one state directory, in both orders: each reads whole and extends what the other wrote; 0.1.19 is undisturbed by the lock file. Not a test of mixed versions at once, which the lock does not cover (C) |
 
 Acceptance for 0.1.20: all of the above on Linux and on the Windows runner, three CI runs
 without a failure; every existing suite passing, changed only as listed above, with every
 reference record and digest as it is (compared under J11's one exclusion; the registry's bytes
 and schema do not change); the reference file's seamed conclusions still true (a writer that
-does not lock is the stated limit), its listings adjusted as above; the released 0.1.20 and 0.1.19
-working on one state directory without either refusing the other (0.1.19 ignores the lock
-file); uncontended `ws open --cd` and `ws resume --note` within the noise of 0.1.19 (released
-binaries, isolated, `ws-bench --stand-ins`; one more open and `flock`, under a millisecond
-expected); an independent review; the usual boundaries (version bump to 0.1.20, release, pin,
-deployment and acceptance each on the owner's word). Documentation that moves with it:
+does not lock is the stated limit), its listings adjusted as above; sequential
+interoperability with 0.1.19 (T15; never described as safety with mixed versions at once);
+uncontended `ws open --cd` and `ws resume --note` measured against the released 0.1.19 (a
+release build of the PR's head, isolated, `ws-bench --stand-ins`), the method and variability
+reported with the numbers (one more open and `flock`, under a millisecond expected); an
+independent read-only review, its must-fixes resolved and the disposition of each should-fix
+recorded; the usual boundaries (version bump to 0.1.20, release, pin, deployment and
+acceptance each on the owner's word). Deployment preconditions: no older writer in flight (C),
+and each host's resolved state directory confirmed to be on a local file system (J10). Documentation that moves with it:
 `registry.rs`'s and `notes.rs`'s headers, CLAUDE.md's registry sentence, and in the README a
 new item in `ws open`'s list of refusals (the lock's bound and message) with the network-home
 and `/mnt/c` limits.
@@ -3174,7 +3228,7 @@ and `/mnt/c` limits.
 |---|---|---|
 | J1 | The bound and the poll | 10 s, every 25 ms (the baseline store waits 30 s, but a person waits at a prompt here; a transaction takes milliseconds) |
 | J2 | The lock's name and place | `workspaces.lock`, beside the registry in the established state directory |
-| J3 | A file system that will not lock | refuse, with the error; no override. (An explicit `WS_NO_REGISTRY_LOCK=1`, not silent, is possible if a host needs it) |
+| J3 | A file system that will not lock | refuse, with the error; no override. (An explicit `WS_NO_REGISTRY_LOCK=1`, not silent, is possible if a host needs it.) **Decided (L): fail closed, no bypass of any kind** |
 | J4 | `ws open`'s registry path | the established state directory, as `--note` since #248 |
 | J5 | The note's scope | the validation, the note and the registry in one critical section (E) |
 | J6 | Windows sharing | the lock file not deletable while held |
@@ -3189,6 +3243,53 @@ and `/mnt/c` limits.
 Readers taking the lock (they read whole files already); a lock for other state (runs,
 baselines); the registry's format; removing `.ws-tmp-*` files left by killed writers;
 session-liveness races; 2.7 and 2.8; the forwarding machinery.
+
+#### L. The owner's decisions and amendments (2026-12-18)
+
+The owner accepted this design and the reference evidence (#252 at `ad91f54f`), subject to
+the amendments below, which are written into A to K above where they apply.
+
+- **J1** approved: the 10 s deadline and 25 ms polling. **J2** approved: the permanent, empty
+  `workspaces.lock` beside `workspaces.json`. **J3** approved: fail closed; no environment
+  variable or other bypass that permits an unlocked write; permanent errors told apart from
+  transient contention (D). **J4 to J8** approved as recommended. **J9** approved: 0.1.20,
+  with separate implementation, merge, release, pin, deployment and acceptance gates.
+- **J10:** local file systems are the supported deployment target for this stage. Each
+  applicable host's actual resolved state directory is verified before deployment; none is
+  assumed local, and no network file-system experiment is made (H).
+- **J11** approved, amended: `World::seen_of` keeps complete, unfiltered observations; the
+  exclusion is applied only at the frozen-reference comparison boundary, to exactly
+  `state/workspaces.lock` and only when it is an empty ordinary file (no directory, link,
+  reparse point, non-empty file or other path); the lock file's creation, absence, type,
+  content and permissions are tested on their own, and read-only commands, cancelled pickers
+  and early refusals must not take or make it; every frozen record and digest is kept (I, T14).
+- **Amendments:** note persistence and registry persistence documented as two separate
+  operations, a failed registry write after a saved note leaving an unrecorded note, the
+  partial-outcome behaviour kept and no two-file atomicity claimed (E); compatibility with
+  0.1.19 defined as sequential interoperability, mixed-version writers at the same time
+  outside the guarantee, and a deployment precondition on older writers in flight (C, T15);
+  the state directory's actual file-system identity established and checked, through
+  `core::owned::Identity` and the existing native code, not only canonical path strings, the
+  residual path-based races kept as documented (D, F); crash guarantees separating the
+  process ending from power loss, with no durability claimed beyond what the file system
+  provides (G).
+- **Next:** after these amendments, applicable CI on the final head and the diff confirmed to
+  be planning, evidence and test only, #252 is merged and `main` verified, with no release or
+  production change. Then the 0.1.20 implementation, in a separate PR: std file locking, no
+  dependency added; one native registry writer with an explicitly owned guard held across the
+  whole read-modify-write, note validation and persistence included; atomic replacement,
+  strict validation, ownership checks and the fingerprint retry kept; nothing interactive, no
+  external program and no hand-back under the lock; the lock file never deleted, truncated,
+  replaced or broken; no locking or lock file in read-only paths; the registry's format,
+  bytes, historical records and supported behaviour preserved; the debug seams kept out of
+  released binaries. T1 to T15 on Linux and Windows; the 0.1.19 reference kept as
+  historical evidence, its writers that do not lock told apart from 0.1.20's guarantees;
+  sequential interoperability with 0.1.19 tested and never called mixed-version safety;
+  uncontended performance measured against 0.1.19 with method and variability; three clean
+  applicable CI runs; an independent read-only review, must-fixes resolved and should-fixes'
+  dispositions recorded. The PR presented for the owner's review and merge decision: not
+  merged, 0.1.20 not published, the pin not changed, nothing deployed, 2.7 and 2.8 not begun;
+  production stays on 0.1.19.
 
 ### 2.7 The binary that forwards nothing (release)
 

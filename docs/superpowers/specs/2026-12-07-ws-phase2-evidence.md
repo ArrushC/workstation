@@ -9159,3 +9159,20 @@ exclusion point (`seen_of`) instead of two; on Windows a 5 looks at the path bef
 a directory there is refused at once; T6's malformed case refuses at the re-read, and its
 unwritable directory has its lock file made beforehand; the wrappers refuse a file not named
 `workspaces.json`. Verdict: sound with should-fixes, now taken.
+
+## Stage 2.6d: the design accepted by the owner (2026-12-18)
+
+The owner accepted the design and the reference evidence of #252 at `ad91f54f`, subject to
+amendments, and decided J1 to J11 (the plan's 2.6d, section L, where each is written into the
+section it changes). In short: the 10 s bound and 25 ms poll; the permanent, empty
+`workspaces.lock` beside the registry; fail closed, with no bypass, permanent errors told apart
+from contention; J4 to J8 as recommended; 0.1.20 with its separate gates; local file systems
+the supported target, each host's resolved state directory verified before deployment; and J11
+amended: `World::seen_of` stays complete and unfiltered, the exclusion of an empty ordinary
+`state/workspaces.lock` is made only where a run is compared with a frozen record (not, as the
+review's resolution above first put it, in `seen_of`), and the lock file is tested on its own.
+The other amendments: note and registry persistence documented as two separate operations;
+compatibility with 0.1.19 defined as sequential interoperability, with a deployment
+precondition on older writers in flight; the state directory checked by file-system identity
+(`core::owned::Identity`), not only path strings; and the crash guarantees separating the
+process ending from power loss, with nothing claimed beyond what the file system provides.
