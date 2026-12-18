@@ -14,17 +14,131 @@
 //!
 //!   wsstore <registry file> - registry <session> <path>   record it; "recorded", or the
 //!                                                           refusal on stderr and exit 1
+//!
+//! And the workspace registry's lock (`ws::workspace::lock`, stage 2.6d), held by a process of
+//! a test's own:
+//!
+//!   wsstore registry-hold <state dir>                     take the lock as `ws` does, print
+//!                                                           "held", and keep it until standard
+//!                                                           input closes (then exit 0); a lock
+//!                                                           that cannot be taken: the refusal on
+//!                                                           stderr and exit 1
+//!   wsstore registry-hold <state dir> <child dir>         the same, and while it holds the lock
+//!                                                           it starts `registry-child` (below)
+//!                                                           and says "held" only once the child
+//!                                                           has said it is there; the child is
+//!                                                           not waited for
+//!   wsstore registry-child <lock file> <child dir>        a child of a holder: writes
+//!                                                           <child dir>/child-ready (Linux: the
+//!                                                           number of its own descriptors that
+//!                                                           are the lock file, "descriptors: <n>";
+//!                                                           elsewhere "descriptors: unknown"),
+//!                                                           then waits for <child dir>/go (every
+//!                                                           10 ms, at most 30 s), writes
+//!                                                           <child dir>/child-done and exits 0
+//!
+//! A holder is ended by closing its input, or through its own `Child` handle; a child ends on
+//! `go`, or by itself after 30 s. Nothing here signals a process.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::Path;
-use std::process::ExitCode;
-use std::time::Duration;
+use std::process::{ExitCode, Stdio};
+use std::time::{Duration, Instant};
 
 use ws::dotfiles::backup::BackupSet;
 use ws::dotfiles::store::Store;
 
+/// `wsstore registry-hold <state dir> [<child dir>]`.
+fn registry_hold(state: &Path, child: Option<&Path>) -> ExitCode {
+    let guard = match ws::workspace::lock::take(state) {
+        Ok(guard) => guard,
+        Err(why) => {
+            eprintln!("{why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(dir) = child {
+        let started = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .arg("registry-child")
+            .arg(guard.lock_file())
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn();
+        if let Err(error) = started {
+            eprintln!("the child could not be started: {error}");
+            return ExitCode::FAILURE;
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !dir.join("child-ready").exists() {
+            if Instant::now() > deadline {
+                eprintln!("the child did not say it was there in 30 s");
+                return ExitCode::FAILURE;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    println!("held");
+    std::io::stdout().flush().unwrap();
+    let mut rest = Vec::new();
+    let _ = std::io::stdin().lock().read_to_end(&mut rest);
+    drop(guard);
+    ExitCode::SUCCESS
+}
+
+/// `wsstore registry-child <lock file> <child dir>`.
+fn registry_child(lock: &Path, dir: &Path) -> ExitCode {
+    #[cfg(target_os = "linux")]
+    let descriptors = {
+        use std::os::unix::fs::MetadataExt;
+        let lock = std::fs::symlink_metadata(lock).expect("the lock file");
+        let mut same = 0;
+        for entry in std::fs::read_dir("/proc/self/fd")
+            .expect("this process's descriptors")
+            .flatten()
+        {
+            // (Followed: what the descriptor is open on.)
+            if let Ok(meta) = std::fs::metadata(entry.path())
+                && meta.dev() == lock.dev()
+                && meta.ino() == lock.ino()
+            {
+                same += 1;
+            }
+        }
+        same.to_string()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let descriptors = {
+        let _ = lock;
+        "unknown".to_string()
+    };
+    std::fs::write(
+        dir.join("child-ready"),
+        format!("descriptors: {descriptors}\n"),
+    )
+    .expect("child-ready");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !dir.join("go").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::write(dir.join("child-done"), b"").expect("child-done");
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [command, state] if command == "registry-hold" => {
+            return registry_hold(Path::new(state), None);
+        }
+        [command, state, child] if command == "registry-hold" => {
+            return registry_hold(Path::new(state), Some(Path::new(child)));
+        }
+        [command, lock, dir] if command == "registry-child" => {
+            return registry_child(Path::new(lock), Path::new(dir));
+        }
+        _ => {}
+    }
     let [root, home, command, rest @ ..] = args.as_slice() else {
         eprintln!("usage: wsstore <store root> <home> <command> ...");
         return ExitCode::from(2);
