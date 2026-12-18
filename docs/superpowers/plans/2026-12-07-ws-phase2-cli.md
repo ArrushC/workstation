@@ -2810,7 +2810,7 @@ differ:
     production record-store change; every permanent safety and evidence rule applies to every
     agent and reviewer.
 
-### 2.6d: registry concurrency safety, the plan (accepted by the owner on 2026-12-18 with the decisions and amendments in L; the implementation, 0.1.20, follows in a separate PR)
+### 2.6d: registry concurrency safety, the plan (accepted by the owner on 2026-12-18 with the decisions and amendments in L, and merged as #252 (`e16375a4`); the implementation, 0.1.20, is #253, for the owner's review and merge decision: not merged, released, pinned or deployed)
 
 The owner accepted stage 2.6c on 2026-12-17, approved #251's merge (merged as `1c2c8fc7` and
 verified: evidence, "Stage 2.6c merged and verified") and authorised the planning and

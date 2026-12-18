@@ -9176,3 +9176,144 @@ compatibility with 0.1.19 defined as sequential interoperability, with a deploym
 precondition on older writers in flight; the state directory checked by file-system identity
 (`core::owned::Identity`), not only path strings; and the crash guarantees separating the
 process ending from power loss, with nothing claimed beyond what the file system provides.
+
+## Stage 2.6d implementation: ws 0.1.20, the registry's lock (2026-12-18)
+
+#252 was merged as `e16375a4` on the owner's approval, after their amendments and CI on
+`70f30629`, and `main` verified: its tree the tested head's; only the plan, the evidence and the
+test-only harness changed; no release input, configuration or lock changed; `crates/ws` still
+declares 0.1.19, `release-state` `duplicate`, and the released 0.1.19's `check-repo` accepts it;
+`main`'s push CI passed (`lint`'s other jobs skipped by design, the tree being the PR's).
+
+The implementation is #253 (branch `ws/stage-2.6d-impl`), as the plan's 2.6d A–L says. Two
+subagent tracks, one writer each: the production change, the debug seams, `wsstore
+registry-hold` and the existing tests' changes; then the T1–T15 matrix, in a branch of its
+own, picked into this one. Each was reviewed and its checks run again before it was taken.
+
+### What changed
+
+| Where | What |
+|---|---|
+| `workspace/lock.rs` (new) | `establish` (the state directory resolved, made when absent, its identity taken; moved from `notes.rs`), `Established::lock`, `take`, `Guard` (unlocks then closes on drop; not `Send`); `File::try_lock` every 25 ms for at most 10 s; permanent errors (`Unsupported`, `EOPNOTSUPP`, `ENOTSUP`, `ENOSYS`, `EINVAL`; Windows 50, 1) refused at once, contention waited for, other errors retried to the bound; checks 1 (the path still names the locked file: `lstat` against `fstat`; Windows a second, unfollowed handle) and 2 (the configured state directory still leads to the established one, by identity); the lock file opened read and write, never truncated, `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY` and 0600 (Unix), `FILE_FLAG_OPEN_REPARSE_POINT` and shared without delete (Windows), an ordinary file or refused and left; the debug-only seams `WS_DEBUG_REGISTRY_HOLD` and `WS_DEBUG_REGISTRY_LOCK_MS`; 14 unit tests |
+| `core/owned.rs` | `followed_identity`, `identity_of_open` (reusing `Identity` and the Windows handle code) |
+| `workspace/registry.rs` | `write(&Guard, …)` the one writer, its path the guard's; the last look is the guard's two checks, then the fingerprint (three tries kept); `record_at`/`record_also_at` wrappers that take the guard (a file not named `workspaces.json` refused); `registry::record` removed (its one caller now takes the guard itself) |
+| `plan/execute.rs`, `open.rs` | `Host::record` takes the guard in `paths::state_dir()`, asks `still_a_directory` and the caller's `still` again inside it, writes in the established directory (J4), drops the guard before returning; `carry_out_with` passes `still` from `open_project` |
+| `resume/notes.rs` | `save`: early refusals and `establish` before the lock; `locked`: the registry's validation, ownership, the destination and `persist` under one guard; `still_established` by identity; the guard dropped before anything is printed; the header says the note and the registry are two separate writes |
+| `Cargo.toml`, `Cargo.lock` | 0.1.20 (the `ws` line only; no dependency added) |
+
+**Existing tests changed**, as the plan's I lists: `registry.rs`'s listings gain the lock file and
+`rust_writers_at_the_same_moment` now asserts every writer recorded and none lost (it printed
+the count before: 12 of 40 and 22 of 58 lost on 0.1.19; now 40 of 40 and 60 of 60 recorded);
+`registry_race_reference.rs`'s listings expect the lock file for this tree's binary and not for
+the released 0.1.19, the seam-against-`record_at` comparison leaves it out, and its busy writer
+pauses 5 ms between takes; `open_plan.rs`'s order (the second look and `still` inside
+`record`), with a new test of it across the eight plan kinds; J11 as amended: `seen_of`
+untouched, the exclusion only in `open_reference`'s `Settled::state` and `resume_reference`'s
+comparison, each with a test that a non-empty file, a directory or a link there, and empty
+files elsewhere, are still compared. One change beyond that list, disclosed: the
+`note-registry-cannot-be-written` case of `resume_reference` pre-makes an empty
+`state/workspaces.lock` before making `state` read-only, as any earlier write leaves it, so that
+it still produces the partial outcome it records (without it the unwritable directory refuses
+the lock file before the note, D's row); the record is unchanged. One edit in that file was made
+by the implementing agent with a quoted-heredoc Python one-off rather than the file tool (two
+lines, that file only); reviewed.
+
+Also beyond that list, found by the review and disclosed: `--note`'s reason when the state
+directory moves now reads "no longer leads to <established>, the directory established for this:
+it now leads to <now>" (D's row for check 2, by identity) instead of 0.1.19's "now resolves to
+<now>, not <established>"; it appears inside both the refusal and the "note saved, registry not
+updated" partial outcome, whose own words and status are unchanged, and no frozen record holds
+it. `notes.rs`'s unit tests expect the new words, and its unit test of the established state
+directory moved to `lock.rs` with `establish` (`the_state_directory_is_held_to_the_directory_established`
+and `a_state_directory_is_made_or_refused`, which also hold a directory replaced at the same
+path). `--note` now looks again, under the lock, at whether the project is still a directory
+(plan E), refusing before anything is written if not.
+
+**Kept out of a release build:** a release build of the head contains neither seam's name
+(`rg -a` finds no `WS_DEBUG_REGISTRY` in it), and does contain the lock file's name.
+
+### Tests
+
+The full suite on Linux: 694 passed, 0 failed, 30 test binaries (`cargo test -p ws --locked`);
+clippy (`--all-targets`, `-D warnings`) clean for Linux and `x86_64-pc-windows-msvc`; `cargo fmt`
+clean; `wsdev version-check`: 0.1.20 against `ws-v0.1.19`, ok. The race reference with the
+released 0.1.19: 9 passed.
+
+The matrix (`tests/registry_lock.rs`, 20 tests; Linux runs here, Windows on CI):
+
+| # | Held (Linux run) |
+|---|---|
+| T1 | 2, 4, 8 `ws open --cd` at once, 25 rounds: 50/50, 100/100, 200/200 recorded, 0 lost; 2, 4, 8 `wsstore registry` writers: 50, 100, 200 recorded, 0 lost |
+| T2 | the second writer, seen waiting (Linux: it holds the lock file open and has not reached its critical section), is refused with `registry::taken`'s sentence, the file holding the first claim: a crate writer and `ws open` in both orders, and two `ws open` of directories whose session names really collide (found by search, checked against `identity::of`), both orders |
+| T3 | after every round, the file whole by the registry's reader and `serde_json`, exactly the seed and what was said recorded; only the registry and its lock file in the state directory |
+| T4 | 2.4b's twelve refused forms: four `ws open` at once refuse, the file unchanged and nothing made (no lock file); `--note`, crate writers and opens at once refuse, the empty lock file the only thing made |
+| T5 | a holder that never lets go: with a 300 ms bound, open, note and the crate's writer refused at 311, 308, 308 ms with D's sentence; with the real bound, `ws open` refused at 10,011 ms ("for 10 s") |
+| T6 | the next take in 0 ms after an open, a holder that let go, a failure inside the critical section (the registry made malformed during the hold; `--note` against a refused registry; a read-only state directory with the lock file made), and a holder ended through its `Child` handle |
+| T7 | a locking busy writer (300 replacements, 5 ms apart) with opens two at a time: 300/300 written, 378/378 opens recorded, none gave up; 96,896 reads, all whole |
+| T8 | a holder through one spelling makes a writer through another wait (Unix: a linked state directory, a linked ancestor, a relative path, `.` and `..`, both ways round); Windows: a junction, a case variant, an 8.3 name where the volume has them (CI) |
+| T9 | with the real lock and `registry::write` in a recorder, for the eight plan kinds, the lock held only inside `record`; with the real `Host` and herdr-core's stand-in, no lock file or entry during `hc ls`, the lock free during `hc run` and `hc attach`; a nested take caught (debug) and nothing written |
+| T10 | a child started while the lock is held has no descriptor for it (Linux); once the holder ends, the next take and a `ws open` succeed while the child lives |
+| T11 | `--note` and `ws open` of the colliding pair, both orders: exactly one recorded; a refused note writes no note; an accepted note under its own directory's name; both partial outcomes in 0.1.19's words |
+| T12 | a directory, a link, a dangling link, a pipe at the lock's path: refused at once in D's words by open, note and the crate's writer, left as they were; the lock file unlinked or replaced while held: the holder's last look refuses, the registry unchanged; Windows: a delete or rename of the held file fails (CI) |
+| T13 | D's rows word for word where they can be produced: contention, not a plain file, cannot be opened, replaced while held, the state directory re-pointed while held (open and note); "cannot lock at all" and "transient" not producible on a local file system (the unit tests cover the classification) |
+| T14 | the lock file made only by a writing transaction (an open that records; a note), an empty ordinary file, 0600, its identity and emptiness the same after 25 transactions of every writer; not made by `open --list`, `--names`, `--preview`, `--prefs`, `resume`, `resume --list`, `resume --json`, `runs list`, `health --report` (with and without a registry), a cancelled picker of `open` and of `resume`, or nine early refusals |
+| T15 | with the released 0.1.19 (SHA-256 checked): eight alternating opens and notes, both orders, every step exits 0, the file whole with both versions' entries, other entries' `opened` unchanged, notes intact, the lock file made by 0.1.20 and left by 0.1.19, both versions' `resume --json` identical. Sequential only: never a claim about mixed versions at once. On CI (no released binary) it prints that it was not run |
+
+The race reference stays as historical evidence: its seamed cases (a writer that takes no lock)
+still lose an update against 0.1.20, which is the stated limit, not a 0.1.20 guarantee.
+
+### Performance, uncontended (WSL, AlmaLinux 9, Intel Core Ultra 7 155U, 14 CPUs)
+
+Method: three binaries, `ws` 0.1.19 released (static musl, SHA-256 checked), 0.1.19 built from
+its tag and 0.1.20 built from the head, the last two with the same pinned toolchain (1.100.1),
+target (`x86_64-unknown-linux-gnu`) and release profile, so that their difference is the code's.
+(The released Linux binary is a musl build; this session's toolchain could not build musl, so
+0.1.20's own musl build is first measured when it is released.) A new world for each binary,
+workload and campaign: home, state, configuration, temporary and working directories, projects
+with a `.git/HEAD`, a registry of 1 or 200 entries written by that binary's own opens, a
+stand-in zoxide that knows nothing; `env -i` with a `PATH` of the world's stand-in and links to
+`/usr/bin` without any workstation tool (checked); input closed, `WS_NONINTERACTIVE=1`. Each
+command checked once first (exit 0, the entry recorded). hyperfine 2.0.0 `-N`, output to a pipe,
+3 warm-ups, 30 runs, under a deadline; three campaigns, the order of the binaries rotated. Program
+starts in one open (strace): `ws` and the stand-in zoxide for all three (`mise` looked for and
+not found). Milliseconds, mean ± standard deviation, then median; one cell per campaign.
+
+| Workload | 0.1.19 released | 0.1.19 from source | 0.1.20 from source |
+|---|---|---|---|
+| `open --cd`, 1 entry | 11.07±0.74 (10.90); 10.99±0.45 (10.93); 11.52±0.43 (11.42) | 11.52±0.67 (11.36); 11.43±0.55 (11.26); 11.72±0.65 (11.61) | 11.94±0.81 (11.85); 11.83±0.50 (11.80); 11.84±0.40 (11.88) |
+| `open --cd`, 200 entries | 18.10±0.61 (17.98); 19.03±1.58 (18.51); 17.91±0.83 (17.82) | 17.53±0.86 (17.30); 16.79±1.33 (16.26); 17.36±2.27 (16.90) | 16.31±0.48 (16.29); 15.66±1.01 (15.42); 15.85±0.79 (15.64) |
+| `resume --note`, 1 entry | 14.92±0.39 (15.02); 15.16±1.01 (14.93); 18.49±7.66 (16.12) | 15.83±1.03 (15.52); 15.76±1.01 (15.46); 19.17±6.61 (16.55) | 15.78±1.18 (15.34); 16.33±3.17 (15.70); 25.80±13.06 (17.59) |
+| `resume --note`, 200 entries | 22.40±0.66 (22.17); 23.41±1.77 (23.20); 25.67±9.39 (23.86) | 25.05±9.75 (23.19); 21.51±1.82 (21.02); 21.44±1.83 (21.03) | 21.21±0.92 (21.08); 19.90±0.94 (19.54); 20.22±0.97 (19.89) |
+
+Read: with one entry an open costs 0.3 to 0.5 ms more on 0.1.20 than on 0.1.19 built alike
+(medians), the lock file's open, its lock and the identity checks; with 200 entries 0.1.20 was
+about 1 ms *faster* in all three campaigns, which nothing in the change explains (it adds work):
+it is reported as observed, not claimed as a gain. The third campaign's notes had outliers on
+every binary (a standard deviation up to 13 ms, other work on the host): the medians are the
+better guide there. Nothing else was measured: not Windows (no Windows build of 0.1.20 exists
+before its release; its uncontended cost, a `LockFileEx` and two handle queries, is first
+measured on the released binary), not RHEL, not contention (the matrix holds behaviour under
+contention, not its speed).
+
+### Independent review
+
+One independent reviewer, read-only, given the owner's requirements and the code, at
+`a0423b65`. It read all of `lock.rs` (the Windows paths included: the sharing analysis holds,
+other `ws` opens are compatible and a delete or rename of the held file fails, which T12 then
+showed on the Windows runner), the helpers in `owned.rs`, the registry, executor, `open` and
+note diffs, every changed test and the whole matrix; it ran the matrix with the released 0.1.19
+(20 passed; T1 0 lost of 50, 100, 200; T7 316 of 316 opens; T5 10,009 ms), the full suite with
+both release variables set (694 passed), the references in CI's mode, clippy for both targets
+and fmt (clean), and a release build (neither seam's name in it). It read CI through `gh`.
+Verdict: the production change sound; one must-fix, in tests.
+
+| Finding | Disposition |
+|---|---|
+| **Must fix** (M1): two `lock.rs` unit tests failed on the Windows runner (224 passed, 2 failed): they expected `canonicalize()`'s `\\?\` form where `establish` gives `discover::resolve`'s plain path | fixed: the expected paths are `discover::resolve`'s (test only) |
+| S1: check 1 failing retook the lock at once, a spin to the bound, and its message could misstate a failed look | fixed: a poll's pause before each retake; a look that fails for another reason than the file being gone is said as that error |
+| S2: T10's child wrote `child-ready` with a plain write, which a reader could see empty | fixed: written to a temporary name and renamed |
+| S3: test and message changes beyond plan I's list (the moved-state reason's words, `notes.rs`'s unit tests, a unit test moved to `lock.rs`) not disclosed | disclosed above |
+| S4: T15 and the race reference with the released 0.1.19 never ran in CI, so Windows interoperability was unverified | fixed: `ws-ci.yml` downloads the `ws-v0.1.19` asset for each system, checks the archive against its released SHA-256 (the tests check the binary's), and runs those two test binaries with it in a step of their own; the main run keeps this tree's binary |
+| S5: T7 asserts no torn read on Windows from its first run, where the plan said measure first | kept, and watched across the three runs (it passed in each, below); a starvation flake there would be reported, not loosened |
+| Nits: a stale comment in the matrix about `rust_writers_at_the_same_moment`; the README's refusal item lacking "cannot be made or opened" and `local_lock`; `--note` not looking again at the project under the lock | fixed |
+| Nits, not changed: "Nothing was changed" also said where this run made the state directory or the empty lock file (the registry and notes are what it speaks of; the lock file is permanent and meant to be there); T9's recorder re-implements `Host::record` (the real `Host` is held on Unix with herdr-core's stand-in, and `open_plan.rs` holds the order); the race reference does not assert the lock file it filters out of `record_at`'s listing (T14 holds where it is made); a Windows junction is said to be "a link" (std's own classification; refused either way); the nested-take assertion is per thread (a second take in one process is refused by the system anyway: B); the behaviour and README changes in separate commits (one PR, for the owner's merge) | dispositions as said |
