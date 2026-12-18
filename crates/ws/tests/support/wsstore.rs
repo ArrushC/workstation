@@ -112,11 +112,13 @@ fn registry_child(lock: &Path, dir: &Path) -> ExitCode {
         let _ = lock;
         "unknown".to_string()
     };
+    // Written whole before it is there: a reader that sees `child-ready` sees all of it.
     std::fs::write(
-        dir.join("child-ready"),
+        dir.join("child-ready.tmp"),
         format!("descriptors: {descriptors}\n"),
     )
     .expect("child-ready");
+    std::fs::rename(dir.join("child-ready.tmp"), dir.join("child-ready")).expect("child-ready");
     let deadline = Instant::now() + Duration::from_secs(30);
     while !dir.join("go").exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));

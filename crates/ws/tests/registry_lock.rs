@@ -953,7 +953,7 @@ fn t1_eight_opens_at_once_lose_nothing() {
 /// T1, T3 with the crate's own writer (`registry::record_at`, through `wsstore registry`), 2, 4
 /// and 8 processes started together, 25 rounds each: every one records, nothing is lost, the
 /// file whole with exactly what was said recorded and the seed. (`registry.rs`'s
-/// `rust_writers_at_the_same_moment` still prints its count only: it is held to zero here.)
+/// `rust_writers_at_the_same_moment` holds the same, for 2 and 4 writers.)
 #[test]
 fn t1_the_crates_writer_in_processes_at_once_loses_nothing() {
     for at_once in [2, 4, 8] {

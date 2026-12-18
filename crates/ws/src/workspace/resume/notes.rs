@@ -356,6 +356,10 @@ fn locked(
     taken: &Cell<bool>,
 ) -> Result<(), NotWritten> {
     let state = guard.configured();
+    // With the lock held, the project looked at again (plan 2.6d, E): still a directory.
+    if !Path::new(path).is_dir() {
+        return Err(NotWritten::Refused(format!("{path} is not a directory")));
+    }
     // The registry: one this program would not rewrite is refused before anything is
     // written, and so is a name another directory holds.
     let recorded = match registry::read(&guard.registry()).0 {

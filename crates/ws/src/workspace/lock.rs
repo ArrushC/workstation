@@ -255,17 +255,30 @@ impl Established {
             wait(&file, &shown, deadline, bound)?;
             after(&path);
             // Check 1: the path still names the file locked. If not, that file was removed
-            // or replaced meanwhile: let go, and take the one there now within the bound.
-            if owned::identity(&path).ok() != Some(locked) {
+            // or replaced meanwhile: let go, and take the one there now within the bound,
+            // a poll apart (never a spin). A look that fails for another reason than the
+            // file being gone is said as it is.
+            let now = owned::identity(&path);
+            if now.as_ref().ok() != Some(&locked) {
                 let_go(file);
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "the workspace registry's lock file ({}) was removed or replaced each \
-                         time it was taken, for {}. Nothing was changed; try again",
-                        shown.display(),
-                        span(bound)
-                    ));
+                let at = Instant::now();
+                if at >= deadline {
+                    return Err(match now {
+                        Err(error) if error.kind() != io::ErrorKind::NotFound => format!(
+                            "the workspace registry's lock file ({}) could not be looked at \
+                             once it was taken, for {}: {error}. Nothing was changed; try again",
+                            shown.display(),
+                            span(bound)
+                        ),
+                        _ => format!(
+                            "the workspace registry's lock file ({}) was removed or replaced \
+                             each time it was taken, for {}. Nothing was changed; try again",
+                            shown.display(),
+                            span(bound)
+                        ),
+                    });
                 }
+                std::thread::sleep(POLL.min(deadline - at));
                 continue;
             }
             let guard = Guard::new(file, self, locked);
@@ -630,7 +643,9 @@ mod tests {
         let root = scratch("taken");
         let state = root.join("state");
         let guard = take(&state).unwrap();
-        let established = state.canonicalize().unwrap();
+        // As `establish` resolves it (on Windows a plain path, never the `\\?\` form that
+        // `canonicalize` gives).
+        let established = discover::resolve(&state).unwrap();
         assert_eq!(guard.established(), established);
         assert_eq!(guard.configured(), state);
         assert_eq!(guard.registry(), established.join("workspaces.json"));
@@ -985,7 +1000,7 @@ mod tests {
         let root = scratch("establish");
         let absent = root.join("absent").join("state");
         let established = establish(&absent).unwrap();
-        assert_eq!(established.path(), absent.canonicalize().unwrap());
+        assert_eq!(established.path(), discover::resolve(&absent).unwrap());
         let file = root.join("a-file");
         std::fs::write(&file, b"").unwrap();
         let why = establish(&file).unwrap_err();
