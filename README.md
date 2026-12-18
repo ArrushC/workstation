@@ -514,6 +514,7 @@ The herdr-core name is the session name in lower case (`hc ls` shows it). From i
 - the name is already recorded for another directory, or another recorded workspace would share its herdr-core name;
 - herdr-core or zellij could not be asked what is live (it failed, did not answer in five seconds, or answered with something else): that is never taken for "nothing is live";
 - the registry (`workspaces.json` in the state directory) cannot be read whole: damaged, empty, another version, a name written twice. It is left exactly as it is; put it right or move it away, and a registry that is not there is made afresh;
+- the registry's lock could not be taken (0.1.20): another `ws` has held it for 10 s (try again; a `ws` stopped with Ctrl-Z holds it until it is resumed or ended), the file system cannot lock files, or something other than an empty ordinary file is at `workspaces.lock` (move it away). Every `ws` that writes the registry (`ws open`, and `ws resume` opening a project or leaving a note) holds that lock for the whole read, check and write, so two at the same moment no longer lose each other's entry or take each other's name. `workspaces.lock` is permanent and empty; leave it there. Only `ws` 0.1.20 and later take it: an older `ws` running at the same moment is not excluded. The state directory is supported on a local file system: on a network mount that locks only on one host (an NFS mount with `nolock`), or one shared between WSL and Windows through `/mnt/c`, writers on two systems are not excluded;
 - a preference `ws open` would act on is of the wrong kind (`editor = ["hx"]`), a startup command has a quote left open, a `--run` task begins with `-`, or a directory, command or pane name holds a control character;
 - a zellij layout cannot be changed with confidence: a pane name on two panes, a pane that already has a command, or KDL that reading a layout a line at a time cannot follow: a raw string, a `/-` slashdash, a `\` line continuation or a string left open on its line anywhere in the file, and a `;` between `layout {` and the first swap layout (so `plugin location="zellij:tab-bar";` on one line there refuses the layout: put the `;`-less form on its own line).
 
@@ -702,7 +703,9 @@ and if it is pointed elsewhere while a note is written, ws stops and says what w
 where. A note also records the project as opened:
 a registry `ws` would not rewrite, or a name another directory holds, refuses the note before
 anything is written, and if the note is saved and the registry then cannot be written, both are
-said and the status is 1.
+said and the status is 1. The note and the registry are two separate files, each replaced whole:
+the registry's lock (0.1.20) keeps another `ws` from claiming the name between them, but does
+not make the two one write, so such a note stays saved with no entry.
 
 **Backups.** [Restic](https://restic.readthedocs.io/en/stable/) owns encryption, repository
 storage and snapshots. Configure a destination and explicit paths with `ws backup config`
