@@ -9317,3 +9317,80 @@ Verdict: the production change sound; one must-fix, in tests.
 | S5: T7 asserts no torn read on Windows from its first run, where the plan said measure first | kept, and watched across the three CI runs of the final head (each run's T7 counts on both systems, from the step that runs the matrix with `--nocapture`, are in #253's description; the first run on `070d71a4`, 50363267821: Windows 31,494 reads all whole and 242 of 242 opens recorded, Linux 31,531 and 393 of 393); a starvation flake there would be reported, not loosened |
 | Nits: a stale comment in the matrix about `rust_writers_at_the_same_moment`; the README's refusal item lacking "cannot be made or opened" and `local_lock`; `--note` not looking again at the project under the lock | fixed |
 | Nits, not changed: "Nothing was changed" also said where this run made the state directory or the empty lock file (the registry and notes are what it speaks of; the lock file is permanent and meant to be there); T9's recorder re-implements `Host::record` (the real `Host` is held on Unix with herdr-core's stand-in, and `open_plan.rs` holds the order); the race reference does not assert the lock file it filters out of `record_at`'s listing (T14 holds where it is made); a Windows junction is said to be "a link" (std's own classification; refused either way); the nested-take assertion is per thread (a second take in one process is never granted by the system: it waits to the 10 s bound and is refused, said as contention with another `ws`; B); the behaviour and README changes in separate commits (one PR, for the owner's merge) | dispositions as said |
+
+### The owner's corrections on #253 (2026-12-18)
+
+The owner accepted the architecture and the implementation at `8c24c58c` subject to two
+targeted corrections, both made (`88dd81a0`, `c8b8b775`).
+
+**1. A note asks the whole of the lock before each write.** `persist` asked only
+`still_established()` (check 2). It now asks the complete guard (`Guard::still()`: the lock
+file's path still names the file held, and the state directory still leads to the one
+established) before making the notes directory and before the note; and the note is replaced
+with `fs::atomic_write_if`, whose last-moment question is `guard.still()`, after its temporary
+file is written and flushed and immediately before its rename, as close as the existing
+infrastructure allows (a refusal there removes the temporary file and writes nothing). From the
+note on nothing changed: a state directory re-pointed after the note is still the `Moved`
+partial outcome, and a lock file replaced after it is still caught by the registry write's own
+last look (`Unrecorded`), with every message and status as before. The residual races stay
+documented (a change between a last question and a rename is not seen; on Unix that now names
+the lock file removed or replaced in that moment too); the note and the registry stay two
+separate writes; no transaction framework. A refusal at the note's own step may leave the
+notes directory this run had just made, empty, as before. Tests: T12 gains a deterministic Unix
+case, `ws resume --note` held by the seam right after its registry read while the test removes
+the held lock file (and, in a second case, renames another file over it), then let go: exit 1,
+"the workspace registry's lock file (…) was removed or replaced while it was held. Nothing was
+written", no note and no notes directory, the registry's bytes unchanged, the state directory as
+the test left it; with the code before, both cases wrote the note. A unit test of `persist`
+with the real registry writer replaces or removes the lock file before each of its steps
+(notes, note, the moment before the note's rename, registry): refused with nothing written at
+the first three, `Unrecorded` with the note kept at the last.
+
+**2. J11's exclusion needs an ordinary file by its own metadata.** `World::list()` read every
+entry that was neither a directory nor what the standard library calls a symlink, so on Windows
+a reparse point that is not a name surrogate was opened and read as a file: one a filter serves
+(a cloud placeholder, a deduplicated file) is read as its content, and an empty one would have
+looked like the empty lock file the frozen-reference comparison leaves out; one no filter
+serves (the test's third-party tag) would most likely have failed to read, ending the listing,
+not concealed (the reviewer's reading; not measured with the old code on Windows). On Unix a
+pipe would have been opened. The classification is now a pure function of the entry's own metadata (`listed_as`:
+a link; a reparse point that is not a link, by `FILE_ATTRIBUTE_REPARSE_POINT`; a Unix pipe,
+socket or device; a directory; an ordinary file), and only an ordinary file is read. Everything
+else is recorded, unfiltered, as a new `Content::Special` that names what it is and is never
+read. `left_out_of_frozen_records` keeps its rule (exactly `state/workspaces.lock`, an empty
+`Content::File`), which now implies ordinary-file metadata. The new variant is rendered by every
+reference's comparison (`open_reference`, `resume_reference`, `tools_reference`,
+`identity_reference`, `records_reference`: the exhaustive matches), so such an entry differs
+from any record; no frozen record holds one, and no record or digest changed. Tests: the
+classifier with synthetic metadata on every system (the reparse bit with every file, directory
+or other attribute is never a file); a pipe at the lock's path on Unix, listed without being
+opened (a listing that blocked would fail the test) and not left out; and on the Windows runner
+a real reparse point that is not a link at the lock's path (an empty file given the third-party
+tag `0x00007357`, neither Microsoft nor name-surrogate, with a fixed GUID, through
+`FSCTL_SET_REPARSE_POINT`): its attribute set and std not calling it a link, recorded as
+`Special` and not left out; then, with the reparse point deleted, the same empty file left out
+as the positive control. `open_reference`'s exclusion test also holds a pipe and a reparse
+point at that path to be compared.
+
+Checks after both: `cargo test -p ws --locked` 697 passed, 0 failed (30 binaries); T15 and the
+race reference with the released 0.1.19, 20 and 9 passed; clippy for Linux and
+`x86_64-pc-windows-msvc` and `cargo fmt` clean; lint on both commits.
+
+**The independent reviewer's look at both corrections** (the same reviewer, read-only, at
+`c8b8b775`): both resolved, no must-fix, verdict sound. It built `c8b8b775` with the old
+`persist` in a scratch directory of its own: the new T12 cases fail there (the old `ws` saved the
+note and reported the partial outcome), so they hold the correction. It checked the Windows
+test's foreign-function code (the `DeviceIoControl` declaration, the control codes, the 24-byte
+header and 32-byte buffer, the tag's validity, the open flags, the deletion as positive control),
+which then passed on its first real run on the Windows runner; that no frozen record, fixture
+or digest changed; every exhaustive match; and that the earlier guarantees hold (locally 697
+passed; CI's `ws-ci` on both systems, T15 both orders, T12's note cases, T7 on Windows 15,582
+reads all whole and 158 of 158 opens). Its one should-fix was CI's: `ws-compat`'s
+`pinned-binary-windows` job on `c8b8b775` failed fetching from GitHub ("The requested URL returned
+error: 503"), an outage, not this change; it is not one of the three runs counted (those are of
+the final head, in #253's description). Nits taken: the wording above and in the Windows test's
+comment about what the old listing would have done with a reparse point no filter serves. Nits
+noted: an ordinary file is what `Content::File` means by construction (only `World::list` makes
+one from disk); a reparse-point directory that is not a link is recorded and not entered (no
+world has one); "Nothing was written" can stand beside an empty notes directory the run made,
+as before.

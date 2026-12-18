@@ -2078,8 +2078,10 @@ fn a_named_pipe_at_the_lock_files_path_is_never_read_or_left_out() {
 
 /// Windows: a real reparse point that is not a link at the lock file's path (an empty file
 /// given a third-party reparse tag, `FSCTL_SET_REPARSE_POINT`) has the reparse attribute and
-/// is not what std calls a link (std calls it a file: the case `World::list` once read as an
-/// empty file); it is listed as what it is, never read, and the comparison with the records
+/// is not what std calls a link (std calls it a file, which `World::list` used to open and
+/// read: with no filter for this tag that read would most likely have failed, while one a
+/// filter serves, such as a cloud placeholder or a deduplicated file, would have been read as
+/// its content, empty or not); it is listed as what it is, never read, and the comparison with the records
 /// does not leave it out. With its reparse point deleted again, it is the empty ordinary file
 /// that is left out. A tag that cannot be set fails the test: nothing here is skipped.
 #[cfg(windows)]
