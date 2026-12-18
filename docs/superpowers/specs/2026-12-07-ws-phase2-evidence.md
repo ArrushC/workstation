@@ -8977,3 +8977,202 @@ After the corrections: `cargo test -p ws` 650 passed, 0 failed (the oracle test 
 clippy clean for Linux and `x86_64-pc-windows-msvc`; `scripts/ws-suites.sh` through the released
 0.1.19, Python 89 and Nushell 56, nothing skipped. Merge approved by the owner once these and
 the final CI pass. Not begun: 2.6d (registry locking), 2.7, 2.8.
+
+## Stage 2.6c merged and verified (2026-12-17)
+
+The owner's four corrections were made (`450cf5e6`, `a5d81c13`); CI on `a5d81c13` passed every
+job (`rust` on Ubuntu and Windows, `version-rule`, `invariants`, `templates`, `powershell`,
+`windows-http`, `scope`, the pinned binary's gate on AlmaLinux 8, 9 and Windows;
+`dependency-environments` and `production-pin` skipped by scope, as on every such PR). #251
+was merged on the owner's approval as `1c2c8fc7` (a merge commit, `--match-head-commit`), and
+`main` was then checked item by item. The released binaries were checked by SHA-256 and
+started with an environment built from nothing, a scratch home and state, and a `PATH` of
+`/usr/bin`'s programs without any workstation tool (`hc`, `zoxide`, `mise`, `fzf`, `zellij`,
+`restic`, `rr`, `pueue` and the rest refused if present).
+
+| Check | Result |
+|---|---|
+| `main` declares and pins 0.1.19 | `crates/ws/Cargo.toml` 0.1.19; `wsdev declared-version` 0.1.19; `config.toml`'s pin 0.1.19; `mise.lock` names the 0.1.19 assets for Linux and Windows |
+| Released 0.1.19 accepts `main` | `ws check-repo` on a plain export of `1c2c8fc7`: "can operate" |
+| Release state | `wsdev release-state` against the published tags: `duplicate`; `wsdev version-check`: compared with `ws-v0.1.19`, ok |
+| No production release input changed | `git diff 43660d39 1c2c8fc7` over every `RELEASE_INPUTS` path is empty, and so is `git diff ws-v0.1.19 1c2c8fc7` over them |
+| Fixtures and digests | `crates/ws/tests/fixtures` unchanged; the 23 SHA-256 constants in the tests outside the fixtures the same set before and after |
+| The merge's tree | identical to the tested head `a5d81c13`'s |
+| Every command and route through the legacy bridge | the released-binary script on the export of `main` (control: `43660d39`): 40 of 40, as on the PR (19 commands with `--help`, the usage text, a usage error, five completion cases, the refusals of 0.1.18 and 0.1.17, 127 with no binary or a stale one). The three routes that are not commands, through `ws.py` and from the binary directly, compared (status, stdout, stderr): the palette with no words (62 lines) and with search words, `_preview` of a row's file and of no row: 4 of 4 |
+| No production Python command implementation | the Python of `scripts/ws` outside its tests is `ws.py`, `wslib/__init__.py`, `cli.py`, `core.py`, 302 lines; `cli.py`'s only branch hands over (`core.owned`); `core.py` holds the bridge alone (`PORTED`, `pointer`, `owned`, `native`, the interrupt hold, `die`, `IS_WINDOWS`, `BINARY`, `BINARY_NATIVE`, `UPDATE`, `MAX_DEPTH`) |
+| No Python registry writer | no production Python names `workspaces.json`, `registry`, `remember`, `state_dir` or `atomic_write` or writes a file (the one `open(` match is `subprocess.Popen` of the binary); the one Python mention of `workspaces.json` is a test's comment |
+| The native registry and its schema | no change to `crates/ws/src` at all |
+| The forwarding infrastructure | `forward.rs` present (with `WS_FORWARD_SCRIPT`); `FORWARDED` (empty) and its dispatch in `cli.rs`, with the debug-only `WS_DEBUG_FORWARD`; the gate's `forwarding_target` in `checkrepo.rs` |
+| `main`'s own checks | the push run of `1c2c8fc7`: `ws-ci` (`rust` on Ubuntu and Windows), `ws-compat` (`version-rule`, the pinned binary's gate on AlmaLinux 8, 9 and Windows) and `lint`'s `scope` passed; `lint`'s other jobs skipped by design, `main`'s tree being the merged PR's tested tree (as for `43660d39` and `7c4966da`) |
+
+**The Python bridge, final size:** `ws.py` 34 lines, `wslib/__init__.py` 2, `cli.py` 82,
+`core.py` 184: 302 lines, from 1,262 before 2.6c. No new release, pin or deployment was made.
+
+## Stage 2.6d: the 0.1.19 concurrency reference (2026-12-17)
+
+Planning and reference only (the plan: section "2.6d: registry concurrency safety"). Nothing
+in `crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain or the release
+workflow changed. Kept apart below: what was observed before (historical), what was measured
+or reproduced now on 0.1.19, and what is proposed as a 0.1.20 assertion (the plan's I).
+
+### Historical observations (accepted, not re-asserted)
+
+- 2.4b (`tests/registry.rs` `rust_writers_at_the_same_moment`, Linux): Rust writers started in
+  the same instant, 2 at once: 11 of 40 entries not there afterwards (an earlier run 14 of 40);
+  4 at once: 27 of 60 (33 of 60); none gave up; the file whole every time.
+- 2.4b, mixed writers (one Rust, one Python, 25 rounds): no entry lost in that sample, which
+  showed the two could read each other's files and not that nothing could be lost. The Python
+  writer is gone since 2.6c.
+- `registry.rs`'s header since 2.4b: the look before the rename narrows lost updates, does not
+  end them; a lock was deferred until no Python writes the file.
+
+### How `std`'s lock behaves here (a probe, Linux)
+
+A std-only program (`File::try_lock`, built with the pinned rustc 1.100.1), run in a new scratch
+directory of its own on WSL's ext4. It starts only `/usr/bin/sleep` and itself, waits for each
+child and ends one only through its own `Child` handle; it removes nothing but the one name step
+8 unlinks inside its own directory.
+
+| # | What | Seen |
+|---|---|---|
+| 1 | The first handle takes it | locked; `/proc/locks`: `FLOCK ADVISORY WRITE` on the file's inode |
+| 2 | A second handle in the same process | would block |
+| 3 | Through a linked directory | would block (the same lock) |
+| 4 | Through a hard link | would block |
+| 5 | Through a relative path with `..` and `.` | would block |
+| 6 | A child started while it was held | had no descriptor for the file; when the first handle was dropped while the child still ran, the second handle took the lock at once |
+| 7 | A holder process ended through its handle (`SIGKILL`) | the lock was free at once |
+| 8 | The lock file unlinked while held, then opened by name again | a new file (another inode), which a second handle locked while the first still held the old one: the hazard D's identity check is for |
+
+Windows is from Microsoft's `LockFileEx` page and std's documentation (the plan's B); it is
+measured first by the 0.1.20 tests on the Windows runner. The reference harness below runs on
+Windows in CI, where its assertions hold or fail like any test's (a passing test's printed lines are not shown in CI's log).
+
+### The reference harness (`tests/registry_race_reference.rs`, test-only)
+
+One new test file, 1,339 lines; nothing else in the repository changed for it. Every `ws` it
+starts is the released 0.1.19 named by `WS_RACE_REFERENCE_BIN` (refused unless its SHA-256 is
+the release's, `3156a18b…` on Linux, `3cdf4d0f…` on Windows, and it says `ws 0.1.19`), or else
+this tree's (release inputs those of `ws-v0.1.19`). It is started from a closed world
+(`World::released_command`, `only-world-path`, `refuse_unless_isolated` asked again after any
+variable is added), its Python a trap that is never started (checked), its input closed,
+waited for under 60 s and ended only through its own `Child` handle.
+
+**The seam.** A writer that does what 0.1.19's writer does, through the crate's public functions
+alone (`registry::read`, the same refusals including `registry::taken`, the document by
+`json::write`, `fs::atomic_write_if` with the look `registry.rs` takes), and calls the case
+between its look and its rename. The case runs a whole `ws` there and waits for it to end: the
+interleaving is made, not hoped for. `the_seam_writes_what_record_at_writes` holds the seam,
+unpaused, to `registry::record_at`'s bytes, listing and answer in seven starting states
+(absent, one entry, the first or the last of two updated, a name another directory holds,
+not JSON, version 2).
+
+**Held and printed.** A seamed case holds the loss it makes; that stays true of any writer that
+takes no lock, whatever 0.1.20 does. The file stays in the suite, with the listings of the state
+directory changed in 0.1.20 for the lock file (the plan's I and J11). A measurement prints its
+counts and holds only what 0.1.19 guarantees (every writer recorded or said it gave up; the
+file whole and strict JSON; the seed kept; nothing no writer wrote; no temporary file left).
+
+| Case | Reproduced on 0.1.19 (released and this tree's, every run) |
+|---|---|
+| `independent_entries` (seamed) | `ws open --cd -- beta` exits 0 and prints its `cd`; its entry is in the file when it ends; after the seam's rename it is not |
+| `two_claims_for_one_name` | control, one after the other: the second claim refused, the file unchanged. Seamed: beta's open exits 0 with its name recorded for beta; afterwards the name is another directory's, and the next `ws open --cd -- beta` is refused ("already recorded for another directory"), the file byte for byte as it was |
+| `an_existing_entry_updated` | alpha's open writes a new `opened` and exits 0; afterwards the old `opened` is back. And the seam's update of alpha wins over beta's new entry |
+| `creation` (seamed) | the seam finds no registry; beta's open makes the file and exits 0; afterwards only the seam's entry |
+| `a_reader_while_the_file_is_replaced` | 300 replacements by `record_at` in a thread; meanwhile 9,945 to 38,000 reads a run, every one whole (Unix asserted; Windows printed); no temporary file left |
+| `malformed_and_incompatible` | not JSON, empty, version 2, an unknown member, an entry not a table: four opens at once each refused ("is left as it is"), the file byte for byte as it was, nothing else in the state directory |
+| `aliases_of_the_state_directory` (Unix) | the seam through `state-alias`, beta's open through `state`: one file, beta's entry lost. `ws resume --note` given the alias: the note in `state/notes`, kept; its registry entry lost. (No Windows junction alias in the reference: a gap against "linked state-directory aliases" on Windows, which the plan's T8 covers for 0.1.20) |
+| `a_note_and_an_open` | the seam records alpha while `ws resume --note n beta` runs whole (exit 0, "Note saved for beta"): the note there, beta's entry not. The seam claims beta's name for another directory meanwhile: `notes/<name>.txt` holds the note, and the registry gives that name to the other directory |
+
+**Measured** (writers started together, 10 rounds each, on WSL; illustrations of how often, not
+a rate: the counts depend on the run's conditions):
+
+| Runs | 2 at once: exited 0, not in the file afterwards | 4 at once: the same | Gave up ("kept being changed") |
+|---|---|---|---|
+| Released 0.1.19 and this tree's debug binary, one test thread (seven runs: five by the harness's author, one in checking it, one by the reviewer) | 1 to 5 of 20 | 9 to 19 of 38 to 40 | 0 to 2 |
+| This tree's debug binary, the default parallel test threads (the reviewer's run) | 8 and 5 of 20 | 22 of 39 and 22 of 40 | not given |
+
+(Each row counts both measured cases: into a registry of one entry, and into none.)
+
+The existing measurement, run unchanged (`registry rust_writers_at_the_same_moment`): 2 at once,
+12 of 40 lost; 4 at once, 22 of 58 lost, 2 gave up. In line with 2.4b's.
+
+**Found, not predicted: a busy writer starves 0.1.19's writer.** In
+`a_reader_while_the_file_is_replaced`, `ws open --cd -- alpha` started one after another while
+`record_at` replaced the file 300 times: with one test thread 51 to 61 of 56 to 68 gave up
+after three looks ("kept being changed"), in one released run all 60; with parallel threads
+(the reviewer's run) 25 of 38. It fails safe (status 1, the file untouched, nothing opened).
+With the lock (the plan's D), writers that lock wait their turn instead, and only a writer
+that does not lock can still make the look fail; polling is not fair, so T7's busy writer
+pauses between takes.
+
+**On Windows (CI).** CI's `rust (windows-latest)` job ran the harness with this PR (`a449b037`,
+run 50166605748): `an_existing_entry_updated`, `a_note_and_an_open`,
+`malformed_and_incompatible`, `the_seam_writes_what_record_at_writes`,
+`two_claims_for_one_name`, `creation`, `independent_entries` and
+`a_reader_while_the_file_is_replaced` passed: 8 tests, the alias case being Unix-only. So
+every seamed loss, the name taken over, the note under another directory's name and the
+refusals of a malformed registry hold on Windows too. CI starts this tree's binary
+(`WS_RACE_REFERENCE_BIN` is not set there), not the released 0.1.19, so the Windows digest in
+the file is not exercised. The reader case's Windows counts are printed only, and CI's log
+does not show a passing test's output: they are not measured. Network file systems: excluded.
+
+Checks on the file: 9 of 9 passed with the released 0.1.19 and with this tree's binary, one
+thread and the default; clippy clean for Linux and `x86_64-pc-windows-msvc`; `cargo fmt` clean.
+`World`'s own `Drop` removes each world when its case ends, as in every World-based test; the
+one removal the file adds is of its own world's `workspaces.json` between measured rounds.
+
+### Independent review
+
+One independent reviewer, read-only, given the owner's requirements and the code (not the
+author's conclusions), at `a449b037`. It checked the citations, the release inputs
+(`1c2c8fc7..a449b037`, `ws-v0.1.19..1c2c8fc7`, `43660d39..1c2c8fc7`: none changed), the seam
+against `record_also_at` and `atomic_write_if` (faithful), the isolation of every start, and
+public content (nothing private). It ran the harness (released, one thread: 9 passed; this
+tree's, parallel: 9 passed), clippy for both targets and `rustfmt`, fetched Microsoft's
+`LockFileEx` page, and ran a probe of its own (a second handle, a linked directory and an
+unnormalised path would block; `O_NOFOLLOW | O_CREAT` on a link or a dangling link fails with
+`ELOOP` and makes nothing; a lock file moved away while held lets a new one be locked, and
+`lstat` against `fstat` sees it). Verdict: the design sound for local Linux and Windows file
+systems and the reference establishing what it claims, with one must-fix in the plan.
+
+| Finding | Resolution |
+|---|---|
+| **Must fix** (M1): the 0.1.20 acceptance ("every existing suite unchanged") cannot be met: the lock file appears in every world's observed state, so every frozen `open`/`resume` record would differ, and `registry.rs`'s and the harness's listings would fail; the guard parameter would also change `record_at`'s signature | the plan's I now names the change: the comparison leaves out exactly `state/workspaces.lock` while it is empty, at one point (`World::seen_of`, through which both references observe), held by a test to be the only exclusion, a new owner decision (J11); the assertions that change are listed (completed at the second look: `registry.rs:524-527` and the harness's busy writer); `record_at` and `record_also_at` stay as wrappers that take the guard and refuse a file not named `workspaces.json` (B); the acceptance and this section reworded |
+| S1: the error table said a network mount without locking is refused; a Linux NFS `nolock` mount locks locally and cannot be detected; on NFS `flock` is emulated with byte-range locks | the table corrected (a row for the undetectable case, `nolock` and `local_lock=flock` or `all`); B and H state only what flock(2) and nfs(5) document, and say that a second take or another descriptor's close within one process on NFS is undocumented and unverified (J10); C's one open per take is a precaution. (The first review's statement that a second take succeeds and any close releases was withdrawn by the reviewer at its second look: Linux makes the open file an `flock` lock's owner) |
+| S2: Windows endpoint protection can hold a just-closed lock file, which "refuse at once" would turn into spurious refusals | errors 5 and 32 on opening are retried within the bound, as `rename_over` retries them |
+| S3: polling is not fair; T7's "none gives up" could be flaky | fairness said in D; T7's busy writer pauses between takes and finishes well inside the bound |
+| S4: T6's "failure" (a refused registry) is refused at `validate`, before the lock | T6 uses failures inside the critical section; T4 says `ws open` refuses before the lock and `--note` after it |
+| S5: the measured ranges depend on the run's conditions (parallel threads lose more) | the conditions given per row, with the reviewer's parallel counts; called illustrations, not a rate (here and in the plan's A) |
+| S6: a placeholder about CI; CI runs this tree's binary, not the released one | filled in (8 tests passed on the Windows runner) and said |
+| S7: moving the picked row's `still` inside the lock changes the executor's order | E says how (`still` passed through `carry_out` to `Effects::record`, asked after the lock is taken) and that `open_plan.rs`'s order changes |
+| S8: forms 2 and 3 need two directories with one session name (a 24-bit hash collision under one label, or an entry `ws` did not write) | said in the plan's A |
+| Nits: the guard should give the registry's path; Windows "access denied" for a directory at the lock's path; `O_NOCTTY` and read-write access; D's re-open against "never recreate"; the quoted Microsoft sentence; "scripts/ws" holds non-Python files; "one by me"; no Windows junction alias in the reference | all taken: B (the path from the guard), D's table, C, D check 1, B's quotation, the bridge row, the measured table, the alias row (a gap said, T8 for 0.1.20) |
+
+**The second look** (the same reviewer, at `a5429c22`, read-only): M1 and S2 to S8 resolved,
+every new citation accurate, the Windows CI paragraph verified against the run's log (8 passed,
+0 failed). No must-fix left. Two should-fixes, taken: the NFS statements of S1 corrected to what
+flock(2) and nfs(5) document (the reviewer withdrew its own first wording, about 80% confident
+from the kernel's ownership of an `flock` lock, with no experiment); M1's list of changed
+assertions completed (`registry.rs:524-527`, the harness's busy writer). Nits, taken: one
+exclusion point (`seen_of`) instead of two; on Windows a 5 looks at the path before retrying, so
+a directory there is refused at once; T6's malformed case refuses at the re-read, and its
+unwritable directory has its lock file made beforehand; the wrappers refuse a file not named
+`workspaces.json`. Verdict: sound with should-fixes, now taken.
+
+## Stage 2.6d: the design accepted by the owner (2026-12-18)
+
+The owner accepted the design and the reference evidence of #252 at `ad91f54f`, subject to
+amendments, and decided J1 to J11 (the plan's 2.6d, section L, where each is written into the
+section it changes). In short: the 10 s bound and 25 ms poll; the permanent, empty
+`workspaces.lock` beside the registry; fail closed, with no bypass, permanent errors told apart
+from contention; J4 to J8 as recommended; 0.1.20 with its separate gates; local file systems
+the supported target, each host's resolved state directory verified before deployment; and J11
+amended: `World::seen_of` stays complete and unfiltered, the exclusion of an empty ordinary
+`state/workspaces.lock` is made only where a run is compared with a frozen record (not, as the
+review's resolution above first put it, in `seen_of`), and the lock file is tested on its own.
+The other amendments: note and registry persistence documented as two separate operations;
+compatibility with 0.1.19 defined as sequential interoperability, with a deployment
+precondition on older writers in flight; the state directory checked by file-system identity
+(`core::owned::Identity`), not only path strings; and the crash guarantees separating the
+process ending from power loss, with nothing claimed beyond what the file system provides.
