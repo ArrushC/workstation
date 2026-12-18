@@ -23,8 +23,10 @@
 //! paused, to `registry::record_at`'s bytes and answers.
 //!
 //! **The binary.** `program()`: the released 0.1.19 named by `WS_RACE_REFERENCE_BIN` (its
-//! SHA-256 checked against the release's), else this tree's `ws`, whose release inputs are
-//! those of `ws-v0.1.19`.
+//! SHA-256 checked against the release's), else this tree's `ws`. From 0.1.20 this tree's
+//! takes the registry's lock (`workspace/lock.rs`) and leaves its lock file beside the
+//! registry, which the state listings here expect of it and not of 0.1.19; the seam takes
+//! no lock, so what a seamed case holds of a writer that does not lock stays true with either.
 //!
 //! **What is held and what is printed.** A seamed case holds the loss it makes: that stays
 //! true of any writer that takes no lock, whatever 0.1.20 does. A measurement prints its
@@ -78,6 +80,8 @@ const KEPT_CHANGING: &str = "kept being changed";
 const TAKEN: &str = "already recorded for another directory";
 /// What 0.1.19 says of a registry it does not rewrite.
 const LEFT: &str = "is left as it is";
+/// The registry's lock file, which 0.1.20 makes beside the registry and 0.1.19 does not.
+const LOCK_FILE: &str = "workspaces.lock";
 
 /// The projects every world has, under `home/projects`.
 const PROJECTS: [&str; 6] = ["alpha", "beta", "p0", "p1", "p2", "p3"];
@@ -141,6 +145,19 @@ fn program() -> PathBuf {
             path
         })
         .clone()
+}
+
+/// A state directory's listing as the program under test leaves it: `names`, and with this
+/// tree's `ws` (0.1.20 and later, which locks) the registry's lock file too; the released
+/// 0.1.19 makes none. (Its one user, the aliases case, is Unix's.)
+#[cfg_attr(not(unix), allow(dead_code))]
+fn as_left_by_the_program(names: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+    if std::env::var_os("WS_RACE_REFERENCE_BIN").is_none() {
+        names.push(LOCK_FILE.to_string());
+        names.sort();
+    }
+    names
 }
 
 // --- worlds and the processes started in them ---------------------------------------------
@@ -593,11 +610,13 @@ fn the_seam_writes_what_record_at_writes() {
             fs::read_bytes(&ours).unwrap(),
             "{what}: the seam's file is not record_at's"
         );
-        assert_eq!(
-            listing(theirs.parent().unwrap()),
-            listing(ours.parent().unwrap()),
-            "{what}"
-        );
+        // (`record_at` takes the registry's lock from 0.1.20, and the seam takes none: its
+        // lock file is left out of the comparison, and nothing else.)
+        let theirs_listed: Vec<String> = listing(theirs.parent().unwrap())
+            .into_iter()
+            .filter(|name| name != LOCK_FILE)
+            .collect();
+        assert_eq!(theirs_listed, listing(ours.parent().unwrap()), "{what}");
         say(
             CASE,
             format!(
@@ -1015,6 +1034,10 @@ fn a_reader_while_the_file_is_replaced() {
                     Err(why) if why.contains(KEPT_CHANGING) => gave_up += 1,
                     Err(why) => failed.push(why),
                 }
+                // A pause outside the registry's lock (which `record_at` takes from 0.1.20)
+                // between takes: polling is not a queue, and a writer that took it again at
+                // once could keep a waiting `ws` to its bound (plan 2.6d, D, fairness).
+                std::thread::sleep(Duration::from_millis(5));
             }
             (written, gave_up, failed)
         });
@@ -1189,7 +1212,10 @@ fn aliases_of_the_state_directory() {
     let after = whole(&real_file);
     assert_eq!(after.path_of(&beta), None, "beta's entry is there");
     assert_eq!(after.path_of(&x.0), Some(Some(x.1.as_str())));
-    assert_eq!(listing(&state), ["workspaces.json"]);
+    assert_eq!(
+        listing(&state),
+        as_left_by_the_program(&["workspaces.json"])
+    );
     assert!(
         std::fs::symlink_metadata(&alias)
             .unwrap()
@@ -1226,7 +1252,10 @@ fn aliases_of_the_state_directory() {
     assert_eq!(std::fs::read_to_string(&note).unwrap(), "a note");
     let after = whole(&real_file);
     assert_eq!(after.path_of(&beta), None, "beta's entry is there");
-    assert_eq!(listing(&state), ["notes", "workspaces.json"]);
+    assert_eq!(
+        listing(&state),
+        as_left_by_the_program(&["notes", "workspaces.json"])
+    );
     assert!(temporaries(&state).is_empty());
     no_python(&world);
     say(

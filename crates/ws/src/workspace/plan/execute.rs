@@ -15,16 +15,28 @@
 //! again where that can be done (`still_a_directory`, and for sessions a fresh query).
 //! That narrows the gap between deciding and doing; it does not close it, and nothing
 //! here says it does.
+//!
+//! The registry's transaction (`Effects::record`) is the one step made under the registry's
+//! lock (`workspace::lock`, stage 2.6d): taken there, and let go before it returns. Inside
+//! it, before the registry is read, the directory and the caller's own question (`still`:
+//! for a picked row, that it is still the directory listed) are asked again; what holds
+//! sessions is asked before it, and nothing is started, typed, attached to or handed back
+//! until it has returned.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
 use super::{Already, Directory, Entry, HcAttach, HcCreate, Inner, Plan, Tab, ZellijCreate};
-use crate::core::{handback, process, term};
+use crate::core::{handback, process, term, time};
 use crate::workspace::json::{self, Json};
+use crate::workspace::lock;
 use crate::workspace::registry::{self, Registry};
 use crate::workspace::sessions::{self, Live, Mux};
+
+/// The caller's own question, asked again from inside the registry's transaction: `Err`
+/// refuses the open there, said, with nothing done.
+pub type Still<'a> = &'a mut dyn FnMut() -> Result<(), String>;
 
 /// The one door to the world. Each method is one effect or one read-only look.
 pub trait Effects {
@@ -32,14 +44,19 @@ pub trait Effects {
     fn say(&mut self, line: &str);
     /// `ws: <line>` on standard error: something was stopped.
     fn fail(&mut self, line: &str);
-    /// Record the workspace in the registry: the whole transaction (`registry::record`).
-    /// `also` is other text established to be this same directory; `free` is asked
-    /// about the registry on every read the writer makes.
+    /// Record the workspace in the registry: the whole transaction, under the registry's
+    /// lock (`lock::take` in the state directory, then `registry::write`). With the lock
+    /// held and before the registry is read, `still_a_directory(directory)` and `still` are
+    /// asked again; either failing is the refusal (`no_longer_a_directory` for the first).
+    /// `also` is other text established to be this same directory; `free` is asked about
+    /// the registry on every read the writer makes. The lock is let go before this returns.
     fn record(
         &mut self,
         session: &str,
         path: &str,
         also: &[String],
+        directory: &Path,
+        still: Still<'_>,
         free: &dyn Fn(Option<&Registry>) -> Result<(), String>,
     ) -> Result<(), String>;
     /// Hand a `cd` back to the calling shell.
@@ -78,15 +95,21 @@ pub struct Captured {
 /// What `carry_out` came to: the exit status.
 pub type Outcome = i32;
 
-/// Carry out a plan. Returns the exit status.
+/// Carry out a plan, with nothing of the caller's own to ask again. Returns the exit status.
 pub fn carry_out(plan: Plan, effects: &mut dyn Effects) -> Outcome {
+    carry_out_with(plan, &mut || Ok(()), effects)
+}
+
+/// Carry out a plan; `still` is the caller's own question (`open::open_project`'s), asked
+/// again from inside the registry's transaction. Returns the exit status.
+pub fn carry_out_with(plan: Plan, still: Still<'_>, effects: &mut dyn Effects) -> Outcome {
     match plan.0 {
-        Inner::Directory(plan) => directory(plan, effects),
-        Inner::Tab(plan) => tab(plan, effects),
-        Inner::Already(plan) => already(plan, effects),
-        Inner::HcCreate(plan) => hc_create(plan, effects),
-        Inner::HcAttach(plan) => hc_attach(plan, effects),
-        Inner::ZellijCreate(plan) => zellij_create(plan, effects),
+        Inner::Directory(plan) => directory(plan, still, effects),
+        Inner::Tab(plan) => tab(plan, still, effects),
+        Inner::Already(plan) => already(plan, still, effects),
+        Inner::HcCreate(plan) => hc_create(plan, still, effects),
+        Inner::HcAttach(plan) => hc_attach(plan, still, effects),
+        Inner::ZellijCreate(plan) => zellij_create(plan, still, effects),
         Inner::ZellijAttach(plan) => zellij_existing(
             &plan.entry,
             &plan.path,
@@ -94,6 +117,7 @@ pub fn carry_out(plan: Plan, effects: &mut dyn Effects) -> Outcome {
             plan.editor.as_deref(),
             plan.inside,
             "running",
+            still,
             effects,
         ),
         Inner::ZellijResurrect(plan) => zellij_existing(
@@ -103,6 +127,7 @@ pub fn carry_out(plan: Plan, effects: &mut dyn Effects) -> Outcome {
             plan.editor.as_deref(),
             plan.inside,
             "exited",
+            still,
             effects,
         ),
     }
@@ -111,10 +136,19 @@ pub fn carry_out(plan: Plan, effects: &mut dyn Effects) -> Outcome {
 /// The registry: the first thing that is changed, for every kind, after what the plan
 /// rests on has been looked at once more (the directory is still one; the session is
 /// still what it was), and before anything else is done: an open that cannot be recorded
-/// does nothing else. `false`: it was said, and nothing more is to be done.
-fn record(entry: &Entry, effects: &mut dyn Effects) -> bool {
+/// does nothing else. Under the registry's lock the directory (`directory`) and `still`
+/// are asked once more before the registry is read. `false`: it was said, and nothing
+/// more is to be done.
+fn record(entry: &Entry, directory: &Path, still: Still<'_>, effects: &mut dyn Effects) -> bool {
     let free = |registry: Option<&Registry>| entry.free_in(registry);
-    match effects.record(&entry.session, &entry.path, &entry.also, &free) {
+    match effects.record(
+        &entry.session,
+        &entry.path,
+        &entry.also,
+        directory,
+        still,
+        &free,
+    ) {
         Ok(()) => true,
         Err(why) => {
             effects.fail(&why);
@@ -123,19 +157,24 @@ fn record(entry: &Entry, effects: &mut dyn Effects) -> bool {
     }
 }
 
-fn gone(path: &Path, effects: &mut dyn Effects) -> Outcome {
-    effects.fail(&format!(
+/// What is said when the directory an open rests on is no longer one.
+pub fn no_longer_a_directory(path: &Path) -> String {
+    format!(
         "{} was a directory a moment ago and is not one now. Nothing was recorded or done",
         path.display()
-    ));
+    )
+}
+
+fn gone(path: &Path, effects: &mut dyn Effects) -> Outcome {
+    effects.fail(&no_longer_a_directory(path));
     1
 }
 
-fn directory(plan: Directory, effects: &mut dyn Effects) -> Outcome {
+fn directory(plan: Directory, still: Still<'_>, effects: &mut dyn Effects) -> Outcome {
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
     }
-    if !record(&plan.entry, effects) {
+    if !record(&plan.entry, &plan.path, still, effects) {
         return 1;
     }
     let path = &plan.entry.path;
@@ -188,11 +227,11 @@ fn unrun(task: &str, why: &str) -> String {
     )
 }
 
-fn tab(plan: Tab, effects: &mut dyn Effects) -> Outcome {
+fn tab(plan: Tab, still: Still<'_>, effects: &mut dyn Effects) -> Outcome {
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
     }
-    if !record(&plan.entry, effects) {
+    if !record(&plan.entry, &plan.path, still, effects) {
         return 1;
     }
     if let Some(task) = &plan.unrun {
@@ -201,14 +240,14 @@ fn tab(plan: Tab, effects: &mut dyn Effects) -> Outcome {
     effects.run(&plan.argv, None, &[])
 }
 
-fn already(plan: Already, effects: &mut dyn Effects) -> Outcome {
+fn already(plan: Already, still: Still<'_>, effects: &mut dyn Effects) -> Outcome {
     // (What is live is not asked again: this terminal being the session is this
     // process's own environment, which does not change under it.)
     let path = Path::new(&plan.entry.path);
     if !effects.still_a_directory(path) {
         return gone(path, effects);
     }
-    if !record(&plan.entry, effects) {
+    if !record(&plan.entry, path, still, effects) {
         return 1;
     }
     effects.say(&plan.line);
@@ -312,7 +351,7 @@ const CREATE_SECONDS: u64 = 30;
 /// more cautious than it need be, never less.
 pub const TIMED_OUT: i32 = 124;
 
-fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
+fn hc_create(plan: HcCreate, still: Still<'_>, effects: &mut dyn Effects) -> Outcome {
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
     }
@@ -335,7 +374,7 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
             return 1;
         }
     };
-    if !record(&plan.entry, effects) {
+    if !record(&plan.entry, &plan.path, still, effects) {
         return 1;
     }
     for note in &plan.notes {
@@ -453,7 +492,7 @@ fn hc_create(plan: HcCreate, effects: &mut dyn Effects) -> Outcome {
     )
 }
 
-fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
+fn hc_attach(plan: HcAttach, still: Still<'_>, effects: &mut dyn Effects) -> Outcome {
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
     }
@@ -494,7 +533,7 @@ fn hc_attach(plan: HcAttach, effects: &mut dyn Effects) -> Outcome {
             return 1;
         }
     }
-    if !record(&plan.entry, effects) {
+    if !record(&plan.entry, &plan.path, still, effects) {
         return 1;
     }
     for note in &plan.notes {
@@ -520,7 +559,7 @@ fn editor_env(editor: Option<&str>) -> Vec<(String, String)> {
     }
 }
 
-fn zellij_create(plan: ZellijCreate, effects: &mut dyn Effects) -> Outcome {
+fn zellij_create(plan: ZellijCreate, still: Still<'_>, effects: &mut dyn Effects) -> Outcome {
     if !effects.still_a_directory(&plan.path) {
         return gone(&plan.path, effects);
     }
@@ -543,7 +582,7 @@ fn zellij_create(plan: ZellijCreate, effects: &mut dyn Effects) -> Outcome {
             return 1;
         }
     }
-    if !record(&plan.entry, effects) {
+    if !record(&plan.entry, &plan.path, still, effects) {
         return 1;
     }
     if let Some((file, text)) = &plan.generated
@@ -619,6 +658,7 @@ fn zellij_create(plan: ZellijCreate, effects: &mut dyn Effects) -> Outcome {
 /// Attach to a running session, or resurrect an exited one: the same command to zellij
 /// (it decides which from what the session is), and nothing else. `was` is the state
 /// the plan was made for.
+#[allow(clippy::too_many_arguments)]
 fn zellij_existing(
     entry: &Entry,
     path: &Path,
@@ -626,6 +666,7 @@ fn zellij_existing(
     editor: Option<&str>,
     inside: bool,
     was: &str,
+    still: Still<'_>,
     effects: &mut dyn Effects,
 ) -> Outcome {
     if !effects.still_a_directory(path) {
@@ -651,7 +692,7 @@ fn zellij_existing(
             return 1;
         }
     }
-    if !record(entry, effects) {
+    if !record(entry, path, still, effects) {
         return 1;
     }
     for note in notes {
@@ -696,9 +737,30 @@ impl Effects for Host {
         session: &str,
         path: &str,
         also: &[String],
+        directory: &Path,
+        still: Still<'_>,
         free: &dyn Fn(Option<&Registry>) -> Result<(), String>,
     ) -> Result<(), String> {
-        registry::record(session, path, also, free)
+        let state = crate::core::paths::state_dir().map_err(|error| error.to_string())?;
+        // Held until this returns: nothing is started, typed, attached to or handed back
+        // while it is.
+        let guard = lock::take(&state)?;
+        // With the lock held and before the registry is read: what the open rests on.
+        if !self.still_a_directory(directory) {
+            return Err(no_longer_a_directory(directory));
+        }
+        still()?;
+        let written = registry::write(
+            &guard,
+            session,
+            path,
+            also,
+            &time::now_iso(),
+            free,
+            &mut |_| {},
+        );
+        drop(guard);
+        written
     }
 
     fn hand_back_cd(&mut self, directory: &str) -> Result<(), String> {

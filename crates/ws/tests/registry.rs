@@ -146,9 +146,10 @@ fn every_transaction_leaves_the_pythons_bytes_and_every_refusal_leaves_the_file(
             }
             other => panic!("{name}: {other}"),
         }
+        // (And the registry's lock file, from 0.1.20: made by the writer, and never removed.)
         assert_eq!(
             left_in(file.parent().unwrap()),
-            ["workspaces.json"],
+            ["workspaces.json", "workspaces.lock"],
             "{name}: something else was left"
         );
     }
@@ -178,7 +179,10 @@ fn what_is_there_is_read_whole_or_not_rewritten() {
         );
         assert!(registry::load(&file).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), content, "it was changed");
-        assert_eq!(left_in(file.parent().unwrap()), ["workspaces.json"]);
+        assert_eq!(
+            left_in(file.parent().unwrap()),
+            ["workspaces.json", "workspaces.lock"]
+        );
     };
     refused(b"", "empty");
     refused(b"   \n", "not JSON");
@@ -410,7 +414,10 @@ fn a_writer_that_arrives_before_the_replacement_is_seen_and_merged_with() {
         ["seed-000000", "other-1", "alpha-0a1b2c"],
         "the other writer's entry is kept"
     );
-    assert_eq!(left_in(file.parent().unwrap()), ["workspaces.json"]);
+    assert_eq!(
+        left_in(file.parent().unwrap()),
+        ["workspaces.json", "workspaces.lock"]
+    );
 
     // The same for a registry that was not there when this writer first looked.
     let (_world, file) = scratch("merge-absent");
@@ -480,7 +487,10 @@ fn a_precondition_is_asked_again_of_the_registry_as_it_is_when_written() {
         without_alpha,
         "the entry was written back"
     );
-    assert_eq!(left_in(file.parent().unwrap()), ["workspaces.json"]);
+    assert_eq!(
+        left_in(file.parent().unwrap()),
+        ["workspaces.json", "workspaces.lock"]
+    );
 }
 
 #[test]
@@ -523,7 +533,11 @@ fn a_registry_that_keeps_changing_is_not_replaced_unseen() {
     );
     assert_eq!(
         left_in(file.parent().unwrap()),
-        [".workspaces.json.ws-tmp-4194304", "workspaces.json"]
+        [
+            ".workspaces.json.ws-tmp-4194304",
+            "workspaces.json",
+            "workspaces.lock"
+        ]
     );
     assert_eq!(std::fs::read(&foreign).unwrap(), b"another writer's");
 
@@ -627,13 +641,12 @@ fn after_a_round(file: &Path) -> (Vec<String>, usize) {
 }
 
 /// Rust writers started in the same instant, each a process. Held: the file is always
-/// whole, the entry that was there stays, no temporary file is left, and nothing is in
-/// the file that no writer wrote. NOT held, because it is not true: that every writer's
-/// entry is there. Writers that start together prepare together and look together, each
-/// sees the file unchanged, and the last rename wins: the count is printed, and it is
-/// large (more than half, measured). That is the limit of looking without a lock, and it
-/// is stated in `registry.rs`; the case the look does catch (a writer arriving while
-/// this one works) is held exactly by the two tests above.
+/// whole, the entry that was there stays, no temporary file is left, nothing is in the file
+/// that no writer wrote, and (from 0.1.20, stage 2.6d) every writer records and every
+/// writer's entry is there: each takes the registry's lock for its whole transaction, so
+/// they no longer prepare and look together. Until 0.1.19 that last part was not true, and
+/// this test printed the count instead (more than half lost, measured; the evidence keeps
+/// those counts, and `registry_race_reference.rs` keeps a writer that does not lock).
 #[test]
 fn rust_writers_at_the_same_moment() {
     for (at_once, rounds) in [(2, 20), (4, 15)] {
@@ -672,10 +685,15 @@ fn rust_writers(at_once: usize, rounds: usize) {
     }
     println!(
         "registry: {at_once} Rust writers at once, {rounds} rounds: {recorded} said recorded, \
-         {lost} of those not there afterwards (started in the same instant, they look at \
-         the same instant), {gave_up} gave up after three tries"
+         {lost} of those not there afterwards, {gave_up} gave up after three tries"
     );
-    assert!(recorded > 0);
+    assert_eq!(
+        recorded,
+        at_once * rounds,
+        "every writer records under the lock"
+    );
+    assert_eq!(lost, 0, "an entry said recorded is not there");
+    assert_eq!(gave_up, 0, "a writer gave up");
 }
 
 /// The boundary for a Windows path's identity, as text (the same on every system).

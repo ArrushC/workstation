@@ -106,6 +106,40 @@ jobs:
       # Every test binary runs even when one fails: a Windows failure is seen whole, not
       # one binary a push.
       - run: cargo test --workspace --locked --no-fail-fast
+      # The released ws 0.1.19, for the tests held against a release (stage 2.6d): the
+      # registry lock's sequential interoperability with 0.1.19 (tests/registry_lock.rs, T15)
+      # and the 0.1.19 race reference run with the release (tests/registry_race_reference.rs).
+      # The archive is checked here against its SHA-256 as released; each test checks the
+      # binary's own. Only those two test binaries are given it, in a step of their own: the
+      # run above holds this tree's binary.
+      - name: The released ws 0.1.19 (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/ArrushC/workstation/releases/download/ws-v0.1.19/ws-0.1.19-x86_64-unknown-linux-musl.tar.gz" -o "$RUNNER_TEMP/ws-0.1.19.tar.gz"
+          echo "430ff75a8cb27d39792d872737eb14095963746bb7a8618d3c7c1324c4c294e5  $RUNNER_TEMP/ws-0.1.19.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/ws-0.1.19"
+          tar -xzf "$RUNNER_TEMP/ws-0.1.19.tar.gz" -C "$RUNNER_TEMP/ws-0.1.19"
+          test -x "$RUNNER_TEMP/ws-0.1.19/ws"
+          echo "WS_0119_RELEASED=$RUNNER_TEMP/ws-0.1.19/ws" >> "$GITHUB_ENV"
+      - name: The released ws 0.1.19 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'ws-0.1.19.zip'
+          Invoke-WebRequest -Uri 'https://github.com/ArrushC/workstation/releases/download/ws-v0.1.19/ws-0.1.19-x86_64-pc-windows-msvc.zip' -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($hash -ne 'd873143e46fec51c1582c5d9fa000fa2eed34768ddf47b412e92656cb5877828') { throw "ws 0.1.19's archive is $hash, not the release's" }
+          $dir = Join-Path $env:RUNNER_TEMP 'ws-0.1.19'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $exe = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter 'ws.exe')
+          if ($exe.Count -ne 1) { throw "ws 0.1.19's archive holds $($exe.Count) ws.exe" }
+          "WS_0119_RELEASED=$($exe[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: The tests held against the released ws 0.1.19
+        shell: bash
+        run: |
+          WS_RELEASED_0119="$WS_0119_RELEASED" WS_RACE_REFERENCE_BIN="$WS_0119_RELEASED" \
+            cargo test --locked -p ws --no-fail-fast --test registry_lock --test registry_race_reference -- --nocapture
       # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
       # binary just built: the Python has no copy of a native command, so the tests that run
       # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the

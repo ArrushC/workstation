@@ -1895,6 +1895,8 @@ fn observe(case: &Case) -> String {
         let body = match content {
             Content::Directory => String::new(),
             Content::Link(target) => format!("(a link to {target})\n"),
+            // (No record holds one: it differs from any.)
+            Content::Special(what) => format!("({what}, never read)\n"),
             Content::File(bytes) => exact(&hide(bytes)),
         };
         let path = String::from_utf8_lossy(&hide(path.as_bytes())).into_owned();

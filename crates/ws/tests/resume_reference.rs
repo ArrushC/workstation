@@ -1234,11 +1234,16 @@ fn note_registry_not_an_object(world: &World) {
 }
 
 /// The state directory cannot be written, its `notes` directory can: the note is saved,
-/// the registry is not (Unix).
+/// the registry is not (Unix). From 0.1.20 the registry's lock file is there already, as any
+/// earlier write of the registry leaves it (empty, and so not compared with the record):
+/// opening it needs no write permission on the directory, and without it a state directory
+/// that cannot be written refuses the lock file it cannot make, before the note (plan 2.6d,
+/// T6), which is not what this case is about.
 fn note_registry_unwritable(world: &World) {
     projects(world);
     mkdir(world, "state/notes");
     set_mode(world, "state/notes", 0o700);
+    world.write(worlds::LOCK_FILE, "");
     set_mode(world, "state", 0o500);
 }
 
@@ -1883,6 +1888,378 @@ fn state_of(world: &World) -> State {
     state
 }
 
+/// `state_of`, as a record frozen before 0.1.20 is compared with it: less the one exclusion
+/// of the owner's amended J11 (`worlds::left_out_of_frozen_records`: the registry's lock file,
+/// while it is an empty ordinary file at `state/workspaces.lock`), and nothing else.
+fn compared_state_of(world: &World) -> State {
+    worlds::as_frozen_records_saw_it(&state_of(world))
+}
+
+/// The one exclusion, as this file's comparison makes it: the lock file left out only while
+/// it is an empty ordinary file at `state/workspaces.lock`; with something in it, or a
+/// directory or (Unix) a link there, it is compared like anything else; nothing else is
+/// left out.
+#[test]
+fn the_lock_file_is_the_one_thing_the_records_are_not_compared_with() {
+    let world = World::build("lock-file", "compared", &|world: &World| {
+        world.write("state/workspaces.json", "{}\n");
+        world.write("state/notes/x.txt", "");
+    });
+    let lock = world.root.join("state").join("workspaces.lock");
+    assert_eq!(compared_state_of(&world), state_of(&world));
+    world.write(worlds::LOCK_FILE, "");
+    let mut all = state_of(&world);
+    assert!(all.contains_key(worlds::LOCK_FILE));
+    all.remove(worlds::LOCK_FILE);
+    assert_eq!(compared_state_of(&world), all);
+    world.write(worlds::LOCK_FILE, "x");
+    assert!(compared_state_of(&world).contains_key(worlds::LOCK_FILE));
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    assert!(compared_state_of(&world).contains_key("state/workspaces.lock/"));
+    std::fs::remove_dir(&lock).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("workspaces.json", &lock).unwrap();
+        assert!(compared_state_of(&world).contains_key(worlds::LOCK_FILE));
+        std::fs::remove_file(&lock).unwrap();
+    }
+}
+
+/// `World::list`'s rule (`worlds::listed_as`), given the facts each system gives, so that every
+/// rule is held on every system: only an ordinary file is ever listed (and read) as a file.
+/// The reparse attribute without std calling the entry a link (std calls such a file a file:
+/// a cloud placeholder, a deduplicated file, another product's tag) is never a file, nor a
+/// directory, whatever other attributes it has; a link (Unix; on Windows a symbolic link or a
+/// junction, whose attributes say reparse point too) is a link; a pipe, a socket or a device
+/// is special even if a file were also said; an ordinary file or directory is what it is.
+#[test]
+fn only_an_ordinary_file_is_listed_as_a_file() {
+    use worlds::{EntryFacts, Listed, listed_as};
+    const REPARSE: u32 = worlds::FILE_ATTRIBUTE_REPARSE_POINT;
+    // FILE_ATTRIBUTE_DIRECTORY, _ARCHIVE, _NORMAL, _SPARSE_FILE, _OFFLINE, _PINNED,
+    // _RECALL_ON_DATA_ACCESS.
+    const DIRECTORY: u32 = 0x10;
+    const ARCHIVE: u32 = 0x20;
+    const NORMAL: u32 = 0x80;
+    const SPARSE: u32 = 0x200;
+    const OFFLINE: u32 = 0x1000;
+    const PINNED: u32 = 0x0008_0000;
+    const RECALL: u32 = 0x0040_0000;
+    let file = EntryFacts {
+        is_file: true,
+        ..EntryFacts::default()
+    };
+    let directory = EntryFacts {
+        is_dir: true,
+        ..EntryFacts::default()
+    };
+    let link = EntryFacts {
+        is_symlink: true,
+        ..EntryFacts::default()
+    };
+
+    for attributes in [0, ARCHIVE, NORMAL, ARCHIVE | SPARSE] {
+        let facts = EntryFacts { attributes, ..file };
+        assert_eq!(listed_as(facts), Listed::File, "{facts:?}");
+    }
+    for attributes in [0, DIRECTORY] {
+        let facts = EntryFacts {
+            attributes,
+            ..directory
+        };
+        assert_eq!(listed_as(facts), Listed::Directory, "{facts:?}");
+    }
+    for attributes in [0, REPARSE | ARCHIVE, REPARSE | DIRECTORY] {
+        let facts = EntryFacts { attributes, ..link };
+        assert_eq!(listed_as(facts), Listed::Link, "{facts:?}");
+    }
+    let reparse = Listed::Special("a reparse point that is not a link");
+    for attributes in [
+        REPARSE,
+        REPARSE | ARCHIVE,
+        REPARSE | NORMAL,
+        REPARSE | ARCHIVE | SPARSE,
+        REPARSE | ARCHIVE | OFFLINE,
+        REPARSE | ARCHIVE | RECALL,
+        REPARSE | ARCHIVE | PINNED,
+    ] {
+        for facts in [
+            EntryFacts { attributes, ..file },
+            EntryFacts {
+                attributes: attributes | DIRECTORY,
+                ..directory
+            },
+            EntryFacts {
+                attributes,
+                ..EntryFacts::default()
+            },
+        ] {
+            assert_eq!(listed_as(facts), reparse, "{facts:?}");
+            assert_ne!(listed_as(facts), Listed::File, "{facts:?}");
+        }
+    }
+    for what in [
+        "a named pipe",
+        "a socket",
+        "a character device",
+        "a block device",
+    ] {
+        for facts in [
+            EntryFacts {
+                special: Some(what),
+                ..EntryFacts::default()
+            },
+            EntryFacts {
+                special: Some(what),
+                ..file
+            },
+        ] {
+            assert_eq!(listed_as(facts), Listed::Special(what), "{facts:?}");
+        }
+    }
+    assert_eq!(
+        listed_as(EntryFacts::default()),
+        Listed::Special("neither a file, a directory nor a link")
+    );
+
+    // And the facts this system gives of its own entries.
+    let world = World::build("lock-file", "facts", &|world: &World| {
+        world.write("state/workspaces.lock", "");
+    });
+    let of = |path: &Path| listed_as(EntryFacts::of(&std::fs::symlink_metadata(path).unwrap()));
+    let state = world.root.join("state");
+    assert_eq!(of(&state.join("workspaces.lock")), Listed::File);
+    assert_eq!(of(&state), Listed::Directory);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("workspaces.lock", state.join("a-link")).unwrap();
+        assert_eq!(of(&state.join("a-link")), Listed::Link);
+    }
+}
+
+/// Unix: a named pipe at the lock file's path is listed at once and never opened (a read of
+/// it would wait for a writer that never comes), as what it is, and is not the lock file the
+/// comparison with the records leaves out.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_at_the_lock_files_path_is_never_read_or_left_out() {
+    let world = World::build("lock-file", "pipe", &|world: &World| {
+        world.write("state/workspaces.json", "{}\n");
+    });
+    let lock = world.root.join("state").join("workspaces.lock");
+    let made = std::ffi::CString::new(lock.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path of this test's own.
+    assert_eq!(unsafe { libc::mkfifo(made.as_ptr(), 0o600) }, 0);
+    // Listed in a thread of its own, so that a listing that opened the pipe fails the test
+    // instead of waiting forever.
+    let root = world.root.clone();
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Another handle on the same world, never dropped: only `world` removes it.
+        let same = std::mem::ManuallyDrop::new(World { root });
+        let _ = said.send((state_of(&same), compared_state_of(&same)));
+    });
+    let (all, compared) = heard
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the listing did not end in 30 s: it opened the named pipe");
+    let pipe = Content::Special("a named pipe".to_string());
+    assert!(
+        matches!(all.get(worlds::LOCK_FILE), Some((content, _)) if *content == pipe),
+        "{all:?}"
+    );
+    assert!(!worlds::left_out_of_frozen_records(
+        worlds::LOCK_FILE,
+        &pipe
+    ));
+    assert_eq!(compared, all, "the pipe was left out");
+    std::fs::remove_file(&lock).unwrap();
+}
+
+/// Windows: a real reparse point that is not a link at the lock file's path (an empty file
+/// given a third-party reparse tag, `FSCTL_SET_REPARSE_POINT`) has the reparse attribute and
+/// is not what std calls a link (std calls it a file, which `World::list` used to open and
+/// read: with no filter for this tag that read would most likely have failed, while one a
+/// filter serves, such as a cloud placeholder or a deduplicated file, would have been read as
+/// its content, empty or not); it is listed as what it is, never read, and the comparison with the records
+/// does not leave it out. With its reparse point deleted again, it is the empty ordinary file
+/// that is left out. A tag that cannot be set fails the test: nothing here is skipped.
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_that_is_not_a_link_at_the_lock_files_path_is_never_read_or_left_out() {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn DeviceIoControl(
+            device: *mut std::ffi::c_void,
+            code: u32,
+            in_buffer: *const std::ffi::c_void,
+            in_size: u32,
+            out_buffer: *mut std::ffi::c_void,
+            out_size: u32,
+            returned: *mut u32,
+            overlapped: *mut std::ffi::c_void,
+        ) -> i32;
+    }
+
+    // CTL_CODE(FILE_DEVICE_FILE_SYSTEM (9), 41 and 43, METHOD_BUFFERED, FILE_ANY_ACCESS).
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const FSCTL_DELETE_REPARSE_POINT: u32 = 0x0009_00AC;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    // The tag: a valid third-party one. A reparse tag's high 16 bits are, from bit 31: M (a
+    // Microsoft tag), R (reserved), N (a name surrogate: what std calls a link), R (reserved;
+    // D in newer headers), then 12 reserved bits; all must be 0 for a non-Microsoft tag. The
+    // low 16 bits are the tag's value, where 0, 1 (and 2, `IO_REPARSE_TAG_RESERVED_RANGE` in
+    // newer headers) are reserved and invalid (`IsReparseTagValid`: no bit outside
+    // 0xF000FFFF, and above the reserved range). 0x00007357: M = 0, N = 0, the reserved bits
+    // 0, the value 0x7357; not a Microsoft tag (so no Microsoft filter handles it, and a
+    // REPARSE_GUID_DATA_BUFFER with a GUID is what such a tag is set with) and not a name
+    // surrogate (so std does not call it a link).
+    const TAG: u32 = 0x0000_7357;
+
+    /// `GUID`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+    /// A fixed GUID, this test's own: {73570001-2026-1218-8A5E-726570617273}.
+    const GUID: Guid = Guid {
+        data1: 0x7357_0001,
+        data2: 0x2026,
+        data3: 0x1218,
+        data4: [0x8a, 0x5e, 0x72, 0x65, 0x70, 0x61, 0x72, 0x73],
+    };
+    /// `REPARSE_GUID_DATA_BUFFER`, with eight bytes of data.
+    #[repr(C)]
+    struct ReparseGuidData {
+        tag: u32,
+        length: u16,
+        reserved: u16,
+        guid: Guid,
+        data: [u8; 8],
+    }
+    /// `REPARSE_GUID_DATA_BUFFER_HEADER_SIZE`: all of it before the data.
+    const HEADER: usize = std::mem::offset_of!(ReparseGuidData, data);
+    assert_eq!(HEADER, 24);
+
+    /// `code` asked of the file at `path`, opened as itself (never followed) with write
+    /// access, with the first `size` bytes of `buffer` as its input.
+    fn control(
+        path: &Path,
+        code: u32,
+        buffer: &ReparseGuidData,
+        size: usize,
+    ) -> std::io::Result<()> {
+        assert!(size <= std::mem::size_of::<ReparseGuidData>());
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        let mut returned = 0u32;
+        // SAFETY: a handle held open here; an input buffer of at least `size` bytes, read
+        // only; no output buffer; not overlapped, so the count returned is given a place.
+        let done = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle().cast(),
+                code,
+                std::ptr::from_ref(buffer).cast(),
+                size as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        if done == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    let world = World::build("lock-file", "reparse", &|world: &World| {
+        world.write("state/workspaces.json", "{}\n");
+        world.write("state/workspaces.lock", "");
+    });
+    let lock = world.root.join("state").join("workspaces.lock");
+    let set = ReparseGuidData {
+        tag: TAG,
+        length: 8,
+        reserved: 0,
+        guid: GUID,
+        data: *b"ws-test\0",
+    };
+    if let Err(error) = control(
+        &lock,
+        FSCTL_SET_REPARSE_POINT,
+        &set,
+        std::mem::size_of::<ReparseGuidData>(),
+    ) {
+        panic!(
+            "FSCTL_SET_REPARSE_POINT with the tag {TAG:#010x} on {} failed: {error}. The case \
+             this test holds could not be made, and it is not skipped",
+            lock.display()
+        );
+    }
+    let meta = std::fs::symlink_metadata(&lock).unwrap();
+    assert_ne!(
+        meta.file_attributes() & worlds::FILE_ATTRIBUTE_REPARSE_POINT,
+        0,
+        "{:#x}",
+        meta.file_attributes()
+    );
+    assert!(!meta.file_type().is_symlink(), "{meta:?}");
+    println!(
+        "a reparse point of the tag {TAG:#010x}: attributes {:#x}; std's is_file {}, is_dir {}, \
+         is_symlink {}",
+        meta.file_attributes(),
+        meta.file_type().is_file(),
+        meta.file_type().is_dir(),
+        meta.file_type().is_symlink()
+    );
+    let special = Content::Special("a reparse point that is not a link".to_string());
+    let all = state_of(&world);
+    assert!(
+        matches!(all.get(worlds::LOCK_FILE), Some((content, _)) if *content == special),
+        "{all:?}"
+    );
+    assert!(!worlds::left_out_of_frozen_records(
+        worlds::LOCK_FILE,
+        &special
+    ));
+    assert_eq!(
+        compared_state_of(&world),
+        all,
+        "the reparse point was left out"
+    );
+
+    let delete = ReparseGuidData { length: 0, ..set };
+    if let Err(error) = control(&lock, FSCTL_DELETE_REPARSE_POINT, &delete, HEADER) {
+        panic!(
+            "FSCTL_DELETE_REPARSE_POINT on {} failed: {error}",
+            lock.display()
+        );
+    }
+    let meta = std::fs::symlink_metadata(&lock).unwrap();
+    assert_eq!(
+        meta.file_attributes() & worlds::FILE_ATTRIBUTE_REPARSE_POINT,
+        0
+    );
+    let all = state_of(&world);
+    assert!(
+        matches!(all.get(worlds::LOCK_FILE), Some((Content::File(bytes), _)) if bytes.is_empty()),
+        "{all:?}"
+    );
+    assert!(!compared_state_of(&world).contains_key(worlds::LOCK_FILE));
+}
+
 /// Each stand-in's record of calls, the picker's rows, what the seam answered or did.
 fn records_of(world: &World) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
@@ -2350,7 +2727,7 @@ fn observe(case: &Case) -> String {
         if n > 0 {
             out.push_str(&format!("=== then: ws {}\n", shown_words(args)));
         }
-        let state = state_of(&world);
+        let state = compared_state_of(&world);
         let records = records_of(&world);
         let handed = hand_back(&world);
         let words = words(args, &world);
@@ -2370,7 +2747,7 @@ fn observe(case: &Case) -> String {
                 case.name
             );
         }
-        let after = state_of(&world);
+        let after = compared_state_of(&world);
         digits_of(&world, &mut known);
         let settle = |bytes: &[u8]| -> Vec<u8> {
             let rooted = world.rooted(bytes);
@@ -2434,6 +2811,8 @@ fn observe(case: &Case) -> String {
             let body = match content {
                 Content::Directory => String::new(),
                 Content::Link(target) => format!("(a link to {target})\n"),
+                // (No record holds one: it differs from any.)
+                Content::Special(what) => format!("({what}, never read)\n"),
                 Content::File(bytes) => exact(&settle(bytes)),
             };
             let path = String::from_utf8_lossy(&settle(path.as_bytes())).into_owned();

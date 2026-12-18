@@ -454,8 +454,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   junction) followed, being the person's own (the owner's decision on #248): where it resolves is
   the boundary, one leading nowhere refused, the note and the registry both written in that
   resolved directory, and before each write the configured one asked again whether it still
-  resolves there (`notes::persist`; a change between that question and the write is not seen,
-  as `notes.rs` documents); a partial outcome said, no rollback. Its own
+  leads there, by identity from 0.1.20 (`notes::persist`; a change between that question and the
+  write is not seen, as `notes.rs` documents); the note and the registry two separate writes
+  under one lock, never one atomic write; a partial outcome said, no rollback. Its own
   output keeps the Python's text-mode line endings (`records::show::lines`); what `open` prints
   stays `open`'s. Held to the Python's records (`resume_reference.rs`
   `the_binary_does_as_the_records_say`; frozen by digest, each beginning with its case's lines;
@@ -475,9 +476,18 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `sessions::query` is `Known` or `Unknown`, and unknown refuses. The registry
   (`workspace/registry.rs`, `json.rs`) is read whole or never rewritten (no rename, no repair;
   only an absent one is created), written in the Python's bytes, never takes a name over, and
-  looks again immediately before its rename (three tries, then it fails); it is not a lock, and
-  writers started in the same instant lose entries (measured; no Python writes the file since 2.6c,
-  and the lock is stage 2.6d's). herdr-core: a terminal is typed into and attached to only by its
+  looks again immediately before its rename (three tries, then it fails). From 0.1.20 (stage
+  2.6d) it is written only under its lock (`workspace/lock.rs`): `File::try_lock` on the
+  permanent, empty `workspaces.lock` in the established state directory, every 25 ms for at most
+  10 s, fail closed (no bypass; a permanent error refused at once), held by `registry::write`'s
+  guard across the whole read-modify-write (`ws open`'s `Host::record`; `--note`'s validation, note
+  and registry) and never while a program is started, a person asked or a `cd` handed back; the
+  state directory checked by identity (`owned::Identity`), not path strings; the lock file never
+  written, truncated, replaced or removed, and never made by a read-only path. Only cooperating
+  (0.1.20+) writers are excluded: 0.1.19 interoperates one after the other, not at the same
+  moment; the debug-only seams `WS_DEBUG_REGISTRY_HOLD` and `WS_DEBUG_REGISTRY_LOCK_MS` are not in
+  a release build. The frozen references compare without exactly an empty ordinary
+  `state/workspaces.lock` (J11), `World::seen_of` stays unfiltered. herdr-core: a terminal is typed into and attached to only by its
   address, never by its name (`hc run --json` always; the address from that answer, read
   strictly by `execute::made_terminal`, or the one `hc ls` gave and the second look saw again;
   no fallback to the name), and a line is typed only where herdr-core's own `config.toml` sets

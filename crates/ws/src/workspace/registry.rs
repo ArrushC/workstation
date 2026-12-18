@@ -1,46 +1,58 @@
 //! The workspace registry (`workspaces.json` in the state directory): which session name
 //! was opened for which directory, and when.
 //!
-//! The Python reads and writes the same file and will go on doing so (`ws resume`, and
-//! any shell that still runs `ws.py`), so the format is its format, byte for byte:
-//! `{"version": 1, "workspaces": {<session>: {"path": …, "opened": …}}}` as
-//! `json.dumps(doc, indent=1) + "\n"` writes it (`json.rs`), the time in UTC to the second.
+//! The format is the Python's, byte for byte (it read and wrote this file until stage 2.6c,
+//! and a `ws` of 0.1.19 or older still does): `{"version": 1, "workspaces": {<session>:
+//! {"path": …, "opened": …}}}` as `json.dumps(doc, indent=1) + "\n"` writes it (`json.rs`),
+//! the time in UTC to the second.
 //!
-//! What this writer does that the Python's does not (the owner's decisions H4, H6, H10):
+//! What this writer does (the owner's decisions H4, H6, H10, and stage 2.6d's):
 //!
+//! - **It writes only under the registry's lock** (`lock.rs`, from 0.1.20). `write` is given
+//!   the lock held and takes the file from the directory locked, so a lock taken for one
+//!   state directory cannot write another's, and nothing in this module writes the file
+//!   without one (`record_at` and `record_also_at` take it themselves). The lock is held for
+//!   the whole transaction: the read, the caller's checks, the change, the temporary file and
+//!   the rename. Two `ws` that both lock no longer lose each other's update: the second waits,
+//!   then reads what the first wrote.
 //! - **It rewrites only a file it has read whole.** A registry that is damaged, empty, of
 //!   another version, of a shape it does not know, with a name written twice, with an
 //!   entry that is not a table, with text or a number it cannot carry: left exactly as it
 //!   is, and the open refused with what is wrong. Nothing is renamed, kept aside, repaired
 //!   or recreated. Only a registry that is not there is created.
 //! - **It never takes an entry over.** A name already recorded for another directory is a
-//!   refusal, whether that directory is there or not.
+//!   refusal, whether that directory is there or not; under the lock this holds across
+//!   writers too, since a competing claim is read before this one is decided.
 //! - **It looks again before it replaces.** The file's fingerprint is taken when it is
 //!   read; the replacement is prepared and written to a temporary file; and immediately
-//!   before the rename the file is fingerprinted again. If it changed, everything is done
-//!   again from a fresh read (the caller's checks included), at most three times in all;
-//!   then it fails. It never replaces a file it has not just seen unchanged.
+//!   before the rename the file is fingerprinted again, and the lock asked again (its file
+//!   still the one held, the state directory still the one established: `Guard::still`).
+//!   If the file changed, everything is done again from a fresh read (the caller's checks
+//!   included), at most three times in all; then it fails. If the lock's look fails, it
+//!   fails at once. It never replaces a file it has not just seen unchanged.
 //!
-//! What it does not do: it is not a lock. Between that last look and the rename another
-//! writer can still replace the file, and its entry is then lost; and nothing here
-//! protects two Python writers from each other. Lost updates are narrowed, not ended.
+//! What the lock does not cover: a writer that does not take it. A `ws` of 0.1.19 or older,
+//! an editor, a restore: the look still catches one that writes before it (the transaction
+//! is then done again under the same lock), and one that writes between the look and the
+//! rename is lost, as before 0.1.20. Writers of mixed versions at the same moment are
+//! outside the lock's guarantee; one after the other, either reads and extends what the
+//! other wrote (the format does not change).
 //!
-//! How narrow, measured and not flattering: a writer that arrives while this one is
-//! reading and preparing is always seen (the tests make that moment). Writers that start
-//! in the very same instant are another matter: each prepares, each looks, each sees the
-//! file unchanged, and their renames then queue in the filesystem, the last one winning.
-//! Four processes started together on Linux lose more than half their entries that way
-//! (`tests/registry.rs` prints the count). A look after the rename was tried and changed
-//! nothing, for the same reason. Only a lock every writer takes ends that, and the owner
-//! has put a lock off until no Python writes this file (after stage 2.6). What is lost is
-//! a "last opened" time, which the next open of that workspace writes again; the file is
-//! whole after every write, and no writer's entry is ever replaced by one that did not
-//! look.
+//! The history, kept because it is why the lock is there: until 0.1.19 the look was all
+//! there was. A writer arriving while another was reading and preparing was always seen;
+//! writers started in the same instant each prepared, each looked, each saw the file
+//! unchanged, and their renames queued in the filesystem, the last one winning. Four
+//! processes started together on Linux lost more than half their entries that way (2.4b,
+//! `tests/registry.rs`), and 0.1.19 was measured again with `ws` itself as the writer
+//! (`tests/registry_race_reference.rs`). A look after the rename changed nothing, for the
+//! same reason. The owner put a lock off until no Python wrote this file (stage 2.6c), and
+//! decided its form at stage 2.6d.
 
 use std::path::{Path, PathBuf};
 
 use super::json::{self, Json};
-use crate::core::{fs, paths, time};
+use super::lock::{self, Guard};
+use crate::core::{fs, paths};
 
 /// How many times the file is read, prepared for and looked at again before giving up.
 pub const ATTEMPTS: u32 = 3;
@@ -281,17 +293,13 @@ pub fn load(file: &Path) -> Result<Option<Registry>, String> {
     }
 }
 
-/// Record `session` for `path` in the registry at `file`, opened at `opened`.
+/// Record `session` for `path` in the registry at `file`, opened at `opened`, under the
+/// registry's lock, taken here in the file's own directory (its state directory) and let go
+/// before this returns. Only a file named `workspaces.json` is written: the lock's registry is
+/// that file of the directory it locks, and any other name would be another file.
 ///
-/// `check` is asked about the registry as just read, every time it is read (a first
-/// time, and again after another writer was seen): the caller's own conditions (a name
-/// another workspace's session holder would share, say) are judged on what is about to
-/// be replaced, not on what was there a moment ago. `meanwhile` is called after the
-/// replacement has been prepared and before the file is looked at again; it does
-/// nothing outside tests, where it is another writer arriving at that moment.
-///
-/// `Err` means the file is as some writer left it and this one changed nothing: no
-/// session is then started and nothing is handed back to the shell.
+/// `check` and `meanwhile` are `write`'s. `Err` means the file is as some writer left it and
+/// this one changed nothing.
 pub fn record_at(
     file: &Path,
     session: &str,
@@ -313,8 +321,50 @@ pub fn record_also_at(
     check: &dyn Fn(Option<&Registry>) -> Result<(), String>,
     meanwhile: &mut dyn FnMut(u32),
 ) -> Result<(), String> {
+    if file.file_name() != Some(std::ffi::OsStr::new(lock::REGISTRY)) {
+        return Err(format!(
+            "{} is not a workspace registry: the registry is the {} of a state directory, and \
+             nothing else is written as one. Nothing was changed",
+            file.display(),
+            lock::REGISTRY
+        ));
+    }
+    let directory = match file.parent() {
+        Some(directory) if !directory.as_os_str().is_empty() => directory,
+        _ => Path::new("."),
+    };
+    let guard = lock::take(directory)?;
+    write(&guard, session, path, also, opened, check, meanwhile)
+}
+
+/// Record `session` for `path`, opened at `opened`, in the registry of the lock `guard`
+/// holds (`workspaces.json` in the directory it locked; named as configured in what is said).
+/// The one writer of the registry: its whole transaction is made under that lock.
+///
+/// `also` is other text established to be this same directory. `check` is asked about the
+/// registry as just read, every time it is read (a first time, and again after something
+/// that does not lock was seen to change it): the caller's own conditions (a name another
+/// workspace's session holder would share, say) are judged on what is about to be replaced,
+/// not on what was there a moment ago. `meanwhile` is called after the replacement has been
+/// prepared and before the file is looked at again; it does nothing outside tests, where it
+/// is another writer arriving at that moment.
+///
+/// `Err` means the file is as some writer left it and this one changed nothing: no
+/// session is then started and nothing is handed back to the shell.
+pub fn write(
+    guard: &Guard,
+    session: &str,
+    path: &str,
+    also: &[String],
+    opened: &str,
+    check: &dyn Fn(Option<&Registry>) -> Result<(), String>,
+    meanwhile: &mut dyn FnMut(u32),
+) -> Result<(), String> {
+    let file = guard.registry();
+    let shown = guard.shown_registry();
     for attempt in 1..=ATTEMPTS {
-        let (found, seen) = read(file);
+        let (found, seen) = read(&file);
+        lock::held_for_a_test();
         let mut registry = match found {
             Found::Absent => {
                 check(None)?;
@@ -326,22 +376,39 @@ pub fn record_also_at(
                 check(Some(&registry))?;
                 registry
             }
-            Found::Refused(why) => return Err(refused(file, &why)),
+            Found::Refused(why) => return Err(refused(&shown, &why)),
         };
         registry.remember(session, path, also, opened)?;
-        let bytes = registry.bytes().map_err(|why| refused(file, &why))?;
+        let bytes = registry.bytes().map_err(|why| refused(&shown, &why))?;
         meanwhile(attempt);
         // The temporary file is written and flushed first; the look is the last thing
-        // before the rename.
-        let mut unchanged = || read_fingerprint(file) == seen;
-        match fs::atomic_write_if(file, &bytes, None, &mut unchanged) {
+        // before the rename: the lock first (a failure there is not tried again), then
+        // the file itself.
+        let mut lost = None;
+        let mut unchanged = || match guard.still() {
+            Err(why) => {
+                lost = Some(why);
+                false
+            }
+            Ok(()) => read_fingerprint(&file) == seen,
+        };
+        let written = fs::atomic_write_if(&file, &bytes, None, &mut unchanged);
+        match written {
             Ok(true) => return Ok(()),
-            Ok(false) => continue,
+            Ok(false) => {
+                if let Some(why) = lost {
+                    return Err(format!(
+                        "{why}, so the workspace registry ({}) was not replaced. Nothing was \
+                         opened",
+                        shown.display()
+                    ));
+                }
+            }
             Err(error) => {
                 return Err(format!(
                     "the workspace registry ({}) could not be written: {error}. Nothing \
                      was opened",
-                    file.display()
+                    shown.display()
                 ));
             }
         }
@@ -350,7 +417,7 @@ pub fn record_also_at(
         "the workspace registry ({}) kept being changed by something else while this was \
          about to write it ({ATTEMPTS} tries). It was not replaced unseen, and nothing was \
          opened: try again",
-        file.display()
+        shown.display()
     ))
 }
 
@@ -359,22 +426,4 @@ fn read_fingerprint(file: &Path) -> fs::Fingerprint {
         Ok(bytes) => fs::fingerprint(file, Some(&bytes)),
         Err(_) => fs::fingerprint(file, None),
     }
-}
-
-/// `record_at` for the registry of this host, now.
-pub fn record(
-    session: &str,
-    path: &str,
-    also: &[String],
-    check: &dyn Fn(Option<&Registry>) -> Result<(), String>,
-) -> Result<(), String> {
-    record_also_at(
-        &file()?,
-        session,
-        path,
-        also,
-        &time::now_iso(),
-        check,
-        &mut |_| {},
-    )
 }
