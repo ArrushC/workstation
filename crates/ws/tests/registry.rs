@@ -146,9 +146,10 @@ fn every_transaction_leaves_the_pythons_bytes_and_every_refusal_leaves_the_file(
             }
             other => panic!("{name}: {other}"),
         }
+        // (And the registry's lock file, from 0.1.20: made by the writer, and never removed.)
         assert_eq!(
             left_in(file.parent().unwrap()),
-            ["workspaces.json"],
+            ["workspaces.json", "workspaces.lock"],
             "{name}: something else was left"
         );
     }
@@ -178,7 +179,10 @@ fn what_is_there_is_read_whole_or_not_rewritten() {
         );
         assert!(registry::load(&file).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), content, "it was changed");
-        assert_eq!(left_in(file.parent().unwrap()), ["workspaces.json"]);
+        assert_eq!(
+            left_in(file.parent().unwrap()),
+            ["workspaces.json", "workspaces.lock"]
+        );
     };
     refused(b"", "empty");
     refused(b"   \n", "not JSON");
@@ -410,7 +414,10 @@ fn a_writer_that_arrives_before_the_replacement_is_seen_and_merged_with() {
         ["seed-000000", "other-1", "alpha-0a1b2c"],
         "the other writer's entry is kept"
     );
-    assert_eq!(left_in(file.parent().unwrap()), ["workspaces.json"]);
+    assert_eq!(
+        left_in(file.parent().unwrap()),
+        ["workspaces.json", "workspaces.lock"]
+    );
 
     // The same for a registry that was not there when this writer first looked.
     let (_world, file) = scratch("merge-absent");
@@ -480,7 +487,10 @@ fn a_precondition_is_asked_again_of_the_registry_as_it_is_when_written() {
         without_alpha,
         "the entry was written back"
     );
-    assert_eq!(left_in(file.parent().unwrap()), ["workspaces.json"]);
+    assert_eq!(
+        left_in(file.parent().unwrap()),
+        ["workspaces.json", "workspaces.lock"]
+    );
 }
 
 #[test]
@@ -523,7 +533,11 @@ fn a_registry_that_keeps_changing_is_not_replaced_unseen() {
     );
     assert_eq!(
         left_in(file.parent().unwrap()),
-        [".workspaces.json.ws-tmp-4194304", "workspaces.json"]
+        [
+            ".workspaces.json.ws-tmp-4194304",
+            "workspaces.json",
+            "workspaces.lock"
+        ]
     );
     assert_eq!(std::fs::read(&foreign).unwrap(), b"another writer's");
 

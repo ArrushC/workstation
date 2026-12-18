@@ -702,7 +702,9 @@ pub fn run_with(open: &super::args::Open, prefs: Option<toml::Table>) -> ExitCod
 /// matters on Windows); `None` for a project that was found, not typed. `still` is asked
 /// once the plan is made and immediately before its first effect, about what the caller
 /// rests on that is not one of the plan's facts (for `resume`: that the picked directory
-/// is still the one listed). `Err` refuses the open there, said, with nothing done.
+/// is still the one listed), and again from inside the registry's transaction, with its
+/// lock held and before the registry is read (stage 2.6d). `Err` refuses the open there,
+/// said, with nothing done.
 pub fn open_project(
     project: &Project,
     asked: Option<OsString>,
@@ -723,5 +725,5 @@ pub fn open_project(
         term::fail(&why);
         return ExitCode::FAILURE;
     }
-    leave(execute::carry_out(plan, &mut execute::Host))
+    leave(execute::carry_out_with(plan, still, &mut execute::Host))
 }

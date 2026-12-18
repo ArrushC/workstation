@@ -134,6 +134,9 @@ struct Recorder {
     no_registry: bool,
     hand_back: Option<String>,
     directory_gone: bool,
+    /// The directory is gone from this look on (counted from 1), when it is not from the first.
+    gone_from_look: Option<usize>,
+    looks: usize,
     run: i32,
     tasks: (Vec<(String, String)>, String),
     /// What each look at the live sessions answers, in order (the last one again after).
@@ -159,9 +162,17 @@ impl Effects for Recorder {
         session: &str,
         path: &str,
         _also: &[String],
+        directory: &Path,
+        still: execute::Still<'_>,
         free: &dyn Fn(Option<&Registry>) -> Result<(), String>,
     ) -> Result<(), String> {
         self.log.push(format!("record: {session} = {path}"));
+        // As the real transaction does, with the registry's lock taken and before the
+        // registry is read: the directory and the caller's own question, again.
+        if !self.still_a_directory(directory) {
+            return Err(execute::no_longer_a_directory(directory));
+        }
+        still()?;
         // As the real transaction does: the caller's check, on what was just read.
         let own = registry_of(&[(session, Some(path))]);
         let read = match (&self.registry, self.no_registry) {
@@ -185,7 +196,8 @@ impl Effects for Recorder {
     fn still_a_directory(&mut self, path: &Path) -> bool {
         self.log
             .push(format!("look: is {} a directory", path.display()));
-        !self.directory_gone
+        self.looks += 1;
+        !(self.directory_gone || self.gone_from_look.is_some_and(|from| self.looks >= from))
     }
     fn run(&mut self, argv: &[String], cwd: Option<&Path>, env: &[(String, String)]) -> i32 {
         let place = cwd
@@ -342,6 +354,8 @@ fn the_directory_form_in_its_order() {
         [
             "look: is /home/u/projects/alpha a directory",
             "record: alpha-0a1b2c = /home/u/projects/alpha",
+            // Under the registry's lock, before it is read: looked at again (stage 2.6d).
+            "look: is /home/u/projects/alpha a directory",
             "hand back: cd /home/u/projects/alpha",
             "say: alpha: /home/u/projects/alpha  (no hc or zellij here; this shell is now in the project)",
             "say:   editor for this project: hx",
@@ -418,6 +432,7 @@ fn a_tab_is_the_terminals_own_command_and_its_status() {
         [
             "look: is /home/u/projects/alpha a directory",
             "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "look: is /home/u/projects/alpha a directory",
             "run: [\"wezterm\", \"cli\", \"spawn\", \"--cwd\", \"/home/u/projects/alpha\"]",
         ]
     );
@@ -587,8 +602,9 @@ fn a_name_taken_between_deciding_and_recording_is_not_taken_over() {
         ..Recorder::default()
     };
     assert_eq!(execute::carry_out(plan, &mut world), 1);
-    assert_eq!(world.log.len(), 3, "{:#?}", world.log);
-    assert!(world.log[2].starts_with(
+    // (The look, the transaction, the look again under the registry's lock, the refusal.)
+    assert_eq!(world.log.len(), 4, "{:#?}", world.log);
+    assert!(world.log[3].starts_with(
         "fail: the workspace name alpha-0a1b2c is already recorded for another directory"
     ));
 }
@@ -962,6 +978,8 @@ fn a_herdr_core_shell_is_made_then_typed_into_by_its_address_then_attached() {
             "look: is /home/u/projects/alpha a directory",
             "look: what is live in Hc",
             "record: alpha-0a1b2c = /home/u/projects/alpha",
+            // Under the registry's lock: the directory again, and never what is live.
+            "look: is /home/u/projects/alpha a directory",
             "say:   (startup panes are zellij's: not started in a herdr-core shell)",
             "say: creating alpha-0a1b2c in /home/u/projects/alpha: a herdr-core shell (ctrl+\\ detaches; it keeps running)",
             // Asked for its answer as JSON: the address is needed.
@@ -1347,6 +1365,7 @@ fn what_is_live_is_looked_at_again_before_a_shell_is_made_or_attached_to() {
             "look: is /home/u/projects/alpha a directory",
             "look: what is live in Hc",
             "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "look: is /home/u/projects/alpha a directory",
             "say: attaching to alpha-0a1b2c: the running shell, as you left it",
             "say:   (--run types its task only when a workspace is created)",
             // By the address that was validated, never by the name.
@@ -1377,6 +1396,7 @@ fn what_is_live_is_looked_at_again_before_a_shell_is_made_or_attached_to() {
         [
             "look: is /home/u/projects/alpha a directory",
             "record: alpha-0a1b2c = /home/u/projects/alpha",
+            "look: is /home/u/projects/alpha a directory",
             "say: already in alpha-0a1b2c (/home/u/projects/alpha)"
         ]
     );
@@ -1745,6 +1765,7 @@ fn a_zellij_session_is_created_with_its_layout_and_nothing_else_starts_anything(
             "look: is /home/u/projects/alpha a directory".to_string(),
             "look: what is live in Zellij".to_string(),
             "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
+            "look: is /home/u/projects/alpha a directory".to_string(),
             format!("write: {generated} ({} bytes)", layout.len()),
             "say: creating alpha-0a1b2c in /home/u/projects/alpha with the dev layout".to_string(),
             "say:   editor pane starts: nvim .".to_string(),
@@ -1880,6 +1901,7 @@ fn attaching_and_resurrecting_cannot_start_anything() {
                 "look: is /home/u/projects/alpha a directory".to_string(),
                 "look: what is live in Zellij".to_string(),
                 "record: alpha-0a1b2c = /home/u/projects/alpha".to_string(),
+                "look: is /home/u/projects/alpha a directory".to_string(),
                 format!("say: {first}"),
                 "say:   (startup commands run only when a session is created)".to_string(),
                 "hand over: zellij | attach | alpha-0a1b2c (in /home/u/projects/alpha) with EDITOR=nvim VISUAL=nvim".to_string(),
@@ -2306,6 +2328,112 @@ fn a_directory_that_went_away_stops_every_kind_before_the_registry() {
             Kind::Directory
         ]
     );
+}
+
+/// Stage 2.6d: inside the registry's transaction (its lock held, before the registry is
+/// read) every kind asks again whether the directory is still one, and then the caller's
+/// own question (`open_project`'s `still`, passed through `carry_out_with`): either failing
+/// is said, and nothing is written, started, typed, attached to or handed back.
+#[test]
+fn the_directory_and_the_callers_question_are_asked_again_inside_the_registrys_transaction() {
+    let plans = || {
+        let mut plans = Vec::new();
+        let mut f = hc_facts();
+        f.live = live(&[("alpha-0a1b2c", "running", "t3")]);
+        plans.push(plan::validate(&open(&["alpha"]), &f).unwrap());
+        f.live = live(&[("alpha-0a1b2c", "current", "t3")]);
+        f.inside_hc = Some("t3".to_string());
+        plans.push(plan::validate(&open(&["alpha"]), &f).unwrap());
+        plans.push(plan::validate(&open(&["alpha"]), &hc_facts()).unwrap());
+        for state in ["running", "exited"] {
+            let mut f = zellij_facts();
+            f.live = live(&[("alpha-0a1b2c", state, "")]);
+            plans.push(plan::validate(&open(&["alpha"]), &f).unwrap());
+        }
+        plans.push(plan::validate(&open(&["alpha"]), &zellij_facts()).unwrap());
+        plans.push(plan::validate(&open(&["alpha", "--cd"]), &facts()).unwrap());
+        let mut f = facts();
+        f.wezterm = true;
+        plans.push(plan::validate(&open(&["alpha", "--tab"]), &f).unwrap());
+        plans
+    };
+    let nothing_after = |log: &[String], what: &str| {
+        let at = log
+            .iter()
+            .position(|line| line.starts_with("record: "))
+            .unwrap_or_else(|| panic!("{what}: not recorded: {log:#?}"));
+        let after: Vec<&String> = log[at + 1..]
+            .iter()
+            .filter(|line| !line.starts_with("look: is "))
+            .collect();
+        assert_eq!(
+            after.len(),
+            1,
+            "{what}: only the failure after it: {log:#?}"
+        );
+        assert!(after[0].starts_with("fail: "), "{what}: {log:#?}");
+        after[0].clone()
+    };
+    for plan in plans() {
+        let kind = plan.kind();
+        // The directory gone between the first look and the transaction.
+        let mut world = Recorder {
+            gone_from_look: Some(2),
+            lives: vec![live(&[("alpha-0a1b2c", "running", "t3")])],
+            ..Recorder::default()
+        };
+        if matches!(kind, Kind::ZellijResurrect) {
+            world.lives = vec![live(&[("alpha-0a1b2c", "exited", "")])];
+        }
+        if matches!(kind, Kind::ZellijAttach) {
+            world.lives = vec![live(&[("alpha-0a1b2c", "running", "")])];
+        }
+        if matches!(kind, Kind::HcCreate | Kind::ZellijCreate) {
+            world.lives = Vec::new();
+        }
+        let lives = world.lives.clone();
+        let asked = std::cell::Cell::new(0);
+        let outcome = execute::carry_out_with(
+            plan.clone(),
+            &mut || {
+                asked.set(asked.get() + 1);
+                Ok(())
+            },
+            &mut world,
+        );
+        assert_eq!(outcome, 1, "{kind:?}: {:#?}", world.log);
+        let failed = nothing_after(&world.log, &format!("{kind:?}, the directory"));
+        assert!(
+            failed.ends_with("is not one now. Nothing was recorded or done"),
+            "{kind:?}: {failed}"
+        );
+        assert_eq!(
+            asked.get(),
+            0,
+            "{kind:?}: asked after the directory was gone"
+        );
+
+        // The caller's question failing there.
+        let mut world = Recorder {
+            lives,
+            ..Recorder::default()
+        };
+        let outcome = execute::carry_out_with(
+            plan,
+            &mut || {
+                asked.set(asked.get() + 1);
+                Err("the picked directory is not the one listed".to_string())
+            },
+            &mut world,
+        );
+        assert_eq!(outcome, 1, "{kind:?}: {:#?}", world.log);
+        let failed = nothing_after(&world.log, &format!("{kind:?}, the question"));
+        assert_eq!(
+            failed, "fail: the picked directory is not the one listed",
+            "{kind:?}"
+        );
+        assert_eq!(asked.get(), 1, "{kind:?}: asked once, inside");
+    }
 }
 
 /// The attach is to the terminal that was validated, not to whatever holds the name when
