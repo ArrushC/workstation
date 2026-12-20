@@ -10414,3 +10414,62 @@ Verification after these changes (Linux, the final tree):
 | `cargo test -p ws --test resume_reference` | 20 passed (`the_binary_does_as_the_records_say` among them, with no rewrite of the binary's side) |
 | `bash scripts/check-invariants.sh` | the first run failed one check, `scripts/test-mise-install.sh` ("disk check: pruning not announced", its own output holding the very words it looked for): that script is unchanged since #172 and runs under `pipefail`, where `printf … \| grep -q` can fail when `grep` stops reading first. Run alone five times it passed five times; the lint run again passed every check |
 | `git diff --stat origin/main -- crates/ws/tests/fixtures scripts/ws/ws.py scripts/ws/wslib config.toml mise.lock mise.linux.lock locks` | empty |
+
+### Interpreter tripwires on `PATH` (the owner's condition on #258)
+
+The owner accepted #258 at `bebcaa0d` subject to one more regression test. Added, test and
+documentation only (`crates/ws/src` is as it was at `bebcaa0d`):
+`no_python.rs`'s third test, `no_interpreter_on_path_is_ever_started`. The two existing tests
+are unchanged.
+
+- **What it adds.** The same 31 cases, in the same closed worlds, but the world's `bin`, which
+  is all of `PATH`, also holds four tripwires named `python`, `python3`, `py` and `wpy`
+  (`.exe` on Windows): plain copies of the `wsfake` stand-in, no new mechanism, each
+  recording every start and exiting 97 with no output. `WS_PYTHON` is not set (taken off the
+  command, and checked). Mise's stand-in answers `which python3`, `which python`, `which
+  wpy` and `which py` with the matching tripwire's absolute path, so a lookup through mise
+  ends at one too. Before each case runs, a search of `PATH` in order is checked to find each
+  tripwire first. Each case keeps its documented status, output and the stand-ins it must
+  start, and fails, naming the case and the tripwire, if any tripwire recorded a start,
+  whatever the command did afterwards. The first test cannot see such a start: with no
+  interpreter on its `PATH`, starting one by name fails, and a caller that ignores the
+  failure leaves no trace.
+- **The mutation.** Added locally at the start of `commands::delegated`, then reverted (`git
+  diff --exit-code crates/ws/src` clean, `cmp` with the saved copy identical):
+  `let _ = std::process::Command::new("python3").arg("-c").arg("pass")` with all three
+  streams null and its status ignored. The new test failed with "5 problem(s)", one for
+  each case that goes through `delegated`, every command otherwise ending as documented:
+
+  ```
+  edit (["edit", "~/.zshrc"]): the `python3` tripwire was started: "-c\tpass\tNO_COLOR=\n"
+  diff (["diff"]): the `python3` tripwire was started: "-c\tpass\tNO_COLOR=\n"
+  status (["status", "--json"]): the `python3` tripwire was started: "-c\tpass\tNO_COLOR=\n"
+  record (["record"]): the `python3` tripwire was started: "-c\tpass\tNO_COLOR=\n"
+  update (["update"]): the `python3` tripwire was started: "-c\tpass\tNO_COLOR=\n"
+  ```
+
+  The two existing tests passed with the mutation in place, as expected: no interpreter is
+  on their `PATH`, so the start failed, and its failure was ignored.
+- **Limits** (also in the test's header and `CLAUDE.md`). The tripwires catch an interpreter
+  started by one of those four names through `PATH`, or through a mise lookup. They do not
+  catch one started by an absolute path (nothing searches for it), by another name, or
+  through a shell or a task (a `mise run`: that tool's concern, as a program a person picks
+  is). On Windows a program named without a path is looked for in the starting program's
+  directory, System32 and the Windows directory before `PATH`, so a real `py.exe` in the
+  Windows directory would be found first and not recorded. A tripwire records only with the
+  world's `WSFAKE_DIR` in its environment (nothing in `ws` clears a child's environment).
+  The source names no interpreter (the search under "Independent review", item 5). This is
+  four named tripwires, not a general interception of what a program starts.
+
+Verification (Linux, this tree):
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | clean (a check only) |
+| `cargo test --workspace --no-fail-fast` | 37 runs: 743 passed, 0 failed, 0 ignored |
+| `cargo test -p ws --test no_python` | 3 passed |
+| `bash scripts/check-invariants.sh` | all invariant checks passed (`PASS: ws: 89 tests (39 skipped)`) |
+| `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 89 tests (8 skipped)` (PowerShell is not installed here) |
+| `git diff --stat bebcaa0d -- crates/ws/src`; `git diff --stat origin/main -- crates/ws/tests/fixtures scripts/ws/ws.py scripts/ws/wslib config.toml mise.lock mise.linux.lock locks` | both empty |
