@@ -26,12 +26,24 @@
 //! command and its git questions, zoxide, process-compose through mise, and restic through
 //! mise and the guard.
 //!
-//! What the `PATH` check does not cover: on Windows a program named without a path is also
-//! looked for in the starting program's directory and the system's directories (System32,
-//! the Windows directory) whatever `PATH` says; and on any system an interpreter started by
-//! an absolute path is not looked for at all. The tripwire and mise's record see an
-//! interpreter asked for through `WS_PYTHON` or mise, not one named in the source itself:
-//! the source names none (the stage 2.7 evidence shows the search).
+//! Then the same cases a third time, with a tripwire first on `PATH` (the world's `bin`) for
+//! each common interpreter name, `python`, `python3`, `py` and `wpy`: each a plain copy of
+//! the `wsfake` stand-in that records every start and exits 97 with no output, so a caller
+//! that ignores the failure still leaves a record. `WS_PYTHON` is not set, and mise's
+//! stand-in answers `which <name>` with the tripwire's path, so a lookup through mise ends at
+//! one too. A case fails if any tripwire was started, whatever the command did afterwards.
+//! The first test cannot see that: with no interpreter on its `PATH`, a start by name fails
+//! there, and a caller that ignores the failure leaves no trace.
+//!
+//! What these tests do not cover. The tripwires catch an interpreter started by one of those
+//! four names through `PATH`, or through a mise lookup; they do not catch one started by an
+//! absolute path (nothing searches for it), by another name, or through a shell or a task
+//! (a `mise run`: that tool's concern, as a program a person picks is). On Windows a program
+//! named without a path is looked for in the starting program's directory, System32 and the
+//! Windows directory before `PATH`, so a real `py.exe` in the Windows directory would be
+//! found first and not recorded. The source names no interpreter (the stage 2.7 evidence
+//! shows the search). This is four named tripwires, not a general interception of what a
+//! program starts.
 //!
 //! What a program a person picks runs (an editor, a debugger, a mise task such as `health`)
 //! may have dependencies of its own, Python included: that is outside the claim (the plan's
@@ -567,6 +579,133 @@ fn an_inherited_hand_off_neither_refuses_nor_reaches_a_child() {
                         ));
                     }
                 }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} problem(s):\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// The interpreter tripwires of the third test, in the order mise's stand-in is given its
+/// rules for them (its first matching rule answers: `which python3` before `which python`,
+/// and `which py` last, since `which py` is in all three).
+const TRIPWIRES: [&str; 4] = ["python3", "python", "wpy", "py"];
+
+/// Where a search of `path`'s directories, in order, first finds a program called `name`
+/// (on Windows also `name.exe`), as a search of `PATH` does.
+fn first_on_path(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+    std::env::split_paths(path).find_map(|dir| {
+        let mut names = vec![dir.join(name)];
+        if cfg!(windows) {
+            names.insert(0, dir.join(format!("{name}.exe")));
+        }
+        names.into_iter().find(|candidate| candidate.is_file())
+    })
+}
+
+/// Run `case` in a world of its own whose `bin` (all of `PATH`) also holds a tripwire for
+/// each interpreter name: a copy of the `wsfake` stand-in that records each start and exits
+/// 97 with no output, so a start whose failure is ignored is still on record. `WS_PYTHON` is
+/// not set, and mise's stand-in answers `which <name>` with that tripwire's path, so a
+/// lookup through mise also ends at a tripwire.
+fn run_with_tripwires(case: &Case) -> Seen {
+    let world = World::build(case.name, "tw", &case.setup);
+    assert_eq!(
+        world.at_a_terminal(),
+        case.person,
+        "{}: a person at a terminal, or not, as the case says",
+        case.name
+    );
+    let mut rules = String::new();
+    let mut tripwires = Vec::new();
+    for name in TRIPWIRES {
+        let tripwire = world.stand_in(name);
+        world.write(&format!("fake/{name}.exit"), "97\n");
+        world.write(
+            &format!("fake/path-{name}"),
+            &format!("{}\n", tripwire.display()),
+        );
+        rules.push_str(&format!("which {name}\tpath-{name}\t0\n"));
+        tripwires.push((name, tripwire));
+    }
+    let others = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap();
+    world.write("fake/mise.rules", &(rules + &others));
+    let root = world.root.display().to_string();
+    let args: Vec<String> = case
+        .args
+        .iter()
+        .map(|arg| arg.replace("<ROOT>", &root))
+        .collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // (`binary_command` names an interpreter for `WS_PYTHON`: a path in the world that is
+    // nothing, taken away again at once. Here there is no `WS_PYTHON` at all.)
+    let mut command = world.binary_command(&world.root.join("no-python"), "zsh", &args);
+    command.env_remove("WS_PYTHON");
+    world.refuse_unless_isolated(&command);
+    // Before anything is started: `PATH` is the world's `bin` alone, and a search of it
+    // finds each tripwire first.
+    let path = command
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value)
+        .expect("a world's command has its own PATH")
+        .to_os_string();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    assert_eq!(dirs, [world.root.join("bin")], "PATH is the world's alone");
+    for (name, tripwire) in &tripwires {
+        assert_eq!(
+            first_on_path(&path, name).as_ref(),
+            Some(tripwire),
+            "{}: `{name}` on PATH is not the tripwire",
+            case.name
+        );
+    }
+    assert!(
+        !command
+            .get_envs()
+            .any(|(name, value)| name == "WS_PYTHON" && value.is_some()),
+        "WS_PYTHON is set"
+    );
+    let output = match std::fs::read(world.root.join("stdin")) {
+        Ok(typed) => {
+            use std::io::Write;
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("ws starts");
+            let _ = child.stdin.take().unwrap().write_all(&typed);
+            child.wait_with_output().expect("ws ends")
+        }
+        Err(_) => command.output().expect("ws starts"),
+    };
+    world.seen_of(&output)
+}
+
+/// With an interpreter under every common name first on `PATH` (and named by mise when it is
+/// asked), no case starts one: a start fails the case whatever the command did afterwards,
+/// its documented status and output included. This complements the first test, whose `PATH`
+/// holds no interpreter at all: there, a program that started one by name and ignored the
+/// failure would leave no trace.
+#[test]
+fn no_interpreter_on_path_is_ever_started() {
+    let mut wrong = Vec::new();
+    for case in CASES {
+        let seen = run_with_tripwires(case);
+        for problem in as_documented(case, &seen) {
+            wrong.push(format!("{} ({:?}): {problem}", case.name, case.args));
+        }
+        for name in TRIPWIRES {
+            if let Some(calls) = seen.calls.get(name) {
+                wrong.push(format!(
+                    "{} ({:?}): the `{name}` tripwire was started: {calls:?}",
+                    case.name, case.args
+                ));
             }
         }
     }
