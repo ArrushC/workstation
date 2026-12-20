@@ -9971,3 +9971,103 @@ step 9's production-state comparison. Either:
 - have its part run again, with a read-only listing of every entry of the production state
   directory taken immediately before step 1 and after step 9, so that a difference is named,
   and the host otherwise idle meanwhile.
+
+### Windows: the controlled re-run (2026-12-20)
+
+**The owner accepted WSL's results and chose the re-run.** The conditions:
+- the procedure and every safeguard unchanged;
+- a complete per-entry manifest of the production state directory immediately before setup and
+  immediately after step 9, by the fingerprint's own non-following rules;
+- the initial fingerprint verified stable first;
+- diagnostics kept outside production state, with no sensitive content published;
+- any difference named exactly, entry and property;
+- both executions' results preserved, the first failure neither replaced nor relabelled;
+- the owner's activity not assumed to be the first failure's cause without evidence.
+
+The owner made the Windows host idle and said go.
+
+**What ran.** The same procedure as the first execution, the same files (checked by SHA-256
+first): the extracted blocks (`3d0de26f…`), the console host (`2e49880c…`), the child `pwsh
+-NoProfile` 7.7.0 from the profile directory. Around it, read-only and writing only to a new
+directory under the Windows temporary directory:
+
+- **A change watcher** (.NET `FileSystemWatcher` on the production state directory's whole tree):
+  every name, directory-name, attribute, size, write-time, creation-time and security change,
+  with its time. Last access was not watched, because the fingerprint's own reads change it. It
+  ran from 17:26:54Z to 17:30:06Z: before the preflight and until after the last look.
+- **The manifests** (`manifest.py`): the fingerprint's own walk. That means `lstat` only; a
+  reparse point recorded with its target and never followed; directories in sorted order; files
+  hashed through a read-only, no-follow descriptor, and an empty file never opened. Each entry
+  gets its relative path, type, mode, attributes, size, content hash, link target, and (for
+  diagnosis) its file identity and times. It also prints the digest the list's `fp` gives for
+  the same rows. On a scratch directory holding a file, an empty file, a subdirectory and a
+  junction, that digest equalled the list's `fp`. A comparer (`manifest-diff.py`) names every
+  entry and property that differs; on the same scratch directory it named an attribute-only
+  change and a content change.
+- **Before and after:** the read-only preflight, and a process snapshot (number, parent,
+  creation time, name and path; no command lines).
+
+**Timeline (UTC):**
+- identities checked 17:26:54;
+- preflight 17:26:55;
+- stability, manifest m0 17:27:03, the list's `fp` 17:27:57, manifest m1 17:28:09;
+- pre-manifest m2 17:28:20, immediately before setup;
+- the procedure 17:28:31 to 17:29:37;
+- post-manifest m3 17:29:38, immediately after the run (step 9 is the run's last check before
+  cleanup);
+- the list's `fp` 17:29:49;
+- processes and preflight 17:30:00;
+- watcher stopped 17:30:06.
+
+**Stable before it began.** m0, the list's `fp` and m1 all gave `64a5f974…` (13,370 files, 1,350
+directories, 1 reparse point), and m0 and m1 were identical in every property. m2 equalled them.
+
+**Every check passed:**
+
+| Step | Result |
+|---|---|
+| 1 Set up | `ready`; the released binary (`127361de…`) identified before it ran; production state `64a5f974…`; configuration absent; no production lock file |
+| 2 Read-only, nothing recorded | PASS (12 of 12): the picker ran on the console (the stand-in cancelled) |
+| 3 Eight writers | PASS (12 of 12) |
+| 4 Note contention | PASS (10 of 10): writer 4's text, whole |
+| 5 Bounded refusal | PASS (11 of 11): refused after 10.11 s, word for word; the registry byte for byte as it was |
+| 6 Recovery, holder let go | PASS (6 of 6): 0.11 s |
+| 7 Recovery, holder ended abruptly | PASS (7 of 7): holder exit 99; recorded after 2.99 s |
+| 8 Read-only, everything recorded | PASS (11 of 11): the picker ran again |
+| 9 Production as it was | **PASS (3 of 3)**: state `64a5f974…` before and after; configuration absent and lock file absent before and after |
+| 10 Clean up | "removed: 71 files and 33 directories …"; "removed everything this list made" |
+
+Nothing was NOT VERIFIED.
+
+**Diagnostics.**
+- **The manifests:** m2 and m3, 14,721 entries each (the directory itself among them), are byte
+  for byte the same file: every entry's type, mode, attributes, size, content hash, link target,
+  file identity and times unchanged. The list's `fp` after the run gave `64a5f974…`.
+- **The watcher:** not one change notification in the whole window.
+- **The preflight:** before and after identical apart from its own process. The registry
+  (`6012d676…`), the data fingerprint (`c6977e4c…`), the checkout (`31df608c`, clean),
+  `config.local.toml` and the 9 backup sets were unchanged, and there was no lock file.
+- **Processes:** routine background processes (browser, system services, one herdr-core process)
+  started or ended, besides the snapshots' own. None is evidence about the production directory,
+  and the watcher saw nothing there.
+- **Leftovers:** no process of the re-run and no scratch directory are left.
+
+**The first execution's failure stands as recorded.** The re-run does not explain it, and does
+not attribute it to anyone's activity. What it adds:
+- The state's digest has been `64a5f974…`, the first execution's "after", since at least
+  17:01Z, through this whole re-run. So the change the first execution saw happened once,
+  between its setup's read of each entry (16:58:02Z to 16:59:07Z) and its step 9 (about
+  16:59:50Z), and has not recurred.
+- The procedure, run again under observation, changed nothing in that directory.
+- Which entry changed in the first execution, and what changed it, remains unidentified: no
+  per-entry record of that directory exists from before that run.
+
+**Evidence kept** (this run's work directory, and the Windows temporary directory
+`ws0120-accept\r2`), with SHA-256 sums:
+- the manifests m0 to m3 (local only: they name every entry of the directory);
+- the watcher's log, the transcript and status;
+- the preflights and process snapshots;
+- the timeline, and the scripts.
+
+**For the owner's final acceptance:** the Windows agent-operated host acceptance passed in full
+on its controlled re-run, and the first execution's step 9 failure is preserved above.
