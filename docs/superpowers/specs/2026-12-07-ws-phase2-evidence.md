@@ -9394,3 +9394,182 @@ noted: an ordinary file is what `Content::File` means by construction (only `Wor
 one from disk); a reparse-point directory that is not a link is recorded and not entered (no
 world has one); "Nothing was written" can stand beside an empty notes directory the run made,
 as before.
+
+## Stage 2.6d: 0.1.20 merged, released and pinned; the deployment preflight (2026-12-18)
+
+The owner accepted the implementation with both corrections and approved #253's merge and the
+release; then, having accepted the release's verification and #254, approved the pin. Nothing is
+deployed: every host still runs 0.1.19 from a checkout pinned to it (below).
+
+### #253 merged; `ws-v0.1.20` released
+
+#253 was merged at its verified head `a269c4fb` as `f427c9b1` (a merge commit; its tree is
+`a269c4fb`'s, checked). On `main` every run passed: lint, ws-ci, ws-compat and ws-release (plan,
+build on both systems, test, smoke, publish, pin).
+
+| | |
+|---|---|
+| Tag and target | `ws-v0.1.20`, a lightweight tag naming `f427c9b1` |
+| Release | immutable; not a draft or a prerelease; published 2026-12-18T21:18:57Z |
+| Assets (SHA-256, equal to the release API's digests) | `ws-0.1.20-x86_64-unknown-linux-musl.tar.gz` `5c0fe6d7fbeda8edeaa731b9d678528cb817f9275aaab4d977af79e6aee7f1f8`; `ws-0.1.20-x86_64-pc-windows-msvc.zip` `fcb35be629c408860f6b7e76891883da7472447b04d66dd19d89a400031b27d4` |
+| Attestations | both assets verify against `.github/workflows/ws-release.yml`, `refs/heads/main` and `f427c9b1`; the control against the commit before on `main` (`e16375a4`) fails for both ("expected SourceRepositoryDigest to be e16375a4…, got f427c9b1") |
+| Archives | `ws` alone (static-pie ELF); `ws.exe` alone (PE32+) |
+| Executables (SHA-256) | Linux `dd8cf62b601f28973f46e461324a1e1db12376a639e33fb404c06cb19c1f9c6f`; Windows `127361de0b8d7942d1b8e0b2a7781d8183a93b4e73377f2ccff5b3870480d11c` |
+| Identity | `ws 0.1.20 (f427c9b1e6c1)`: run here (Linux, `env -i`, a scratch home); the release's smoke runs printed the same on AlmaLinux 8, AlmaLinux 9 and Windows PowerShell 5.1.26100; the commit is in `ws.exe` |
+| Debug seams | no `WS_DEBUG_` name in either executable; the lock file's name is in both |
+| Released 0.1.20 on `main`'s tree (`f427c9b1`) | "ws 0.1.20 can operate" |
+
+### The pin (#254) and `main` after it
+
+#254 (`8063df43` on `f427c9b1`, by the release workflow) changes three files: the version in
+`config.toml`; the two `mise.lock` entries, whose checksums are the assets' digests and whose
+`url_api` ids are the release's assets (903060496 Linux, 903060486 Windows); the generated
+inventory line. On a plain export of its tree the released 0.1.20 said "can operate" (exit 0)
+and the released 0.1.19 refused it (exit 1, "older than this checkout's pin 0.1.20"). Its checks
+passed after one job was run again: see the next section.
+
+#254 was merged on the owner's approval as `5417459b` (a merge commit). Checked on `main`:
+
+| | |
+|---|---|
+| The exact approved change | `git diff f427c9b1 5417459b` is byte for byte #254's diff (three files); the tree is `8063df43`'s |
+| Declared and pinned | `crates/ws/Cargo.toml` 0.1.20; `config.toml`'s pin 0.1.20 |
+| Checksums and provenance | both `mise.lock` checksums equal the assets' digests (and the release API's); both attestations verify again |
+| Released 0.1.20 on `main` | exit 0, "ws 0.1.20 can operate" |
+| Released 0.1.19 on `main` | exit 1, "ws 0.1.19 is older than this checkout's pin 0.1.20: run mise -C ~ run update" |
+| Nothing else changed | no release input, script, task or production file besides those three |
+| `main`'s checks | lint, ws-compat (the pinned binary's gate on AlmaLinux 8, 9 and Windows; `production-pin` skipped by scope), disk-budget, and ws-ci: see the PR's description for ws-ci's final result |
+
+### Recorded separately: a pre-existing Windows test's instability
+
+On #254, `ws-ci`'s `rust (windows-latest)` first failed in one test,
+`records_reference.rs` `on_windows_a_command_with_no_job_is_said_and_still_interrupted` (stage
+2.5, 0.1.17: `ws runs start` with `WS_DEBUG_NO_JOB`, interrupted in a console of its own): it
+expected exit 130 and got 7, with "interrupted after the command had ended", that is, the
+console's interrupt arrived after the command had already ended, a race in the test's timing on
+the runner. #254 changes no code (the pin, the lock entries, the inventory line); 2.6d changed
+nothing that test or the code it exercises uses (in that file, one rendering line for
+`Content::Special`); the same test passed in all six runs of #253's two heads and on `main`. Only
+the failed job was run again, unchanged: the test passed and so did the job. Not modified, by the
+owner's instruction for this stage; recorded for a later decision.
+
+### Deployment preflight (read-only, 2026-12-18)
+
+The established preflight (`docs/claude/verification.md`, "Deploying a ws release"), extended for
+the lock: the configured and resolved state directory and every component of its path; its file
+system and mount; anything in flight that could write the registry (every `ws`, `ws.py` and
+picker); the installed and active binaries; the checkout; anything that could update the host by
+itself; and the fingerprint of the registry, notes and run and bench records (names, kinds,
+sizes, modes, contents), as for 0.1.19. The scripts are read-only: no workspace command, no `ws`
+but `--version`, no baseline store opened (0.1.19's preflight asked `ws baseline status`, which
+opens the store; dropped), no process ended, nothing written. Run on each host once now; to be
+run again immediately before its update.
+
+| | WSL (AlmaLinux 9) | RHEL 8.10 | Windows 11 |
+|---|---|---|---|
+| State directory, configured | `~/.local/state/workstation` (no `WS_STATE_DIR` or `XDG_STATE_HOME` in the environment, the rc files or the user manager's) | the same | `%LOCALAPPDATA%\workstation` (`WS_STATE_DIR` unset in the process, user and machine scopes; `LOCALAPPDATA` not redirected) |
+| Resolved; links on the path | itself; no link in any component | itself; no link | itself; no link, junction or reparse point in any component |
+| File system | the distro's ext4 (`/`) | a local LVM volume, xfs (`/home`) | NTFS, drive C: local (`DriveType` 3), not UNC |
+| Supported (local) | yes | yes | yes |
+| `workspaces.lock` | absent | absent | absent |
+| In flight (`ws`, `ws.py`, a picker) | none | none | none |
+| mise processes | none | none | only `mise x --` tools (two Nushells, two MCP clients, the preflight's own PowerShell): allowed by the owner's rule |
+| Active binary | 0.1.19, SHA-256 `3156a18b…` (the release) | the same | 0.1.19, `3cdf4d0f…` (the release) |
+| Installed releases | 0.1.9 to 0.1.19 (no 0.1.20) | 0.1.19 (no 0.1.20) | 0.1.6 to 0.1.19 (no 0.1.20) |
+| Checkout | `ed0bf271`, pin 0.1.19; ` M .gitignore`, `?? .ignore`, both equal to their backup | `ed0bf27`, pin 0.1.19; **new local changes** (below) | `ed0bf271`, pin 0.1.19, clean |
+| `main` now | `5417459b` (not pulled) | the same | the same |
+| Unfinished dotfile operation | none | none | none |
+| `dot status` | 55 up to date | 56 up to date | **one entry differs** (below) |
+| Could update by itself | no crontab; no user timer that updates | the same | no scheduled task runs mise, `ws` or an update (only the font activation task, Office and OneDrive) |
+| Registry (SHA-256, size, last written) | `4b0cb835e6136d0c`, 154 bytes, 2026-12-08 | `261f382706ae4f99`, 154 bytes, 2026-12-08 | `6012d6763798097e`, 280 bytes, 2026-12-08 |
+| Notes, run and bench records | none | none | none |
+| Data fingerprint | `401f515dee7ade0a` | `5ee06cd0df7c3e4c` | `c6977e4c657e02f7` |
+| Preserved items | local-change backup equal; incident evidence verifies; `/tmp/ws-test-a9csojp8` present | recovery evidence verifies (0700) | incident evidence present; three `ws-palette-*` and the checklist evidence in `%TEMP%` present |
+
+Nothing can deploy 0.1.20 by itself: each host's checkout is still at `ed0bf27(1)`, pinned to
+0.1.19, and only an update a person starts (`wsu`, `mise run update`, `mise run update-windows`,
+a bootstrap) pulls it; no host has a timer or scheduled task that does. No automation was
+disabled or changed.
+
+**Two findings, the owner's to decide before those hosts are updated** (neither is about the lock):
+
+- **RHEL: uncommitted local changes made today** (2026-12-18, 13:23 to 13:27 UTC): six lines
+  added to `config.linux.toml` (a `copy` dotfile entry for `~/.config/winc/config.json`, with
+  its comment) and the untracked source `dotfiles/config/winc/config.json`. Not made by this
+  work. `main` changed neither path since the host's tree, so the update's fast-forward would
+  not collide with them; but `mise run update` applies the dotfiles, so it would also deploy
+  that new entry. Preserved as they are.
+- **Windows: drift in `~/AppData/Roaming/Zed/settings.json`**: the live file (written today
+  19:38 UTC, 5 lines added) differs from its source (unchanged since 2026-11-24). Zed writes
+  this file itself. The update re-applies the source; the pre-apply backup would keep the live
+  content in a backup set. The established preflight stops on `dot status` not up to date:
+  record the five lines (`wsr`) or accept the overwrite (with its backup), the owner's choice,
+  before Windows is updated.
+
+### The controlled deployment (prepared; not executed until the owner approves it)
+
+One host at a time, WSL, then RHEL 8.10, then Windows 11; anything unexpected stops it there.
+
+1. **The owner's decisions first:** RHEL's uncommitted Winc entry (keep it in the update, or
+   commit or set it aside first) and Windows' Zed drift (record or accept the overwrite).
+2. **Immediately before each update, the preflight again** (the same read-only script), and the
+   update starts only if: no `ws`, `ws.py` or picker process (a `ws` waiting at a picker in
+   another terminal is listed; the owner finishes or cancels it themselves: nothing is ended for
+   them); no mise operation other than `mise x --` tools; no unfinished dotfile operation;
+   `dot status` up to date (or the owner's decision on it applied); the tree at `ed0bf27(1)` with
+   exactly the recorded local changes; the state directory local, as recorded; the fingerprints
+   recorded as "before". This is the deployment precondition of the plan (2.6d C): no older
+   writer in flight when 0.1.20 becomes the pointer.
+3. **The update, as for 0.1.19:** WSL `mise -C ~ run update` (`pull.rebase` off for that
+   process); RHEL `mise -C ~ run update`; Windows `mise -C $env:USERPROFILE run update-windows`
+   from a PowerShell whose own `PATH` lacks the Store alias directory.
+4. **After each update, read-only:** the activation said it names ws 0.1.20; active = installed
+   = released (SHA-256 `dd8cf62b…` Linux, `127361de…` Windows); `ws check-repo` on the live tree
+   "can operate"; the tree at `5417459b` (or later) with the local changes as before (WSL's equal
+   to their backup); the managed files up to date; the backup hook's and baseline hook's
+   outcome; the registry, notes and records' fingerprint **unchanged by the update**; and **no
+   `workspaces.lock` made by the update** (nothing in an update writes the registry: the lock
+   file first appears at the person's first `ws open` or note); `ws --help`, `ws open --help`,
+   `ws resume --help` native from a scratch environment (`env -i`, nothing on `PATH`); the
+   update task present (the way back).
+5. **The way back:** a PR reverting #254, merged on the owner's word, then the same update.
+   0.1.19 reads and writes what 0.1.20 wrote, one after the other (T15); the permanent lock
+   file is harmless to it. Never roll back while a 0.1.20 writer runs.
+6. **Then the owner's manual acceptance:** `docs/superpowers/acceptance/stage2.6d-manual.md`,
+   in isolated scratch state on WSL and Windows: read-only behaviour, simultaneous writers, note
+   contention, the bounded refusal and recovery from a holder that ends, normally and abruptly.
+   Production state is fingerprinted before and after it and must not change, and it must not
+   make a production lock file.
+
+### The manual acceptance list (prepared; for the owner to perform after deployment)
+
+`docs/superpowers/acceptance/stage2.6d-manual.md`: 2.6b's accepted design reused (a child shell
+with a cleaned environment, the released binary identified by SHA-256 before it runs, production
+fingerprinted read-only before and after, one guard before every step, stand-ins written as fixed
+texts that start nothing, no real session holder, picker, zoxide, git, queue or mise after the
+one read-only question for the pinned Python, nothing signalled by the list, an identity-checked
+cleanup). Its steps, each printing `PASS`/`FAIL` lines, on WSL (bash) and Windows (PowerShell 7):
+read-only behaviour on empty state (no registry and no lock file made); eight `ws open --cd` at
+once (every one recorded; the lock file an ordinary empty file, 0600 on Linux); note contention
+(four notes and an open of one project at once: the note exactly one writer's whole text);
+the bounded refusal (a holder of the same lock for 20 s: `ws open` refused after 10.00 to 12.50 s
+with the exact message, the registry byte for byte the same); recovery after a holder lets go,
+and after one that ends abruptly (Linux `timeout -s KILL` ending its own child `flock`; Windows
+the holder ending its own process); read-only behaviour again on populated state; production
+unchanged, with no production lock file made. What it does not exercise, and why, is said in it.
+
+How the holder takes the same lock: on Linux `/usr/bin/flock -x` (std's `try_lock` is
+`flock(LOCK_EX|LOCK_NB)`); on Windows a small program setup compiles, which opens the existing
+lock file and calls `FileStream.Lock(0, long.MaxValue)`, overlapping the whole-file range of
+std's `LockFileEx`. (Two changes from the plan's sketch, both the list's author's: a compiled
+holder rather than a second PowerShell; and its abrupt end by `TerminateProcess` on itself
+rather than `Environment.FailFast`, which goes through Windows Error Reporting and can write
+outside the scratch directory and keep the dead process, and its lock, alive.)
+
+Validated on WSL, non-interactively, in a new scratch directory with a fake production home and
+the released 0.1.20 executable copied there (SHA-256 checked), the document's own bash blocks
+byte for byte: every step passed (step 3's registry order showed the eight running at once;
+step 5 waited 10.00 s and gave the exact message; step 7's holder ended with 137 and `ws`
+recorded after 2.98 s); the cancelled-picker check reported `NOT VERIFIED` (it needs a
+terminal); the cleanup run as a dry run only. Nothing real was started. The Windows part is
+unvalidated: it was read, not run.
