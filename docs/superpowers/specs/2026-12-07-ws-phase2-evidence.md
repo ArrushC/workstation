@@ -10071,3 +10071,20 @@ not attribute it to anyone's activity. What it adds:
 
 **For the owner's final acceptance:** the Windows agent-operated host acceptance passed in full
 on its controlled re-run, and the first execution's step 9 failure is preserved above.
+
+## Stage 2.6d accepted and closed (2026-12-20)
+
+The owner's words: "I formally accept Stage 2.6d, including both agent-operated host
+acceptance results, the controlled Windows rerun and the documented unresolved observation
+from its first execution."
+
+- **The merge.** #255 was merged at the approved head `7f7a3c9a` as `6347dc0e`. `main`'s change
+  from `31df608c` is exactly #255's own diff, byte for byte: four documentation and memory
+  files. Its branch is kept. Post-merge CI on `main` passed (`lint`, `ws-compat`). The
+  acceptance is also recorded on #255.
+- **What stays recorded.** The first Windows execution's step 9 failure, with all its diagnostic
+  evidence, is unresolved and attributed to no one.
+- **Production** stays on 0.1.20 on all three hosts.
+- **Next.** Stage 2.7 (0.2.0, the binary that forwards nothing) is authorised: implementation
+  presented for the owner's review and merge decision. No release, pin change, deployment or
+  stage 2.8 work is authorised.
