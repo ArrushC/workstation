@@ -1,0 +1,499 @@
+//! Stage 2.7 (0.2.0): `ws` needs no Python at run time, shown and not assumed (phase 2 plan,
+//! stage 2.8's note), and nothing of the old hand-off between the binary and its Python
+//! reaches a program it starts.
+//!
+//! Every command in `cli::NATIVE`, every route in `cli::ROUTES`, every command in `cli::OWN`
+//! and the refusal of `ws backup`'s internal guard (`_restic`) are run by the built binary,
+//! each in a world of its own closed off from the machine (`support/worlds.rs`): `PATH` is
+//! the world's own `bin` and nothing else, and holds no `python`, `python3` or `wpy`
+//! (checked before every run); mise there is the `wsfake` stand-in, which records every call
+//! and answers `which python…` and `which wpy` with a failure; and `WS_PYTHON` names a
+//! stand-in outside `PATH` that records being started (a tripwire: nothing reads
+//! `WS_PYTHON` from 0.2.0). Each must end as documented, mise must never have been asked
+//! for an interpreter (the one `which` it may be asked is where the pinned restic is), and
+//! no stand-in for a Python may have been started. The workspace and tool commands (`open`,
+//! `resume`, `backup`, `services`, `debug`) are started only through
+//! `World::refuse_unless_isolated`, as everywhere else.
+//!
+//! Then the same runs with `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH=8` inherited, as a
+//! shell still running `ws.py` (the bridge, until stage 2.8) starts the binary: no command
+//! is refused for them, and no program started, directly or through mise or another
+//! stand-in, has any of the three (`core::process::LEGACY_HAND_OFF_ENV`; `main.rs` takes
+//! them out of the process's own environment). The cases include programs that were never
+//! stripped of them one by one: `ws runs start`'s command and its git questions, zoxide,
+//! process-compose through mise, and restic through mise and the guard.
+//!
+//! What a program a person picks runs (an editor, a debugger, a mise task such as `health`)
+//! may have dependencies of its own, Python included: that is outside the claim (the plan's
+//! note), and here those are stand-ins. Linux and Windows alike: every stand-in is `wsfake`.
+
+#[path = "support/worlds.rs"]
+mod worlds;
+
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use worlds::{Seen, World};
+
+/// The names an interpreter is found by: none may be on a world's `PATH`, and mise may not
+/// be asked for any.
+const PYTHONS: &[&str] = &["python", "python3", "wpy"];
+
+/// The hand-off's names (`core::process::LEGACY_HAND_OFF_ENV`), written out here so that the
+/// test does not take them from the code it tests.
+const LEGACY: [&str; 3] = ["WS_SELF", "WS_NATIVE", "WS_DISPATCH_DEPTH"];
+
+/// The words a binary 0.1.19 told a Python it ran (all of them): a realistic inherited value.
+const LISTED: &str = "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions,health,open,runs,bench,backup,debug,services,resume,palette,_preview,usage";
+
+struct Case {
+    /// Short: a world's directory is named after it, and a services socket must fit.
+    name: &'static str,
+    /// The words; `<ROOT>` is the world's own path.
+    args: &'static [&'static str],
+    setup: fn(&World),
+    code: i32,
+    /// What stdout and stderr must hold (empty: anything).
+    out: &'static str,
+    err: &'static str,
+    /// The stand-ins this case must have started (its children, or theirs), so that what is
+    /// said about the programs it starts is never said of none.
+    started: &'static [&'static str],
+}
+
+const fn case(
+    name: &'static str,
+    args: &'static [&'static str],
+    setup: fn(&World),
+    code: i32,
+) -> Case {
+    Case {
+        name,
+        args,
+        setup,
+        code,
+        out: "",
+        err: "",
+        started: &[],
+    }
+}
+
+impl Case {
+    const fn out(mut self, out: &'static str) -> Case {
+        self.out = out;
+        self
+    }
+    const fn err(mut self, err: &'static str) -> Case {
+        self.err = err;
+        self
+    }
+    const fn started(mut self, started: &'static [&'static str]) -> Case {
+        self.started = started;
+        self
+    }
+}
+
+/// `name` as the world's stand-in for it is named on this system.
+fn exe(world: &World, name: &str) -> PathBuf {
+    world.root.join("bin").join(if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    })
+}
+
+/// Every case's world: nothing of the machine's on `PATH`; mise answers a question for an
+/// interpreter with a failure (recorded, as every call is), names the world's restic when
+/// asked for the pinned one, and answers everything else as `World::build` set it up; a
+/// project with its worktree; stand-ins for git and for a program to run.
+fn base(world: &World) {
+    world.write("only-world-path", "");
+    let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap();
+    world.write(
+        "fake/restic-path",
+        &format!("{}\n", exe(world, "restic").display()),
+    );
+    world.write(
+        "fake/mise.rules",
+        &format!(
+            "which python\t\t1\nwhich wpy\t\t1\nwhich --tool restic restic\trestic-path\t0\n\
+             dot edit\t\t3\ndot diff\tdiff.txt\t0\n{rules}"
+        ),
+    );
+    world.write("fake/diff.txt", "a diff from mise\n");
+    world.project("home/projects/alpha");
+    world.stand_in("git");
+    world.stand_in("job");
+}
+
+/// mise manages no dotfile here (its status in the form ws reads): nothing an apply could
+/// overwrite, nothing to reconcile.
+fn no_dotfiles(world: &World) {
+    base(world);
+    world.write(
+        "fake/status.json",
+        "{\"files\": [], \"edits\": [], \"history\": {}}\n",
+    );
+}
+
+/// Run from inside the project.
+fn in_project(world: &World) {
+    base(world);
+    world.write("cwd", "home/projects/alpha");
+}
+
+/// A preview file, as a picker writes one.
+fn previews(world: &World) {
+    base(world);
+    world.write("previews/0.txt", "the first row\n");
+}
+
+/// A person at a terminal picks "Dotfile status", whose action runs mise.
+fn picks(world: &World) {
+    base(world);
+    world.person(&["Dotfile status"], "");
+}
+
+/// What `ws open` can open: herdr-core, zellij and zoxide as stand-ins.
+fn workspaces(world: &World) {
+    base(world);
+    for tool in ["hc", "zellij", "fzf"] {
+        world.stand_in(tool);
+    }
+}
+
+/// mise runs what follows `--` when asked to `exec` (as `mise exec` does), and
+/// process-compose is a stand-in.
+fn services(world: &World) {
+    in_project(world);
+    world.write("fake/mise.exec-env", "\n");
+    world.stand_in("process-compose");
+}
+
+/// A backup configuration, and mise that runs the guard and through it the world's restic.
+fn backup(world: &World) {
+    base(world);
+    world.write(
+        "cfg/backup.toml",
+        &format!(
+            "repository = '{}'\n",
+            world.root.join("repository").display()
+        ),
+    );
+    world.write("fake/mise.exec-env", "\n");
+    world.stand_in("restic");
+}
+
+fn debug(world: &World) {
+    in_project(world);
+    world.stand_in("rr");
+}
+
+/// rr is Linux's: on Windows `ws debug` says so, exits 2 and starts nothing.
+const DEBUG: Case = if cfg!(windows) {
+    case("debug", &["debug", "check"], debug, 2).err("rr requires Linux")
+} else {
+    case("debug", &["debug", "check"], debug, 0)
+        .out("Recording and replaying")
+        .started(&["rr"])
+};
+
+const CASES: &[Case] = &[
+    // cli::NATIVE
+    case("edit", &["edit", "~/.zshrc"], base, 3).started(&["mise"]),
+    case("diff", &["diff"], base, 0)
+        .out("a diff from mise\n")
+        .started(&["mise"]),
+    case("status", &["status", "--json"], base, 0)
+        .out("{\"files\": [")
+        .started(&["mise"]),
+    case("record", &["record"], base, 0).started(&["mise"]),
+    case("update", &["update"], base, 0).started(&["mise"]),
+    case("baseline", &["baseline", "status"], base, 0).out("0 file(s) recorded"),
+    case("apply", &["apply"], no_dotfiles, 0)
+        .out("no local edit would be overwritten")
+        .started(&["mise"]),
+    case("reconc", &["reconcile", "--list"], no_dotfiles, 0)
+        .out("Nothing to reconcile")
+        .started(&["mise"]),
+    case("compl", &["complete", "re"], base, 0).out("reconcile\nrecord\nresume\n"),
+    case("complop", &["complete", "open", "a"], base, 0).started(&["zoxide"]),
+    case("help", &["help"], base, 0).out("ws status"),
+    case("actions", &["actions", "--json"], base, 0)
+        .out("\"id\": \"status\"")
+        .started(&["mise"]),
+    case("health", &["health", "--report"], base, 0).started(&["mise"]),
+    case("openls", &["open", "--list"], workspaces, 0)
+        .out("alpha")
+        .started(&["zoxide"]),
+    case("opencd", &["open", "--cd", "alpha"], workspaces, 0).out("alpha"),
+    case("runsls", &["runs", "list"], base, 0).out("No recorded runs."),
+    case(
+        "runs",
+        &["runs", "start", "--", "job", "an argument"],
+        in_project,
+        0,
+    )
+    .out("ws runs: ")
+    .started(&["job", "git"]),
+    case("bench", &["bench", "list"], base, 0),
+    case("backup", &["backup", "snapshots"], backup, 0).started(&["mise", "restic"]),
+    DEBUG,
+    case("svc", &["services"], services, 0).started(&["mise", "process-compose"]),
+    case("resume", &["resume", "--json"], in_project, 0),
+    // cli::ROUTES: the palette (no words, search words, and a person picking an action),
+    // fzf's preview callback, the usage text.
+    case("palette", &[], base, 0)
+        .out("Dotfile status")
+        .started(&["mise"]),
+    case("search", &["dotfile", "status"], base, 0).out("Dotfile status"),
+    case("pick", &[], picks, 0).started(&["fzf", "mise"]),
+    case(
+        "preview",
+        &["_preview", "<ROOT>/previews", "0"],
+        previews,
+        0,
+    )
+    .out("the first row\n"),
+    case("usage", &["--help"], base, 0).out("usage: ws [words...]"),
+    // cli::OWN
+    case("version", &["--version"], base, 0).out(concat!("ws ", env!("CARGO_PKG_VERSION"))),
+    case(
+        "checkrp",
+        &["check-repo", "<ROOT>/home/.config/mise"],
+        base,
+        1,
+    )
+    .err("cannot operate"),
+    case("activate", &["activate"], base, 1).err("a development build is never activated"),
+    // `ws backup`'s internal step, run by itself: refused, nothing started.
+    case("guard", &["_restic"], base, 2).err("is ws backup's own step"),
+];
+
+/// The tripwire `WS_PYTHON` names: a stand-in outside `PATH` that records being started.
+fn tripwire(world: &World) -> PathBuf {
+    let dir = world.root.join("traps");
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(unix)]
+    {
+        let path = dir.join("python-trap");
+        std::os::unix::fs::symlink(worlds::FAKE, &path).unwrap();
+        path
+    }
+    #[cfg(not(unix))]
+    {
+        let path = dir.join("python-trap.exe");
+        std::fs::copy(worlds::FAKE, &path).unwrap();
+        path
+    }
+}
+
+/// Before anything is started: the command's `PATH` is this world's `bin` alone, and nothing
+/// in it is an interpreter by name.
+fn no_python_on_path(world: &World, command: &Command) {
+    let path = command
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value)
+        .expect("a world's command has its own PATH")
+        .to_os_string();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    assert_eq!(dirs, [world.root.join("bin")], "PATH is the world's alone");
+    for entry in std::fs::read_dir(&dirs[0]).unwrap() {
+        let path = entry.unwrap().path();
+        let stem = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        assert!(
+            !PYTHONS.contains(&stem.as_str()),
+            "{} is on the world's PATH",
+            path.display()
+        );
+    }
+}
+
+/// Run `case` in a world of its own; with `inherited`, the hand-off's three variables set as
+/// a `ws.py` sets them. Every stand-in records whether each of the three reached it.
+fn run(case: &Case, inherited: bool) -> Seen {
+    let world = World::build(case.name, if inherited { "lg" } else { "np" }, &case.setup);
+    let trap = tripwire(&world);
+    let root = world.root.display().to_string();
+    let args: Vec<String> = case
+        .args
+        .iter()
+        .map(|arg| arg.replace("<ROOT>", &root))
+        .collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut command = world.binary_command(&trap, "zsh", &args);
+    command.env("WSFAKE_RECORD_PRESENCE", LEGACY.join(","));
+    if inherited {
+        command
+            .env("WS_SELF", world.root.join("legacy").join("ws"))
+            .env("WS_NATIVE", LISTED)
+            .env("WS_DISPATCH_DEPTH", "8");
+    }
+    world.refuse_unless_isolated(&command);
+    no_python_on_path(&world, &command);
+    let output = match std::fs::read(world.root.join("stdin")) {
+        Ok(typed) => {
+            use std::io::Write;
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("ws starts");
+            let _ = child.stdin.take().unwrap().write_all(&typed);
+            child.wait_with_output().expect("ws ends")
+        }
+        Err(_) => command.output().expect("ws starts"),
+    };
+    world.seen_of(&output)
+}
+
+/// What is wrong with a run of `case`, one line each: its status and its output, and the
+/// programs it must have started.
+fn as_documented(case: &Case, seen: &Seen) -> Vec<String> {
+    let mut wrong = Vec::new();
+    if seen.code != case.code {
+        wrong.push(format!("exit {} (documented: {})", seen.code, case.code));
+    }
+    if !seen.out.contains(case.out) {
+        wrong.push(format!("stdout does not hold {:?}", case.out));
+    }
+    if !seen.err.contains(case.err) {
+        wrong.push(format!("stderr does not hold {:?}", case.err));
+    }
+    for name in case.started {
+        if !seen.calls.contains_key(*name) {
+            wrong.push(format!("{name} was not started"));
+        }
+    }
+    wrong
+}
+
+/// Whether a word of a recorded call names an interpreter.
+fn names_a_python(word: &str) -> bool {
+    let stem = std::path::Path::new(word)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let word = word.to_ascii_lowercase();
+    PYTHONS.contains(&stem.as_str())
+        || PYTHONS.contains(&word.as_str())
+        || word.starts_with("python")
+}
+
+/// What `ws` asked of mise or started, where that is a Python: mise asked `which` for
+/// anything but the pinned restic, any word of any call naming an interpreter, or a stand-in
+/// for one started.
+fn pythons_asked_for(seen: &Seen) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for (name, calls) in &seen.calls {
+        if names_a_python(name) || name.starts_with("python-trap") {
+            wrong.push(format!("{name} was started: {calls:?}"));
+            continue;
+        }
+        for call in calls.lines() {
+            let words: Vec<&str> = call.split('\t').collect();
+            if words.iter().any(|word| names_a_python(word)) {
+                wrong.push(format!("{name} was asked for an interpreter: {call:?}"));
+            }
+            if name == "mise"
+                && let Some(at) = words.iter().position(|word| *word == "which")
+                && words.get(at + 1..at + 4) != Some(&["--tool", "restic", "restic"][..])
+            {
+                wrong.push(format!(
+                    "mise was asked `which` for something else: {call:?}"
+                ));
+            }
+        }
+    }
+    wrong
+}
+
+#[test]
+fn every_command_and_route_runs_with_no_python_anywhere() {
+    // Each of the binary's lists is covered by a case, whatever is added to them.
+    let first_words: Vec<&str> = CASES
+        .iter()
+        .filter_map(|case| case.args.first().copied())
+        .collect();
+    for command in ws::cli::NATIVE {
+        assert!(first_words.contains(command), "no case runs `ws {command}`");
+    }
+    for own in ws::cli::OWN {
+        assert!(first_words.contains(own), "no case runs `ws {own}`");
+    }
+    for route in ws::cli::ROUTES {
+        let covered = match *route {
+            "palette" => CASES
+                .iter()
+                .any(|case| case.args.first().is_none_or(|w| !w.starts_with(['-', '_']))),
+            "usage" => first_words.contains(&"--help"),
+            other => first_words.contains(&other),
+        };
+        assert!(covered, "no case is of the route `{route}`");
+    }
+    assert!(first_words.contains(&"_restic"));
+
+    let mut wrong = Vec::new();
+    for case in CASES {
+        let seen = run(case, false);
+        for problem in as_documented(case, &seen)
+            .into_iter()
+            .chain(pythons_asked_for(&seen))
+        {
+            wrong.push(format!("{} ({:?}): {problem}", case.name, case.args));
+        }
+        // For a reviewer: `WS_TEST_SHOW=1` (with `--nocapture`) prints what each case saw.
+        if std::env::var_os("WS_TEST_SHOW").is_some() {
+            eprintln!("{}: {seen:#?}", case.name);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} problem(s):\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn an_inherited_hand_off_neither_refuses_nor_reaches_a_child() {
+    let mut wrong = Vec::new();
+    for case in CASES {
+        let seen = run(case, true);
+        for problem in as_documented(case, &seen) {
+            wrong.push(format!("{} ({:?}): {problem}", case.name, case.args));
+        }
+        if seen.err.contains("hand a command over") || seen.err.contains("this is a bug in ws") {
+            wrong.push(format!("{}: refused: {:?}", case.name, seen.err));
+        }
+        for (name, calls) in &seen.calls {
+            // A picker's own records (rows, previews) are not calls.
+            if name.contains(" (") {
+                continue;
+            }
+            for call in calls.lines() {
+                for variable in LEGACY {
+                    if !call.contains(&format!("\t{variable}=<unset>")) {
+                        wrong.push(format!(
+                            "{}: {variable} reached {name}: {call:?}",
+                            case.name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} problem(s):\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
