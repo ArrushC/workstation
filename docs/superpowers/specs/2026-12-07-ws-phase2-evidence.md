@@ -9695,3 +9695,150 @@ verified; the pin 0.1.20; the released 0.1.20 "can operate" on it.
 5. **Stopped:** by the procedure (anything unexpected stops it there), Windows was not started.
    The owner's decision: accept RHEL as it stands, or run its update again (idempotent) with its
    output kept on the host so a dropped connection cannot cut it, before Windows.
+
+### RHEL: the update run again, detached from the connection (2026-12-20)
+
+The owner chose to run RHEL's established update again: the active binary and the checks were
+correct, but neither the first run's completion nor its final hooks could be established. The
+conditions: the complete read-only preflight again; the first update and its children
+confirmed ended; a method that keeps the update's output and real exit status on the host
+whatever happens to SSH; no new persistent service, automation or remote access; success
+required, and every check after it repeated; the first run's evidence kept with the new record.
+
+1. **Before (13:15Z).** The read-only preflight again: identical to the checks after the first
+   run. Nothing in flight (no `ws`, `ws.py` or picker), no mise process, no unfinished dotfile
+   operation, no `operation.json`; the state directory local, no `workspaces.lock`; the tree
+   `31df608` with only the untracked Winc original. Nothing of the first update was left: the
+   host's long-running processes were the user's queue daemon and herdr-core's (days old) and one
+   herdr-core client from about 11:00, none of them the update's.
+2. **The method.** The same update script as before (it now also exits with the update's
+   status), copied into a new private directory on the host (`~/ws-update-0120-retry-20261220`,
+   0700) and checked there by SHA-256 (`4bc2172e…`). A one-off SSH command started it with
+   `nohup setsid bash -c …` and returned: the update's whole output went to `update.log` in that
+   directory, and when it ended its exit status was written to `exit.tmp` and renamed to `exit`,
+   so `exit` exists only for a finished run. The launcher refused a directory already used.
+   Nothing persistent: no unit, timer, cron entry or service; the process ended with the update.
+   The host was then asked only whether `exit` existed, every 30 s, by short separate SSH
+   commands.
+3. **The update** (started 13:16:53Z; `update.log` and `exit` written 13:17:18Z): **exit 0**, the
+   log ending `update exit=0`. "Already up to date" (only the deployment branch's ref fetched);
+   the EL repositories and the 67 packages already present; the post-packages hooks
+   (optional-packages, clipboard: headless, docker-engine: installed and running); system files
+   converged; the pre-apply backup "nothing to back up (110 managed file(s) checked, no local
+   edit the apply could overwrite)"; "all files are applied", "all edits are applied"; the
+   baseline hook run; 118 tools already installed; post-tools: `ws-activate` "already active:
+   ~/.local/bin names ws 0.1.20", both tool environments ready, `verify-tools` "115 ELF binaries
+   pass"; one user service already applied. **Every final-hook task ran and reported:** vcpkg
+   (already installed), claude (settings merged), fonts (up to date), broot-skin (selected),
+   nvim-plugins (plugins, matcher and parsers ready), wezterm-terminfo (up to date), linger (on),
+   herdr-core (its copy, 0.1.23, newer than the pin 0.1.22: left alone, as designed), kiri
+   (silent on a host that isn't WSL, as written). One warning, not this deployment's: the
+   Python environment's import check printed Polars' own warning that this host's processor lacks
+   AVX2, FMA and BMI; the environment reported ready and nothing here changes it.
+4. **The record.** `exit` (`0`) and `update.log` (24,130 bytes, SHA-256 `5cf9c030…`) stay on the
+   host in that directory, with the script and the launcher's (empty) output; copies are kept
+   with this work's evidence, each matching the host's SHA-256. The first run's captured output
+   (five lines, ending at the fast-forward) is kept unchanged beside it.
+5. **The connection.** Copying the 24 KB log back over SSH stalled, more than once, while small
+   replies arrived: at 13:2xZ 1,000 bytes came back and 2,000 did not (at 13:15Z a 2.6 KB
+   reply had). The log and the checks' output were therefore copied in 900-byte pieces, each
+   file checked whole against its SHA-256 on the host. A stall of this kind is a likely
+   explanation for the first run's 255, not an established one; the host's own record no longer
+   depends on it.
+6. **After (read-only; the checks wrote their output to a file on the host).** Every requirement
+   met:
+
+   | After the second run | RHEL |
+   |---|---|
+   | Active binary | `ws 0.1.20 (f427c9b1e6c1)`, SHA-256 `dd8cf62b…`: the release's; the pointer names mise's 0.1.20 install; installed 0.1.19 and 0.1.20 |
+   | `ws check-repo` on the live tree | exit 0, "ws 0.1.20 can operate" |
+   | Checkout and pin | `31df608` (= `origin/main`); pin 0.1.20; the only change the untracked Winc original |
+   | Managed files | 56 entries up to date: 48 files and 8 line/block edits, all applied; no unfinished dotfile operation, no `operation.json` |
+   | Winc | the live file 0644, 222 bytes, `fbee8b5c…`; its entry a template from the `.tera` source, applied; the untracked original (`fbee8b5c…`) and its backup (verifies, 0700) preserved |
+   | Backup and baseline | nothing backed up (110 checked); backup sets 5 and `config.local.toml` unchanged |
+   | Registry, notes, run and bench records | registry `261f382706ae4f99` (154 bytes, last written 2026-12-08), data fingerprint `5ee06cd0df7c3e4c`: unchanged by either run |
+   | Production `workspaces.lock` | absent |
+   | In flight after; mise | none; none |
+   | Automatic update possible | no: no crontab; the one user timer is the system's boot-success timer |
+   | `ws --help`, `ws open --help`, `ws resume --help` | exit 0 (17, 24, 15 lines), from an empty scratch environment (`env -i`, `PATH` an empty directory, scratch home, state and configuration); traced (`strace -f -e execve`): only `~/.local/bin/ws` started; the scratch state, configuration and home left empty |
+   | Preserved items | the recovery evidence verifies (0700) |
+
+7. **The managed destinations, by list (the owner's question about the unchanged 56).** The
+   `[dotfiles]` destinations declared before the reconciliation (`ed0bf27`'s `config.toml` with
+   the backed-up working copy of `config.linux.toml`) and after it (`31df608`'s) are 56 each and
+   the same 56. The Winc destination is in both: before, a `copy` entry from the untracked
+   source; after, a `template` entry from the `.tera`. The count is unchanged because the dirty
+   configuration already mapped that destination, as the owner supposed. `dot status --verbose`
+   lists the same 56: the 48 file entries, and the 8 edits it shows under their own names
+   (atuin's, bat's, btop's, lazygit's, lazydocker's and television's theme, and the two lines of
+   git's ignore file).
+
+**RHEL: deployed to 0.1.20 and every check met.** Windows was started after this, on the owner's
+approval conditional on this run's success.
+
+### Windows: deployed (2026-12-20)
+
+The owner's conditions: the uncommitted Zed source verified byte for byte as the reviewed and
+merged change, backed up with its checksum, and only that source restored to its committed
+state for the fast-forward; the complete read-only preflight again; the established update;
+every requirement after it verified; any unexpected discrepancy stops it.
+
+1. **Preflight, immediately before:** identical to the first apart from what was expected: the
+   recorded Zed source (` M`, so `dot status` 49 of 49 up to date where it had said 48 and one
+   differing), `origin/main` at `31df608c`, and the preflight's own process. Nothing in flight
+   (no `ws.exe`, `fzf.exe` or `ws.py`); the only mise processes `mise x --` shims of running
+   tools; no unfinished dotfile operation, no `operation.json`; the state directory
+   `%LOCALAPPDATA%\workstation`, no link, junction or reparse point on its path, NTFS on a local
+   fixed disk; no `workspaces.lock`; no scheduled task that updates; registry `6012d676…`, data
+   fingerprint `c6977e4c…`, backup sets 9, `config.local.toml` as before.
+2. **The Zed source (a guarded script).** It refused unless the checkout's only change was that
+   file, holding exactly the recorded bytes (SHA-256 `78a1f9ff…`, blob `91b33c2b…`), and unless
+   `main`, fetched, contained `31df608c` and held the same blob. Both held. It copied the file to
+   a new directory, `%USERPROFILE%\ws-win-zed-backup-20261220` (`settings.json.recorded` and a
+   `SHA256SUMS` that verifies: `78a1f9ff…`), then restored only that file to HEAD: the checkout
+   clean at `ed0bf271`. The live Zed `settings.json` was not touched (`78a1f9ff…` throughout).
+3. **The update** (13:32:55Z to 13:33:53Z): `mise -C %USERPROFILE% run update-windows`, from a
+   PowerShell whose own PATH lacks the Store alias directory, as before; **exit 0**. It
+   fast-forwarded `ed0bf271..31df608c`. The pre-dotfiles hook printed `mise ERROR
+   github:ArrushC/workstation@0.1.20 not installed` and installed it, as every Windows
+   deployment since 0.1.12 has; the pre-apply backup: "nothing to back up (120 managed file(s)
+   checked, no local edit the apply could overwrite)". The apply copied one file,
+   `~/.claude/CLAUDE.md` (its source changed in the pull); nothing for Zed, whose live file
+   already was the incoming source. "dotfile baselines updated (2)". 42 tools already installed.
+   Post-tools: Nushell's init files unchanged; the Herdr app and herdr-core present (the core
+   reaching the WSL distro); Kiri installed and set up; the activation "now names ws 0.1.20";
+   Neovim's plugins and parsers ready; both tool environments ready; and the WezTerm hook
+   installed the newer nightly it found, as it does on any update. The maintenance step
+   regenerated Warp's tab configs and Windows Terminal's SSH profiles, wrote the two profile
+   loaders (fixed content, every run) and registered the font task, the font present.
+4. **After (read-only), every requirement met:**
+
+   | After the update | Windows |
+   |---|---|
+   | Active binary | `ws 0.1.20 (f427c9b1e6c1)`, SHA-256 `127361de0b8d7942d1b8e0b2a7781d8183a93b4e73377f2ccff5b3870480d11c`: the release's; the installed 0.1.20 the same |
+   | `ws check-repo` on the live tree | exit 0, "ws 0.1.20 can operate" |
+   | Checkout and pin | `31df608c`, clean; pin 0.1.20 |
+   | Managed files | 49 up to date; Zed's source, its live file and the recorded bytes the same (`78a1f9ff…`), the committed blob `91b33c2b…` |
+   | Backup and baseline | nothing backed up (120 checked); two baselines updated; backup sets 9 and `config.local.toml` unchanged |
+   | Registry, notes, run and bench records | registry `6012d6763798097e` (280 bytes, last written 2026-12-08), data fingerprint `c6977e4c657e02f7`: unchanged by the update |
+   | Production `workspaces.lock` | absent |
+   | In flight after; mise | none; only `mise x --` shims |
+   | `ws --help`, `ws open --help`, `ws resume --help` | exit 0 (17, 24, 15 lines), with home, local data, state, configuration and `PATH` scratch and the working directory the scratch directory; the scratch state left empty |
+   | The way back | the update task present |
+   | Preserved items | the incident evidence directory, the three `ws-palette-*` directories, the checklist evidence (`wsm0119-v`, `wsm0119-probe`, `wsm0119-probe-drive.ps1`), the Zed backup |
+
+## Stage 2.6d deployed on all three hosts (2026-12-20)
+
+WSL, RHEL and Windows run 0.1.20, each verified after its update; no host's registry, notes, run
+or bench records changed, and no production `workspaces.lock` exists yet (the first appears at
+the owner's first `ws open` or note on that host). WSL was not redeployed for #256 and #257: its
+tree stays at `5417459b` (it takes them at its next ordinary update; neither changes WSL's
+binary). Kept as they were: the WSL local changes and their backup; both incident evidence
+directories; the RHEL recovery evidence; RHEL's untracked Winc original and its backup; RHEL's
+update record (both runs); the Windows Zed backup; the `ws-palette-*` directories; the checklist
+evidence; the compatibility exports; every worktree and temporary directory; #164.
+
+**The manual acceptance is the owner's**, on WSL Bash and Windows PowerShell 7
+(`docs/superpowers/acceptance/stage2.6d-manual.md`). Nothing here performed it or reports it:
+the WSL scratch execution during its preparation is not it, and its Windows part is unverified
+until the owner performs it.
