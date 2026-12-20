@@ -415,10 +415,11 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   lookup (`WS_PYTHON`, `mise which python3`) and the debug-only `WS_DEBUG_FORWARD` are gone, and
   `WS_FORWARD_SCRIPT` is only where the catalogue is (`palette::catalog::script`; renamed at 2.8).
   `tests/no_python.rs` runs every `NATIVE` command, `ROUTES` route, `OWN` command and the `_restic`
-  guard's refusal with no `python`, `python3` or `wpy` on `PATH` and a stand-in mise whose `which
-  python` fails: each as documented, mise never asked for an interpreter, nothing Python started.
+  guard's refusal with no `python`, `python3`, `py` or `wpy` on `PATH` and a stand-in mise whose
+  `which py` fails: each as documented, mise never asked for an interpreter, nothing Python started.
   `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH` are legacy sanitisation, not a protocol
-  (`core::process::LEGACY_HAND_OFF_ENV`): the binary reads none, `main.rs` removes all three from
+  (`core::process::LEGACY_HAND_OFF_ENV`; the bridge still sets the count, and pops the other two,
+  which arrive only stale): the binary reads none, `main.rs` removes all three from
   its own environment before anything runs, and the per-site removals stay; inherited, they
   neither refuse a command nor reach any child (`no_python.rs`). Windows child supervision
   (`process::hand_over`, `waiting`, `Tie`) stays, tested with a native child

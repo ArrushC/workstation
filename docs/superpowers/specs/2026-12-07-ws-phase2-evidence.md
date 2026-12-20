@@ -10140,7 +10140,8 @@ phase 2's unreachable live comparison changes only where `FORWARDED`'s removal r
 
 ### What was removed
 
-`git diff HEAD --numstat -- crates/ws/src`: 445 lines removed, 116 added, in 17 files.
+`git diff --numstat d18b9643 -- crates/ws/src`: 445 lines removed, 118 added, in 17 files
+(after the independent review's corrections, below: 116 added before them).
 
 | File | Removed | Added | What |
 |---|---|---|---|
@@ -10148,7 +10149,7 @@ phase 2's unreachable live comparison changes only where `FORWARDED`'s removal r
 | `checkrepo.rs` | 188 | 10 | the forwarding-target contract and its helpers, their unit test, the `FORWARDED` clause; the module's description; "which this binary does not run" |
 | `cli.rs` | 38 | 9 | `FORWARDED`, `WS_DEBUG_FORWARD` and both forwarding branches; descriptions |
 | `palette/dispatch.rs` | 7 | 5 | a `ws` action's first word is `NATIVE` only |
-| `core/process.rs` | 11 | 11 | `output_line` out; `LEGACY_HAND_OFF_ENV` in |
+| `core/process.rs` | 11 | 13 | `output_line` out; `LEGACY_HAND_OFF_ENV` in |
 | `palette/catalog.rs` | 8 | 48 | `script()`, `script_from()` and their test, moved from `forward.rs` |
 | `main.rs` | 0 | 8 | the entry's sanitisation |
 | 11 files with a removal site | 26 | 25 | re-pointed to `LEGACY_HAND_OFF_ENV`; comments |
@@ -10166,10 +10167,14 @@ is still the palette's search.
 
 The obsolete protocol is gone; the names stay, as sanitisation:
 
-- `core/process.rs:14-23`: `LEGACY_HAND_OFF_ENV` (`WS_SELF`, `WS_NATIVE`,
+- `core/process.rs:14-25`: `LEGACY_HAND_OFF_ENV` (`WS_SELF`, `WS_NATIVE`,
   `WS_DISPATCH_DEPTH`), documented as the names of a hand-off that ended with 0.2.0, kept only
-  so that nothing this binary starts inherits a stale one from a shell still running `ws.py`
-  (which would take it for its caller).
+  so that nothing this binary starts inherits one. The bridge sets one of them,
+  `WS_DISPATCH_DEPTH` (its own count of hand-offs), when it starts the binary
+  (`wslib/core.py` `native`); it removes `WS_SELF` and `WS_NATIVE` from its own environment
+  at import, so those two reach the binary only stale (one exported in a shell, or left in a
+  session an older binary started), and are removed as a defence. A `ws.py` started under
+  any of them would believe it.
 - `main.rs:3-12`: before anything else, `main` removes all three from its own environment
   (`unsafe { std::env::remove_var(..) }`, with its SAFETY: the first thing `main` does, with
   one thread and nothing started). Every child, the ones never stripped one by one included,
@@ -10185,7 +10190,8 @@ The obsolete protocol is gone; the names stay, as sanitisation:
 
 - **The bridge**, unchanged: `scripts/ws/ws.py`, `wslib/cli.py`, `wslib/core.py`, for a shell
   still running `ws.py`; it still sets `WS_DISPATCH_DEPTH` when it starts the binary and counts
-  its own hand-offs (exit 70 at 8). Its removal is stage 2.8's. One comment in `core.py` is now
+  its own hand-offs (exit 70 at 8), and removes `WS_SELF` and `WS_NATIVE` from its own
+  environment. Its removal is stage 2.8's. One comment in `core.py` is now
   stale ("the binary's own check-repo read[s] it as text": from 0.2.0 it does not); the file is
   2.8's to change.
 - **The test harness**: each world holds a copy of the Python (`World::build`); `phase2.rs`
@@ -10207,9 +10213,12 @@ New:
   world each, covering every `cli::NATIVE` command (19), `cli::ROUTES` route (the palette with
   no words, with search words and with a person picking an action that runs mise; `_preview`;
   the usage text), `cli::OWN` command (`--version`, `check-repo`, `activate`) and the `_restic`
-  guard's refusal; the test fails if a name is added to a list without a case. In each world
-  `PATH` is the world's `bin` alone, checked to hold no `python`, `python3` or `wpy`; mise is
-  `wsfake`, answering `which python…` and `which wpy` with 1 and recording every call;
+  guard's refusal; the test fails if a name is added to a list without a case, and each route
+  is covered only by a case of its own form (the palette: no words, or a first word that is
+  none of the commands, routes or internal steps, and once with a person picking; `_preview`
+  by its word; the usage text by `-h` or `--help`). In each world `PATH` is the world's `bin`
+  alone, checked to hold no `python`, `python3`, `py` (the Windows launcher) or `wpy`; mise
+  is `wsfake`, answering `which py…` and `which wpy` with 1 and recording every call;
   `WS_PYTHON` names a recording tripwire outside `PATH`. Each case is held to its documented
   status and output and to the stand-ins it must start; mise is never asked `which` for
   anything but the pinned restic, no word of any recorded call names an interpreter, and no
@@ -10217,9 +10226,11 @@ New:
   `World::refuse_unless_isolated`. Linux and Windows (`debug` is 2 with "rr requires Linux"
   on Windows); every stand-in is `wsfake`.
 - `tests/no_python.rs`, `an_inherited_hand_off_neither_refuses_nor_reaches_a_child`: the same
-  31 cases with `WS_SELF`, `WS_NATIVE` (0.1.19's whole list) and `WS_DISPATCH_DEPTH=8`
-  inherited, every stand-in recording their presence (`WSFAKE_RECORD_PRESENCE`): each case
-  ends as without them, and every recorded call of every stand-in shows all three `<unset>`.
+  31 cases with `WS_DISPATCH_DEPTH=8` (the count, as the bridge sets it), `WS_SELF` and
+  `WS_NATIVE` (0.1.19's and 0.1.20's whole `NATIVE` and `ROUTES`, as stale values would
+  bring them) inherited, every stand-in recording their presence (`WSFAKE_RECORD_PRESENCE`):
+  each case ends as without them, nothing asks for or starts a Python (the first test's
+  checks, here too), and every recorded call of every stand-in shows all three `<unset>`.
   It covers children never stripped per site: `runs start`'s command and its three git
   questions, zoxide, herdr-core's `ls`, mise in `apply`, `reconcile`, `actions`, `open` and
   `backup`, process-compose through mise, rr, and restic through mise and the guard.
@@ -10331,3 +10342,75 @@ release, pin and deployment, none of which is authorised.
 - `registry_lock.rs` T15 still labels this build "0.1.20" in what it prints and in its
   interoperability steps (the label stands for a writer that takes the lock); only the
   assertion on the version line changed, as asked.
+
+### Independent review
+
+A read-only review of the three commits found nothing blocking. Its findings, and what was
+done with each (one further commit):
+
+1. **What the bridge sets.** README, `core/process.rs` and `no_python.rs` said the bridge
+   still sets all three variables. It sets only `WS_DISPATCH_DEPTH`, when it starts the
+   binary (`wslib/core.py` `native`); it pops `WS_SELF` and `WS_NATIVE` at import, so those
+   two reach the binary only stale. Said so precisely in `README.md:863`,
+   `core/process.rs:14-25`, `main.rs:4-6`, `no_python.rs:18-28`, `cli.rs:188-194`,
+   `palette.rs:1076-1083`, `CLAUDE.md` and this section.
+2. **A rewrite that would mask a leak.** `resume_reference.rs`'s `open-from-a-binary-too-old`
+   turned the binary's own `WS_SELF=<set>` and `WS_NATIVE=<set>` into `<unset>` before comparing
+   with the frozen record (`open-a-label`). From 0.2.0 that is unnecessary: the rewrite is
+   removed and its comment corrected (`resume_reference.rs:3924-3940`), and the comparison
+   passes unchanged, with no fixture or digest touched. With `main.rs`'s removal disabled (a
+   local mutation, reverted) the case now fails, `open-from-a-binary-too-old: as
+   open-a-label`.
+3. **Route coverage.** The palette route was covered by any case whose first word did not
+   begin `-` or `_` (`edit` alone would do). Now `routes_not_covered` (`no_python.rs:424`):
+   the palette needs a case with no words, one with search words (a first word in none of
+   `NATIVE`, `OWN`, `ROUTES`, `_restic`, `-h`, `--help`) and one with a person picking (the
+   `person` flag, checked against the world when the case runs); `_preview` a `_preview`
+   case; the usage text a `-h`/`--help` case; a route with no rule fails. Deleting the three
+   palette cases (a local mutation, reverted) fails the test with "no case is of the route
+   `palette` with no words", "... with search words" and "... with a person picking".
+4. **The inherited run** now also applies the no-Python checks (`no_python.rs:549`).
+5. **`py`, and what a `PATH` check cannot see.** `py` (the Windows launcher) is among the
+   names that must be on no world's `PATH` (`no_python.rs:50`), and mise answers `which py…`
+   with a failure (`:140`). The limit, also in the test's header (`:29-34`): on Windows a
+   program named without a path is also looked for in the starting program's directory,
+   System32 and the Windows directory, whatever `PATH` says; and an interpreter started by
+   an absolute path is looked for nowhere. The tripwire and mise's record see an interpreter
+   asked for through `WS_PYTHON` or mise, not one named in the source itself. The source
+   names none, searched with:
+   - `rg -n -i 'Command::new\([^)]*py' crates/ws/src`: nothing.
+   - `rg -n -i '(/usr/(local/)?bin/python|\\\\python|python\.exe|WindowsApps)' crates/ws/src`:
+     nothing.
+   - `rg -n 'WS_PYTHON|WS_TEST_PYTHON' crates/ws/src`: nothing.
+   - `rg -n -i '"[^"]*\b(python[0-9.]*|py|wpy|pythonw)(\.exe)?"' crates/ws/src`: only text the
+     gate reads in a tree (`checkrepo.rs` `is_interpreter` and its tests), the shell parser's
+     tests (`shell.rs`), the catalogue's `ws.py` path (`palette/catalog.rs`, never started)
+     and the embedded hook form (`hooks/dotfiles-snapshot.today`, compared by the gate, never
+     run by `ws`).
+6. **Two comments** said more than was so: in 0.1.19 and 0.1.20 releases the depth refusal
+   and the list given to a Python lived only on the forwarding path, which no released
+   command reached (`cli.rs:188-194`, `no_python.rs:56-58`).
+7. **Left as they are, known, for stage 2.8:** `scripts/test-config-nu.sh:156,168` and
+   `scripts/ws/tests/helpers.py:21-27` still speak of, and set, `WS_PYTHON` for the binary
+   (harmless: nothing reads it); the stale comment in `core.py` (the bridge must not change);
+   and a window in `hand_over_windows.rs`'s `what_a_finished_command_left_running_stays`:
+   mise is put in `ws.exe`'s job only after it has started (process.rs documents this limit,
+   "between the start and the assignment"), so a child it starts in that moment is outside
+   the job; the forwarded Python's test had the same window, and nothing is weakened.
+   `scripts/check-invariants.sh:2824`'s message, which no test matches, now says "(the
+   Windows supervisor)" for "(the Windows forwarder)"; its check is unchanged.
+8. **Figures.** `crates/ws/src`: 445 removed, 118 added (the comments of item 1); the cases
+   are still 31.
+
+Verification after these changes (Linux, the final tree):
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | clean (a check only) |
+| `cargo test --workspace --no-fail-fast` | 37 runs: 742 passed, 0 failed, 0 ignored |
+| `cargo test -p ws --test no_python` | 2 passed |
+| `cargo test -p ws --test resume_reference` | 20 passed (`the_binary_does_as_the_records_say` among them, with no rewrite of the binary's side) |
+| `bash scripts/check-invariants.sh` | the first run failed one check, `scripts/test-mise-install.sh` ("disk check: pruning not announced", its own output holding the very words it looked for): that script is unchanged since #172 and runs under `pipefail`, where `printf … \| grep -q` can fail when `grep` stops reading first. Run alone five times it passed five times; the lint run again passed every check |
+| `git diff --stat origin/main -- crates/ws/tests/fixtures scripts/ws/ws.py scripts/ws/wslib config.toml mise.lock mise.linux.lock locks` | empty |
