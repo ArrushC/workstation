@@ -419,8 +419,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `which py` fails: each as documented, mise never asked for an interpreter, nothing Python started.
   Its third test puts tripwires named `python`, `python3`, `py`, `wpy` first on `PATH` (and mise's
   `which` names them), with `WS_PYTHON` unset: a start fails the case even if its failure is
-  ignored. Not covered: an absolute interpreter path, another name, a shell or a task, and on
-  Windows the program's own, System32 and Windows directories, searched before `PATH`.
+  ignored, and so does asking mise for one. Not covered: an absolute interpreter path, another
+  name, a shell or a task, a start with the environment cleared (no `PATH`, no `WSFAKE_DIR`: a
+  tripwire records only if `WSFAKE_DIR` reaches it; nothing in `crates/ws/src` clears it today), and
+  on Windows the program's own, System32 and Windows directories, searched before `PATH`.
   `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH` are legacy sanitisation, not a protocol
   (`core::process::LEGACY_HAND_OFF_ENV`; the bridge still sets the count, and pops the other two,
   which arrive only stale): the binary reads none, `main.rs` removes all three from

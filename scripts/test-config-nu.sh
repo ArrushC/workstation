@@ -152,14 +152,15 @@ if [ -n "$WSPY" ]; then
   mkdir -p "$HOMEDIR/.config" "$T/proj dir/.git"
   ln -sfn "$ROOT" "$HOMEDIR/.config/mise" # WORKSTATION_REPO, as on Windows
   # The active copy, where config.nu looks for it. With WS_BIN, a script that starts that
-  # binary (never a link to it: nothing here may write through to the binary), telling it
-  # which Python and ws.py to forward to. Without, a stand-in: `open <words> <dir>` (the
-  # binary's own since 0.1.16, its Python gone) hands back a `cd` to its last word the way
-  # the binary does (one line, `cd<TAB><dir>`, in the file WS_OUT names), which is all the
-  # shell's own part of it needs; everything else goes to this tree's ws.py, which serves
-  # no command itself (from stage 2.6c) and, started by a binary that lists nothing, refuses
-  # it. The checks of what only the binary has (the dotfile commands, completion, the
-  # cheatsheet, an open that is refused) are skipped and counted.
+  # binary (never a link to it: nothing here may write through to the binary), with
+  # WS_FORWARD_SCRIPT (from 0.2.0 only where the catalogue is, beside ws.py) and WS_PYTHON
+  # (which no ws reads from 0.2.0; it stays set for an older binary). Without, a stand-in:
+  # `open <words> <dir>` (the binary's own since 0.1.16, its Python gone) hands back a `cd`
+  # to its last word the way the binary does (one line, `cd<TAB><dir>`, in the file WS_OUT
+  # names), which is all the shell's own part of it needs; everything else goes to this
+  # tree's ws.py, which serves no command itself (from stage 2.6c) and, started by a binary
+  # that lists nothing, refuses it. The checks of what only the binary has (the dotfile
+  # commands, completion, the cheatsheet, an open that is refused) are skipped and counted.
   mkdir -p "$LOCALAPPDATA/workstation/bin"
   # Either way it first records the arguments it was started with, each as [argument], when
   # WS_ARGS names a file: what Nushell's completion hands it is checked below.

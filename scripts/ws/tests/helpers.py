@@ -18,8 +18,9 @@ sys.path.insert(0, str(WS))
 # How a test runs ws as a program. Normally this interpreter and ws.py, which serves nothing
 # itself (from stage 2.6c) and hands every command to this host's active binary. With WS_BIN
 # set, the same black-box tests run through that binary instead, which answers every
-# command itself (from 0.1.19 it forwards nothing; it is still told which Python and ws.py
-# it would forward to).
+# command itself (from 0.1.19 it forwards nothing). WS_PYTHON stays set for an older binary
+# a suite may run; no ws reads it from 0.2.0. WS_FORWARD_SCRIPT is, from 0.2.0, only where
+# the catalogue is (beside ws.py).
 WS_BIN = os.environ.get("WS_BIN")
 if WS_BIN:
     WS_CMD = [WS_BIN]

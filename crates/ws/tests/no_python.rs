@@ -27,13 +27,14 @@
 //! mise and the guard.
 //!
 //! Then the same cases a third time, with a tripwire first on `PATH` (the world's `bin`) for
-//! each common interpreter name, `python`, `python3`, `py` and `wpy`: each a plain copy of
-//! the `wsfake` stand-in that records every start and exits 97 with no output, so a caller
-//! that ignores the failure still leaves a record. `WS_PYTHON` is not set, and mise's
-//! stand-in answers `which <name>` with the tripwire's path, so a lookup through mise ends at
-//! one too. A case fails if any tripwire was started, whatever the command did afterwards.
-//! The first test cannot see that: with no interpreter on its `PATH`, a start by name fails
-//! there, and a caller that ignores the failure leaves no trace.
+//! each common interpreter name, `python`, `python3`, `py` and `wpy`: each a link to (Unix)
+//! or a copy of (Windows) the `wsfake` stand-in, which records every start and exits 97 with
+//! no output, so a caller that ignores the failure still leaves a record. `WS_PYTHON` is not
+//! set, and mise's stand-in answers `which <name>` with the tripwire's path, so a lookup
+//! through mise ends at one too. A case fails if any tripwire was started, whatever the
+//! command did afterwards, and if mise was asked for an interpreter at all (the first test's
+//! checks). The first test cannot see a start: with no interpreter on its `PATH`, a start by
+//! name fails there, and a caller that ignores the failure leaves no trace.
 //!
 //! What these tests do not cover. The tripwires catch an interpreter started by one of those
 //! four names through `PATH`, or through a mise lookup; they do not catch one started by an
@@ -41,9 +42,15 @@
 //! (a `mise run`: that tool's concern, as a program a person picks is). On Windows a program
 //! named without a path is looked for in the starting program's directory, System32 and the
 //! Windows directory before `PATH`, so a real `py.exe` in the Windows directory would be
-//! found first and not recorded. The source names no interpreter (the stage 2.7 evidence
-//! shows the search). This is four named tripwires, not a general interception of what a
-//! program starts.
+//! found first and not recorded. A tripwire records a start only if `WSFAKE_DIR` reaches it:
+//! nothing in `crates/ws/src` clears a child's environment or removes that variable today,
+//! and a case also fails if what it printed holds the line a stand-in prints without it
+//! ("WSFAKE_DIR is not set"), though not if the program that started it kept that line to
+//! itself. A program started with its environment cleared loses `PATH` as well: on Unix its
+//! name is then looked for in the system's default directories, where a real interpreter,
+//! not a tripwire, is found. The source names no interpreter (the stage 2.7 evidence shows
+//! the search). This is four named tripwires, not a general interception of what a program
+//! starts.
 //!
 //! What a program a person picks runs (an editor, a debugger, a mise task such as `health`)
 //! may have dependencies of its own, Python included: that is outside the claim (the plan's
@@ -590,6 +597,10 @@ fn an_inherited_hand_off_neither_refuses_nor_reaches_a_child() {
     );
 }
 
+/// What a `wsfake` stand-in prints (on stderr) when it is started without `WSFAKE_DIR`, and
+/// so records nothing (`support/wsfake.rs`).
+const STAND_IN_UNRECORDED: &str = "WSFAKE_DIR is not set";
+
 /// The interpreter tripwires of the third test, in the order mise's stand-in is given its
 /// rules for them (its first matching rule answers: `which python3` before `which python`,
 /// and `which py` last, since `which py` is in all three).
@@ -608,10 +619,10 @@ fn first_on_path(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
 }
 
 /// Run `case` in a world of its own whose `bin` (all of `PATH`) also holds a tripwire for
-/// each interpreter name: a copy of the `wsfake` stand-in that records each start and exits
-/// 97 with no output, so a start whose failure is ignored is still on record. `WS_PYTHON` is
-/// not set, and mise's stand-in answers `which <name>` with that tripwire's path, so a
-/// lookup through mise also ends at a tripwire.
+/// each interpreter name: a link to (Unix) or a copy of (Windows) the `wsfake` stand-in,
+/// which records each start and exits 97 with no output, so a start whose failure is ignored
+/// is still on record. `WS_PYTHON` is not set, and mise's stand-in answers `which <name>`
+/// with that tripwire's path, so a lookup through mise also ends at a tripwire.
 fn run_with_tripwires(case: &Case) -> Seen {
     let world = World::build(case.name, "tw", &case.setup);
     assert_eq!(
@@ -697,8 +708,22 @@ fn no_interpreter_on_path_is_ever_started() {
     let mut wrong = Vec::new();
     for case in CASES {
         let seen = run_with_tripwires(case);
-        for problem in as_documented(case, &seen) {
+        for problem in as_documented(case, &seen)
+            .into_iter()
+            .chain(pythons_asked_for(&seen))
+        {
             wrong.push(format!("{} ({:?}): {problem}", case.name, case.args));
+        }
+        // A stand-in started without `WSFAKE_DIR` records nothing and says so: a tripwire
+        // started so would otherwise go unseen.
+        for (stream, text) in [("stdout", &seen.out), ("stderr", &seen.err)] {
+            if text.contains(STAND_IN_UNRECORDED) {
+                wrong.push(format!(
+                    "{} ({:?}): a stand-in was started without WSFAKE_DIR, and recorded \
+                     nothing ({stream}: {text:?})",
+                    case.name, case.args
+                ));
+            }
         }
         for name in TRIPWIRES {
             if let Some(calls) = seen.calls.get(name) {

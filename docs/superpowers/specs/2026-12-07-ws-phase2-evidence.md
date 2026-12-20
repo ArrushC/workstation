@@ -10424,8 +10424,9 @@ are unchanged.
 
 - **What it adds.** The same 31 cases, in the same closed worlds, but the world's `bin`, which
   is all of `PATH`, also holds four tripwires named `python`, `python3`, `py` and `wpy`
-  (`.exe` on Windows): plain copies of the `wsfake` stand-in, no new mechanism, each
-  recording every start and exiting 97 with no output. `WS_PYTHON` is not set (taken off the
+  (`.exe` on Windows): each a link to (Unix) or a copy of (Windows) the `wsfake` stand-in, as
+  `World::stand_in` makes every stand-in, no new mechanism, each recording every start and
+  exiting 97 with no output. `WS_PYTHON` is not set (taken off the
   command, and checked). Mise's stand-in answers `which python3`, `which python`, `which
   wpy` and `which py` with the matching tripwire's absolute path, so a lookup through mise
   ends at one too. Before each case runs, a search of `PATH` in order is checked to find each
@@ -10457,8 +10458,11 @@ are unchanged.
   is). On Windows a program named without a path is looked for in the starting program's
   directory, System32 and the Windows directory before `PATH`, so a real `py.exe` in the
   Windows directory would be found first and not recorded. A tripwire records only with the
-  world's `WSFAKE_DIR` in its environment (nothing in `ws` clears a child's environment).
-  The source names no interpreter (the search under "Independent review", item 5). This is
+  world's `WSFAKE_DIR` in its environment; nothing in `crates/ws/src` clears a child's
+  environment or removes that variable today (`rg -n 'env_clear|WSFAKE' crates/ws/src`:
+  nothing). A program started with its environment cleared also loses `PATH`, and on Unix its
+  name is then looked for in the system's default directories, where a real interpreter is
+  found, not a tripwire. The source names no interpreter (the search under "Independent review", item 5). This is
   four named tripwires, not a general interception of what a program starts.
 
 Verification (Linux, this tree):
@@ -10473,3 +10477,53 @@ Verification (Linux, this tree):
 | `bash scripts/check-invariants.sh` | all invariant checks passed (`PASS: ws: 89 tests (39 skipped)`) |
 | `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 89 tests (8 skipped)` (PowerShell is not installed here) |
 | `git diff --stat bebcaa0d -- crates/ws/src`; `git diff --stat origin/main -- crates/ws/tests/fixtures scripts/ws/ws.py scripts/ws/wslib config.toml mise.lock mise.linux.lock locks` | both empty |
+
+### Independent review, second pass
+
+The second read-only review found nothing blocking, and three nits; with two leftovers of the
+first review's item 7, all are resolved (one commit, test and documentation only;
+`crates/ws/src`, `build.rs`, `Cargo.toml` and `Cargo.lock` as at `bebcaa0d`):
+
+- **A. A tripwire records only with `WSFAKE_DIR`.** Said in `no_python.rs`'s header and in
+  `CLAUDE.md`: nothing in `crates/ws/src` clears a child's environment or removes that
+  variable today (`rg -n 'env_clear|WSFAKE' crates/ws/src`: nothing). And the tripwire test
+  now also fails a case whose stdout or stderr holds the line a `wsfake` stand-in prints
+  without it, "WSFAKE_DIR is not set" (`support/wsfake.rs:120`, unchanged). Shown with a local
+  mutation (reverted, `git diff --exit-code crates/ws/src` clean): a `python3` start with
+  `WSFAKE_DIR` removed and its status ignored, at the start of `commands::delegated`, failed
+  the test in the 5 cases that reach it, each "a stand-in was started without WSFAKE_DIR,
+  and recorded nothing (stderr: "python3 (stand-in): WSFAKE_DIR is not set\n")"; the other
+  two tests passed. A first attempt at that mutation cleared the whole environment instead:
+  that also took `PATH` away, so the name was looked for in the system's default directories
+  and the host's own `python3` ran `-c pass` (in the closed world, doing nothing); no tripwire
+  saw it and nothing was printed. That limit is now stated too (header, `CLAUDE.md`, the
+  section above).
+- **B. Link or copy.** A stand-in is a link to `wsfake` on Unix and a copy on Windows
+  (`World::stand_in`): "a plain copy" is corrected in `no_python.rs` (header and
+  `run_with_tripwires`) and above.
+- **C. The tripwire test asks the first test's questions too.** `pythons_asked_for` is chained
+  into it, as is: with no `WS_PYTHON` there is no `python-trap`, and nothing else in it
+  differs, so it applies unchanged and the other two tests are untouched. Shown with a local
+  mutation (reverted): `mise which python3` asked at the start of `commands::delegated`, its
+  answer unused, failed the test with 10 problems (in each of the 5 cases, an interpreter
+  asked of mise, and a `which` that is not the pinned restic's).
+- **D. `WS_PYTHON` in the suites' comments.** `scripts/test-config-nu.sh:154-163` and
+  `scripts/ws/tests/helpers.py:18-24` now say that no `ws` reads it from 0.2.0 (it stays set
+  for an older binary a suite may run) and that `WS_FORWARD_SCRIPT` is only where the
+  catalogue is. What they set and do is unchanged. `scripts/ws/wslib/core.py` is untouched
+  (the bridge must not change): its stale comment is stage 2.8's.
+- **E.** This subsection.
+
+Verification (Linux, this tree):
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | clean (a check only) |
+| `cargo test -p ws --test no_python` | 3 passed |
+| `cargo test --workspace --no-fail-fast` | 37 runs: 743 passed, 0 failed, 0 ignored |
+| `bash scripts/check-invariants.sh` | all invariant checks passed (`PASS: ws: 89 tests (39 skipped)`) |
+| `bash scripts/test-config-nu.sh` | not run here: "nu not installed: skipped (CI's templates job installs the pinned nu)" |
+| `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 89 tests (8 skipped)` (PowerShell is not installed here) |
+| `git diff --stat bebcaa0d -- crates/ws/src crates/ws/build.rs crates/ws/Cargo.toml Cargo.lock`; `git diff --stat origin/main -- crates/ws/tests/fixtures scripts/ws/ws.py scripts/ws/wslib config.toml mise.lock mise.linux.lock locks` | both empty |
