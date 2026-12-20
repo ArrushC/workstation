@@ -9573,3 +9573,43 @@ step 5 waited 10.00 s and gave the exact message; step 7's holder ended with 137
 recorded after 2.98 s); the cancelled-picker check reported `NOT VERIFIED` (it needs a
 terminal); the cleanup run as a dry run only. Nothing real was started. The Windows part is
 unvalidated: it was read, not run.
+
+## Stage 2.6d deployed on WSL: 0.1.20 (2026-12-20)
+
+The owner approved deploying 0.1.20 to WSL alone (RHEL and Windows wait for their configuration
+decisions; both hosts' changes are preserved as they are), and the Windows lock holder ending by
+`TerminateProcess`.
+
+**Immediately before.** The same read-only preflight, run again: identical to the first apart
+from the shell history (the owner's own use): no `ws`, `ws.py` or picker in flight; no mise
+operation; no unfinished dotfile operation; `dot status` up to date (55); the tree at `ed0bf271`
+with its two local changes equal to their backup; the state directory local, with no
+`workspaces.lock`. No other `ws` command was started by this work from then until the checks
+after the update were done.
+
+**The update** (2026-12-20T11:48:40Z): `mise -C ~ run update` with `pull.rebase` off for that
+process (`GIT_CONFIG_COUNT=1`), as before; exit 0. It fast-forwarded `ed0bf271..5417459b`,
+installed `github:ArrushC/workstation@0.1.20`; the pre-apply backup found "nothing to back up
+(109 managed file(s) checked, no local edit the apply could overwrite)"; "dotfile baselines
+updated (1)"; the activation said "~/.local/bin now names ws 0.1.20". No error or warning in its
+output.
+
+| After the update | WSL |
+|---|---|
+| Active binary | `ws 0.1.20 (f427c9b1e6c1)`, SHA-256 `dd8cf62b601f28973f46e461324a1e1db12376a639e33fb404c06cb19c1f9c6f`: the release's; the installed 0.1.20 the same; the pointer names mise's 0.1.20 install |
+| `ws check-repo` on the live tree | exit 0, "ws 0.1.20 can operate" |
+| Checkout and pin | `5417459b`; pin 0.1.20 |
+| Local changes | ` M .gitignore`, `?? .ignore`, both still equal to their backup |
+| Managed files | 55 up to date; no unfinished dotfile operation |
+| Backup and baseline | nothing backed up (109 checked); one baseline updated; backup sets 3, unchanged; `config.local.toml` unchanged |
+| Registry, notes, run and bench records | registry `4b0cb835e6136d0c` (154 bytes, last written 2026-12-08) and data fingerprint `401f515dee7ade0a`: unchanged by the update |
+| Production `workspaces.lock` | absent: the update made none (it first appears at the owner's first `ws open` or note) |
+| In flight after | none |
+| `ws --help`, `ws open --help`, `ws resume --help` | exit 0 (17, 24, 15 lines), from an empty scratch home, state and configuration with nothing on `PATH`; traced: only `ws` started; the scratch state left empty |
+| The way back | the update task present |
+| Preserved items | the local-change backup equal; incident evidence verifies; `/tmp/ws-test-a9csojp8` present |
+
+**Not yet:** RHEL and Windows (the owner's configuration decisions first: RHEL's uncommitted Winc
+entry and Windows' Zed drift, both preserved, neither published or recorded). The manual
+acceptance is the owner's: the WSL scratch execution of the list during its preparation is not
+it, and the Windows part stays unverified until the owner performs it on the host.
