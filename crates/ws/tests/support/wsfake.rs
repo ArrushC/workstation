@@ -37,6 +37,16 @@
 //! A stand-in that is killed while it waits never writes `<name>.ended`. (Linux tests use
 //! the test's own workload for this.)
 //!
+//! Then, on Windows, when `<name>.on-break` exists: Ctrl-Break and Ctrl-C are this program's
+//! to answer, and it answers them by tidying up (half a second, then the file
+//! `work/cleaned`, beside `WSFAKE_DIR`) and exiting with the number `<name>.on-break` holds.
+//! And then, on any system, when `<name>.hold` exists: it writes its own process id to
+//! `work/<name>.ready` (whole, by a rename) and waits for `work/stop`, or for as many seconds
+//! as `<name>.hold` holds (60 when it holds none); it then writes `<name>.ended` (`released`,
+//! or `at its own limit`) and goes on to answer. Ended while it waits, it writes no
+//! `<name>.ended`. (A child of `ws` that a test interrupts, kills `ws` under, or leaves
+//! running: `tests/hand_over_windows.rs`.)
+//!
 //! Before it answers, when `<name>.spawn` exists: each line is a program and its arguments,
 //! tab-separated, started with no stream of this one's and not waited for (a program that
 //! leaves something running on purpose).
@@ -279,6 +289,13 @@ fn main() -> ExitCode {
     if dir.join(format!("{name}.deaf")).exists() {
         deaf(&dir, &name);
     }
+    #[cfg(windows)]
+    if let Ok(code) = std::fs::read_to_string(dir.join(format!("{name}.on-break"))) {
+        on_break(&dir, code.trim().parse().unwrap_or(1));
+    }
+    if dir.join(format!("{name}.hold")).exists() {
+        hold(&dir, &name);
+    }
 
     // As `mise exec` does: when `<name>.exec-env` exists, the program after the first `--`
     // is run with the words that follow it, in this process's environment changed as that
@@ -364,6 +381,71 @@ fn deaf(dir: &std::path::Path, name: &str) {
         .ok()
         .and_then(|text| text.trim().parse::<u64>().ok())
         .unwrap_or(30);
+    let began = std::time::Instant::now();
+    let released = loop {
+        if work.join("stop").exists() {
+            break true;
+        }
+        if began.elapsed() >= std::time::Duration::from_secs(limit) {
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let said = if released {
+        "released"
+    } else {
+        "at its own limit"
+    };
+    let _ = std::fs::write(dir.join(format!("{name}.ended")), said);
+}
+
+/// Where the tidying up of `on_break` is written, and the status it exits with then.
+#[cfg(windows)]
+static ON_BREAK: std::sync::OnceLock<(PathBuf, i32)> = std::sync::OnceLock::new();
+
+/// Answer Ctrl-Break and Ctrl-C itself: tidy up (half a second, then `work/cleaned`) and
+/// exit with `code`, from the thread the system starts for the event.
+#[cfg(windows)]
+fn on_break(dir: &std::path::Path, code: i32) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+    }
+    unsafe extern "system" fn answer(event: u32) -> i32 {
+        // CTRL_C_EVENT is 0, CTRL_BREAK_EVENT 1; anything else (the window closing) is not
+        // this handler's.
+        if event > 1 {
+            return 0;
+        }
+        if let Some((cleaned, code)) = ON_BREAK.get() {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let _ = std::fs::write(cleaned, "tidied up");
+            std::process::exit(*code);
+        }
+        0
+    }
+    let work = dir.parent().unwrap_or(dir).join("work");
+    let _ = std::fs::create_dir_all(&work);
+    let _ = ON_BREAK.set((work.join("cleaned"), code));
+    let handler: unsafe extern "system" fn(u32) -> i32 = answer;
+    // SAFETY: registers a handler that only reads what was set above, for the life of the
+    // process.
+    unsafe { SetConsoleCtrlHandler(handler as *const std::ffi::c_void, 1) };
+}
+
+/// Say it is ready with its own process id (`work/<name>.ready`, whole), wait to be released
+/// or for its own limit, say how it ended.
+fn hold(dir: &std::path::Path, name: &str) {
+    let work = dir.parent().unwrap_or(dir).join("work");
+    let _ = std::fs::create_dir_all(&work);
+    let partial = work.join(format!("{name}.ready.partial"));
+    if std::fs::write(&partial, std::process::id().to_string()).is_ok() {
+        let _ = std::fs::rename(&partial, work.join(format!("{name}.ready")));
+    }
+    let limit = std::fs::read_to_string(dir.join(format!("{name}.hold")))
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .unwrap_or(60);
     let began = std::time::Instant::now();
     let released = loop {
         if work.join("stop").exists() {

@@ -406,7 +406,7 @@ impl Session<'_> {
         };
         let mut run = std::process::Command::new(&argv[0]);
         run.args(&argv[1..]);
-        for name in crate::forward::HAND_OFF_ENV {
+        for name in crate::core::process::LEGACY_HAND_OFF_ENV {
             run.env_remove(name);
         }
         let _ = std::io::stdout().flush();

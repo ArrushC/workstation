@@ -5,13 +5,14 @@
 //! Each case runs twice, in two separate worlds built by the same function
 //! (`support/worlds.rs`): once as the Python started by itself, once through the binary.
 //!
-//! - While the binary forwards the command (today, for all of these), the second run is the
-//!   path every shell takes now: the two must agree in everything observed.
+//! - While the binary forwarded the command (up to 0.1.18 for some of these; from 0.2.0 it
+//!   forwards nothing and has no list of what it forwards), the second run was the path
+//!   every shell took: the two had to agree in everything observed.
 //! - Once the binary answers the command itself, the same case becomes the differential
 //!   test with no edit. Which it is, is observed on every run: the binary is given an
 //!   interpreter that records being started, and a run in which it was never started is the
 //!   Rust answering alone. The comparison is then of two implementations and cannot be of
-//!   one twice. The binary's own lists (`NATIVE`, `FORWARDED`) are checked against what was
+//!   one twice. The binary's own lists (`NATIVE`, `ROUTES`) are checked against what was
 //!   observed, not relied on.
 //! - When the Python no longer has the command, its side says so (`HANDED_ON`) and the case
 //!   fails by name, until the command is named in `RECORDED`. From then on the case is a
@@ -1584,7 +1585,6 @@ fn route(args: &[&str]) -> &'static str {
         Some("_preview") => "_preview",
         Some(first) => ws::cli::NATIVE
             .iter()
-            .chain(ws::cli::FORWARDED)
             .find(|name| **name == first)
             .copied()
             .unwrap_or("palette"),
@@ -1659,13 +1659,11 @@ const NOT_OFFERED: &[(&str, &str, &str)] = &[(
     "ws: the picker answered \"mise -C / dot apply --yes x\", which is not one of the rows it was given: nothing ran\n",
 )];
 
-/// Cases where the palette itself is the Rust's and the action picked is a `ws` command
-/// the binary still forwards: a Python is started, on purpose, for that command alone.
-///
-/// None from 0.1.17: the one case (`palette-pick-forwarded-command`, named when `runs`
-/// was forwarded) picks `ws runs list`, which the binary now answers itself, and it is
-/// held to the same record as every other palette case.
-const FORWARDS_WHAT_WAS_PICKED: &[&str] = &[];
+// (Until 0.2.0 `FORWARDS_WHAT_WAS_PICKED` named the cases where the palette was the Rust's
+// and the action picked was a command the binary still forwarded. None from 0.1.17: the one
+// case, `palette-pick-forwarded-command`, picks `ws runs list`, which the binary answers
+// itself, and it is held to the same record as every other palette case. From 0.2.0 the
+// binary forwards nothing, and the list and its branches are gone.)
 
 const ONE_ROW: [&str; 3] = ["--no-print-query", "--no-multi", "--no-print0"];
 
@@ -1851,8 +1849,9 @@ fn snapshot_file(case: &Case) -> PathBuf {
 /// needed the stand-in picker and the typed answers are the same as they were for the
 /// Python. The differences from the Python that the owner approved are still excused, and
 /// only those, each checked for its exact shape before it is excused (`COULD_NOT_START`,
-/// `NOT_OFFERED`, the three picker options of `settle_picker_calls`). One case still
-/// starts a Python on purpose: see `FORWARDS_WHAT_WAS_PICKED`.
+/// `NOT_OFFERED`, the three picker options of `settle_picker_calls`). None starts a
+/// Python (one did on purpose until 0.1.17; see the note where `FORWARDS_WHAT_WAS_PICKED`
+/// was).
 ///
 /// `open`: native whole from 0.1.16; its Python (the parser, the dispatcher's branch and
 /// everything in `workspace.py` that opened, listed, previewed, laid out, typed or edited
@@ -1898,31 +1897,7 @@ fn run_recorded(case: &Case) -> Vec<String> {
         settle_session_digits(&mut seen);
         settle_state_digits(&mut before);
     }
-    if FORWARDS_WHAT_WAS_PICKED.contains(&case.name) {
-        // The palette is the Rust's; what was picked is a command the binary forwards. With
-        // only the trap to start, it must have started it once, for that command alone.
-        let trap = seen.calls.get("python-trap").cloned().unwrap_or_default();
-        if trap.lines().count() != 1 || !trap.contains("ws.py\truns\tlist") {
-            problems.push(format!(
-                "{}: the binary alone should have started a Python once, for `runs list`: {trap:?}",
-                case.name
-            ));
-        }
-        // What the record holds is that command's own answer, which is still the Python's
-        // to give: the same run with the real interpreter to forward to. Without one on
-        // this machine that half cannot be run (the lint job's and CI's runs have one).
-        let Some(python) = python() else {
-            eprintln!(
-                "{}: no Python 3.11+ to forward `runs list` to: only the hand-over was checked",
-                case.name
-            );
-            return problems;
-        };
-        seen = World::build(case.name, "forwarding", &case.setup)
-            .binary(&python, case.shell, case.args);
-        settle_simultaneous_calls(&mut seen);
-        settle_picker_calls(&mut seen);
-    } else if seen.calls.contains_key("python-trap") {
+    if seen.calls.contains_key("python-trap") {
         problems.push(format!(
             "{}: the binary started a Python for a command it alone has",
             case.name
@@ -2125,20 +2100,9 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     if of_open {
         settle_session_digits(&mut probed);
     }
-    let forwards_the_pick = FORWARDS_WHAT_WAS_PICKED.contains(&case.name);
     let native = !probed.calls.contains_key("python-trap");
     let which = route(case.args);
-    if forwards_the_pick {
-        // The palette is the Rust's; what was picked is a command it forwards. The trap
-        // must have been started for that command and for nothing else.
-        let trap = probed.calls.get("python-trap").cloned().unwrap_or_default();
-        if trap.lines().count() != 1 || !trap.contains("ws.py\truns\tlist") {
-            problems.push(format!(
-                "{}: the binary alone should have started a Python once, for `runs list`: {trap:?}",
-                case.name
-            ));
-        }
-    } else if (ws::cli::NATIVE.contains(&which) || ws::cli::ROUTES.contains(&which)) && !native {
+    if (ws::cli::NATIVE.contains(&which) || ws::cli::ROUTES.contains(&which)) && !native {
         problems.push(format!(
             "{}: `{which}` is listed as native, but the binary started a Python for it",
             case.name
@@ -2160,11 +2124,6 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
                 case.name
             ));
         }
-    } else if ws::cli::FORWARDED.contains(&which) && native {
-        problems.push(format!(
-            "{}: `{which}` is listed as forwarded, but the binary answered without a Python",
-            case.name
-        ));
     }
     let new = if native {
         probed
@@ -2180,8 +2139,6 @@ fn run(case: &Case, python: &Path) -> Vec<String> {
     };
     let sides = if native {
         "the Rust"
-    } else if forwards_the_pick {
-        "the Rust (forwarding what was picked)"
     } else {
         "the binary (forwarding)"
     };
@@ -2931,8 +2888,9 @@ fn directory_permissions_are_compared() {
 }
 
 /// Which side answered is shown, not assumed. A command the binary runs itself never
-/// starts the Python; one it forwards does; and the Python by itself, asked for a command
-/// it no longer has, says so instead of running anything.
+/// starts the Python (from 0.2.0 it forwards none: `no_python.rs` runs every one); and the
+/// Python by itself, asked for a command it no longer has, says so instead of running
+/// anything.
 #[test]
 fn which_implementation_answered_can_be_told() {
     let Some(python) = python() else { return };
@@ -2948,18 +2906,6 @@ fn which_implementation_answered_can_be_told() {
     assert_eq!(seen.code, 0, "{seen:#?}");
     assert!(seen.out.starts_with("usage: ws resume"), "{seen:#?}");
     assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
-    // Forwarded: the trap is what answers, with its own exit status. (Nothing is forwarded
-    // from 0.1.19; the forwarding kept until stage 2.7 is reached through the debug build's
-    // `WS_DEBUG_FORWARD`, which hands `resume` over as 0.1.18 did.)
-    let world = World::build("which", "forwarded", &closed);
-    let seen = world.binary_alone_with(
-        "zsh",
-        &["resume", "--help"],
-        &[("WS_DEBUG_FORWARD", "resume")],
-    );
-    assert_eq!(seen.code, 97, "{seen:#?}");
-    let trap = &seen.calls["python-trap"];
-    assert!(trap.contains("ws.py\tresume\t--help"), "{trap}");
     // The Python by itself, for a command only the binary has: it hands it on, and with no
     // pointer in a scratch home that is a refusal. It never looks like an answer.
     let world = World::build("which", "ported", &closed);

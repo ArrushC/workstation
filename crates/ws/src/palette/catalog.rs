@@ -304,16 +304,36 @@ pub fn python_path(text: &str) -> String {
 }
 
 /// This checkout, as the Python names it: `WS_REPO` as given, else the directory two above
-/// the Python's own (`scripts/ws`), where it really is. The Python the binary forwards to
-/// is the checkout's unless a test or a developer names another, so this is the checkout
-/// itself unless they do.
+/// `scripts/ws` (`script`), where it really is: the checkout itself unless a test or a
+/// developer names another.
 fn checkout() -> Option<PathBuf> {
     if let Some(repo) = std::env::var_os("WS_REPO").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(python_path(&repo.to_string_lossy())));
     }
-    let script = crate::forward::script().ok()?;
+    let script = script().ok()?;
     let above = script.parent()?.parent()?.parent()?;
     Some(discover::resolve(above).unwrap_or_else(|| above.to_path_buf()))
+}
+
+/// `scripts/ws/ws.py` in the checkout, unless `WS_FORWARD_SCRIPT` names another file: the
+/// catalogue (`actions.toml`) is the file beside it, and the checkout the directory two above
+/// it. The binary starts nothing there. (The variable is named for when the binary handed
+/// commands to that script, which it does not from 0.2.0; it stays the override tests and
+/// development runs use for where the catalogue is, until stage 2.8 renames it.)
+pub(crate) fn script() -> anyhow::Result<PathBuf> {
+    script_from(std::env::var_os("WS_FORWARD_SCRIPT"), paths::repo)
+}
+
+/// `script`, given what `WS_FORWARD_SCRIPT` holds and how the checkout is found: a home or
+/// checkout that cannot be found is an error, never a search elsewhere.
+fn script_from(
+    named: Option<std::ffi::OsString>,
+    repo: impl FnOnce() -> anyhow::Result<PathBuf>,
+) -> anyhow::Result<PathBuf> {
+    if let Some(script) = named.filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(script));
+    }
+    Ok(repo()?.join("scripts").join("ws").join("ws.py"))
 }
 
 /// Python's `str.splitlines()` on what a program wrote to stderr, read as Python reads
@@ -665,11 +685,10 @@ impl Catalogue {
         Ok(catalogue)
     }
 
-    /// This checkout's catalogue: `scripts/ws/actions.toml`, beside the Python this binary
-    /// hands its other commands to, which reads the file beside itself. While both exist
-    /// the two therefore read one file, wherever a test or a developer points the Python.
+    /// This checkout's catalogue: `scripts/ws/actions.toml`, the file beside `script`
+    /// (`ws.py`), wherever a test or a developer points that.
     pub fn load() -> Result<Catalogue, String> {
-        let file = crate::forward::script()
+        let file = script()
             .map_err(|error| error.to_string())?
             .with_file_name("actions.toml");
         let text = std::fs::read_to_string(&file)
@@ -1328,6 +1347,27 @@ impl Catalogue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No home is an error with its own words, not a lookup elsewhere; an empty
+    /// `WS_FORWARD_SCRIPT` names nothing. (Moved here from `forward.rs` at stage 2.7.)
+    #[test]
+    fn a_checkout_that_cannot_be_found_is_an_error_not_a_lookup() {
+        use std::ffi::OsString;
+        let unset = || anyhow::bail!("HOME is not set");
+        let refused = script_from(None, unset).unwrap_err();
+        assert_eq!(refused.to_string(), "HOME is not set");
+        assert!(
+            script_from(Some(OsString::new()), unset).is_err(),
+            "an empty WS_FORWARD_SCRIPT names nothing"
+        );
+        let named = script_from(Some(OsString::from("/x/ws.py")), || unreachable!()).unwrap();
+        assert_eq!(named, PathBuf::from("/x/ws.py"));
+        let found = script_from(None, || Ok(PathBuf::from("/c"))).unwrap();
+        assert_eq!(
+            found,
+            Path::new("/c").join("scripts").join("ws").join("ws.py")
+        );
+    }
 
     /// The variable that makes this test binary a workload for `run_within`'s tests
     /// (`run_within_workload`).

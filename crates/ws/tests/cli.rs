@@ -1,4 +1,5 @@
-//! The binary as a whole: what it answers itself, and how it hands the rest to the Python.
+//! The binary as a whole: what it answers itself, and that it hands nothing to the Python
+//! (from 0.2.0; `no_python.rs` runs every command and route with no Python anywhere).
 
 #[path = "support/worlds.rs"]
 mod worlds;
@@ -9,7 +10,8 @@ use std::process::{Command, Output};
 
 use worlds::{FAKE, WS, World};
 
-/// A scratch directory with a stand-in `python` and a `ws.py` for it to be handed.
+/// A scratch directory with a stand-in `python` (which nothing may start) and a `ws.py`
+/// (`WS_FORWARD_SCRIPT`: the catalogue's place, beside it).
 struct Scratch {
     dir: PathBuf,
 }
@@ -109,19 +111,6 @@ fn check_repo_needs_one_directory() {
     );
 }
 
-/// A world closed off from the machine (`support/worlds.rs`) for a test of handing a
-/// command to the Python: nothing is handed over since 0.1.19 (`cli::FORWARDED` is empty),
-/// and the forwarding kept until stage 2.7 is reached through the debug build's
-/// `WS_DEBUG_FORWARD`, which hands `resume` over as 0.1.18 did. `resume` is a workspace
-/// command, started by a test only from such a world (`World::refuse_unless_isolated`). Its
-/// Python is the trap stand-in (`python-trap`).
-fn forwarding_world(name: &str) -> World {
-    World::build(name, "rust", &|world| {
-        world.write("only-world-path", "");
-        world.write("env", "WS_DEBUG_FORWARD=resume\n");
-    })
-}
-
 /// The trap's calls in a world.
 fn trap_calls(world: &World) -> Vec<String> {
     std::fs::read_to_string(world.root.join("fake").join("python-trap.calls"))
@@ -137,28 +126,8 @@ fn run_in(world: &World, command: &mut Command) -> Output {
     command.output().unwrap()
 }
 
-#[test]
-fn forwarding_passes_arguments_and_exit_code() {
-    let world = forwarding_world("forward");
-    let mut command = world.command("zsh", &["resume", "my project", "--tab"]);
-    world.write("fake/python-trap.exit", "7\n");
-    world.write("fake/python-trap.stdout", "from python\n");
-    let out = run_in(&world, &mut command);
-    assert_eq!(out.status.code(), Some(7));
-    assert_eq!(text(&out.stdout), "from python\n");
-    let calls = trap_calls(&world);
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert!(
-        calls[0].starts_with(&format!(
-            "{}\tresume\tmy project\t--tab\t",
-            world.ws_py().display()
-        )),
-        "{calls:?}"
-    );
-}
-
 /// From 0.1.19 `resume` is this program's own: the Python is never started for it, its
-/// help included, whatever words follow (without the debug build's `WS_DEBUG_FORWARD`).
+/// help included, whatever words follow.
 #[test]
 fn resume_never_starts_the_python() {
     let world = World::build("native-resume", "rust", &|world| {
@@ -216,92 +185,48 @@ fn search_words_usage_health_and_previews_never_start_the_python() {
     assert!(text(&usage.stdout).ends_with("Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still work.\n"));
 }
 
+/// A hand-off count a shell still running `ws.py` passes down (up to 0.1.20 a count of eight
+/// was refused, 70, as a chain going round), with the rest of the old hand-off: from 0.2.0
+/// nothing reads them, so the command runs, and none of the three reaches what it starts
+/// (here `resume`'s questions to git and zoxide). Every command and route, and the programs
+/// they start, are held to the same in `no_python.rs`.
 #[test]
-fn forwarding_sets_ws_self_and_counts_the_hand_off() {
-    let world = forwarding_world("self");
-    let mut command = world.command("zsh", &["resume"]);
-    command.env("WSFAKE_RECORD_ENV", "WS_SELF,WS_DISPATCH_DEPTH");
+fn an_inherited_hand_off_count_is_not_refused_and_reaches_no_child() {
+    let world = World::build("depth", "rust", &|world| {
+        world.write("only-world-path", "");
+        world.project("home/projects/alpha");
+        world.write("cwd", "home/projects/alpha");
+        world.stand_in("git");
+    });
+    let mut command = world.command("zsh", &["resume", "--json"]);
+    command
+        .env("WS_DISPATCH_DEPTH", "8")
+        .env("WS_SELF", world.root.join("legacy").join("ws"))
+        .env("WS_NATIVE", "status")
+        .env(
+            "WSFAKE_RECORD_PRESENCE",
+            "WS_SELF,WS_NATIVE,WS_DISPATCH_DEPTH",
+        );
     let out = run_in(&world, &mut command);
-    assert_eq!(out.status.code(), Some(97), "{}", text(&out.stderr));
-    let call = trap_calls(&world).pop().unwrap();
-    let me = std::fs::canonicalize(WS).unwrap();
-    let recorded = call
-        .split('\t')
-        .find_map(|f| f.strip_prefix("WS_SELF="))
-        .unwrap();
-    assert_eq!(std::fs::canonicalize(recorded).unwrap(), me);
-    assert!(call.ends_with("\tWS_DISPATCH_DEPTH=1"), "{call}");
-}
-
-#[test]
-fn a_dispatch_chain_deeper_than_eight_is_refused() {
-    let world = forwarding_world("depth");
-    let mut command = world.command("zsh", &["resume"]);
-    command.env("WS_DISPATCH_DEPTH", "8");
-    let out = run_in(&world, &mut command);
-    assert_eq!(out.status.code(), Some(70));
-    assert!(text(&out.stderr).contains("refusing to hand a command over again"));
-    assert!(trap_calls(&world).is_empty());
-}
-
-#[test]
-fn forwarding_without_python_says_so_and_exits_127() {
-    let world = forwarding_world("nopython");
-    // No WS_PYTHON, and nothing on the world's PATH: no mise to ask, no python3.
-    for name in ["mise", "mise.exe"] {
-        let _ = std::fs::remove_file(world.root.join("bin").join(name));
-    }
-    let mut command = world.command("zsh", &["resume"]);
-    command.env_remove("WS_PYTHON");
-    let out = run_in(&world, &mut command);
-    assert_eq!(out.status.code(), Some(127));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(
-        text(&out.stderr).contains("run mise -C ~ run update"),
+        !text(&out.stderr).contains("refusing to hand a command over again"),
         "{}",
         text(&out.stderr)
     );
+    assert!(text(&out.stdout).contains("\"label\": \"alpha\""));
     assert!(trap_calls(&world).is_empty());
-}
-
-#[test]
-fn forwarding_without_the_script_says_so_and_exits_127() {
-    let world = forwarding_world("noscript");
-    std::fs::remove_file(world.ws_py()).unwrap();
-    let mut command = world.command("zsh", &["resume"]);
-    let out = run_in(&world, &mut command);
-    assert_eq!(out.status.code(), Some(127));
-    assert!(trap_calls(&world).is_empty());
-}
-
-#[test]
-fn python_is_found_through_mise_for_the_home_directory() {
-    let world = forwarding_world("mise");
-    let mut command = world.command("zsh", &["resume"]);
-    command.env_remove("WS_PYTHON");
-    // The world's mise answers `which` with the trap.
-    let name = if cfg!(windows) { "python" } else { "python3" };
-    let trap = world.root.join("bin").join(if cfg!(windows) {
-        "python-trap.exe"
-    } else {
-        "python-trap"
-    });
-    world.write("fake/python-path", &format!("{}\n", trap.display()));
-    world.write(
-        "fake/mise.rules",
-        &format!("which {name}\tpython-path\t0\n"),
-    );
-    let out = run_in(&world, &mut command);
-    assert_eq!(out.status.code(), Some(97), "{}", text(&out.stderr));
-    let calls = std::fs::read_to_string(world.root.join("fake").join("mise.calls")).unwrap();
-    let home = world.home();
-    assert_eq!(
-        calls
-            .lines()
-            .map(|line| line.split("\tNO_COLOR=").next().unwrap())
-            .collect::<Vec<_>>(),
-        [format!("-C\t{}\twhich\t{name}", home.display())]
-    );
-    assert_eq!(trap_calls(&world).len(), 1);
+    for tool in ["git", "zoxide"] {
+        let calls = std::fs::read_to_string(world.root.join("fake").join(format!("{tool}.calls")))
+            .unwrap_or_default();
+        assert!(!calls.is_empty(), "{tool} was not asked");
+        for call in calls.lines() {
+            assert!(
+                call.ends_with("\tWS_SELF=<unset>\tWS_NATIVE=<unset>\tWS_DISPATCH_DEPTH=<unset>"),
+                "{tool}: {call}"
+            );
+        }
+    }
 }
 
 /// Quoted names inside `NAME = ( … )` in the Python source, with `*OTHER` expanded.
@@ -324,8 +249,8 @@ fn python_tuple(source: &str, name: &str) -> Vec<String> {
 }
 
 /// Every native command is one the Python CLI has, and this program's own commands are none
-/// of them. (Which commands go back to this binary is not a second list to keep in step: the
-/// binary tells the Python at run time, see `forwarding_names_the_native_commands`.)
+/// of them. (Which of them a shell still running `ws.py` sends to this binary is the
+/// bridge's `core.PORTED`, held to `NATIVE` and `ROUTES` by `scripts/lib/ws-ported.sh`.)
 #[test]
 fn native_commands_are_python_subcommands() {
     let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
@@ -351,25 +276,21 @@ fn native_commands_are_python_subcommands() {
 
 /// After phase 2's stage 2.6b nothing is the Python's alone: everything it had is native,
 /// the palette, `_preview` and the usage text included (`ROUTES`: they are not subcommands
-/// there).
+/// there). From 0.2.0 the binary has no list of commands it forwards at all.
 #[test]
-fn the_forward_list_is_exactly_this() {
+fn the_command_lists_are_exactly_these() {
     let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
     let source = std::fs::read_to_string(cli_py).unwrap();
     let native: BTreeSet<&str> = ws::cli::NATIVE.iter().copied().collect();
-    let forwarded: BTreeSet<String> = python_tuple(&source, "SUBCOMMANDS")
+    let pythons_alone: BTreeSet<String> = python_tuple(&source, "SUBCOMMANDS")
         .into_iter()
         .filter(|name| !native.contains(name.as_str()))
         .collect();
     let want: [&str; 0] = [];
     assert_eq!(
-        forwarded.iter().map(String::as_str).collect::<Vec<_>>(),
+        pythons_alone.iter().map(String::as_str).collect::<Vec<_>>(),
         want
     );
-    // And it is the list the binary itself holds a tree to (`check-repo`).
-    let mut held: Vec<&str> = ws::cli::FORWARDED.to_vec();
-    held.sort();
-    assert_eq!(held, want);
     assert_eq!(
         ws::cli::NATIVE,
         [
@@ -397,32 +318,8 @@ fn the_forward_list_is_exactly_this() {
     assert_eq!(ws::cli::ROUTES, ["palette", "_preview", "usage"]);
 }
 
-/// The Python hands back only what this binary says it runs itself; and the command handed
-/// over (here `resume`, which this binary runs itself and the debug build hands over as
-/// 0.1.18 did) is not among them, or a real Python would hand it straight back.
-#[test]
-fn forwarding_names_the_native_commands() {
-    let world = forwarding_world("native-env");
-    let mut command = world.command("zsh", &["resume"]);
-    command.env("WSFAKE_RECORD_ENV", "WS_NATIVE");
-    let out = run_in(&world, &mut command);
-    assert_eq!(out.status.code(), Some(97), "{}", text(&out.stderr));
-    let call = trap_calls(&world).pop().unwrap();
-    let listed: Vec<&str> = ws::cli::NATIVE
-        .iter()
-        .copied()
-        .filter(|name| *name != "resume")
-        .collect();
-    assert!(
-        call.ends_with(&format!(
-            "\tWS_NATIVE={},palette,_preview,usage",
-            listed.join(",")
-        )),
-        "{call}"
-    );
-}
-
-/// mise, and whatever it starts, is no part of the hand-off between ws and its Python.
+/// mise, and whatever it starts, inherits nothing of the old hand-off between ws and its
+/// Python (legacy sanitisation, `core::process::LEGACY_HAND_OFF_ENV`).
 #[test]
 fn hand_off_variables_do_not_reach_mise() {
     let s = with_mise("no-leak");

@@ -68,7 +68,7 @@ pub enum Confirmation {
 pub enum Step {
     /// Print these lines.
     Text(Vec<String>),
-    /// Run this `ws` command: the first word is a command this program runs or forwards.
+    /// Run this `ws` command: the first word is a command this program runs.
     Ws(Vec<String>),
     /// Put this on the prompt (or print it).
     Insert(String),
@@ -430,9 +430,7 @@ pub fn validate(action: &Action, all: &[Action], places: &Places) -> Result<Plan
         }
         "ws" => {
             let command = &action.ws[0];
-            let known = crate::cli::NATIVE.contains(&command.as_str())
-                || crate::cli::FORWARDED.contains(&command.as_str());
-            if !known {
+            if !crate::cli::NATIVE.contains(&command.as_str()) {
                 return Err(Refusal::NotACommand(command.clone()));
             }
             for word in &action.ws {
@@ -671,7 +669,7 @@ fn dotfile_targets() -> Option<Vec<(String, String)>> {
     let argv = process::mise_argv(["dot", "status", "--json"]).ok()?;
     let (program, rest) = argv.split_first()?;
     let mut command = Command::new(program);
-    for name in crate::forward::HAND_OFF_ENV {
+    for name in crate::core::process::LEGACY_HAND_OFF_ENV {
         command.env_remove(name);
     }
     let out = command
@@ -913,8 +911,8 @@ fn carry_out(plan: &Plan) -> ExitCode {
             if let Some(dir) = cwd {
                 command.current_dir(dir);
             }
-            // What is run is not part of the hand-off between ws and its Python.
-            for name in crate::forward::HAND_OFF_ENV {
+            // What is run inherits nothing of the old hand-off (legacy sanitisation).
+            for name in crate::core::process::LEGACY_HAND_OFF_ENV {
                 command.env_remove(name);
             }
             let _ = std::io::stdout().flush();

@@ -1,17 +1,17 @@
-//! Command dispatch. During the migration a command is either this program's own or the
-//! Python's, never both: see `NATIVE`.
+//! Command dispatch. Every command is this program's own (`NATIVE`, `ROUTES`, `OWN`): from
+//! 0.2.0 (stage 2.7) nothing is handed to the Python, and a first word that is no command is
+//! the palette's search.
 
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
 use crate::core::paths;
-use crate::{commands, forward, version};
+use crate::{commands, version};
 
-/// The Python CLI's subcommands that this program now runs itself. When it hands another
-/// command to the Python it passes this list along (`forward::NATIVE_ENV`), and the Python
-/// hands back exactly these: so no command can be passed back and forth, whichever versions
-/// of the two meet.
+/// The Python CLI's subcommands, every one of which this program runs itself. A shell still
+/// running `ws.py` (the bridge, until stage 2.8) has its Python hand each of these to this
+/// host's binary (`core.PORTED` there, which `scripts/lib/ws-ported.sh` holds to this list).
 pub const NATIVE: &[&str] = &[
     "edit",
     "diff",
@@ -35,36 +35,12 @@ pub const NATIVE: &[&str] = &[
 ];
 
 /// What this program serves that is not a command name: the palette (no words, or words
-/// that begin with no command), fzf's preview callback, and the usage text. The Python is
-/// told these too (`forward::NATIVE_ENV`), under these names.
+/// that begin with no command), fzf's preview callback, and the usage text, under the names
+/// the bridge's Python gives them (its `ROUTES`).
 pub const ROUTES: &[&str] = &["palette", "_preview", "usage"];
 
 /// Commands that exist only here; the Python never had them.
 pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
-
-/// The Python's commands this program still hands to it. `check-repo` holds a tree to this
-/// list: each must be in the tree's Python, and anything else a tree runs must be native.
-/// Nothing else is forwarded: a first word that is no command at all is the palette's
-/// search, which is this program's own.
-///
-/// Empty from 0.1.19 (stage 2.6b, `resume` native): nothing is handed to the Python. The
-/// forwarding itself (`forward`) stays until stage 2.7 removes it, and is held by its tests
-/// through `forwarded_for_a_test`.
-pub const FORWARDED: &[&str] = &[];
-
-/// Debug builds only (the tests' builds): `WS_DEBUG_FORWARD` names one command that is
-/// handed to the Python as a release that still forwarded it handed it (left out of the
-/// commands the Python is told this binary runs, `forward::to_python_as_forwarded`), so that
-/// the forwarding kept until stage 2.7 stays tested with nothing left to forward. A released
-/// binary forwards exactly `FORWARDED`.
-fn forwarded_for_a_test(first: &str) -> bool {
-    #[cfg(debug_assertions)]
-    if std::env::var("WS_DEBUG_FORWARD").is_ok_and(|named| !named.is_empty() && named == first) {
-        return true;
-    }
-    let _ = first;
-    false
-}
 
 /// `ws -h`, `ws --help`: the Python's text, word for word.
 const USAGE: &str = "\
@@ -89,9 +65,6 @@ Use ws <command> --help for details. Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still wo
 
 pub fn main(args: Vec<OsString>) -> ExitCode {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or("");
-    if forwarded_for_a_test(first) {
-        return forward::to_python_as_forwarded(&args);
-    }
     match first {
         // `ws backup`'s own step between mise and restic: internal, run by mise, and
         // refused without what `ws backup` hands it (no usage, completion or catalogue).
@@ -177,8 +150,6 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
                 guarded(None, || crate::workspace::resume::run(&resume))
             }
         },
-        // The Python's, until it is ported (none since stage 2.6b; kept until 2.7).
-        _ if FORWARDED.contains(&first) => forward::to_python(&args),
         // No words, or words that begin with no command: the palette, searching for them.
         _ => guarded(None, || crate::palette::picker::main(&args)),
     }

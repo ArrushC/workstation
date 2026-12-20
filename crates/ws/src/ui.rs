@@ -254,9 +254,9 @@ fn fzf_output(lines: &[String], how: &Fzf, last: &[&str]) -> Option<String> {
     }
     // Last, so that they stand whatever came before, the person's own settings included.
     run.args(last);
-    // fzf, and what it starts for a preview, are not part of the hand-off between ws and
-    // its Python.
-    for name in crate::forward::HAND_OFF_ENV {
+    // fzf, and what it starts for a preview, inherit nothing of the old hand-off between
+    // ws and its Python (legacy sanitisation).
+    for name in crate::core::process::LEGACY_HAND_OFF_ENV {
         run.env_remove(name);
     }
     // fzf hands the preview command to `$SHELL` when that is set. The command is quoted
@@ -450,7 +450,7 @@ pub fn edit_ending(files: &[PathBuf], editor: Option<&str>, end: &str) -> Option
         let _ = out.flush();
     }
     let mut command = Command::new(&argv[0]);
-    for name in crate::forward::HAND_OFF_ENV {
+    for name in crate::core::process::LEGACY_HAND_OFF_ENV {
         command.env_remove(name);
     }
     match command.args(&argv[1..]).status() {
@@ -466,13 +466,13 @@ pub fn edit_ending(files: &[PathBuf], editor: Option<&str>, end: &str) -> Option
 pub fn pager(content: &str) {
     if term::interactive()
         && let Some(less) = process::which("less")
-        && let Ok(mut child) = Command::new(less)
-            .env_remove(crate::forward::SELF_ENV)
-            .env_remove(crate::forward::NATIVE_ENV)
-            .env_remove(crate::forward::DEPTH_ENV)
-            .args(["-R", "-F", "-X"])
-            .stdin(Stdio::piped())
-            .spawn()
+        && let Ok(mut child) = {
+            let mut pager = Command::new(less);
+            for name in crate::core::process::LEGACY_HAND_OFF_ENV {
+                pager.env_remove(name);
+            }
+            pager.args(["-R", "-F", "-X"]).stdin(Stdio::piped()).spawn()
+        }
     {
         if let Some(mut stdin) = child.stdin.take() {
             // The reader may leave before the end: that is not a failure.

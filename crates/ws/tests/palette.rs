@@ -1074,48 +1074,62 @@ fn a_ws_command_told_to_answer_yes_for_the_person_is_asked_about_here() {
     assert!(seen.out.contains("usage: ws reconcile"), "{}", seen.out);
 }
 
-/// A `ws` action whose command the binary forwards reaches the Python with the shell's
-/// hand-back file and shell name as they were, one hand-off deep, and the palette's scratch
-/// directory is gone before it starts.
+/// A `ws` action whose command delegates to another program (`ws status --json`, to mise)
+/// reaches it with the shell's hand-back file and shell name as they were and nothing of the
+/// old hand-off, even when a shell still running `ws.py` started the palette with it; mise's
+/// own status is the palette's; and the palette's scratch directory is gone before mise
+/// starts. (Until 0.2.0 this was the forwarded action's test: a `ws` action the binary
+/// forwarded reached the Python one hand-off deep, `WS_DISPATCH_DEPTH=1` and the binary's
+/// `WS_NATIVE` list included. From 0.2.0 nothing is forwarded.)
 #[test]
-fn a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
-    // (Nothing is forwarded from 0.1.19; the forwarding kept until stage 2.7 is reached
-    // through the debug build's `WS_DEBUG_FORWARD`, which hands `resume` over as 0.1.18 did.)
+fn a_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
     let actions = action(
-        "resume",
-        "Recent projects",
-        "kind = \"read\"\nws = [\"resume\", \"--help\"]",
+        "status",
+        "Dotfile status as JSON",
+        "kind = \"read\"\nws = [\"status\", \"--json\"]",
     );
-    let before = untouched("forwarded", &actions, &["Recent projects"], "", &nothing);
-    let world_ = world("forwarded", &actions, &["Recent projects"], "", &nothing);
+    let fails = |world: &World| {
+        // mise's own status for the status it is asked (5), so it is seen to be the palette's.
+        let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap();
+        world.write(
+            "fake/mise.rules",
+            &format!("dot status --json\tstatus.json\t5\n{rules}"),
+        );
+    };
+    let picked = ["Dotfile status as JSON"];
+    let before = untouched("ws-action", &actions, &picked, "", &fails);
+    let world_ = world("ws-action", &actions, &picked, "", &fails);
+    let legacy = world_.root.join("legacy").join("ws").display().to_string();
     let seen = world_.binary_alone_with(
         "nu",
         &[],
         &[
+            ("WSFAKE_RECORD_ENV", "WS_OUT,WS_SHELL"),
             (
-                "WSFAKE_RECORD_ENV",
-                "WS_OUT,WS_SHELL,WS_DISPATCH_DEPTH,WS_NATIVE",
+                "WSFAKE_RECORD_PRESENCE",
+                "WS_SELF,WS_NATIVE,WS_DISPATCH_DEPTH",
             ),
-            ("WS_DEBUG_FORWARD", "resume"),
+            ("WS_SELF", legacy.as_str()),
+            ("WS_NATIVE", "status,palette"),
+            ("WS_DISPATCH_DEPTH", "1"),
         ],
     );
-    assert_eq!(seen.code, 97, "the trap's own status: {}", seen.err);
-    let trap = &seen.calls["python-trap"];
-    assert_eq!(trap.lines().count(), 1, "{trap}");
-    assert!(trap.contains("ws.py\tresume\t--help\t"), "{trap}");
+    assert_eq!(seen.code, 5, "mise's own status: {}", seen.err);
+    assert!(!seen.calls.contains_key("python-trap"), "{seen:#?}");
+    let ran = mise_ran(&seen);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    let call = &ran[0];
+    assert!(call.contains("\tdot\tstatus\t--json\t"), "{call}");
     let sep = if cfg!(windows) { "\\" } else { "/" };
     assert!(
-        trap.contains(&format!("\tWS_OUT=<ROOT>{sep}out{sep}ws-out\t")),
-        "{trap}"
+        call.contains(&format!("\tWS_OUT=<ROOT>{sep}out{sep}ws-out\t")),
+        "{call}"
     );
     assert!(
-        trap.contains("\tWS_SHELL=nu\tWS_DISPATCH_DEPTH=1\t"),
-        "{trap}"
-    );
-    assert!(
-        trap.trim_end()
-            .ends_with(",health,open,runs,bench,backup,debug,services,palette,_preview,usage"),
-        "{trap}"
+        call.ends_with(
+            "\tWS_SHELL=nu\tWS_SELF=<unset>\tWS_NATIVE=<unset>\tWS_DISPATCH_DEPTH=<unset>"
+        ),
+        "{call}"
     );
     assert_eq!(seen.state, before.state, "a scratch directory was left");
 }

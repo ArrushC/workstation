@@ -496,9 +496,10 @@ fn no_form_of_open_reaches_a_python() {
             seen.err
         );
     }
-    // It is in the list the binary gives a Python it starts for something else, so that
-    // Python hands `open` back and never serves it for this binary.
-    assert!(ws::cli::NATIVE.contains(&"open") && !ws::cli::FORWARDED.contains(&"open"));
+    // It is one of the binary's own commands, which a shell still running `ws.py` hands
+    // to the binary (the bridge's `core.PORTED`, held to `NATIVE` by
+    // `scripts/lib/ws-ported.sh`). From 0.2.0 the binary forwards nothing.
+    assert!(ws::cli::NATIVE.contains(&"open"));
 }
 
 /// The help and a usage error are the fixed text (decision H2), on the right stream with
