@@ -2821,7 +2821,7 @@ PY
   local pin
   pin=$(sed -n 's/^"github:ArrushC\/workstation" = {.*[{ ]version = "\([^"]*\)".*/\1/p' config.toml | head -1)
   if [ -z "$pin" ] || [ "$(printf '%s\n' 0.1.9 "$pin" | sort -V | head -1)" != 0.1.9 ]; then
-    bad "config.toml pins ws ${pin:-nothing}, and the shells' ws starts the binary: it must pin 0.1.9 or later first (the Windows forwarder)"
+    bad "config.toml pins ws ${pin:-nothing}, and the shells' ws starts the binary: it must pin 0.1.9 or later first (the Windows supervisor)"
     errs=$((errs + 1))
   fi
   # The bridge for shells opened before the switch: ws.py takes everything ported to the

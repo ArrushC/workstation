@@ -5,23 +5,33 @@
 //! Every command in `cli::NATIVE`, every route in `cli::ROUTES`, every command in `cli::OWN`
 //! and the refusal of `ws backup`'s internal guard (`_restic`) are run by the built binary,
 //! each in a world of its own closed off from the machine (`support/worlds.rs`): `PATH` is
-//! the world's own `bin` and nothing else, and holds no `python`, `python3` or `wpy`
-//! (checked before every run); mise there is the `wsfake` stand-in, which records every call
-//! and answers `which python…` and `which wpy` with a failure; and `WS_PYTHON` names a
-//! stand-in outside `PATH` that records being started (a tripwire: nothing reads
-//! `WS_PYTHON` from 0.2.0). Each must end as documented, mise must never have been asked
-//! for an interpreter (the one `which` it may be asked is where the pinned restic is), and
-//! no stand-in for a Python may have been started. The workspace and tool commands (`open`,
-//! `resume`, `backup`, `services`, `debug`) are started only through
-//! `World::refuse_unless_isolated`, as everywhere else.
+//! the world's own `bin` and nothing else, and holds no `python`, `python3`, `py` (the
+//! Windows launcher) or `wpy` (checked before every run); mise there is the `wsfake`
+//! stand-in, which records every call and answers `which py…` (`python`, `python3`, `py`)
+//! and `which wpy` with a failure; and `WS_PYTHON` names a stand-in outside `PATH` that
+//! records being started (a tripwire: nothing reads `WS_PYTHON` from 0.2.0). Each must end
+//! as documented, mise must never have been asked for an interpreter (the one `which` it may
+//! be asked is where the pinned restic is), and no stand-in for a Python may have been
+//! started. The workspace and tool commands (`open`, `resume`, `backup`, `services`,
+//! `debug`) are started only through `World::refuse_unless_isolated`, as everywhere else.
 //!
-//! Then the same runs with `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH=8` inherited, as a
-//! shell still running `ws.py` (the bridge, until stage 2.8) starts the binary: no command
-//! is refused for them, and no program started, directly or through mise or another
-//! stand-in, has any of the three (`core::process::LEGACY_HAND_OFF_ENV`; `main.rs` takes
-//! them out of the process's own environment). The cases include programs that were never
-//! stripped of them one by one: `ws runs start`'s command and its git questions, zoxide,
-//! process-compose through mise, and restic through mise and the guard.
+//! Then the same runs with `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH=8` inherited. The
+//! bridge (`ws.py`, until stage 2.8) sets the count when it starts the binary; it removes
+//! the other two from its own environment, so they can reach the binary only stale (one
+//! exported in a shell, or left in a session an older binary started), and are removed as a
+//! defence. No command is refused for them, no program started, directly or through mise or
+//! another stand-in, has any of the three (`core::process::LEGACY_HAND_OFF_ENV`; `main.rs`
+//! takes them out of the process's own environment), and nothing asks for a Python. The
+//! cases include programs that were never stripped of them one by one: `ws runs start`'s
+//! command and its git questions, zoxide, process-compose through mise, and restic through
+//! mise and the guard.
+//!
+//! What the `PATH` check does not cover: on Windows a program named without a path is also
+//! looked for in the starting program's directory and the system's directories (System32,
+//! the Windows directory) whatever `PATH` says; and on any system an interpreter started by
+//! an absolute path is not looked for at all. The tripwire and mise's record see an
+//! interpreter asked for through `WS_PYTHON` or mise, not one named in the source itself:
+//! the source names none (the stage 2.7 evidence shows the search).
 //!
 //! What a program a person picks runs (an editor, a debugger, a mise task such as `health`)
 //! may have dependencies of its own, Python included: that is outside the claim (the plan's
@@ -35,15 +45,17 @@ use std::process::{Command, Stdio};
 
 use worlds::{Seen, World};
 
-/// The names an interpreter is found by: none may be on a world's `PATH`, and mise may not
-/// be asked for any.
-const PYTHONS: &[&str] = &["python", "python3", "wpy"];
+/// The names an interpreter is found by (`py`: the Windows launcher): none may be on a
+/// world's `PATH`, and mise may not be asked for any.
+const PYTHONS: &[&str] = &["python", "python3", "py", "wpy"];
 
 /// The hand-off's names (`core::process::LEGACY_HAND_OFF_ENV`), written out here so that the
 /// test does not take them from the code it tests.
 const LEGACY: [&str; 3] = ["WS_SELF", "WS_NATIVE", "WS_DISPATCH_DEPTH"];
 
-/// The words a binary 0.1.19 told a Python it ran (all of them): a realistic inherited value.
+/// What 0.1.19 and 0.1.20 would have told a Python they ran (`NATIVE` and `ROUTES`), had
+/// they forwarded a command: in those releases that was on the forwarding path alone, which
+/// no released command reached. A realistic stale value.
 const LISTED: &str = "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions,health,open,runs,bench,backup,debug,services,resume,palette,_preview,usage";
 
 struct Case {
@@ -59,6 +71,8 @@ struct Case {
     /// The stand-ins this case must have started (its children, or theirs), so that what is
     /// said about the programs it starts is never said of none.
     started: &'static [&'static str],
+    /// A person at a terminal (`World::person`): the palette picks, rather than lists.
+    person: bool,
 }
 
 const fn case(
@@ -75,6 +89,7 @@ const fn case(
         out: "",
         err: "",
         started: &[],
+        person: false,
     }
 }
 
@@ -91,6 +106,11 @@ impl Case {
         self.started = started;
         self
     }
+    /// The case's setup puts a person at a terminal (checked when it runs).
+    const fn person(mut self) -> Case {
+        self.person = true;
+        self
+    }
 }
 
 /// `name` as the world's stand-in for it is named on this system.
@@ -103,9 +123,10 @@ fn exe(world: &World, name: &str) -> PathBuf {
 }
 
 /// Every case's world: nothing of the machine's on `PATH`; mise answers a question for an
-/// interpreter with a failure (recorded, as every call is), names the world's restic when
-/// asked for the pinned one, and answers everything else as `World::build` set it up; a
-/// project with its worktree; stand-ins for git and for a program to run.
+/// interpreter (`which py…`, `which wpy`) with a failure (recorded, as every call is), names
+/// the world's restic when asked for the pinned one, and answers everything else as
+/// `World::build` set it up; a project with its worktree; stand-ins for git and for a program
+/// to run.
 fn base(world: &World) {
     world.write("only-world-path", "");
     let rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap();
@@ -116,7 +137,7 @@ fn base(world: &World) {
     world.write(
         "fake/mise.rules",
         &format!(
-            "which python\t\t1\nwhich wpy\t\t1\nwhich --tool restic restic\trestic-path\t0\n\
+            "which py\t\t1\nwhich wpy\t\t1\nwhich --tool restic restic\trestic-path\t0\n\
              dot edit\t\t3\ndot diff\tdiff.txt\t0\n{rules}"
         ),
     );
@@ -247,7 +268,9 @@ const CASES: &[Case] = &[
         .out("Dotfile status")
         .started(&["mise"]),
     case("search", &["dotfile", "status"], base, 0).out("Dotfile status"),
-    case("pick", &[], picks, 0).started(&["fzf", "mise"]),
+    case("pick", &[], picks, 0)
+        .person()
+        .started(&["fzf", "mise"]),
     case(
         "preview",
         &["_preview", "<ROOT>/previews", "0"],
@@ -314,8 +337,9 @@ fn no_python_on_path(world: &World, command: &Command) {
     }
 }
 
-/// Run `case` in a world of its own; with `inherited`, the hand-off's three variables set as
-/// a `ws.py` sets them. Every stand-in records whether each of the three reached it.
+/// Run `case` in a world of its own; with `inherited`, the hand-off's three variables set (the
+/// count as the bridge sets it, the other two as a stale value would be). Every stand-in
+/// records whether each of the three reached it.
 fn run(case: &Case, inherited: bool) -> Seen {
     let world = World::build(case.name, if inherited { "lg" } else { "np" }, &case.setup);
     let trap = tripwire(&world);
@@ -326,6 +350,12 @@ fn run(case: &Case, inherited: bool) -> Seen {
         .map(|arg| arg.replace("<ROOT>", &root))
         .collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    assert_eq!(
+        world.at_a_terminal(),
+        case.person,
+        "{}: a person at a terminal, or not, as the case says",
+        case.name
+    );
     let mut command = world.binary_command(&trap, "zsh", &args);
     command.env("WSFAKE_RECORD_PRESENCE", LEGACY.join(","));
     if inherited {
@@ -387,6 +417,61 @@ fn names_a_python(word: &str) -> bool {
         || word.starts_with("python")
 }
 
+/// Whether some case is of each route, by what its words are, and with a person picking
+/// from the palette as well as without: the palette is no words, or a first word that is
+/// none of the binary's commands, routes or internal steps; `_preview` is its own word; the
+/// usage text is `-h` or `--help`. What is missing, a line each.
+fn routes_not_covered(cases: &[Case]) -> Vec<String> {
+    let palette = |case: &&Case| match case.args.first() {
+        None => true,
+        Some(first) => {
+            !ws::cli::NATIVE.contains(first)
+                && !ws::cli::OWN.contains(first)
+                && !ws::cli::ROUTES.contains(first)
+                && !["_restic", "-h", "--help"].contains(first)
+        }
+    };
+    let first_is =
+        |case: &Case, words: &[&str]| case.args.first().is_some_and(|w| words.contains(w));
+    let mut missing = Vec::new();
+    for route in ws::cli::ROUTES {
+        let wanted: Vec<(&str, bool)> = match *route {
+            "palette" => vec![
+                (
+                    "with no words",
+                    cases
+                        .iter()
+                        .any(|case| case.args.is_empty() && !case.person),
+                ),
+                (
+                    "with search words",
+                    cases
+                        .iter()
+                        .filter(palette)
+                        .any(|case| !case.args.is_empty()),
+                ),
+                (
+                    "with a person picking",
+                    cases.iter().filter(palette).any(|case| case.person),
+                ),
+            ],
+            "_preview" => vec![("", cases.iter().any(|case| first_is(case, &["_preview"])))],
+            "usage" => vec![(
+                "",
+                cases.iter().any(|case| first_is(case, &["-h", "--help"])),
+            )],
+            // A route added to the binary needs a rule here, and a case.
+            _ => vec![("(a route this test has no rule for)", false)],
+        };
+        for (how, covered) in wanted {
+            if !covered {
+                missing.push(format!("no case is of the route `{route}` {how}"));
+            }
+        }
+    }
+    missing
+}
+
 /// What `ws` asked of mise or started, where that is a Python: mise asked `which` for
 /// anything but the pinned restic, any word of any call naming an interpreter, or a stand-in
 /// for one started.
@@ -428,16 +513,8 @@ fn every_command_and_route_runs_with_no_python_anywhere() {
     for own in ws::cli::OWN {
         assert!(first_words.contains(own), "no case runs `ws {own}`");
     }
-    for route in ws::cli::ROUTES {
-        let covered = match *route {
-            "palette" => CASES
-                .iter()
-                .any(|case| case.args.first().is_none_or(|w| !w.starts_with(['-', '_']))),
-            "usage" => first_words.contains(&"--help"),
-            other => first_words.contains(&other),
-        };
-        assert!(covered, "no case is of the route `{route}`");
-    }
+    let missing = routes_not_covered(CASES);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
     assert!(first_words.contains(&"_restic"));
 
     let mut wrong = Vec::new();
@@ -467,7 +544,10 @@ fn an_inherited_hand_off_neither_refuses_nor_reaches_a_child() {
     let mut wrong = Vec::new();
     for case in CASES {
         let seen = run(case, true);
-        for problem in as_documented(case, &seen) {
+        for problem in as_documented(case, &seen)
+            .into_iter()
+            .chain(pythons_asked_for(&seen))
+        {
             wrong.push(format!("{} ({:?}): {problem}", case.name, case.args));
         }
         if seen.err.contains("hand a command over") || seen.err.contains("this is a bug in ws") {

@@ -1076,11 +1076,12 @@ fn a_ws_command_told_to_answer_yes_for_the_person_is_asked_about_here() {
 
 /// A `ws` action whose command delegates to another program (`ws status --json`, to mise)
 /// reaches it with the shell's hand-back file and shell name as they were and nothing of the
-/// old hand-off, even when a shell still running `ws.py` started the palette with it; mise's
-/// own status is the palette's; and the palette's scratch directory is gone before mise
-/// starts. (Until 0.2.0 this was the forwarded action's test: a `ws` action the binary
-/// forwarded reached the Python one hand-off deep, `WS_DISPATCH_DEPTH=1` and the binary's
-/// `WS_NATIVE` list included. From 0.2.0 nothing is forwarded.)
+/// old hand-off, even when the palette was started with all of it (the count as the bridge
+/// sets it, `WS_SELF` and `WS_NATIVE` as a stale value would bring them); mise's own status
+/// is the palette's; and the palette's scratch directory is gone before mise starts. (Until
+/// 0.2.0 this was the forwarded action's test: a `ws` action the binary forwarded reached
+/// the Python one hand-off deep, `WS_DISPATCH_DEPTH=1` and the binary's `WS_NATIVE` list
+/// included. From 0.2.0 nothing is forwarded.)
 #[test]
 fn a_ws_action_keeps_the_hand_back_and_leaves_nothing_behind() {
     let actions = action(

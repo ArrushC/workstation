@@ -185,11 +185,13 @@ fn search_words_usage_health_and_previews_never_start_the_python() {
     assert!(text(&usage.stdout).ends_with("Legacy wse/wsd/wss/wsr/wsu/wsa/wsh still work.\n"));
 }
 
-/// A hand-off count a shell still running `ws.py` passes down (up to 0.1.20 a count of eight
-/// was refused, 70, as a chain going round), with the rest of the old hand-off: from 0.2.0
-/// nothing reads them, so the command runs, and none of the three reaches what it starts
-/// (here `resume`'s questions to git and zoxide). Every command and route, and the programs
-/// they start, are held to the same in `no_python.rs`.
+/// A hand-off count as the bridge (`ws.py`) passes it down, with `WS_SELF` and `WS_NATIVE`
+/// as a stale value would bring them. Up to 0.1.18 a forwarded command was refused at a
+/// count of eight (70, as a chain going round); in 0.1.19 and 0.1.20 that check was on the
+/// forwarding path alone, which no released command reached. From 0.2.0 nothing reads any
+/// of the three: the command runs, and none of them reaches what it starts (here `resume`'s
+/// questions to git and zoxide). Every command and route, and the programs they start, are
+/// held to the same in `no_python.rs`.
 #[test]
 fn an_inherited_hand_off_count_is_not_refused_and_reaches_no_child() {
     let world = World::build("depth", "rust", &|world| {
