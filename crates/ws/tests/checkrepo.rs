@@ -592,92 +592,6 @@ fn each_broken_contract_is_named() {
             "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera:3",
             "`ws stat`",
         ),
-        // --- forwarding target
-        (
-            "forwarding target",
-            false,
-            |t| t.remove("scripts/ws/wslib/core.py"),
-            "scripts/ws/wslib/core.py",
-            "missing",
-        ),
-        (
-            "forwarding target",
-            false,
-            |t| t.write("scripts/ws/ws.py", "# nothing here\n"),
-            "scripts/ws/ws.py",
-            "missing or empty",
-        ),
-        (
-            "forwarding target",
-            false,
-            |t| t.replace("scripts/ws/wslib/cli.py", "\"resume\", ", ""),
-            "scripts/ws/wslib/cli.py",
-            "forwards `ws resume`",
-        ),
-        // The blind spot of every release before 0.1.14: the name is still declared (so
-        // that it is a command and not search words), but the Python has given the command
-        // up. A binary that still forwards it cannot operate this tree.
-        (
-            "forwarding target",
-            false,
-            |t| {
-                t.replace(
-                    "scripts/ws/wslib/core.py",
-                    "\"actions\"})",
-                    "\"actions\", \"resume\"})",
-                )
-            },
-            "scripts/ws/wslib/core.py",
-            "forwards `ws resume` to the tree's Python, which no longer has it",
-        ),
-        // A route or command the tree's Python hands over that this binary has never had.
-        (
-            "forwarding target",
-            false,
-            |t| {
-                t.replace(
-                    "scripts/ws/wslib/core.py",
-                    "\"actions\"})",
-                    "\"actions\", \"teleport\"})",
-                )
-            },
-            "scripts/ws/wslib/core.py",
-            "hands `teleport` to the ws program",
-        ),
-        // The list the check reads must be readable: spread over lines, it is not.
-        (
-            "forwarding target",
-            false,
-            |t| {
-                t.replace(
-                    "scripts/ws/wslib/core.py",
-                    "PORTED = frozenset({\"edit\", ",
-                    "PORTED = frozenset({\n    \"edit\", ",
-                )
-            },
-            "scripts/ws/wslib/core.py",
-            "has no `PORTED = frozenset({...})` on one line",
-        ),
-        (
-            "forwarding target",
-            false,
-            |t| t.replace("scripts/ws/wslib/core.py", "PORTED = ", "# PORTED = "),
-            "scripts/ws/wslib/core.py",
-            "has no `PORTED = frozenset({...})` on one line",
-        ),
-        (
-            "forwarding target",
-            false,
-            |t| {
-                t.replace(
-                    "scripts/ws/wslib/cli.py",
-                    "    if argv and argv[0] in core.BINARY_NATIVE and core.BINARY:",
-                    "    # core.BINARY_NATIVE used to be consulted here\n    if False:",
-                )
-            },
-            "scripts/ws/wslib/cli.py",
-            "does not hand native commands back",
-        ),
         // --- hook wiring
         (
             "hook wiring",
@@ -2033,17 +1947,6 @@ fn each_broken_contract_is_named() {
         };
         breakage(&tree);
         let found = findings(&tree);
-        // A binary that forwards nothing (from 0.1.19, stage 2.6b: `cli::FORWARDED` is
-        // empty) has nothing in the forwarding-target contract to check (plan, 2.6 C; the
-        // contract itself is unchanged, and returns at once): these breakages of the Python
-        // are then no findings of this binary's.
-        if contract == "forwarding target" && ws::cli::FORWARDED.is_empty() {
-            assert!(
-                found.is_empty(),
-                "case {n} ({contract}, {words}): {found:?}"
-            );
-            continue;
-        }
         assert!(
             !found.is_empty(),
             "case {n} ({contract}, {words}): nothing found"
@@ -2802,34 +2705,60 @@ fn a_tree_whose_python_has_handed_over_the_routes_this_binary_serves_passes() {
     assert_eq!(findings(&tree), []);
 }
 
+/// From 0.2.0 this binary hands nothing to the Python, and the contract that held what it
+/// handed over (the forwarding target: the script, its modules, the command lists and the
+/// dispatch back, each there and readable) is gone from the gate with the forwarding. So
+/// each breakage of the tree's Python that contract's cases made is no finding of this
+/// binary's: the tree is one it can operate. (From 0.1.19, with nothing forwarded, the
+/// contract already returned at once and these cases were held to no finding; they are
+/// held to it here, by themselves.)
 #[test]
-fn the_ported_list_is_read_from_its_one_line() {
-    use ws::checkrepo::python_ported;
-    assert_eq!(
-        python_ported("X = 1\nPORTED = frozenset({\"edit\", \"_preview\"})\nY = 2\n"),
-        Some(vec!["edit".to_string(), "_preview".to_string()])
-    );
-    assert_eq!(python_ported("PORTED = frozenset({})\n"), Some(vec![]));
-    for unreadable in [
-        "",
-        "PORTED = frozenset({\n    \"edit\"})\n",
-        "PORTED = frozenset({edit})\n",
-        "PORTED = frozenset({\"edit\", other})\n",
-        "PORTED = frozenset(NAMES)\n",
-        "    PORTED = frozenset({\"edit\"})\n",
-    ] {
-        assert_eq!(python_ported(unreadable), None, "{unreadable:?}");
-    }
-    // The real one, in this tree.
-    let core =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/core.py");
-    let ported = python_ported(&std::fs::read_to_string(core).unwrap()).unwrap();
-    assert!(ported.iter().any(|name| name == "reconcile"), "{ported:?}");
-    for name in &ported {
-        assert!(
-            ws::cli::NATIVE.contains(&name.as_str()) || ws::cli::ROUTES.contains(&name.as_str()),
-            "{name} is handed to the ws program and it has no such command"
-        );
-        assert!(!ws::cli::FORWARDED.contains(&name.as_str()), "{name}");
+fn a_tree_whose_python_is_broken_is_no_concern_of_this_binary() {
+    /// What is broken, and how.
+    type Breakage = (&'static str, fn(&Tree));
+    let breakages: &[Breakage] = &[
+        ("core.py removed", |t| t.remove("scripts/ws/wslib/core.py")),
+        ("ws.py emptied", |t| {
+            t.write("scripts/ws/ws.py", "# nothing here\n")
+        }),
+        ("resume left out of SUBCOMMANDS", |t| {
+            t.replace("scripts/ws/wslib/cli.py", "\"resume\", ", "")
+        }),
+        ("resume ported", |t| {
+            t.replace(
+                "scripts/ws/wslib/core.py",
+                "\"actions\"})",
+                "\"actions\", \"resume\"})",
+            )
+        }),
+        ("a route this binary never had", |t| {
+            t.replace(
+                "scripts/ws/wslib/core.py",
+                "\"actions\"})",
+                "\"actions\", \"teleport\"})",
+            )
+        }),
+        ("PORTED over two lines", |t| {
+            t.replace(
+                "scripts/ws/wslib/core.py",
+                "PORTED = frozenset({\"edit\", ",
+                "PORTED = frozenset({\n    \"edit\", ",
+            )
+        }),
+        ("PORTED commented out", |t| {
+            t.replace("scripts/ws/wslib/core.py", "PORTED = ", "# PORTED = ")
+        }),
+        ("no dispatch back", |t| {
+            t.replace(
+                "scripts/ws/wslib/cli.py",
+                "    if argv and argv[0] in core.BINARY_NATIVE and core.BINARY:",
+                "    # core.BINARY_NATIVE used to be consulted here\n    if False:",
+            )
+        }),
+    ];
+    for (n, (what, breakage)) in breakages.iter().enumerate() {
+        let tree = Tree::transitional(&format!("python-broken-{n}"));
+        breakage(&tree);
+        assert_eq!(findings(&tree), [], "{what}");
     }
 }

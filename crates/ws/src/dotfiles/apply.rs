@@ -231,8 +231,8 @@ fn bootstrap(extra: &[OsString], backed_up: bool) -> ExitCode {
     };
     let mut run = Command::new(&argv[0]);
     run.args(&argv[1..]).args(extra);
-    // mise and what it starts are not part of the hand-off between ws and its Python.
-    for name in crate::forward::HAND_OFF_ENV {
+    // mise and what it starts inherit nothing of the old hand-off (legacy sanitisation).
+    for name in crate::core::process::LEGACY_HAND_OFF_ENV {
         run.env_remove(name);
     }
     // Set here and only here, and only when every backup this apply needs was written. An

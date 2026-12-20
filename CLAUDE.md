@@ -95,7 +95,7 @@
 Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and `bootstrap.ps1`).
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
-`%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which runs every command itself: from 0.1.19 it forwards nothing (completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, `ws resume` from 0.1.19). What is left of `scripts/ws/` (Python 3.11+ stdlib on mise's Python: `ws.py`, `wslib/cli.py`, `wslib/core.py`) is the bridge for a shell still running `ws.py`: it has no command of its own (stage 2.6c) and hands every one to the binary; `actions.toml` is the one catalogue (palette and `wsh`).
+`%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which runs every command itself: from 0.1.19 it forwards nothing, and from 0.2.0 it has no forwarding or interpreter lookup at all (completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, `ws resume` from 0.1.19). What is left of `scripts/ws/` (Python 3.11+ stdlib on mise's Python: `ws.py`, `wslib/cli.py`, `wslib/core.py`) is the bridge for a shell still running `ws.py`: it has no command of its own (stage 2.6c) and hands every one to the binary; `actions.toml` is the one catalogue (palette and `wsh`).
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -400,18 +400,36 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `--no-print-query --no-multi --no-print0`); a `change` is only ever `run`, `task`, `ws` or `insert`,
   and its question must have been written and flushed for a yes to count (`dispatch::ask`); previews are files named by row number in a scratch
   directory that is dropped before anything is run (`process::hand_over` replaces the process).
-  Who asks before a `change` is one function (`dispatch::confirmation`). The gate reads
-  `core.PORTED` (one line) from 0.1.14: a tree whose Python has given up a command this binary
-  still forwards, or hands over a route it does not have, is refused (`checkrepo::forwarding_target`);
-  releases before it read only `SUBCOMMANDS`. From 0.1.19 nothing is forwarded, so that check has
-  nothing to hold and returns at once (plan 2.6 C); a binary that still forwards (0.1.18 and older) is
+  Who asks before a `change` is one function (`dispatch::confirmation`). Releases 0.1.14 to 0.1.20
+  held a tree's Python to what they forwarded (the gate's forwarding target, `core.PORTED` read from
+  one line; before 0.1.14 only `SUBCOMMANDS`), and one that still forwards (0.1.18 and older) is
   refused by it, since 2.6c, for each of the four it forwards (0.1.18: `resume`; 0.1.17: all four).
+  From 0.2.0 that contract is gone with the forwarding: a tree's Python is no finding of the gate
+  (`a_tree_whose_python_is_broken_is_no_concern_of_this_binary`); every other contract is unchanged.
   The binary reads TOML 1.1; no Python reads
   `projects.toml` since 2.6c (the Python's `ws resume` read it with a 1.0 parser). What we ship for
   it (the `--prefs` template, the README example) is still held to TOML 1.0
   (`ShippedPreferencesAreToml10`), now as an independent check that the shipped examples are valid,
   portable TOML (the owner's decision on #251), never as a limit on a person's own file. From
-  0.1.19 the binary forwards nothing (`FORWARDED` is empty; `forward.rs` stays until 2.7, tested through the debug-only `WS_DEBUG_FORWARD=<cmd>`).
+  0.2.0 (stage 2.7) nothing in the binary can forward: `forward.rs`, `FORWARDED`, the interpreter
+  lookup (`WS_PYTHON`, `mise which python3`) and the debug-only `WS_DEBUG_FORWARD` are gone, and
+  `WS_FORWARD_SCRIPT` is only where the catalogue is (`palette::catalog::script`; renamed at 2.8).
+  `tests/no_python.rs` runs every `NATIVE` command, `ROUTES` route, `OWN` command and the `_restic`
+  guard's refusal with no `python`, `python3`, `py` or `wpy` on `PATH` and a stand-in mise whose
+  `which py` fails: each as documented, mise never asked for an interpreter, nothing Python started.
+  Its third test puts tripwires named `python`, `python3`, `py`, `wpy` first on `PATH` (and mise's
+  `which` names them), with `WS_PYTHON` unset: a start fails the case even if its failure is
+  ignored, and so does asking mise for one. Not covered: an absolute interpreter path, another
+  name, a shell or a task, a start with the environment cleared (no `PATH`, no `WSFAKE_DIR`: a
+  tripwire records only if `WSFAKE_DIR` reaches it; nothing in `crates/ws/src` clears it today), and
+  on Windows the program's own, System32 and Windows directories, searched before `PATH`.
+  `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH` are legacy sanitisation, not a protocol
+  (`core::process::LEGACY_HAND_OFF_ENV`; the bridge still sets the count, and pops the other two,
+  which arrive only stale): the binary reads none, `main.rs` removes all three from
+  its own environment before anything runs, and the per-site removals stay; inherited, they
+  neither refuse a command nor reach any child (`no_python.rs`). Windows child supervision
+  (`process::hand_over`, `waiting`, `Tie`) stays, tested with a native child
+  (`tests/hand_over_windows.rs`: `ws status` and a stand-in mise).
   `backup`, `services` and `debug` are native from 0.1.18 (`crates/ws/src/workflows/`: the tool
   started through `core::delegate`, never in a kill-on-close job; a temporary directory a
   `core::owned::OwnedDir`, removed only after the tool has ended), held to the Python's records

@@ -2,11 +2,11 @@
 //!
 //! Not "does it parse". Each contract is something this program relies on when it is the
 //! one provisioning from the tree: that the tree pins it correctly, that every `ws` command
-//! the tree runs is one this binary has, that what it still hands to the Python is there to
-//! be handed to, that the two dotfile hooks really reach the baseline commands (and the
-//! pre-apply one can really stop an apply), that the update entry exists, that the dotfile
-//! entries are of the kinds its model answers for, and that it writes the state format the
-//! tree expects.
+//! the tree runs is one this binary has, that the two dotfile hooks really reach the baseline
+//! commands (and the pre-apply one can really stop an apply), that the update entry exists,
+//! that the dotfile entries are of the kinds its model answers for, and that it writes the
+//! state format the tree expects. (Until 0.2.0 there was one more, the forwarding target:
+//! that what the binary still handed to the Python was there. From 0.2.0 it hands nothing.)
 //!
 //! A tree is read as it is on disk; nothing is run and nothing is written. Command text is
 //! read by `crate::shell`, which finds commands and never guesses: where a tree does
@@ -25,7 +25,6 @@
 //! The list of contracts lives here, beside the code each one protects. A later phase that
 //! ports something adds its contract in the same change.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::json;
@@ -366,7 +365,6 @@ pub fn run(dir: &Path) -> Vec<Finding> {
     let invocations = invocations(&tree);
     tool_entry(&mut tree, &invocations);
     subcommands_in_use(&mut tree, &invocations);
-    forwarding_target(&mut tree);
     hook_wiring(&mut tree);
     update_entry(&mut tree);
     dotfile_entries(&mut tree);
@@ -673,9 +671,8 @@ fn invocations(tree: &Tree) -> Vec<Invocation> {
 
 // --- subcommands in use ------------------------------------------------------------------
 
-/// Every `ws` command the tree runs is one this binary runs itself or hands to the Python,
-/// with arguments it accepts. A word that is neither would open the palette, or be refused,
-/// inside a hook.
+/// Every `ws` command the tree runs is one this binary runs itself, with arguments it
+/// accepts. Any other word would open the palette, or be refused, inside a hook.
 fn subcommands_in_use(tree: &mut Tree, invocations: &[Invocation]) {
     const CONTRACT: &str = "subcommands in use";
     for invocation in invocations {
@@ -700,11 +697,11 @@ fn subcommands_in_use(tree: &mut Tree, invocations: &[Invocation]) {
         let native = cli::NATIVE.contains(&command.as_str())
             || cli::OWN.contains(&command.as_str())
             || command == "_preview";
-        if !native && !cli::FORWARDED.contains(&command.as_str()) {
+        if !native {
             tree.findings.push(finding(
                 CONTRACT,
                 path,
-                format!("runs `ws {command}`, which this binary neither runs nor forwards"),
+                format!("runs `ws {command}`, which this binary does not run"),
             ));
             continue;
         }
@@ -753,177 +750,12 @@ fn subcommands_in_use(tree: &mut Tree, invocations: &[Invocation]) {
             "activate" => rest
                 .first()
                 .map(|extra| format!("`ws activate` takes no argument (`{extra}`)")),
-            // edit, diff, status, record, update pass their arguments to mise; what is
-            // forwarded is the Python's to read.
+            // edit, diff, status, record, update pass their arguments to mise.
             _ => None,
         };
         if let Some(problem) = problem {
             tree.findings.push(finding(CONTRACT, path, problem));
         }
-    }
-}
-
-// --- the forwarding target ---------------------------------------------------------------
-
-/// The names in a Python tuple assigned at module level, `NAME = ("a", "b", *OTHER)`.
-pub fn python_tuple(source: &str, name: &str) -> Option<Vec<String>> {
-    let start = if source.starts_with(&format!("{name} = (")) {
-        0
-    } else {
-        source.find(&format!("\n{name} = ("))? + 1
-    };
-    let body = &source[start..];
-    let body = &body[body.find('(')? + 1..body.find(')')?];
-    let mut names = Vec::new();
-    for part in body.split(',') {
-        let part = part.trim();
-        if let Some(other) = part.strip_prefix('*') {
-            names.extend(python_tuple(source, other)?);
-        } else if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
-            names.push(part[1..part.len() - 1].to_string());
-        }
-    }
-    Some(names)
-}
-
-/// Python source with its comment lines left out.
-fn code_of(source: &str) -> String {
-    source
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The names in `core.py`'s `PORTED = frozenset({"a", "b"})`, which is one line: what the
-/// tree's Python no longer has and hands to the ws program. `None` when there is no such
-/// line to read.
-pub fn python_ported(source: &str) -> Option<Vec<String>> {
-    let line = source.lines().find_map(|line| {
-        line.strip_prefix("PORTED = frozenset({")?
-            .strip_suffix("})")
-    })?;
-    line.split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let name = part.strip_prefix('"')?.strip_suffix('"')?;
-            (!name.is_empty() && !name.contains(['"', '\\'])).then(|| name.to_string())
-        })
-        .collect()
-}
-
-/// What this binary hands to the Python must be there: the script, the modules every
-/// command goes through, each forwarded command in the Python's own list **and still the
-/// Python's** (not in `core.PORTED`), and the dispatch that hands this binary's commands
-/// back. And what the tree's Python hands to the ws program (`PORTED`: commands, and the
-/// routes that are not commands) must be something this binary has.
-///
-/// A name in `SUBCOMMANDS` says only that the Python knows the word is a command: it stays
-/// there after the command's Python is deleted, so that the word is never taken for the
-/// palette's search. `PORTED` is what says the Python no longer has it. Releases before
-/// 0.1.14 read only `SUBCOMMANDS`, and so accept a tree whose Python has given up a
-/// command they still forward; this one does not.
-///
-/// (Whether a forwarded command's own module is whole is still the Python suite's to say,
-/// not something read from here.)
-///
-/// From 0.1.19 this binary forwards nothing (`FORWARDED` is empty): it hands nothing to the
-/// Python and is handed nothing back, so none of the above has anything to hold, and the
-/// check returns at once (plan 2.6 C). A tree whose Python still lists commands as `PORTED`
-/// is no concern of this binary's then.
-fn forwarding_target(tree: &mut Tree) {
-    const CONTRACT: &str = "forwarding target";
-    if cli::FORWARDED.is_empty() {
-        return;
-    }
-    let mut missing = false;
-    for file in [
-        "scripts/ws/ws.py",
-        "scripts/ws/wslib/cli.py",
-        "scripts/ws/wslib/core.py",
-    ] {
-        let there = tree
-            .text(file)
-            .is_some_and(|text| !code_of(&text).trim().is_empty());
-        if !there {
-            missing = true;
-            tree.findings.push(finding(
-                CONTRACT,
-                file,
-                format!(
-                    "missing or empty, and this binary still forwards {} command(s) to it",
-                    cli::FORWARDED.len()
-                ),
-            ));
-        }
-    }
-    if missing {
-        return;
-    }
-    let source = code_of(&tree.text("scripts/ws/wslib/cli.py").unwrap_or_default());
-    let Some(known) = python_tuple(&source, "SUBCOMMANDS") else {
-        tree.findings.push(finding(
-            CONTRACT,
-            "scripts/ws/wslib/cli.py",
-            "has no SUBCOMMANDS tuple to check the forwarded commands against",
-        ));
-        return;
-    };
-    let known: BTreeSet<&str> = known.iter().map(String::as_str).collect();
-    for command in cli::FORWARDED {
-        if !known.contains(command) {
-            tree.findings.push(finding(
-                CONTRACT,
-                "scripts/ws/wslib/cli.py",
-                format!(
-                    "this binary forwards `ws {command}`, which the tree's Python does not have"
-                ),
-            ));
-        }
-    }
-    let core = code_of(&tree.text("scripts/ws/wslib/core.py").unwrap_or_default());
-    match python_ported(&core) {
-        None => tree.findings.push(finding(
-            CONTRACT,
-            "scripts/ws/wslib/core.py",
-            "has no `PORTED = frozenset({...})` on one line to say which commands the Python \
-             no longer has",
-        )),
-        Some(ported) => {
-            for name in &ported {
-                let name = name.as_str();
-                if cli::FORWARDED.contains(&name) {
-                    tree.findings.push(finding(
-                        CONTRACT,
-                        "scripts/ws/wslib/core.py",
-                        format!(
-                            "this binary forwards `ws {name}` to the tree's Python, which no \
-                             longer has it (core.PORTED): this tree needs a newer ws"
-                        ),
-                    ));
-                } else if !cli::NATIVE.contains(&name) && !cli::ROUTES.contains(&name) {
-                    tree.findings.push(finding(
-                        CONTRACT,
-                        "scripts/ws/wslib/core.py",
-                        format!(
-                            "the tree's Python hands `{name}` to the ws program (core.PORTED), \
-                             and this binary has no such command or route: this tree needs a \
-                             newer ws"
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-    // The Python must hand this binary's own commands back, or a command run from the
-    // palette would be the Python's old copy of it.
-    if !source.contains("BINARY_NATIVE") {
-        tree.findings.push(finding(
-            CONTRACT,
-            "scripts/ws/wslib/cli.py",
-            "does not hand native commands back to the binary (no BINARY_NATIVE dispatch)",
-        ));
     }
 }
 
@@ -2178,15 +2010,5 @@ mod tests {
         ] {
             assert_eq!(version_numbers(bad), None, "{bad:?}");
         }
-    }
-
-    #[test]
-    fn a_python_tuple_is_read_with_what_it_includes() {
-        let source = "X = 1\nCOMPLETED = (\"a\", \"b\")\nSUBCOMMANDS = (*COMPLETED, \"c\",\n               \"d\")\n";
-        assert_eq!(
-            python_tuple(source, "SUBCOMMANDS"),
-            Some(list(&["a", "b", "c", "d"]))
-        );
-        assert_eq!(python_tuple(source, "MISSING"), None);
     }
 }

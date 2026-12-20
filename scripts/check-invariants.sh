@@ -2813,14 +2813,15 @@ PY
     bad "PowerShell profile: ws or its completer names ws.py or asks mise for an interpreter"
     errs=$((errs + 1))
   fi
-  # The wrappers send every forwarded command through the binary's hand-over to the Python. On
-  # Windows that hand-over leaves Ctrl-C to its child, and takes the child down when killed,
-  # only from 0.1.9: with an older release pinned, Ctrl-C at the palette would return the prompt
-  # while the Python was still running. So the pin must be there before the wrappers are.
+  # The wrappers start the binary, which on Windows starts what it hands a command to (mise, a
+  # palette pick; until 0.2.0 the Python it forwarded to) and waits. That hand-over leaves Ctrl-C
+  # to its child, and takes the child down when killed, only from 0.1.9: with an older release
+  # pinned, Ctrl-C at the palette would return the prompt while the child was still running. So
+  # the pin must be there before the wrappers are.
   local pin
   pin=$(sed -n 's/^"github:ArrushC\/workstation" = {.*[{ ]version = "\([^"]*\)".*/\1/p' config.toml | head -1)
   if [ -z "$pin" ] || [ "$(printf '%s\n' 0.1.9 "$pin" | sort -V | head -1)" != 0.1.9 ]; then
-    bad "config.toml pins ws ${pin:-nothing}, and the shells' ws starts the binary: it must pin 0.1.9 or later first (the Windows forwarder)"
+    bad "config.toml pins ws ${pin:-nothing}, and the shells' ws starts the binary: it must pin 0.1.9 or later first (the Windows supervisor)"
     errs=$((errs + 1))
   fi
   # The bridge for shells opened before the switch: ws.py takes everything ported to the

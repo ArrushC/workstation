@@ -100,7 +100,7 @@ pub fn show(doc: &Doc) -> ExitCode {
             }
             let mut command = Command::new(program);
             command.args(&viewer[1..]).arg(&copy);
-            for name in crate::forward::HAND_OFF_ENV {
+            for name in crate::core::process::LEGACY_HAND_OFF_ENV {
                 command.env_remove(name);
             }
             return match command.status() {

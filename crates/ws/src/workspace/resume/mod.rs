@@ -140,7 +140,7 @@ pub fn run(resume: &args::Resume) -> ExitCode {
 fn queue() {
     let mut command = Command::new("pueue");
     command.arg("status").stdin(Stdio::null());
-    for name in crate::forward::HAND_OFF_ENV {
+    for name in crate::core::process::LEGACY_HAND_OFF_ENV {
         command.env_remove(name);
     }
     let mut child = match command.spawn() {

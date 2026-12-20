@@ -11,6 +11,19 @@ use super::paths;
 /// Exit code for "the program is not there", as a shell reports it.
 pub const NOT_FOUND: u8 = 127;
 
+/// `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH`: the names of the hand-off between this
+/// binary and its Python, which ended with 0.2.0 (stage 2.7: nothing is forwarded, and
+/// nothing here reads them). Not a protocol any more: legacy sanitisation. The bridge
+/// (`ws.py`, until stage 2.8) sets `WS_DISPATCH_DEPTH`, its own count of hand-offs, when it
+/// starts this binary; `WS_SELF` and `WS_NATIVE` it removes from its own environment, so
+/// they reach this binary only stale (one exported in a shell, or left in a session an older
+/// binary started), and are removed as a defence. A `ws.py` started under any of them would
+/// believe it (a binary to hand back to, what that binary runs, a hand-off count). So no
+/// program this one starts inherits them: `main.rs` takes them out of this process's own
+/// environment before anything else runs, and each place that starts a program also removes
+/// them from its command, as it did while the hand-off existed.
+pub const LEGACY_HAND_OFF_ENV: &[&str] = &["WS_SELF", "WS_NATIVE", "WS_DISPATCH_DEPTH"];
+
 /// `mise -C <home> <args…>`. mise finds its config by walking up from the working directory,
 /// so every call is pinned to the home directory: the checkout it manages is this host's own.
 pub fn mise_argv<I, S>(args: I) -> Result<Vec<OsString>>
@@ -522,17 +535,6 @@ pub fn posix_join<S: AsRef<str>>(argv: &[S]) -> String {
         .map(|arg| posix_quote(arg.as_ref()))
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Standard output of `argv`, trimmed, when it ran and succeeded.
-pub fn output_line(argv: &[OsString]) -> Option<String> {
-    let (program, args) = argv.split_first()?;
-    let out = Command::new(program).args(args).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let line = String::from_utf8(out.stdout).ok()?.trim().to_string();
-    (!line.is_empty()).then_some(line)
 }
 
 #[cfg(test)]

@@ -61,8 +61,8 @@ fn mise_health() -> Option<Command> {
     let argv = process::mise_argv(["run", "health"]).ok()?;
     let mut command = Command::new(&argv[0]);
     command.args(&argv[1..]);
-    // mise and what it starts are not part of the hand-off between ws and its Python.
-    for name in crate::forward::HAND_OFF_ENV {
+    // mise and what it starts inherit nothing of the old hand-off (legacy sanitisation).
+    for name in crate::core::process::LEGACY_HAND_OFF_ENV {
         command.env_remove(name);
     }
     Some(command)

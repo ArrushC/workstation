@@ -82,9 +82,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # A Python 3.11+ for the tests that hand a command to one (tests/forward_windows.rs),
-      # the one that drives a terminal (tests/apply.rs) and the Python suite below; in CI
-      # those tests fail rather than skip.
+      # A Python 3.11+ for the tests that run Python beside the binary (the bridge, ws.py, in
+      # tests/phase2.rs; the test workloads of the *_reference tests), the one that drives a
+      # terminal (tests/apply.rs) and the Python suite below; in CI those tests fail rather
+      # than skip. (ws itself needs none from 0.2.0: tests/no_python.rs.)
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -140,8 +141,8 @@ jobs:
         run: |
           WS_RELEASED_0119="$WS_0119_RELEASED" WS_RACE_REFERENCE_BIN="$WS_0119_RELEASED" \
             cargo test --locked -p ws --no-fail-fast --test registry_lock --test registry_race_reference -- --nocapture
-      # What the binary forwards to (scripts/ws) and the shells' own ws functions, through the
-      # binary just built: the Python has no copy of a native command, so the tests that run
+      # The bridge for shells still running ws.py (scripts/ws) and the shells' own ws functions,
+      # through the binary just built: the Python has no copy of a native command, so the tests that run
       # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
       # invariants job, scripts/test-config-nu.sh in the templates job) skip them. Here
       # nothing may be skipped (scripts/ws-suites.sh). Linux only: the suites' stand-ins are bash scripts. The nu is

@@ -3531,7 +3531,11 @@ fn t15_one_after_the_other_with_the_released_0_1_19() {
     let theirs = start_program(&world, &released, &["--version"], &[]).finish();
     let ours = start(&world, &["--version"], &[]).finish();
     assert!(theirs.out.starts_with("ws 0.1.19 "), "{theirs:?}");
-    assert!(ours.out.starts_with("ws 0.1.20"), "{ours:?}");
+    assert!(
+        ours.out
+            .starts_with(concat!("ws ", env!("CARGO_PKG_VERSION"))),
+        "{ours:?}"
+    );
     say(
         "T15",
         format!(

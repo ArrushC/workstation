@@ -3923,8 +3923,10 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
         // --- the Python without a binary behind it: natively the binary is what was asked ---
         "open-without-a-binary" | "open-from-a-binary-too-old" => {
             // As `open-a-label`: alpha opened. (The second case's world sets `WS_SELF` and
-            // `WS_NATIVE` as an old binary would for the Python; the binary's `ws open`
-            // passes its environment to the programs it only asks.)
+            // `WS_NATIVE` as an old binary would for the Python. From 0.2.0 the binary takes
+            // both out of its own environment as it starts, so the programs its `ws open`
+            // asks are held to the record as they are, with neither of them: until 0.2.0
+            // they inherited both, and this comparison rewrote them first.)
             let label = std::fs::read_to_string(directory().join(format!(
                 "open-a-label{}",
                 if cfg!(windows) {
@@ -3935,10 +3937,7 @@ fn native_check(case: &Case, ours: &Seen, record: &Seen) -> Result<(), String> {
             )))
             .map_err(|e| e.to_string())?;
             let label = as_held(&label.replace("\r\n", "\n"));
-            let ours = joined(&ours.sections)
-                .replace("WS_SELF=<set>", "WS_SELF=<unset>")
-                .replace("WS_NATIVE=<set>", "WS_NATIVE=<unset>");
-            equal("as open-a-label", ours, label)
+            equal("as open-a-label", joined(&ours.sections), label)
         }
         // --- the picker (L8, M3, Q.8) ---
         "pick-a-row" | "pick-a-row-cd-tab" | "pick-nested-directory" | "pick-linked-worktree" => {

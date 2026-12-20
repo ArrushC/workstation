@@ -786,7 +786,7 @@ impl Effects for Host {
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
-        for name in crate::forward::HAND_OFF_ENV {
+        for name in crate::core::process::LEGACY_HAND_OFF_ENV {
             command.env_remove(name);
         }
         match command.status() {
@@ -809,7 +809,7 @@ impl Effects for Host {
     fn capture(&mut self, argv: &[String], seconds: u64) -> Captured {
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]);
-        for name in crate::forward::HAND_OFF_ENV {
+        for name in crate::core::process::LEGACY_HAND_OFF_ENV {
             command.env_remove(name);
         }
         let ran = crate::palette::catalog::run_within(
@@ -844,7 +844,7 @@ impl Effects for Host {
             .args(&argv[1..])
             .current_dir(cwd)
             .envs(env.iter().cloned());
-        for name in crate::forward::HAND_OFF_ENV {
+        for name in crate::core::process::LEGACY_HAND_OFF_ENV {
             command.env_remove(name);
         }
         let _ = process::hand_over(command, Path::new(&argv[0]));

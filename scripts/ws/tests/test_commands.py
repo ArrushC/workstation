@@ -214,7 +214,10 @@ class NativeDispatch(BinaryRecorder):
         # command the binary has and every route.
         rust = (REPO / "crates/ws/src/cli.rs").read_text(encoding="utf-8")
         listed = lambda name: tuple(re.findall(r'"([^"]+)"', re.search(rf"pub const {name}: &\[&str\] = &\[(.*?)\];", rust, re.S).group(1)))  # noqa: E731
-        native, routes, forwarded = listed("NATIVE"), listed("ROUTES"), listed("FORWARDED")
+        native, routes = listed("NATIVE"), listed("ROUTES")
+        # From 0.2.0 (stage 2.7) the binary forwards nothing and has no FORWARDED list at all.
+        self.assertNotIn("pub const FORWARDED", rust)
+        forwarded = ()
         self.assertEqual(cli.ROUTES, routes)
         # A command on its way (native, its Python not yet deleted) is not PORTED.
         self.assertEqual(set(core.PORTED), (set(native) - set(MOVING)) | set(routes))

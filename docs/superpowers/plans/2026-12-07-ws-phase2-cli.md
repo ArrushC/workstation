@@ -3293,6 +3293,8 @@ the amendments below, which are written into A to K above where they apply.
 
 ### 2.7 The binary that forwards nothing (release)
 
+Status: implemented on `ws/stage-2.7-impl` as 0.2.0, for the owner's review; not merged, released, pinned or deployed (evidence, "Stage 2.7: the binary that forwards nothing (0.2.0), implementation").
+
 - `FORWARDED` is empty; `forward.rs`, the Python lookup (`WS_PYTHON`, `mise which python3`)
   and the hand-off variables (`WS_SELF`, `WS_NATIVE`, `WS_DISPATCH_DEPTH`) are removed from
   the program; an unknown command is the palette's search words, as today. The Windows
