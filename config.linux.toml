@@ -239,6 +239,15 @@ DO_NOT_TRACK = "1"
 # Zed rewrites this in place; record a live edit back with `wsr`. Windows sibling:
 # config.windows.toml.
 "~/.config/zed/settings.json" = { source = "dotfiles/config/zed/settings.json", mode = "copy" }
+# Winc: user-level C/C++ server (clice serve, no clangd), mirroring Zed. Projects can only
+# pick a server by name (.winc/config.json lsp.select); the command must live here.
+# No comments in the JSON: Winc's settings pages rewrite a commented file (keeping a .bak).
+# A template only for the home in clice's fixed path, ~/.local/bin/clice (the link
+# tasks/claude keeps): Winc's server puts mise's shims ahead of it on PATH, so a bare `clice`
+# would resolve through a project's own mise configuration. `wsr` skips template entries:
+# carry a settings-page edit into the .tera source by hand (`wse`). Only used when Winc runs
+# on this host: over SSH, Winc reads remote.hosts.<host>.lspCommands on the client.
+"~/.config/winc/config.json" = { source = "dotfiles/config/winc/config.json.tera", mode = "template" }
 
 # ---------------------------------------------------------------------------
 # Host state. The sudo-requiring tables below (dnf, /etc files, their hooks) are
