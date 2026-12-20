@@ -10088,3 +10088,246 @@ from its first execution."
 - **Next.** Stage 2.7 (0.2.0, the binary that forwards nothing) is authorised: implementation
   presented for the owner's review and merge decision. No release, pin change, deployment or
   stage 2.8 work is authorised.
+
+## Stage 2.7: the binary that forwards nothing (0.2.0), implementation (2026-12-20)
+
+Branch `ws/stage-2.7-impl`, from `d18b9643` (`main` at `6347dc0e` and the stage 2.6d closing
+note). Version 0.2.0 (`crates/ws/Cargo.toml`, and the `ws` entry of `Cargo.lock`, updated by
+cargo). Not merged, released, pinned or deployed: the production pin (`config.toml`,
+`mise.lock`, `locks/**`) is unchanged, and production stays on 0.1.20. Unchanged, checked with
+`git diff --stat origin/main --`: `crates/ws/tests/fixtures` (every frozen reference and
+snapshot), `scripts/ws/ws.py`, `scripts/ws/wslib` (the bridge). No SHA-256 constant, digest
+list or `RECORDED` list changed. The registry's schema, its lock (`workspace/lock.rs`,
+`registry.rs`) and every accepted 2.6d behaviour are untouched.
+
+### The inventory, in short
+
+Read before anything was changed (at `6347dc0e`):
+
+- **Forwarding machinery.** `forward.rs` (167 lines): the hand-off's names, the depth limit
+  (8, exit 70), `to_python`, `to_python_as_forwarded`, `native_listed`, `hand_to_python` (2 or
+  127 when the script or the interpreter was missing), `script()` (`WS_FORWARD_SCRIPT`, else
+  `scripts/ws/ws.py`), `python()` (`WS_PYTHON`, then `mise which python3`/`python`, then
+  `PATH`). `cli.rs`: `FORWARDED` (empty from 0.1.19), the debug-only `WS_DEBUG_FORWARD` seam
+  (`forwarded_for_a_test`) and its call, and the forwarding branch. `palette/dispatch.rs`: a
+  `ws` action's first word could be `NATIVE` or `FORWARDED`. `core::process::output_line`: its
+  one caller was `forward::python`.
+- **The gate.** `checkrepo.rs`'s forwarding-target contract (165 lines: `python_tuple`,
+  `code_of`, `python_ported`, `forwarding_target`), which from 0.1.19 returned at once, and the
+  `FORWARDED` clause of "subcommands in use".
+- **The hand-off's variables.** The binary read one, `WS_DISPATCH_DEPTH`, and only in
+  `forward.rs`. Fifteen places removed all three from a program they start (fzf and previews,
+  the editor, `less`, the three starts of `ws open`'s executor, `pueue`, mise in
+  `commands.rs`, `apply.rs`, `reconcile.rs`, `session.rs`, `health.rs`, `dispatch.rs`'s two,
+  and the document viewer). Others did not: herdr-core and zellij queries, zoxide, mise in
+  `open.rs`, `complete.rs`, `dotfiles/model.rs` and the catalogue, git (`resume`, the
+  dotfiles' diffs, a run's context), `runs start`'s and `bench run`'s commands,
+  process-compose, rr, and mise and restic for `backup`.
+- **`forward::script()`'s other users**: the catalogue (`actions.toml` beside the script) and
+  the checkout it names. `WS_FORWARD_SCRIPT` is set by tests and by `test-config-nu.sh`.
+- **Windows supervision** (`core::process::hand_over`, `waiting`, `Tie`): kept; its one
+  end-to-end test (`forward_windows.rs`) had a Python child.
+- **Tests** that exercised forwarding, the Python's one-line parse that read `FORWARDED`
+  (`test_commands.py`), and the documentation (README, `CLAUDE.md`, `ws-ci.yml`).
+
+The lead's decisions taken with it: `WS_FORWARD_SCRIPT` stays the catalogue's location (renamed
+at 2.8); the three names move to `core::process` as legacy sanitisation, cleared by `main.rs`
+at entry, with the per-site removals kept; `python_ported` goes with the contract; the gate's
+message becomes "does not run"; the Python suite changes only where it parsed `FORWARDED`;
+`registry_lock.rs`'s version check follows the package; the now-vacuous trap assertions stay;
+phase 2's unreachable live comparison changes only where `FORWARDED`'s removal requires;
+`forward_windows.rs` becomes a test with a native child.
+
+### What was removed
+
+`git diff HEAD --numstat -- crates/ws/src`: 445 lines removed, 116 added, in 17 files.
+
+| File | Removed | Added | What |
+|---|---|---|---|
+| `forward.rs` | 167 | 0 | the whole module (`lib.rs`: its `pub mod`) |
+| `checkrepo.rs` | 188 | 10 | the forwarding-target contract and its helpers, their unit test, the `FORWARDED` clause; the module's description; "which this binary does not run" |
+| `cli.rs` | 38 | 9 | `FORWARDED`, `WS_DEBUG_FORWARD` and both forwarding branches; descriptions |
+| `palette/dispatch.rs` | 7 | 5 | a `ws` action's first word is `NATIVE` only |
+| `core/process.rs` | 11 | 11 | `output_line` out; `LEGACY_HAND_OFF_ENV` in |
+| `palette/catalog.rs` | 8 | 48 | `script()`, `script_from()` and their test, moved from `forward.rs` |
+| `main.rs` | 0 | 8 | the entry's sanitisation |
+| 11 files with a removal site | 26 | 25 | re-pointed to `LEGACY_HAND_OFF_ENV`; comments |
+
+Gone from the program: `forward.rs`, `FORWARDED`, `WS_DEBUG_FORWARD`, `forwarded_for_a_test`,
+`to_python`, `to_python_as_forwarded`, `native_listed`, the hand-off count and its limit,
+`WS_PYTHON`, the `mise which python3`/`python` and `PATH` lookups, and the gate's
+forwarding-target contract. `rg` over `crates/ws/src` finds none of them, and no read of
+`WS_SELF`, `WS_NATIVE` or `WS_DISPATCH_DEPTH`. The only `mise which` left is
+`which --tool restic restic` (`workflows/backup.rs`). Kept: every command, route, completion,
+exit status, the palette and the shell hand-back (`WS_OUT`, `WS_SHELL`); an unknown first word
+is still the palette's search.
+
+### The sanitisation
+
+The obsolete protocol is gone; the names stay, as sanitisation:
+
+- `core/process.rs:14-23`: `LEGACY_HAND_OFF_ENV` (`WS_SELF`, `WS_NATIVE`,
+  `WS_DISPATCH_DEPTH`), documented as the names of a hand-off that ended with 0.2.0, kept only
+  so that nothing this binary starts inherits a stale one from a shell still running `ws.py`
+  (which would take it for its caller).
+- `main.rs:3-12`: before anything else, `main` removes all three from its own environment
+  (`unsafe { std::env::remove_var(..) }`, with its SAFETY: the first thing `main` does, with
+  one thread and nothing started). Every child, the ones never stripped one by one included,
+  and any added later, inherits none.
+- The fifteen per-site removals stay, re-pointed to the constant: `ui.rs:259`, `:453`, `:471`
+  (the pager's three, now a loop), `workspace/plan/execute.rs:789`, `:812`, `:847`,
+  `workspace/resume/mod.rs:143`, `commands.rs:32`, `dotfiles/apply.rs:235`,
+  `dotfiles/reconcile.rs:464`, `dotfiles/session.rs:409`, `palette/docs.rs:103`,
+  `palette/health.rs:65`, `palette/dispatch.rs:672`, `:915`.
+- The binary reads none of them.
+
+### Remaining Python dependencies
+
+- **The bridge**, unchanged: `scripts/ws/ws.py`, `wslib/cli.py`, `wslib/core.py`, for a shell
+  still running `ws.py`; it still sets `WS_DISPATCH_DEPTH` when it starts the binary and counts
+  its own hand-offs (exit 70 at 8). Its removal is stage 2.8's. One comment in `core.py` is now
+  stale ("the binary's own check-repo read[s] it as text": from 0.2.0 it does not); the file is
+  2.8's to change.
+- **The test harness**: each world holds a copy of the Python (`World::build`); `phase2.rs`
+  runs the bridge beside the binary, and its live comparison (`run`, unreachable while every
+  route is `RECORDED`) and `World::binary` stay for 2.8; `resume_reference.rs` replays a
+  forwarding release's start of the Python (`forwarded_command`); `released_command` still
+  gives the released 0.1.19 `WS_PYTHON`, which that release reads; `apply.rs` drives a
+  terminal with Python; the Python suite and the test workloads of the `*_reference` tests.
+- **What a command starts**: a mise task (`tasks/health` runs `wpy` and `python3`), an
+  editor, a debugger. Outside the claim (plan, stage 2.8's note).
+- `WS_FORWARD_SCRIPT` is the catalogue's location override (`palette::catalog::script`), by
+  the lead's decision 1; it starts nothing.
+
+### The tests
+
+New:
+
+- `tests/no_python.rs`, `every_command_and_route_runs_with_no_python_anywhere`: 31 cases, one
+  world each, covering every `cli::NATIVE` command (19), `cli::ROUTES` route (the palette with
+  no words, with search words and with a person picking an action that runs mise; `_preview`;
+  the usage text), `cli::OWN` command (`--version`, `check-repo`, `activate`) and the `_restic`
+  guard's refusal; the test fails if a name is added to a list without a case. In each world
+  `PATH` is the world's `bin` alone, checked to hold no `python`, `python3` or `wpy`; mise is
+  `wsfake`, answering `which python…` and `which wpy` with 1 and recording every call;
+  `WS_PYTHON` names a recording tripwire outside `PATH`. Each case is held to its documented
+  status and output and to the stand-ins it must start; mise is never asked `which` for
+  anything but the pinned restic, no word of any recorded call names an interpreter, and no
+  Python stand-in is started. The workspace and tool cases go through
+  `World::refuse_unless_isolated`. Linux and Windows (`debug` is 2 with "rr requires Linux"
+  on Windows); every stand-in is `wsfake`.
+- `tests/no_python.rs`, `an_inherited_hand_off_neither_refuses_nor_reaches_a_child`: the same
+  31 cases with `WS_SELF`, `WS_NATIVE` (0.1.19's whole list) and `WS_DISPATCH_DEPTH=8`
+  inherited, every stand-in recording their presence (`WSFAKE_RECORD_PRESENCE`): each case
+  ends as without them, and every recorded call of every stand-in shows all three `<unset>`.
+  It covers children never stripped per site: `runs start`'s command and its three git
+  questions, zoxide, herdr-core's `ls`, mise in `apply`, `reconcile`, `actions`, `open` and
+  `backup`, process-compose through mise, rr, and restic through mise and the guard.
+- `tests/cli.rs`, `an_inherited_hand_off_count_is_not_refused_and_reaches_no_child` (from
+  `a_dispatch_chain_deeper_than_eight_is_refused`): `ws resume --json` with the three
+  inherited, depth 8: exit 0, no refusal, its git and zoxide questions with none of the three.
+- `tests/palette.rs`, `a_ws_action_keeps_the_hand_back_and_leaves_nothing_behind` (from the
+  forwarded action's test): a `ws status --json` action, picked with the three inherited,
+  reaches mise with `WS_OUT` and `WS_SHELL` as they were and none of the three; mise's status
+  (5) is the palette's; the scratch directory is gone.
+- `tests/checkrepo.rs`, `a_tree_whose_python_is_broken_is_no_concern_of_this_binary`: the
+  eight breakages the forwarding-target cases made, each no finding (as the skip held them
+  from 0.1.19).
+- `tests/hand_over_windows.rs` (from `forward_windows.rs`; Windows only): the child is mise,
+  started by `ws status` (`commands::delegated`), with two new test-only `wsfake` modes:
+  `.on-break` (Ctrl-Break and Ctrl-C answered by tidying up for half a second, writing
+  `work/cleaned` and exiting with the file's number) and `.hold` (its own pid written whole to
+  `work/<name>.ready`, then a wait for `work/stop` or its own limit, then `<name>.ended`).
+  `a_console_interrupt_is_the_childs_to_answer`: Ctrl-Break to `ws.exe`'s group; `cleaned`
+  exists when `ws.exe` has exited, its status is the child's 7, the child is gone, and it
+  ended by its own answer. `a_child_does_not_outlive_a_killed_ws`: `ws.exe` killed through
+  its handle; the child is gone within 10 s and never wrote `ended`.
+  `what_a_finished_command_left_running_stays`: mise's `.spawn` starts a holding `keeper` and
+  exits 0; a second after `ws.exe` has exited, the keeper is running and has not ended, and
+  released it ends `released`. No process is signalled by its id (the old test's `taskkill`
+  of a recorded pid is gone): a stand-in left over is released through `work/stop`, and ends
+  at its own limit anyway. No Python is needed.
+
+Mutations, each made by hand, run, and reverted:
+
+- `main.rs`'s removal disabled: the inherited-hand-off test fails with 72 problems (all three
+  variables reaching mise, zoxide, herdr-core, git, `runs start`'s command, restic and
+  process-compose).
+- A `mise -C /x which python3` call added to `commands::delegated`: the no-Python test fails
+  with 10 problems (each of `edit`, `diff`, `status`, `record` and `update`, twice: an
+  interpreter asked for, and a `which` that is not the pinned restic's).
+
+### Removed and converted tests, and what holds each guarantee now
+
+| Was | Now |
+|---|---|
+| `cli.rs` `forwarding_passes_arguments_and_exit_code` | forwarding only, no longer applicable: nothing is forwarded. Arguments and status passed through to a program a command hands itself to: `mise_delegation_from_another_directory` (`cli.rs`); `no_python.rs`'s `edit` (mise's 3) and `diff` (mise's output) |
+| `cli.rs` `forwarding_sets_ws_self_and_counts_the_hand_off` | forwarding only: the binary sets and counts nothing; that none of the three reaches a child: `an_inherited_hand_off_neither_refuses_nor_reaches_a_child` (`no_python.rs`) |
+| `cli.rs` `a_dispatch_chain_deeper_than_eight_is_refused` | converted: `an_inherited_hand_off_count_is_not_refused_and_reaches_no_child` (`cli.rs`). A chain going round is stopped by the bridge: `test_a_pointer_that_comes_back_to_the_python_is_stopped` (`test_wrappers.py`) and `test_commands.py`'s depth tests, unchanged |
+| `cli.rs` `forwarding_without_python_says_so_and_exits_127` | forwarding only: no interpreter is looked for (`every_command_and_route_runs_with_no_python_anywhere`) |
+| `cli.rs` `forwarding_without_the_script_says_so_and_exits_127` | forwarding only: the script is never started. A missing catalogue is still said (`search_words_usage_health_and_previews_never_start_the_python`, unchanged) |
+| `cli.rs` `python_is_found_through_mise_for_the_home_directory` | forwarding only; its opposite, mise never asked for an interpreter: `no_python.rs` |
+| `cli.rs` `forwarding_names_the_native_commands` | forwarding only: `WS_NATIVE` is never set (`no_python.rs`); what the bridge hands over is held by `scripts/lib/ws-ported.sh` (`check_ws`), `scripts/test-ws-ported.sh`, `test_commands.py` `test_the_lists_say_who_serves_what` |
+| `cli.rs` `the_forward_list_is_exactly_this` | renamed `the_command_lists_are_exactly_these`: its `FORWARDED` part dropped, the rest unchanged; `FORWARDED`'s absence: `test_the_lists_say_who_serves_what` |
+| `cli.rs` `resume_never_starts_the_python`, `search_words_usage_health_and_previews_never_start_the_python` | kept unchanged (their trap assertions stay, decision 7); the same commands are also in `no_python.rs` |
+| `phase2.rs` `FORWARDS_WHAT_WAS_PICKED` (empty from 0.1.17) and its branches in `run_recorded` and `run` | forwarding only: `palette-pick-forwarded-command` is held to its record as every palette case is (unchanged) |
+| `phase2.rs` `run`'s "listed as forwarded, answered without a Python" | forwarding only; its "listed as native, started a Python" stays, and covers every route |
+| `phase2.rs` `route` (`NATIVE` chained with `FORWARDED`) | `NATIVE` alone; `FORWARDED` was empty, so every case's route is as it was |
+| `phase2.rs` `which_implementation_answered_can_be_told`, its forwarded block | forwarding only; its native and bridge blocks kept |
+| `palette.rs` `a_forwarded_ws_action_keeps_the_hand_back_and_leaves_nothing_behind` | converted: `a_ws_action_keeps_the_hand_back_and_leaves_nothing_behind` (`palette.rs`) |
+| `open.rs` `no_form_of_open_reaches_a_python`, its `!FORWARDED.contains("open")` | dropped with `FORWARDED`; `NATIVE.contains("open")` kept |
+| `checkrepo.rs` `each_broken_contract_is_named`, its eight forwarding-target cases and their skip | converted: `a_tree_whose_python_is_broken_is_no_concern_of_this_binary` (`checkrepo.rs`), the same breakages held to no finding |
+| `checkrepo.rs` `the_ported_list_is_read_from_its_one_line` | removed with `checkrepo::python_ported`: `PORTED`, read from one line, every name `NATIVE` or a route: `ws-ported.sh` (`check_ws`), `test-ws-ported.sh`, `test_the_lists_say_who_serves_what` |
+| `checkrepo.rs` (unit) `a_python_tuple_is_read_with_what_it_includes` | removed with `python_tuple`, which only the contract used (`cli.rs` keeps its own copy for `native_commands_are_python_subcommands`) |
+| `forward.rs` (unit) `a_command_handed_over_is_not_listed_as_this_binarys` | forwarding only: `native_listed` is gone |
+| `forward.rs` (unit) `a_checkout_that_cannot_be_found_is_an_error_not_a_lookup` | moved, unchanged, to `palette::catalog`'s tests |
+| `forward_windows.rs`, its three tests | `hand_over_windows.rs`, the same three names, a native child (above) |
+| `test_commands.py` `test_the_lists_say_who_serves_what`, its parse of `FORWARDED` | `FORWARDED` asserted absent from `cli.rs`, the forwarded set empty; nothing else changed |
+| `registry_lock.rs` T15's `starts_with("ws 0.1.20")` | `concat!("ws ", env!("CARGO_PKG_VERSION"))` |
+
+### Documentation
+
+README ("Working on the ws program": the binary never looks for an interpreter, the bridge, the
+variables it removes; `check-repo` no longer lists "the Python it forwards to"); `CLAUDE.md`
+(the gate's history, what 0.2.0 removed, the sanitisation, the no-Python test, the Windows
+test); `ws-ci.yml`'s two comments; `check-invariants.sh`'s comment on the 0.1.9 floor (its
+check and message unchanged); the plan's one-line status at 2.7.
+
+### Verification
+
+Run on Linux (WSL2) in this worktree, with the pinned toolchain (1.100.1), on the final tree:
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | clean (a check only: the Windows tests, `hand_over_windows.rs` and `no_python.rs` on Windows, are type-checked and linted here, and run in CI) |
+| `cargo test --workspace --no-fail-fast` | 37 runs (unit, integration and doc tests): 742 passed, 0 failed, 0 ignored (`no_python` 2, `cli` 16, `palette` 25, `checkrepo` 18, `phase2` 26, `open` 25, `catalog` 24, the `ws` library's unit tests 240; `hand_over_windows` and `native_hook_windows` hold nothing on Linux) |
+| `WS_RELEASED_0119=<the installed 0.1.19, its SHA-256 the release's> WS_RACE_REFERENCE_BIN=<the same> cargo test -p ws --test registry_lock --test registry_race_reference` (CI's step) | 20 and 9 passed: T15 with 0.1.19 and this build, one after the other, both orders |
+| `bash scripts/check-invariants.sh` | all invariant checks passed (`PASS: ws: 89 tests (39 skipped)`: 31 need `WS_BIN`, 8 PowerShell) |
+| `bash scripts/check-templates.sh` | all rendered templates pass under every `MISE_ENV` set (linux, windows) |
+| `WS_BIN=crates/target/debug/ws bash scripts/ws-suites.sh` | exit 1, for this host's missing programs only: the Python suite ran 89 tests, all passed, 8 skipped (PowerShell is not installed on this host, and the Windows host's is not used); the Nushell suite did not run (`nu` is not installed here). CI's `ws-ci` has both |
+| `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 89 tests (8 skipped)` (the same 8) |
+| the bridge's classes alone through the 0.2.0 binary (`test_wrappers.RealBinary`, `test_commands.ThroughTheBinary`, `test_commands.NativeDispatch`, `-v`) | 29 tests, OK: native commands, completion, a command whose Python is gone, the palette, usage, `health` and previews answered alike through the new and the old wrappers (status, stdout, stderr empty), an unknown first word as search words, a pointer older than the checkout's pin refused with `update` still running, the hand-off variables kept from other programs, and the version gate's refusals (a binary too old for a route: 127, nothing sent anywhere) |
+| `git diff --stat origin/main -- crates/ws/tests/fixtures scripts/ws/ws.py scripts/ws/wslib` | empty |
+
+Not run here, and why: the Windows tests (no Windows run from this host; CI's `rust` job on
+`windows-latest` runs them); the Nushell suite (`nu` not installed on this Linux host); the
+PowerShell tests of the Python suite (PowerShell not installed). The host check after a 2.7 pin
+("the real commands under a `PATH` stripped of Python", plan stage 2.8's note) is for after a
+release, pin and deployment, none of which is authorised.
+
+### Where this differs from the inventory
+
+- `cli.rs`'s `resume_never_starts_the_python` and `search_words_usage_health_and_previews_never_start_the_python`
+  are kept whole, their trap assertions included (as decision 7 has it for the others), instead
+  of moving their no-Python part out: `no_python.rs` holds the same and more.
+- The eight forwarding-target cases are kept as their own test, held to no finding, rather than
+  dropped with their skip: the skip held exactly that.
+- `the_forward_list_is_exactly_this` is renamed `the_command_lists_are_exactly_these`.
+- `World::binary` stays (phase 2's unreachable live comparison still calls it; decision 8).
+- The per-site removals are in fifteen places (the inventory counts sixteen); all fifteen are
+  kept, re-pointed.
+- `registry_lock.rs` T15 still labels this build "0.1.20" in what it prints and in its
+  interoperability steps (the label stands for a writer that takes the lock); only the
+  assertion on the version line changed, as asked.
