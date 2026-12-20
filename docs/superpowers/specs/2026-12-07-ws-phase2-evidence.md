@@ -9842,3 +9842,132 @@ evidence; the compatibility exports; every worktree and temporary directory; #16
 (`docs/superpowers/acceptance/stage2.6d-manual.md`). Nothing here performed it or reports it:
 the WSL scratch execution during its preparation is not it, and its Windows part is unverified
 until the owner performs it.
+
+## Stage 2.6d: agent-operated host acceptance (2026-12-20)
+
+**Agent-operated, on the owner's authorisation; not the owner-operated manual acceptance.** The
+owner authorised the agent to execute the acceptance list on their behalf on WSL Bash and
+Windows PowerShell 7: the list followed exactly, with the deployed 0.1.20 binaries, every
+isolation, fingerprint, identity and cleanup safeguard kept, a genuine terminal where one is
+needed, no check weakened, bypassed or changed, and any interactive check that could not be
+reached reported as NOT VERIFIED.
+
+### How it was run
+
+- **The blocks, byte for byte.** A script that interprets nothing extracted them from the list
+  at #255's head (`ff40641e`, the document's SHA-256 `65b2eecb…`). WSL: the 11 `bash` blocks
+  after step 0's command, the same bytes the preparation's validation run executed. Windows: the
+  11 `powershell` blocks after step 0's `pwsh -NoProfile`. Each part ends with the two lines
+  step 10 says to type, `wsm_cleanup` (`wsm-cleanup`) and `exit`.
+- **Read from a file, never typed.** No key, line or paste reached any shell. WSL: step 0's
+  command as it is, from the home directory, the child `bash --noprofile --norc` given the
+  blocks' file as its argument. Windows: from the user profile directory, the child `pwsh
+  -NoProfile` (the installed 7.7.0) given the file with `-File`; the list keeps its state in
+  `$script:` scope throughout, which `-File` holds as the prompt does.
+- **A terminal of its own for each child shell**, so that the picker checks ran rather than
+  being NOT VERIFIED:
+  - WSL: a pseudoterminal made by a small runner (Python's `pty`): a new session, nothing ever
+    written to it, everything it printed recorded, a deadline (not reached).
+  - Windows: a Windows program started from WSL in a Linux pseudoterminal gets a console from
+    WSL that first asks the terminal where its cursor is (`ESC[6n`) and waits for the answer
+    (probed read-only: nothing else came). Answering would be terminal input derived from
+    captured output, which the owner's rule forbids. So a console host was built in scratch
+    (Windows PowerShell 5.1's `Add-Type`, as the list builds its stand-in). It makes a Windows
+    pseudoconsole with no flags (it asks nothing), 220 columns by 3,000 lines (nothing scrolls
+    away between renders), and starts `pwsh` attached to it with no standard handles of the
+    host's own: without that, the first build's probe showed `pwsh` taking the host's pipes. It
+    records what the console renders, writes nothing to its input, and holds a deadline (not
+    reached). The final build's probe: input and output not redirected.
+- **Before and after each host**, the read-only deployment preflight, and a look for any process
+  or scratch directory of the run left behind.
+
+### WSL (Bash): every step passed
+
+Run 16:54:10Z to 16:54:39Z; exit 0. The released binary identified by its SHA-256
+(`dd8cf62b…`) before it ran.
+
+| Step | Result |
+|---|---|
+| 1 Set up | `ready`; production state and configuration fingerprinted; no production lock file |
+| 2 Read-only, nothing recorded | PASS (12 of 12): the picker ran (the stand-in cancelled, as Esc does), with the stand-ins' calls as expected, `fzf … (x1)` |
+| 3 Eight writers at once | PASS (12 of 12): recorded in the order gamma, alpha, beta, epsilon, delta, theta, eta, zeta; the lock file an ordinary file, empty, 0600 |
+| 4 Note contention | PASS (10 of 10): writer 4's text, whole (2,011 bytes) |
+| 5 Bounded refusal | PASS (11 of 11): refused after 10.00 s, word for word; the registry byte for byte as it was |
+| 6 Recovery, holder let go | PASS (6 of 6): 0.01 s |
+| 7 Recovery, holder killed | PASS (7 of 7): holder exit 137; recorded after 2.98 s |
+| 8 Read-only, everything recorded | PASS (11 of 11): the picker ran again |
+| 9 Production as it was | PASS (3 of 3): state, configuration and lock file (absent) unchanged |
+| 10 Clean up | "removed: 67 files and 33 directories …"; "removed everything this list made" |
+
+Nothing was NOT VERIFIED. The preflight before and after was identical: the registry, the data
+fingerprint, the shell history, the checkout and its local changes; no lock file; nothing in
+flight. No process of the run was left, and its scratch directory is gone.
+
+### Windows (PowerShell 7): steps 2 to 8 passed; step 9 failed; testing stopped
+
+Run 16:58:00Z to 16:59:58Z; exit 0. The released binary identified by its SHA-256
+(`127361de…`) before it ran.
+
+| Step | Result |
+|---|---|
+| 1 Set up | `ready`; the stand-in built; production state fingerprinted (configuration absent); no production lock file |
+| 2 Read-only, nothing recorded | PASS (12 of 12): the picker ran on the console (the stand-in cancelled) |
+| 3 Eight writers | PASS (12 of 12): the lock file an ordinary file, empty |
+| 4 Note contention | PASS (10 of 10): writer 4's text, whole |
+| 5 Bounded refusal | PASS (11 of 11): refused after 10.14 s, word for word; the registry byte for byte as it was |
+| 6 Recovery, holder let go | PASS (6 of 6): 0.11 s |
+| 7 Recovery, holder ended abruptly | PASS (7 of 7): holder exit 99 (`TerminateProcess`, holding the lock); recorded after 3.00 s |
+| 8 Read-only, everything recorded | PASS (11 of 11): the picker ran again |
+| 9 Production as it was | **FAIL (1 of 3): "the production state is unchanged" failed**; the configuration (absent) and the production lock file (absent) unchanged |
+| 10 Clean up | "removed: 71 files and 33 directories …"; "removed everything this list made" |
+
+**What is known about step 9's failure** (all of it found read-only, after the run):
+
+- **The fingerprint changed once.** The list's fingerprint of `%LOCALAPPDATA%\workstation` was
+  `fab58d49…` at setup and `64a5f974…` at step 9, both 13,370 files, 1,350 directories and 1
+  reparse point. It records every entry's name, kind, Windows mode and attributes, each file's
+  content hash and each link's target; no times. Since then it has been stable: the list's own
+  `fp`, run twice more (17:01:52Z, 17:02:02Z), gives `64a5f974…`.
+- **The window.** Setup's fingerprint read the directory from 16:58:02Z to 16:59:07Z (the
+  entries' access times; `ws-pointer`, read last, at 16:59:07Z); step 9's read it again at about
+  16:59:50Z.
+- **Nothing was written there by ordinary means.** No entry has a write or creation time later
+  than the 13:33 update. Now (17:01Z), every file carries only the Archive attribute, every
+  directory only Directory, and the one reparse point (WezTerm's `current`) Directory with
+  ReparsePoint; what they carried at setup was not recorded.
+- **The registry and records did not change.** The registry (`6012d676…`) and the data
+  fingerprint of the registry, notes, runs and bench (`c6977e4c…`) are unchanged, and no
+  production lock file exists.
+- **The preflight before and after was identical, with two exceptions.** One was its own
+  process. The other was one of the owner's Nushell sessions (a `mise x -- nu`, present in every
+  preflight since 2026-12-18), which had ended by the after-check. A PowerShell with its profile
+  had started at 16:49Z; it was not the run's, whose every shell is `-NoProfile`. The host was in
+  the owner's use meanwhile.
+- **Not traced to the run, by the source and the list.** `ws` uses `%LOCALAPPDATA%` only for
+  `ws activate`; with `WS_STATE_DIR` set to the scratch state, the list's `open` and `resume`
+  commands use that alone. The list's other programs write only in its scratch directory and the
+  temporary directory.
+- **Not identified:** which entry changed, and what changed it. The fingerprint is a digest, not
+  a listing, and no listing of the entries was taken before the run. A full listing taken after
+  it (every entry's kind, attributes and content hash) is kept with the evidence.
+- **Stopped there.** Nothing was repaired or re-run: there is nothing to repair, and running the
+  part again is the owner's decision.
+
+### Other observations
+
+- **An earlier WSL scratch directory, left as it is.** `/tmp/ws-manual-0120.JBuv35`, made at
+  16:40Z (a minute before the authorisation), holds the list's setup only: an empty state
+  directory, and no shell of it running. It is not this run's and was not touched.
+- **A tool limit, not a finding.** The Linux pseudoterminal cannot host a Windows program
+  without answering WSL's cursor query, hence the separate Windows console host.
+- **The evidence is kept** (this run's work directory and the Windows temporary directory
+  `ws0120-accept`), with SHA-256 sums: the extraction script, both runners, the console host's
+  source and build, the extracted blocks, both transcripts and statuses, the probes, and the
+  Windows listing.
+
+**Decision for the owner.** WSL's acceptance passed in full, and Windows passed every check but
+step 9's production-state comparison. Either:
+- accept Windows with step 9 as recorded; or
+- have its part run again, with a read-only listing of every entry of the production state
+  directory taken immediately before step 1 and after step 9, so that a difference is named,
+  and the host otherwise idle meanwhile.
