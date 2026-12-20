@@ -1,0 +1,8 @@
+{
+  "lsp": {
+    "commands": {
+      "c": { "command": "{{ env.HOME }}/.local/bin/clice", "args": ["serve"] },
+      "cpp": { "command": "{{ env.HOME }}/.local/bin/clice", "args": ["serve"] }
+    }
+  }
+}
