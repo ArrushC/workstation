@@ -9613,3 +9613,85 @@ output.
 entry and Windows' Zed drift, both preserved, neither published or recorded). The manual
 acceptance is the owner's: the WSL scratch execution of the list during its preparation is not
 it, and the Windows part stays unverified until the owner performs it on the host.
+
+## Configuration reconciliation, and 0.1.20 on RHEL (2026-12-20)
+
+The owner decided: RHEL's Winc changes and Windows' Zed changes preserved, never overwritten,
+discarded or silently taken in; a separate configuration PR for each; their merge approved if
+they met the owner's requirements and CI passed; then RHEL and Windows one host at a time.
+
+### #256: Winc on Linux, a template (merged as `9b1a1cff`)
+
+- **PATH is not reliable for a bare `clice`.** On RHEL, Winc runs as its `winc-server`, started
+  over SSH by a non-interactive `bash -c`; its environment's PATH puts mise's shims before
+  `~/.local/bin`, so `clice` would resolve through a project's own mise configuration (an
+  untrusted or pinning project could break it or pick another version). The repo's Zed
+  settings already name the fixed link `~/.local/bin/clice` that `tasks/claude` keeps, for the
+  same reason. So a template, through the existing Tera mechanism (`{{ env.HOME }}`, as
+  `cheat/conf.yml.tera` and `gdbinit.tera` use), not PATH and not a hardcoded home.
+- **Rendered and verified** with the real mise (2026.12.0) in a scratch home: valid JSON; for
+  the hosts' home path byte for byte RHEL's file (`fbee8b5c…`, 222 bytes); `check-templates.sh`
+  renders it for both token sets (render-only: no checker is mapped for this target, none
+  added).
+- **Permissions:** the source 100644 (as every dotfile source must be); the destination 0644.
+  Over RHEL's live file (identical content, mode 0600), applying changes only its mode, to 0644
+  (same file, same content); the original copy entry would have done the same. No secret in it.
+- **Both Linux hosts:** the mapping loads on both; its dependency, the `~/.local/bin/clice`
+  link, exists on both, with the same home path. WSL is not redeployed for it in this stage.
+- **`wsr` and template mode:** in a scratch home, with the live file changed as Winc's settings
+  pages would, `mise dot add --changed` (what `wsr` runs) said "no changed copy-mode files" and
+  left the `.tera` source byte for byte as it was. `wsr` does not record a template entry, and
+  does not damage it either; a settings-page edit is carried into the `.tera` by hand (`wse`),
+  as the entry's comment now says (the owner's comment said `wsr`).
+- CI: every job passed (the full set: `config.linux.toml` changed).
+
+### #257: Zed on Windows, recorded with `wsr` (merged as `31df608c`)
+
+On the Windows host, a guarded script checked immediately before `wsr`: the checkout clean; one
+differing managed entry, Zed's `settings.json` (48 others up to date); the source and the live
+file with the preflight's SHA-256 (`16c7f36d…`, `78a1f9ff…`), so their difference was exactly the
+five disclosed lines. (Its first attempt stopped before recording anything: a helper named `H`
+was shadowed by PowerShell's built-in alias `h`, `Get-History`; renamed, run again from the
+start.) `ws record` (`mise -C ~ dot add --changed`), exit 0: the checkout's only change that
+file, five insertions; the source byte for byte the live file; `dot status` 49 up to date; the
+live file unchanged. The PR carries that file byte for byte (blob `91b33c2b`, the recorded
+change's own), Zed's empty `audio` object included. No other file or setting. CI passed.
+
+`main` after both (`31df608c`): exactly those four files changed since the pin; both blobs as
+verified; the pin 0.1.20; the released 0.1.20 "can operate" on it.
+
+### RHEL: deployed, with an unexpected break in the connection; stopped there
+
+1. **Preflight, immediately before:** identical to the first, apart from `main` and the shell
+   history: nothing in flight, no mise operation, no unfinished dotfile operation, the state
+   directory local, no lock file.
+2. **Reconciliation (a fast-forward refuses any local change to a file it updates, even one
+   identical to the incoming one: measured in a scratch repository).** A guarded script refused
+   unless the checkout was exactly the recorded state (the diff `11a05a07…`, the working copy
+   `12c3305a…`, the untracked source `fbee8b5c…`) and `main`, fetched, held the merged replacement
+   (the template's blob `c45ae230…` and its entry). It backed up both originals and the diff,
+   with checksums, in a new private directory (`~/ws-rhel-winc-local-backup-20261220`, 0700,
+   verifies), and restored only `config.linux.toml` to HEAD. The untracked original stays.
+3. **The update** (`mise -C ~ run update`, through ssh from WSL): **ssh ended with 255 (the
+   connection, not the update) and its captured output stops after `Fast-forward
+   ed0bf27..31df608`.** On the host the update went on: 0.1.20 installed (12:49:19), the
+   dotfiles applied and the baseline hook run (12:49:20 to 21), the pointer activated
+   (12:49:24), `~/.claude/settings.json` merged by the final hook's `claude` task (12:49:37);
+   nothing later is dated. No update or mise process was left running. Why the connection
+   ended is not known (the user journal has nothing; nothing in the update closes it). Whether
+   the final hook's other tasks (vcpkg, fonts, broot-skin, nvim-plugins, wezterm-terminfo,
+   linger, herdr-core, kiri) finished cannot be told from the host: with nothing to do they
+   leave no trace, and their output went to a closed connection. None of them changed between
+   the two trees.
+4. **After (read-only), every requirement met:** active `ws 0.1.20 (f427c9b1e6c1)`, SHA-256
+   `dd8cf62b…` (the release; the installed copy the same); `ws check-repo` on the live tree "can
+   operate"; the tree `31df608`, pin 0.1.20; the untracked Winc original preserved; managed files
+   up to date (the new Winc entry among them, its live file now 0644 with its content
+   unchanged; no entry differs or is missing; the summary still says 56 entries, unexplained);
+   no unfinished dotfile operation; backup sets 5 and `config.local.toml` unchanged; the registry
+   (`261f3827…`) and data fingerprint (`5ee06cd0…`) unchanged by the update; no production
+   `workspaces.lock`; `ws --help`, `ws open --help`, `ws resume --help` native from an empty
+   scratch environment; the recovery evidence verifies.
+5. **Stopped:** by the procedure (anything unexpected stops it there), Windows was not started.
+   The owner's decision: accept RHEL as it stands, or run its update again (idempotent) with its
+   output kept on the host so a dropped connection cannot cut it, before Windows.
