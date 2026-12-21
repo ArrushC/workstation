@@ -24,7 +24,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from helpers import REPO, WS_BIN, Scratch
+from helpers import REPO, WS_BIN, Scratch, binary_names
 
 # The one line ws.py writes for each command of a stale shell (stage 2.8a).
 NOTICE = "ws: this shell's ws is from before an update: open a new shell (or exec $SHELL) to get the current one\n"
@@ -312,9 +312,7 @@ class OldWrappers(Scratch):
         # OWN and ROUTES), typed after an old `ws`, reaches the binary whole: until stage 2.8a
         # the Python decided by its own list (`core.PORTED`) which went where; the notice has
         # no list and decides nothing (test_shim.py holds the same of ws.py started directly).
-        rust = (REPO / "crates/ws/src/cli.rs").read_text()
-        names = [name for const in ("NATIVE", "OWN", "ROUTES") for name in re.findall(
-            r'"([^"]+)"', re.search(rf"pub const {const}: &\[&str\] = &\[(.*?)\];", rust, re.S).group(1))]
+        names = binary_names()
         self.assertGreaterEqual(len(names), 25)
         self.assertTrue({"open", "runs", "bench", "backup", "debug", "services", "resume", "check-repo", "palette"} <= set(names))
         for shell in self.shells():

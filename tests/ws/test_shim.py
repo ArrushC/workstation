@@ -26,7 +26,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import REPO, WS_BIN, Scratch
+from helpers import REPO, WS_BIN, Scratch, binary_names
 
 SHIM = REPO / "scripts/ws/ws.py"
 UPDATE = "mise -C ~ run update"
@@ -50,16 +50,6 @@ def refused(binary: object) -> bytes:
     return (f"ws: this command is the ws program's now, and the one that started this ({binary}) is too old to have it: "
             f"{UPDATE} brings it up to date\n").encode()
 
-
-def names_of_the_binary() -> list[str]:
-    """Every word the binary takes as a command or a route (crates/ws/src/cli.rs)."""
-    rust = (REPO / "crates/ws/src/cli.rs").read_text(encoding="utf-8")
-    names = []
-    for const in ("NATIVE", "OWN", "ROUTES"):
-        found = re.search(rf"pub const {const}: &\[&str\] = &\[(.*?)\];", rust, re.S)
-        assert found, const
-        names += re.findall(r'"([^"]+)"', re.sub(r"//[^\n]*", "", found.group(1)))
-    return names
 
 
 # Every kind of invocation, chosen to be awkward (until stage 2.8a each one took a route of
@@ -161,7 +151,7 @@ class Shim(Scratch):
         # Until stage 2.8a the Python held a list of these (`wslib/cli.py` SUBCOMMANDS,
         # `core.py` PORTED, kept equal to cli.rs by scripts/lib/ws-ported.sh); the notice has
         # none, so every one of them, and anything after it, is handed on as it is.
-        names = names_of_the_binary()
+        names = binary_names()
         self.assertGreaterEqual(len(names), 25)
         for name in names:
             with self.subTest(name=name):
@@ -353,7 +343,9 @@ class Shim(Scratch):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 masks[side] = told.read_text()
             self.assertEqual(masks["shim"], masks["direct"], interrupt)
-            ignored = int(re.search(r"SigIgn:\s*([0-9a-f]+)", masks["shim"]).group(1), 16)
+            found = re.search(r"SigIgn:\s*([0-9a-f]+)", masks["shim"])
+            assert found, masks
+            ignored = int(found.group(1), 16)
             self.assertEqual(bool(ignored & (1 << (signal.SIGINT - 1))), interrupt == signal.SIG_IGN)
             self.assertFalse(ignored & (1 << (signal.SIGPIPE - 1)))
 
@@ -384,11 +376,10 @@ class Shim(Scratch):
         self.assertFalse((REPO / "scripts/ws/wslib").exists())
 
 
-def released(variable: str) -> str | None:
-    """The released executable a variable names, checked by SHA-256 (None: not given)."""
-    path = os.environ.get(variable)
-    if not path:
-        return None
+def released(variable: str) -> str:
+    """The released executable a variable names (a test asks only when it is given), checked
+    by SHA-256."""
+    path = os.environ[variable]
     digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     assert digest == RELEASED[variable], f"{variable}={path} is {digest}, not the release's {RELEASED[variable]}"
     return path
@@ -510,6 +501,7 @@ esac''')
 
     @unittest.skipUnless(WS_BIN, "needs the ws binary (WS_BIN)")
     def test_this_trees_binary_answers_as_it_does_started_directly(self) -> None:
+        assert WS_BIN
         self.answers_alike(WS_BIN)
         self.hands_back_alike(WS_BIN)
         self.interrupted_alike(WS_BIN)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -18,8 +19,8 @@ WS = REPO / "scripts" / "ws"
 # just built, through scripts/ws-suites.sh). Without it every test that runs ws is skipped and
 # counted (lint's run): what is left of the Python, the notice (scripts/ws/ws.py, stage
 # 2.8a), runs no command itself and hands each to this host's pointer, which a scratch home
-# does not have. WS_PYTHON stays set for an older binary a test runs (0.1.18 forwards
-# `resume` to the Python it names: test_shim.py); no ws reads it from 0.2.0.
+# does not have. WS_PYTHON stays set for an older binary a suite may run; no ws reads it from
+# 0.2.0 (test_shim.py gives 0.1.18, which forwards `resume`, one of its own).
 # WS_FORWARD_SCRIPT is, from 0.2.0, only where the catalogue is (beside ws.py).
 WS_BIN = os.environ.get("WS_BIN")
 WS_CMD = [WS_BIN] if WS_BIN else []
@@ -27,6 +28,20 @@ if WS_BIN:
     os.environ.setdefault("WS_PYTHON", sys.executable)
     os.environ.setdefault("WS_FORWARD_SCRIPT", str(WS / "ws.py"))
 needs_binary = unittest.skipUnless(WS_BIN, "needs the ws binary (WS_BIN)")
+
+
+def rust_list(path: str, name: str) -> list[str]:
+    """The quoted names in `const <name>: &[&str] = &[ ... ];` of a Rust source of the
+    checkout (`path`, from its root), in order, comments left out: the binary's own lists."""
+    found = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", (REPO / path).read_text(encoding="utf-8"), re.S)
+    assert found, f"{path}: no `const {name}`"
+    return re.findall(r'"([^"]+)"', re.sub(r"//[^\n]*", "", found.group(1)))
+
+
+def binary_names() -> list[str]:
+    """Every word the binary takes as a command or a route (crates/ws/src/cli.rs `NATIVE`,
+    `OWN` and `ROUTES`)."""
+    return [word for const in ("NATIVE", "OWN", "ROUTES") for word in rust_list("crates/ws/src/cli.rs", const)]
 
 
 class Scratch(unittest.TestCase):

@@ -18,11 +18,10 @@ import sys
 import unittest
 from pathlib import Path
 
-from helpers import REPO, WS_BIN, WS_CMD, Scratch, needs_binary
+from helpers import REPO, WS_BIN, WS_CMD, Scratch, needs_binary, rust_list
 
 # The commands every shell completes, as the binary lists them (crates/ws/src/complete.rs).
-COMPLETED = tuple(re.findall(r'"([a-z_-]+)"', re.search(r"const COMPLETED: &\[&str\] = &\[(.*?)\];",
-                                                       (REPO / "crates/ws/src/complete.rs").read_text(), re.S).group(1)))
+COMPLETED = tuple(rust_list("crates/ws/src/complete.rs", "COMPLETED"))
 
 
 class Commands(Scratch):
