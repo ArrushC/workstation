@@ -309,8 +309,12 @@ After `bootstrap.ps1` and the dotfiles apply, restart WT, then:
   `tests/ws`. The tests that run a command need a binary: `WS_BIN=$PWD/crates/target/debug/ws` (or
   a released one); the notice's (`test_shim.py`) also take `WS_RELEASED_0200` and
   `WS_RELEASED_0118`, scratch copies of those releases checked by SHA-256; without them they are
-  skipped and counted, and `ws-ci.yml` runs them all. Start every probe from a scratch working
-  directory as well as a scratch `HOME`: an agent's shell starts in the live checkout. A fixture that
+  skipped and counted, and `ws-ci.yml` runs them all. Every test is closed off by
+  `helpers.Scratch` (scratch working directory, a PATH of its own programs, failing stand-ins for
+  the tools ws may start, the system's directories, no tool or session settings); a test that runs
+  a machine tool on purpose links it in with `Scratch.real`. Start every probe made by hand the
+  same way, from a scratch working directory as well as a scratch `HOME`: an agent's shell starts
+  in the live checkout. A fixture that
   puts the binary at a pointer path writes a script that starts it, never a link to it (a later
   stand-in written through the link overwrites the binary).
 - The palette, its previews, dispatch and `ws health` (native from 0.1.14) without a terminal:

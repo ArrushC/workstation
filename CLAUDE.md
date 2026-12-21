@@ -372,8 +372,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   (`~/.local/bin/ws`; `%LOCALAPPDATA%\workstation\bin\ws.exe`) with the same words: POSIX by
   `execve` (SIGPIPE/SIGXFZ/SIGXFSZ put back to default first, as subprocess does), Windows by
   `Popen` and a wait with Ctrl-C and Ctrl-Break held, its exit code passed on signed. Missing or
-  unstartable pointer: 127 naming the update; a start with `WS_SELF` (an older binary forwarding):
-  127, no notice, nothing started; `WS_DISPATCH_DEPTH` >= 8: 70; it never passes `WS_SELF` or
+  unstartable pointer: 127 naming the update; a start with `WS_SELF` (an older binary forwarding,
+  or a stale variable in an old shell): 127 naming the update and a new shell, no notice, nothing
+  started; `WS_DISPATCH_DEPTH` >= 8: 70; it never passes `WS_SELF` or
   `WS_NATIVE` on. The 3.11 floor and its `baseline`/`apply` exceptions are gone (the hooks run the
   pinned binary, so nothing needs them). Stage 2.6c's deletions (`resume.py`, `backup.py`,
   `workflows.py`, `workspace.py`, `history.py`, `ui.py`) stand: no Python writes or reads the
@@ -600,7 +601,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   itself (a shell opened before stage 9.1; `tests/ws/old_wrappers/` are those functions, never
   edited) is the notice (above) until 2.8b deletes it, with `old_wrappers/` and the notice's tests,
   no sooner than two weeks after every host has deployed 2.8a and only on the owner's approval.
-  Nothing current names it (`check_ws`: dotfiles, tasks, configs, bootstrap scripts, `scripts/lib`).
+  Nothing current names it in any spelling (`check_ws`: dotfiles, tasks, configs, the bootstrap
+  scripts, everything under `scripts/` and `.claude/`; not docs, tests, ws-bench or the lint).
   A Python test that runs a command needs a binary (`WS_BIN`, `helpers.needs_binary`); the
   notice's tests also run against copies of the released 0.2.0 and 0.1.18 (`WS_RELEASED_0200`,
   `WS_RELEASED_0118`, each checked by SHA-256; `ws-ci.yml` fetches them): lint's run skips those,
@@ -630,10 +632,16 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - `ws.py` (the notice) is Python 3.6 syntax with no f-string, imports only `os`, `pathlib`,
   `signal`, `subprocess` and `sys`, loads nothing by name, names no command or route of the binary,
   and is the only Python under `scripts/ws` (`check_ws`), so whatever `python3` an old function
-  finds (EL8's 3.6) runs it.
+  finds (EL8's 3.6) runs it. `ws-ci.yml`'s `notice-on-python-3-6` runs `tests/ws/notice-smoke.sh`
+  on EL8's platform-python in an almalinux:8 container, against the released 0.2.0.
 - Tests: `scripts/test-ws.sh` runs the Python suite `tests/ws` (lint runs it: fixtures in scratch
-  homes, real mise and fzf when present; `test_shim.py` is the notice's); `scripts/test-config-nu.sh`
-  covers Nushell's `ws`.
+  homes, real mise and fzf when present; `test_shim.py` is the notice's, its Windows wait
+  included); `scripts/test-config-nu.sh` covers Nushell's `ws`. `helpers.Scratch` closes every test
+  off from the machine (the owner's isolation rule): a scratch working directory, PATH of the
+  test's own programs, a failing stand-in for each tool in `helpers.TOOLS`, and the system's
+  directories; no tool or session setting (`UNSET`); `Scratch.real` links one machine tool in on
+  purpose (pwsh, mise, fzf), never a mise shim. `test_shim.py`
+  `test_every_test_starts_in_a_world_closed_off_from_the_machine` holds that.
 
 ## File care
 
