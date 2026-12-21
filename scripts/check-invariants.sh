@@ -1336,9 +1336,9 @@ check_bootstrap() {
 # The hook and pin-table self-tests run on every lint. git exports GIT_INDEX_FILE /
 # GIT_DIR / GIT_WORK_TREE to its hooks; the tests make temp repos, so unset them.
 check_self_tests() {
-  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws-suites.sh, scripts/test-ws-ported.sh, scripts/test-ws-bench.sh, scripts/test-ws.sh)"
+  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws-suites.sh, scripts/test-ws-bench.sh, scripts/test-ws.sh)"
   local out t
-  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws-suites.sh scripts/test-ws-ported.sh scripts/test-ws-bench.sh scripts/test-ws.sh; do
+  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws-suites.sh scripts/test-ws-bench.sh scripts/test-ws.sh; do
     if [ "${t%% *}" = .claude/hooks/test-hooks.sh ] && ! command -v jq >/dev/null 2>&1; then
       note "jq missing — test-hooks.sh skipped (it builds its inputs with jq)"
       continue
@@ -2732,35 +2732,81 @@ if [ "${1:-}" = --only ]; then
 fi
 # run_parallel <check>...: run the checks concurrently, then print each one's buffered
 # output in this order and add up its failures (each runs in its own subshell).
-# --- ws (scripts/ws): compiles, and every shell reaches it the same way ----------
+# --- ws (scripts/ws): the notice, and every shell reaches the binary the same way ----------
 # One program behind every shell's `ws` and `wsh`, so the four wrappers must call it (and
 # wsh must be `ws help`, the catalogue, not a heredoc that drifts from it). The bash and zsh
-# bodies are the same but for WS_SHELL and the prompt insert. ws.py itself must stay
-# parseable by EL8's python3.6, so a hook that reaches it early prints a message.
+# bodies are the same but for WS_SHELL and the prompt insert. What is left of the Python
+# (stage 2.8a) is the notice, scripts/ws/ws.py, for a shell still holding a function from
+# before stage 9.1: whatever python3 that function finds must run it (EL8's is 3.6), it must
+# need nothing of ours, and it must decide nothing by the words it hands on.
 check_ws() {
-  hdr "ws (scripts/ws: compiles; zsh, bash, Nushell and PowerShell wrappers)"
+  hdr "ws (scripts/ws: the notice; zsh, bash, Nushell and PowerShell wrappers)"
   local f out n=0 errs=0 zsh_body bash_body
   if [ -n "$PY" ]; then
     if out=$(
       "$PY" - <<'PY' 2>&1
-import ast, pathlib, sys
+import ast, pathlib, re, sys
 bad = []
-for p in sorted(pathlib.Path("scripts/ws").rglob("*.py")):
+ws, tests = pathlib.Path("scripts/ws"), pathlib.Path("scripts/ws/tests")
+# The test suite's own Python (the harness: decision 5 of the phase 2 plan) compiles.
+for p in sorted(tests.rglob("*.py")):
     try:
         compile(p.read_text(encoding="utf-8"), str(p), "exec")
     except SyntaxError as e:
         bad.append(f"{p}: {e}")
-tree = ast.parse(pathlib.Path("scripts/ws/ws.py").read_text(), feature_version=(3, 6))
+# scripts/ws holds no Python but the notice: no package behind it, no module beside it.
+others = sorted(str(p) for p in ws.rglob("*.py") if p != ws / "ws.py" and tests not in p.parents)
+if others:
+    bad.append("scripts/ws holds Python besides the notice ws.py: " + ", ".join(others))
+shim = ws / "ws.py"
+try:
+    tree = ast.parse(shim.read_text(encoding="utf-8"), feature_version=(3, 6))
+except SyntaxError as e:
+    bad.append(f"{shim} doesn't parse as Python 3.6: {e}")
+    tree = None
+if tree is not None:
+    rust = pathlib.Path("crates/ws/src/cli.rs").read_text(encoding="utf-8")
+    names = set()
+    for const in ("NATIVE", "OWN", "ROUTES"):
+        m = re.search(r"pub const %s: &\[&str\] = &\[(.*?)\];" % const, rust, re.S)
+        if not m:
+            bad.append(f"crates/ws/src/cli.rs: no `pub const {const}` to read")
+            continue
+        names |= set(re.findall(r'"([^"]+)"', re.sub(r"//[^\n]*", "", m.group(1))))
+    allowed = {"os", "pathlib", "signal", "subprocess", "sys"}
+    for node in ast.walk(tree):
+        at = f"{shim}:{getattr(node, 'lineno', '?')}"
+        if isinstance(node, ast.Import):
+            bad += [f"{at}: imports {a.name}: the standard library's {', '.join(sorted(allowed))} only"
+                    for a in node.names if a.name not in allowed]
+        elif isinstance(node, ast.ImportFrom) and (node.level or node.module not in allowed):
+            bad.append(f"{at}: from {'.' * node.level}{node.module or ''} import: the standard library's "
+                       f"{', '.join(sorted(allowed))} only (nothing of ours; no __future__, which 3.6 may not have)")
+        elif isinstance(node, ast.JoinedStr):
+            bad.append(f"{at}: an f-string: a 3.8 form of one passes the 3.6 parse unseen, so the notice uses %")
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in (
+                "__import__", "import_module", "exec", "eval", "compile", "run_path", "run_module"):
+            bad.append(f"{at}: code loaded or run by name")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in names:
+            bad.append(f"{at}: names {node.value!r}, a command or route of the binary (cli.rs): the notice hands "
+                       "every word on and decides by none")
 print("\n".join(bad))
 sys.exit(1 if bad else 0)
 PY
     ); then
-      ok "scripts/ws: every .py compiles; ws.py parses as Python 3.6"
+      ok "scripts/ws: the notice ws.py parses as Python 3.6, imports only the standard library and names no command; no other Python there; the tests compile"
     else
-      bad "scripts/ws doesn't compile: $out"
+      bad "scripts/ws: $out"
     fi
   else
-    note "no python with tomllib — skipped compiling scripts/ws (CI enforces)"
+    note "no python with tomllib — skipped checking scripts/ws's Python (CI enforces)"
+  fi
+  # Nothing current starts the notice: no dotfile, task, config, bootstrap script or library a
+  # bootstrap or shell runs names it (the wrappers' own checks follow).
+  if out=$(git grep -nE 'ws[/\\]ws\.py' -- dotfiles tasks 'config*.toml' bootstrap.sh bootstrap.ps1 scripts/lib 'scripts/*.nu' 2>&1); then
+    bad "the notice (scripts/ws/ws.py) is named by something current; only a shell from before stage 9.1 may run it:"
+    printf '%s\n' "$out" | sed 's/^/       /' | head -10
+    errs=$((errs + 1))
   fi
   # Every shell's ws starts this host's active ws program by its absolute path (phase 1,
   # stage 9.1): never the Python, never a PATH lookup, never `mise which` on each call. With no
@@ -2824,21 +2870,13 @@ PY
     bad "config.toml pins ws ${pin:-nothing}, and the shells' ws starts the binary: it must pin 0.1.9 or later first (the Windows supervisor)"
     errs=$((errs + 1))
   fi
-  # The bridge for shells opened before the switch: ws.py takes everything ported to the
-  # binary. Its list (PORTED) is what the Python no longer has, the binary's (NATIVE, and
-  # ROUTES for what is not a command name) what it serves itself: every ported name is the
-  # binary's, a native command that is not ported yet is still served by cli.py, and no
-  # route is a command name (scripts/lib/ws-ported.sh; scripts/test-ws-ported.sh). From
-  # stage 2.6c every command is ported and cli.py has no branch: the Python serves nothing.
-  local line
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    bad "$line"
-    errs=$((errs + 1))
-  done < <(bash scripts/lib/ws-ported.sh scripts/ws/wslib/core.py crates/ws/src/cli.rs scripts/ws/wslib/cli.py 2>&1)
+  # Until stage 2.8a the bridge's list of what it handed to the binary (core.py's PORTED) was
+  # held to the binary's own (cli.rs NATIVE and ROUTES) here, by scripts/lib/ws-ported.sh.
+  # The notice has no list to hold (the Python above: it names no command or route), and the
+  # suite holds that it hands every one of them on whole (test_shim.py).
   for f in zsh bash bash-completion zsh-completion nu ps1; do
     [ -s "scripts/ws/tests/old_wrappers/$f" ] || {
-      bad "scripts/ws/tests/old_wrappers/$f is missing: the wrappers as they were before stage 9.1 are what the bridge is tested with"
+      bad "scripts/ws/tests/old_wrappers/$f is missing: the wrappers as they were before stage 9.1 are what the notice is tested with"
       errs=$((errs + 1))
     }
   done
@@ -2860,7 +2898,7 @@ PY
     diff <(printf '%s\n' "$zsh_body") <(printf '%s\n' "$bash_body") | sed 's/^/       /' | head -20
     errs=$((errs + 1))
   fi
-  [ "$errs" -eq 0 ] && ok "ws in zshrc/bashrc (same body), config.nu and the PowerShell profile starts the active ws by its path (127 without it); wsh and wsa hand over to it; what ws.py hands to the binary is native there, and what is native but not handed over the Python still serves (nothing, from stage 2.6c)"
+  [ "$errs" -eq 0 ] && ok "ws in zshrc/bashrc (same body), config.nu and the PowerShell profile starts the active ws by its path (127 without it); wsh and wsa hand over to it; nothing current names the notice ws.py, and the old wrappers it is tested with are there"
 }
 
 # Every test script is run by something, every PowerShell script is linted, and lint.yml's

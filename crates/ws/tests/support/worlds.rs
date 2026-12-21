@@ -12,10 +12,11 @@
 //! directory, each link's target, and anything else said for what it is and never read, with
 //! Unix permission bits (`Content`).
 //!
-//! The checkout in each world holds a copy of the Python (`scripts/ws/ws.py`, `wslib`) and
-//! a fixture catalogue, so "the Python" is started explicitly and reads nothing of the real
-//! checkout's catalogue. Stand-ins are the `wsfake` program, which runs on Linux and
-//! Windows alike.
+//! The checkout in each world holds a copy of what is left of the Python (`scripts/ws/ws.py`:
+//! from stage 2.8a the notice, which hands every command to the pointer; its package `wslib`
+//! is gone) and a fixture catalogue, so "the Python" is started explicitly and reads nothing
+//! of the real checkout's catalogue. Stand-ins are the `wsfake` program, which runs on Linux
+//! and Windows alike.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -26,7 +27,8 @@ pub const WS: &str = env!("CARGO_BIN_EXE_ws");
 pub const FAKE: &str = env!("CARGO_BIN_EXE_wsfake");
 
 /// What a side prints when it has no implementation of the command and hands it on: seen in
-/// the Python's output, it means the comparison would not be of the Python at all.
+/// the Python's output, it means the comparison would not be of the Python at all. (From
+/// stage 2.8a the notice says it, of every command, when there is no pointer to hand it to.)
 pub const HANDED_ON: &str = "is the ws program's now";
 
 /// The token a world's own path is replaced with. The one difference two correct runs in
@@ -310,17 +312,12 @@ impl World {
         for dir in ["home", "state", "cfg", "bin", "fake", "out", "local", "tmp"] {
             std::fs::create_dir_all(world.root.join(dir)).unwrap();
         }
-        // The Python, copied: it finds its catalogue beside itself.
+        // What is left of the Python, copied: the notice (stage 2.8a), whole in one file (its
+        // package, `wslib`, is gone: tests/cli.rs). The catalogue is found beside it.
         let from = repo().join("scripts").join("ws");
         let to = world.checkout().join("scripts").join("ws");
-        std::fs::create_dir_all(to.join("wslib")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
         std::fs::copy(from.join("ws.py"), to.join("ws.py")).unwrap();
-        for entry in std::fs::read_dir(from.join("wslib")).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "py") {
-                std::fs::copy(&path, to.join("wslib").join(path.file_name().unwrap())).unwrap();
-            }
-        }
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase2/actions.toml"),
             to.join("actions.toml"),
@@ -531,6 +528,8 @@ impl World {
     /// The Python implementation, started as itself: the interpreter and this world's
     /// `ws.py`, with no binary behind it. A scratch home has no pointer, so a command the
     /// Python no longer has cannot be answered by anything else: it says so (`HANDED_ON`).
+    /// (From stage 2.8a `ws.py` is the notice, which has no command at all: every one is
+    /// that refusal here, after the notice's own line.)
     pub fn python(&self, python: &Path, shell: &str, args: &[&str]) -> Seen {
         let command = self.python_command(python, shell, args);
         self.seen(command)
@@ -569,9 +568,9 @@ impl World {
         self.root.join("tty").exists()
     }
 
-    /// A piece of Python run in this world, with this world's environment and its copy of
-    /// `wslib` importable (`sys.argv[1]` is the directory holding it): for asking the
-    /// Python's own functions something no command prints. Read-only uses only.
+    /// A piece of Python run in this world, with this world's environment (`sys.argv[1]` is
+    /// the directory that held the package `wslib` until stage 2.8a, and holds only the
+    /// notice now): for asking the Python something no command prints. Read-only uses only.
     pub fn python_code(&self, python: &Path, code: &str, args: &[&str]) -> Seen {
         let mut command = Command::new(python);
         command

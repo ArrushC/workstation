@@ -12,9 +12,7 @@ import subprocess
 import sys
 import unittest
 
-from helpers import REPO, WS_CMD, Scratch, needs_binary
-
-WS_PY = REPO / "scripts/ws/ws.py"
+from helpers import WS_CMD, Scratch, needs_binary
 
 
 @needs_binary

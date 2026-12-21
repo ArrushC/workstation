@@ -13,26 +13,19 @@ from unittest import mock
 
 WS = Path(__file__).resolve().parent.parent
 REPO = WS.parent.parent
-sys.path.insert(0, str(WS))
 
-# How a test runs ws as a program. Normally this interpreter and ws.py, which serves nothing
-# itself (from stage 2.6c) and hands every command to this host's active binary. With WS_BIN
-# set, the same black-box tests run through that binary instead, which answers every
-# command itself (from 0.1.19 it forwards nothing). WS_PYTHON stays set for an older binary
-# a suite may run; no ws reads it from 0.2.0. WS_FORWARD_SCRIPT is, from 0.2.0, only where
-# the catalogue is (beside ws.py).
+# How a test runs ws as a program: the binary WS_BIN names (ws-ci.yml gives it the one it has
+# just built, through scripts/ws-suites.sh). Without it every test that runs ws is skipped and
+# counted (lint's run): what is left of the Python, the notice (scripts/ws/ws.py, stage
+# 2.8a), runs no command itself and hands each to this host's pointer, which a scratch home
+# does not have. WS_PYTHON stays set for an older binary a test runs (0.1.18 forwards
+# `resume` to the Python it names: test_shim.py); no ws reads it from 0.2.0.
+# WS_FORWARD_SCRIPT is, from 0.2.0, only where the catalogue is (beside ws.py).
 WS_BIN = os.environ.get("WS_BIN")
+WS_CMD = [WS_BIN] if WS_BIN else []
 if WS_BIN:
-    WS_CMD = [WS_BIN]
     os.environ.setdefault("WS_PYTHON", sys.executable)
     os.environ.setdefault("WS_FORWARD_SCRIPT", str(WS / "ws.py"))
-else:
-    WS_CMD = [sys.executable, str(WS / "ws.py")]
-# ws.py has no copy of what the binary owns (every command and route: the dotfile commands,
-# completion, help, actions, health, the palette, its previews, the usage text, open, runs,
-# bench, resume, backup, services and debug): run by itself it sends them to this host's
-# active ws, which a scratch home does not have. A test that runs one of them as a program
-# needs the binary.
 needs_binary = unittest.skipUnless(WS_BIN, "needs the ws binary (WS_BIN)")
 
 

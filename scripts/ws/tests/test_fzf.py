@@ -25,9 +25,8 @@ import termios
 import time
 import unittest
 
-from helpers import REPO, WS_CMD, Scratch, needs_binary
+from helpers import WS_CMD, Scratch, needs_binary
 
-WS_PY = str(REPO / "scripts/ws/ws.py")
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]|\r")
 
 

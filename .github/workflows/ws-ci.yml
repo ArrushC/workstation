@@ -1,10 +1,10 @@
 name: ws-ci
 # The Rust workspace (crates/): format, lints and tests on both OSes, and the version rule.
 # lint.yml covers everything else and does not build Rust; its scope map (scripts/ci-scope.sh)
-# gives these paths no job of its own. scripts/ws/** is here because the tests hold the
-# binary's and the Python's command lists equal, and because the Python suite runs here
-# through the binary. Installing the released binary is
-# ws-compat.yml's job, on every pull request.
+# gives these paths no job of its own. scripts/ws/** is here because the Rust tests read the
+# notice that is left of the Python (scripts/ws/ws.py: tests/cli.rs) and copy it into their
+# worlds, and because the Python suite runs here through the binary. Installing the released
+# binary is ws-compat.yml's job, on every pull request.
 on:
   pull_request:
     paths:
@@ -82,7 +82,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # A Python 3.11+ for the tests that run Python beside the binary (the bridge, ws.py, in
+      # A Python 3.11+ for the tests that run Python beside the binary (the notice, ws.py, in
       # tests/phase2.rs; the test workloads of the *_reference tests), the one that drives a
       # terminal (tests/apply.rs) and the Python suite below; in CI those tests fail rather
       # than skip. (ws itself needs none from 0.2.0: tests/no_python.rs.)
@@ -141,12 +141,31 @@ jobs:
         run: |
           WS_RELEASED_0119="$WS_0119_RELEASED" WS_RACE_REFERENCE_BIN="$WS_0119_RELEASED" \
             cargo test --locked -p ws --no-fail-fast --test registry_lock --test registry_race_reference -- --nocapture
-      # The bridge for shells still running ws.py (scripts/ws) and the shells' own ws functions,
-      # through the binary just built: the Python has no copy of a native command, so the tests that run
-      # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
-      # invariants job, scripts/test-config-nu.sh in the templates job) skip them. Here
-      # nothing may be skipped (scripts/ws-suites.sh). Linux only: the suites' stand-ins are bash scripts. The nu is
-      # the one lint.yml's templates job installs (a syntax checker's pin, not a fleet tool).
+      # Two released binaries for the notice's tests (scripts/ws/tests/test_shim.py), each
+      # checked here against its archive's SHA-256 as released (the test checks the
+      # executable's): 0.2.0, the pinned one, and 0.1.18, the last release that forwards a
+      # command (`resume`) to the Python, which the notice must refuse once and send nowhere.
+      - name: The released ws 0.2.0 and 0.1.18 for the notice's tests (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for release in "0.2.0 4c551424b8c032a16dfeb5ab59d0b908e3bd7cda631ad0ab3a4c05792156b067 WS_RELEASED_0200" \
+            "0.1.18 0eecdfad98700f92e308aff15a14605776bf377f0fc9ac300cef5371590eda7b WS_RELEASED_0118"; do
+            read -r version sum variable <<<"$release"
+            curl -fsSL "https://github.com/ArrushC/workstation/releases/download/ws-v${version}/ws-${version}-x86_64-unknown-linux-musl.tar.gz" -o "$RUNNER_TEMP/ws-${version}.tar.gz"
+            echo "${sum}  $RUNNER_TEMP/ws-${version}.tar.gz" | sha256sum -c -
+            mkdir "$RUNNER_TEMP/ws-${version}"
+            tar -xzf "$RUNNER_TEMP/ws-${version}.tar.gz" -C "$RUNNER_TEMP/ws-${version}"
+            test -x "$RUNNER_TEMP/ws-${version}/ws"
+            echo "${variable}=$RUNNER_TEMP/ws-${version}/ws" >> "$GITHUB_ENV"
+          done
+      # The notice for shells still running ws.py (scripts/ws/ws.py) and the shells' own ws
+      # functions, through the binary just built (and the two releases above): the Python has no
+      # command at all, so the tests that run one need a binary, and lint's runs of these two
+      # suites (scripts/test-ws.sh in the invariants job, scripts/test-config-nu.sh in the
+      # templates job) skip them. Here nothing may be skipped (scripts/ws-suites.sh). Linux
+      # only: the suites' stand-ins are bash scripts. The nu is the one lint.yml's templates job
+      # installs (a syntax checker's pin, not a fleet tool).
       - name: The Python suite and Nushell's ws through this binary
         if: runner.os == 'Linux'
         # Named, so that it runs with pipefail.

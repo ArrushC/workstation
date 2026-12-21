@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# test-ws.sh: scripts/ws's tests (the hand-off of every command to the ws binary, which is
-# all the Python does from stage 2.6c; the palette and the pickers through the binary; what
+# test-ws.sh: scripts/ws's tests (the notice that is left of the Python, stage 2.8a, and the
+# old shell functions that run it; the palette and the pickers through the binary; what
 # `ws open` promises the shells, and the preferences file shipped; the shells' ws
 # functions, new and as they were; the hook tasks), on fixtures in scratch homes. With
-# WS_BIN naming a ws binary, also the tests that run a dotfile command: the pickers on a
-# pty, and one end-to-end run against the real mise when it is installed. Without it those
-# are skipped and counted (ws-ci.yml runs them all). The dotfile commands themselves are
-# tested in crates/ws. Needs a Python with tomllib (3.11+); skipped without one.
+# WS_BIN naming a ws binary, also the tests that run a command: the pickers on a pty, the
+# notice in front of the real binary, and one end-to-end run against the real mise when it
+# is installed. Without it those are skipped and counted (ws-ci.yml runs them all, and the
+# notice in front of two releases too). The commands themselves are tested in crates/ws.
+# Needs a Python with tomllib (3.11+) to run the suite (the harness, not ws); skipped
+# without one.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
