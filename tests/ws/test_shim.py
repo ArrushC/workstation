@@ -386,8 +386,9 @@ def released(variable: str) -> str:
 
 
 class ThroughABinary(Scratch):
-    """The notice with a real ws binary at the pointer (a link to it, never written through:
-    nothing here writes at the pointer), compared with that binary started directly."""
+    """The notice with a real ws binary at the pointer (a script that starts it, never a link to
+    it: a stand-in later written at that path would go through a link into the binary),
+    compared with that binary started directly."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -405,9 +406,8 @@ esac''')
         self.env.pop("WS_PYTHON", None)
 
     def at_the_pointer(self, binary: str) -> None:
-        self.pointer.parent.mkdir(parents=True, exist_ok=True)
         self.pointer.unlink(missing_ok=True)
-        self.pointer.symlink_to(binary)
+        self.write(self.pointer, f'#!/bin/sh\nexec "{binary}" "$@"\n', 0o755)
 
     def run_it(self, command: list, env: dict | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(command, capture_output=True, env={**self.env, **(env or {})}, timeout=60,
