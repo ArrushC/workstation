@@ -42,6 +42,10 @@ def real_fzf() -> str | None:
 
 
 FZF = real_fzf()
+# Why the pickers' tests are skipped, said as it is: no fzf at all, or only something that is
+# not fzf itself (a mise shim, which is never run to find the real one).
+NO_FZF = ("fzf not installed" if not shutil.which("fzf") else
+          f"no fzf program on PATH, only {shutil.which('fzf')} (not fzf itself: a mise shim is never run to find it)")
 
 
 class Tty:
@@ -147,7 +151,7 @@ class Isolated(Scratch):
         return self.log.read_text() if self.log.exists() else ""
 
 
-@unittest.skipUnless(FZF, "fzf not installed")
+@unittest.skipUnless(FZF, NO_FZF)
 class Pickers(Isolated):
 
     @needs_binary
@@ -340,7 +344,7 @@ ROWS = "ok\\tdisk\\tplenty\\nbad\\tpython-env\\twpy reports 3.9\\nwarn\\tnot a r
 
 
 @needs_binary
-@unittest.skipUnless(FZF, "fzf not installed")
+@unittest.skipUnless(FZF, NO_FZF)
 class NativePalette(Isolated):
     """Stage 2.3: the ws binary's own palette, previews, dispatch and health picker, with the
     real fzf, over a fixture catalogue whose every action runs a stand-in."""
@@ -479,6 +483,14 @@ esac''')
         t.send(b"\r")
         self.assertEqual(t.wait(), 0)
         self.assertEqual(self.edits.read_text().splitlines(), [str(self.repo / "config.local.toml")])
+        # The document is shown by the first viewer found (glow, bat), else by the pager, less.
+        # This is the pager's case: the two viewers' stand-ins are taken away for it, and
+        # neither is anywhere else on this test's PATH (none of less's settings is inherited:
+        # helpers.UNSET).
+        for viewer in ("glow", "bat"):
+            (self.bin / viewer).unlink()
+        self.assertEqual([shutil.which(viewer) for viewer in ("glow", "bat")], [None, None],
+                         "a viewer of the machine's would show the document")
         t = self.pick("read the", "readme")
         t.send(b"\r")
         t.expect(r"## ws\s+the commands")

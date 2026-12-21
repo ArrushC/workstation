@@ -23,18 +23,29 @@ MACHINE_PATH = os.environ.get("PATH", "")
 # What a ws binary (any release) may start, or what may start one: in every test each is a
 # stand-in that records its call and fails, unless the test writes its own (`fake`) or links the
 # machine's on purpose (`real`). The rest of PATH is the system's own directories (sh, bash,
-# zsh, coreutils, and a pager such as less, which only shows text), where some of these may
-# also be (git, python3): the stand-ins come first.
+# zsh, coreutils, and the pager less, which only shows the text it is given: none of its
+# settings, LESSOPEN above all, is inherited), where some of these may also be (git, python3):
+# the stand-ins come first. glow and bat are the viewers the binary's docs look for first
+# (crates/ws/src/palette/docs.rs); batpipe is what a LESSOPEN may name.
 TOOLS = ("mise", "zoxide", "git", "hc", "herdr-core", "zellij", "fzf", "restic", "process-compose", "rr", "pueue",
-         "hx", "nvim", "vim", "vi", "python", "python3", "py", "wpy", "pwsh", "nu")
-# Settings of those tools, and of the terminal and session the suite is run from, that no
-# program a test starts may inherit (crates/ws/tests/support/worlds.rs removes the same).
+         "hx", "nvim", "vim", "vi", "python", "python3", "py", "wpy", "pwsh", "nu", "glow", "bat", "batpipe")
+# Settings of those tools, of the shells and interpreters a test starts, and of the terminal and
+# session the suite is run from, that no program a test starts may inherit (worlds.rs in
+# crates/ws/tests/support removes the tools' and the session's too). A pager's or viewer's
+# (LESSOPEN, LESSCLOSE, LESS, PAGER, MANPAGER, BATPIPE, BAT_*, GLOW_*), a shell's startup file
+# for non-interactive runs (BASH_ENV, ENV), Python's own paths (PYTHONPATH, PYTHONHOME,
+# PYTHONSTARTUP) and the loader's (LD_LIBRARY_PATH, LD_PRELOAD) can each start or load a program
+# of the live home's.
 UNSET = ("WS_OUT", "WS_MUX", "WS_SELF", "WS_NATIVE", "WS_DISPATCH_DEPTH", "WS_COLOR", "WS_DEBUG_TTY",
          "_ZO_DATA_DIR", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
          "HC_SESSION", "HC_TERMINAL_ID", "ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_SOCKET_DIR", "ZELLIJ_CONFIG_DIR",
-         "WEZTERM_PANE", "WT_SESSION", "PROJECT_ROOT", "EDITOR", "VISUAL", "LD_LIBRARY_PATH",
-         "FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE", "FZF_DEFAULT_COMMAND", "WS_HEALTH_ROWS")
-UNSET_PREFIXES = ("RESTIC_", "PC_", "RR_", "_RR_", "PUEUE_")
+         "WEZTERM_PANE", "WT_SESSION", "PROJECT_ROOT", "EDITOR", "VISUAL", "LD_LIBRARY_PATH", "LD_PRELOAD",
+         "FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE", "FZF_DEFAULT_COMMAND", "WS_HEALTH_ROWS",
+         "PAGER", "MANPAGER", "GIT_PAGER", "SYSTEMD_PAGER", "BATPIPE", "GLAMOUR_STYLE",
+         "BASH_ENV", "ENV", "CDPATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")
+# Every name beginning with one of these too: LESS covers LESSOPEN, LESSCLOSE, LESS, LESSKEY,
+# LESSHISTFILE and the rest of less's own.
+UNSET_PREFIXES = ("RESTIC_", "PC_", "RR_", "_RR_", "PUEUE_", "LESS", "BAT_", "GLOW_")
 # The machine's git, by its path, for a test that makes a scratch repository itself (the
 # programs it tests see the stand-in).
 GIT = shutil.which("git", path=MACHINE_PATH) or "git"
@@ -77,7 +88,12 @@ class Scratch(unittest.TestCase):
     settings (UNSET) is inherited, and XDG_RUNTIME_DIR is scratch."""
 
     def setUp(self) -> None:
+        # Each step that must be undone registers its undoing as soon as it is made, so a
+        # failure later in a setUp (this one or a subclass's) leaves no patch, no working
+        # directory and no scratch directory to the tests after it (cleanups run last in, first
+        # out, and even when setUp fails).
         self._tmp = tempfile.TemporaryDirectory(prefix="ws-test-")
+        self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.home = self.root / "home dir"   # a space, on purpose
         self.repo = self.home / ".config" / "mise"
@@ -93,19 +109,15 @@ class Scratch(unittest.TestCase):
                "XDG_RUNTIME_DIR": str(self.root / "run")}
         self._env = mock.patch.dict(os.environ, env)
         self._env.start()
+        self.addCleanup(self._env.stop)
         for k in [*UNSET, *(k for k in os.environ if k.startswith(UNSET_PREFIXES))]:
             os.environ.pop(k, None)
         for tool in TOOLS:
             self.write(self.bin / tool, f'#!/bin/sh\necho "{tool} $*" >>"{self.root}/tools.calls"\nexit 1\n', 0o755)
-        self._was_in = os.getcwd()
+        self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.cwd)
         self.config = self.repo / "config.toml"
         self.config.write_text("[dotfiles]\n", encoding="utf-8")
-
-    def tearDown(self) -> None:
-        os.chdir(self._was_in)
-        self._env.stop()
-        self._tmp.cleanup()
 
     def real(self, name: str, found: str | None = None) -> Path:
         """Put the machine's `name` (or `found`) on this test's PATH in place of its stand-in,

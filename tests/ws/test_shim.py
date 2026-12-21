@@ -26,6 +26,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import REPO, TOOLS, UNSET, UNSET_PREFIXES, WS_BIN, Scratch, binary_names
 
@@ -362,12 +363,13 @@ class Shim(Scratch):
                     self.assertEqual((done.returncode, done.stderr), (5, NOTICE + b"err: the stand-in's own\n"), python)
                     self.assertEqual([call["argv"] for call in self.seen()], [[os.fsencode(a).hex() for a in argv]])
 
-    def test_every_test_starts_in_a_world_closed_off_from_the_machine(self) -> None:
-        # (helpers.Scratch, for every test of the suite.) The working directory is scratch, so
-        # nothing a test starts finds the checkout the suite runs from; PATH is the test's own
-        # directory and the system's; every tool a ws binary may start resolves to a stand-in
-        # there (a test may replace one with its own fake, or the machine's on purpose); none of
-        # the tools' or the session's settings is there; XDG_RUNTIME_DIR is scratch.
+    def test_scratch_sets_up_a_world_closed_off_from_the_machine(self) -> None:
+        # A unit test of helpers.Scratch: what a test built on it starts with, and that it is
+        # undone afterwards. It does not see a test that builds a child's environment itself
+        # (test_hook_tasks.py, ThroughABinary.hands_back_alike, the zsh completion's own PATH):
+        # those are read one by one (the phase 2 evidence, stage 2.8a's review).
+        # This test's own world: a scratch working directory; PATH the test's directory and the
+        # system's; every tool a ws binary may start a stand-in there; XDG_RUNTIME_DIR scratch.
         self.assertEqual(Path(os.getcwd()).resolve(), self.cwd.resolve())
         self.assertEqual(os.environ["PATH"].split(os.pathsep), [str(self.bin), "/usr/bin", "/bin"])
         for tool in TOOLS:
@@ -376,6 +378,51 @@ class Shim(Scratch):
         self.assertEqual([k for k in os.environ if k in UNSET or k.startswith(UNSET_PREFIXES)], [])
         self.assertEqual(os.environ["XDG_RUNTIME_DIR"], str(self.root / "run"))
         self.assertEqual(os.environ["HOME"], str(self.home))
+        # A world made under a parent that has every such setting (as a person's shell may:
+        # LESSOPEN naming the home's batpipe, a pager, a shell's startup file, Python's paths):
+        # none reaches the world, and each is back when the world is undone.
+        parent = {name: f"/the machine's/{name}" for name in UNSET}
+        parent.update({f"{prefix}SOMETHING": "/the machine's" for prefix in UNSET_PREFIXES},
+                      LESSOPEN="|/home of the machine/.local/bin/batpipe %s", LESSCLOSE="x", BAT_PAGER="less",
+                      PATH="/the machine's/bin")
+        with mock.patch.dict(os.environ, parent):
+            was_in = os.getcwd()
+            inner = Scratch("real")
+            inner.setUp()
+            try:
+                self.assertEqual([k for k in os.environ if k in parent and k != "PATH"], [])
+                self.assertEqual(os.environ["PATH"].split(os.pathsep), [str(inner.bin), "/usr/bin", "/bin"])
+                self.assertEqual(Path(os.getcwd()).resolve(), inner.cwd.resolve())
+            finally:
+                inner.doCleanups()
+            self.assertEqual({k: os.environ.get(k) for k in parent}, parent)
+            self.assertEqual(os.getcwd(), was_in)
+            self.assertFalse(inner.root.exists())
+
+    def test_a_setup_that_fails_leaves_nothing_to_the_tests_after_it(self) -> None:
+        # Scratch registers each undoing as it makes the step, so a setUp that fails after it
+        # (a subclass's, here) leaves no patched environment, no working directory and no
+        # scratch directory behind.
+        made = []
+
+        class Failing(Scratch):
+            def setUp(self) -> None:
+                super().setUp()
+                made.append(self.root)
+                raise RuntimeError("this setUp fails after Scratch's")
+
+            def test_nothing(self) -> None:
+                pass
+
+        environment, working = dict(os.environ), os.getcwd()
+        result = unittest.TestResult()
+        Failing("test_nothing").run(result)
+        self.assertEqual(len(result.errors), 1, result.errors)
+        self.assertIn("this setUp fails", result.errors[0][1])
+        self.assertEqual(dict(os.environ), environment)
+        self.assertEqual(os.getcwd(), working)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(made[0].exists())
 
     def test_the_file_is_python_3_6_and_needs_nothing_of_ours(self) -> None:
         # (scripts/check-invariants.sh, check_ws, holds the same and more of the file.)

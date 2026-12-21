@@ -198,6 +198,11 @@ jobs:
   # 0.2.0 (its archive and executable checked here as released). The Python suite above runs
   # it on 3.13; this runs tests/ws/notice-smoke.sh, which needs only bash and that Python. The
   # checkout and the release are mounted read-only: the container writes nothing of the runner's.
+  # The image is pinned by the digest of almalinux:8's linux/amd64 manifest as Docker Hub served
+  # it on 2026-12-21 (the index sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342;
+  # each body hashed and held to its Docker-Content-Digest), so a new EL8 image cannot change
+  # what this job checks unseen; docker checks the digest when it pulls. To move it, fetch the
+  # tag's index again and take its linux/amd64 entry.
   notice-on-python-3-6:
     runs-on: ubuntu-latest
     steps:
@@ -210,7 +215,8 @@ jobs:
           mkdir "$RUNNER_TEMP/ws-0.2.0"
           tar -xzf "$RUNNER_TEMP/ws-0.2.0.tar.gz" -C "$RUNNER_TEMP/ws-0.2.0"
           echo "953a53a4494157f270662e8c32e2e7c3233dd358679229c3f0eb95990fc19d51  $RUNNER_TEMP/ws-0.2.0/ws" | sha256sum -c -
-          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-0.2.0:/rel:ro" almalinux:8 bash -c '
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-0.2.0:/rel:ro" \
+            almalinux:8@sha256:974135fa35c47f8406ae9f81e8479fe0c372bdd64244a48770848466ceb694ce bash -c '
             set -euo pipefail
             /usr/libexec/platform-python --version 2>&1 | grep -E "^Python 3\.6\."
             bash /src/tests/ws/notice-smoke.sh /usr/libexec/platform-python /rel/ws /src/scripts/ws/ws.py

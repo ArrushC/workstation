@@ -2807,21 +2807,30 @@ PY
   # Code runs names `ws.py` in any spelling (`scripts/ws/ws.py`, `scripts\ws\ws.py`, Nushell's
   # `path join scripts ws ws.py`, `$dir/ws.py`, `'ws.py'`), comments included: dotfiles, tasks,
   # /etc copies, configs, the bootstrap scripts, every script and library under scripts/, and
-  # .claude/ (hooks, settings, mods). Left out: documentation, tests (`scripts/test-*`, tests/ws
-  # and its records of the old functions, crates), this file, the notice itself, and the
-  # development tools that time a ws.py they are given (`ws-bench`). The wrappers' own checks
-  # follow.
-  local rc
+  # .claude/ (hooks, settings, mods). Markdown is documentation and is left out, but for what
+  # Claude Code runs or loads as instructions: everything under dotfiles/claude/ (the
+  # deployed CLAUDE.md, commands, skills, agents) and .claude/ (commands, skills, agents),
+  # whose `!` lines run bash; there untracked files count too (Claude Code and the dotfiles
+  # apply read the working tree, added or not). Of that Markdown only .claude/memory/ is left
+  # out: project notes that name ws.py in prose, loaded as no command. Also left out: tests
+  # (`scripts/test-*`, tests/ws and its records of the old functions, crates), this file, the
+  # notice itself, and the development tools that time a ws.py they are given (`ws-bench`). The
+  # wrappers' own checks follow.
+  local rc rc_md found
   out=$(git grep -nE 'ws\.py' -- dotfiles tasks configs 'config*.toml' bootstrap.sh bootstrap.ps1 scripts .claude \
     ':(exclude)*.md' ':(exclude)scripts/test-*' ':(exclude)scripts/lib/test-*' ':(exclude)scripts/check-invariants.sh' \
     ':(exclude)scripts/ws-bench.sh' ':(exclude)scripts/ws-bench.ps1' ':(exclude)scripts/ws/ws.py' 2>&1)
   rc=$?
-  if [ "$rc" -eq 0 ]; then
+  found=$(git grep --untracked -nE 'ws\.py' -- 'dotfiles/claude/*.md' '.claude/*.md' ':(exclude).claude/memory/*' 2>&1)
+  rc_md=$?
+  if [ "$rc" -eq 0 ] || [ "$rc_md" -eq 0 ]; then
     bad "the notice (scripts/ws/ws.py) is named by something current; only a shell from before stage 9.1 may run it:"
-    printf '%s\n' "$out" | sed 's/^/       /' | head -10
+    { [ "$rc" -ne 0 ] || printf '%s\n' "$out"; } | sed 's/^/       /' | head -10
+    { [ "$rc_md" -ne 0 ] || printf '%s\n' "$found"; } | sed 's/^/       /' | head -10
     errs=$((errs + 1))
-  elif [ "$rc" -ne 1 ]; then
-    bad "could not search for what names the notice (git grep exited $rc): $out"
+  fi
+  if [ "$rc" -gt 1 ] || [ "$rc_md" -gt 1 ]; then
+    bad "could not search for what names the notice (git grep exited $rc and $rc_md): $out $found"
     errs=$((errs + 1))
   fi
   # Every shell's ws starts this host's active ws program by its absolute path (phase 1,
