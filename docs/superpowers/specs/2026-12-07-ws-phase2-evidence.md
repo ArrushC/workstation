@@ -10715,3 +10715,22 @@ searches before `PATH`, so a `py` started by name there would not reach a tripwi
 
 **Not done:** the legacy Python bridge is unchanged, stage 2.8 is not begun, no other release is
 published, and this documentation PR is not merged until the owner approves.
+
+## Stage 2.7 accepted and closed (2026-12-21)
+
+The owner's words: "I accept Stage 2.7 and approve merging PR #260." This is the owner's approval
+of the **agent-operated host acceptance**; it is not an owner-operated manual acceptance.
+
+- **The one item not verified on Windows** (the bridge's refusal of a Python older than 3.11) is
+  accepted by the owner as non-blocking. The version condition is platform-independent, and the
+  check passed on WSL (3.9) and RHEL (3.6). No older Python is to be installed on Windows. The
+  item stays classified NOT VERIFIED.
+- **Both Windows acceptance runs stay recorded**, including the first run's two comparison
+  failures and their correction.
+- **The merge:** #260 was merged at its verified head `0a3c23c1` as `7b3ddd71`. `main`'s tree is
+  `0a3c23c1`'s, and its change from `131dec61` is exactly #260's diff (four documentation, rule
+  and memory files). No release input changed since the pin (`crates/ws/src`, `build.rs`, the
+  manifests, `Cargo.lock`, the toolchain and cargo configuration, `ws-release.yml`: empty diff).
+  Post-merge CI passed (`lint`, `ws-compat`). The acceptance is also recorded on #260.
+- **Production** stays on ws 0.2.0, the pin unchanged.
+- **Next:** stage 2.8a (repository only) is authorised, up to its review boundary.
