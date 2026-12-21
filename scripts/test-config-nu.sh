@@ -9,6 +9,21 @@
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Nothing of the caller's may lead nu, the stand-ins or the binary out of the scratch directory
+# below, or into a session of the caller's: where ws keeps its state and reads its preferences
+# (WS_*, XDG_*: unset, both are under the scratch home), where nu keeps its own files, the
+# multiplexer, terminal or editor the caller is in, a pager, a startup file. The same names as the
+# Python suite's (tests/ws/helpers.py UNSET and UNSET_PREFIXES). WS_BIN, the binary to test, is
+# this script's input.
+while IFS= read -r v; do
+  case $v in
+  WS_BIN) ;;
+  WS_* | XDG_* | HC_* | ZELLIJ* | RESTIC_* | PC_* | RR_* | _RR_* | PUEUE_* | LESS* | BAT_* | GLOW_*) unset "$v" ;;
+  esac
+done < <(compgen -e)
+unset _ZO_DATA_DIR WEZTERM_PANE WT_SESSION PROJECT_ROOT EDITOR VISUAL LD_LIBRARY_PATH LD_PRELOAD \
+  FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE FZF_DEFAULT_COMMAND PAGER MANPAGER GIT_PAGER SYSTEMD_PAGER \
+  BATPIPE GLAMOUR_STYLE BASH_ENV ENV CDPATH PYTHONPATH PYTHONHOME PYTHONSTARTUP
 if ! command -v nu >/dev/null 2>&1; then
   echo "nu not installed: skipped (CI's templates job installs the pinned nu)"
   exit 0
@@ -115,6 +130,10 @@ is_rc() { [ "$RC" -eq "$1" ]; }
 is() { [ "$RC" -eq 0 ] && [ "$OUT" = "$1" ]; }
 
 echo "test-config-nu: $CFG"
+
+echo "-- isolation"
+run_nu '$env | columns | where {|c| ($c | str starts-with "XDG_") or ($c | str starts-with "HC_") or ($c | str starts-with "ZELLIJ") or (($c | str starts-with "WS_") and $c != "WS_BIN") } | str join ","'
+check "nothing of the caller's that could lead out of the scratch directory reaches nu" is ""
 
 echo "-- completion"
 run_nu 'do $env.config.completions.external.completer ["gco" "ma"] | get value.0'

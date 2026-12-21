@@ -44,6 +44,14 @@ RELEASED = {
 }
 
 
+def python_beside_the_notice(root: Path) -> list[Path]:
+    """The Python source a tree's scripts/ws holds besides the notice (check_ws holds the same).
+    Compiled caches are not counted: an update keeps the `__pycache__` files git ignores while it
+    removes the modules they were made from, and Python never loads a cache whose source is gone."""
+    ws = root / "scripts/ws"
+    return sorted(p for p in ws.rglob("*.py") if p != ws / "ws.py")
+
+
 def missing(pointer: object) -> bytes:
     return f"ws: every command is the ws program's now, and {pointer} is missing: {UPDATE} puts it back\n".encode()
 
@@ -456,7 +464,23 @@ class Shim(Scratch):
                 imported.add(node.module or "")
             self.assertNotIsInstance(node, ast.JoinedStr)   # an f-string's 3.8 form parses as 3.6
         self.assertEqual(imported, {"os", "pathlib", "signal", "subprocess", "sys"})
-        self.assertFalse((REPO / "scripts/ws/wslib").exists())
+        self.assertEqual(python_beside_the_notice(REPO), [])
+
+    def test_the_caches_an_update_leaves_behind_are_not_python_beside_the_notice(self) -> None:
+        # What the stage 2.8a update left in each host's checkout: `wslib/` and `tests/` holding
+        # only `__pycache__` (ignored by git), and the old notice's own cache. Until this was
+        # found, the check above asked whether `scripts/ws/wslib` existed, and failed there.
+        tree = self.root / "updated"
+        self.write(tree / "scripts/ws/ws.py", SHIM.read_bytes())
+        for cache in ("wslib/__pycache__/cli.cpython-314.pyc", "wslib/__pycache__/core.cpython-36.pyc",
+                      "tests/__pycache__/helpers.cpython-314.pyc", "__pycache__/ws.cpython-314.pyc"):
+            self.write(tree / "scripts/ws" / cache, b"\x00")
+        self.assertEqual(python_beside_the_notice(tree), [])
+        # A module of the Python's, though, is still Python left beside the notice.
+        for module in ("wslib/cli.py", "wslib/__init__.py", "helper.py"):
+            self.write(tree / "scripts/ws" / module, "")
+        self.assertEqual(python_beside_the_notice(tree),
+                         sorted(tree / "scripts/ws" / module for module in ("wslib/cli.py", "wslib/__init__.py", "helper.py")))
 
 
 # What the notice's Windows wait (`run_and_wait`) does, asked of it on this OS in a process of
@@ -537,11 +561,19 @@ print(json.dumps(answer))
 class WindowsWait(Scratch):
     """`run_and_wait`, the notice's Windows path, run on this OS with stand-in children."""
 
-    def probe(self, how: str, program: Path | str, *args: str, before: str = "default") -> dict:
-        done = subprocess.run([sys.executable, "-I", "-c", WAIT_PROBE, str(SHIM), how, before, str(program), *args],
+    def probe(self, how: str, program: Path | str, *args: str, before: str = "default",
+              notice: Path = SHIM) -> dict:
+        # `-B`: loading the notice as a module must write no cache into the tree it is in (`-I`
+        # ignores PYTHONDONTWRITEBYTECODE, which test-ws.sh sets).
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", WAIT_PROBE, str(notice), how, before, str(program), *args],
                               capture_output=True, text=True, timeout=60, preexec_fn=default_signals)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout.splitlines()[-1])
+
+    def test_the_probe_writes_nothing_beside_the_notice_it_loads(self) -> None:
+        notice = self.write(self.root / "tree/scripts/ws/ws.py", SHIM.read_bytes())
+        self.assertEqual(self.probe("plain", self.exits(3), notice=notice)["rc"], 3)
+        self.assertEqual(sorted(p.name for p in notice.parent.iterdir()), ["ws.py"])
 
     def exits(self, code: int) -> Path:
         return self.write(self.root / f"exits-{code}", f"#!/bin/sh\nexit {code}\n", 0o755)
