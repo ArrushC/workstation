@@ -79,6 +79,12 @@
   - Before running a generated script, check the identity of each program it starts and the
     environment overrides it relies on. A syntax check (`bash -n`) proves nothing about what runs.
   - This holds for every delegated agent and reviewer.
+- **Mutation and negative tests stay isolated** (the owner's rule, 2026-12-21, after a stage 2.7
+  mutation that cleared a child's environment ran the host's real `python3` once, `-c pass`,
+  harmlessly; evidence, "Stage 2.7"): a mutation never removes isolation (a child's `PATH` or
+  environment, the world's directories) in a way that could start a real host program or
+  interpreter. Show an absence with a recorded tripwire or by checking `PATH`, never by running
+  without the world.
 - **Real `$HOME`:** agents never run `mise dot apply`, `wsa` or a bulk `mise bootstrap` against the
   real `$HOME` or host. Render into a scratch `$HOME` (`docs/claude/verification.md`) and hand real
   applies and sudo steps to the user.
