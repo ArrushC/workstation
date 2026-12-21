@@ -25,7 +25,7 @@ import termios
 import time
 import unittest
 
-from helpers import GIT, WS_CMD, Scratch, needs_binary
+from helpers import GIT, WS_CMD, Scratch, default_signals, needs_binary
 
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]|\r")
 
@@ -52,6 +52,9 @@ class Tty:
     def __init__(self, argv: list[str], cwd: str | None = None) -> None:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            # As a person's terminal starts a program: every signal at its default, whatever
+            # this run was started with (pty.fork, unlike subprocess, puts back nothing).
+            default_signals()
             if cwd:
                 os.chdir(cwd)
             os.execvp(argv[0], argv)

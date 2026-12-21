@@ -28,7 +28,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import REPO, TOOLS, UNSET, UNSET_PREFIXES, WS_BIN, Scratch, binary_names
+from helpers import REPO, TOOLS, UNSET, UNSET_PREFIXES, WS_BIN, Scratch, binary_names, default_signals
 
 SHIM = REPO / "scripts/ws/ws.py"
 UPDATE = "mise -C ~ run update"
@@ -174,13 +174,33 @@ class Shim(Scratch):
     def test_a_pointer_ended_by_a_signal_ends_it_the_same_way(self) -> None:
         # This process becomes the pointer (exec): ended by a signal, it ends by that signal,
         # as the pointer started directly does (a shell reports 128 plus its number). Until
-        # stage 2.8a the Python outlived the binary and exited with 128 plus the number.
+        # stage 2.8a the Python outlived the binary and exited with 128 plus the number. Both
+        # are started with every signal at its default (helpers.default_signals), whatever this
+        # run was started with: CI's lint job starts the suite with SIGINT ignored, and then the
+        # stand-in survives its own `kill -INT` (the next test).
         for name in ("TERM", "KILL", "HUP", "INT", "PIPE"):
-            self.write(self.pointer, f"#!/bin/sh\nkill -{name} $$\nexit 9\n", 0o755)
-            shim, direct = self.shim(["status"]), self.run_it([str(self.pointer), "status"])
-            number = getattr(signal, f"SIG{name}")
-            self.assertEqual((shim.returncode, shim.stdout, shim.stderr), (-number, b"", NOTICE), name)
-            self.assertEqual((direct.returncode, direct.stdout, direct.stderr), (-number, b"", b""), name)
+            with self.subTest(name=name):
+                self.write(self.pointer, f"#!/bin/sh\nkill -{name} $$\nexit 9\n", 0o755)
+                shim = self.run_it([sys.executable, str(SHIM), "status"], preexec_fn=default_signals)
+                direct = self.run_it([str(self.pointer), "status"], preexec_fn=default_signals)
+                number = getattr(signal, f"SIG{name}")
+                self.assertEqual((direct.returncode, direct.stdout, direct.stderr), (-number, b"", b""), name)
+                self.assertEqual((shim.returncode, shim.stdout, shim.stderr),
+                                 (direct.returncode, direct.stdout, NOTICE + direct.stderr), name)
+
+    @unittest.skipIf(os.name == "nt", "signals")
+    def test_an_interrupt_ignored_by_whoever_started_it_stays_ignored(self) -> None:
+        # Started with SIGINT ignored (a background job, as in CI's lint job), the notice leaves
+        # it ignored into the pointer, as starting the pointer directly would: the stand-in
+        # survives its own `kill -INT` and exits 9, both ways. The notice never un-ignores an
+        # interrupt. (CI's first run of this branch found the previous test assuming SIGINT was
+        # not ignored, which is how this case came to light.)
+        self.write(self.pointer, "#!/bin/sh\nkill -INT $$\nexit 9\n", 0o755)
+        ignoring = lambda: default_signals(ignored=(signal.SIGINT,))  # noqa: E731
+        shim = self.run_it([sys.executable, str(SHIM), "status"], preexec_fn=ignoring)
+        direct = self.run_it([str(self.pointer), "status"], preexec_fn=ignoring)
+        self.assertEqual((direct.returncode, direct.stdout, direct.stderr), (9, b"", b""))
+        self.assertEqual((shim.returncode, shim.stdout, shim.stderr), (9, b"", NOTICE))
 
     @unittest.skipIf(os.name == "nt", "exec")
     def test_this_process_becomes_the_pointer(self) -> None:
@@ -310,7 +330,7 @@ class Shim(Scratch):
                 # (A test run started in the background has the interrupt ignored, and what is
                 # ignored stays ignored in every program started from it: put back for this one.)
                 p = subprocess.Popen(command, env={**self.env, **env}, start_new_session=True, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                                     stderr=subprocess.PIPE, preexec_fn=default_signals)
                 try:
                     deadline = time.monotonic() + 30
                     while not (started.exists() and started.read_text().strip()) and time.monotonic() < deadline:
@@ -341,7 +361,7 @@ class Shim(Scratch):
             masks = {}
             for side, command in (("shim", [sys.executable, str(SHIM), "status"]), ("direct", [str(self.pointer), "status"])):
                 told.unlink(missing_ok=True)
-                done = self.run_it(command, preexec_fn=lambda: signal.signal(signal.SIGINT, interrupt))
+                done = self.run_it(command, preexec_fn=lambda: default_signals(ignored=(signal.SIGINT,) if interrupt == signal.SIG_IGN else ()))
                 self.assertEqual(done.returncode, 0, done.stderr)
                 masks[side] = told.read_text()
             self.assertEqual(masks["shim"], masks["direct"], interrupt)
@@ -455,6 +475,8 @@ spec.loader.exec_module(notice)
 how, before, program, args = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
 handler = {"default": signal.default_int_handler, "ignored": signal.SIG_IGN}[before]
 signal.signal(signal.SIGINT, handler)
+# What plays SIGBREAK starts at its default here, whatever this probe was started with.
+signal.signal(signal.SIGUSR1, signal.SIG_DFL)
 names = {name: getattr(signal, name) for name in dir(signal) if not name.startswith("_")}
 names["SIGBREAK"] = signal.SIGUSR1
 notice.signal = types.SimpleNamespace(**names)
@@ -517,7 +539,7 @@ class WindowsWait(Scratch):
 
     def probe(self, how: str, program: Path | str, *args: str, before: str = "default") -> dict:
         done = subprocess.run([sys.executable, "-I", "-c", WAIT_PROBE, str(SHIM), how, before, str(program), *args],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=60, preexec_fn=default_signals)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout.splitlines()[-1])
 
@@ -691,7 +713,7 @@ esac''')
             for f in (started, finished):
                 f.unlink(missing_ok=True)
             p = subprocess.Popen(command, env=self.env, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 stdin=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                                 stdin=subprocess.DEVNULL, preexec_fn=default_signals)
             try:
                 deadline = time.monotonic() + 30
                 while not started.exists() and time.monotonic() < deadline:

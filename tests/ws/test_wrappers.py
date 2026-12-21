@@ -24,7 +24,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from helpers import REPO, TESTS, WS_BIN, Scratch, binary_names
+from helpers import REPO, TESTS, WS_BIN, Scratch, binary_names, default_signals
 
 # The one line ws.py writes for each command of a stale shell (stage 2.8a).
 NOTICE = "ws: this shell's ws is from before an update: open a new shell (or exec $SHELL) to get the current one\n"
@@ -105,6 +105,7 @@ class Wrappers(Scratch):
         marker = self.root / "ran"
         pid, fd = pty.fork()
         if pid == 0:
+            default_signals()   # as a terminal starts a shell, whatever this run was started with
             os.execvp("bash", ["bash", "--norc", "--noprofile", "-c",
                                f"source '{self.script('bash')}'; ws insert \"touch '{marker}'\""])
         out = b""

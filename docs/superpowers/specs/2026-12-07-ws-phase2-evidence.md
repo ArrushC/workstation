@@ -11152,6 +11152,32 @@ Verification after the second pass (from a scratch working directory but the lin
 | `git diff --stat origin/main --` over the release inputs, `crates/ws/tests/fixtures`, the pin | empty |
 | the released 0.2.0 `check-repo` on a `git archive` export of the final head (`env -i`, scratch `HOME`, empty `PATH`) | "ws 0.2.0 can operate" |
 
+#### CI's first run on #261
+
+At `e38fb3b0` every check passed but lint's `invariants` job, where `scripts/test-ws.sh` failed
+one test: `test_shim.Shim.test_a_pointer_ended_by_a_signal_ends_it_the_same_way`, for `INT`
+(`(9, b'', notice) != (-2, b'', notice)`). The cause was the test, not the notice: that job starts
+the suite with SIGINT ignored (a background start); Python keeps an ignored SIGINT ignored, the
+notice deliberately leaves it so (`ws.py:67`), and the stand-in survived its own `kill -INT $$` and
+exited 9, exactly as the stand-in started directly would; the test had hard-coded -2 for an
+interrupt it assumed was not ignored. Reproduced here before the fix by starting
+`WS_BIN=… scripts/test-ws.sh` from a launcher that sets SIGINT to ignored and execs it, from a
+scratch working directory: the same one failure. **Fixed (tests only):** `helpers.default_signals`
+puts every signal a test sends or asserts (INT, QUIT, TERM, HUP, PIPE, XFSZ, USR1, USR2, ALRM, TSTP,
+TTIN, TTOU) at its default in a child about to exec, then ignores what a case asks for. Both
+sides of the signal test start that way and the notice's result is held to the direct run's; a new
+case, `test_an_interrupt_ignored_by_whoever_started_it_stays_ignored`, starts both with SIGINT
+ignored: each exits 9, so the notice never un-ignores an interrupt. Checked for the same
+assumption and given the same start: the interrupt tests through stand-ins and through the real
+binaries, the dispositions test (now deterministic for every signal, not SIGINT alone), the
+Windows-wait probe (its stand-in SIGBREAK, SIGUSR1, now set to the default inside the probe too),
+and the three children made by `pty.fork` (the pickers' terminal, bash's editable line, `ws apply`
+end to end), which inherited whatever the run had ignored (SIGPIPE always: Python ignores it, and
+`pty.fork` puts back nothing). After the fix, from a scratch working directory: `test-ws.sh`
+started with SIGINT ignored, `PASS: ws: 96 tests (10 skipped)`, and with the binary, both releases
+and pwsh given, `96 tests (0 skipped)`; normally, `96 tests (10 skipped)`; `ws-suites.sh`
+`Ran 96 tests (0 skipped)`, `test-config-nu: 56 passed, 0 failed`.
+
 ### The lead's Windows exercise of the notice (2026-12-21)
 
 Agent-operated by the lead, scratch only, on the Windows host: Windows' mise Python 3.14 run with

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import sys
 import tempfile
@@ -77,6 +78,24 @@ def binary_names() -> list[str]:
     """Every word the binary takes as a command or a route (crates/ws/src/cli.rs `NATIVE`,
     `OWN` and `ROUTES`)."""
     return [word for const in ("NATIVE", "OWN", "ROUTES") for word in rust_list("crates/ws/src/cli.rs", const)]
+
+
+# The signals a test may send, or whose handling it asserts, by name (some are not on every OS).
+SIGNALS = tuple(getattr(signal, name) for name in ("SIGINT", "SIGQUIT", "SIGTERM", "SIGHUP", "SIGPIPE", "SIGXFSZ",
+                                                   "SIGUSR1", "SIGUSR2", "SIGALRM", "SIGTSTP", "SIGTTIN", "SIGTTOU")
+                if hasattr(signal, name))
+
+
+def default_signals(ignored: tuple[int, ...] = ()) -> None:
+    """In a child about to exec (a `preexec_fn`, or after `pty.fork`): every signal in SIGNALS
+    at its default, as a person's terminal gives a program, whatever the suite was started with
+    (a run started in the background, as CI's lint job is, has SIGINT ignored, and Python ignores
+    SIGPIPE for itself), then `ignored` ignored, for a case that asks for it. What is ignored at
+    exec stays ignored in the program; a handler does not."""
+    for number in SIGNALS:
+        signal.signal(number, signal.SIG_DFL)
+    for number in ignored:
+        signal.signal(number, signal.SIG_IGN)
 
 
 class Scratch(unittest.TestCase):
