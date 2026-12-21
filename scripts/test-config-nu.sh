@@ -8,14 +8,47 @@
 # shellcheck disable=SC2016,SC2088  # nu code in single quotes; ~/... are mise target strings
 set -u
 
+# isolate: what of the caller's could lead nu, the stand-ins or the binary out of the scratch
+# directory below, or into a session of the caller's, is removed: where ws keeps its state and
+# reads its preferences (WS_*, XDG_*: with them unset both are under the scratch home), where nu
+# keeps its own files, the multiplexer, terminal or editor the caller is in, a pager, a startup
+# file (ZDOTDIR, BASH_ENV, ENV), CDPATH, this script's own knobs, exported functions. Every name
+# the Python suite removes (tests/ws/helpers.py UNSET and UNSET_PREFIXES) is among them: the
+# isolation check below gives it one of each, read from that file, and none may reach nu. Kept:
+# WS_BIN, the binary to test, and TMPDIR, where the scratch directory is made (then pointed
+# inside it).
+isolate() {
+  local v f
+  for v in "${!WS_@}" "${!XDG_@}" "${!HC_@}" "${!ZELLIJ@}" "${!RESTIC_@}" "${!PC_@}" "${!RR_@}" "${!_RR_@}" \
+    "${!PUEUE_@}" "${!LESS@}" "${!BAT_@}" "${!GLOW_@}" "${!MISE_WHICH_@}"; do
+    [ "$v" = WS_BIN ] || unset "$v"
+  done
+  unset _ZO_DATA_DIR WEZTERM_PANE WT_SESSION PROJECT_ROOT EDITOR VISUAL LD_LIBRARY_PATH LD_PRELOAD \
+    FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE FZF_DEFAULT_COMMAND PAGER MANPAGER GIT_PAGER SYSTEMD_PAGER \
+    BATPIPE GLAMOUR_STYLE BASH_ENV ENV CDPATH ZDOTDIR PYTHONPATH PYTHONHOME PYTHONSTARTUP \
+    NU_PRELUDE MISE_BOOTSTRAP_RC
+  while read -r _ _ f; do unset -f "$f"; done < <(declare -Fx)
+}
+isolate
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if ! command -v nu >/dev/null 2>&1; then
-  echo "nu not installed: skipped (CI's templates job installs the pinned nu)"
+# nu and the interpreter are found on PATH, but only the programs themselves: never mise or one
+# of its shims, which would start the real mise against the real home.
+not_mise() {
+  case $1 in */shims/*) return 1 ;; esac
+  case $(readlink -f -- "$1" 2>/dev/null) in '' | */mise | */shims/*) return 1 ;; esac
+}
+NU="$(command -v nu 2>/dev/null)"
+if [ -z "$NU" ] || ! not_mise "$NU"; then
+  echo "nu not installed (or only as mise's shim): skipped (CI's templates job installs the pinned nu)"
   exit 0
 fi
-NU="$(command -v nu)"
 T="$(mktemp -d)" || exit 1
 trap 'rm -rf "$T"' EXIT
+# The scratch directory's own temporary and runtime directories: config.nu's mktemp, the binary's
+# temporary directories and anything that looks for a runtime directory find them there.
+mkdir "$T/tmp" && mkdir -m 700 "$T/run" || exit 1
+export TMPDIR="$T/tmp" XDG_RUNTIME_DIR="$T/run"
 BIN="$T/bin"
 HOMEDIR="$T/home"
 CFG="$T/config.nu"
@@ -23,6 +56,8 @@ LOG="$T/calls.log"
 mkdir -p "$BIN" "$HOMEDIR/.ssh"
 pass=0
 fail=0
+OUT='' # what the last run_nu printed, and its exit status
+RC=0
 
 # The template's only tera tags are in its header comment.
 sed 's/{{[^}]*}}//g' "$ROOT/dotfiles/windows/AppData/Roaming/nushell/config.nu.tera" >"$CFG"
@@ -116,6 +151,34 @@ is() { [ "$RC" -eq 0 ] && [ "$OUT" = "$1" ]; }
 
 echo "test-config-nu: $CFG"
 
+echo "-- isolation"
+# One of each name the Python suite removes, and of each of its prefixes (read from
+# tests/ws/helpers.py, so that a name added there is held here too), and this script's own, each
+# set to a canary in a subshell that then isolates itself as above: no canary reaches nu.
+HELPERS="$ROOT/tests/ws/helpers.py"
+names_in() { grep -o '"[A-Za-z_][A-Za-z0-9_]*"' | tr -d '"'; }
+N_UNSET=$(sed -n '/^UNSET = (/,/)$/p' "$HELPERS" | names_in | wc -l)
+N_PREFIXES=$(sed -n 's/^UNSET_PREFIXES = (\(.*\))$/\1/p' "$HELPERS" | names_in | wc -l)
+{
+  sed -n '/^UNSET = (/,/)$/p' "$HELPERS" | names_in
+  sed -n 's/^UNSET_PREFIXES = (\(.*\))$/\1/p' "$HELPERS" | names_in | sed 's/$/CANARY/'
+  printf '%s\n' WS_STATE_DIR WS_CONFIG_DIR XDG_STATE_HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR \
+    HC_TERMINAL_SOCKET HC_SCOPE ZDOTDIR NU_PRELUDE MISE_WHICH_OUT MISE_BOOTSTRAP_RC
+} | sort -u >"$T/canaries"
+LEAKED="$(
+  while IFS= read -r n; do export "$n=s28canary-$n"; done <"$T/canaries"
+  isolate
+  run_nu '$env | transpose name value | where {|r| ($r.value | describe) == "string" and ($r.value | str starts-with "s28canary-") } | get name | str join ","'
+  printf '%s|%s' "$RC" "$OUT"
+)"
+OUT="nu's status and the names that reached it: $LEAKED" # what a failure prints
+check "a canary for each of the Python suite's $N_UNSET names and $N_PREFIXES prefixes, and for this script's own, is removed before nu starts" \
+  bash -c '[ "$1" -ge 30 ] && [ "$2" -ge 5 ] && [ "$3" = "0|" ]' _ "$N_UNSET" "$N_PREFIXES" "$LEAKED"
+run_nu '$env | columns | where {|c| (($c | str starts-with "XDG_") and $c != "XDG_RUNTIME_DIR") or ($c | str starts-with "HC_") or ($c | str starts-with "ZELLIJ") or (($c | str starts-with "WS_") and $c != "WS_BIN") or ($c in [ZDOTDIR CDPATH BASH_ENV NU_PRELUDE]) } | str join ","'
+check "...and none of this caller's own of those kinds reaches nu" is ""
+run_nu '[$env.TMPDIR $env.XDG_RUNTIME_DIR] | str join ","'
+check "nu and the binary get the scratch directory's temporary and runtime directories" is "$T/tmp,$T/run"
+
 echo "-- completion"
 run_nu 'do $env.config.completions.external.completer ["gco" "ma"] | get value.0'
 check "an alias completes as its whole expansion (gco ma -> git checkout ma)" is "git nushell git checkout ma"
@@ -143,7 +206,7 @@ check "...and mise was asked for no interpreter" bash -c '! grep -q "which pytho
 echo "-- ws (this PC's active ws: the ws binary when WS_BIN names one, else a stand-in)"
 WSPY=""
 for p in wpy python3; do
-  if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import tomllib' 2>/dev/null; then
+  if command -v "$p" >/dev/null 2>&1 && not_mise "$(command -v "$p")" && "$p" -c 'import tomllib' 2>/dev/null; then
     WSPY="$(command -v "$p")"
     break
   fi
@@ -277,7 +340,7 @@ if [ -n "$WSPY" ]; then
     check "...and ws removes its WS_OUT file even then" cmp -s "$T/ws-out.before" "$T/ws-out.after"
     mv "$T/status.h.json" "$T/status.json"
   else
-    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands, the 6 of what completion offers and the 2 of the cheatsheet are skipped; CI's ws-ci job runs them)"
+    echo "  (no ws binary (WS_BIN): the 11 checks of the dotfile commands, the 6 of what completion offers, the 2 of the cheatsheet and the 2 of an open that is refused are skipped; CI's ws-ci job runs them)"
   fi
   check "none of it asked mise for an interpreter (the copy is started by its path)" bash -c '! grep -q "which python" "$1"' _ "$LOG"
   check "the wrapper names the copy by its path" grep -qF '$env.LOCALAPPDATA | path join workstation bin ws.exe' "$ROOT/dotfiles/windows/AppData/Roaming/nushell/config.nu.tera"
