@@ -2747,15 +2747,17 @@ check_ws() {
       "$PY" - <<'PY' 2>&1
 import ast, pathlib, re, sys
 bad = []
-ws, tests = pathlib.Path("scripts/ws"), pathlib.Path("scripts/ws/tests")
+ws, tests = pathlib.Path("scripts/ws"), pathlib.Path("tests/ws")
 # The test suite's own Python (the harness: decision 5 of the phase 2 plan) compiles.
 for p in sorted(tests.rglob("*.py")):
     try:
         compile(p.read_text(encoding="utf-8"), str(p), "exec")
     except SyntaxError as e:
         bad.append(f"{p}: {e}")
+if not any(tests.glob("test_*.py")):
+    bad.append(f"{tests}: no test_*.py: the suite is not where test-ws.sh and ws-suites.sh run it")
 # scripts/ws holds no Python but the notice: no package behind it, no module beside it.
-others = sorted(str(p) for p in ws.rglob("*.py") if p != ws / "ws.py" and tests not in p.parents)
+others = sorted(str(p) for p in ws.rglob("*.py") if p != ws / "ws.py")
 if others:
     bad.append("scripts/ws holds Python besides the notice ws.py: " + ", ".join(others))
 shim = ws / "ws.py"
@@ -2875,8 +2877,8 @@ PY
   # The notice has no list to hold (the Python above: it names no command or route), and the
   # suite holds that it hands every one of them on whole (test_shim.py).
   for f in zsh bash bash-completion zsh-completion nu ps1; do
-    [ -s "scripts/ws/tests/old_wrappers/$f" ] || {
-      bad "scripts/ws/tests/old_wrappers/$f is missing: the wrappers as they were before stage 9.1 are what the notice is tested with"
+    [ -s "tests/ws/old_wrappers/$f" ] || {
+      bad "tests/ws/old_wrappers/$f is missing: the wrappers as they were before stage 9.1 are what the notice is tested with"
       errs=$((errs + 1))
     }
   done

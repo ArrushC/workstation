@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-WS = Path(__file__).resolve().parent.parent
-REPO = WS.parent.parent
+REPO = Path(__file__).resolve().parent.parent.parent
+WS = REPO / "scripts" / "ws"
 
 # How a test runs ws as a program: the binary WS_BIN names (ws-ci.yml gives it the one it has
 # just built, through scripts/ws-suites.sh). Without it every test that runs ws is skipped and

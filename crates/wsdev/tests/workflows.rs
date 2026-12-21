@@ -137,6 +137,7 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
         "config*.toml",
         "tasks/**",
         "scripts/ws/**",
+        "tests/ws/**",
         "dotfiles/zshrc.tera",
         "dotfiles/bashrc.tera",
         "dotfiles/local/bin/**",

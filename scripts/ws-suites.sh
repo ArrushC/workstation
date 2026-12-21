@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ws-suites.sh: the Python suite (scripts/ws/tests) and Nushell's ws (scripts/test-config-nu.sh)
+# ws-suites.sh: the Python suite (tests/ws) and Nushell's ws (scripts/test-config-nu.sh)
 # through one ws binary, with nothing skipped. ws-ci.yml runs it with the binary it has just
 # built. Lint's own runs of the two suites have no binary and skip, counted, the tests that
 # run a dotfile command; here a skip of any kind is a failure, because this is the one place
@@ -43,7 +43,7 @@ suite() {
   fi
 }
 
-python_suite() { (cd "$ROOT/scripts/ws/tests" && python run_parallel.py); }
+python_suite() { (cd "$ROOT/tests/ws" && python run_parallel.py); }
 nu_suite() { bash "$ROOT/scripts/test-config-nu.sh"; }
 
 if [ -n "${WS_SUITE_PYTHON:-}" ]; then

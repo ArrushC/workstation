@@ -3,8 +3,8 @@ name: ws-ci
 # lint.yml covers everything else and does not build Rust; its scope map (scripts/ci-scope.sh)
 # gives these paths no job of its own. scripts/ws/** is here because the Rust tests read the
 # notice that is left of the Python (scripts/ws/ws.py: tests/cli.rs) and copy it into their
-# worlds, and because the Python suite runs here through the binary. Installing the released
-# binary is ws-compat.yml's job, on every pull request.
+# worlds, and tests/ws/** (and scripts/ws/**) because the Python suite runs here through the
+# binary. Installing the released binary is ws-compat.yml's job, on every pull request.
 on:
   pull_request:
     paths:
@@ -16,6 +16,7 @@ on:
       - '.github/workflows/ws-*.yml'
       - 'clippy.toml'
       - 'scripts/ws/**'
+      - 'tests/ws/**'
       # What the suite reads of the checkout itself: `the_real_checkout_passes` and its
       # pinned twin hold the gate to the real tree, so a change to any of these is a change
       # to what they test. (The first pin merged without this list and broke a test unseen.)
@@ -43,6 +44,7 @@ on:
       - '.github/workflows/ws-*.yml'
       - 'clippy.toml'
       - 'scripts/ws/**'
+      - 'tests/ws/**'
       # What the suite reads of the checkout itself: `the_real_checkout_passes` and its
       # pinned twin hold the gate to the real tree, so a change to any of these is a change
       # to what they test. (The first pin merged without this list and broke a test unseen.)
@@ -141,7 +143,7 @@ jobs:
         run: |
           WS_RELEASED_0119="$WS_0119_RELEASED" WS_RACE_REFERENCE_BIN="$WS_0119_RELEASED" \
             cargo test --locked -p ws --no-fail-fast --test registry_lock --test registry_race_reference -- --nocapture
-      # Two released binaries for the notice's tests (scripts/ws/tests/test_shim.py), each
+      # Two released binaries for the notice's tests (tests/ws/test_shim.py), each
       # checked here against its archive's SHA-256 as released (the test checks the
       # executable's): 0.2.0, the pinned one, and 0.1.18, the last release that forwards a
       # command (`resume`) to the Python, which the notice must refuse once and send nowhere.

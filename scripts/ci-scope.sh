@@ -58,6 +58,8 @@ classify() {
 
   # ws itself: the palette and reconcile (config.nu's tests, the dotfiles hooks).
   scripts/ws/* | scripts/test-ws.sh) need ws templates windows ;;
+  # ws's Python suite (stage 2.8a: moved here from scripts/ws/tests): only test-ws.sh runs it.
+  tests/ws/*) need ws ;;
 
   scripts/tool-env.py | scripts/test-tool-env.py | scripts/test-tool-env-real.py | environments/*) need tool_env ;;
 

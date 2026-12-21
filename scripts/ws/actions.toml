@@ -2,7 +2,8 @@
 # and `wsh` (the cheatsheet, `ws help`), in every shell on both OSes. The palette adds the
 # checkout's mise tasks and the current project's tasks to these; a curated entry with
 # `task = "<name>"` replaces that task's discovered one. ASCII only: PowerShell 5.1
-# consoles print the help. Checked by scripts/ws/tests (ids, kinds, one way to run each).
+# consoles print the help. Checked by crates/ws/tests/catalog.rs (ids, kinds, one way to
+# run each).
 #
 # Fields of an [[action]]:
 #   id        unique and stable: the palette hands back only this, never the text it shows

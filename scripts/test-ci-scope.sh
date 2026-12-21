@@ -66,7 +66,8 @@ expect "ws templates windows" "dotfiles/windows/Documents/PowerShell/Microsoft.P
 
 # ws, tool-env, the templates job's own scripts, the shared shell library.
 expect "ws templates windows" "scripts/ws/ws.py"
-expect "ws templates windows" "scripts/ws/tests/test_commands.py scripts/test-ws.sh"
+expect "ws templates windows" "tests/ws/test_commands.py scripts/test-ws.sh"
+expect "ws" "tests/ws/test_shim.py tests/ws/old_wrappers/zsh tests/ws/pyrightconfig.json"
 expect "" "scripts/ws-bench.sh scripts/ws-bench-report.py scripts/test-ws-bench.sh scripts/test-ws-suites.sh"
 expect "templates windows" "scripts/lib/lint-root.sh"
 expect "tool_env" "scripts/tool-env.py"
