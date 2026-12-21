@@ -193,6 +193,29 @@ jobs:
           # Fails on a failing suite and on any skip (scripts/test-ws-suites.sh holds it to that).
           bash scripts/ws-suites.sh
 
+  # The notice (scripts/ws/ws.py) on the oldest Python a shell from before stage 9.1 may find
+  # for it: EL8's platform-python (3.6), in an almalinux:8 container, in front of the released
+  # 0.2.0 (its archive and executable checked here as released). The Python suite above runs
+  # it on 3.13; this runs tests/ws/notice-smoke.sh, which needs only bash and that Python. The
+  # checkout and the release are mounted read-only: the container writes nothing of the runner's.
+  notice-on-python-3-6:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: The notice on EL8's Python 3.6, in front of the released ws 0.2.0
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/ArrushC/workstation/releases/download/ws-v0.2.0/ws-0.2.0-x86_64-unknown-linux-musl.tar.gz" -o "$RUNNER_TEMP/ws-0.2.0.tar.gz"
+          echo "4c551424b8c032a16dfeb5ab59d0b908e3bd7cda631ad0ab3a4c05792156b067  $RUNNER_TEMP/ws-0.2.0.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/ws-0.2.0"
+          tar -xzf "$RUNNER_TEMP/ws-0.2.0.tar.gz" -C "$RUNNER_TEMP/ws-0.2.0"
+          echo "953a53a4494157f270662e8c32e2e7c3233dd358679229c3f0eb95990fc19d51  $RUNNER_TEMP/ws-0.2.0/ws" | sha256sum -c -
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-0.2.0:/rel:ro" almalinux:8 bash -c '
+            set -euo pipefail
+            /usr/libexec/platform-python --version 2>&1 | grep -E "^Python 3\.6\."
+            bash /src/tests/ws/notice-smoke.sh /usr/libexec/platform-python /rel/ws /src/scripts/ws/ws.py
+          '
+
   # A change to the ws program's sources must raise its version above the highest release
   # (crates/wsdev/src/release.rs). The first log line names the tag it compared against.
   version-rule:

@@ -496,9 +496,11 @@ fn no_form_of_open_reaches_a_python() {
             seen.err
         );
     }
-    // It is one of the binary's own commands, which a shell still running `ws.py` hands
-    // to the binary (the bridge's `core.PORTED`, held to `NATIVE` by
-    // `scripts/lib/ws-ported.sh`). From 0.2.0 the binary forwards nothing.
+    // It is one of the binary's own commands. A shell still running `ws.py` reaches the
+    // binary with it like with every other word: from stage 2.8a that file is the notice,
+    // which hands each invocation on whole (`tests/ws/test_shim.py`; until then the bridge's
+    // `core.PORTED`, held to `NATIVE` by the deleted `scripts/lib/ws-ported.sh`). From 0.2.0
+    // the binary forwards nothing.
     assert!(ws::cli::NATIVE.contains(&"open"));
 }
 
