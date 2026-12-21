@@ -10527,3 +10527,191 @@ Verification (Linux, this tree):
 | `bash scripts/test-config-nu.sh` | not run here: "nu not installed: skipped (CI's templates job installs the pinned nu)" |
 | `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 89 tests (8 skipped)` (PowerShell is not installed here) |
 | `git diff --stat bebcaa0d -- crates/ws/src crates/ws/build.rs crates/ws/Cargo.toml Cargo.lock`; `git diff --stat origin/main -- crates/ws/tests/fixtures scripts/ws/ws.py scripts/ws/wslib config.toml mise.lock mise.linux.lock locks` | both empty |
+
+## Stage 2.7: accepted, released, pinned, deployed and accepted on the hosts (2026-12-20 to 21)
+
+The owner accepted #258 at `bebcaa0d`, subject to the interpreter-tripwire test. With that test
+and the reviewer's second- and third-pass corrections in, all checks passed and the reviewer
+reported "No unresolved findings". The owner had approved the merge and the automatic
+publication on that condition. The owner then accepted the implementation, the regression tests,
+the independent review and the release's verification, and approved the pin (#259) and the
+deployment. The owner's rule from this stage: future mutation tests must not deliberately remove
+isolation in a way that could invoke a real host interpreter (`CLAUDE.md`, working rules). The
+incident record of the stage 2.7 mutation (above, "second pass", item A) is kept as it is.
+
+### #258 merged; `ws-v0.2.0` released
+
+#258 was merged at its verified head `faa44d07` as `d9348ab1` (a merge commit). `main`'s tree is
+`faa44d07`'s, and its change from `6347dc0e` is exactly #258's diff. On `main` every run passed:
+`lint`, `ws-ci`, `ws-compat` and `ws-release`. The `ws-release` jobs were plan, test on both
+systems, build on both, `smoke-linux`, `smoke-windows`, publish and pin.
+
+| | |
+|---|---|
+| Tag and target | `ws-v0.2.0`, naming `d9348ab1` |
+| Release | immutable; not a draft or a prerelease; published 2026-12-20T23:08:42Z |
+| Assets (SHA-256, equal to the release API's digests) | `ws-0.2.0-x86_64-unknown-linux-musl.tar.gz` `4c551424b8c032a16dfeb5ab59d0b908e3bd7cda631ad0ab3a4c05792156b067` (asset 912965937); `ws-0.2.0-x86_64-pc-windows-msvc.zip` `59a58b435dde40525ed615bb38642651a59ae9663581008e7d42987afae475a4` (asset 912965938) |
+| Attestations | both assets verify against `.github/workflows/ws-release.yml`, `refs/heads/main` and `d9348ab1`; the control against the commit before on `main` (`6347dc0e`) fails for both ("expected SourceRepositoryDigest to be 6347dc0e…, got d9348ab1") |
+| Archives | `ws` alone (static-pie ELF); `ws.exe` alone (PE32+) |
+| Executables (SHA-256) | Linux `953a53a4494157f270662e8c32e2e7c3233dd358679229c3f0eb95990fc19d51`; Windows `2bb935773e151857ae0d5fb8f521c4e49af728db593e375e1952db4b78a11d74` |
+| Identity | `ws 0.2.0 (d9348ab14453)`: run here (Linux, `env -i`, a scratch home); the release's smoke runs printed the same on AlmaLinux 8, AlmaLinux 9 and Windows; the commit is in both executables |
+| Content | no `WS_DEBUG_` and no `WS_PYTHON` in either; `WS_FORWARD_SCRIPT` (the catalogue's location) and `workspaces.lock` in both |
+| Gates on `main`'s tree (`d9348ab1`, still pinned to 0.1.20) | released 0.2.0: "can operate"; released 0.1.20: "can operate" |
+
+### The pin (#259) and `main` after it
+
+#259 (`e9dc7844` on `d9348ab1`, by the release automation) changes three files:
+- the pin in `config.toml` (0.1.20 to 0.2.0);
+- the two `mise.lock` entries, whose checksums are the assets' digests and whose `url_api` names
+  assets 912965937 (Linux) and 912965938 (Windows);
+- the generated inventory line in `dotfiles/claude/CLAUDE.md`.
+
+On a plain export of its tree the released 0.2.0 said "can operate". The released 0.1.20 refused it
+(exit 1, "ws 0.1.20 is older than this checkout's pin 0.2.0: run mise -C ~ run update"). Every
+check passed.
+
+#259 was merged on the owner's approval, at `e9dc7844`, as `131dec61`. Checked on `main`:
+
+| | |
+|---|---|
+| The exact approved change | `main`'s tree is `e9dc7844`'s; its change from `d9348ab1` is #259's three-file diff, byte for byte |
+| Declared and pinned | `crates/ws/Cargo.toml` 0.2.0; `config.toml`'s pin 0.2.0 |
+| Checksums and provenance | both `mise.lock` checksums equal the assets' digests; both attestations verify again |
+| Released 0.2.0 on `main` | exit 0, "ws 0.2.0 can operate" |
+| Released 0.1.20 on `main` | exit 1, "ws 0.1.20 is older than this checkout's pin 0.2.0: run mise -C ~ run update" |
+| Post-merge CI | `lint`, `disk-budget`, `ws-compat`, `ws-ci` passed |
+
+### Deployed: WSL, RHEL, Windows, one at a time (2026-12-21)
+
+**The procedure on each host:**
+- the established read-only preflight immediately before the update, compared with the host's
+  last verified state;
+- the established update, whose own guard repeats the preflight's essentials;
+- every post-deployment check.
+
+None of the three hosts showed configuration drift.
+
+**WSL** (update 00:41:00Z to 00:41:41Z, exit 0):
+- **Preflight, twice:** identical to its state after 0.1.20, apart from the shell history.
+  - active 0.1.20, tree `5417459b`;
+  - its two local changes equal to their backup;
+  - 55 entries up to date; 3 backup sets;
+  - registry `4b0cb835…`, data fingerprint `401f515d…`;
+  - no lock file, nothing in flight, no mise process.
+  - No incoming file touches the local changes. WSL had no `~/.config/winc` before.
+- **The update:**
+  - it fast-forwarded `5417459b..131dec61`;
+  - the pre-apply backup found "nothing to back up (110 managed file(s) checked …)";
+  - the apply copied `~/.claude/CLAUDE.md` and rendered the Winc template to
+    `~/.config/winc/config.json`, as the owner approved for WSL's ordinary update;
+  - "dotfile baselines updated (2)";
+  - activation: "now names ws 0.2.0".
+- **After:**
+  - active `ws 0.2.0 (d9348ab14453)`, `953a53a4…`, the release's;
+  - `check-repo` on the live tree "can operate";
+  - `ws --help`, `open --help`, `resume --help` exit 0 (17, 24, 15 lines) from an empty scratch
+    environment; a trace shows only `ws` started;
+  - the Winc file 0644, 222 bytes, `fbee8b5c…` (the render verified for #256), its entry
+    applied;
+  - 56 entries up to date (48 files, 8 edits);
+  - local changes as before;
+  - registry, data, backup sets and `config.local.toml` unchanged; no lock file.
+  - The preflight after differs from the one before only in the version, pin, tree and the new
+    Winc entry.
+
+**RHEL** (the established durable procedure):
+- **The method:** a new private directory on the host (0700) held the scripts, checked by
+  SHA-256 there. The preflight was written there and fetched in 900-byte pieces, each file
+  checked against the host's SHA-256. The update was started detached (`nohup setsid`) at
+  00:43:28Z, its output and exit status written there.
+- **Preflight:** identical to its state after 0.1.20's retry, apart from `origin/main`.
+- **The update:** exit 0 (log 27,814 bytes, `844dd0ae…`).
+  - it fast-forwarded `31df608..131dec6`;
+  - nothing to back up (110 checked);
+  - `~/.claude/CLAUDE.md` copied; one baseline updated;
+  - "now names ws 0.2.0";
+  - every final-hook task reported;
+  - the one warning was the known one, Polars on this processor.
+- **After:**
+  - the release's `953a53a4…`; `check-repo` "can operate";
+  - the help forms native, a trace showing only `ws` started;
+  - the Winc file unchanged (0644, `fbee8b5c…`); 56 entries up to date;
+  - the untracked Winc original and its backup preserved;
+  - registry `261f3827…`, data `5ee06cd0…`, the 5 backup sets and `config.local.toml`
+    unchanged; no lock file;
+  - the recovery evidence and the 0.1.20 retry record intact.
+
+**Windows** (update 00:45:51Z to 00:47:20Z, exit 0):
+- **Preflight:** identical to its state after the 2.6d controlled re-run, apart from its own
+  process and `origin/main`.
+- **The update:**
+  - it fast-forwarded `31df608c..131dec61`;
+  - the hook's usual `mise ERROR … 0.2.0 not installed` came before it installed the pin;
+  - nothing to back up (120 checked);
+  - `~/.claude/CLAUDE.md` copied; one baseline updated;
+  - "now names ws 0.2.0".
+- **After:**
+  - the release's `2bb93577…`; `check-repo` "can operate";
+  - the help forms exit 0 from a scratch environment;
+  - 49 entries up to date; Zed unchanged;
+  - registry `6012d676…`, data `c6977e4c…`, the 9 backup sets and `config.local.toml`
+    unchanged; no lock file.
+
+### The agent-operated host acceptance of stage 2.7
+
+**The procedure** (`docs/superpowers/acceptance/stage2.7-host-acceptance.md`, both scripts byte for
+byte in its appendix) checks the plan's "the same is checked once with the real commands under a
+PATH stripped of Python".
+- **Validated first:** in scratch on WSL, against a copy of the released binary (615 passed).
+- **The matrix:** the deployed binary runs the `no_python` matrix of 33 cases, each in its own
+  scratch world with stand-ins for every program `ws` may start. Each case runs three ways:
+  - no interpreter on `PATH`;
+  - interpreter tripwires first on `PATH`;
+  - the tripwires plus an inherited `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH=8`.
+- **What each case must show:** its documented status and output; no tripwire started; mise
+  never asked for an interpreter; no hand-off variable reaching any child.
+- **The legacy bridge** (the copied `ws.py`, run with mise's Python by absolute path, as a shell
+  from before stage 9.1 runs it): compared with the binary run directly, for status, stdout,
+  stderr, hand-back and records. Its refusals (127, 70, 127) are checked, and so is its
+  old-interpreter refusal where the host has one.
+- **External tasks:** `tasks/health` and the update reach Python only through `mise run`, which is
+  the stand-in in these worlds. The binary's runtime claim excludes them.
+- **Production:** fingerprinted before and after (state, configuration, pointer).
+- **Real Python and tools:** not uninstalled, renamed or modified.
+
+| Host | Result | Production | Notes |
+|---|---|---|---|
+| WSL | PASS: 615 passed, 0 failed, 0 not verified (results `f6691313…`) | unchanged; the preflight after is identical to the post-deployment check | the bridge's old-interpreter refusal shown with the system Python 3.9 |
+| RHEL 8.10 | PASS: 615 passed, 0 failed, 0 not verified (results `2623be47…`, fetched in pieces and checked) | unchanged; the same cross-check | the terminal case ran under util-linux 2.32's `script`; the old-interpreter refusal shown with the system Python 3.6 |
+| Windows, first run | FAIL: 608 passed, 2 failed, 1 not verified (results `3488f78d…`) | unchanged | the two failures are in the procedure's own comparison, below |
+| Windows, second run | 610 passed, 0 failed, 1 not verified (results `c82e60fb…`); verdict "INCOMPLETE" | unchanged; the preflight after both runs is identical to the post-deployment check | the not-verified item, below |
+
+**The first Windows run's failures, recorded as they were:**
+- **What failed:** the two "external" checks, that `ws health` and `ws update` reach their task
+  only as `mise -C <home> run health` / `run update-windows` and start nothing else.
+- **What was recorded:** the stand-in recorded exactly those calls and nothing else.
+- **Why the check failed:** it looked for the home with single backslashes, while the stand-in
+  records each backslash doubled. Linux paths have none, so the same check passed on WSL and
+  RHEL.
+- **The correction:** only that comparison, which now escapes the expected path as the stand-in
+  does. The procedure's appendix shows the difference. The complete Windows part was then run
+  again (the second run), and both runs' results are kept.
+
+**Not verified on Windows:** the bridge's refusal of an interpreter older than 3.11. Windows has
+none; installing one would change the host's Python, which the owner ruled out. The same refusal
+is verified on WSL (3.9) and RHEL (3.6).
+
+**A limitation reported, not changed:** `C:\Windows\py.exe` exists, in a directory Windows
+searches before `PATH`, so a `py` started by name there would not reach a tripwire. `ws` starts no
+`py` (the source search is recorded above).
+
+**Kept:**
+- the acceptance outputs: WSL in this work's directory; RHEL in the host's deployment directory;
+  Windows in `ws0200-accept` under the temporary directory;
+- the update logs, with their SHA-256 values;
+- every protected item: the WSL local changes and backup, RHEL's Winc original and backups, the
+  incident evidence, the earlier records, worktrees, temporary directories and compatibility
+  exports.
+
+**Not done:** the legacy Python bridge is unchanged, stage 2.8 is not begun, no other release is
+published, and this documentation PR is not merged until the owner approves.
