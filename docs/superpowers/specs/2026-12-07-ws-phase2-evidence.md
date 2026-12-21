@@ -10062,6 +10062,19 @@ not attribute it to anyone's activity. What it adds:
 - Which entry changed in the first execution, and what changed it, remains unidentified: no
   per-entry record of that directory exists from before that run.
 
+> **Qualification added 2026-12-21** (stage 2.8a; the owner's instruction). A mechanism found
+> later is a plausible explanation of this failure; it is not proven to be its cause. On
+> 2026-12-21 the per-entry manifests of the same directory showed 13,168 file entries whose
+> attributes, as Python's `os.stat` reports them (`GetFileInformationByName` with
+> `FileStatBasicByNameInfo`), went from `0x40020` to `0x20` across one read-only pass. Nothing
+> else changed: no content, name, mode or write time. The bit `0x00040000` is documented as
+> both `FILE_ATTRIBUTE_RECALL_ON_OPEN` and `FILE_ATTRIBUTE_EA`; which applies was not
+> determined. On files outside `ws`'s state, reading a file once cleared it. Files untouched for
+> hours carried it, and files made minutes earlier did not. The first execution's setup read
+> every entry before step 9 read them again, which fits that mechanism. The failure keeps its
+> classification (FAIL, step 9), and the controlled re-run's PASS is unchanged. Details:
+> "Stage 2.8a: the Windows interrupt verification and the production-state comparison".
+
 **Evidence kept** (this run's work directory, and the Windows temporary directory
 `ws0120-accept\r2`), with SHA-256 sums:
 - the manifests m0 to m3 (local only: they name every entry of the directory);
@@ -11197,3 +11210,103 @@ so before the review's change to the `WS_SELF` message (item 7). 11 of 11 passed
   notice, the binary answered.
 - **Not verified on Windows**: an interrupt (it needs a console's Ctrl event, and no key is ever
   typed into a console).
+
+## Stage 2.8a: the Windows interrupt verification and the production-state comparison (2026-12-21)
+
+The owner conditionally approved stage 2.8a, and closing the Windows interrupt gap came first:
+the final notice against the released Windows 0.2.0 in an isolated scratch environment, Ctrl-C
+and Ctrl-Break delivered programmatically to a console of the test's own. The result above
+("Not verified on Windows: an interrupt") stands as it was recorded. The verification below
+was made afterwards and does not replace it.
+
+The owner also accepted the remaining implementation: the disclosed behaviour changes,
+including the removal of the Python 3.11 restriction, the POSIX exec hand-over, the Windows
+Ctrl-Break handling and the inherited-descriptor behaviour; and the documented temporary-file
+limitation of interrupted legacy POSIX wrappers. Current wrappers are not changed for it in this
+stage. The README commit ordering needs no rewrite of history. Here "isolated" means scratch
+directories, allow-listed environments, stand-ins and dedicated consoles; it is not an
+operating-system sandbox.
+
+### How (`docs/superpowers/acceptance/stage2.8a-windows-interrupt.md`; sources in its appendix)
+
+- **One C# program, two roles** (`ctrl.cs`, built by Windows PowerShell 5.1's `Add-Type`;
+  `ctrl.exe` SHA-256 `9f59c9f72160ab0d…`):
+  - as `mise.exe`, the stand-in that `ws status` hands over to: it says it is ready, then answers
+    Ctrl-C with 3 and Ctrl-Break with 4, recording which it saw; uninterrupted, it would end 9;
+  - as `driver.exe`, started with `CREATE_NO_WINDOW` (a new console with no window), and refusing
+    unless it is alone in that console. It starts the chain suspended in a job object of its
+    own, then resumed, and waits for the stand-in to be ready. It sends exactly one event: Ctrl-C
+    to its own console (group 0), or Ctrl-Break to the chain's own process group. Then it
+    records the chain's exit code and how many of the job's processes remain.
+- **Four cases**, each in a scratch world of its own (home, local application data, state,
+  configuration, temporary directory and `PATH` scratch, with an allow-listed environment), each
+  running `status` with a scratch copy of the released `ws.exe` (`2bb93577…`):
+  - the binary started directly, and the notice (Windows' mise Python 3.14 with `-I`, the final
+    `ws.py`) started the same way;
+  - each of those with Ctrl-C, and with Ctrl-Break.
+- Nothing typed into any console; no event to any console but each driver's own; nothing ended by
+  name.
+
+### Result: 20/20 PASS
+
+| Case | The child saw | Exit (the child's own) | Processes started / left |
+|---|---|---|---|
+| direct, Ctrl-C | ctrl-c | 3 | 2 / 0 |
+| notice, Ctrl-C | ctrl-c | 3 | 3 / 0 |
+| direct, Ctrl-Break | ctrl-break | 4 | 2 / 0 |
+| notice, Ctrl-Break | ctrl-break | 4 | 3 / 0 |
+
+Through the notice, each case ends as the binary started directly does. The notice said its one
+line in both of its cases. Every driver ran alone in its console.
+
+### The production-state comparison: two narrow exceptions, accepted by the owner
+
+Around the check, Windows' production state was recorded read-only before and after: the
+preflight, and a per-entry manifest of `%LOCALAPPDATA%\workstation`, by the fingerprint's own
+non-following rules. The manifest records path, type, mode, attributes, size, content hash, link
+target, file identity, and modification and creation times.
+
+- **The preflight:** identical, apart from its own process.
+- **The raw manifests were not identical.** Both are kept, with the comparison output:
+  - before: `manifest-before.jsonl`, SHA-256 `94eb702320d60159…`, digest `c73ae702…`;
+  - after: `manifest-after.jsonl`, `b70e805d6d2290a6…`, digest `c49a80f4…`;
+  - comparison: `manifest-diff2.txt`, `08fc05b16b37b259…`.
+
+  Both manifests have 14,721 entries, with none only in one of them. Two things differ:
+  1. **13,168 file entries:** attributes `0x40020` to `0x20`, and no other property.
+     - Every other attribute, identity, content hash, path, type, mode, link target and
+       recorded time is unchanged.
+     - Before: 13,168 files at `0x40020`, 202 at `0x20`, 1,350 directories at `0x10`, 1 reparse
+       point at `0x410`. After: 13,370 files at `0x20`; the rest the same.
+     - The attributes are what Python 3.14's `os.stat` reports on this Windows build: it calls
+       `GetFileInformationByName` with `FileStatBasicByNameInfo`, and `st_file_attributes` is
+       that structure's `FileAttributes`.
+     - Microsoft documents `0x00040000` as both `FILE_ATTRIBUTE_RECALL_ON_OPEN` ("the item is
+       virtual … opening the item will … fetch … from a remote store"; appears in directory
+       enumeration information; set only by kernel-mode components; for hierarchical storage
+       management software) and `FILE_ATTRIBUTE_EA` (has extended attributes; internal use).
+       Which applies was not determined.
+     - Observed: on six files outside `ws`'s state (mise's Python library), a single read took
+       the reported value from `0x40020` to `0x20`. Files untouched for hours carried the bit;
+       files made minutes earlier did not. Everything read during the 2026-12-20 controlled
+       re-run was `0x20`.
+  2. **One directory**, `workstation-lsp\…\node_modules\typescript\lib`, recorded size 0 before
+     and 40,960 after.
+     - Its identity, times and attributes (`0x10`) are unchanged.
+     - It is 40,960 in both 2026-12-20 manifests too.
+     - No other directory's size differs, and nothing under it was added or removed.
+     - Its cause is not established. It is not claimed to share the cause of item 1.
+- **The owner's decision:** both differences are accepted, as narrowly scoped exceptions to this
+  comparison:
+  - item 1 as the transitions `0x40020` to `0x20` on those 13,168 entries;
+  - item 2 as that one directory's size, unexplained.
+
+  The raw manifests are not identical, and this record does not say they were. Nothing is
+  masked in production code, in other procedures, or for directory sizes in general. Any other
+  transition or difference is a failure to investigate. No further experiment on production
+  files is made, no attribute is changed, and no endpoint or synchronisation software is
+  touched.
+
+**Kept**, with SHA-256 sums (this work's directory, and `ws0280a-ctrl` under the Windows temporary
+directory): the four manifests (these two and 2026-12-20's m2 and m3), the comparison output, the
+check's transcript, both preflights, and the scripts and program.
