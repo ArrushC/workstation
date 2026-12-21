@@ -11310,3 +11310,250 @@ target, file identity, and modification and creation times.
 **Kept**, with SHA-256 sums (this work's directory, and `ws0280a-ctrl` under the Windows temporary
 directory): the four manifests (these two and 2026-12-20's m2 and m3), the comparison output, the
 check's transcript, both preflights, and the scripts and program.
+
+## Stage 2.8a: merged, deployed and put through host acceptance (2026-12-21)
+
+The owner accepted the 20/20 interrupt verification and both exceptions above ("I approve option
+1"), and approved the merge, the deployment to the three hosts one at a time, and the
+agent-operated host acceptance. No release and no pin change was authorised, and none was made.
+Production stays on ws 0.2.0.
+
+### #261 merged
+
+#261 was merged at its verified head `e8faaffe` as `939ddc2e` (a merge commit, parents `7b3ddd71`
+and `e8faaffe`).
+
+| | |
+|---|---|
+| The exact approved change | `main`'s tree is `e8faaffe`'s (`8309ff91…`) |
+| Release inputs since the pin (`131dec61`) | none changed (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain and cargo configuration, `ws-release.yml`: empty diff) |
+| Declared and pinned | `crates/ws/Cargo.toml` 0.2.0; `config.toml`'s pin 0.2.0 |
+| Released 0.2.0 on `main` | "ws 0.2.0 can operate", on an export and, after the deployment, on each host's live tree |
+| Post-merge CI | `lint`, `ws-ci` and `ws-compat` passed |
+| What reaches a host | no dotfile, configuration, task or bootstrap change; nothing touches WSL's two local changes or RHEL's untracked Winc original |
+
+### Deployed: WSL, RHEL, Windows, one at a time (2026-12-21)
+
+Each host used the procedure of stage 2.7: the read-only preflight immediately before the update,
+compared with the host's last verified state; the ordinary update, whose guard repeats the
+preflight's essentials; every post-deployment check; on Windows the preflight again after. No host
+showed configuration drift. No dotfile changed, so no baseline was updated.
+
+**WSL** (update 15:24:58Z to 15:25:20Z, exit 0; log `c9038a50…`):
+- **Preflight:** identical to the state after the stage 2.7 acceptance.
+- **The update:**
+  - it fast-forwarded `131dec61..939ddc2e`;
+  - "nothing to back up (110 managed file(s) checked …)";
+  - "mise files: all files are applied";
+  - activation: "already active … names ws 0.2.0".
+- **After** (`post-wsl.txt`, `a6128677…`):
+  - active `ws 0.2.0 (d9348ab14453)`, `953a53a4…`, the release's;
+  - `check-repo` on the live tree "can operate";
+  - `ws --help`, `open --help` and `resume --help` exit 0 (17, 24, 15 lines) from an empty
+    scratch environment, a trace showing only `ws` started;
+  - 56 entries up to date (48 files, 8 edits); the Winc file unchanged (0644, `fbee8b5c…`);
+  - the two local changes equal to their backup;
+  - registry `4b0cb835…`, data `401f515d…`, the 3 backup sets and `config.local.toml`
+    unchanged; no lock file.
+  - The preflight after differs from the one before only in the tree and in the check's own
+    shell, which its process listing names.
+
+**RHEL** (the durable procedure of stage 2.7, in a new 0700 directory on the host, the scripts
+checked there by SHA-256; started detached at 15:28:42Z, exit 0 written at 15:29:07Z; log
+`10cbe880…`, kept on the host and fetched in pieces checked against it):
+- **Preflight** (`df87d988…`): identical to the state after the stage 2.7 acceptance, apart from
+  `origin/main`.
+- **The update:**
+  - it fast-forwarded `131dec6..939ddc2`;
+  - nothing to back up (110 checked); all files applied;
+  - "already active … names ws 0.2.0";
+  - the one warning was the known one, Polars on this processor (it was in 2.7's log too).
+- **After** (`post.txt` on the host, `feae6192…`):
+  - the release's `953a53a4…`; `check-repo` "can operate"; the help forms native, traced;
+  - 56 entries up to date; the Winc file unchanged (0644, `fbee8b5c…`);
+  - the untracked Winc original byte-identical to before the update (`fbee8b5c…`), its backup
+    directory present;
+  - registry `261f3827…`, data `5ee06cd0…`, the 5 backup sets and `config.local.toml`
+    unchanged; no lock file;
+  - the recovery evidence, the 0.1.20 retry record and the 0.2.0 deployment record present.
+  - The preflight after differs only in the tree and the check's own shell.
+
+**Windows** (update 15:30:26Z to 15:30:54Z, exit 0; log `11834112…`):
+- **Preflight** (`d09664a7…`): identical to the state after the stage 2.7 acceptance, apart from
+  its own process and `origin/main`. The three other mise processes are the same ones, by pid,
+  as then.
+- **The update:**
+  - it fast-forwarded `131dec61..939ddc2e`;
+  - nothing to back up (120 checked); all files applied;
+  - "already active … names ws 0.2.0";
+  - the same hooks as at 2.7 (the post-tools hooks run in parallel, so their output's order
+    differs).
+- **After** (`post-win.txt`, `62a8eca2…`, byte-identical to stage 2.7's):
+  - the release's `2bb93577…`; `check-repo` "can operate";
+  - the help forms exit 0 from a scratch environment;
+  - Zed's settings unchanged; no production lock file.
+  - The preflight after (`63aa9548…`) differs from the one before only in its own process and
+    the tree: 49 entries up to date; registry `6012d676…`, data `c6977e4c…`, the 9 backup sets
+    and `config.local.toml` unchanged; the incident evidence, `ws-palette-*` and `wsm0119-*`
+    present.
+
+**On every host, the 2.8a tree:**
+- the live `scripts/ws/ws.py` is byte-identical to `main`'s notice (`a94dc7f8…`, 7,632 bytes,
+  LF on Windows too);
+- `scripts/ws` tracks only `actions.toml` and `ws.py`; `tests/ws` is present.
+
+**Seen, not changed: compiled caches git left behind.** A fast-forward removes tracked files, but
+keeps files that `.gitignore` covers (`__pycache__/`). So on each host the directories
+`scripts/ws/wslib/` and (WSL only) `scripts/ws/tests/` remain, holding only Python's compiled
+caches:
+
+| Host | Files | Where | Newest |
+|---|---|---|---|
+| WSL | 49 | `wslib/__pycache__` 37, `tests/__pycache__` 11, `scripts/ws/__pycache__` 1 | 2026-12-16 |
+| RHEL | 30 | `wslib/__pycache__` | 2026-12-16 |
+| Windows | 19 | `wslib/__pycache__` | 2026-12-16 |
+
+- Every one predates the update; the update made and changed none.
+- The pattern predates this stage too: caches of modules deleted at stage 2.6c (`resume`,
+  `workspace`, `ui` and others) had stayed since then.
+- Nothing loads them. The notice imports only the standard library. Python ignores a cache in
+  `__pycache__` whose source is gone (PEP 3147). The cache of the old `ws.py` is never used,
+  because a script run as the main program is compiled afresh.
+- They were not removed; the owner decided that they stay (below).
+
+### The post-deployment verification stopped on the suite; #262
+
+**The failed verification.** Preparing the host acceptance showed that the deployed checkouts' own
+suite would fail. `test_shim.py` asserted that the path `scripts/ws/wslib` does not exist, and the
+caches above keep that directory. So `scripts/test-ws.sh`, and with it `mise run lint` and the
+pre-commit hook, would fail on each live checkout. CI's fresh checkouts have no such caches, so CI
+passed. The work stopped there and the finding went to the owner. Production was not affected.
+
+**The owner's decisions:**
+- a tests-only fix in a PR of its own, merged only on the owner's word, then an ordinary update on
+  the three hosts, then the acceptance;
+- the harmless caches stay;
+- on Windows, any manifest difference in the acceptance counts as a failure to bring to the owner,
+  the `0x40020` to `0x20` transition included. The two earlier exceptions are not applied.
+
+**#262** (tests only; no release input, no pin):
+
+| Fault | Fix |
+|---|---|
+| the assertion above | the test asks for Python source beside the notice, as `check_ws` does; a new test holds both sides |
+| the `WindowsWait` probe wrote `scripts/ws/__pycache__` into the tree it ran from (`python -I` ignores `PYTHONDONTWRITEBYTECODE`) | `-B`; a new test |
+| `test-config-nu.sh` handed the caller's other variables (`XDG_*`, `WS_*`…) to nu and the binary | they are removed, and canaries hold it. In scratch, `main`'s script wrote the registry and nu's trash where stand-in variables pointed; the fixed one wrote nothing there. On these hosts none of the variables is exported, so nothing had reached a real home |
+
+An independent review of the first commit found no bug, and gaps in the third fix, closed in the
+second commit. Two mutations, each in a scratch copy with every stand-in variable inside the
+scratch directory, fail as they should and name what leaked.
+
+**A procedural slip.** While looking for a Nushell to test with, a loop ran `--version` on five
+files named `nu` without identifying them first. They were text fixtures (`old_wrappers/nu`, mode
+0644), so none was executable and nothing ran; their times are unchanged. The rule (identify a
+program before running it) was not followed.
+
+**Seen, not changed:**
+- `config.nu`'s `ws` removes its hand-back file with `rm -f`, and the config sets
+  `always_trash = true`. So on Windows each `ws` call in Nushell probably moves a small temporary
+  file to the Recycle Bin (inferred from the Linux behaviour, not checked on Windows). Older
+  behaviour, for the owner to decide.
+- `helpers.UNSET` names `HC_SESSION` and `HC_TERMINAL_ID`, not `HC_TERMINAL_SOCKET` or `HC_SCOPE`.
+  The binary reads only `HC_TERMINAL_ID`, and the suites' `hc` is a stand-in.
+- The suite's bash insert test fails when its scratch path is too long for an 80-column line. The
+  acceptance procedure refuses such an output path.
+- `scripts/test-tool-env.py` imports `tool-env.py`, so lint writes the ignored
+  `scripts/__pycache__/`.
+
+### #262 merged; the three checkouts fast-forwarded
+
+#262 was merged at the approved head `e1bb704a` as `ff627c38` (parents `939ddc2e` and `e1bb704a`).
+- **Tree:** `main`'s tree is the approved head's (`a74ad6ee…`). It changes two files,
+  `scripts/test-config-nu.sh` and `tests/ws/test_shim.py`.
+- **Release inputs** since the pin (`131dec61`): none changed. The pin is 0.2.0.
+- **CI on `ff627c38`:** `lint`, `ws-ci` and `ws-compat` passed before any host was touched
+  (`ws-ci`: 98 tests and Nushell's 59, nothing skipped).
+
+**The update was a controlled fast-forward,** as the owner preferred: the ordinary update's own first
+step, to the one named commit, without the bootstrap. No file that a bootstrap applies differs. The
+script repeats the ordinary update's guard, and stops unless the checkout is `main` at `939ddc2e`,
+`origin/main` is `ff627c38` and the change is exactly those two files. It was tried first on scratch
+clones; the Linux one also on a clone with a conflicting local change, which git refused with nothing
+changed. The hosts were done one at a time, each after a preflight equal to its last verified state.
+
+| | WSL | RHEL | Windows |
+|---|---|---|---|
+| When | 22:08:49Z to 22:08:52Z | 22:11:35Z to 22:11:38Z, detached | 22:12:24Z to 22:12:29Z |
+| Log | `906548b9…` | `048b1d8f…`, kept on the host | `356d9fd3…` |
+| Caches kept | 49 | 30 | 19 |
+| Untracked and ignored files, by size, time and content | same (55) | same (33) | same (21) |
+| Local changes | the two, equal to their backup | the Winc file, `fbee8b5c…` | none |
+| State, configuration, pointer, binary | same | same | records, backup count and binary the same |
+| Post check | "can operate"; 56 entries applied | the same | byte-identical to #261's |
+
+The preflight after differs from the one before only in the tree (on Windows also in its own
+process number). On Windows the two unrelated `mise x` processes had other numbers than after #261:
+they had been restarted in between.
+
+WSL's own suite, run from the live checkout with the caches there, passes now (98 tests, 42 skipped
+without a binary, fzf or PowerShell), and left the caches as they were. That is the check whose
+failure stopped the work.
+
+### Host acceptance
+
+The procedure, its scripts, the rehearsal and the results in full are in
+`docs/superpowers/acceptance/stage2.8a-host-acceptance.md`.
+
+| Host | Formal result |
+|---|---|
+| WSL | 88 passed, 0 failed, 1 not verified (the 4 real-mise tests, left out on purpose) |
+| RHEL 8 | **FAIL**: 86 passed, 1 failed, 1 not verified |
+| Windows | PASS: 61 passed, 0 failed |
+
+**What was shown on all three hosts:** the current functions start the pointer by its absolute path
+and never the notice (on Linux run with tripwires, on Windows read as the template's text); the
+notice's one line and hand-over; arguments; the hand-back; exit statuses; the missing-binary refusal;
+the catalogue. Production was unchanged on each.
+
+**RHEL's failure** is two tests of the suite, not `ws`. The host has the distribution's `fzf`, `glow`
+and `bat` in `/usr/bin`, which is on the suite's scratch `PATH`, and the two tests need them absent. A
+supplementary run of the same script, with those three masked in a private mount namespace, had 87
+passed, 0 failed, 3 not verified. The formal result stays FAIL; whether the supplementary run settles
+it is the owner's decision.
+
+**Windows' manifests** are byte-identical before and after: 14,721 entries, `0ad22487…`. No
+exception was needed or applied, and the `0x40020` to `0x20` transition of the earlier run did not
+recur. That does not establish what caused it.
+
+**Not host passes:** the 4 `RealMise` tests on every host; on RHEL also 8 PowerShell tests (counted in
+the supplementary run) and Nushell's suite. `ws-ci` runs them all.
+
+**Failures and corrections on the way:**
+- **The Windows rehearsal** found that the procedure did not know the redirected Documents folder. A
+  redirected profile is now held exactly to the loader in `bootstrap.ps1`. The rehearsal then passed,
+  and failed with planted faults, before the formal run.
+- **A long output path** fails the suite's bash insert test, whose line is read on an 80-column
+  terminal. The Linux script refuses a path over 36 characters. The lead then made the same mistake
+  once, in the extra run of WSL's live suite; it passed with a short path.
+- **Two shell slips of the lead's:** zsh read `$M:path` as a modifier, so three read-only checks and
+  one scratch fixture failed and were repeated. Nothing live was involved.
+
+**Raw records** are kept in a private directory on WSL (`ws-028a-acceptance-evidence-20261221`, its
+`SHA256SUMS` `8b706aef…`): both Windows manifests, every result, log and preflight, the rehearsals and
+the scripts. RHEL's originals are on the host, in `ws-update-028a-262-20261221`.
+
+**Remaining limitations:**
+- The isolation is of the environment (scratch directories, stand-ins, allow-listed variables), not an
+  operating-system sandbox. In RHEL's formal run the host's real `fzf` was started, in a scratch world.
+- On Windows the current functions are read, not run, against the real binary.
+- CI's binary is built from `main`'s source, not the released file.
+- The suite still assumes no `fzf`, `glow` or `bat` in the system directories, so `mise run lint` and
+  the pre-commit hook can fail on RHEL for that reason (inferred from the same tests; not run there).
+- A legacy POSIX wrapper's temporary file (accepted by the owner earlier) is unchanged.
+
+**A separate follow-up, not part of this stage:** Nushell's `ws` on Windows and the Recycle Bin
+("Seen, not changed", above). Production behaviour is unchanged.
+
+**Open.** This awaits the owner's final acceptance. The 14-day compatibility period has not started:
+its start is recorded only after that. Stage 2.8b is not authorised, and does not begin by itself
+when the period ends.
