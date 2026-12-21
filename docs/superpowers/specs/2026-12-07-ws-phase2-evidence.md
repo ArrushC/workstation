@@ -10062,6 +10062,19 @@ not attribute it to anyone's activity. What it adds:
 - Which entry changed in the first execution, and what changed it, remains unidentified: no
   per-entry record of that directory exists from before that run.
 
+> **Qualification added 2026-12-21** (stage 2.8a; the owner's instruction). A mechanism found
+> later is a plausible explanation of this failure; it is not proven to be its cause. On
+> 2026-12-21 the per-entry manifests of the same directory showed 13,168 file entries whose
+> attributes, as Python's `os.stat` reports them (`GetFileInformationByName` with
+> `FileStatBasicByNameInfo`), went from `0x40020` to `0x20` across one read-only pass. Nothing
+> else changed: no content, name, mode or write time. The bit `0x00040000` is documented as
+> both `FILE_ATTRIBUTE_RECALL_ON_OPEN` and `FILE_ATTRIBUTE_EA`; which applies was not
+> determined. On files outside `ws`'s state, reading a file once cleared it. Files untouched for
+> hours carried it, and files made minutes earlier did not. The first execution's setup read
+> every entry before step 9 read them again, which fits that mechanism. The failure keeps its
+> classification (FAIL, step 9), and the controlled re-run's PASS is unchanged. Details:
+> "Stage 2.8a: the Windows interrupt verification and the production-state comparison".
+
 **Evidence kept** (this run's work directory, and the Windows temporary directory
 `ws0120-accept\r2`), with SHA-256 sums:
 - the manifests m0 to m3 (local only: they name every entry of the directory);
@@ -10715,3 +10728,585 @@ searches before `PATH`, so a `py` started by name there would not reach a tripwi
 
 **Not done:** the legacy Python bridge is unchanged, stage 2.8 is not begun, no other release is
 published, and this documentation PR is not merged until the owner approves.
+
+## Stage 2.7 accepted and closed (2026-12-21)
+
+The owner's words: "I accept Stage 2.7 and approve merging PR #260." This is the owner's approval
+of the **agent-operated host acceptance**; it is not an owner-operated manual acceptance.
+
+- **The one item not verified on Windows** (the bridge's refusal of a Python older than 3.11) is
+  accepted by the owner as non-blocking. The version condition is platform-independent, and the
+  check passed on WSL (3.9) and RHEL (3.6). No older Python is to be installed on Windows. The
+  item stays classified NOT VERIFIED.
+- **Both Windows acceptance runs stay recorded**, including the first run's two comparison
+  failures and their correction.
+- **The merge:** #260 was merged at its verified head `0a3c23c1` as `7b3ddd71`. `main`'s tree is
+  `0a3c23c1`'s, and its change from `131dec61` is exactly #260's diff (four documentation, rule
+  and memory files). No release input changed since the pin (`crates/ws/src`, `build.rs`, the
+  manifests, `Cargo.lock`, the toolchain and cargo configuration, `ws-release.yml`: empty diff).
+  Post-merge CI passed (`lint`, `ws-compat`). The acceptance is also recorded on #260.
+- **Production** stays on ws 0.2.0, the pin unchanged.
+- **Next:** stage 2.8a (repository only) is authorised, up to its review boundary.
+
+## Stage 2.8a: the production Python retired (repository only) (2026-12-21)
+
+Branch `ws/stage-2.8a`, from `92861e28` (`main` at `7b3ddd71` and the stage 2.7 closing note), for
+the owner's review: not merged, released, pinned or deployed. Commits: `35253f75` (the
+retirement), `72f9f8ff` (the move of the kept suite, a rename with paths changed only), `42af53c4`
+(the binary's lists read in one place in the suite), `92a73ecb` (the notice's tests start a real
+binary by a script, not a link), and the documentation commit `cf2129cc`; after an independent
+review, `fca9f177`, `aa19ac5f` and the documentation commit that updates this section
+("Independent review", below). No release input changed (`git diff --stat origin/main --` over `crates/ws/src`, `crates/ws/build.rs`,
+the manifests, `Cargo.lock`, `rust-toolchain.toml`, `.cargo`, `ws-release.yml`: empty; `wsdev
+version-check`: "ok: crates/ws declares 0.2.0", compared against `ws-v0.2.0`), and none was
+needed: the released 0.2.0 operates the resulting tree (below). The pin (`config.toml`,
+`mise*.lock`, `locks/**`) and every frozen record (`crates/ws/tests/fixtures`: empty diff; no
+digest, SHA-256 constant or `RECORDED` list) are unchanged. `WS_FORWARD_SCRIPT` (the catalogue's
+location) and the legacy sanitisation of `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH` are
+untouched in the binary.
+
+### The inventory
+
+Read at `92861e28`:
+
+| What | Kind | At 2.8a |
+|---|---|---|
+| `scripts/ws/ws.py` (34 lines: the 3.11 floor and its `baseline`/`apply` exceptions, then `wslib.cli.main`) | production | the notice (below) |
+| `scripts/ws/wslib/__init__.py`, `cli.py` (82: the route, `SUBCOMMANDS`, `COMPLETED`, `ROUTES`, one hand-over), `core.py` (184: `PORTED`, `owned`, `native` with the interrupt hold, the pointer, the hand-off variables, `die`) | production | deleted |
+| `scripts/lib/ws-ported.sh` (91 lines) and `scripts/test-ws-ported.sh` (136, 26 cases): `PORTED` held to `cli.rs` `NATIVE` and `ROUTES` | lint rule | deleted with `PORTED`; `check_ws` holds the notice instead |
+| `scripts/ws/tests/test_commands.py` `Commands` (2), `NativeDispatch` (21) | tests of production Python | converted (1) or deleted, each mapped below |
+| `test_commands.py` `ThroughTheBinary` (2), `PowerShell` (8); `test_wrappers.py` (29); `test_hook_tasks.py` (3); `test_mise.py` (4); `test_fzf.py` (16); `test_workspace.py` (4); `helpers.py`; `run_parallel.py`; `old_wrappers/` (6 records); `pyrightconfig.json` | test infrastructure | kept, moved to `tests/ws`; the bridge tests in `test_wrappers.py` reduced to the notice |
+| `crates/ws/tests/cli.rs` (two tests read `wslib/cli.py`), `support/worlds.rs` (copied `wslib` into every world) | Rust tests | converted (below) |
+| `scripts/test-config-nu.sh`, the PowerShell profile tests: a stand-in pointer that ran this tree's `ws.py` to be refused | test infrastructure | the stand-ins refuse by themselves (127): nothing there needs the Python |
+| `crates/ws/tests/support/open_args.py`, `open_messages.py`, `open_args_beyond.py` | inert recorders (they import `wslib.cli._open_parser`, gone since 2.4c, and say so) | unchanged: records of how fixtures were made; never run |
+| `scripts/ws-bench.{sh,ps1}` `--python-ws`/`-PythonWs` | development tool | unchanged; against the notice every comparison differs by its line (README says so) |
+
+Production Python: 302 lines before (`ws.py` 34, `wslib` 268); after, `scripts/ws/ws.py` alone,
+161 lines, of which 99 are code (the rest its docstrings and comments).
+
+### The notice (`scripts/ws/ws.py`)
+
+- **What a stale shell sees** (`ws.py:40`, `say` at `:46`): one line on stderr, prefixed `ws: ` like
+  every other message of ws: `ws: this shell's ws is from before an update: open a new shell (or
+  exec $SHELL) to get the current one`; on Windows without the parenthesis (PowerShell and Nushell
+  have no `exec $SHELL`). Printed once per command: only at hand-off count 0, so a loop does not
+  repeat it. Written and flushed before anything else; a stderr that cannot take it changes nothing.
+- **The pointer** (`pointer`, `:55`): `core.py`'s rule, unchanged: `Path.home()/.local/bin/ws`;
+  Windows `%LOCALAPPDATA%\workstation\bin\ws.exe`, `~\AppData\Local` when `LOCALAPPDATA` is unset or
+  empty. No home: 127 with a line, not a traceback.
+- **Refusals** (`main`, `:66`): `WS_SELF` set and not empty (`:72`): an older binary forwarded a
+  command; 127, `ws: this command is the ws program's now, and the one that started this (<it>) is
+  too old to have it: mise -C ~ run update brings it up to date, or open a new shell` (the last
+  four words from the review: a `WS_SELF` left in an old shell's session makes every command
+  refused, and no update helps that), no notice, nothing started, whatever `WS_NATIVE` listed and
+  whatever the count. `WS_DISPATCH_DEPTH` >= 8 (`:82`): 70,
+  `refusing to hand a command over again (N hand-offs already): this is a bug in ws`; a value that
+  is not a number counts as 0, as before. Pointer missing, a dangling link or a directory: 127,
+  `ws: every command is the ws program's now, and <pointer> is missing: <update> puts it back`
+  (the phrase `is the ws program's now` stays, so `worlds::HANDED_ON` still tells a hand-on from
+  an answer). Not startable (`execve` or `Popen` raises): 127, `could not start <pointer>: <error>.
+  <update> puts it back`.
+- **The hand-over**: the arguments exactly as given (`sys.argv[1:]`; on POSIX re-encoded by the
+  filesystem encoding with `surrogateescape`, so bytes that are not text survive); the environment
+  as it came (`WS_OUT`, `WS_SHELL` included) less `WS_SELF` and `WS_NATIVE`, with
+  `WS_DISPATCH_DEPTH` one more (`:94`).
+- **POSIX: `execve`** (`:103`). The process becomes the pointer, so its exit status, the signals
+  it gets and how it ends are the binary's, as if the shell had started it: no Python process is
+  left to wait, so there is no interrupt to hold and no window in which a status can be lost (the
+  failure `core._hold_interrupt` was written against cannot occur). Before it, the signals Python
+  ignores for itself (`SIGPIPE`, `SIGXFZ`, `SIGXFSZ`) are put back to the default (`:98`), as
+  `subprocess` does for a child; if `execve` fails they are restored before the message. Python's
+  `SIGINT` handler is replaced by the default at the start (`:67`), so an interrupt before the
+  binary runs ends the process like any program's (130 to the shell); an interrupt that was ignored
+  stays ignored, into the binary, as it would have been.
+- **Windows: started and waited for** (`run_and_wait`, `:116`): there is no `exec` there
+  (Python's spawns and exits, which would hand the console back to the shell while the binary
+  runs). `Popen` (`:137`) and a wait with `SIGINT` and `SIGBREAK` held by a handler that does
+  nothing, from before the start until the status is in hand, then put back: Ctrl-C and Ctrl-Break
+  reach every process at the console, the binary decides what they mean, and a
+  `KeyboardInterrupt` in the middle of the wait cannot lose its status. Its exit code is passed on
+  as a signed 32-bit number (`:152`), so ExitProcess receives the binary's own code, NTSTATUS
+  values included. An interrupt before the start: 130, no traceback (`:155`). Tested on Linux by
+  loading the notice as a module (`test_shim.py` `WindowsWait`, from the review) and on Windows by
+  the lead's exercise (below), interrupts there excepted.
+- **Python 3.6, standard library, nothing of ours**: no f-string (`ast.parse(feature_version=(3,
+  6))` on 3.14 lets an f-string's 3.8 `=` form through, so the file uses `%`), no `__future__`,
+  imports `os`, `pathlib`, `signal`, `subprocess`, `sys` only. Parsed as 3.6 by `check_ws` and the
+  suite; run under this host's system `/usr/bin/python3.9` by the suite (no Python 3.6 is installed
+  here, and none was installed).
+
+### Every intentional change of behaviour
+
+1. **The notice line** on stderr for every command of a stale shell. It is the stage's purpose.
+   The old zsh and bash completers send `ws.py`'s stderr to `/dev/null` (shown: nothing reaches
+   the prompt). The old Nushell completer (`old_wrappers/nu`) does not capture stderr, so a stale
+   Nushell may print the line while completing; the next command says the same.
+2. **Python 3.6 to 3.10 run the command** instead of exiting 2. The floor existed because `wslib`
+   needed 3.11 and because the bootstrap hooks once ran `ws.py` on the system `python3` before
+   mise's Python was installed: `baseline` then exited 0 so that no bootstrap stopped,
+   `baseline snapshot` said there was no pre-apply backup, and `apply` printed a way to apply
+   without the check. None of that is reachable now: the hooks run the pinned binary
+   (`tasks/dotfiles-snapshot`, `dotfiles-baseline`, the Windows scripts; phase 1 stage 8), the notice
+   needs only 3.6 and its standard library, and nothing current names `ws.py` (`check_ws`). So a
+   stale shell's `ws baseline …` runs the binary's `baseline` (a snapshot that cannot check stops
+   with 3, by design 5.4) instead of exiting 0 without running, and its `ws apply` runs `ws apply`
+   instead of printing the hint. Older than 3.6, or Python 2: not claimed (the old functions look
+   only for `python3`).
+3. **The missing-pointer line no longer names the command or route** (`ws health is the ws
+   program's now, …` became `every command is the ws program's now, …`), and it follows the notice:
+   two lines. The notice decides nothing by the words, so it has nothing to name.
+4. **A start by a binary is refused whatever that binary listed.** Until now a command the starting
+   binary listed in `WS_NATIVE` went back to it. No released binary forwards a command it lists,
+   so nothing that happened before changes; the refusal reads `this command is …` rather than
+   `ws <route> is …`, and no notice is printed with it (the binary is stale, not the shell).
+5. **A binary ended by a signal ends the process by that signal** (POSIX). A shell reports 128 plus
+   its number, as before; a caller that waits sees the signal itself, as it would from the binary
+   started directly (until now Python exited normally with 128 plus the number).
+6. **An interrupt before the binary runs** ends the process by `SIGINT` (POSIX), where `cli.main`
+   printed an empty line and returned 130.
+7. **Windows: Ctrl-Break is held as Ctrl-C is** (until now only `SIGINT`, so a Ctrl-Break ended
+   Python at once and left the binary running), **and an exit code of 2^31 or more is passed on
+   signed** (until now `sys.exit` could turn it into `0xFFFFFFFF` on a Python whose `long` is 32 bits).
+8. **No home directory to look in**: 127 with a line, where `Path.home()` raised.
+9. **Inherited file descriptors** (POSIX, from the review). The bridge's `Popen` closed every
+   descriptor but 0, 1 and 2 (`close_fds=True`); after `execve` the binary keeps any inheritable
+   descriptor the shell gave Python, as it would if the shell had started it directly. (Python's
+   own are close-on-exec.)
+10. **Windows: an interrupt before the binary is started** returns 130 without the empty line
+    `cli.main` printed on stdout (from the review).
+11. **An old bash or zsh function after a Ctrl-C that kills the binary** (from the review): the
+    shell sees the function's command die of `SIGINT` (until now Python exited normally with 130),
+    so the old function stops before its `rm -f "$out"` and leaves its temporary file behind. The
+    current wrapper does the same when the binary it starts dies of `SIGINT`.
+
+### The suite moved, and what each removed test became
+
+`git mv scripts/ws/tests tests/ws` and `git mv scripts/ws/pyrightconfig.json tests/ws/` in one
+commit (`72f9f8ff`): every file shows as a rename; only `helpers.py` (the checkout from the new
+place), `test_hook_tasks.py` (`parents[2]`) and `pyrightconfig.json` (`include`) changed inside,
+for paths. `scripts/ws` now holds `actions.toml` and `ws.py`. Following the path: `test-ws.sh`,
+`ws-suites.sh`, `check_ws`, `ci-scope.sh` (`tests/ws/*`: the ws scope) and `test-ci-scope.sh` (51
+cases), `ws-ci.yml`'s paths (`tests/ws/**`) and `crates/wsdev/tests/workflows.rs`, the catalogue's
+header comment, `open.rs`'s comment, `CLAUDE.md`, `docs/claude/verification.md`. The suite: 89
+tests before, 87 at `cf2129cc` (12 in `test_commands.py`, 19 new in `test_shim.py`), 94 after the
+review (`test_shim.py`: 6 `WindowsWait` and the closed-world test added).
+
+| Removed or converted | Its guarantee now |
+|---|---|
+| `NativeDispatch.test_nothing_that_remains_needs_what_is_deleted`, `test_nothing_in_this_package_opens_a_workspace` | `check_ws`: `scripts/ws` holds no Python but the notice; it imports only the standard library, loads nothing by name; `tests/cli.rs` `the_python_left_has_no_list_of_commands` (`wslib` absent); `test_shim.py` `test_the_file_is_python_3_6_and_needs_nothing_of_ours` |
+| `test_the_lists_say_who_serves_what`, `test_a_command_name_nobody_serves_is_a_bug_not_a_search`, `Commands.test_the_python_has_no_completion_and_the_binary_offers_every_public_command`, `scripts/lib/ws-ported.sh` and its 26 cases | no list is left to disagree: `check_ws` (the notice names no `NATIVE`, `OWN` or `ROUTES` word), `cli.rs` `the_python_left_has_no_list_of_commands` and `the_command_lists_are_exactly_these` (the binary's lists, pinned); `test_commands.py` `test_the_list_is_read` (complete.rs's list read) |
+| `test_the_route_of_every_kind_of_invocation`, `test_started_by_no_binary_everything_ported_goes_to_the_pointer_as_it_came`, the three `…are_never_served_by_this_program`/`…not_served_here` tests (`resume`/`backup`/`services`/`debug`, `runs`/`bench`, `health`/usage) | `test_shim.py` `test_the_words_reach_the_pointer_as_they_came` (the same awkward invocations and more, each compared with the pointer run directly: status, stdout, stderr, hand-back, argv, environment), `test_every_command_and_route_of_the_binary_goes_to_it_whole`, `test_bytes_that_are_not_text_reach_it_unchanged`; `test_wrappers.py` `test_every_command_and_route_of_the_binary_goes_to_it_as_typed` (old zsh and bash functions); `ThroughABinary` (the real binaries) |
+| `test_started_by_a_binary_that_lists_it_everything_ported_goes_back_to_it_as_it_came`, `test_started_by_a_binary_too_old_for_a_route_it_is_refused_and_goes_nowhere`, the two `…go_back_to_a_binary_that_runs_them` tests; `test_wrappers.py` `test_the_binary_that_started_the_python_gets_only_what_it_listed` | changed (item 4): `test_shim.py` `test_a_start_by_a_binary_is_refused_and_goes_nowhere`; `test_wrappers.py` `test_a_binary_that_started_the_python_gets_nothing_back`; the real 0.1.18: `test_a_release_that_forwards_to_the_python_is_refused_once` |
+| `test_started_by_no_binary_and_with_no_pointer_it_says_how_to_get_one` | `test_a_missing_pointer_is_127_naming_the_update`, `test_a_pointer_that_cannot_be_started_is_127_naming_the_update`; `test_wrappers.py` `test_an_old_wrapper_with_no_binary_says_the_command` |
+| `test_what_a_binary_listed_is_believed_only_when_a_binary_started_this`, `test_the_hand_off_variables_do_not_reach_other_programs` | `test_what_a_binary_listed_is_never_passed_on`, the environment compared in every `compare`, `test_the_hand_off_count` |
+| `test_an_interrupt_is_left_to_the_binary_and_its_status_is_returned` | `test_an_interrupt_is_the_pointers` (stand-ins), `ThroughABinary`'s interrupt through this tree's binary and the released 0.2.0 |
+| `test_a_binary_ended_by_a_signal_is_reported_as_a_shell_reports_it` | changed (item 5): `test_a_pointer_ended_by_a_signal_ends_it_the_same_way`, `test_the_status_is_the_pointers` |
+| `test_an_interrupt_at_the_moment_the_binary_is_reaped_does_not_lose_its_status` | POSIX: nothing is reaped (`test_this_process_becomes_the_pointer`: the pointer's pid is the one the test started). Windows' `run_and_wait` (from the review): `WindowsWait.test_an_interrupt_at_the_moment_the_child_is_reaped_does_not_lose_its_status` (the same patched `os.waitpid`, `SIGINT`, the stand-in `SIGBREAK` and both, exits 3, 0 and 130), `test_an_interrupt_while_the_child_runs_is_left_to_it`, `test_an_exit_code_is_passed_on_signed` |
+| `test_holding_the_interrupt_changes_nothing_for_the_binary_or_after_it` | POSIX: `test_the_pointer_starts_with_the_signals_it_would_have_had` (`SigIgn`/`SigBlk` equal to the pointer started directly; an ignored `SIGINT` stays ignored, `SIGPIPE` is not). Windows' `run_and_wait` (from the review): `WindowsWait.test_holding_changes_nothing_for_the_child`, `test_a_program_that_cannot_be_started_is_127_and_the_handlers_are_back`, `test_from_a_thread_that_is_not_the_main_one_the_status_still_comes_back` |
+| `test_a_route_that_keeps_coming_back_is_stopped` | `test_the_hand_off_count`, `test_a_pointer_that_comes_back_here_is_stopped` (stand-in with its own bound of 12; 8 rounds, one notice, 70); `test_wrappers.py` `test_a_pointer_that_comes_back_to_the_python_is_stopped` |
+| `test_wrappers.py` `test_every_ported_command_goes_to_the_binary_and_none_to_its_python_copy` (imported `wslib`) | `test_every_command_and_route_of_the_binary_goes_to_it_as_typed` |
+| `Commands.test_every_public_command_is_completed_by_the_binary` | kept, reading `complete.rs`'s list |
+| Rust `cli.rs` `native_commands_are_python_subcommands`; `the_command_lists_are_exactly_these`'s "nothing is the Python's alone" | `the_python_left_has_no_list_of_commands`; `the_command_lists_are_exactly_these` keeps the exact lists |
+| Rust `support/worlds.rs` copying `wslib` | each world copies `ws.py` alone; `phase2.rs` `which_implementation_answered_can_be_told` unchanged and passing |
+
+The other kept tests changed only to expect the notice where an old function runs `ws.py`
+(`OldWrappers`, `RealBinary`, the PowerShell old function).
+
+### What is left of Python, kept apart
+
+- **Production**: `scripts/ws/ws.py` alone, the notice, reached only by a shell still holding a
+  function from before stage 9.1, on whatever `python3` that function finds (3.6 or newer). The
+  binary needs no Python for any command (`tests/no_python.rs`, unchanged); nothing a bootstrap,
+  an update, a shell, a task or Claude Code runs names `ws.py` in any spelling (`check_ws`, new,
+  widened at the review: dotfiles, tasks, configs, the bootstrap scripts, everything under
+  `scripts/` and `.claude/`); the four wrappers' own checks (no `ws.py`, `python-cli`, `mise
+  which`) stay. Stage 2.8b deletes it.
+- **Test-only** (decision 5: Python is a test harness here): `tests/ws` (the suite and the
+  `old_wrappers/` records; 3.11+; and `notice-smoke.sh`, bash, which runs the notice on the
+  Python it is given, EL8's 3.6 in `ws-ci.yml`'s `notice-on-python-3-6`); in `crates/ws/tests`, the Python a test runs (`WS_TEST_PYTHON`,
+  3.11+: the notice in `phase2.rs`, the drivers of `apply.rs`, the reference workloads
+  `identity_workload.py` and `records_workload.py`, `records.rs`) and the inert generators and
+  recorders in `support/` (`casefold_table.py`, `unicode_tables.py`, `shlex_cases.py`,
+  `open_args.py`, `open_args_beyond.py`, `open_messages.py`); `scripts/ws-bench.{sh,ps1}`
+  `--python-ws` and `scripts/ws-bench-report.py` (development tools). Outside ws:
+  `scripts/tool-env.py` and its tests.
+
+### Verification
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | clean (a check only) |
+| `cargo test --workspace --no-fail-fast` | 37 runs: 743 passed, 0 failed, 0 ignored |
+| `bash scripts/check-invariants.sh` | all invariant checks passed (`PASS: ws: 87 tests (42 skipped)`), and at each commit (the hook) |
+| `bash scripts/check-templates.sh` | all rendered templates pass under every `MISE_ENV` set |
+| `bash scripts/test-ci-scope.sh` | all 51 cases passed |
+| `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 87 tests (10 skipped)`: 8 PowerShell (not on `PATH`), 2 the releases (not given) |
+| `WS_BIN=… WS_RELEASED_0200=… WS_RELEASED_0118=… bash scripts/ws-suites.sh`, with a Linux pwsh 7.7.0 and nu 0.113.1 from a scratch directory on `PATH` | `Ran 87 tests (0 skipped)`; `test-config-nu: 56 passed, 0 failed`; "both suites passed … with nothing skipped" |
+| `bash scripts/test-config-nu.sh` without `WS_BIN` (the stand-in that no longer runs `ws.py`) | 35 passed, 0 failed |
+| `test_shim.py` alone through the three binaries | 19 tests, OK |
+| `basedpyright --project tests/ws/pyrightconfig.json` | 9 errors, all in code this stage did not write (`origin/main`'s `scripts/ws`: 13) |
+
+These are the results at `cf2129cc`; after the review, the same commands again (from a scratch
+working directory) are in "Independent review" below.
+
+The released binaries were scratch copies identified by SHA-256: 0.2.0
+`953a53a4494157f270662e8c32e2e7c3233dd358679229c3f0eb95990fc19d51`, 0.1.18
+`346bed2b41e674954d3447a56d648f6effef7b05318b176e9b3fbda5f6aff59d`. Through 0.1.18 at the pointer, a
+stale shell's `resume` reaches it once, is forwarded to the Python once, and the notice refuses
+that start (127, naming the copy): no recursion (each start counted by a bounded stand-in). The
+POSIX interrupt through this tree's binary and through 0.2.0 (a stand-in mise that takes the
+interrupt and exits 3) returns 3, as the binary started directly; `ws open --cd` through the
+notice hands back the same `cd` in a world whose `PATH` is stand-ins only.
+
+**Mutations** (each in a scratch copy of the notice and the suite, run with stand-ins only): passing
+`WS_SELF` on, no notice, waiting instead of `exec` (with the old 128-plus status), leaving `SIGPIPE`
+ignored, not counting the hand-off (the stand-in's own bound ended that chain), no missing-pointer
+check, passing `WS_NATIVE` on: each failed `test_shim.Shim` (65, 101, 3, 2, 81, 12 and 1 failures);
+the unchanged copy passed. `check_ws`'s rule run on mutated trees: an `import json`, an import from
+`wslib`, a relative import, `from __future__`, an f-string, a walrus (3.8), a literal `"complete"`,
+`__import__`, a `wslib/__init__.py` back, a `scripts/ws/core.py`: each refused (exit 1); the
+unchanged tree passed.
+
+**The released 0.2.0 and the tree** (`env -i`, a scratch `HOME`, an empty `PATH`, run from a scratch
+directory): `ws check-repo` on a `git archive` export of `92a73ecb` (the last code commit; the
+documentation commit after it changes only Markdown, and the same check was repeated on the final
+head): "ws 0.2.0 can operate"; with `scripts/ws/ws.py` removed from a second export, the same, and
+`ws actions --json` (`WS_REPO` that export) lists 65 entries, all from `scripts/ws/actions.toml`,
+identical to an export of `origin/main` (the bridge in place); `ws help` prints 115 lines, nothing
+on stderr, byte for byte `origin/main`'s.
+
+**Not verified here**: the Windows path of the notice on a real console (since the review: its
+logic on Linux, `WindowsWait`; its behaviour on the Windows host, the lead's exercise below,
+interrupts excepted), and Windows CI (`ws-ci`'s Windows job runs the Rust suite only); a real
+Python 3.6 (none is installed here; since the review CI runs EL8's, `notice-on-python-3-6`).
+
+**Disclosed: probes run from the live checkout's directory.** While writing the tests, eight
+starts of a released binary made by hand (0.1.18 `resume --json` twice, 0.2.0 `open --cd` once,
+`status` twice, `check-repo`, `actions --json` and `help` once each) ran with the agent shell's
+default working directory, which is the live checkout. Each had `env -i`, a scratch `HOME`, state
+and configuration, and a `PATH` that was empty or the stand-ins' directory (with `/usr/bin:/bin`
+after it in four of them, where the commands started only the stand-ins and, for 0.1.18, the
+harness's Python running the notice). None writes to its working directory, and nothing was
+written there (`git status` of the live checkout is as it was at the start). The one visible
+effect was a catalogue row naming that directory's project, which is why the catalogue check above
+was repeated from a scratch directory.
+
+### Independent review
+
+A read-only review of the six commits to `cf2129cc` found nothing blocking. Its findings, and what
+was done with each (commits `fca9f177`, `aa19ac5f` and the documentation commit that adds this):
+
+1. **The Windows wait had no test** on any OS (the deleted `core.native` tests held it). Done:
+   `test_shim.py` `WindowsWait` loads the notice as a module from its path in a probe process
+   (`python -I -c`, `importlib.util.spec_from_file_location`; nothing else imported, `__main__` not
+   run) and asks `run_and_wait` on Linux, with Windows' `SIGBREAK` played by `SIGUSR1` through the
+   module's own `signal`, and stand-in children in the scratch directory: an interrupt at the reap
+   (the patched `os.waitpid`: `SIGINT`, the stand-in `SIGBREAK`, both; exits 3, 0, 130) does not
+   lose the status; one during the wait is left to the child; an unstartable program is 127 with
+   both handlers back; a non-main thread still gets the status; the child starts with the
+   dispositions it would have had; exit codes 0 to 0xFFFFFFFF come back signed. Mutations in
+   scratch copies: holding nothing, holding `SIGINT` alone, not putting the handlers back, and an
+   unsigned code each fail it (8, 7, 15 and 1 failures); turning the `KeyboardInterrupt` retry into
+   a return of 130 does not, because that branch is reached only where a handler cannot be held,
+   which no test can make (disclosed; the same as `core.native`'s).
+2. **Isolation (must fix).** `ThroughABinary.answers_alike` and `interrupted_alike` ran real
+   binaries with the inherited `PATH` (`complete open ''` could start the real zoxide, which
+   rewrites its database; git was real) and the suite's working directory. Fixed for the whole
+   suite in `helpers.Scratch`: every test runs in its own scratch working directory (the
+   process's, for the test's length), with `PATH` = its own programs, a failing, recording stand-in
+   for every tool a ws binary may start (`TOOLS`: mise, zoxide, git, hc, herdr-core, zellij, fzf,
+   restic, process-compose, rr, pueue, hx, nvim, vim, vi, python, python3, py, wpy, pwsh, nu) and
+   `/usr/bin:/bin`; none of `UNSET` (the hand-off variables, `_ZO_DATA_DIR`, `XDG_*`, `HC_*`,
+   `ZELLIJ_*`, `WEZTERM_PANE`, `WT_SESSION`, `PROJECT_ROOT`, `EDITOR`, `VISUAL`, `LD_LIBRARY_PATH`,
+   `FZF_*`, `WS_HEALTH_ROWS`) or of `RESTIC_*`, `PC_*`, `RR_*`, `_RR_*`, `PUEUE_*`; a scratch
+   `XDG_RUNTIME_DIR`. A tool a test runs on purpose is linked in by `Scratch.real`, never a mise
+   shim: pwsh (the shell under test), mise (the end-to-end run), fzf (the pickers). A test that
+   makes a scratch repository runs the machine's git by its path; the programs it tests see the
+   stand-in. The audit, each found and fixed the same way, nothing it asserts weakened:
+   `test_shim.py` `ThroughABinary` (above); `test_wrappers.py` `RealBinary` (real binary, inherited
+   `PATH` and working directory), `OldWrappers` and `Wrappers` (inherited `PATH`; stand-in
+   pointers); `test_commands.py` `Commands` (completion through the binary), `ThroughTheBinary`
+   (its `ws help` asked the machine's mise for tasks), `PowerShell` (pwsh and the binary with the
+   inherited `PATH`); `test_workspace.py` `OpenKeepsItsPromisesToTheShell` (`ws open` with the
+   real git and hc reachable); `test_fzf.py` (the pickers' `PATH` already closed, the real git in
+   `/usr/bin` reachable; and `real_fzf()` ran a mise shim, `<shim> which fzf`, from the real home
+   at import: it no longer runs one, and a shim alone skips the pickers, counted); `test_mise.py`
+   (the real mise kept, everything else now a stand-in); `test_hook_tasks.py` (its own `PATH`
+   already; now a scratch working directory too). The pager (`less`) stays the system's: it only
+   shows text, and the docs test reads its output (its settings went at the second pass, below).
+   `test_shim.py` `test_scratch_sets_up_a_world_closed_off_from_the_machine` (so named at the
+   second pass) unit-tests the world `Scratch` makes.
+3. **`check_ws`'s "nothing current names the notice" was too narrow.** It now reads dotfiles,
+   tasks, `configs`, `config*.toml`, `bootstrap.sh`, `bootstrap.ps1`, everything under `scripts/`
+   (`.ps1`, `.sh`, `.py`, `.nu`, `lib/`) and `.claude/`, for `ws.py` in any spelling, comments
+   included; left out are `*.md`, `scripts/test-*` and `scripts/lib/test-*`, the lint itself, the
+   notice, and `ws-bench.{sh,ps1}`; a `git grep` that cannot run is a failure. By mutation: a
+   temporary line `& python (Join-Path $repo 'scripts\ws\ws.py') status` in `scripts/update.ps1`
+   (Windows' `wsu`) made the whole lint fail with exactly that finding ("the notice
+   (scripts/ws/ws.py) is named by something current …", naming `scripts/update.ps1:15`, "1
+   invariant check(s) failed"); reverted with the editing tool, the file's SHA-256
+   (`86c18de0…`) and `git diff` as before.
+4. **The mapping table** said "the four `…are_never_served_by_this_program`/`…not_served_here`
+   tests": there were three. Corrected (the 21 `NativeDispatch` tests add up).
+5. **Three more changes of behaviour** are disclosed: items 9 to 11 above.
+6. **CI never ran the notice on a Python older than 3.11.** `ws-ci.yml`'s job
+   `notice-on-python-3-6` fetches the released 0.2.0 (archive and executable checked by SHA-256)
+   and runs `tests/ws/notice-smoke.sh` in an `almalinux:8` container on
+   `/usr/libexec/platform-python` (it asserts `Python 3.6.`), the checkout and the release mounted
+   read-only: the notice line, the binary's own `--version` and `help` through it, the words
+   whole (spaces, an empty one, a dash, `--`, UTF-8 bytes under `LANG=C`), `WS_OUT` and `WS_SHELL`
+   passed on, `WS_SELF` and `WS_NATIVE` not, and the three refusals: 15 checks. Here it passed
+   under `/usr/bin/python3.9` and 3.14 (15 of 15 each), and failed one check against a scratch
+   copy that passed `WS_NATIVE` on. It is in `tests/ws` (the `ws` scope; `test-ci-scope.sh` has
+   its case), linted by shellcheck and shfmt (`shell_targets` now includes `tests/ws/*.sh`). The
+   `pinned-binary-*` jobs are unchanged.
+7. **The `WS_SELF` refusal named only the update.** It now ends "…, or open a new shell" (one
+   line): a `WS_SELF` left in an old shell's session makes every command refused, updated or not.
+   Tests and README follow.
+8. **`crates/ws/tests/open.rs`** named the deleted `scripts/lib/ws-ported.sh`: corrected.
+   `crates/ws/src/cli.rs:14` still names it; it is a release input, left for a later release.
+9. **This subsection**, and the lead's Windows exercise below. The review's own item 5 (the README
+   changed in a later commit than the behaviour it describes) is left as it is: history is not
+   rewritten, and the pull request carries both.
+
+Verification after the review (Linux, this tree, every command from a scratch working directory
+but the lint, which runs in the checkout it checks):
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | clean (a check only) |
+| `cargo test --workspace --no-fail-fast` | 37 runs: 743 passed, 0 failed, 0 ignored |
+| `bash scripts/check-invariants.sh` | all invariant checks passed, at each commit (the hook) and on the final tree |
+| `bash scripts/test-ci-scope.sh` | all 51 cases passed |
+| `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 94 tests (10 skipped)`: 8 PowerShell (not on `PATH`), 2 the releases (not given) |
+| `WS_BIN=… WS_RELEASED_0200=… WS_RELEASED_0118=… bash scripts/ws-suites.sh`, the scratch pwsh 7.7.0 and nu 0.113.1 on `PATH` | `Ran 94 tests (0 skipped)`; `test-config-nu: 56 passed, 0 failed`; "both suites passed … with nothing skipped" |
+| `bash tests/ws/notice-smoke.sh` under `/usr/bin/python3.9` and 3.14, the released 0.2.0 | 15 passed, 0 failed, each |
+| `basedpyright --project tests/ws/pyrightconfig.json` | 9 errors, none in code this stage wrote |
+| `git diff --stat origin/main --` over the release inputs, `crates/ws/tests/fixtures`, the pin | empty |
+
+#### The review's second pass
+
+No blocking finding and no should-fix left; five nits and one wording, each resolved in
+`b4ae7ee7` and the documentation commit after it:
+
+- **B. Pager and viewer settings reached the tests (the owner's isolation rule).** `UNSET` had no
+  `LESSOPEN`, `LESSCLOSE`, `LESS`, `PAGER`, `MANPAGER`, `BATPIPE` or `BAT_*`. The shell the suite is
+  run from here exports `LESSOPEN="|<home>/.local/bin/batpipe %s"`, `LESS=" -R"`, `PAGER=less`,
+  `MANPAGER` (a `sh -c` running bat) and `BATPIPE=color`, and every test child inherited them,
+  since the pager test arrived with the native palette (`6837cfac`, stage 2.3, 0.1.14): long before
+  2.8a. **What ran, recorded rather than claimed:** the one test that starts a pager is
+  `test_fzf.NativePalette.test_text_insert_cd_edit_and_doc` (the docs fall back to the system's
+  `less` when no glow or bat is found, and hand it the text on standard input). An export of
+  `b2b4703d` (before this fix) was run with a recording stand-in for batpipe named by a scratch
+  `LESSOPEN` in the parent environment: in the form this shell uses (`|cmd %s`) it was started
+  **0 times**, because less does not apply such a `LESSOPEN` to standard input; in the form that
+  does (`|-cmd %s`) **once**. So in local runs, the pre-commit lint's included, the inherited
+  `LESS=-R` shaped the system's `less`, and the live home's batpipe was not started by this suite
+  with this shell's `LESSOPEN`; a `|-` form would have started it, read-only, on the scratch text
+  piped to it. Not in CI, where none of these is set. **Fixed:** `UNSET` gains `PAGER`,
+  `MANPAGER`, `GIT_PAGER`, `SYSTEMD_PAGER`, `BATPIPE`, `GLAMOUR_STYLE`, and (found while auditing)
+  `BASH_ENV` and `ENV` (a non-interactive shell's startup file: every stand-in is a bash or sh
+  script), `CDPATH`, `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP` and `LD_PRELOAD`; `UNSET_PREFIXES`
+  gains `LESS` (`LESSOPEN`, `LESSCLOSE`, `LESS`, `LESSKEY`, `LESSHISTFILE` …), `BAT_` and `GLOW_`.
+  `glow`, `bat` and `batpipe` get failing, recording stand-ins in `TOOLS`; the docs test takes the
+  two viewers' stand-ins away for its pager case and holds that neither is anywhere else on its
+  PATH. After the fix the whole suite (95 tests, none skipped: the binary, both releases and pwsh
+  given) was run twice with the recording batpipe in the parent's `LESSOPEN` (both forms), its
+  `LESSCLOSE`, `PAGER` and `BAT_PAGER`, and `LESS=-R`: batpipe started **0 times** each.
+- **C. A failing `setUp` could leak.** `Scratch` now registers each undoing with `addCleanup` as
+  it makes the step (the scratch directory, the patched environment, the working directory;
+  `tearDown` is gone), so a later failure in a `setUp` (its own or a subclass's) leaves nothing to
+  the tests after it. `test_a_setup_that_fails_leaves_nothing_to_the_tests_after_it` holds it; with
+  the old `tearDown` restored in a scratch copy it fails, as does the world test.
+- **A. Executable Markdown was outside `check_ws`'s scan.** It now also reads, untracked files
+  included (Claude Code and the dotfiles apply read the working tree), all Markdown under
+  `dotfiles/claude/` (the deployed `CLAUDE.md`, `commands/`, `skills/`, `agents/`) and `.claude/`
+  (`commands/`, `skills/`, `agents/` and the mods), whose `!` lines run bash. The one place left
+  out is `.claude/memory/`: project notes that name `ws.py` in prose (`project-ws-rust-migration.md`)
+  and are loaded as no command. By mutation: a temporary, untracked
+  `.claude/commands/ws-probe.md` whose line is ``!`python3 ~/.config/mise/scripts/ws/ws.py --version` ``
+  made the whole lint fail with exactly that finding (naming `.claude/commands/ws-probe.md:4`; "1
+  invariant check(s) failed"); the file and the directory were then removed, and `git status` shows
+  nothing untracked. No command file is tracked today (`dotfiles/claude/commands/` holds a
+  `.gitkeep`).
+- **D.** The pickers' skip now says "no fzf program on PATH, only <path> (not fzf itself: a mise
+  shim is never run to find it)" when only a shim is found, and "fzf not installed" only when none is.
+- **E. The container image is pinned.** `notice-on-python-3-6` pulls
+  `almalinux:8@sha256:974135fa35c47f8406ae9f81e8479fe0c372bdd64244a48770848466ceb694ce`, the
+  linux/amd64 manifest of the tag as Docker Hub served it on 2026-12-21. Obtained anonymously
+  from the registry: the tag's index (`sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342`,
+  an OCI index) and the manifest it names for linux/amd64, each body's SHA-256 equal to its
+  `Docker-Content-Digest` header and the manifest asked for by that digest; docker checks the digest
+  again when it pulls. The `pinned-binary-*` jobs are unchanged.
+- **The world test's name overclaimed.** It is now
+  `test_scratch_sets_up_a_world_closed_off_from_the_machine`: a unit test of `Scratch`, which also
+  builds a world under a parent that has every setting `UNSET` names (and one of each prefix) and
+  checks that none reaches it and all are back afterwards. It does not see a test that builds a
+  child's environment itself (`test_hook_tasks.py`, `ThroughABinary.hands_back_alike`, the zsh
+  completion's own `PATH`); those were read by hand: each gives its child a closed environment.
+
+Verification after the second pass (from a scratch working directory but the lint):
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | clean (a check only) |
+| `cargo test --workspace --no-fail-fast` | 37 runs: 743 passed, 0 failed, 0 ignored |
+| `bash scripts/check-invariants.sh` | all invariant checks passed (`PASS: ws: 95 tests (42 skipped)`), at each commit and on the final tree |
+| `bash scripts/test-ci-scope.sh` | all 51 cases passed |
+| `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 95 tests (10 skipped)`: 8 PowerShell (not on `PATH`), 2 the releases (not given) |
+| `WS_BIN=… WS_RELEASED_0200=… WS_RELEASED_0118=… bash scripts/ws-suites.sh`, the scratch pwsh 7.7.0 and nu 0.113.1 on `PATH` | `Ran 95 tests (0 skipped)`; `test-config-nu: 56 passed, 0 failed`; "both suites passed … with nothing skipped" |
+| the suite with a recording batpipe in the parent's `LESSOPEN` (both forms) and pager settings | 95 passed, 0 skipped; batpipe started 0 times |
+| `git diff --stat origin/main --` over the release inputs, `crates/ws/tests/fixtures`, the pin | empty |
+| the released 0.2.0 `check-repo` on a `git archive` export of the final head (`env -i`, scratch `HOME`, empty `PATH`) | "ws 0.2.0 can operate" |
+
+#### CI's first run on #261
+
+At `e38fb3b0` every check passed but lint's `invariants` job, where `scripts/test-ws.sh` failed
+one test: `test_shim.Shim.test_a_pointer_ended_by_a_signal_ends_it_the_same_way`, for `INT`
+(`(9, b'', notice) != (-2, b'', notice)`). The cause was the test, not the notice: that job starts
+the suite with SIGINT ignored (a background start); Python keeps an ignored SIGINT ignored, the
+notice deliberately leaves it so (`ws.py:67`), and the stand-in survived its own `kill -INT $$` and
+exited 9, exactly as the stand-in started directly would; the test had hard-coded -2 for an
+interrupt it assumed was not ignored. Reproduced here before the fix by starting
+`WS_BIN=… scripts/test-ws.sh` from a launcher that sets SIGINT to ignored and execs it, from a
+scratch working directory: the same one failure. **Fixed (tests only):** `helpers.default_signals`
+puts every signal a test sends or asserts (INT, QUIT, TERM, HUP, PIPE, XFSZ, USR1, USR2, ALRM, TSTP,
+TTIN, TTOU) at its default in a child about to exec, then ignores what a case asks for. Both
+sides of the signal test start that way and the notice's result is held to the direct run's; a new
+case, `test_an_interrupt_ignored_by_whoever_started_it_stays_ignored`, starts both with SIGINT
+ignored: each exits 9, so the notice never un-ignores an interrupt. Checked for the same
+assumption and given the same start: the interrupt tests through stand-ins and through the real
+binaries, the dispositions test (now deterministic for every signal, not SIGINT alone), the
+Windows-wait probe (its stand-in SIGBREAK, SIGUSR1, now set to the default inside the probe too),
+and the three children made by `pty.fork` (the pickers' terminal, bash's editable line, `ws apply`
+end to end), which inherited whatever the run had ignored (SIGPIPE always: Python ignores it, and
+`pty.fork` puts back nothing). After the fix, from a scratch working directory: `test-ws.sh`
+started with SIGINT ignored, `PASS: ws: 96 tests (10 skipped)`, and with the binary, both releases
+and pwsh given, `96 tests (0 skipped)`; normally, `96 tests (10 skipped)`; `ws-suites.sh`
+`Ran 96 tests (0 skipped)`, `test-config-nu: 56 passed, 0 failed`.
+
+### The lead's Windows exercise of the notice (2026-12-21)
+
+Agent-operated by the lead, scratch only, on the Windows host: Windows' mise Python 3.14 run with
+`-I`; a scratch copy of the released 0.2.0 `ws.exe` (SHA-256 `2bb93577…`) at a scratch
+`LOCALAPPDATA\workstation\bin\ws.exe`; every program started with an allow-listed environment, no
+input and its output in files; the notice as it was at `cf2129cc` (SHA-256 `43c4def62301204b…`),
+so before the review's change to the `WS_SELF` message (item 7). 11 of 11 passed:
+
+- `--version`: exit 0 through the notice and directly; stdout the binary's (`ws 0.2.0
+  (d9348ab14453)`); stderr exactly the binary's plus the notice's line, in its Windows wording.
+- `check-repo` on a path with spaces, quotes, non-ASCII characters and a trailing backslash: exit 1
+  both ways; stdout and stderr the binary's plus the notice; the binary named the path whole.
+- `complete ''`: the empty argument passed on (exit 0, the same stdout).
+- No pointer: 127, the notice, then "every command is the ws program's now, and
+  <scratch>\nolocal\workstation\bin\ws.exe is missing: mise -C ~ run update-windows puts it back".
+- `WS_SELF` set: 127, refused, naming that binary. Hand-off count 8: 70. Count 7: exit 0, no
+  notice, the binary answered.
+- **Not verified on Windows**: an interrupt (it needs a console's Ctrl event, and no key is ever
+  typed into a console).
+
+## Stage 2.8a: the Windows interrupt verification and the production-state comparison (2026-12-21)
+
+The owner conditionally approved stage 2.8a, and closing the Windows interrupt gap came first:
+the final notice against the released Windows 0.2.0 in an isolated scratch environment, Ctrl-C
+and Ctrl-Break delivered programmatically to a console of the test's own. The result above
+("Not verified on Windows: an interrupt") stands as it was recorded. The verification below
+was made afterwards and does not replace it.
+
+The owner also accepted the remaining implementation: the disclosed behaviour changes,
+including the removal of the Python 3.11 restriction, the POSIX exec hand-over, the Windows
+Ctrl-Break handling and the inherited-descriptor behaviour; and the documented temporary-file
+limitation of interrupted legacy POSIX wrappers. Current wrappers are not changed for it in this
+stage. The README commit ordering needs no rewrite of history. Here "isolated" means scratch
+directories, allow-listed environments, stand-ins and dedicated consoles; it is not an
+operating-system sandbox.
+
+### How (`docs/superpowers/acceptance/stage2.8a-windows-interrupt.md`; sources in its appendix)
+
+- **One C# program, two roles** (`ctrl.cs`, built by Windows PowerShell 5.1's `Add-Type`;
+  `ctrl.exe` SHA-256 `9f59c9f72160ab0d…`):
+  - as `mise.exe`, the stand-in that `ws status` hands over to: it says it is ready, then answers
+    Ctrl-C with 3 and Ctrl-Break with 4, recording which it saw; uninterrupted, it would end 9;
+  - as `driver.exe`, started with `CREATE_NO_WINDOW` (a new console with no window), and refusing
+    unless it is alone in that console. It starts the chain suspended in a job object of its
+    own, then resumed, and waits for the stand-in to be ready. It sends exactly one event: Ctrl-C
+    to its own console (group 0), or Ctrl-Break to the chain's own process group. Then it
+    records the chain's exit code and how many of the job's processes remain.
+- **Four cases**, each in a scratch world of its own (home, local application data, state,
+  configuration, temporary directory and `PATH` scratch, with an allow-listed environment), each
+  running `status` with a scratch copy of the released `ws.exe` (`2bb93577…`):
+  - the binary started directly, and the notice (Windows' mise Python 3.14 with `-I`, the final
+    `ws.py`) started the same way;
+  - each of those with Ctrl-C, and with Ctrl-Break.
+- Nothing typed into any console; no event to any console but each driver's own; nothing ended by
+  name.
+
+### Result: 20/20 PASS
+
+| Case | The child saw | Exit (the child's own) | Processes started / left |
+|---|---|---|---|
+| direct, Ctrl-C | ctrl-c | 3 | 2 / 0 |
+| notice, Ctrl-C | ctrl-c | 3 | 3 / 0 |
+| direct, Ctrl-Break | ctrl-break | 4 | 2 / 0 |
+| notice, Ctrl-Break | ctrl-break | 4 | 3 / 0 |
+
+Through the notice, each case ends as the binary started directly does. The notice said its one
+line in both of its cases. Every driver ran alone in its console.
+
+### The production-state comparison: two narrow exceptions, accepted by the owner
+
+Around the check, Windows' production state was recorded read-only before and after: the
+preflight, and a per-entry manifest of `%LOCALAPPDATA%\workstation`, by the fingerprint's own
+non-following rules. The manifest records path, type, mode, attributes, size, content hash, link
+target, file identity, and modification and creation times.
+
+- **The preflight:** identical, apart from its own process.
+- **The raw manifests were not identical.** Both are kept, with the comparison output:
+  - before: `manifest-before.jsonl`, SHA-256 `94eb702320d60159…`, digest `c73ae702…`;
+  - after: `manifest-after.jsonl`, `b70e805d6d2290a6…`, digest `c49a80f4…`;
+  - comparison: `manifest-diff2.txt`, `08fc05b16b37b259…`.
+
+  Both manifests have 14,721 entries, with none only in one of them. Two things differ:
+  1. **13,168 file entries:** attributes `0x40020` to `0x20`, and no other property.
+     - Every other attribute, identity, content hash, path, type, mode, link target and
+       recorded time is unchanged.
+     - Before: 13,168 files at `0x40020`, 202 at `0x20`, 1,350 directories at `0x10`, 1 reparse
+       point at `0x410`. After: 13,370 files at `0x20`; the rest the same.
+     - The attributes are what Python 3.14's `os.stat` reports on this Windows build: it calls
+       `GetFileInformationByName` with `FileStatBasicByNameInfo`, and `st_file_attributes` is
+       that structure's `FileAttributes`.
+     - Microsoft documents `0x00040000` as both `FILE_ATTRIBUTE_RECALL_ON_OPEN` ("the item is
+       virtual … opening the item will … fetch … from a remote store"; appears in directory
+       enumeration information; set only by kernel-mode components; for hierarchical storage
+       management software) and `FILE_ATTRIBUTE_EA` (has extended attributes; internal use).
+       Which applies was not determined.
+     - Observed: on six files outside `ws`'s state (mise's Python library), a single read took
+       the reported value from `0x40020` to `0x20`. Files untouched for hours carried the bit;
+       files made minutes earlier did not. Everything read during the 2026-12-20 controlled
+       re-run was `0x20`.
+  2. **One directory**, `workstation-lsp\…\node_modules\typescript\lib`, recorded size 0 before
+     and 40,960 after.
+     - Its identity, times and attributes (`0x10`) are unchanged.
+     - It is 40,960 in both 2026-12-20 manifests too.
+     - No other directory's size differs, and nothing under it was added or removed.
+     - Its cause is not established. It is not claimed to share the cause of item 1.
+- **The owner's decision:** both differences are accepted, as narrowly scoped exceptions to this
+  comparison:
+  - item 1 as the transitions `0x40020` to `0x20` on those 13,168 entries;
+  - item 2 as that one directory's size, unexplained.
+
+  The raw manifests are not identical, and this record does not say they were. Nothing is
+  masked in production code, in other procedures, or for directory sizes in general. Any other
+  transition or difference is a failure to investigate. No further experiment on production
+  files is made, no attribute is changed, and no endpoint or synchronisation software is
+  touched.
+
+**Kept**, with SHA-256 sums (this work's directory, and `ws0280a-ctrl` under the Windows temporary
+directory): the four manifests (these two and 2026-12-20's m2 and m3), the comparison output, the
+check's transcript, both preflights, and the scripts and program.

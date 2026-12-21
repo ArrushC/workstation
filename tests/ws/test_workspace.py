@@ -15,11 +15,12 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from helpers import REPO, WS_CMD, Scratch, needs_binary
+from helpers import GIT, REPO, WS_CMD, Scratch, needs_binary
 
 
 def git(*args: str, cwd: Path) -> None:
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
+    """The machine's git, by its path, making a scratch repository; `ws` sees the stand-in."""
+    subprocess.run([GIT, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
                     *args], cwd=cwd, check=True, capture_output=True)
 
 

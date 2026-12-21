@@ -18,7 +18,7 @@ class HookTasks(Scratch):
     def task(self, name: str, ws: str | None, where: int = 0, install: int = 1) -> subprocess.CompletedProcess[str]:
         """Run tasks/<name> with a stand-in mise: `where` exits `where` and names a directory
         whose `ws` is the shell text `ws` (None: no such file); `install` exits `install`."""
-        task = Path(__file__).resolve().parents[3] / "tasks" / name
+        task = Path(__file__).resolve().parents[2] / "tasks" / name
         box = Path(tempfile.mkdtemp(dir=self.root))
         (box / "bin").mkdir()
         (box / "install").mkdir()
@@ -57,7 +57,7 @@ class HookTasks(Scratch):
         self.assertIn("PRE-APPLY CHECK FAILED", p.stderr)
         self.assertNotIn("ws baseline", p.calls)
         # The pointer is never asked: the task names no ~/.local/bin, and only mise is called.
-        task = (Path(__file__).resolve().parents[3] / "tasks" / "dotfiles-snapshot").read_text()
+        task = (Path(__file__).resolve().parents[2] / "tasks" / "dotfiles-snapshot").read_text()
         commands = [line for line in task.splitlines() if not line.lstrip().startswith("#")]
         self.assertFalse(any(".local/bin" in line for line in commands))
 

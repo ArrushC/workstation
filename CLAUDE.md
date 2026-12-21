@@ -30,7 +30,7 @@
   reading a new path gets that path in its scope plus a case in `scripts/test-ci-scope.sh`; an unlisted path
   runs everything. A new `scripts/test-*` must be run by `lint.yml` or `check-invariants.sh`, and a new `.ps1`
   listed in `scripts/check-ps.ps1` (`check_ci_coverage`). `scripts/test-ws.sh` runs one test class per process
-  (`scripts/ws/tests/run_parallel.py`): ws tests must not share state outside their scratch homes.
+  (`tests/ws/run_parallel.py`): ws tests must not share state outside their scratch homes.
 - **Task names** must not collide with mise built-ins (`mise fmt` is one; ours: `mise run fmt`).
 - **Interactive tests never touch a live home** (the owner's rule, 2026-12-08, after key presses
   sent to real shells ran mistyped commands on three hosts; phase 2 evidence, "The key-press incident"):
@@ -101,7 +101,7 @@
 Token sets: Linux `linux`, Windows `windows` (from `scripts/lib/mise-env.sh` and `bootstrap.ps1`).
 
 `ws`: each shell's `ws` starts the active binary by its absolute path (`~/.local/bin/ws`,
-`%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which runs every command itself: from 0.1.19 it forwards nothing, and from 0.2.0 it has no forwarding or interpreter lookup at all (completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, `ws resume` from 0.1.19). What is left of `scripts/ws/` (Python 3.11+ stdlib on mise's Python: `ws.py`, `wslib/cli.py`, `wslib/core.py`) is the bridge for a shell still running `ws.py`: it has no command of its own (stage 2.6c) and hands every one to the binary; `actions.toml` is the one catalogue (palette and `wsh`).
+`%LOCALAPPDATA%\workstation\bin\ws.exe`; `crates/ws`), which runs every command itself: from 0.1.19 it forwards nothing, and from 0.2.0 it has no forwarding or interpreter lookup at all (completion is the binary's from 0.1.12, `ws help` and `ws actions` from 0.1.13, the palette, `_preview`, `ws health` and the usage text from 0.1.14, `ws open` from 0.1.16, `ws runs` and `ws bench` from 0.1.17, `ws backup`, `ws services` and `ws debug` from 0.1.18, `ws resume` from 0.1.19). `scripts/ws/` holds `actions.toml`, the one catalogue (palette and `wsh`), and, until stage 2.8b, `ws.py`: the notice for a shell still running it (stage 2.8a; Python 3.6 stdlib, no command of its own, `wslib` gone): one stderr line, then the pointer with the same words. The kept Python suite (test harness only) is `tests/ws`.
 
 Locks: `mise.lock`, `mise.linux.lock`, plus `locks/**` sidecars. Tasks: files in `tasks/` carry logic; one-line wrappers are `[tasks]` in `config.toml`.
 mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirect them.
@@ -363,15 +363,23 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - Never add `zellij-autolock` or an unmaintained plugin untested against the pinned zellij. Judge
   whether a plugin loaded from zellij's log, not `dump-layout`.
 
-**ws (`crates/ws`, and `scripts/ws`, the bridge that remains)**
-- Stage 2.6c (repository only, after 0.1.19 was deployed and accepted): the Python has no command
-  of its own. `wslib` is `cli.py` (the route, `SUBCOMMANDS`, `COMPLETED`, `ROUTES`, the one
-  hand-over) and `core.py` (`PORTED`, which is every `NATIVE` command and every route, `owned`,
-  `native` with the interrupt hold, `pointer`, `WS_SELF`/`WS_NATIVE`/`WS_DISPATCH_DEPTH`, `UPDATE`,
-  `die`; `read_bytes`, `stamp` and `OS` have had no caller since before 2.6c and are left);
-  `resume.py`, `backup.py`, `workflows.py`, `workspace.py`, `history.py` and `ui.py` are gone, and
-  no Python writes or reads the workspace registry, notes or run records. Their references are
-  frozen by digest and the binary is held to them; no live replay of a deleted Python remains.
+**ws (`crates/ws`, and `scripts/ws`: the catalogue and, until 2.8b, the notice)**
+- Stage 2.8a (repository only, after 0.2.0 was deployed and accepted): `wslib` (`cli.py`'s routes and
+  lists, `core.py`'s `PORTED` and hand-over) is deleted, with `scripts/lib/ws-ported.sh` and its
+  test. `scripts/ws/ws.py` is the notice: one stderr line ("ws: this shell's ws is from before an
+  update: open a new shell (or exec $SHELL) to get the current one"; Windows without the
+  parenthesis), once per command (only at hand-off count 0), then this host's pointer
+  (`~/.local/bin/ws`; `%LOCALAPPDATA%\workstation\bin\ws.exe`) with the same words: POSIX by
+  `execve` (SIGPIPE/SIGXFZ/SIGXFSZ put back to default first, as subprocess does), Windows by
+  `Popen` and a wait with Ctrl-C and Ctrl-Break held, its exit code passed on signed. Missing or
+  unstartable pointer: 127 naming the update; a start with `WS_SELF` (an older binary forwarding,
+  or a stale variable in an old shell): 127 naming the update and a new shell, no notice, nothing
+  started; `WS_DISPATCH_DEPTH` >= 8: 70; it never passes `WS_SELF` or
+  `WS_NATIVE` on. The 3.11 floor and its `baseline`/`apply` exceptions are gone (the hooks run the
+  pinned binary, so nothing needs them). Stage 2.6c's deletions (`resume.py`, `backup.py`,
+  `workflows.py`, `workspace.py`, `history.py`, `ui.py`) stand: no Python writes or reads the
+  workspace registry, notes or run records; their references are frozen by digest and the binary
+  is held to them.
 - The dotfile commands (`edit`, `diff`, `status`, `record`, `update`, `baseline`, `apply`,
   `reconcile`) exist only in the binary (`crates/ws/src/dotfiles/`, `commands.rs`); the Python has
   no copy. `ws complete` and the read-only project discovery it needs (`complete.rs`,
@@ -390,17 +398,14 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `palette`, `_preview`, `usage`), and their Python (`palette.py`, `catalog.py`, the `health` branch,
   the usage text) is deleted (after 0.1.14 was deployed and accepted, 2026-12-10): `PORTED` has
   `health` and the three route names, and their 87 differential cases are `RECORDED` against the
-  Python's 156 snapshots (`none_of_stage_2_3s_cases_or_records_has_been_dropped`). What is left of
-  `cli.py` names an invocation's route first (`cli.route`: no words or a first word that is no
-  subcommand is `palette`, `_preview`, `-h`/`--help` is `usage`, else the subcommand) and decides
-  everything on it: a route the starting binary lists (`WS_NATIVE`) goes back to it; one in `PORTED`
-  that the starting binary does not list is refused with 127 (that binary is too old: never sent to
-  the pointer on its behalf, never looped); with no binary behind it, `PORTED` goes to the pointer,
-  and 127 naming the update when there is none. The arguments go on unchanged. No name is added to
-  or removed from `SUBCOMMANDS` while `ws.py` exists, and no route name is ever in it
-  (`scripts/lib/ws-ported.sh`). Rolling back the binary needs the checkout rolled back with it: an
-  older release forwards the palette to Python that is gone, and its gate (which reads only
-  `SUBCOMMANDS`) does not see that. `dispatch::validate` is the only way to a `Plan`, and only a `Plan` is run: the catalogue
+  Python's 156 snapshots (`none_of_stage_2_3s_cases_or_records_has_been_dropped`). Until stage
+  2.8a `cli.py` named each invocation's route and `core.PORTED` (held to `NATIVE` and `ROUTES` by
+  `scripts/lib/ws-ported.sh`) decided who served it; the notice decides nothing by the words
+  (`check_ws`: it names no `NATIVE`, `OWN` or `ROUTES` word; `tests/cli.rs`
+  `the_python_left_has_no_list_of_commands`) and hands every invocation on whole
+  (`tests/ws/test_shim.py`). Rolling back the binary needs the checkout rolled back with it: an
+  older release forwards commands to Python that is gone (the notice refuses each with 127), and
+  its gate does not see that. `dispatch::validate` is the only way to a `Plan`, and only a `Plan` is run: the catalogue
   model lists a faulty action, it never authorises one. A picker's rows are numbered and only a
   row is read back, as fzf's whole output (`ui::fzf_row`, which ends fzf's options with
   `--no-print-query --no-multi --no-print0`); a `change` is only ever `run`, `task`, `ws` or `insert`,
@@ -419,7 +424,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   portable TOML (the owner's decision on #251), never as a limit on a person's own file. From
   0.2.0 (stage 2.7) nothing in the binary can forward: `forward.rs`, `FORWARDED`, the interpreter
   lookup (`WS_PYTHON`, `mise which python3`) and the debug-only `WS_DEBUG_FORWARD` are gone, and
-  `WS_FORWARD_SCRIPT` is only where the catalogue is (`palette::catalog::script`; renamed at 2.8).
+  `WS_FORWARD_SCRIPT` is only where the catalogue is (`palette::catalog::script`; to be renamed in a
+  later release: 2.8a changes no release input, and the variable needs no file at that path).
   `tests/no_python.rs` runs every `NATIVE` command, `ROUTES` route, `OWN` command and the `_restic`
   guard's refusal with no `python`, `python3`, `py` or `wpy` on `PATH` and a stand-in mise whose
   `which py` fails: each as documented, mise never asked for an interpreter, nothing Python started.
@@ -430,8 +436,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   tripwire records only if `WSFAKE_DIR` reaches it; nothing in `crates/ws/src` clears it today), and
   on Windows the program's own, System32 and Windows directories, searched before `PATH`.
   `WS_SELF`, `WS_NATIVE` and `WS_DISPATCH_DEPTH` are legacy sanitisation, not a protocol
-  (`core::process::LEGACY_HAND_OFF_ENV`; the bridge still sets the count, and pops the other two,
-  which arrive only stale): the binary reads none, `main.rs` removes all three from
+  (`core::process::LEGACY_HAND_OFF_ENV`; the notice still sets the count, refuses a start with
+  `WS_SELF` and passes neither it nor `WS_NATIVE` on): the binary reads none, `main.rs` removes all three from
   its own environment before anything runs, and the per-site removals stay; inherited, they
   neither refuse a command nor reach any child (`no_python.rs`). Windows child supervision
   (`process::hand_over`, `waiting`, `Tie`) stays, tested with a native child
@@ -592,16 +598,18 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `ws` catches the program's failure, cleans up, then re-raises it (`$failed.raw`).
 - A wrapper never looks `ws` up (no PATH, shim or `mise which`) and never falls back to the Python:
   with no pointer it prints one line naming the update and returns 127 (`check_ws`). `ws.py` run by
-  itself (a shell opened before stage 9.1; `tests/old_wrappers/` are those functions, never edited)
-  sends every `core.PORTED` command to the pointer; `PORTED` equals `cli.rs` `NATIVE` and `ROUTES`
-  (`check_ws`). That bridge stays until phase 2 removes `ws.py` (2.8). While a command moved (phase 2
-  plan, section 5), `PORTED` was a subset of `NATIVE` and a native command not yet in `PORTED` kept
-  its branch in `cli.py` (`scripts/lib/ws-ported.sh`, `check_ws`): the binary got a command first,
-  and its Python was deleted only after that binary was pinned and deployed. Since 2.6c none is
-  moving: `cli.py` has no branch, and a native command out of `PORTED` would be served by nobody (the
-  rule refuses it). A Python test that runs a ported command needs a
-  binary (`WS_BIN`, `helpers.needs_binary`): lint's run skips those, `ws-ci.yml` runs them all
-  through `scripts/ws-suites.sh`, which fails on any skip (`scripts/test-ws-suites.sh`).
+  itself (a shell opened before stage 9.1; `tests/ws/old_wrappers/` are those functions, never
+  edited) is the notice (above) until 2.8b deletes it, with `old_wrappers/` and the notice's tests,
+  no sooner than two weeks after every host has deployed 2.8a and only on the owner's approval.
+  Nothing current names it in any spelling (`check_ws`: dotfiles, tasks, configs, the bootstrap
+  scripts, everything under `scripts/` and `.claude/`, and the Markdown Claude Code runs or loads
+  under `dotfiles/claude/` and `.claude/`, untracked files there too; not other docs,
+  `.claude/memory/`, tests, ws-bench or the lint).
+  A Python test that runs a command needs a binary (`WS_BIN`, `helpers.needs_binary`); the
+  notice's tests also run against copies of the released 0.2.0 and 0.1.18 (`WS_RELEASED_0200`,
+  `WS_RELEASED_0118`, each checked by SHA-256; `ws-ci.yml` fetches them): lint's run skips those,
+  `ws-ci.yml` runs them all through `scripts/ws-suites.sh`, which fails on any skip
+  (`scripts/test-ws-suites.sh`).
 - The picker returns an action id; the argv comes from the catalogue or mise's task list. A `change`
   action prints its command and asks. Shell functions are inserted on the prompt, never run by ws.
 - Reconcile never copies a rendered template over its `.tera` source, never `mise dot add`s a
@@ -623,10 +631,23 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `wslib/core.py` had the same rule until 2.6c, when its last users went); per-host
   preferences are `~/.config/workstation/projects.toml`. Startup commands come only from there or
   `--run`, never from a project.
-- `ws.py` stays parseable by EL8's python3.6 and imports `wslib` only after its version check
-  (`check_ws`), so an early hook prints a message instead of a SyntaxError.
-- Tests: `scripts/test-ws.sh` (lint runs it: fixtures in scratch homes, real mise and fzf when
-  present); `scripts/test-config-nu.sh` covers Nushell's `ws`.
+- `ws.py` (the notice) is Python 3.6 syntax with no f-string, imports only `os`, `pathlib`,
+  `signal`, `subprocess` and `sys`, loads nothing by name, names no command or route of the binary,
+  and is the only Python under `scripts/ws` (`check_ws`), so whatever `python3` an old function
+  finds (EL8's 3.6) runs it. `ws-ci.yml`'s `notice-on-python-3-6` runs `tests/ws/notice-smoke.sh`
+  on EL8's platform-python in an almalinux:8 container, against the released 0.2.0.
+- Tests: `scripts/test-ws.sh` runs the Python suite `tests/ws` (lint runs it: fixtures in scratch
+  homes, real mise and fzf when present; `test_shim.py` is the notice's, its Windows wait
+  included); `scripts/test-config-nu.sh` covers Nushell's `ws`. `helpers.Scratch` closes every test
+  off from the machine (the owner's isolation rule): a scratch working directory, PATH of the
+  test's own programs, a failing stand-in for each tool in `helpers.TOOLS`, and the system's
+  directories; no tool, pager, shell-startup, Python-path or session setting (`UNSET`,
+  `UNSET_PREFIXES`: `LESSOPEN` and the rest of less's, `PAGER`, `BAT_*`, `BASH_ENV`, `PYTHONPATH`…);
+  each step's undoing registered with `addCleanup` as it is made; `Scratch.real` links one machine
+  tool in on purpose (pwsh, mise, fzf), never a mise shim. `test_shim.py`
+  `test_scratch_sets_up_a_world_closed_off_from_the_machine` and
+  `test_a_setup_that_fails_leaves_nothing_to_the_tests_after_it` unit-test `Scratch`; a test that
+  builds a child's environment itself is read by hand.
 
 ## File care
 

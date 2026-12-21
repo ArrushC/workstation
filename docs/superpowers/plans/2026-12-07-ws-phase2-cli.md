@@ -3341,6 +3341,8 @@ but the need is not Python's: the native palette, pickers, editor, `runs start` 
 session tools are all children `ws.exe` starts and waits for at a console. It is kept, its
 tests are re-pointed from a Python child to a native one, and nothing in 2.7 removes it.
 
+Status of 2.8a: implemented on `ws/stage-2.8a` (repository only; the kept tests are in `tests/ws`), for the owner's review; not merged or deployed (evidence, "Stage 2.8a: the production Python retired (repository only)").
+
 **2.8a: `ws.py` becomes a notice.** `scripts/ws/wslib` and the tests of production Python
 are deleted (the table above). `ws.py` is reduced to a few lines, still parseable by Python 3.6, with no imports
 from the package: it prints one line to stderr, "this shell's ws is from before an update:

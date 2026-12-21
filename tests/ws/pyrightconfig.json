@@ -1,5 +1,5 @@
 {
   "typeCheckingMode": "standard",
   "pythonVersion": "3.11",
-  "include": ["ws.py", "wslib", "tests"]
+  "include": [".", "../../scripts/ws/ws.py"]
 }

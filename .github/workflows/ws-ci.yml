@@ -1,10 +1,10 @@
 name: ws-ci
 # The Rust workspace (crates/): format, lints and tests on both OSes, and the version rule.
 # lint.yml covers everything else and does not build Rust; its scope map (scripts/ci-scope.sh)
-# gives these paths no job of its own. scripts/ws/** is here because the tests hold the
-# binary's and the Python's command lists equal, and because the Python suite runs here
-# through the binary. Installing the released binary is
-# ws-compat.yml's job, on every pull request.
+# gives these paths no job of its own. scripts/ws/** is here because the Rust tests read the
+# notice that is left of the Python (scripts/ws/ws.py: tests/cli.rs) and copy it into their
+# worlds, and tests/ws/** (and scripts/ws/**) because the Python suite runs here through the
+# binary. Installing the released binary is ws-compat.yml's job, on every pull request.
 on:
   pull_request:
     paths:
@@ -16,6 +16,7 @@ on:
       - '.github/workflows/ws-*.yml'
       - 'clippy.toml'
       - 'scripts/ws/**'
+      - 'tests/ws/**'
       # What the suite reads of the checkout itself: `the_real_checkout_passes` and its
       # pinned twin hold the gate to the real tree, so a change to any of these is a change
       # to what they test. (The first pin merged without this list and broke a test unseen.)
@@ -43,6 +44,7 @@ on:
       - '.github/workflows/ws-*.yml'
       - 'clippy.toml'
       - 'scripts/ws/**'
+      - 'tests/ws/**'
       # What the suite reads of the checkout itself: `the_real_checkout_passes` and its
       # pinned twin hold the gate to the real tree, so a change to any of these is a change
       # to what they test. (The first pin merged without this list and broke a test unseen.)
@@ -82,7 +84,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # A Python 3.11+ for the tests that run Python beside the binary (the bridge, ws.py, in
+      # A Python 3.11+ for the tests that run Python beside the binary (the notice, ws.py, in
       # tests/phase2.rs; the test workloads of the *_reference tests), the one that drives a
       # terminal (tests/apply.rs) and the Python suite below; in CI those tests fail rather
       # than skip. (ws itself needs none from 0.2.0: tests/no_python.rs.)
@@ -141,12 +143,31 @@ jobs:
         run: |
           WS_RELEASED_0119="$WS_0119_RELEASED" WS_RACE_REFERENCE_BIN="$WS_0119_RELEASED" \
             cargo test --locked -p ws --no-fail-fast --test registry_lock --test registry_race_reference -- --nocapture
-      # The bridge for shells still running ws.py (scripts/ws) and the shells' own ws functions,
-      # through the binary just built: the Python has no copy of a native command, so the tests that run
-      # one need a binary, and lint's runs of these two suites (scripts/test-ws.sh in the
-      # invariants job, scripts/test-config-nu.sh in the templates job) skip them. Here
-      # nothing may be skipped (scripts/ws-suites.sh). Linux only: the suites' stand-ins are bash scripts. The nu is
-      # the one lint.yml's templates job installs (a syntax checker's pin, not a fleet tool).
+      # Two released binaries for the notice's tests (tests/ws/test_shim.py), each
+      # checked here against its archive's SHA-256 as released (the test checks the
+      # executable's): 0.2.0, the pinned one, and 0.1.18, the last release that forwards a
+      # command (`resume`) to the Python, which the notice must refuse once and send nowhere.
+      - name: The released ws 0.2.0 and 0.1.18 for the notice's tests (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for release in "0.2.0 4c551424b8c032a16dfeb5ab59d0b908e3bd7cda631ad0ab3a4c05792156b067 WS_RELEASED_0200" \
+            "0.1.18 0eecdfad98700f92e308aff15a14605776bf377f0fc9ac300cef5371590eda7b WS_RELEASED_0118"; do
+            read -r version sum variable <<<"$release"
+            curl -fsSL "https://github.com/ArrushC/workstation/releases/download/ws-v${version}/ws-${version}-x86_64-unknown-linux-musl.tar.gz" -o "$RUNNER_TEMP/ws-${version}.tar.gz"
+            echo "${sum}  $RUNNER_TEMP/ws-${version}.tar.gz" | sha256sum -c -
+            mkdir "$RUNNER_TEMP/ws-${version}"
+            tar -xzf "$RUNNER_TEMP/ws-${version}.tar.gz" -C "$RUNNER_TEMP/ws-${version}"
+            test -x "$RUNNER_TEMP/ws-${version}/ws"
+            echo "${variable}=$RUNNER_TEMP/ws-${version}/ws" >> "$GITHUB_ENV"
+          done
+      # The notice for shells still running ws.py (scripts/ws/ws.py) and the shells' own ws
+      # functions, through the binary just built (and the two releases above): the Python has no
+      # command at all, so the tests that run one need a binary, and lint's runs of these two
+      # suites (scripts/test-ws.sh in the invariants job, scripts/test-config-nu.sh in the
+      # templates job) skip them. Here nothing may be skipped (scripts/ws-suites.sh). Linux
+      # only: the suites' stand-ins are bash scripts. The nu is the one lint.yml's templates job
+      # installs (a syntax checker's pin, not a fleet tool).
       - name: The Python suite and Nushell's ws through this binary
         if: runner.os == 'Linux'
         # Named, so that it runs with pipefail.
@@ -171,6 +192,35 @@ jobs:
           "$WS_BIN" --version
           # Fails on a failing suite and on any skip (scripts/test-ws-suites.sh holds it to that).
           bash scripts/ws-suites.sh
+
+  # The notice (scripts/ws/ws.py) on the oldest Python a shell from before stage 9.1 may find
+  # for it: EL8's platform-python (3.6), in an almalinux:8 container, in front of the released
+  # 0.2.0 (its archive and executable checked here as released). The Python suite above runs
+  # it on 3.13; this runs tests/ws/notice-smoke.sh, which needs only bash and that Python. The
+  # checkout and the release are mounted read-only: the container writes nothing of the runner's.
+  # The image is pinned by the digest of almalinux:8's linux/amd64 manifest as Docker Hub served
+  # it on 2026-12-21 (the index sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342;
+  # each body hashed and held to its Docker-Content-Digest), so a new EL8 image cannot change
+  # what this job checks unseen; docker checks the digest when it pulls. To move it, fetch the
+  # tag's index again and take its linux/amd64 entry.
+  notice-on-python-3-6:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: The notice on EL8's Python 3.6, in front of the released ws 0.2.0
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/ArrushC/workstation/releases/download/ws-v0.2.0/ws-0.2.0-x86_64-unknown-linux-musl.tar.gz" -o "$RUNNER_TEMP/ws-0.2.0.tar.gz"
+          echo "4c551424b8c032a16dfeb5ab59d0b908e3bd7cda631ad0ab3a4c05792156b067  $RUNNER_TEMP/ws-0.2.0.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/ws-0.2.0"
+          tar -xzf "$RUNNER_TEMP/ws-0.2.0.tar.gz" -C "$RUNNER_TEMP/ws-0.2.0"
+          echo "953a53a4494157f270662e8c32e2e7c3233dd358679229c3f0eb95990fc19d51  $RUNNER_TEMP/ws-0.2.0/ws" | sha256sum -c -
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-0.2.0:/rel:ro" \
+            almalinux:8@sha256:974135fa35c47f8406ae9f81e8479fe0c372bdd64244a48770848466ceb694ce bash -c '
+            set -euo pipefail
+            /usr/libexec/platform-python --version 2>&1 | grep -E "^Python 3\.6\."
+            bash /src/tests/ws/notice-smoke.sh /usr/libexec/platform-python /rel/ws /src/scripts/ws/ws.py
+          '
 
   # A change to the ws program's sources must raise its version above the highest release
   # (crates/wsdev/src/release.rs). The first log line names the tag it compared against.

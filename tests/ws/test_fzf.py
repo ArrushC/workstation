@@ -25,35 +25,36 @@ import termios
 import time
 import unittest
 
-from helpers import REPO, WS_CMD, Scratch, needs_binary
+from helpers import GIT, WS_CMD, Scratch, default_signals, needs_binary
 
-WS_PY = str(REPO / "scripts/ws/ws.py")
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]|\r")
 
 
 def real_fzf() -> str | None:
-    """The fzf program itself, not a shim that needs the machine's mise to find it."""
+    """The fzf program itself. A shim of mise's is not it, and is never run to ask: that would
+    start the machine's mise (until stage 2.8a this asked `<shim> which fzf` from the real
+    home); with only a shim on PATH, the pickers' tests are skipped and counted."""
     found = shutil.which("fzf")
     if not found:
         return None
     real = os.path.realpath(found)
-    if os.path.basename(real) in ("fzf", "fzf.exe"):
-        return real
-    try:
-        out = subprocess.run([real, "which", "fzf"], capture_output=True, text=True, timeout=30,
-                             cwd=os.path.expanduser("~")).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out if out and os.path.isfile(out) else None
+    return real if os.path.basename(real) in ("fzf", "fzf.exe") else None
 
 
 FZF = real_fzf()
+# Why the pickers' tests are skipped, said as it is: no fzf at all, or only something that is
+# not fzf itself (a mise shim, which is never run to find the real one).
+NO_FZF = ("fzf not installed" if not shutil.which("fzf") else
+          f"no fzf program on PATH, only {shutil.which('fzf')} (not fzf itself: a mise shim is never run to find it)")
 
 
 class Tty:
     def __init__(self, argv: list[str], cwd: str | None = None) -> None:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            # As a person's terminal starts a program: every signal at its default, whatever
+            # this run was started with (pty.fork, unlike subprocess, puts back nothing).
+            default_signals()
             if cwd:
                 os.chdir(cwd)
             os.execvp(argv[0], argv)
@@ -132,8 +133,7 @@ class Isolated(Scratch):
         os.environ["TERM"] = "xterm-256color"
         self.log = self.root / "mise.log"
         assert FZF
-        os.symlink(FZF, self.bin / "fzf")
-        os.environ["PATH"] = f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin"
+        self.real("fzf", FZF)   # in place of its stand-in; PATH is already closed (Scratch)
         self.tmp = self.root / "tmp dir"   # a space, on purpose: fzf is given this path in a command
         self.tmp.mkdir()
         os.environ["TMPDIR"] = str(self.tmp)
@@ -142,8 +142,6 @@ class Isolated(Scratch):
         os.environ["EDITOR"] = str(self.fake("ws-test-editor", f'printf "%s\\n" "$*" >>"{self.edits}"'))
         for name in ("FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE", "FZF_DEFAULT_COMMAND", "VISUAL", "WS_HEALTH_ROWS"):
             os.environ.pop(name, None)
-        self.cwd = self.root / "cwd"
-        self.cwd.mkdir()
         self.ttys: list[Tty] = []
         self.addCleanup(lambda: [t.close() for t in self.ttys])
 
@@ -156,7 +154,7 @@ class Isolated(Scratch):
         return self.log.read_text() if self.log.exists() else ""
 
 
-@unittest.skipUnless(FZF, "fzf not installed")
+@unittest.skipUnless(FZF, NO_FZF)
 class Pickers(Isolated):
 
     @needs_binary
@@ -235,7 +233,7 @@ class Pickers(Isolated):
         # of the test's, in the scratch home. (Until stage 2.4c this ran the Python's.)
         proj = self.home / "projects/my app"
         proj.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q", str(proj)], check=True)
+        subprocess.run([GIT, "init", "-q", str(proj)], check=True, capture_output=True)   # the machine's, by its path
         self.write(self.root / "cfg/projects.toml", f'roots = ["{proj.parent}"]\n')
         zlog = self.root / "zellij.log"
         self.fake("zellij", f'[ "$1" = list-sessions ] || printf "%s|%s\\n" "$PWD" "$*" >>"{zlog}"')
@@ -349,7 +347,7 @@ ROWS = "ok\\tdisk\\tplenty\\nbad\\tpython-env\\twpy reports 3.9\\nwarn\\tnot a r
 
 
 @needs_binary
-@unittest.skipUnless(FZF, "fzf not installed")
+@unittest.skipUnless(FZF, NO_FZF)
 class NativePalette(Isolated):
     """Stage 2.3: the ws binary's own palette, previews, dispatch and health picker, with the
     real fzf, over a fixture catalogue whose every action runs a stand-in."""
@@ -488,6 +486,14 @@ esac''')
         t.send(b"\r")
         self.assertEqual(t.wait(), 0)
         self.assertEqual(self.edits.read_text().splitlines(), [str(self.repo / "config.local.toml")])
+        # The document is shown by the first viewer found (glow, bat), else by the pager, less.
+        # This is the pager's case: the two viewers' stand-ins are taken away for it, and
+        # neither is anywhere else on this test's PATH (none of less's settings is inherited:
+        # helpers.UNSET).
+        for viewer in ("glow", "bat"):
+            (self.bin / viewer).unlink()
+        self.assertEqual([shutil.which(viewer) for viewer in ("glow", "bat")], [None, None],
+                         "a viewer of the machine's would show the document")
         t = self.pick("read the", "readme")
         t.send(b"\r")
         t.expect(r"## ws\s+the commands")

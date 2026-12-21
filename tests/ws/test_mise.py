@@ -12,9 +12,7 @@ import subprocess
 import sys
 import unittest
 
-from helpers import REPO, WS_CMD, Scratch, needs_binary
-
-WS_PY = REPO / "scripts/ws/ws.py"
+from helpers import WS_CMD, Scratch, default_signals, needs_binary
 
 
 @needs_binary
@@ -22,6 +20,7 @@ WS_PY = REPO / "scripts/ws/ws.py"
 class RealMise(Scratch):
     def setUp(self) -> None:
         super().setUp()
+        self.real("mise")   # the one real tool here, on purpose; every other is a stand-in
         py = " ".join(WS_CMD).replace("\\", "/")
         self.write(self.repo / "config.toml", f"""
 [vars]
@@ -154,6 +153,7 @@ post-dotfiles = "{py} baseline record"
         env.pop("WS_NONINTERACTIVE", None)
         pid, fd = pty.fork()
         if pid == 0:
+            default_signals()   # as a terminal starts a program, whatever this run was started with
             os.chdir(self.home)
             os.execve(WS_CMD[0], [*WS_CMD, "apply"], env)
         out = b""

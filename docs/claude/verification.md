@@ -305,9 +305,16 @@ After `bootstrap.ps1` and the dotfiles apply, restart WT, then:
 - `bash scripts/test-ws.sh` (lint runs it): unit tests on scratch-home fixtures, one end-to-end run
   against the real mise in a scratch `HOME` (its own global config with the pre/post-dotfiles
   hooks), pty runs of the real fzf pickers, and the zsh/bash wrappers. `WS_STATE_DIR`,
-  `WS_CONFIG_DIR` and `WS_REPO` redirect every path ws writes; tests set all three. The tests
-  that run a dotfile command need a binary: `WS_BIN=$PWD/crates/target/debug/ws` (or a released
-  one); without it they are skipped and counted, and `ws-ci.yml` runs them all. A fixture that
+  `WS_CONFIG_DIR` and `WS_REPO` redirect every path ws writes; tests set all three. The suite is
+  `tests/ws`. The tests that run a command need a binary: `WS_BIN=$PWD/crates/target/debug/ws` (or
+  a released one); the notice's (`test_shim.py`) also take `WS_RELEASED_0200` and
+  `WS_RELEASED_0118`, scratch copies of those releases checked by SHA-256; without them they are
+  skipped and counted, and `ws-ci.yml` runs them all. Every test is closed off by
+  `helpers.Scratch` (scratch working directory, a PATH of its own programs, failing stand-ins for
+  the tools ws may start, the system's directories, no tool or session settings); a test that runs
+  a machine tool on purpose links it in with `Scratch.real`. Start every probe made by hand the
+  same way, from a scratch working directory as well as a scratch `HOME`: an agent's shell starts
+  in the live checkout. A fixture that
   puts the binary at a pointer path writes a script that starts it, never a link to it (a later
   stand-in written through the link overwrites the binary).
 - The palette, its previews, dispatch and `ws health` (native from 0.1.14) without a terminal:
@@ -318,7 +325,7 @@ After `bootstrap.ps1` and the dotfiles apply, restart WT, then:
   programs on PATH; the binary is told a person is there by `WS_DEBUG_TTY=1` (debug builds only;
   the Python, which asks nothing from stage 2.6c, was told by three lines that answered its
   `core.interactive`). With the real fzf on a pty:
-  `scripts/ws/tests/test_fzf.py` (`Isolated`: scratch home, checkout, state, config, cwd and
+  `tests/ws/test_fzf.py` (`Isolated`: scratch home, checkout, state, config, cwd and
   TMPDIR; PATH is the stand-ins, fzf and `/usr/bin:/bin`; the session is closed by the test,
   never by typing).
 - Against the real home, read-only: `WS_STATE_DIR=$(mktemp -d) ~/.local/bin/ws reconcile --list`

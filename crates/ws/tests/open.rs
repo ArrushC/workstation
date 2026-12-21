@@ -422,7 +422,7 @@ fn what_the_python_stops_on_or_carries_on_with_is_a_usage_error() {
 /// What `ws open --prefs` writes for a first `projects.toml` is the Python's template,
 /// byte for byte: the record of it, now that the Python has none (stage 2.4c). Until stage
 /// 2.6c the Python's `ws resume` read the file this makes, with a TOML 1.0 parser; no Python
-/// reads it now, and `scripts/ws/tests/test_workspace.py` (`ShippedPreferencesAreToml10`)
+/// reads it now, and `tests/ws/test_workspace.py` (`ShippedPreferencesAreToml10`)
 /// still holds the same record to TOML 1.0.
 #[test]
 fn the_preferences_template_is_the_pythons() {
@@ -496,9 +496,11 @@ fn no_form_of_open_reaches_a_python() {
             seen.err
         );
     }
-    // It is one of the binary's own commands, which a shell still running `ws.py` hands
-    // to the binary (the bridge's `core.PORTED`, held to `NATIVE` by
-    // `scripts/lib/ws-ported.sh`). From 0.2.0 the binary forwards nothing.
+    // It is one of the binary's own commands. A shell still running `ws.py` reaches the
+    // binary with it like with every other word: from stage 2.8a that file is the notice,
+    // which hands each invocation on whole (`tests/ws/test_shim.py`; until then the bridge's
+    // `core.PORTED`, held to `NATIVE` by the deleted `scripts/lib/ws-ported.sh`). From 0.2.0
+    // the binary forwards nothing.
     assert!(ws::cli::NATIVE.contains(&"open"));
 }
 

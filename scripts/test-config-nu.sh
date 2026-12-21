@@ -157,10 +157,10 @@ if [ -n "$WSPY" ]; then
   # (which no ws reads from 0.2.0; it stays set for an older binary). Without, a stand-in:
   # `open <words> <dir>` (the binary's own since 0.1.16, its Python gone) hands back a `cd`
   # to its last word the way the binary does (one line, `cd<TAB><dir>`, in the file WS_OUT
-  # names), which is all the shell's own part of it needs; everything else goes to this
-  # tree's ws.py, which serves no command itself (from stage 2.6c) and, started by a binary
-  # that lists nothing, refuses it. The checks of what only the binary has (the dotfile
-  # commands, completion, the cheatsheet, an open that is refused) are skipped and counted.
+  # names), which is all the shell's own part of it needs; everything else is refused with
+  # 127 (until stage 2.8a by this tree's ws.py, which served no command itself; nothing here
+  # needs the Python now). The checks of what only the binary has (the dotfile commands,
+  # completion, the cheatsheet, an open that is refused) are skipped and counted.
   mkdir -p "$LOCALAPPDATA/workstation/bin"
   # Either way it first records the arguments it was started with, each as [argument], when
   # WS_ARGS names a file: what Nushell's completion hands it is checked below.
@@ -168,7 +168,7 @@ if [ -n "$WSPY" ]; then
   if [ -n "${WS_BIN:-}" ]; then
     printf '#!/bin/sh\n%s\nWS_PYTHON="%s" WS_FORWARD_SCRIPT="%s/scripts/ws/ws.py" exec "%s" "$@"\n' "$RECORD" "$WSPY" "$ROOT" "$WS_BIN" >"$LOCALAPPDATA/workstation/bin/ws.exe"
   else
-    printf '#!/bin/sh\n%s\nif [ "${1:-}" = open ]; then for last in "$@"; do :; done; printf "cd\\t%%s\\n" "$last" >"$WS_OUT"; exit 0; fi\nWS_SELF="$0" WS_NATIVE="" exec "%s" "%s/scripts/ws/ws.py" "$@"\n' "$RECORD" "$WSPY" "$ROOT" >"$LOCALAPPDATA/workstation/bin/ws.exe"
+    printf '#!/bin/sh\n%s\nif [ "${1:-}" = open ]; then for last in "$@"; do :; done; printf "cd\\t%%s\\n" "$last" >"$WS_OUT"; exit 0; fi\necho "ws: no ws binary in this test (WS_BIN)" >&2\nexit 127\n' "$RECORD" >"$LOCALAPPDATA/workstation/bin/ws.exe"
   fi
   chmod +x "$LOCALAPPDATA/workstation/bin/ws.exe"
   : >"$LOG"

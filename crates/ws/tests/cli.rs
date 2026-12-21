@@ -4,7 +4,6 @@
 #[path = "support/worlds.rs"]
 mod worlds;
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -231,68 +230,53 @@ fn an_inherited_hand_off_count_is_not_refused_and_reaches_no_child() {
     }
 }
 
-/// Quoted names inside `NAME = ( … )` in the Python source, with `*OTHER` expanded.
-fn python_tuple(source: &str, name: &str) -> Vec<String> {
-    let start = source
-        .find(&format!("\n{name} = ("))
-        .unwrap_or_else(|| panic!("no {name} tuple in cli.py"));
-    let body = &source[start..];
-    let body = &body[body.find('(').unwrap() + 1..body.find(')').unwrap()];
-    let mut names = Vec::new();
-    for part in body.split(',') {
-        let part = part.trim();
-        if let Some(other) = part.strip_prefix('*') {
-            names.extend(python_tuple(source, other));
-        } else if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
-            names.push(part[1..part.len() - 1].to_string());
+/// Every word this program takes as a command or a route reaches it from a shell still
+/// running `ws.py` as it was typed, because nothing there tells one word from another any
+/// more. Until stage 2.8a the Python routed: it kept its own list of commands
+/// (`wslib/cli.py`'s `SUBCOMMANDS`), which had to hold every `NATIVE` command and none of
+/// `OWN` or `ROUTES`, or a word would have been taken for the palette's search, or the other
+/// way round. From 2.8a `ws.py` is the notice: it names no command, route or word of this
+/// program's (and so cannot disagree with these lists), its package is gone, and it hands
+/// every invocation to the pointer whole. That hand-over, word for word, for every name in
+/// these three lists, is the Python suite's (`tests/ws/test_shim.py`); here, that the file
+/// has nothing to decide with. (Stage 2.8b deletes it; then only the package's absence is
+/// left to hold.)
+#[test]
+fn the_python_left_has_no_list_of_commands() {
+    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws");
+    assert!(
+        !scripts.join("wslib").exists(),
+        "scripts/ws/wslib is back: nothing may route a command before this binary"
+    );
+    let Ok(source) = std::fs::read_to_string(scripts.join("ws.py")) else {
+        return;
+    };
+    let names: Vec<&str> = ws::cli::NATIVE
+        .iter()
+        .chain(ws::cli::OWN)
+        .chain(ws::cli::ROUTES)
+        .copied()
+        .collect();
+    assert!(names.len() >= 25, "{names:?}");
+    for name in names {
+        for quoted in [format!("\"{name}\""), format!("'{name}'")] {
+            assert!(
+                !source.contains(&quoted),
+                "ws.py names {quoted}: the notice must hand every word on, not decide by one"
+            );
         }
     }
-    names
-}
-
-/// Every native command is one the Python CLI has, and this program's own commands are none
-/// of them. (Which of them a shell still running `ws.py` sends to this binary is the
-/// bridge's `core.PORTED`, held to `NATIVE` and `ROUTES` by `scripts/lib/ws-ported.sh`.)
-#[test]
-fn native_commands_are_python_subcommands() {
-    let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
-    let source = std::fs::read_to_string(cli_py).unwrap();
-    let subcommands: BTreeSet<String> = python_tuple(&source, "SUBCOMMANDS").into_iter().collect();
-    assert!(
-        subcommands.len() >= 19,
-        "could not read SUBCOMMANDS: {subcommands:?}"
-    );
-    for native in ws::cli::NATIVE {
-        assert!(
-            subcommands.contains(*native),
-            "{native} is not a Python subcommand"
-        );
-    }
-    for own in ws::cli::OWN {
-        assert!(
-            !subcommands.contains(*own),
-            "{own} is also a Python subcommand"
-        );
+    for list in ["SUBCOMMANDS", "COMPLETED", "PORTED", "ROUTES"] {
+        assert!(!source.contains(list), "ws.py has a list again: {list}");
     }
 }
 
 /// After phase 2's stage 2.6b nothing is the Python's alone: everything it had is native,
-/// the palette, `_preview` and the usage text included (`ROUTES`: they are not subcommands
-/// there). From 0.2.0 the binary has no list of commands it forwards at all.
+/// the palette, `_preview` and the usage text included (`ROUTES`). From 0.2.0 the binary has
+/// no list of commands it forwards at all, and from stage 2.8a the Python has no list to
+/// compare with (`the_python_left_has_no_list_of_commands`).
 #[test]
 fn the_command_lists_are_exactly_these() {
-    let cli_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws/wslib/cli.py");
-    let source = std::fs::read_to_string(cli_py).unwrap();
-    let native: BTreeSet<&str> = ws::cli::NATIVE.iter().copied().collect();
-    let pythons_alone: BTreeSet<String> = python_tuple(&source, "SUBCOMMANDS")
-        .into_iter()
-        .filter(|name| !native.contains(name.as_str()))
-        .collect();
-    let want: [&str; 0] = [];
-    assert_eq!(
-        pythons_alone.iter().map(String::as_str).collect::<Vec<_>>(),
-        want
-    );
     assert_eq!(
         ws::cli::NATIVE,
         [

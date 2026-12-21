@@ -4,10 +4,11 @@ handed-back `cd` (paths with spaces), put a command on the prompt for the user (
 stack; bash's editable line, under a pty), pass ws's exit status through, hand wsa to `ws
 apply`, and with no pointer say how to get one and return 127.
 
-And the wrappers as they were before they switched (tests/old_wrappers), which a shell
-opened before that update still has in memory: they run ws.py on Python, and ws.py takes
-everything to the binary: every command (from stage 2.6c it serves none itself), and the
-routes that are not commands (the palette, the usage text, the preview callback).
+And the wrappers as they were before they switched (old_wrappers/), which a shell opened
+before that update still has in memory: they run ws.py on Python, and ws.py (from stage
+2.8a the notice) says once, on stderr, that the shell is stale and hands the words, whatever
+they are, to the binary, whose output, status and hand-back reach the shell as they would
+from the new wrapper. What ws.py does when started directly is test_shim.py's.
 Nushell's wrapper is covered by scripts/test-config-nu.sh, PowerShell's by test_commands.py."""
 
 from __future__ import annotations
@@ -23,7 +24,10 @@ import sys
 import unittest
 from pathlib import Path
 
-from helpers import REPO, WS_BIN, Scratch
+from helpers import REPO, TESTS, WS_BIN, Scratch, binary_names, default_signals
+
+# The one line ws.py writes for each command of a stale shell (stage 2.8a).
+NOTICE = "ws: this shell's ws is from before an update: open a new shell (or exec $SHELL) to get the current one\n"
 
 STUB = """import os, sys
 args = sys.argv[1:]
@@ -101,6 +105,7 @@ class Wrappers(Scratch):
         marker = self.root / "ran"
         pid, fd = pty.fork()
         if pid == 0:
+            default_signals()   # as a terminal starts a shell, whatever this run was started with
             os.execvp("bash", ["bash", "--norc", "--noprofile", "-c",
                                f"source '{self.script('bash')}'; ws insert \"touch '{marker}'\""])
         out = b""
@@ -241,9 +246,10 @@ sys.exit(4 if args[:1] == ["apply"] else 9 if "exit-nine" in args else 0)
 
 class OldWrappers(Scratch):
     """A shell opened before stage 9.1 keeps the `ws` function it loaded, which runs ws.py on
-    Python. Those functions, exactly as they were (tests/old_wrappers), against this tree's
-    real ws.py: every command lands in the binary (until stage 2.6c the four the binary had
-    forwarded stayed in Python)."""
+    Python. Those functions, exactly as they were (old_wrappers/), against this tree's real
+    ws.py: from stage 2.8a the notice, so every command lands in the binary as typed, after
+    one line on stderr that says the shell is stale (until stage 2.6c the four the binary had
+    forwarded stayed in Python; until 2.8a the Python routed each word itself)."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -263,7 +269,7 @@ class OldWrappers(Scratch):
         self.env.update(BINARY_CALLS=str(self.calls), BINARY_CD=str(self.target))
 
     def run_old(self, shell: str, body: str) -> subprocess.CompletedProcess[str]:
-        old = Path(__file__).parent / "old_wrappers" / shell
+        old = TESTS / "old_wrappers" / shell
         argv = [shell, "-f", "-c"] if shell == "zsh" else [shell, "--norc", "--noprofile", "-c"]
         return subprocess.run([*argv, f"source '{old}'\n{body}"], capture_output=True, text=True, env=self.env)
 
@@ -285,7 +291,7 @@ class OldWrappers(Scratch):
 
     def test_the_fixtures_are_the_wrappers_that_run_the_python(self) -> None:
         for shell in ("zsh", "bash"):
-            text = (Path(__file__).parent / "old_wrappers" / shell).read_text()
+            text = (TESTS / "old_wrappers" / shell).read_text()
             self.assertIn('python-cli "$HOME/.config/mise/scripts/ws/ws.py" "$@"', text)
 
     def test_an_old_wrapper_runs_a_ported_command_in_the_binary(self) -> None:
@@ -299,32 +305,27 @@ class OldWrappers(Scratch):
                     "the binary ran: reconcile --list", "rc=0",
                     str(self.target),                                 # and what it asked the shell to do
                 ], p.stderr)
+                self.assertEqual(p.stderr, NOTICE * 3)                # one line a command, nothing else
                 self.assertEqual(self.binary_calls(), ["status --json|depth=1", "apply --yes|depth=1", "reconcile --list|depth=1"])
 
-    def test_every_ported_command_goes_to_the_binary_and_none_to_its_python_copy(self) -> None:
-        from wslib import core
-
-        from wslib import cli
-
-        for command in sorted(set(core.PORTED) - set(cli.ROUTES)):
-            with self.subTest(command):
+    def test_every_command_and_route_of_the_binary_goes_to_it_as_typed(self) -> None:
+        # Every word the binary takes as a command or a route (crates/ws/src/cli.rs NATIVE,
+        # OWN and ROUTES), typed after an old `ws`, reaches the binary whole: until stage 2.8a
+        # the Python decided by its own list (`core.PORTED`) which went where; the notice has
+        # no list and decides nothing (test_shim.py holds the same of ws.py started directly).
+        names = binary_names()
+        self.assertGreaterEqual(len(names), 25)
+        self.assertTrue({"open", "runs", "bench", "backup", "debug", "services", "resume", "check-repo", "palette"} <= set(names))
+        for shell in self.shells():
+            with self.subTest(shell):
                 self.forget()
-                p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), command, "--probe"],
-                                   capture_output=True, text=True, env=self.env)
-                self.assertIn(f"the binary ran: {command} --probe", p.stdout, p.stderr)
-                self.assertEqual(self.binary_calls(), [f"{command} --probe|depth=1"])
-        # Each of them is one the binary runs itself (crates/ws/src/cli.rs NATIVE), and the
-        # rest of PORTED is the three routes that are not commands (the next test).
-        rust = (REPO / "crates/ws/src/cli.rs").read_text()
-        native = re.search(r"pub const NATIVE: &\[&str\] = &\[(.*?)\];", rust, re.S)
-        assert native
-        # (`open` among them from stage 2.4c: the binary's since 0.1.16, its Python gone;
-        # `runs` and `bench` from stage 2.5c: the binary's since 0.1.17, their Python gone;
-        # `backup`, `debug` and `services`, the binary's from 0.1.18, and `resume`, from
-        # 0.1.19, from stage 2.6c, their Python gone. A shell running ws.py sends each to the
-        # binary, as this test holds above: nothing is on its way any more.)
-        self.assertEqual(set(core.PORTED) - set(cli.ROUTES), set(re.findall(r'"([a-z_-]+)"', native.group(1))))
-        self.assertTrue({"open", "runs", "bench", "backup", "debug", "services", "resume"} <= set(core.PORTED))
+                p = self.run_old(shell, "\n".join(f"ws {name} --probe 'two words'; echo rc=$?" for name in names))
+                # (The stand-in exits 4 for `apply`: its status comes back as it is.)
+                self.assertEqual([line for line in p.stdout.splitlines() if line.startswith("rc=")],
+                                 ["rc=4" if name == "apply" else "rc=0" for name in names], p.stderr)
+                self.assertEqual(p.stderr, NOTICE * len(names))
+                self.assertEqual(self.binary_argv(), [[[name, "--probe", "two words"], shell] for name in names])
+                self.assertEqual(self.binary_calls(), [f"{name} --probe two words|depth=1" for name in names])
 
     def test_an_old_wrapper_sends_the_palette_the_usage_text_previews_and_health_to_the_binary(self) -> None:
         # Stage 2.3's routes (plan, section 6b), their Python deleted: a shell still running
@@ -350,7 +351,7 @@ class OldWrappers(Scratch):
             with self.subTest(shell):
                 self.forget()
                 p = self.run_old(shell, "\n".join(f"{line}; echo rc=$?" for line, _ in asked))
-                self.assertEqual(p.stderr, "")
+                self.assertEqual(p.stderr, NOTICE * len(asked))
                 self.assertEqual([line for line in p.stdout.splitlines() if line.startswith("rc=")], ["rc=0"] * len(asked))
                 self.assertEqual(self.binary_argv(), [[argv, shell] for _, argv in asked])
                 self.assertEqual(self.binary_calls(), [" ".join(argv) + "|depth=1" for _, argv in asked])
@@ -379,7 +380,7 @@ class OldWrappers(Scratch):
             with self.subTest(shell):
                 self.forget()
                 p = self.run_old(shell, "\n".join(f"{line}; echo rc=$?" for line, _ in asked))
-                self.assertEqual(p.stderr, "")
+                self.assertEqual(p.stderr, NOTICE * len(asked))
                 self.assertEqual(p.stdout.splitlines(),
                                  [line for _, argv in asked for line in ("the binary ran: " + " ".join(argv), "rc=0")])
                 self.assertEqual(self.binary_argv(), [[argv, shell] for _, argv in asked])
@@ -419,60 +420,36 @@ class OldWrappers(Scratch):
                 self.assertEqual(self.binary_calls(), ["complete re|depth=1", "complete open |depth=1", "complete edit ~/.g|depth=1"])
 
     def test_an_old_wrapper_with_no_binary_says_the_command(self) -> None:
+        # With no binary every command is the same: the notice, then one line naming the
+        # missing pointer and the update that puts it back, 127, and nothing on stdout (a
+        # completer shows nothing). Until stage 2.8a the line named the command or route
+        # ("ws health is the ws program's now, ..."); the notice decides nothing by the words,
+        # so it says it of every command. The commands below are those the Python once
+        # answered itself, each stage's, and the routes that are not commands.
         self.pointer.unlink()
+        missing = (f"ws: every command is the ws program's now, and {self.pointer} is missing: "
+                   "mise -C ~ run update puts it back\n")
+        typed = ("status", "reconcile --list", "complete re", "help", "actions --json", "", "rebuild python", "--help",
+                 "_preview /d 1", "health", "health --report", "runs --help", "bench 'two words'", "resume --help",
+                 "resume 'two words'", "backup --help", "services --help", "debug 'two words'")
         for shell in self.shells():
             with self.subTest(shell):
-                p = self.run_old(shell, "ws status; echo rc=$?; ws reconcile --list; echo rc=$?")
-                self.assertEqual(p.stdout.splitlines(), ["rc=127", "rc=127"], p.stderr)
-                self.assertEqual(p.stderr.count("mise -C ~ run update"), 2, p.stderr)
-                self.assertIn(".local/bin/ws is missing", p.stderr)
-        # Completion is a ported command too: with no binary it offers nothing on stdout (a
-        # completer shows nothing), says the same line on stderr and returns 127.
-        for shell in self.shells():
-            with self.subTest(shell, command="complete"):
-                p = self.run_old(shell, "ws complete re; echo rc=$?")
-                self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
-                self.assertIn("ws complete is the ws program's now", p.stderr)
-                self.assertIn("mise -C ~ run update", p.stderr)
-        for shell in self.shells():
-            for command in ("help", "actions --json"):
-                with self.subTest(shell, command=command):
-                    p = self.run_old(shell, f"ws {command}; echo rc=$?")
-                    self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
-                    self.assertIn("is the ws program's now", p.stderr)
-                    self.assertIn("mise -C ~ run update", p.stderr)
-        # The routes that are not commands, and health: the same line, 127, nothing printed.
-        for shell in self.shells():
-            for command, said in (("", "the ws palette"), ("rebuild python", "ws rebuild"),
-                                  ("--help", "ws --help"), ("_preview /d 1", "ws _preview"), ("health", "ws health"),
-                                  ("health --report", "ws health")):
-                with self.subTest(shell, command=command):
-                    p = self.run_old(shell, f"ws {command}; echo rc=$?")
-                    self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
-                    self.assertEqual(p.stderr.count("\n"), 1, p.stderr)
-                    self.assertIn(f"ws: {said} is the ws program's now", p.stderr)
-                    self.assertIn(".local/bin/ws is missing: mise -C ~ run update puts it back", p.stderr)
-        # `runs` and `bench`, whose Python is gone (stage 2.5c), and `resume`, `backup`,
-        # `services` and `debug`, whose Python went at stage 2.6c (until then they worked with
-        # no binary at all), say whose they are and the way back, their help included.
-        for shell in self.shells():
-            for command in ("runs", "bench", "resume", "backup", "services", "debug"):
-                with self.subTest(shell, command=command):
-                    p = self.run_old(shell, f"ws {command} --help; echo rc=$?; ws {command} 'two words'; echo rc=$?")
-                    self.assertEqual(p.stdout.splitlines(), ["rc=127", "rc=127"], p.stderr)
-                    self.assertEqual(p.stderr.count(f"ws: ws {command} is the ws program's now"), 2, p.stderr)
-                    self.assertEqual(p.stderr.count(".local/bin/ws is missing: mise -C ~ run update puts it back"), 2, p.stderr)
-                    self.assertEqual(p.stderr.count("\n"), 2, p.stderr)
+                p = self.run_old(shell, "\n".join(f"ws {command}; echo rc=$?" for command in typed))
+                self.assertEqual(p.stdout.splitlines(), ["rc=127"] * len(typed), p.stderr)
+                self.assertEqual(p.stderr, (NOTICE + missing) * len(typed))
+        self.assertEqual(self.binary_calls(), [])
 
     def test_an_old_completion_function_still_completes(self) -> None:
-        old = Path(__file__).parent / "old_wrappers"
+        old = TESTS / "old_wrappers"
         p = subprocess.run(["bash", "--norc", "--noprofile", "-c",
                             f"source '{old}/bash'; source '{old}/bash-completion'; COMP_WORDS=(ws re); COMP_CWORD=1; "
                             "_workstation_complete_ws; printf '%s\\n' \"${COMPREPLY[@]}\""],
                            capture_output=True, text=True, env=self.env)
         # The old completion function asks ws.py, which hands the words to the active binary:
-        # what the binary prints is what is offered.
+        # what the binary prints is what is offered. (The notice goes where the function
+        # sends ws.py's stderr: nowhere, so nothing is printed into the prompt.)
         self.assertEqual(p.stdout.splitlines(), ["the binary ran: complete re"], p.stderr)
+        self.assertEqual(p.stderr, "")
         self.assertEqual(self.binary_calls(), ["complete re|depth=1"])
         # With no binary the old function offers nothing and prints nothing into the prompt.
         self.pointer.unlink()
@@ -485,12 +462,13 @@ class OldWrappers(Scratch):
     def test_an_old_zsh_completion_function_reaches_the_binary(self) -> None:
         if not shutil.which("zsh"):
             self.skipTest("zsh not installed")
-        old = Path(__file__).parent / "old_wrappers"
+        old = TESTS / "old_wrappers"
         # The old _ws, with a compadd that prints what it is given and the old python-cli.
         run = (f"source '{old}/zsh'; compadd() {{ shift; print -r -- \"${{(P)1}}\" }}; "
                f"words=(ws re); CURRENT=2; source '{old}/zsh-completion'")
         p = subprocess.run(["zsh", "-f", "-c", run], capture_output=True, text=True, env=self.env)
         self.assertEqual(p.stdout.strip(), "the binary ran: complete re", p.stderr)
+        self.assertEqual(p.stderr, "")
         self.assertEqual(self.binary_calls(), ["complete re|depth=1"])
 
     def test_a_pointer_that_comes_back_to_the_python_is_stopped(self) -> None:
@@ -517,14 +495,16 @@ exec "{sys.executable}" "{REPO}/scripts/ws/ws.py" "$@"
                     _, err = p.communicate()
                     self.fail(f"the chain did not end: {err}")
                 self.assertEqual(p.returncode, 70, err)
-                self.assertIn("this is a bug in ws", err)
+                # One notice (the shell's command), none for the hand-offs that came back.
+                self.assertEqual(err, NOTICE + "ws: refusing to hand a command over again (8 hand-offs already): this is a bug in ws\n")
                 self.assertEqual(len(self.binary_calls()), 8)
 
     def test_an_older_binary_at_the_pointer_is_told_so_and_nothing_goes_round(self) -> None:
         # The whole chain of the plan's last row, from a shell that runs ws.py itself: ws.py
         # hands the palette to the pointer; the pointer is a binary too old to have it, which
         # forwards it to ws.py with itself as the caller and its own list; ws.py refuses.
-        # One start of the pointer, 127, the update named, and nothing printed.
+        # One start of the pointer, 127, the update named, and nothing printed. (A real
+        # forwarding release at the pointer, 0.1.18: test_shim.py, ReleasedBinaries.)
         listed = "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions"
         self.pointer.write_text(f'''#!/bin/sh
 echo "$*|depth=$WS_DISPATCH_DEPTH" >>"{self.calls}"
@@ -537,40 +517,32 @@ WS_SELF="$0" WS_NATIVE="{listed}" exec "{sys.executable}" "{REPO}/scripts/ws/ws.
                     self.forget()
                     p = self.run_old(shell, f"{command}; echo rc=$?")
                     self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
-                    self.assertIn(f"and the one that started this ({self.pointer}) is too old to have it: mise -C ~ run update brings it up to date", p.stderr)
+                    self.assertEqual(p.stderr, NOTICE + f"ws: this command is the ws program's now, and the one that started this "
+                                     f"({self.pointer}) is too old to have it: mise -C ~ run update brings it up to date, or open a new shell\n")
                     self.assertEqual(self.binary_calls(), [f"{argv}|depth=1"])
 
-    def test_the_binary_that_started_the_python_gets_only_what_it_listed(self) -> None:
-        # Started by a binary: what it listed goes back to it; what it did not list (an older
-        # binary than this checkout) cannot go back, is not sent to the pointer either, and
-        # is nothing the Python has: it stops, naming the update.
-        started = dict(self.env, WS_SELF=str(self.pointer), WS_NATIVE="status")
-        p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "status", "--json"], capture_output=True, text=True, env=started)
-        self.assertEqual(p.stdout.strip(), "the binary ran: status --json", p.stderr)
-        self.calls.unlink()
-        p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "baseline", "nonsense"], capture_output=True, text=True, env=started)
-        self.assertEqual(self.binary_calls(), [], "a command the binary did not list was sent back to it")
-        self.assertNotIn("the binary ran", p.stdout)
-        self.assertEqual(p.returncode, 127, p.stderr)
-        self.assertIn("is too old to have it: mise -C ~ run update brings it up to date", p.stderr)
-        # The same for the routes a binary before 0.1.14 forwards here and this program no
-        # longer has: not sent back (that would be a loop), not sent to the pointer, 127.
-        old = dict(self.env, WS_SELF=str(self.pointer), WS_NATIVE="edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions")
-        for argv in ([], ["rebuild", "python"], ["--help"], ["_preview", "/d", "1"], ["health"], ["health", "--report"]):
-            with self.subTest(argv=argv):
-                p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), *argv], capture_output=True, text=True, env=old, timeout=60)
-                self.assertEqual((p.returncode, p.stdout), (127, ""), p.stderr)
-                self.assertIn("is too old to have it: mise -C ~ run update brings it up to date", p.stderr)
-                self.assertEqual(self.binary_calls(), [])
-        # That binary's own way out still works: `update` is its own and goes back to it.
-        p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), "update"], capture_output=True, text=True, env=old)
-        self.assertEqual((p.returncode, self.binary_calls()), (0, ["update|depth=1"]), p.stderr)
-        # And a binary that lists the routes gets them back, once.
-        self.forget()
-        new = dict(old, WS_NATIVE=old["WS_NATIVE"] + ",health,palette,_preview,usage", WS_DISPATCH_DEPTH="1")
-        for argv in ([], ["two words"], ["--help"], ["_preview", "/d", "1"], ["health", "--report"]):
-            subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), *argv], capture_output=True, text=True, env=new, timeout=60)
-        self.assertEqual(self.binary_calls(), ["|depth=2", "two words|depth=2", "--help|depth=2", "_preview /d 1|depth=2", "health --report|depth=2"])
+    def test_a_binary_that_started_the_python_gets_nothing_back(self) -> None:
+        # Started by a binary (WS_SELF): an older release forwarded a command, and the notice
+        # has nothing to run it with. Until stage 2.8a a command that binary listed as its own
+        # (WS_NATIVE) went back to it; no release ever forwarded one it listed, and from 2.8a
+        # every start by a binary is refused the same way, whatever it listed and whatever the
+        # count: 127, the binary and the update named, nothing sent to it or to the pointer,
+        # and no notice (the binary is stale here, not the shell).
+        refused = (f"ws: this command is the ws program's now, and the one that started this ({self.pointer}) is too old "
+                   "to have it: mise -C ~ run update brings it up to date, or open a new shell\n")
+        everything = "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions,health,palette,_preview,usage"
+        for listed in ("status", "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions", everything, ""):
+            for depth in (None, "1", "7"):
+                started = dict(self.env, WS_SELF=str(self.pointer), WS_NATIVE=listed)
+                if depth:
+                    started["WS_DISPATCH_DEPTH"] = depth
+                for argv in (["status", "--json"], ["baseline", "nonsense"], [], ["rebuild", "python"], ["--help"],
+                             ["_preview", "/d", "1"], ["health", "--report"], ["update"], ["resume", "--json"]):
+                    with self.subTest(listed=listed, depth=depth, argv=argv):
+                        p = subprocess.run([sys.executable, str(REPO / "scripts/ws/ws.py"), *argv], capture_output=True, text=True,
+                                           env=started, timeout=60)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (127, "", refused))
+        self.assertEqual(self.binary_calls(), [])
 
 
 PIN = '"github:ArrushC/workstation" = {{ version = "{version}", version_prefix = "ws-v", platforms = {{ linux-x64 = {{ asset_pattern = "ws-{{{{version}}}}-x86_64-unknown-linux-musl.tar.gz" }}, windows-x64 = {{ asset_pattern = "ws-{{{{version}}}}-x86_64-pc-windows-msvc.zip" }} }} }}'
@@ -581,7 +553,8 @@ class RealBinary(Scratch):
     """The wrappers, new and old, with the real ws binary as this host's pointer: a native
     command, one whose Python is gone, and a pointer older than the checkout it is asked
     about. (Nothing is forwarded to the Python from 0.1.19, and it has no command of its own
-    from stage 2.6c.)"""
+    from stage 2.6c; from 2.8a an old wrapper's answer is the new one's, with the notice's
+    one line on stderr before it.)"""
 
     def setUp(self) -> None:
         super().setUp()
@@ -606,7 +579,7 @@ esac''')
         return self.write(self.root / f"new.{shell}", functions(REPO / "dotfiles" / f"{shell}rc.tera", ("ws", "wsa")))
 
     def old(self, shell: str) -> Path:
-        return Path(__file__).parent / "old_wrappers" / shell
+        return TESTS / "old_wrappers" / shell
 
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -618,6 +591,7 @@ esac''')
                     self.log.unlink(missing_ok=True)
                     p = self.shell(shell, source, "ws status --json; echo rc=$?")
                     self.assertEqual(p.stdout.split(), ['{"files":[]}', "rc=0"], p.stderr)
+                    self.assertEqual(p.stderr, "" if age == "new" else NOTICE)
                     native = [c for c in self.calls() if "dot status --json" in c]
                     self.assertEqual(len(native), 1, self.calls())   # run once, by the binary
                     if age == "new":
@@ -675,7 +649,7 @@ esac''')
                         env = {"WS_PYTHON": str(trap)} if age == "new" else {}
                         p = self.shell(shell, source, f"{command}; echo rc=$?", **env)
                         self.assertEqual(p.stdout.splitlines()[-1], "rc=0", p.stderr)
-                        self.assertEqual(p.stderr, "")
+                        self.assertEqual(p.stderr, "" if age == "new" else NOTICE)
                         answers[age] = p.stdout
                     self.assertFalse((self.root / "python.calls").exists(), "the binary started a Python")
                     self.assertEqual(answers["new"], answers["old"])
@@ -690,7 +664,7 @@ esac''')
                 with self.subTest(word=word, wrapper=age):
                     self.log.unlink(missing_ok=True)
                     p = self.shell("bash", source, f"ws {word} zzz-no-such-word; echo rc=$?")
-                    self.assertEqual((p.stdout, p.stderr), ("rc=0\n", ""))
+                    self.assertEqual((p.stdout, p.stderr), ("rc=0\n", "" if age == "new" else NOTICE))
                     self.assertEqual([c for c in self.calls() if "tasks ls" not in c and "which" not in c], [])
 
     def test_a_pointer_older_than_the_checkout_refuses_and_update_still_runs(self) -> None:
