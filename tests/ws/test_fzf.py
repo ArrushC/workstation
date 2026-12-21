@@ -25,25 +25,20 @@ import termios
 import time
 import unittest
 
-from helpers import WS_CMD, Scratch, needs_binary
+from helpers import GIT, WS_CMD, Scratch, needs_binary
 
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]|\r")
 
 
 def real_fzf() -> str | None:
-    """The fzf program itself, not a shim that needs the machine's mise to find it."""
+    """The fzf program itself. A shim of mise's is not it, and is never run to ask: that would
+    start the machine's mise (until stage 2.8a this asked `<shim> which fzf` from the real
+    home); with only a shim on PATH, the pickers' tests are skipped and counted."""
     found = shutil.which("fzf")
     if not found:
         return None
     real = os.path.realpath(found)
-    if os.path.basename(real) in ("fzf", "fzf.exe"):
-        return real
-    try:
-        out = subprocess.run([real, "which", "fzf"], capture_output=True, text=True, timeout=30,
-                             cwd=os.path.expanduser("~")).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out if out and os.path.isfile(out) else None
+    return real if os.path.basename(real) in ("fzf", "fzf.exe") else None
 
 
 FZF = real_fzf()
@@ -131,8 +126,7 @@ class Isolated(Scratch):
         os.environ["TERM"] = "xterm-256color"
         self.log = self.root / "mise.log"
         assert FZF
-        os.symlink(FZF, self.bin / "fzf")
-        os.environ["PATH"] = f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin"
+        self.real("fzf", FZF)   # in place of its stand-in; PATH is already closed (Scratch)
         self.tmp = self.root / "tmp dir"   # a space, on purpose: fzf is given this path in a command
         self.tmp.mkdir()
         os.environ["TMPDIR"] = str(self.tmp)
@@ -141,8 +135,6 @@ class Isolated(Scratch):
         os.environ["EDITOR"] = str(self.fake("ws-test-editor", f'printf "%s\\n" "$*" >>"{self.edits}"'))
         for name in ("FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE", "FZF_DEFAULT_COMMAND", "VISUAL", "WS_HEALTH_ROWS"):
             os.environ.pop(name, None)
-        self.cwd = self.root / "cwd"
-        self.cwd.mkdir()
         self.ttys: list[Tty] = []
         self.addCleanup(lambda: [t.close() for t in self.ttys])
 
@@ -234,7 +226,7 @@ class Pickers(Isolated):
         # of the test's, in the scratch home. (Until stage 2.4c this ran the Python's.)
         proj = self.home / "projects/my app"
         proj.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q", str(proj)], check=True)
+        subprocess.run([GIT, "init", "-q", str(proj)], check=True, capture_output=True)   # the machine's, by its path
         self.write(self.root / "cfg/projects.toml", f'roots = ["{proj.parent}"]\n')
         zlog = self.root / "zellij.log"
         self.fake("zellij", f'[ "$1" = list-sessions ] || printf "%s|%s\\n" "$PWD" "$*" >>"{zlog}"')

@@ -16,9 +16,8 @@ import shutil
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 
-from helpers import REPO, WS_BIN, WS_CMD, Scratch, needs_binary, rust_list
+from helpers import REPO, TESTS, WS_BIN, WS_CMD, Scratch, needs_binary, rust_list
 
 # The commands every shell completes, as the binary lists them (crates/ws/src/complete.rs).
 COMPLETED = tuple(rust_list("crates/ws/src/complete.rs", "COMPLETED"))
@@ -83,6 +82,7 @@ class ThroughTheBinary(Scratch):
 class PowerShell(Scratch):
     def setUp(self):
         super().setUp()
+        self.real("pwsh")   # the shell under test, on purpose; everything it starts is a stand-in
         source = (REPO / "dotfiles/windows/Documents/PowerShell/Microsoft.PowerShell_profile.ps1.tera").read_text()
         definitions = []
         for name in ("ws", "wse", "wsd", "wss", "wsr", "wsu", "wsa", "wsh"):
@@ -179,7 +179,7 @@ esac''')
         for where in (self.local / "workstation/bin/ws.exe", self.home / ".local/bin/ws"):
             self.write(where, f'#!/bin/sh\necho "$*" >>"{calls}"\necho "the binary ran: $*"\nexit 4\n', 0o755)
         self.fake("mise", f'[ "$3" = which ] && echo "{sys.executable}"')
-        old = self.write(self.root / "old.ps1", (Path(__file__).parent / "old_wrappers/ps1").read_text())
+        old = self.write(self.root / "old.ps1", (TESTS / "old_wrappers/ps1").read_text())
         env = {k: v for k, v in os.environ.items() if k not in ("WS_SELF", "WS_NATIVE")}
         env.update(USERPROFILE=str(self.home), WORKSTATION_REPO=str(REPO), LOCALAPPDATA=str(self.local))
         result = subprocess.run(["pwsh", "-NoProfile", "-Command", f". '{old}'; ws reconcile --list; Write-Output ('exit=' + $LASTEXITCODE)"],

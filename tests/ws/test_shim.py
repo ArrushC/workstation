@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,7 +27,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import REPO, WS_BIN, Scratch, binary_names
+from helpers import REPO, TOOLS, UNSET, UNSET_PREFIXES, WS_BIN, Scratch, binary_names
 
 SHIM = REPO / "scripts/ws/ws.py"
 UPDATE = "mise -C ~ run update"
@@ -48,7 +49,7 @@ def missing(pointer: object) -> bytes:
 
 def refused(binary: object) -> bytes:
     return (f"ws: this command is the ws program's now, and the one that started this ({binary}) is too old to have it: "
-            f"{UPDATE} brings it up to date\n").encode()
+            f"{UPDATE} brings it up to date, or open a new shell\n").encode()
 
 
 
@@ -361,6 +362,21 @@ class Shim(Scratch):
                     self.assertEqual((done.returncode, done.stderr), (5, NOTICE + b"err: the stand-in's own\n"), python)
                     self.assertEqual([call["argv"] for call in self.seen()], [[os.fsencode(a).hex() for a in argv]])
 
+    def test_every_test_starts_in_a_world_closed_off_from_the_machine(self) -> None:
+        # (helpers.Scratch, for every test of the suite.) The working directory is scratch, so
+        # nothing a test starts finds the checkout the suite runs from; PATH is the test's own
+        # directory and the system's; every tool a ws binary may start resolves to a stand-in
+        # there (a test may replace one with its own fake, or the machine's on purpose); none of
+        # the tools' or the session's settings is there; XDG_RUNTIME_DIR is scratch.
+        self.assertEqual(Path(os.getcwd()).resolve(), self.cwd.resolve())
+        self.assertEqual(os.environ["PATH"].split(os.pathsep), [str(self.bin), "/usr/bin", "/bin"])
+        for tool in TOOLS:
+            self.assertEqual(shutil.which(tool), str(self.bin / tool), tool)
+            self.assertIn("exit 1", (self.bin / tool).read_text(), tool)
+        self.assertEqual([k for k in os.environ if k in UNSET or k.startswith(UNSET_PREFIXES)], [])
+        self.assertEqual(os.environ["XDG_RUNTIME_DIR"], str(self.root / "run"))
+        self.assertEqual(os.environ["HOME"], str(self.home))
+
     def test_the_file_is_python_3_6_and_needs_nothing_of_ours(self) -> None:
         # (scripts/check-invariants.sh, check_ws, holds the same and more of the file.)
         tree = ast.parse(SHIM.read_text(encoding="utf-8"), feature_version=(3, 6))
@@ -376,6 +392,149 @@ class Shim(Scratch):
         self.assertFalse((REPO / "scripts/ws/wslib").exists())
 
 
+# What the notice's Windows wait (`run_and_wait`) does, asked of it on this OS in a process of
+# its own (the handlers it sets are that process's, never this test run's), with 60 s. The
+# notice is loaded as a module from its path (nothing else is imported by it, and its
+# `__main__` does not run); `run_and_wait` is plain Python, and Windows' SIGBREAK, which it
+# finds by name, is played here by SIGUSR1 through the module's own `signal`. The children are
+# stand-ins in the test's scratch directory. Until stage 2.8a the same was asked of
+# `core.native` (origin/main's `test_an_interrupt_at_the_moment_the_binary_is_reaped_...` and
+# `test_holding_the_interrupt_changes_nothing_...`).
+WAIT_PROBE = r"""
+import importlib.util, json, os, signal, sys, threading, time, types
+spec = importlib.util.spec_from_file_location("ws_notice", sys.argv[1])
+notice = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(notice)
+how, before, program, args = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
+handler = {"default": signal.default_int_handler, "ignored": signal.SIG_IGN}[before]
+signal.signal(signal.SIGINT, handler)
+names = {name: getattr(signal, name) for name in dir(signal) if not name.startswith("_")}
+names["SIGBREAK"] = signal.SIGUSR1
+notice.signal = types.SimpleNamespace(**names)
+sent = {"boundary": [signal.SIGINT], "boundary-break": [signal.SIGUSR1],
+        "boundary-both": [signal.SIGINT, signal.SIGUSR1]}.get(how, [])
+real, reaped = os.waitpid, []
+def waitpid(pid, flags):
+    got = real(pid, flags)
+    if got[0] == pid and not reaped:
+        # The child's status has just been handed over and nothing has stored it yet: the
+        # interrupt arrives now, and Python runs its handler before the next line.
+        reaped.append(os.waitstatus_to_exitcode(got[1]))
+        for number in sent:
+            os.kill(os.getpid(), number)
+        for _ in range(1000):
+            pass
+    return got
+if sent:
+    os.waitpid = waitpid
+if how == "during":
+    # While the child is still running: both, to this process alone.
+    def later():
+        time.sleep(0.3)
+        os.kill(os.getpid(), signal.SIGINT)
+        os.kill(os.getpid(), signal.SIGUSR1)
+    threading.Thread(target=later, daemon=True).start()
+if how == "codes":
+    # Windows' exit codes are unsigned 32-bit numbers: a stand-in Popen hands back each of these.
+    class Finished:
+        def __init__(self, code):
+            self.code = code
+        def wait(self):
+            return self.code
+    codes = iter(int(word, 0) for word in args)
+    notice.subprocess = types.SimpleNamespace(Popen=lambda argv, env: Finished(next(codes)))
+answer = {}
+def ask():
+    try:
+        if how == "codes":
+            answer["rc"] = [notice.run_and_wait(program, [], dict(os.environ)) for _ in args]
+        else:
+            answer["rc"] = notice.run_and_wait(program, args, dict(os.environ))
+    except BaseException as error:
+        answer["raised"] = type(error).__name__
+if how == "thread":
+    worker = threading.Thread(target=ask)
+    worker.start()
+    worker.join()
+else:
+    ask()
+answer["reaped"] = reaped
+answer["interrupt put back"] = signal.getsignal(signal.SIGINT) is handler
+answer["break put back"] = signal.getsignal(signal.SIGUSR1) == signal.SIG_DFL
+print(json.dumps(answer))
+"""
+
+
+class WindowsWait(Scratch):
+    """`run_and_wait`, the notice's Windows path, run on this OS with stand-in children."""
+
+    def probe(self, how: str, program: Path | str, *args: str, before: str = "default") -> dict:
+        done = subprocess.run([sys.executable, "-I", "-c", WAIT_PROBE, str(SHIM), how, before, str(program), *args],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def exits(self, code: int) -> Path:
+        return self.write(self.root / f"exits-{code}", f"#!/bin/sh\nexit {code}\n", 0o755)
+
+    @unittest.skipIf(os.name == "nt", "signals sent to this process")
+    def test_an_interrupt_at_the_moment_the_child_is_reaped_does_not_lose_its_status(self) -> None:
+        # The failure the hold exists for: an interrupt between the system handing over the
+        # child's status and subprocess storing it. With KeyboardInterrupt caught and the wait
+        # tried again, the status was gone and 0 came back. Here the moment is made: a real
+        # signal is sent as soon as the real waitpid has returned the child's status.
+        for code in (3, 0, 130):
+            for how in ("boundary", "boundary-break", "boundary-both"):
+                with self.subTest(code=code, how=how):
+                    got = self.probe(how, self.exits(code))
+                    self.assertEqual((got.get("rc"), got["reaped"]), (code, [code]), got)
+                    self.assertTrue(got["interrupt put back"] and got["break put back"], got)
+
+    @unittest.skipIf(os.name == "nt", "signals sent to this process")
+    def test_an_interrupt_while_the_child_runs_is_left_to_it(self) -> None:
+        child = self.write(self.root / "slow", "#!/bin/sh\nsleep 1\nexit 4\n", 0o755)
+        got = self.probe("during", child)
+        self.assertEqual(got.get("rc"), 4, got)
+        self.assertTrue(got["interrupt put back"] and got["break put back"], got)
+
+    def test_a_program_that_cannot_be_started_is_127_and_the_handlers_are_back(self) -> None:
+        for program in (self.write(self.root / "not-executable", "#!/bin/sh\nexit 0\n", 0o644), self.root / "absent"):
+            with self.subTest(program=program.name):
+                got = self.probe("plain", program)
+                self.assertEqual(got.get("rc"), 127, got)
+                self.assertTrue(got["interrupt put back"] and got["break put back"], got)
+
+    def test_from_a_thread_that_is_not_the_main_one_the_status_still_comes_back(self) -> None:
+        # A handler cannot be set from such a thread: nothing is held, and nothing is changed.
+        got = self.probe("thread", self.exits(3))
+        self.assertEqual(got.get("rc"), 3, got)
+        self.assertTrue(got["interrupt put back"] and got["break put back"], got)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "/proc/<pid>/status")
+    def test_holding_changes_nothing_for_the_child(self) -> None:
+        # The child starts with the default for both where this process had a handler (a
+        # handler is not inherited), and with the interrupt ignored where this process was
+        # started that way (then nothing is held); afterwards each is what it was.
+        told = self.root / "signals"
+        child = self.write(self.root / "tells", f"#!/bin/sh\ngrep '^SigIgn:' /proc/$$/status >\"{told}\"\n", 0o755)
+        for before, ignored in (("default", False), ("ignored", True)):
+            with self.subTest(before=before):
+                told.unlink(missing_ok=True)
+                got = self.probe("plain", child, before=before)
+                self.assertEqual(got.get("rc"), 0, got)
+                self.assertTrue(got["interrupt put back"] and got["break put back"], got)
+                mask = int(told.read_text().split()[1], 16)
+                self.assertEqual(bool(mask & (1 << (signal.SIGINT - 1))), ignored)
+                self.assertFalse(mask & (1 << (signal.SIGUSR1 - 1)))
+
+    def test_an_exit_code_is_passed_on_signed(self) -> None:
+        # Windows' codes reach ExitProcess unchanged when sys.exit is given them signed:
+        # 0xC000013A (a console closed by Ctrl-C) and 0xFFFFFFFF as negative numbers.
+        got = self.probe("codes", "stand-in", "0", "1", "255", "0x7FFFFFFF", "0x80000000", "0xC000013A", "0xFFFFFFFF")
+        self.assertEqual(got.get("rc"), [0, 1, 255, 0x7FFFFFFF, -(1 << 31), 0xC000013A - (1 << 32), -1], got)
+        self.assertTrue(got["interrupt put back"] and got["break put back"], got)
+
+
 def released(variable: str) -> str:
     """The released executable a variable names (a test asks only when it is given), checked
     by SHA-256."""
@@ -388,7 +547,10 @@ def released(variable: str) -> str:
 class ThroughABinary(Scratch):
     """The notice with a real ws binary at the pointer (a script that starts it, never a link to
     it: a stand-in later written at that path would go through a link into the binary),
-    compared with that binary started directly."""
+    compared with that binary started directly. Every start is in the test's scratch working
+    directory with its closed PATH (Scratch): zoxide, git, mise and the rest are stand-ins, so
+    `complete open ''` asks no real zoxide (until the review of stage 2.8a these starts
+    inherited the suite's PATH and working directory)."""
 
     def setUp(self) -> None:
         super().setUp()

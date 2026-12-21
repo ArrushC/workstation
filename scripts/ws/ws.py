@@ -12,8 +12,9 @@ status. It knows no command: whatever the words, they go to the binary as they c
   `%LOCALAPPDATA%\\workstation\\bin\\ws.exe` (`~\\AppData\\Local` when LOCALAPPDATA is unset).
   Missing, or not a program that can be started: 127, naming the update that puts it back.
 - Started by a ws binary (`WS_SELF` set): an older release forwarded a command here, and
-  there is nothing here to run it. Refused with 127, naming that binary and the update; it
-  is never sent anywhere, so nothing goes round. `WS_SELF` and `WS_NATIVE` are never passed
+  there is nothing here to run it. Refused with 127, naming that binary, the update and a new
+  shell (for a WS_SELF left in an old shell's session); it is never sent anywhere, so nothing
+  goes round. `WS_SELF` and `WS_NATIVE` are never passed
   on. `WS_DISPATCH_DEPTH` counts the hand-offs: at 8 it stops with 70 (something at the
   pointer keeps coming back here), otherwise the binary is given one more.
 - POSIX: this process becomes the binary (exec), so its exit status, the signals it gets and
@@ -76,8 +77,10 @@ def main(argv):
     except ValueError:
         depth = 0
     if started_by:
+        # An update is the way out for an old binary; a new shell, for an old WS_SELF left in
+        # this shell's session (then every command would be refused, updated or not).
         say("this command is the ws program's now, and the one that started this (%s) is too old to have it: "
-            "%s brings it up to date" % (started_by, UPDATE))
+            "%s brings it up to date, or open a new shell" % (started_by, UPDATE))
         return 127
     if depth >= MAX_DEPTH:
         say("refusing to hand a command over again (%d hand-offs already): this is a bug in ws" % depth)

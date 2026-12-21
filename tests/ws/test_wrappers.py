@@ -24,7 +24,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from helpers import REPO, WS_BIN, Scratch, binary_names
+from helpers import REPO, TESTS, WS_BIN, Scratch, binary_names
 
 # The one line ws.py writes for each command of a stale shell (stage 2.8a).
 NOTICE = "ws: this shell's ws is from before an update: open a new shell (or exec $SHELL) to get the current one\n"
@@ -268,7 +268,7 @@ class OldWrappers(Scratch):
         self.env.update(BINARY_CALLS=str(self.calls), BINARY_CD=str(self.target))
 
     def run_old(self, shell: str, body: str) -> subprocess.CompletedProcess[str]:
-        old = Path(__file__).parent / "old_wrappers" / shell
+        old = TESTS / "old_wrappers" / shell
         argv = [shell, "-f", "-c"] if shell == "zsh" else [shell, "--norc", "--noprofile", "-c"]
         return subprocess.run([*argv, f"source '{old}'\n{body}"], capture_output=True, text=True, env=self.env)
 
@@ -290,7 +290,7 @@ class OldWrappers(Scratch):
 
     def test_the_fixtures_are_the_wrappers_that_run_the_python(self) -> None:
         for shell in ("zsh", "bash"):
-            text = (Path(__file__).parent / "old_wrappers" / shell).read_text()
+            text = (TESTS / "old_wrappers" / shell).read_text()
             self.assertIn('python-cli "$HOME/.config/mise/scripts/ws/ws.py" "$@"', text)
 
     def test_an_old_wrapper_runs_a_ported_command_in_the_binary(self) -> None:
@@ -439,7 +439,7 @@ class OldWrappers(Scratch):
         self.assertEqual(self.binary_calls(), [])
 
     def test_an_old_completion_function_still_completes(self) -> None:
-        old = Path(__file__).parent / "old_wrappers"
+        old = TESTS / "old_wrappers"
         p = subprocess.run(["bash", "--norc", "--noprofile", "-c",
                             f"source '{old}/bash'; source '{old}/bash-completion'; COMP_WORDS=(ws re); COMP_CWORD=1; "
                             "_workstation_complete_ws; printf '%s\\n' \"${COMPREPLY[@]}\""],
@@ -461,7 +461,7 @@ class OldWrappers(Scratch):
     def test_an_old_zsh_completion_function_reaches_the_binary(self) -> None:
         if not shutil.which("zsh"):
             self.skipTest("zsh not installed")
-        old = Path(__file__).parent / "old_wrappers"
+        old = TESTS / "old_wrappers"
         # The old _ws, with a compadd that prints what it is given and the old python-cli.
         run = (f"source '{old}/zsh'; compadd() {{ shift; print -r -- \"${{(P)1}}\" }}; "
                f"words=(ws re); CURRENT=2; source '{old}/zsh-completion'")
@@ -517,7 +517,7 @@ WS_SELF="$0" WS_NATIVE="{listed}" exec "{sys.executable}" "{REPO}/scripts/ws/ws.
                     p = self.run_old(shell, f"{command}; echo rc=$?")
                     self.assertEqual(p.stdout.splitlines(), ["rc=127"], p.stderr)
                     self.assertEqual(p.stderr, NOTICE + f"ws: this command is the ws program's now, and the one that started this "
-                                     f"({self.pointer}) is too old to have it: mise -C ~ run update brings it up to date\n")
+                                     f"({self.pointer}) is too old to have it: mise -C ~ run update brings it up to date, or open a new shell\n")
                     self.assertEqual(self.binary_calls(), [f"{argv}|depth=1"])
 
     def test_a_binary_that_started_the_python_gets_nothing_back(self) -> None:
@@ -528,7 +528,7 @@ WS_SELF="$0" WS_NATIVE="{listed}" exec "{sys.executable}" "{REPO}/scripts/ws/ws.
         # count: 127, the binary and the update named, nothing sent to it or to the pointer,
         # and no notice (the binary is stale here, not the shell).
         refused = (f"ws: this command is the ws program's now, and the one that started this ({self.pointer}) is too old "
-                   "to have it: mise -C ~ run update brings it up to date\n")
+                   "to have it: mise -C ~ run update brings it up to date, or open a new shell\n")
         everything = "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions,health,palette,_preview,usage"
         for listed in ("status", "edit,diff,status,record,update,baseline,apply,reconcile,complete,help,actions", everything, ""):
             for depth in (None, "1", "7"):
@@ -578,7 +578,7 @@ esac''')
         return self.write(self.root / f"new.{shell}", functions(REPO / "dotfiles" / f"{shell}rc.tera", ("ws", "wsa")))
 
     def old(self, shell: str) -> Path:
-        return Path(__file__).parent / "old_wrappers" / shell
+        return TESTS / "old_wrappers" / shell
 
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []

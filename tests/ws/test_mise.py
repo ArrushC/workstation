@@ -20,6 +20,7 @@ from helpers import WS_CMD, Scratch, needs_binary
 class RealMise(Scratch):
     def setUp(self) -> None:
         super().setUp()
+        self.real("mise")   # the one real tool here, on purpose; every other is a stand-in
         py = " ".join(WS_CMD).replace("\\", "/")
         self.write(self.repo / "config.toml", f"""
 [vars]

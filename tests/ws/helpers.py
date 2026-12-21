@@ -1,10 +1,12 @@
-"""Shared fixtures: a scratch home, checkout and state dir per test, and fake commands."""
+"""Shared fixtures: a scratch home, checkout, state, configuration and working directory per
+test, a PATH closed off from the machine, and fake commands."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -12,8 +14,30 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-REPO = Path(__file__).resolve().parent.parent.parent
+TESTS = Path(__file__).resolve().parent
+REPO = TESTS.parent.parent
 WS = REPO / "scripts" / "ws"
+# PATH as the suite was started. Only `Scratch.real` looks in it, for a tool a test runs on
+# purpose; every test's own PATH is closed off (Scratch).
+MACHINE_PATH = os.environ.get("PATH", "")
+# What a ws binary (any release) may start, or what may start one: in every test each is a
+# stand-in that records its call and fails, unless the test writes its own (`fake`) or links the
+# machine's on purpose (`real`). The rest of PATH is the system's own directories (sh, bash,
+# zsh, coreutils, and a pager such as less, which only shows text), where some of these may
+# also be (git, python3): the stand-ins come first.
+TOOLS = ("mise", "zoxide", "git", "hc", "herdr-core", "zellij", "fzf", "restic", "process-compose", "rr", "pueue",
+         "hx", "nvim", "vim", "vi", "python", "python3", "py", "wpy", "pwsh", "nu")
+# Settings of those tools, and of the terminal and session the suite is run from, that no
+# program a test starts may inherit (crates/ws/tests/support/worlds.rs removes the same).
+UNSET = ("WS_OUT", "WS_MUX", "WS_SELF", "WS_NATIVE", "WS_DISPATCH_DEPTH", "WS_COLOR", "WS_DEBUG_TTY",
+         "_ZO_DATA_DIR", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
+         "HC_SESSION", "HC_TERMINAL_ID", "ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_SOCKET_DIR", "ZELLIJ_CONFIG_DIR",
+         "WEZTERM_PANE", "WT_SESSION", "PROJECT_ROOT", "EDITOR", "VISUAL", "LD_LIBRARY_PATH",
+         "FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE", "FZF_DEFAULT_COMMAND", "WS_HEALTH_ROWS")
+UNSET_PREFIXES = ("RESTIC_", "PC_", "RR_", "_RR_", "PUEUE_")
+# The machine's git, by its path, for a test that makes a scratch repository itself (the
+# programs it tests see the stand-in).
+GIT = shutil.which("git", path=MACHINE_PATH) or "git"
 
 # How a test runs ws as a program: the binary WS_BIN names (ws-ci.yml gives it the one it has
 # just built, through scripts/ws-suites.sh). Without it every test that runs ws is skipped and
@@ -45,8 +69,12 @@ def binary_names() -> list[str]:
 
 
 class Scratch(unittest.TestCase):
-    """HOME, the checkout (WS_REPO), the state and config dirs, all under one temp dir. The
-    real home and its state are never read or written."""
+    """HOME, the checkout (WS_REPO), the state and config dirs and the working directory, all
+    under one temp dir, and the process's own working directory there for the test's length:
+    the real home, its state and the checkout the suite is run from are never read or written,
+    whatever the test starts. PATH is this test's programs (`bin`: the stand-ins for TOOLS and
+    the test's own fakes) and the system's directories; none of the tools' or the session's
+    settings (UNSET) is inherited, and XDG_RUNTIME_DIR is scratch."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="ws-test-")
@@ -55,21 +83,42 @@ class Scratch(unittest.TestCase):
         self.repo = self.home / ".config" / "mise"
         self.state = self.root / "state"
         self.bin = self.root / "bin"
-        for d in (self.repo / "dotfiles", self.state, self.bin):
+        self.cwd = self.root / "cwd"
+        for d in (self.repo / "dotfiles", self.state, self.bin, self.cwd):
             d.mkdir(parents=True)
+        (self.root / "run").mkdir(mode=0o700)
         env = {"HOME": str(self.home), "WS_REPO": str(self.repo), "WS_STATE_DIR": str(self.state),
                "WS_CONFIG_DIR": str(self.root / "cfg"), "NO_COLOR": "1", "WS_NONINTERACTIVE": "1",
-               "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}", "WS_SHELL": "zsh"}
+               "PATH": os.pathsep.join((str(self.bin), "/usr/bin", "/bin")), "WS_SHELL": "zsh",
+               "XDG_RUNTIME_DIR": str(self.root / "run")}
         self._env = mock.patch.dict(os.environ, env)
         self._env.start()
-        for k in ("WS_OUT", "WS_MUX", "HC_TERMINAL_ID", "ZELLIJ", "ZELLIJ_SESSION_NAME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "EDITOR", "VISUAL"):
+        for k in [*UNSET, *(k for k in os.environ if k.startswith(UNSET_PREFIXES))]:
             os.environ.pop(k, None)
+        for tool in TOOLS:
+            self.write(self.bin / tool, f'#!/bin/sh\necho "{tool} $*" >>"{self.root}/tools.calls"\nexit 1\n', 0o755)
+        self._was_in = os.getcwd()
+        os.chdir(self.cwd)
         self.config = self.repo / "config.toml"
         self.config.write_text("[dotfiles]\n", encoding="utf-8")
 
     def tearDown(self) -> None:
+        os.chdir(self._was_in)
         self._env.stop()
         self._tmp.cleanup()
+
+    def real(self, name: str, found: str | None = None) -> Path:
+        """Put the machine's `name` (or `found`) on this test's PATH in place of its stand-in,
+        for a test that runs that tool on purpose (a shell under test, fzf, mise end to end).
+        Never one of mise's shims, which would start the machine's mise."""
+        found = found or shutil.which(name, path=MACHINE_PATH)
+        assert found, f"{name} is not installed"
+        target = os.path.realpath(found)
+        assert os.path.basename(target) in (name, f"{name}.exe"), f"{found} is not {name} itself (a shim?): {target}"
+        link = self.bin / name
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+        return link
 
     # --- files -------------------------------------------------------------------
 
