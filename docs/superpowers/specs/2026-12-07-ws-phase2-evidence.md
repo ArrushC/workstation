@@ -11022,8 +11022,9 @@ was done with each (commits `fca9f177`, `aa19ac5f` and the documentation commit 
    at import: it no longer runs one, and a shim alone skips the pickers, counted); `test_mise.py`
    (the real mise kept, everything else now a stand-in); `test_hook_tasks.py` (its own `PATH`
    already; now a scratch working directory too). The pager (`less`) stays the system's: it only
-   shows text, and the docs test reads its output. `test_shim.py`
-   `test_every_test_starts_in_a_world_closed_off_from_the_machine` holds the world.
+   shows text, and the docs test reads its output (its settings went at the second pass, below).
+   `test_shim.py` `test_scratch_sets_up_a_world_closed_off_from_the_machine` (so named at the
+   second pass) unit-tests the world `Scratch` makes.
 3. **`check_ws`'s "nothing current names the notice" was too narrow.** It now reads dotfiles,
    tasks, `configs`, `config*.toml`, `bootstrap.sh`, `bootstrap.ps1`, everything under `scripts/`
    (`.ps1`, `.sh`, `.py`, `.nu`, `lib/`) and `.claude/`, for `ws.py` in any spelling, comments
@@ -11073,6 +11074,83 @@ but the lint, which runs in the checkout it checks):
 | `bash tests/ws/notice-smoke.sh` under `/usr/bin/python3.9` and 3.14, the released 0.2.0 | 15 passed, 0 failed, each |
 | `basedpyright --project tests/ws/pyrightconfig.json` | 9 errors, none in code this stage wrote |
 | `git diff --stat origin/main --` over the release inputs, `crates/ws/tests/fixtures`, the pin | empty |
+
+#### The review's second pass
+
+No blocking finding and no should-fix left; five nits and one wording, each resolved in
+`b4ae7ee7` and the documentation commit after it:
+
+- **B. Pager and viewer settings reached the tests (the owner's isolation rule).** `UNSET` had no
+  `LESSOPEN`, `LESSCLOSE`, `LESS`, `PAGER`, `MANPAGER`, `BATPIPE` or `BAT_*`. The shell the suite is
+  run from here exports `LESSOPEN="|<home>/.local/bin/batpipe %s"`, `LESS=" -R"`, `PAGER=less`,
+  `MANPAGER` (a `sh -c` running bat) and `BATPIPE=color`, and every test child inherited them,
+  since the pager test arrived with the native palette (`6837cfac`, stage 2.3, 0.1.14): long before
+  2.8a. **What ran, recorded rather than claimed:** the one test that starts a pager is
+  `test_fzf.NativePalette.test_text_insert_cd_edit_and_doc` (the docs fall back to the system's
+  `less` when no glow or bat is found, and hand it the text on standard input). An export of
+  `b2b4703d` (before this fix) was run with a recording stand-in for batpipe named by a scratch
+  `LESSOPEN` in the parent environment: in the form this shell uses (`|cmd %s`) it was started
+  **0 times**, because less does not apply such a `LESSOPEN` to standard input; in the form that
+  does (`|-cmd %s`) **once**. So in local runs, the pre-commit lint's included, the inherited
+  `LESS=-R` shaped the system's `less`, and the live home's batpipe was not started by this suite
+  with this shell's `LESSOPEN`; a `|-` form would have started it, read-only, on the scratch text
+  piped to it. Not in CI, where none of these is set. **Fixed:** `UNSET` gains `PAGER`,
+  `MANPAGER`, `GIT_PAGER`, `SYSTEMD_PAGER`, `BATPIPE`, `GLAMOUR_STYLE`, and (found while auditing)
+  `BASH_ENV` and `ENV` (a non-interactive shell's startup file: every stand-in is a bash or sh
+  script), `CDPATH`, `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP` and `LD_PRELOAD`; `UNSET_PREFIXES`
+  gains `LESS` (`LESSOPEN`, `LESSCLOSE`, `LESS`, `LESSKEY`, `LESSHISTFILE` …), `BAT_` and `GLOW_`.
+  `glow`, `bat` and `batpipe` get failing, recording stand-ins in `TOOLS`; the docs test takes the
+  two viewers' stand-ins away for its pager case and holds that neither is anywhere else on its
+  PATH. After the fix the whole suite (95 tests, none skipped: the binary, both releases and pwsh
+  given) was run twice with the recording batpipe in the parent's `LESSOPEN` (both forms), its
+  `LESSCLOSE`, `PAGER` and `BAT_PAGER`, and `LESS=-R`: batpipe started **0 times** each.
+- **C. A failing `setUp` could leak.** `Scratch` now registers each undoing with `addCleanup` as
+  it makes the step (the scratch directory, the patched environment, the working directory;
+  `tearDown` is gone), so a later failure in a `setUp` (its own or a subclass's) leaves nothing to
+  the tests after it. `test_a_setup_that_fails_leaves_nothing_to_the_tests_after_it` holds it; with
+  the old `tearDown` restored in a scratch copy it fails, as does the world test.
+- **A. Executable Markdown was outside `check_ws`'s scan.** It now also reads, untracked files
+  included (Claude Code and the dotfiles apply read the working tree), all Markdown under
+  `dotfiles/claude/` (the deployed `CLAUDE.md`, `commands/`, `skills/`, `agents/`) and `.claude/`
+  (`commands/`, `skills/`, `agents/` and the mods), whose `!` lines run bash. The one place left
+  out is `.claude/memory/`: project notes that name `ws.py` in prose (`project-ws-rust-migration.md`)
+  and are loaded as no command. By mutation: a temporary, untracked
+  `.claude/commands/ws-probe.md` whose line is ``!`python3 ~/.config/mise/scripts/ws/ws.py --version` ``
+  made the whole lint fail with exactly that finding (naming `.claude/commands/ws-probe.md:4`; "1
+  invariant check(s) failed"); the file and the directory were then removed, and `git status` shows
+  nothing untracked. No command file is tracked today (`dotfiles/claude/commands/` holds a
+  `.gitkeep`).
+- **D.** The pickers' skip now says "no fzf program on PATH, only <path> (not fzf itself: a mise
+  shim is never run to find it)" when only a shim is found, and "fzf not installed" only when none is.
+- **E. The container image is pinned.** `notice-on-python-3-6` pulls
+  `almalinux:8@sha256:974135fa35c47f8406ae9f81e8479fe0c372bdd64244a48770848466ceb694ce`, the
+  linux/amd64 manifest of the tag as Docker Hub served it on 2026-12-21. Obtained anonymously
+  from the registry: the tag's index (`sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342`,
+  an OCI index) and the manifest it names for linux/amd64, each body's SHA-256 equal to its
+  `Docker-Content-Digest` header and the manifest asked for by that digest; docker checks the digest
+  again when it pulls. The `pinned-binary-*` jobs are unchanged.
+- **The world test's name overclaimed.** It is now
+  `test_scratch_sets_up_a_world_closed_off_from_the_machine`: a unit test of `Scratch`, which also
+  builds a world under a parent that has every setting `UNSET` names (and one of each prefix) and
+  checks that none reaches it and all are back afterwards. It does not see a test that builds a
+  child's environment itself (`test_hook_tasks.py`, `ThroughABinary.hands_back_alike`, the zsh
+  completion's own `PATH`); those were read by hand: each gives its child a closed environment.
+
+Verification after the second pass (from a scratch working directory but the lint):
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | clean (a check only) |
+| `cargo test --workspace --no-fail-fast` | 37 runs: 743 passed, 0 failed, 0 ignored |
+| `bash scripts/check-invariants.sh` | all invariant checks passed (`PASS: ws: 95 tests (42 skipped)`), at each commit and on the final tree |
+| `bash scripts/test-ci-scope.sh` | all 51 cases passed |
+| `WS_BIN=crates/target/debug/ws bash scripts/test-ws.sh` | `PASS: ws: 95 tests (10 skipped)`: 8 PowerShell (not on `PATH`), 2 the releases (not given) |
+| `WS_BIN=… WS_RELEASED_0200=… WS_RELEASED_0118=… bash scripts/ws-suites.sh`, the scratch pwsh 7.7.0 and nu 0.113.1 on `PATH` | `Ran 95 tests (0 skipped)`; `test-config-nu: 56 passed, 0 failed`; "both suites passed … with nothing skipped" |
+| the suite with a recording batpipe in the parent's `LESSOPEN` (both forms) and pager settings | 95 passed, 0 skipped; batpipe started 0 times |
+| `git diff --stat origin/main --` over the release inputs, `crates/ws/tests/fixtures`, the pin | empty |
+| the released 0.2.0 `check-repo` on a `git archive` export of the final head (`env -i`, scratch `HOME`, empty `PATH`) | "ws 0.2.0 can operate" |
 
 ### The lead's Windows exercise of the notice (2026-12-21)
 

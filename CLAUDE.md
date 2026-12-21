@@ -602,7 +602,9 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   edited) is the notice (above) until 2.8b deletes it, with `old_wrappers/` and the notice's tests,
   no sooner than two weeks after every host has deployed 2.8a and only on the owner's approval.
   Nothing current names it in any spelling (`check_ws`: dotfiles, tasks, configs, the bootstrap
-  scripts, everything under `scripts/` and `.claude/`; not docs, tests, ws-bench or the lint).
+  scripts, everything under `scripts/` and `.claude/`, and the Markdown Claude Code runs or loads
+  under `dotfiles/claude/` and `.claude/`, untracked files there too; not other docs,
+  `.claude/memory/`, tests, ws-bench or the lint).
   A Python test that runs a command needs a binary (`WS_BIN`, `helpers.needs_binary`); the
   notice's tests also run against copies of the released 0.2.0 and 0.1.18 (`WS_RELEASED_0200`,
   `WS_RELEASED_0118`, each checked by SHA-256; `ws-ci.yml` fetches them): lint's run skips those,
@@ -639,9 +641,13 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   included); `scripts/test-config-nu.sh` covers Nushell's `ws`. `helpers.Scratch` closes every test
   off from the machine (the owner's isolation rule): a scratch working directory, PATH of the
   test's own programs, a failing stand-in for each tool in `helpers.TOOLS`, and the system's
-  directories; no tool or session setting (`UNSET`); `Scratch.real` links one machine tool in on
-  purpose (pwsh, mise, fzf), never a mise shim. `test_shim.py`
-  `test_every_test_starts_in_a_world_closed_off_from_the_machine` holds that.
+  directories; no tool, pager, shell-startup, Python-path or session setting (`UNSET`,
+  `UNSET_PREFIXES`: `LESSOPEN` and the rest of less's, `PAGER`, `BAT_*`, `BASH_ENV`, `PYTHONPATH`…);
+  each step's undoing registered with `addCleanup` as it is made; `Scratch.real` links one machine
+  tool in on purpose (pwsh, mise, fzf), never a mise shim. `test_shim.py`
+  `test_scratch_sets_up_a_world_closed_off_from_the_machine` and
+  `test_a_setup_that_fails_leaves_nothing_to_the_tests_after_it` unit-test `Scratch`; a test that
+  builds a child's environment itself is read by hand.
 
 ## File care
 
