@@ -43,7 +43,7 @@ MEMFILE="${MEMFILE:-$ROOT/dotfiles/claude/CLAUDE.md}"
 # no fallback output to fall back to.
 PY=""
 for _p in wpy python3; do
-  if command -v "$_p" >/dev/null 2>&1 && "$_p" -c 'import tomllib' 2>/dev/null; then
+  if command -v "$_p" >/dev/null 2>&1 && "$_p" -I -c 'import tomllib' 2>/dev/null; then
     PY="$_p"
     break
   fi
@@ -53,7 +53,8 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-"$PY" - "$ROOT" "$MEMFILE" "${1-}" <<'PY'
+# -I: no module from the directory this is started in.
+"$PY" -I - "$ROOT" "$MEMFILE" "${1-}" <<'PY'
 import difflib, itertools, json, os, re, stat, sys, tempfile, tomllib
 
 root, target, mode = sys.argv[1:]
@@ -67,8 +68,10 @@ def refuse(where, why):
 def read(name, parse):
     try:
         with open(os.path.join(root, name), "rb") as fh:
-            return parse(fh)
-    except (OSError, ValueError) as why:  # ValueError: not TOML, not JSON, not UTF-8
+            doc = parse(fh)
+        json.dumps(doc, ensure_ascii=False, default=str).encode()  # JSON may hold half a character
+        return doc
+    except (OSError, ValueError, RecursionError) as why:  # ValueError: not TOML, not JSON, not UTF-8
         refuse(name, f"can't be read: {why}")
 
 

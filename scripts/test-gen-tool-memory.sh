@@ -45,6 +45,7 @@ some_floor = "3"
 jq = "1.8"
 node = "26.1"
 "github:owner/tool" = { version = "2.0", os = ["windows"] }
+"go:example.org/x/cmd" = { os = ["linux"] }
 EOF
   cat >"$D/config.linux.toml" <<'EOF'
 [tools]
@@ -54,7 +55,7 @@ EOF
 "dnf:zsh" = "latest"
 "dnf:gcc" = "latest"
 EOF
-  printf '{"dependencies": {"one-server": "5.8", "two-server": "6.1"}}\n' >"$D/$LSP"
+  printf '{"dependencies": {"two-server": "6.1", "one-server": "5.8"}}\n' >"$D/$LSP"
   printf 'before\n<!-- TOOLS:START -->\nstale\n<!-- TOOLS:END -->\nafter\n' >"$M"
 }
 
@@ -67,9 +68,10 @@ block() {
 ### Tools for both OSes (config.toml; Windows-only entries carry os)
 - `jq` 1.8
 - `node` 26.1
-- `one-server` 5.8
 - `two-server` 6.1
+- `one-server` 5.8
 - `tool` 2.0
+- `cmd` ?
 
 ### Linux toolbelt (config.linux.toml)
 - `thing` 4
@@ -123,6 +125,7 @@ refused() {
   if command -v jq >/dev/null 2>&1; then
     hook
     check "$name: the hook is silent" silent
+    check "$name: the hook ends with 0" is "$RC" 0
     check "$name: nothing touched through the hook" is "$(state)" "$before"
   fi
 }
@@ -163,6 +166,12 @@ writes() {
   done
 
   fresh
+  ln "$M" "$D/old"
+  before="$(sha256sum <"$M")"
+  gen
+  check "a new file takes the place, the old one isn't written to" is "$(sha256sum <"$D/old")" "$before"
+
+  fresh
   sed -i 's/$/\r/' "$M"
   gen
   check "CR LF is kept" is "$(sha256sum <"$M")" "$(printf 'before\n%s\nafter\n' "$(block)" | sed 's/$/\r/' | sha256sum)"
@@ -184,18 +193,20 @@ writes() {
   gen
   check "every _version pin is listed, claude last" is "$(grep -A3 '^### Host pins' "$M" | tail -3)" "$(printf '%s\n' '- `vcpkg` 1.2' '- `other` 1' '- `claude` latest')"
 
-  # A pin that comes or goes is ordinary: only a source with nothing left is refused.
+  # An entry that comes or goes is ordinary, down to the last of its kind.
   fresh
-  sed -i '/^jq = /d; s/^node = .*/&\nfd = "10"/' "$D/config.toml"
+  gen
+  sed -i 's/^node = .*/&\nfd = "10"/' "$D/config.toml"
+  gen
+  check "a tool added: exit 0" is "$RC" 0
+  check "a tool added: listed" lists '- `fd` 10'
+  sed -i '/^jq = /d; /^fd = /d; /owner\/tool/d; /example.org/d' "$D/config.toml"
   sed -i '/^"dnf:gcc/d' "$D/config.linux.toml"
   printf '{"dependencies": {"two-server": "6.1"}}\n' >"$D/$LSP"
   gen
-  check "tools added and removed: exit 0" is "$RC" 0
-  check "the added tool is listed" lists '- `fd` 10'
-  check "the removed tool is gone" lacks '`jq`'
-  check "the removed server is gone" lacks one-server
-  check "the last package is listed" lists '- zsh'
-
+  check "all but one of each kind removed: exit 0" is "$RC" 0
+  check "all but one of each kind removed: the rest is listed" is "$(grep '^- ' "$M")" \
+    "$(printf '%s\n' '- `node` 26.1' '- `two-server` 6.1' '- `thing` 4' '- `vcpkg` 1.2' '- `claude` latest' '- zsh')"
 }
 
 marked() { # marked <name> <text of the memory file>
@@ -234,6 +245,12 @@ unreadable() {
     printf 'x = "\377"\n' >"$D/$file"
     refused "$file isn't UTF-8" "$file"
   done
+  fresh
+  printf '{"dependencies": {"a\\ud800": "1"}}\n' >"$D/$LSP"
+  refused "half a character in package.json" "$LSP"
+  fresh
+  head -c 200000 /dev/zero | tr '\0' '[' >"$D/$LSP"
+  refused "package.json nested without end" "$LSP"
 
 }
 
@@ -302,6 +319,11 @@ called() {
   fresh
   gen ""
   check "an empty argument: exit 2" is "$RC" 2
+  fresh
+  printf 'open("ran", "w")\n' | tee "$D/json.py" "$D/tomllib.py" >"$D/tempfile.py"
+  (cd "$D" && gen && exit "$RC")
+  check "started among modules of the same names: exit 0" is $? 0
+  check "started among modules of the same names: none is run" test ! -e "$D/ran"
   fresh
   mv "$M" "$D/elsewhere.md"
   MEMFILE="$D/elsewhere.md" gen
