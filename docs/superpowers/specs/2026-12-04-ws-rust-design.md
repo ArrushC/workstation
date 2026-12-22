@@ -1,7 +1,7 @@
 # ws in Rust: design and phase plan
 
-Date: 2026-12-04. Status: approved; phase 0 complete (see
-`2026-12-04-ws-phase0-evidence.md`). Phase 1 awaits the owner's approval.
+Date: 2026-12-04. Status: approved; phases 0 to 2 complete (stage 2.8b deferred), phase 3 in design
+(section 14; `2026-12-22-ws-phase2-assessment.md`).
 
 ## 1. Intent
 
@@ -75,7 +75,7 @@ The measure of success is a repository that is simpler to change, not the amount
 Cargo.toml            workspace
 Cargo.lock            committed
 crates/ws/            the released program (bin + lib modules)
-crates/wsdev/         maintenance: lint, later the bumper; never released
+crates/wsdev/         maintenance: lint, later the tool-list generator and the bumper; never released
 ```
 
 `crates/ws` modules, by responsibility: `cli`, `core` (paths, processes, atomic files, locks,
