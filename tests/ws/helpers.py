@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-# The system's own directories, the end of every test's PATH (Scratch).
+# The system's own directories, the end of the PATH a test starts with (Scratch).
 SYSTEM_PATH = ("/usr/bin", "/bin")
 TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parent.parent

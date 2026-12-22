@@ -495,12 +495,14 @@ esac''')
         # needs, so neither viewer is on it, whatever the host has installed (none of less's
         # settings is inherited: helpers.UNSET).
         self.only("mise", "bash", "fzf", "less")
+        listings = self.ran().count("tasks ls")
         self.assertEqual([shutil.which(viewer) for viewer in ("glow", "bat")], [None, None],
                          "a viewer of the machine's would show the document")
         t = self.pick("read the", "readme")
         t.send(b"\r")
         t.expect(r"## ws\s+the commands")
         self.assertEqual(t.wait(), 0)
+        self.assertGreater(self.ran().count("tasks ls"), listings, "the mise stand-in could not start on this PATH")
         self.assertNotIn("not shown", re.sub(r"\s+", " ", t.buf.decode("utf-8", "replace")[-400:]))
         self.assertEqual([line for line in self.ran().splitlines() if "tasks ls" not in line], [])
         self.nothing_left_behind()
@@ -581,10 +583,12 @@ esac''')
         # At a terminal, with no fzf on PATH whatever the host has installed: only the mise
         # stand-in and the shell it is written in.
         self.only("mise", "bash")
+        listings = self.ran().count("tasks ls")
         self.assertIsNone(shutil.which("fzf"), "the machine's fzf would open the picker")
         t = self.tty("local", "edits")
         t.expect(r"change  Record local edits")
         self.assertEqual(t.wait(), 0)
+        self.assertGreater(self.ran().count("tasks ls"), listings, "the mise stand-in could not start on this PATH")
         self.assertNotIn("dot add", self.ran())
 
     def test_a_program_the_host_has_installed_cannot_reach_the_cases_that_need_it_absent(self) -> None:
@@ -600,6 +604,7 @@ esac''')
                                     (self.without_fzf_the_actions_are_listed, ("fzf",))):
             with self.subTest(case=case.__name__):
                 os.environ["PATH"] = beside
+                started.unlink(missing_ok=True)
                 for name in needed_absent:
                     (self.bin / name).unlink()
                     self.assertEqual(shutil.which(name), str(host / name), "the host's program is in reach")
