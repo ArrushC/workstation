@@ -175,6 +175,8 @@ writes() {
   sed -i 's/$/\r/' "$M"
   gen
   check "CR LF is kept" is "$(sha256sum <"$M")" "$(printf 'before\n%s\nafter\n' "$(block)" | sed 's/$/\r/' | sha256sum)"
+  gen --check
+  check "CR LF: current afterwards" is "$RC" 0
   fresh
   printf 'before\n<!-- TOOLS:START -->\n<!-- TOOLS:END -->\nafter' >"$M"
   gen
@@ -212,7 +214,9 @@ writes() {
 marked() { # marked <name> <text of the memory file>
   fresh
   printf '%b' "$2" >"$M"
-  refused "$1" dotfiles/claude/CLAUDE.md TOOLS:START
+  gen --check
+  check "$1: --check shows no difference" test ! -s "$T/out"
+  refused "$1" dotfiles/claude/CLAUDE.md TOOLS:START "needs one"
 }
 markers() {
   local S='<!-- TOOLS:START -->' E='<!-- TOOLS:END -->'
@@ -227,6 +231,18 @@ markers() {
   marked "text before START on its line" "before $S\nstale\n$E\n"
   marked "text after END on its line" "$S\nstale\n$E after\n"
   marked "both on one line" "$S$E\n"
+  # START is the short form or, exactly, the line the generator writes.
+  marked "a START of another name" "before\n<!-- TOOLS:STARTER -->\nowner's lines\n$E\nafter\n"
+  marked "START, notes and another comment" "before\n$S Owner notes <!-- review -->\nowner's lines\n$E\nafter\n"
+  marked "the generated START, changed" "before\n$(block | sed '1s/ -->$/, please -->/;q')\nowner's lines\n$E\nafter\n"
+  local start
+  for start in "$S" "$(block | sed q)"; do
+    fresh
+    printf 'before\n%s\nstale\n%s\nafter\n' "$start" "$E" >"$M"
+    gen
+    check "$start is a START: exit 0" is "$RC" 0
+    check "$start is a START: the block is written" is "$(cat "$M")" "$(printf 'before\n%s\nafter' "$(block)")"
+  done
 
 }
 
