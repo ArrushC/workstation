@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-mod provision;
+pub mod provision;
 mod shared;
 
 pub const WS: &str = env!("CARGO_BIN_EXE_ws");

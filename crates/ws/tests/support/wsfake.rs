@@ -493,9 +493,7 @@ fn build(dir: &std::path::Path, lines: &str, late: bool) -> Result<(), String> {
         if !asked.contains(text) || late && !later {
             continue;
         }
-        if !inside(world, &place) {
-            return Err(format!("{} is not inside this world", place.display()));
-        }
+        // (Of the whole path: so of the directory it is in, too.)
         let at = under(&place, path)?;
         let source = match *kind {
             "file" => under(dir, source)?,
@@ -517,6 +515,10 @@ fn build(dir: &std::path::Path, lines: &str, late: bool) -> Result<(), String> {
 }
 
 /// One entry of a build, and the directories above it: always new, never through a link.
+#[cfg_attr(
+    not(unix),
+    expect(unused_variables, reason = "links and modes are Unix's")
+)]
 fn make(at: &std::path::Path, kind: &str, source: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(at.parent().unwrap_or(at))?;
     #[cfg(unix)]

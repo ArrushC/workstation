@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use worlds::World;
+use worlds::provision::pythons;
 
 /// The runtimes mise is asked for.
 const RUNTIMES: [&str; 3] = ["node", "uv", "python"];
@@ -347,6 +348,88 @@ fn a_real_program_is_admitted_on_purpose_and_never_a_package_manager() {
     });
 }
 
+/// The interpreter of an old script is a real program too: admitted by naming it for that
+/// script, and good for nothing else. Nothing is started here; the interpreter is a text file.
+#[test]
+fn an_interpreter_is_admitted_for_an_old_script_alone() {
+    let outside = Outside::new("interpreter");
+    let world = World::provisioning("prov-interpreter", "a", &|_| {});
+    let interpreter = outside.root.join("kept");
+    let script = "tool-env.py";
+    let command = world.old_script_command(&interpreter, script, &["status"]);
+    let at = world.checkout().join("scripts").join(script);
+    let words: Vec<_> = command.get_args().collect();
+    assert_eq!(words, [at.as_os_str(), "status".as_ref()]);
+    let real = interpreter.canonicalize().unwrap();
+    assert_eq!(world.admitted(), [("(interpreter)".to_string(), real)]);
+    // It is named once, however often it is used.
+    world.old_script_command(&interpreter, script, &[]);
+    assert_eq!(world.admitted().len(), 1);
+    // The same interpreter for anything else, and a script that is not the checkout's copy.
+    let elsewhere = outside.root.join(script);
+    for words in [
+        vec!["-c", "print()"],
+        vec![elsewhere.to_str().unwrap()],
+        vec!["-c", at.to_str().unwrap()],
+    ] {
+        refused("another use of the interpreter", || {
+            world.program_command(&interpreter, &words);
+        });
+    }
+    // One that was never named, and one that never may be, under a shim's path too.
+    let another = World::provisioning("prov-interpreter-none", "a", &|_| {});
+    another.write("home/.config/mise/scripts/tool-env.py", "");
+    let copy = another.checkout().join("scripts").join(script);
+    let said = refused("an interpreter nobody named", || {
+        another.program_command(&interpreter, &[copy.to_str().unwrap()]);
+    });
+    assert!(said.contains("nor an admitted interpreter"), "{said}");
+    another.write("tmp/mise", "");
+    another.write("tmp/shims/python3", "");
+    for never in ["mise", "shims/python3"] {
+        let never = another.root.join("tmp").join(never);
+        refused("never for real", || {
+            another.old_script_command(&never, script, &[]);
+        });
+    }
+    nothing_started(&world);
+    nothing_started(&another);
+    outside.untouched();
+}
+
+/// The Python looked for on `PATH` is never a shim of mise's, by its place or by where it
+/// leads: starting one would start mise.
+#[test]
+fn a_shim_is_no_python_for_an_old_script() {
+    let outside = Outside::new("shims");
+    let exe = std::env::consts::EXE_SUFFIX;
+    let place = |name: &str| {
+        let file = outside.root.join(format!("{name}{exe}"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "never started\n").unwrap();
+        file
+    };
+    place("shims/python3");
+    place("shims/python");
+    let python = place("real/python");
+    let mut path = vec![outside.root.join("shims")];
+    #[cfg(unix)]
+    {
+        let mise = place("installed/mise");
+        std::fs::create_dir(outside.root.join("linked")).unwrap();
+        std::os::unix::fs::symlink(mise, outside.root.join("linked/python3")).unwrap();
+        path.push(outside.root.join("linked"));
+    }
+    path.push(outside.root.join("real"));
+    let path = std::env::join_paths(path).unwrap();
+    let only = vec![python.clone()];
+    assert_eq!(pythons(None, &path), only);
+    // One named by the person (`WS_TEST_PYTHON`) is the only one, and held to the same.
+    assert_eq!(pythons(Some(python.into()), &path), only);
+    let shim = outside.root.join(format!("shims/python3{exe}"));
+    assert!(pythons(Some(shim.into()), &path).is_empty());
+}
+
 /// Every place a program could write through: a link anywhere in the world that leads out of
 /// it, also one whose target is not there yet (a write through it would make it).
 #[test]
@@ -396,6 +479,8 @@ fn a_directory_outside_the_world_is_refused() {
     let outside = Outside::new("directory");
     let world = World::provisioning("prov-directory", "a", &|_| {});
     let up = world.root.join("home").join("..").join("..");
+    // This one leads nowhere yet, and out as soon as someone makes the directory in it.
+    let up_later = world.root.join("absent").join("..").join("..");
     for name in [
         "HOME",
         "USERPROFILE",
@@ -413,7 +498,7 @@ fn a_directory_outside_the_world_is_refused() {
         "XDG_DATA_HOME",
         "SOME_OTHER_DIRECTORY",
     ] {
-        for value in [outside.root.as_path(), up.as_path()] {
+        for value in [&outside.root, &up, &up_later] {
             refused(name, || {
                 let mut command = world.command("zsh", &["tool-env"]);
                 command.env(name, value);

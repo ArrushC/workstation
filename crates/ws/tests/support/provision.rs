@@ -136,6 +136,47 @@ fn never(path: &Path) -> bool {
         || path.components().any(|part| part.as_os_str() == "shims")
 }
 
+/// The Pythons that may be asked their version: the one `named`, by its path, else those on
+/// `path`, in its order. Never a shim of mise's: that one would start mise.
+pub fn pythons(named: Option<OsString>, path: &OsStr) -> Vec<PathBuf> {
+    let candidates: Vec<PathBuf> = match named {
+        Some(named) => vec![PathBuf::from(named)],
+        None => std::env::split_paths(path)
+            .flat_map(|dir| ["python3", "python"].map(|name| dir.join(name)))
+            .map(|file| file.with_extension(std::env::consts::EXE_EXTENSION))
+            .collect(),
+    };
+    candidates
+        .into_iter()
+        .filter(|file| file.is_file() && !never(file))
+        .filter(|file| file.canonicalize().is_ok_and(|real| !never(&real)))
+        .collect()
+}
+
+/// The Python 3.11+ that runs `tool-env.py` in a test: `WS_TEST_PYTHON`, else the first on
+/// this process's `PATH`, of `pythons`. (`worlds::python` starts whatever is first there.) In
+/// CI its absence is a failure, never a skip.
+pub fn old_python() -> Option<PathBuf> {
+    let candidates = pythons(
+        std::env::var_os("WS_TEST_PYTHON"),
+        &std::env::var_os("PATH").unwrap_or_default(),
+    );
+    let found = candidates.into_iter().find_map(|path| {
+        let asked = "import sys; assert sys.version_info >= (3, 11); print(sys.executable)";
+        let out = Command::new(path).args(["-I", "-c", asked]).output().ok()?;
+        let named = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+        (out.status.success() && named.is_absolute()).then_some(named)
+    });
+    if found.is_none() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no Python 3.11+ for the old script: not skippable in CI"
+        );
+        eprintln!("skipped: no Python 3.11+ but a shim of mise's (set WS_TEST_PYTHON)");
+    }
+    found
+}
+
 /// Whether a command line is of a provisioning command, or of a script one replaces.
 pub(super) fn of_provisioning(command: &Command) -> bool {
     World::command_word_among(command, &["tool-env", "claude-settings"])
@@ -324,6 +365,37 @@ impl World {
         link
     }
 
+    /// One of the old scripts, from a copy in this world's checkout (made now, unless the case
+    /// has put one there), run whole by `interpreter`, a real one, which this admits.
+    pub fn old_script(&self, interpreter: &Path, script: &str, args: &[&str]) -> Seen {
+        self.run(self.old_script_command(interpreter, script, args))
+    }
+
+    /// The command line `old_script` runs, not yet started.
+    pub fn old_script_command(&self, interpreter: &Path, script: &str, args: &[&str]) -> Command {
+        assert!(OLD_SCRIPTS.contains(&script), "{script} is no old script");
+        let scripts = Path::new("scripts");
+        let mut files = vec![scripts.join(script)];
+        if script.ends_with(".sh") {
+            files.push(scripts.join("lib/claude-settings-merge.jq"));
+        }
+        for file in files {
+            if !self.checkout().join(&file).exists() {
+                self.copy_from_the_repository(&file);
+            }
+        }
+        let real = interpreter.canonicalize().unwrap();
+        if !self.admitted().contains(&(INTERPRETER.to_string(), real)) {
+            self.admit(INTERPRETER, interpreter);
+        }
+        let mut command = Command::new(interpreter);
+        command.arg(self.checkout().join(scripts).join(script));
+        command.args(args);
+        self.env(&mut command, "zsh");
+        self.refuse_unless_isolated(&command);
+        command
+    }
+
     /// Whether `path` is what it is called in `admitted`.
     fn is_admitted(&self, path: &Path) -> bool {
         let named = path.file_name().unwrap_or_default().to_string_lossy();
@@ -343,8 +415,8 @@ impl World {
     }
 
     /// Why `command` may not be started here: for a provisioning command in any world, for a
-    /// record of a whole environment, and for anything at all in a world made for one. Nothing of a variable but its name is
-    /// said: what it holds may be the machine's.
+    /// record of a whole environment, and for anything at all in a world made for one. Nothing
+    /// of a variable but its name is said: what it holds may be the machine's.
     pub(super) fn not_closed(&self, command: &Command) -> Vec<String> {
         let mut wrong = Vec::new();
         let given: Vec<(OsString, Option<OsString>)> = command
