@@ -2,8 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status: proposed. No stage is authorised.** Each stage starts only on the owner's word, and each
-merge, release, pin and host update has its own approval, as in phase 2.
+**Status: amended after the owner's decisions of 2026-12-22, and waiting for approval. No stage is authorised.** Each stage
+starts only on the owner's word, and each merge, release, pin and host update has its own approval, as in phase 2.
 
 **Goal:** `ws` builds the dependency environments and merges the Claude settings, the Python, jq, bash and PowerShell
 that do it today are deleted, and the tool-list generator no longer damages files.
@@ -19,14 +19,17 @@ GitHub Actions.
 
 ## Global constraints
 
-- No new dependency in any `Cargo.toml`.
-- At most about 1,000 lines of Rust outside tests for the phase. At 1,300 the work stops and the reason goes to
-  the owner (decision 11). Each pull request states the running total.
+- No new dependency in any `Cargo.toml`. A Windows call that std lacks is declared by hand, as `core::owned` does.
+- **Size:** counted as section 12.2 says. The target is about 1,000 lines, and it is a budget for complexity: readability, error handling and
+  tests are never cut for it. The mandatory review at 1,300 is planned after stage 3.1a (below), and the work stops again if 3.2a passes
+  1,300. Each pull request states the running total.
 - A change to a release input (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain,
   `.cargo/config.toml`, `ws-release.yml`) carries a version bump. A change only under `crates/ws/tests` does not.
 - The two-step rule: no file on `main` calls a command that the pinned release does not have.
 - `scripts/ws/ws.py`, its tests and `tests/ws/old_wrappers/` are not touched (stage 2.8b).
 - Never weaken `World::refuse_unless_isolated`, set `WS_BLESS*`, or change an accepted fixture or digest.
+- **No message, log, test name or evidence holds a permission rule or another value from a person's settings.** Numbers, list names, and a line and
+  column only. Test data is made up.
 - The versions below assume no other release in between. Otherwise read "the next version".
 - **A scratch home is not isolation for the environments.** The server launchers are written beside the node that
   mise names. Every run with real tools sets `MISE_DATA_DIR`, `MISE_CONFIG_DIR`, `MISE_STATE_DIR` and `MISE_CACHE_DIR` to
@@ -46,35 +49,36 @@ means the named test fails for the reason given, not that something else broke.
 
 Five things a person can meet that the spec implies but does not spell out. Each has a test in the task named.
 
-1. **A home directory with a space, a quote or `%` in its path:** every launcher still starts. (Task 2.1)
-2. **A company network:** proxy, certificate and index variables reach uv and npm unchanged. (Task 2.2)
-3. **A launcher's place is taken:** a link there from another installer is replaced, as today; a directory there is
-   an error naming it, and the published environment still works. (Task 2.2)
-4. **A published generation deleted by hand:** `status` says 1, and the next sync builds a new one. (Task 2.3)
-5. **`~/.claude` is missing, or `settings.json` is unreadable or a directory:** the first is created with mode 0700
-   on Unix; the others are left alone, with the reason and exit 1. (Task 1.2)
+1. **A home directory with a space, a quote or `%` in its path:** every launcher still starts, and is still recognised as ours. (Task E2)
+2. **A company network:** proxy, certificate and index variables reach uv and npm unchanged. (Task E3)
+3. **`/config` or `/theme` changes the file every day:** each update restores the enforced value with a copy, and the fifty copies never push out the
+   dotfiles' own. (Task S4)
+4. **A published generation deleted by hand:** `status` says 1, and the next sync builds a new one. (Task E4)
+5. **A person resolves a permission conflict on one host only:** the other hosts still report theirs, and nothing on the first asks again. (Task S3)
 
 ## Stages, pull requests and approvals
 
-| Stage | Pull requests | Release | Decisions needed first (spec, section 12) | Hosts |
-|---|---|---|---|---|
-| 3.0 Test groundwork | 1 | none | 8 | none |
-| 3.1a Settings: program | 1 + pin | 0.3.0 | 5, 6, 7, 10, 11, 12 | none |
-| 3.1b Settings: switch | 1 | none | 1 | one update each, acceptance |
-| 3.1c Settings: deletion | 1 | none | none | none |
-| 3.2a Environments: program | 1 + pin | 0.3.1 | 3, 4, 9, 13 | none |
-| 3.2b Environments: switch | 1 | none | none | one update each, acceptance |
-| 3.2c Environments: deletion | 1 | none | none | none |
-| 3.3 Tool list: repair | 1 | none | 2 | none |
-| 3.4 Assessment | 1 | none | none | read-only measurements |
+In this order. The stage numbers are the first draft's names and are kept.
 
-Settings go first because they are the smallest component and carry the most serious faults. The environments
-reuse what the settings stage proves: the task form, the gate contract and the release path. Stage 3.3 depends on
-nothing and may be done at any point. Stage 3.2a is the largest review; its four commits are reviewed one by one.
+| Stage | Pull requests | Release | Tasks | Hosts |
+|---|---|---|---|---|
+| 3.0 Test groundwork | 1 | none | G1–G3 | none |
+| 3.3 Tool list: repair | 1 | none | L1 | none |
+| 3.1a Settings: program | 1 + pin | 0.3.0 | S1–S5 | none |
+| 3.1b Settings: switch | 1 | none | S6, S7 | one update each, acceptance |
+| 3.1c Settings: deletion | 1 | none | S8 | none |
+| *Review of the size* | none | none | R1 | none |
+| 3.2a Environments: program | 1 + pin | 0.3.1 | E1–E5 | none |
+| 3.2b Environments: switch | 1 | none | E6, E7 | one update each, acceptance |
+| 3.2c Environments: deletion | 1 | none | E8 | none |
+| 3.4 Assessment | 1 | none | A1 | read-only measurements |
+
+The thirteen decisions are given (section 12). What a stage still needs is the owner's word to begin it. The question in 12.1 needs an answer before
+stage 3.1b at the latest, because it concerns the enforced file, not the program.
 
 A stage is complete when: its tests pass in CI on both systems, an independent reviewer has read the pull request,
 the owner has approved the merge, and for a "switch" stage every host is accepted. The next stage does not
-start before that.
+start before that. R1 may be done as soon as 3.1a is merged.
 
 ---
 
@@ -82,7 +86,7 @@ start before that.
 
 Tests only. Nothing here is a release input.
 
-### Task 0.1: a closed-off world for the provisioning commands
+### Task G1: a closed-off world for the provisioning commands
 
 **Files:**
 - Modify: `crates/ws/tests/support/worlds.rs` (`World::env`, `refuse_unless_isolated`)
@@ -98,6 +102,7 @@ Tests only. Nothing here is a release input.
       launchers are written beside node: `tools/node/bin/node` (Windows `tools/node/node.exe`),
       `tools/uv/uv`, `tools/python/bin/python3.14` (Windows `tools/python/python.exe`), and the answers to
       `which node`, `which uv` and `which python` in `fake/mise.rules`;
+    - an empty directory `managed` in the world, named to the program by `WS_DEBUG_MANAGED_SETTINGS` (debug builds only; task S5);
     - the repository's `config.toml`, `config.linux.toml`, `environments/**` and `dotfiles/claude/**` in
       `World::checkout()`, with `[tool.workstation]` added to `pyproject.toml` when the tree has none yet.
   - `World::real(&self, tool: &str) -> PathBuf`: links one program of the machine into the world's `bin` on purpose
@@ -112,30 +117,31 @@ Tests only. Nothing here is a release input.
     `claude-settings`, a `Command` built in a `World::build` world without `only-world-path` makes
     `refuse_unless_isolated` panic (`std::panic::catch_unwind`), and no `*.calls` file exists.
   - `an_old_script_is_refused_outside_a_closed_world`: the same for `tool-env.py` and `claude-settings-merge.sh`.
+  - `a_settings_command_without_its_managed_directory_is_refused`: `claude-settings` with `WS_DEBUG_MANAGED_SETTINGS` unset, or outside the world.
   - `a_node_outside_the_world_is_refused`: with a `which node` answer naming a path outside the world, `provisioning` panics.
   - `package_manager_settings_are_not_inherited`: with `UV_CACHE_DIR`, `UV_PROJECT_ENVIRONMENT`,
-    `npm_config_prefix`, `NODE_PATH`, `PYTHONPATH` and `XDG_DATA_HOME` set in the test's own process
+    `npm_config_prefix`, `NODE_PATH`, `PYTHONPATH`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME` set in the test's own process
     (a child test process, so that no other test sees them), none is in the environment of a command of a
     provisioning world unless the case set it.
 - [ ] **Step 2:** `cargo test -p ws --test provision_world`. Expected: FAIL, `World::provisioning` is not defined.
 - [ ] **Step 3: implement.** Add `of_provisioning(&Command) -> bool` beside `of_a_tool`: the first word among the
   two commands, or an argument ending in one of the two script names. It takes the same path as `of_a_tool`:
   every program it could start (`mise`, `uv`, `node`, `npm`, `python`, `python3`, `jq`) is the world's or
-  absent. Extend the removed prefixes with `UV_`, `npm_config_`, `NPM_CONFIG_`, `NODE_`, `PYTHON` for these
+  absent. Extend the removed prefixes with `UV_`, `npm_config_`, `NPM_CONFIG_`, `NODE_`, `PYTHON`, `CLAUDE_` for these
   worlds only, before the world sets its own `PYTHONUTF8`, `PYTHONIOENCODING` and `PYTHONDONTWRITEBYTECODE`.
 - [ ] **Step 4:** the same command. Expected: PASS. Then the whole suite: `cargo test --workspace --locked
   --no-fail-fast`. Expected: no other test changed.
 - [ ] **Step 5: commit** `ws tests: a closed world for the provisioning commands`.
 
-### Task 0.2: a stand-in that builds
+### Task G2: a stand-in that builds
 
 **Files:** Modify `crates/ws/tests/support/wsfake.rs` (and its module text); test in
 `crates/ws/tests/provision_world.rs`.
 
 **Interfaces:**
 - Produces the `<name>.build` file. Each line is `text<TAB>path<TAB>file|exe<TAB>content-file` and applies only to a call whose
-  space-joined arguments hold `text`, as in `.rules` (so that `node … --version` builds nothing). Before it answers, the
-  stand-in makes `path` under the directory given by `--project`, or its working directory without one. The directory must be
+  space-joined arguments hold `text`, as in `.rules` (so that `node … --version` builds nothing). Before it answers, and before it holds
+  (`<name>.hold`), the stand-in makes `path` under the directory given by `--project`, or its working directory without one. The directory must be
   inside the world, else it makes nothing, says so and exits 97. `exe` copies the stand-in itself there, so that a built
   `python` runs and records its calls.
 - With `WSFAKE_RECORD_SELF` set, each call's line ends in `\tself=<the path it was started by>`: a generation's `python` and a
@@ -149,162 +155,280 @@ Tests only. Nothing here is a release input.
 - [ ] **Step 4:** the same command. Expected: PASS.
 - [ ] **Step 5: commit** `wsfake: a stand-in for a program that builds a directory`.
 
-### Task 0.3: the old scripts run whole in it, and two core tests that are missing
+### Task G3: the old scripts run whole in it
 
-**Files:** Create `crates/ws/tests/provision_old.rs`; create `crates/ws/tests/atomic_rename.rs`.
+**Files:** Create `crates/ws/tests/provision_old.rs`.
 
 This shows that the world is close enough to a host for a comparison to mean something, and writes down today's
-faults as facts. Each test in `provision_old.rs` goes with the script it runs.
+faults as facts. Each test goes with the script it runs.
 
-- [ ] **Step 1: write** in `provision_old.rs` (Linux and Windows for `tool-env.py`; Linux for the merge):
+- [ ] **Step 1: write** (Linux and Windows for `tool-env.py`; Linux for the merge):
   - `the_old_sync_publishes_both_environments`: exit 0; `current.json` names one generation in each root;
     all 13 launchers (`wpy`, `textual`, `typer` and the ten server commands) are in `Seen`'s files; `mise reshim` was
     called once, last.
+  - `the_old_sync_replaces_another_tools_file` (problem 17).
   - `the_old_merge_leaves_out_the_enforced_layer_for_two_documents`: a live file `{}{"a":1}`: exit 0 and no
     `hooks` key in the result (problem 1).
-  - `the_old_merge_never_heals_an_empty_file` (problem 3).
-- [ ] **Step 2: write** in `atomic_rename.rs`, against `ws::core::fs::atomic_write` (today only the Python's retry is
-  tested; the settings and launchers will rely on the Rust one):
-  - Windows: `a_briefly_held_target_is_replaced`: a thread holds the target with no sharing for 200 ms; the write
-    succeeds and the bytes are the new ones.
-  - Windows: `a_target_held_too_long_fails_and_is_kept`: held for 3 s; an error after at least 1 s and before 3;
-    the old bytes are there and no `.ws-tmp-` file is left.
-  - Unix: `a_directory_that_cannot_be_written_is_not_retried`: an error in under 500 ms (skipped as root).
-- [ ] **Step 3:** `cargo test -p ws --test provision_old --test atomic_rename`. Expected: PASS. A failure here is a
-  finding about the world or about `core::fs`: it is understood before the stage goes on, and a fault in
-  `core::fs` goes to stage 3.1a, which has a release.
-- [ ] **Step 4: commit** `ws tests: the provisioning scripts of today in a closed world`; open the pull request.
+  - `the_old_merge_removes_a_personal_rule_without_a_word` (problem 7) and `the_old_merge_drops_one_of_two_equal_names` (problem 14).
+- [ ] **Step 2:** `cargo test -p ws --test provision_old`. Expected: PASS. A failure here is a
+  finding about the world: it is understood before the stage goes on.
+- [ ] **Step 3: commit** `ws tests: the provisioning scripts of today in a closed world`; open the pull request.
 
 **Rollback of stage 3.0:** revert the pull request, as long as no later stage uses its helpers.
 
 ---
 
+## Stage 3.3: the tool list
+
+### Task L1: repair the generator
+
+**Files:** Modify `scripts/gen-tool-memory.sh`, `scripts/check-invariants.sh` (`check_tools_block`, `pin_vars_reachable`, the self-test
+list), `docs/claude/verification.md`, `CLAUDE.md`. Create `scripts/test-gen-tool-memory.sh`.
+
+**Interfaces:** `gen-tool-memory.sh [--check]`; `MEMFILE` stays, for the hook's test and this one. Exit 0; 1 when refused, or stale with
+`--check`; 2 for another argument.
+
+- [ ] **Step 1: failing tests** in `test-gen-tool-memory.sh`, on scratch files through `MEMFILE` and scratch copies of the three configs:
+  - `one_pair_or_refused`: no marker, no END, no START, END first, two pairs: exit 1, a message naming the file, the bytes unchanged.
+  - `the_mode_is_kept` (0644 and 0600), `crlf_is_kept`, `the_last_line_without_a_newline_is_kept`.
+  - `nothing_is_written_when_nothing_changed`: the same inode and modification time.
+  - `check_writes_nothing`: 0 when equal; 1 when stale, with the first lines that differ.
+  - `every_version_pin_is_listed`: a second `[vars]` key `other_version = "1"` gives the line `` - `other` 1 `` before `claude`.
+  - `the_block_of_this_tree_does_not_change`: the committed `dotfiles/claude/CLAUDE.md` passes `--check`.
+- [ ] **Step 2:** `bash scripts/test-gen-tool-memory.sh`. Expected: FAIL on every case but the last.
+- [ ] **Step 3: repair.** The splice moves from awk into the Python the script already starts, which reads and writes bytes: it counts the
+  markers, takes the START line's ending, compares, and writes a temporary file beside the target with the target's mode before the
+  rename. The host pins are a loop over the keys that end in `_version`. `check_tools_block` runs `--check` instead of making a copy, and
+  the third condition of `pin_vars_reachable` goes.
+- [ ] **Step 4:** the test, `bash .claude/hooks/test-hooks.sh`, `bash scripts/test-ws-pin.sh` and the lint. Expected: PASS.
+- [ ] **Step 5: commit** `gen-tool-memory.sh: refuse a file without one pair of markers`; pull request.
+
+**Rollback:** revert. The block's text is the same before and after. The generator's move to `wsdev` is phase 6 (the design's phase table).
+
+---
+
 ## Stage 3.1a: Claude settings, the program (release 0.3.0)
 
-### Task 1.1: the merge
+One pull request; its five commits are reviewed one by one.
 
-**Files:** Create `crates/ws/src/provision/mod.rs`, `crates/ws/src/provision/settings.rs`; modify
-`crates/ws/src/lib.rs`. Test: `crates/ws/tests/provision_settings.rs`.
+### Task S1: JSON for a private file, and the merge
 
-**Interfaces:** Produces, in `provision::settings`:
+**Files:** Modify `crates/ws/src/core/json.rs`, `crates/ws/src/lib.rs`. Create `crates/ws/src/provision/mod.rs`,
+`crates/ws/src/provision/settings.rs`. Test: `crates/ws/tests/provision_settings.rs`, and `json.rs`'s own tests.
+
+**Interfaces:**
 
 ```rust
-pub type Object = serde_json::Map<String, serde_json::Value>;
-/// One JSON object; `None` for a file with nothing but white space. A leading byte-order mark is accepted.
-/// The error is one line with the line and column, never the text of the file.
-pub fn parse(bytes: &[u8]) -> Result<Option<Object>, String>;
-/// seed, then live, then enforced, with the hook rule of the spec's 6.1. Live key order; new keys at the end.
-pub fn merge(seed: &Object, live: &Object, enforced: &Object) -> Object;
+// core::json. `read` and `write_indented` keep their results and messages, byte for byte.
+/// Where a text is not what `read` accepts, and why, in fixed words: nothing of the text itself.
+pub struct Fault { pub line: usize, pub column: usize, pub what: &'static str }   // both from 1, columns in characters
+pub fn read_private(text: &str) -> Result<Json, Fault>;
+/// Two-space (`indent`) JSON with UTF-8 text and numbers as they were read, and a last newline.
+pub fn write_kept(value: &Json, indent: usize) -> String;
+impl Json { pub fn same(&self, other: &Json) -> bool; }   // members in any order
+
+// provision::settings
+/// seed, then live, then enforced, with the hook rule of 6.1. Live key order; new keys at the end.
+/// `permissions.allow`, `ask` and `deny` are left as the live file has them: `rules` settles them.
+pub fn merge(seed: &Json, live: &Json, enforced: &Json) -> Json;
 ```
 
 - [ ] **Step 1: failing tests:**
+  - `a_fault_tells_the_place_and_nothing_else`: for `{"secret-name":1,"secret-name":2}`, the same two levels down and inside a list, `{"a":"secret` ,
+    a lone surrogate, `NaN`, 65 levels, `1e400`, `{}{"a":1}` and `{} x`: the line and column expected, and `what` is one of the listed fixed texts and holds no
+    part of the input. `"\u0061"` and `"a"` are the same name. A generated test (seed 20261222) puts a marker word at random places of broken documents: no `Fault` ever holds it.
+  - `reading_and_writing_keeps_the_text_of_values`: `1.0`, `1e3`, `12345678901234567890`, `"é"`, `"\u2028"` as a character, and the order of members.
   - `each_rule_of_the_merge`: a table of `(name, seed, live, enforced, expected)`, one row for each line of
     section 6.1: a live key wins over the seed; a live `null` wins over the seed; an enforced leaf wins; objects
     merge key by key; an array is one leaf; a live-only hook event stays; enforced groups come first; an equal live
     group is dropped; `/h/.claude/hooks/x.sh`, `C:\Users\x\.claude\hooks\gone.cmd` and `$HOME/.claude/notify.sh`
     are dropped; `/h/.claude/helpers/tool.cjs` and `my.claude/hooks/x` stay; a group left empty goes; a group that
     is not an object goes; a group whose `hooks` is not a list stays; an entry of `hooks` that is not an object stays; a
-    `command` that is a list holding one of our paths is dropped; a live `hooks` that is not an object gives the enforced one.
-  - `a_damaged_file_is_never_parsed`: `{}{"a":1}`, `{} x`, `[1]`, `"a"`, `{"a":`, `\0`, a byte that is not UTF-8 and a lone
-    surrogate escape are errors. `""`, `" \n"` and a byte-order mark alone are `None`.
-  - `numbers_and_text_keep_their_spelling`: `1.0`, `1e3`, `12345678901234567890` and `"é"` come out of
-    `merge` as they went in.
-  - `the_result_always_holds_the_enforced_layer`: for every generated case below, every enforced leaf that is not a
-    hook event is in the result, and each enforced event starts with its enforced groups.
+    `command` that is a list holding one of our paths is dropped; a live `hooks` that is not an object gives the enforced one;
+    the three permission lists stay as they were and the other keys of `permissions` follow the general rule.
+  - `the_result_always_holds_the_enforced_layer`: for every generated case below, every enforced leaf that is neither a
+    hook event nor a permission list is in the result, and each enforced event starts with its enforced groups.
   - `every_live_key_the_enforced_layer_does_not_name_survives`: the same cases, by path.
   - `the_merge_is_the_filters` (Linux): 2,000 generated triples, seed 20261222, sent to the machine's `jq` 1.7 or
     later in a provisioning world as one stream of `[seed, live, enforced]` arrays through
-    `scripts/lib/claude-settings-merge.jq`; every result is equal as a value. The generator makes keys from a small
+    `scripts/lib/claude-settings-merge.jq`; every result is equal as a value once the three permission lists are taken out of both. The generator makes keys from a small
     set, the event names of `settings.enforced.json`, our commands and foreign ones, and wrong types at each level. Its
     numbers are integers: `5` against `5.0` is a named difference (6.2) with a case of its own. In CI a missing `jq` fails the
     test.
-- [ ] **Step 2:** `cargo test -p ws --test provision_settings`. Expected: FAIL to compile, no module `provision`.
-- [ ] **Step 3: implement.** `ours(command: &str) -> bool` is a plain search for `.claude/hooks/`,
-  `.claude/hooks\` or `.claude/notify.sh` in either separator, preceded by a separator. No `regex`.
-- [ ] **Step 4:** the same command. Expected: PASS.
+- [ ] **Step 2:** `cargo test -p ws --test provision_settings`, `cargo test -p ws json`. Expected: FAIL to compile.
+- [ ] **Step 3: implement.** The reader keeps one internal error (byte, fixed text, and the name for a duplicate); `read` words it as today, `read_private` as a `Fault`.
+  `ours(command: &str) -> bool` is a plain search for `.claude/hooks/`, `.claude/hooks\` or `.claude/notify.sh` in either separator, preceded by a separator. No `regex`.
+- [ ] **Step 4:** the same commands, and the registry's and records' tests, which use `read` and `write_indented`. Expected: PASS, no expectation changed.
 - [ ] **Step 5: commit** `ws: the Claude settings merge`.
 
-### Task 1.2: reading and writing the file
+### Task S2: a directory held open, and exact replacement
+
+**Files:** Create `crates/ws/src/provision/folder.rs`. Modify `crates/ws/src/core/owned.rs` (what it already has for opening, holding and identifying a directory becomes
+`pub(crate)`; no behaviour changes). Test: `crates/ws/tests/provision_folder.rs`.
+
+**Interfaces:**
+
+```rust
+pub enum Links { Refused, Followed }              // for the directory's own name; never for a file in it
+pub struct Seen { pub bytes: Vec<u8>, pub mode: u32, pub read_only: bool, /* identity */ }
+pub enum Found { Nothing, File(Seen), Link, Other(&'static str) }   // Link: a symbolic link; on Windows any reparse point
+pub enum Put { Done, Changed }                    // Changed: it is not what was seen, and nothing was written
+pub struct Folder { /* the held descriptor or handle, the path, the identity */ }
+impl Folder {
+    pub fn open(path: &Path, links: Links) -> Result<Folder, String>;
+    pub fn look(&self, name: &str) -> std::io::Result<Found>;
+    /// 6.4, steps 1 to 6. `before` is called just before each last look (tests change the file there).
+    pub fn replace(&self, name: &str, was: &Found, bytes: &[u8], mode: u32, before: &mut dyn FnMut()) -> std::io::Result<Put>;
+    pub fn set_mode(&self, name: &str, was: &Seen, mode: u32) -> std::io::Result<Put>;   // Unix; through the open file
+    /// Whether the path still leads to this directory and `name` in it to the file last put there.
+    pub fn still_leads_to(&self, name: &str) -> bool;
+}
+```
+
+- [ ] **Step 1: failing tests:**
+  - `a_file_is_replaced_only_if_it_is_what_was_seen`: other bytes, another file with the same bytes, another mode, gone, become a link, become a directory, each made by `before`:
+    `Changed`, the other writer's state untouched, no temporary file left.
+  - `a_new_file_never_replaces_one_that_appeared`: `was` is `Nothing`, `before` creates one: `Changed`, its bytes kept.
+  - `the_temporary_file_is_made_exclusively`: with the random part given by the test, a file, and on Unix a link to a victim, stand at that name: an error, the victim's bytes unchanged;
+    with it free, the file is 0600 before it has content (looked at from `before`).
+  - `two_names_never_repeat`: 10,000 names, no two equal.
+  - `the_mode_is_the_one_asked_for` whatever the umask (0600, 0755).
+  - `a_link_is_seen_as_a_link`: a symbolic link, a dangling one and one to a directory (Unix); a junction (Windows, which needs no privilege) and, where the runner may
+    make one, a file symbolic link. `look` gives `Link` and `replace` with it gives an error. The target's bytes, mode and access list are the same afterwards.
+  - `a_linked_directory_is_refused_or_followed` by `Links`.
+  - `the_directory_is_held` (Unix): renamed away in `before` and another put in its place: the write lands in the one opened, the new one is untouched, and `still_leads_to` is false. (Windows): the rename fails while it is held.
+  - `a_pipe_does_not_block` (Unix): a FIFO is `Other` within a second.
+  - `the_access_list_is_kept` (Windows): a live file with an entry of its own, and one cut off from its directory's list, set with `icacls`: after `replace`, `icacls` prints the same lines. A file with only
+    inherited entries still has only those. When the list cannot be set (a failure injected by the test's parameter), an error, and the live file untouched.
+  - `a_briefly_held_target_is_replaced` and `a_target_held_too_long_fails_and_is_kept` (Windows): held with no sharing for 200 ms, and for 3 s: an error after at least 1 s, the old bytes there.
+    `a_change_while_waiting_is_seen`: the file is changed while the rename is being retried: `Changed`.
+- [ ] **Step 2:** `cargo test -p ws --test provision_folder`. Expected: FAIL to compile.
+- [ ] **Step 3: implement** with `openat`, `fstat`, `fchmod`, `linkat`, `renameat`, `unlinkat` (Unix); `CreateFileW` through std's `OpenOptionsExt`, `GetSecurityInfo`, `SetSecurityInfo` and
+  `MoveFileExW` (Windows). On Unix a file is opened with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` and its type asked through the descriptor.
+- [ ] **Step 4:** the same command, on both systems. Expected: PASS. **Step 5: commit** `ws: replace exactly the file that was seen`.
+
+### Task S3: the lock with a budget, and who owns a rule
+
+**Files:** Create `crates/ws/src/provision/lock.rs`, `crates/ws/src/provision/rules.rs`. Test: `crates/ws/tests/provision_rules.rs`, and `lock.rs`'s own tests.
+
+**Interfaces:**
+
+```rust
+// provision::lock
+pub struct Budget { /* what is left, what was waited */ }
+impl Budget { pub fn of(bound: Duration) -> Budget; }
+pub enum Wait { Refused(String), Interrupted }
+/// The file at `path`, opened without following a link, made when absent, and locked. Says once that it waits.
+/// Only waiting uses the budget up. The refusal says: which lock, how long for it, how long in all.
+pub fn take(path: &Path, budget: &mut Budget, watch: Option<&Watch>) -> Result<File, Wait>;
+
+// provision::rules
+pub const LISTS: [&str; 3] = ["allow", "ask", "deny"];
+pub enum Entry { Settled { ours: Vec<String>, seen: Vec<String> }, NotSettled }
+pub enum Known { First, Lost(&'static str), Record(BTreeMap<String, Entry>) }   // Lost: "missing", "damaged", "of a later version", "about another file"
+pub enum Answer { Keep, Drop }      // about the unclear rules only
+pub struct List { pub rules: Vec<String>, pub ours: Vec<String>, pub seen: Vec<String>, pub added: usize, pub removed: usize, pub kept: usize }
+pub enum Unclear { Rules(usize), NotAList }
+/// 6.5's rule for one list. `None`: a list the repository does not name and never did.
+pub fn settle(list: &str, repo: Option<&[String]>, live: Option<&Json>, known: &Known, answer: Option<Answer>) -> Result<Option<List>, Unclear>;
+pub fn read_record(bytes: Option<&[u8]>, settings: &Path) -> Known;     // `None`: missing in a directory that exists
+pub fn write_record(entries: &BTreeMap<String, Entry>, settings: &Path) -> Vec<u8>;   // {"version":1,"settings":…,"allow":…}
+```
+
+- [ ] **Step 1: failing tests:**
+  - `each_case_of_ownership`: a table with a row for every line of 6.5's table: *(R, L, record, answer) → (list, ours, seen, numbers)* or the conflict. Among them: first run with the exact list (all
+    ours), in another order (none ours), with fewer rules (the missing ones ours), with one more (conflict); a lost record with the same four, none of the present ones ours; a rule dropped by the repository that is ours, that the person had first (conflict), that came back with an old copy
+    (conflict); renamed; deleted by the person (comes back); an `ask` list named for the first time with personal rules in it (they stay); one the repository stops naming; a list with a number in it, a text instead of a list.
+  - `an_answer_is_about_the_unclear_rules`: one list with a rule of ours that was dropped, an unclear one and one of the person's: `Keep` removes the first only, `Drop` the first two. After either, the same call without an answer has no
+    conflict and changes nothing (review focus 5, first half). Neither changes a list the repository never named, or settles one that is not a list of texts.
+  - `two_hosts_have_two_records` (review focus 5): the same history on two worlds, resolved on one: the other still reports its conflict.
+  - `histories`: 20,000 generated ones (seed 20261222) of up to 12 steps: the repository adds, drops or renames; the person adds, deletes, reorders or answers a conflict; the record is lost, damaged or restored from an earlier step; the file is restored from an
+    earlier step; a run is stopped after any of the three writes. The generator knows for each rule in the file who put it there. In every history: a rule that is only the person's is never removed without `Drop`; a rule that `ws` put there and the
+    repository dropped is gone or reported after each complete run; both but for the four cases 6.5 names, which the generator marks at the step that makes them; a second run writes nothing, without exception.
+  - `the_four_cases_that_cannot_be_told_apart`: 6.5's table of them, each as a short written-out history with the result it names, so that a change of the rule that closes or widens one is seen.
+  - `the_record_holds_only_the_repositorys_rules`: in every history no text in the record is a rule that only the person had.
+  - `lock.rs`: `only_waiting_uses_the_budget`, `the_budget_is_for_all_locks_together`, `a_link_at_the_lock_is_refused`, `the_refusal_says_which_and_how_long`, `an_interrupt_ends_the_wait`, `the_lock_file_is_never_written`.
+- [ ] **Step 2:** `cargo test -p ws --test provision_rules`, `cargo test -p ws provision::lock`. Expected: FAIL to compile.
+- [ ] **Step 3: implement.** `settle` has no effect and reads nothing. The lock polls every 25 ms, as `workspace::lock`, whose own code stays apart: it also proves which state directory it is in.
+- [ ] **Step 4:** the same commands. Expected: PASS. **Step 5: commit** `ws: whose permission rule is whose`.
+
+### Task S4: the file's states, the run, the copies
 
 **Files:** Modify `crates/ws/src/provision/settings.rs`; test in `provision_settings.rs`.
 
 **Interfaces:**
 
 ```rust
-pub enum Outcome {
-    Unchanged,
-    /// The entries of the live `permissions.allow` that are not in the result (decision 7).
-    Written { removed_rules: Vec<String> },
+pub struct Places { pub repo: PathBuf, pub home: PathBuf, pub state: PathBuf }
+pub enum Left { Empty, OnlyWhiteSpace, Malformed(Fault), Changing, Link, Refused(String) }
+pub struct Merged {
+    pub written: bool,
+    pub value: Json,
+    pub lists: Vec<(&'static str, usize, usize, usize)>,        // added, removed, kept
+    pub unclear: Vec<(&'static str, Unclear)>,
+    pub copy: Option<(PathBuf, usize)>,                          // where, and how many values were replaced or removed
 }
-/// `repo`: the checkout. `live`: the settings file, which may be absent.
-pub fn run(repo: &Path, live: &Path) -> Result<Outcome, String>;
+pub fn run(places: &Places, answer: Option<Answer>) -> Result<Merged, Left>;
+pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and the enforced layer, checked as 4.4 says
 ```
 
 - [ ] **Step 1: failing tests:**
-  - `nothing_to_do_writes_nothing`: same inode, modification time and bytes afterwards; `Unchanged`.
-  - `a_change_keeps_the_order_and_leaves_no_temporary_file`: the live keys in their order, seed keys after them; two-space
-    JSON ending in one newline; the directory holds only the file.
-  - `a_byte_order_mark_is_taken_out`, also when nothing else changed (as Windows does today).
-  - `an_empty_file_is_an_absent_one_after_a_pause` (decision 5): empty throughout: written, after at least the pause.
-    `a_file_being_filled_is_not_empty`: emptied before the first read and filled during the pause: the result holds what it was
-    filled with. The pause is a parameter of `run_with`, two seconds in `run`.
-  - `removed_permission_rules_are_named` (decision 7): a live rule that is not ours is in `removed_rules` and in the command's
-    output; with none removed, nothing is said.
-  - `a_read_only_file_is_refused_on_windows`, with the reason, the file untouched.
-  - `a_damaged_file_is_left_alone`: the inputs of task 1.1; the same bytes, an error naming the file and position, and the
-    error text holds none of the file's content.
-  - `a_link_is_followed` (Unix): the target has the new bytes and the link is still a link. `a_link_to_nowhere_is_refused`.
-    (decision 6)
-  - `the_file_is_private_whatever_it_was` (Unix): mode 0644 becomes 0600, also when `Unchanged`; the mode of a new
-    file is 0600.
-  - `a_missing_directory_is_made_private` and `an_unreadable_file_or_a_directory_is_left_alone` (review focus 5).
-  - `a_change_during_the_merge_is_merged_again`: a hook given by the test changes the file after the first read; the
-    result holds that change. `a_file_that_never_rests_is_given_up`: changed before each of three attempts: an error,
-    and the file holds the other writer's last bytes.
-  - `four_writers_leave_a_whole_file`: four processes run the merge 50 times each. Before each run its process takes an enforced
-    key out of the file by an atomic write, so that every run has something to write; the test counts at least 100 renames. A
-    reader parses the file continuously: every read is a whole object. Exit 1 after three lost attempts is allowed here
-    (Windows and Linux; on Windows a read refused by sharing is retried).
+  - `each_state_of_the_file`: a table with a row for every line of 6.2. For each state that is left: the file's bytes, inode, modification time and mode are the same, nothing else was made but the lock, and the result names the state. `""`, `" \n"` and a byte-order
+    mark alone are told apart from absent. A directory, an unreadable file (skipped as root), a file of another owner (through a parameter, not `chown`), a read-only file on Windows.
+  - `no_time_makes_an_empty_file_absent`: empty at every look of a run that is given a pause of 0, and of one with the real pause: never written.
+  - `a_file_being_filled_is_changing_and_then_merged`: emptied before the first look and filled in the pause: the result holds what it was filled with. `a_file_that_never_rests_is_given_up`: changed before each of the three attempts: `Changing`, the other writer's last bytes there.
+  - `an_absent_file_is_made`: 0600, seed and enforced, `~/.claude` made 0700. `one_that_appears_meanwhile_is_merged_not_replaced`.
+  - `a_link_is_refused`: at the file (also dangling) and at `~/.claude`; Windows: a junction at `~/.claude`. Nothing changed on either side; the message names the link and not its target.
+  - `the_directory_replaced_during_the_run`: an error that says so; the new directory's file unchanged.
+  - `nothing_to_do_writes_nothing`: file and record have the same inode, time and bytes; no copy is made. `a_change_keeps_the_order`. `a_byte_order_mark_is_taken_out`, also when nothing else changed.
+  - `the_file_is_private_whatever_it_was` (Unix): 0644 becomes 0600, also when nothing else changed.
+  - `what_is_replaced_is_kept`: a changed theme, an outdated hook of ours, a dropped rule: one private set (0700, 0600) in `<state>/claude-settings/backups`, byte-equal, and the command in the message restores it (run in the world). A write that only adds makes none. A copy that
+    cannot be made: nothing written.
+  - `the_copies_have_their_own_fifty` (review focus 3): 60 runs with a changed theme: 50 sets here, and the dotfiles' sets untouched.
+  - `stopped_between_any_two_writes`: the state after the first, second and third write of 6.5, made by a seam that stops the run there: the next run ends in the same file and record as an undisturbed one; after a run with an answer it reports the conflict again, while there is one.
+  - `a_record_that_cannot_be_written_stops_the_run`: the settings untouched.
+  - `a_conflict_leaves_its_list_and_nothing_else`: the list byte-equal as a value, the hooks merged, the numbers right.
+  - `four_writers_leave_a_whole_file` (Linux and Windows): four processes run the merge 50 times each while a fifth, which takes no lock, takes an enforced
+    key out by an atomic write between them; the test counts at least 100 renames. A reader parses the file continuously: every read is a whole object. `Changing` is allowed here. (On Windows a read refused by sharing is retried.)
+  - `no_message_holds_a_value`: every case above runs with marker words in the rules, keys and values; no output or error holds one.
 - [ ] **Step 2:** `cargo test -p ws --test provision_settings`. Expected: FAIL, `run` is not defined.
-- [ ] **Step 3: implement** with `core::fs::{atomic_write_if, private_dir, PRIVATE}`; an unchanged file's mode is set with
-  `set_permissions`. `core::fs::read_bytes` is not enough to read the live file: it answers "nothing there" for a directory and
-  for a link to nowhere, which are errors here, so `symlink_metadata` is asked first. `private_dir` also tightens an existing
-  `~/.claude` to 0700, which is what the `post-dotfiles` hook already does. The attempts are a loop of three over read,
-  merge and conditional write. The hook for the test is a `&mut dyn FnMut()` parameter of an inner `run_with`, called
-  just before the write; there is no environment variable for it.
-- [ ] **Step 4:** the same command. Expected: PASS.
-- [ ] **Step 5: commit** `ws: the Claude settings file is written whole or not at all`.
+- [ ] **Step 3: implement.** The order in an attempt: lock (10 s); open `~/.claude`; look; read; settle and merge; copy if something is lost; record (old and new `ours`); `Folder::replace`; record; `still_leads_to`. `Changed` starts the attempt again. The record's directory is made only when the
+  record or a copy is written, so that its absence means "first run". Seams are parameters of an inner `run_with`; there is no environment variable for them.
+- [ ] **Step 4:** the same command. Expected: PASS on both systems.
+- [ ] **Step 5: commit** `ws: the Claude settings file is merged, kept or refused, and never guessed at`.
 
-### Task 1.3: the command, its gate contract, the release
+### Task S5: the guards, the command, its gate contract, the release
 
-**Files:** Modify `crates/ws/src/cli.rs` (`OWN`, dispatch), `crates/ws/src/checkrepo.rs`, `crates/ws/tests/no_python.rs`,
+**Files:** Modify `crates/ws/src/provision/settings.rs`, `crates/ws/src/cli.rs` (`OWN`, dispatch), `crates/ws/src/checkrepo.rs`, `crates/ws/tests/no_python.rs`,
 `crates/ws/tests/checkrepo.rs`, `.github/workflows/ws-ci.yml` and `crates/wsdev/tests/workflows.rs` (paths),
 `crates/ws/Cargo.toml` and `Cargo.lock` (0.3.0), `CLAUDE.md`.
 
 **Interfaces:**
+- `provision::settings::guards(places: &Places, merged: &Json, enforced: &Json) -> Vec<String>`: 6.7's table; empty when nothing that can be seen stops the guards. The managed directory is a
+  constant for each system; a debug build takes `WS_DEBUG_MANAGED_SETTINGS` instead.
 - `provision::settings::main(args: &[OsString]) -> ExitCode`, dispatched as `"claude-settings"` through
-  `guarded(None, …)`. No arguments; any argument is 2 with one usage line.
-- `provision::settings::layers(repo: &Path) -> Result<(Object, Object), String>`: the seed and the enforced layer, checked.
-  The gate and the command both call it.
-- `checkrepo::settings_layers(tree: &mut Tree, invocations: &[Invocation])`, contract name `claude settings`.
+  `guarded(None, …)`. No argument, `--keep-rules` or `--drop-rules`; anything else is 2 with one usage line. Statuses as in 4.2; with both 3 and 4 to say, both lines and 3.
+- `checkrepo::settings_layers(tree: &mut Tree, invocations: &[Invocation])`, contract name `claude settings`; it calls `layers`.
 
 - [ ] **Step 1: failing tests:**
-  - `provision_settings.rs`, through `World::command`: `the_command_merges_and_says_so_once` (one line naming the file;
-    nothing printed when unchanged); `a_failure_is_one_and_one_line`; `it_takes_no_words` (2);
-    `an_older_binary_refuses` (the checkout copy pins 9.9.9 and
+  - `each_thing_that_stops_the_guards`: `disableAllHooks` `true`, `"true"` and `false`; each of the three managed keys, in the file and in `managed-settings.d/`; `strictPluginOnlyCustomization` as `true`, as a list with and without `hooks`, and as a number; a managed file
+    that is not JSON; `CLAUDE_CONFIG_DIR` elsewhere and at `~/.claude`; a hook file missing and not executable; neither `jq` nor `python3`. Each gives its line and exit 3, also in a run that writes nothing.
+  - `the_words_of_success_do_not_promise_guards`: no output of a run that exits 0 holds "guard" or "active".
+  - Through `World::command`: `the_command_merges_and_says_so_once` (one line naming the file; nothing printed when nothing changed and nothing is wrong); `a_failure_is_one_and_says_how_to_recover` (the empty file's message has the steps of 6.2);
+    `a_conflict_is_four_and_names_both_answers`; `the_words` (2); `an_older_binary_refuses` (the checkout copy pins 9.9.9 and
     `WS_ASSUME_RELEASE=1`, because a development build never refuses: 1, file untouched).
   - `no_python.rs`: a case for `claude-settings`, documented exit 0, nothing started.
   - `tests/checkrepo.rs`: `a_tree_that_calls_the_merge_must_have_its_layers`: with a task that runs
-    `ws claude-settings` in the template form, a missing layer, a layer that is a list and an enforced event that is not
-    a list are one finding each; the good tree has none; the same broken layers in a tree that does not call the command
-    give none. `ws_claude_settings_takes_no_words`: `ws claude-settings now` in a task is a finding.
+    `ws claude-settings` in the template form, each breach of 4.4 (a missing layer, one that is a list, a name twice, an event that is not a list, a hook command of another form, a rule twice, a rule in two lists) is
+    one finding; the good tree has none; the same layers in a tree that does not call the command
+    give none. `a_task_never_answers_for_a_person`: `ws claude-settings --keep-rules` in a task is a finding.
     `the_real_checkout_with_a_pin_passes` copies a fixed list of parts: `dotfiles/claude` joins it here, or the switch would
     fail this test.
   - `workflows.rs`, `ci_runs_when_what_the_real_checkout_tests_read_changes`: add `dotfiles/claude/settings.*.json`. It
     fails until both path lists of `ws-ci.yml` have it. (Not all of `dotfiles/claude`: the weekly bump changes `CLAUDE.md` there.)
-- [ ] **Step 2:** run the three test files. Expected: FAIL, "no case runs `ws claude-settings`" among them.
-- [ ] **Step 3: implement**; set the version to 0.3.0; add the command to `CLAUDE.md`'s `ws` section with the rule that only
-  `provision::settings` knows the merge.
+- [ ] **Step 2:** run the test files. Expected: FAIL, "no case runs `ws claude-settings`" among them.
+- [ ] **Step 3: implement**; set the version to 0.3.0; add the command to `CLAUDE.md`'s `ws` section with the rules that only
+  `provision::settings` knows the merge, that nothing prints a rule, and that no reading of an empty or damaged file leads to a write.
 - [ ] **Step 4:** `cargo test --workspace --locked --no-fail-fast`, `cargo clippy --workspace --all-targets --locked -- -D
   warnings`, `cargo fmt --all --check`, and the lint. Expected: all pass.
 - [ ] **Step 5: commit** `ws 0.3.0: ws claude-settings`; open the pull request with the line count.
@@ -318,54 +442,70 @@ pub fn run(repo: &Path, live: &Path) -> Result<Outcome, String>;
 
 ## Stage 3.1b: Claude settings, the switch
 
-### Task 1.4: the callers
+### Task S6: the callers
 
 **Files:** Modify `tasks/claude` (step 3 moves to the start), `config.windows.toml` (`claude-settings-win`), `bootstrap.ps1`
-(`Invoke-ClaudeSettingsMerge`), `scripts/test-claude-settings-merge.ps1` (its last two cases move, see step 1),
+(`Invoke-ClaudeSettingsMerge` and the closing lines), `scripts/test-claude-settings-merge.ps1` (its last two cases move, see step 1),
 `scripts/ws-install-check.sh`, `scripts/ws-install-check.ps1`, `.github/workflows/ws-compat.yml` (the case names),
 `config.toml` (the comment at line 171), `README.md`, `docs/claude/verification.md`, `CLAUDE.md`.
 Create `scripts/test-claude-settings-callers.ps1` and list it in `scripts/check-ps.ps1` and `lint.yml`'s `windows-http` job.
+
+This pull request does not change `settings.enforced.json`'s permission list (section 11).
 
 - [ ] **Step 1: failing tests:**
   - `ws-install-check.sh` and `.ps1`, a new case `settings` **after `hooks`** (which writes `miserc.toml`; without it Windows does
     not load `config.windows.toml`): in the check's scratch home, with an older `ws` stand-in first on `PATH`, run the tree's own
     `claude-settings-win` with `mise run --skip-tools` (Windows), or `tasks/claude` with a stand-in `claude` that exits 0, so that
     nothing is downloaded (Linux; the task's other steps are soft in a bare container). Assert: the enforced hooks are in the file, the
-    stand-in was not started, and with a damaged `settings.json` the task's exit is 0 and the file is unchanged. On Linux also: with a
-    `claude` stand-in that fails, the hooks are there all the same (problem 13).
-  - `test-claude-settings-callers.ps1`, with stand-ins for `mise`: the post-tools hook runs `claude-settings-win`;
-    `Invoke-ClaudeSettingsMerge` runs `mise -C <home> run --skip-tools claude-settings-win` after `miserc.toml` exists, also for
-    `-SkipDotfiles -SkipToolInstall`; a failing task, or no mise, is a warning and does not stop `bootstrap.ps1`.
+    stand-in was not started, and with a damaged and with an empty `settings.json` the task's exit is 0, the file is unchanged and the output has the `!` line. On Linux also: with a
+    `claude` stand-in that fails, the hooks are there all the same (problem 13). The container may lack `jq` or the hook files: the command's own status is then 3, and the case accepts that and checks that its line is there.
+  - `test-claude-settings-callers.ps1`, with stand-ins for `mise` and `ws`: the post-tools hook runs `claude-settings-win`;
+    `Invoke-ClaudeSettingsMerge` starts the `ws.exe` that `mise where` names, never one from `PATH`, also for
+    `-SkipDotfiles -SkipToolInstall`; for each of the statuses 1, 3 and 4, for no mise and for no pin: `bootstrap.ps1` ends with 0, and its last lines hold the warning; for 0 they do not.
 - [ ] **Step 2:** run both. Expected: FAIL (the old scripts run).
 - [ ] **Step 3: change the callers.**
   - `tasks/claude`, as its first step:
-    `dir="$(mise -C "$HOME" where github:ArrushC/workstation)" && "$dir/ws" claude-settings || echo "  ! ws claude-settings failed: ~/.claude/settings.json left as it was" >&2`
+
+```bash
+settings=0
+{ dir="$(mise -C "$HOME" where github:ArrushC/workstation)" && "$dir/ws" claude-settings; } || settings=$?
+case $settings in
+0) ;;
+4) echo "  ! some of Claude Code's permission rules wait for an answer (see above)" >&2 ;;
+*) echo "  ! do not count on Claude Code's guard hooks (see above)" >&2 ;;
+esac
+```
+
   - `config.windows.toml`: `run_windows = '"{{ tools["github:ArrushC/workstation"].path }}\ws.exe" claude-settings || exit /b 0'`
     and `run = "true"`.
-  - `bootstrap.ps1`: the function calls `Initialize-MiseEnv` when `miserc.toml` is not there, then the task. Its call stays where it is,
+  - `bootstrap.ps1`: the function asks `mise -C $env:USERPROFILE where …`, starts `ws.exe claude-settings`, and keeps a non-zero status in `$script:ClaudeSettingsProblem`; the closing lines repeat it. Its call stays where it is,
     for every kind of run.
-  - `README.md`: the settings paragraph says that the repository's list replaces `permissions.allow` and that `ws` prints what it
-    removes (decision 7); line 156 (`-MaintenanceOnly`) says that the merge needs mise and the pinned `ws`.
+  - `README.md`: the settings paragraph (what is whose; a person's own rules stay; the exit statuses; what `ws` cannot see, 6.7), a section "When Claude's settings can't be merged" with the recovery of 6.2, the two answers of 6.5 and the restore of 6.6;
+    line 156 (`-MaintenanceOnly`) says that the merge needs mise and the pinned `ws`.
 - [ ] **Step 4:** run both again, `mise run lint`, and the gate of the pinned release on the tree (`ws check-repo .`).
   Expected: PASS; no findings.
 - [ ] **Step 5: commit** `The Claude settings merge runs in ws`; pull request.
 
-### Task 1.5: host acceptance
+### Task S7: host acceptance
 
-- [ ] **Step 1: before each update,** record on WSL, RHEL and Windows: SHA-256 and mode of `~/.claude/settings.json`, its key
-  paths (names only, no values), and the tree's status. Keep a private copy of the file outside the checkout.
+- [ ] **Step 1: before each update,** record on WSL, RHEL and Windows: SHA-256, mode or access list of `~/.claude/settings.json`; the number of its keys and of the rules in each list; whether the `allow` list is the repository's; the tree's status. Keep a private copy of the file outside the
+  checkout.
 - [ ] **Step 2: the ordinary update,** by the owner or on the owner's approval, one host at a time: WSL, then RHEL, then Windows.
-- [ ] **Step 3: after it,** check: every key path of before that the enforced layer does not name is there with an equal
-  value, but for the permission rules `ws` printed; the guard hooks are first in their events; mode 0600 on Linux; a second update leaves the file's bytes and
-  modification time as they are.
-- [ ] **Step 4:** write the evidence (`docs/superpowers/specs/<date>-ws-phase3-evidence.md`, begun here and continued by
-  later stages, as phase 2's was; no private name or value) and ask for acceptance.
+- [ ] **Step 3: after it,** compare with the private copy, on the host, and report numbers only: every key path the enforced layer does not name is there with an equal
+  value; the guard hooks are first in their events; mode 0600 on Linux, the same access list on Windows; the record exists and holds the repository's rules as ours; the exit status is 0; a second update leaves the bytes and
+  modification times of the file and the record as they are.
+- [ ] **Step 4: the guards themselves,** on each host: give each of the two guard scripts, started as Claude Code would start it (on Windows through Git Bash by its full path), one made-up input it must refuse and one it must pass, on standard input. Nothing it names exists. Record the
+  answers.
+- [ ] **Step 5: in a scratch home on each host,** with the released binary: an empty file, a malformed one, a link, a personal rule, a conflict and both answers. Compare with 6.2, 6.3 and 6.5.
+- [ ] **Step 6:** write the evidence (`docs/superpowers/specs/<date>-ws-phase3-evidence.md`, begun here and continued by
+  later stages, as phase 2's was; no private name, rule or value) and ask for acceptance.
 
-**Rollback of 3.1b:** revert the pull request and update. The old scripts are still in the tree and read the same file.
+**Rollback of 3.1b:** copy `~/.claude/settings.json`, revert the pull request and update. The old scripts are still in the tree and read the same file, **but they remove a person's own permission rules at every update**, as they
+did before (section 11).
 
 ## Stage 3.1c: Claude settings, the deletion
 
-### Task 1.6
+### Task S8
 
 **Files:** Delete `scripts/lib/claude-settings-merge.sh`, `scripts/lib/claude-settings-merge.jq`,
 `scripts/claude-settings-merge.ps1`, `scripts/test-claude-settings-merge.sh`, `scripts/test-claude-settings-merge.ps1`.
@@ -386,17 +526,29 @@ Modify `crates/ws/tests/provision_settings.rs`, `provision_old.rs`, `scripts/che
 
 ---
 
+## The review of the size
+
+### Task R1 (after 3.1a is merged, before 3.2a is begun)
+
+- [ ] **Step 1:** count as section 12.2 says, for each part in its table, and set the count beside the prediction.
+- [ ] **Step 2:** a new estimate for 3.2a, part by part, from what 3.1a's parts turned out to cost.
+- [ ] **Step 3:** for each part over its prediction, and for each safeguard: what it protects against, and what leaving it out would mean. A recommendation for each: keep, simplify, or drop.
+- [ ] **Step 4:** present it to the owner. Stage 3.2a begins on their word.
+
+---
+
 ## Stage 3.2a: dependency environments, the program (release 0.3.1)
 
-### Task 2.1: inputs, key and launchers
+One pull request; its five commits are reviewed one by one.
 
-**Files:** Create `crates/ws/src/provision/environments.rs`, `crates/ws/src/provision/launchers.rs`.
+### Task E1: inputs, key and recipe
+
+**Files:** Create `crates/ws/src/provision/environments.rs`.
 Test: `crates/ws/tests/provision_environments.rs`.
 
 **Interfaces:**
 
 ```rust
-// provision::environments
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind { Python, Lsp }
 /// Raised when the way of building changes, so that every host builds again.
@@ -409,10 +561,11 @@ pub struct Manifest {
 pub fn manifest(repo: &Path, kind: Kind) -> Result<Manifest, String>;
 pub fn key(kind: Kind, runtime: &str, inputs: &[(&str, Vec<u8>)]) -> String;
 
-// provision::launchers
-pub fn text(argv: &[String], windows: bool) -> String;
-/// Writes `<dir>/<name>` (`.cmd` on Windows) unless it already is that. True when it wrote.
-pub fn write(dir: &Path, name: &str, argv: &[String]) -> std::io::Result<bool>;
+/// All that decides how a generation is made. `<generation>`, `<runtime>` and `<uv>` stand for paths.
+pub struct Recipe { pub copied: Vec<&'static str>, pub build: Step, pub check: Vec<Step>, pub present: Vec<String> }
+pub struct Step { pub argv: Vec<String>, pub env: Vec<(&'static str, String)>, pub directory: &'static str }
+pub fn recipe(kind: Kind, windows: bool, manifest: &Manifest) -> Recipe;
+impl Recipe { pub fn text(&self) -> String; }
 ```
 
 The key is the first 20 hex digits of the SHA-256 of `"{RECIPE}\n{kind}\n{runtime}\n"` (`kind` is `python` or `lsp`), then for
@@ -422,32 +575,54 @@ each input `"{name}\n{length}\n"` and its bytes.
   - `the_key_is_fixed`: `key(Python, "/r/python", [("pyproject.toml", "a"), ("uv.lock", "b\n")])` is `6c98ad77acf33b0970dd`;
     `key(Lsp, "/r/node", [("package.json", "{}"), ("package-lock.json", "{}")])` is `c37f420b7a041f22d930`. One changed byte in
     any field changes it, and moving a byte from the end of one input to the start of the next changes it.
+  - `a_way_of_building_has_its_number`: a table `[(1, "<sha256>")]` of the four recipes' texts together (both kinds, both systems, for a fixed small manifest). The last line's number is `RECIPE` and its digest is the present one. The failure message prints the text and ends
+    "if this is meant, raise RECIPE and add a line". The test's comment says that a line is never edited.
   - `the_servers_come_from_the_lock`: for the committed `package-lock.json`, the ten command **names** of today, written out in the
     test. Their paths are compared with `LSP_BINS` only while the old script exists. So a bump that moves an entry point passes,
     and one that adds or drops a command fails until a person has looked at it and changed this list; no release is needed for that.
-  - `a_lock_that_cannot_be_followed_is_refused`: `lockfileVersion` 2; a direct dependency without its
-    `packages` entry; `bin` as text; a path with `..`; an absolute path; two dependencies with one command name; a name another program has (`RESERVED`: `node`, `npm`, `npx`,
-    `corepack`, `ws`, `mise`, `hc`, `hcs`, `herdr-core`, `claude`, `clice`, `docker`, `wpy`), which also holds for
-    `[tool.workstation]`'s launchers.
   - `the_python_lists_come_from_the_manifest`: `launchers` and `check` in order, after `wpy`; refused when the table is
-    missing, a list is empty, or a name is not `[A-Za-z0-9][A-Za-z0-9._-]*` (launchers) or
-    `[A-Za-z_][A-Za-z0-9_]*` (modules).
+    missing, a list is empty, or a module is not `[A-Za-z_][A-Za-z0-9_]*`.
+  - `a_name_or_path_that_could_do_harm_is_refused`: a table with a row for every line of 5.5's first table: a dot, a space, `-x`, 65 letters, `é`; `con`, `Com1`, `LPT9`; every reserved name, in another case too; `Tsc` beside `tsc`; a name in both environments; `wpy` in the manifest;
+    paths `/x`, `../x`, `a/../b`, `a//b`, `a\b`, `C:x`, `C:/x`, an empty one. For both sources. The message names the package and the rule.
+  - `a_lock_that_cannot_be_followed_is_refused`: `lockfileVersion` 2; a direct dependency without its `packages` entry; `bin` as text; a scoped package's entry is found.
+- [ ] **Step 2:** `cargo test -p ws --test provision_environments`. Expected: FAIL to compile. **Step 3: implement.**
+- [ ] **Step 4:** the same command. Expected: PASS. **Step 5: commit** `ws: the dependency environments' inputs, key and recipe`.
+
+### Task E2: launchers
+
+**Files:** Create `crates/ws/src/provision/launchers.rs`; test in `provision_environments.rs`.
+
+**Interfaces:**
+
+```rust
+pub fn text(argv: &[String], windows: bool) -> String;
+pub enum Place { Free, Ours { generation: String, found: Found }, Foreign(PathBuf, String) }   // the file in the way, and what it is
+/// What stands at `name` (`name.cmd` on Windows) in `folder`; on Windows also anything else a shell would start by that name.
+pub fn place(folder: &Folder, name: &str, root: &Path) -> std::io::Result<Place>;
+/// Writes it unless it already is that. True when it wrote. An error, and nothing changed, if the place is no longer what was looked at.
+pub fn write(folder: &Folder, name: &str, place: &Place, argv: &[String]) -> Result<bool, String>;
+/// The launchers of ours in `folder`, by name, with the generation each runs.
+pub fn ours(folder: &Folder, root: &Path) -> std::io::Result<Vec<(String, String)>>;
+```
+
+- [ ] **Step 1: failing tests:**
   - `launcher_text_is_the_pythons`: for argv with a space, `'`, `"`, `$`, `%`, `&` and a non-ASCII letter, the same bytes as
     `tool-env.py`'s `launcher` for both systems (run through the old script on its own system; the other system's text is
     written out).
-  - `a_launcher_starts_from_an_odd_home` (review focus 1): `launchers::write` into, and naming a stand-in under, a directory of the
+  - `a_launcher_starts_from_an_odd_home` (review focus 1): `write` into, and naming a stand-in under, a directory of the
     world named `o'brien 100% dir`; the launcher starts it with the arguments `a b`, `%PATH%`, `'` and an empty one, all received as
-    given. On Windows the command line is `cmd /d /s /c "<launcher and arguments>"`, passed with `raw_arg`, and `%PATH%` is left
+    given, and `place` says `Ours`. On Windows the command line is `cmd /d /s /c "<launcher and arguments>"`, passed with `raw_arg`, and `%PATH%` is left
     out, because `cmd` expands it before the launcher runs.
+  - `whose_a_launcher_is`: ours: the text of both writers, for a generation with and without a suffix. Not ours: the same with one line added, with another root, with a name that is not a generation's, an empty file, a script of another tool, a link to one of ours, a directory. Windows: `tsc.exe`,
+    `TSC.PS1` and `tsc` beside our `tsc.cmd`, or alone.
+  - `another_tools_file_is_never_written_over`: for each of those, `write` is an error and the file, its link and its target are the same.
+  - `one_that_appears_or_changes_meanwhile_is_a_conflict`: between `place` and `write`.
   - `an_unchanged_launcher_is_not_written`, and `a_launcher_that_lost_its_exec_bit_is_written` (Unix).
-- [ ] **Step 2:** `cargo test -p ws --test provision_environments`. Expected: FAIL to compile.
-- [ ] **Step 3: implement** (`core::process::posix_join` is the `sh` quoting).
-- [ ] **Step 4:** the same command. Expected: PASS. **Step 5: commit** `ws: the dependency environments' inputs and launchers`.
+- [ ] **Step 2 to 4:** as in E1. (`core::process::posix_join` is the `sh` quoting; `Folder::replace` the write.) **Step 5: commit** `ws: launchers, and whose they are`.
 
-### Task 2.2: the sync
+### Task E3: the sync
 
-**Files:** Modify `environments.rs`, `crates/ws/src/core/owned.rs` (`random` becomes `pub(crate)`). Test:
-`provision_environments.rs`.
+**Files:** Modify `environments.rs`, `crates/ws/src/core/process.rs` (`waiting::Tie` reachable from `provision`; no behaviour changes). Test: `provision_environments.rs`.
 
 **Interfaces:**
 
@@ -458,11 +633,12 @@ pub fn runtimes(kinds: &[Kind]) -> Result<Runtimes, String>;    // the needed `m
 pub fn places(kind: Kind, node: Option<&Path>) -> Result<Places, String>;
 
 pub enum Failure {
-    Failed { why: String, written: Vec<String> },   // the launchers written before it failed
+    Unchanged(String),                                  // before `current.json`
+    Published { why: String, behind: Vec<String> },     // after it: the launchers that still run what they ran
     Interrupted,
 }
 pub struct Synced { pub generation: String, pub built: bool }
-pub fn sync(repo: &Path, kind: Kind, places: &Places, runtimes: &Runtimes, rebuild: bool, watch: &Watch) -> Result<Synced, Failure>;
+pub fn sync(repo: &Path, kind: Kind, places: &Places, runtimes: &Runtimes, rebuild: bool, budget: &mut Budget, watch: &Watch) -> Result<Synced, Failure>;
 ```
 
 `watch` is `core::delegate::Watch`, started once in `main` before the first question to mise.
@@ -470,58 +646,62 @@ pub fn sync(repo: &Path, kind: Kind, places: &Places, runtimes: &Runtimes, rebui
 - [ ] **Step 1: failing tests.** The first group is run by the old script and by the binary in two equal worlds and compared (exit
   status, each stand-in's arguments, directory and named variables, files, modes, generations), after `Seen::without_keys`. The named
   differences are: the key; `-I`; the messages; the time and order of the `mise which` calls (the binary asks for all at once, the
-  Python asks for node only after the Python environment); the byte the Python writes into `.install.lock` on Windows; and the
-  order in which the server launchers are written, which shows only in the failed-publication case, where each side is held to
+  Python asks for node only after the Python environment); the byte the Python writes into `.install.lock` on Windows; the empty `.building` file; the record written before the launchers, and the
+  order in which the server launchers are written, which both show only in the failed-publication case, where each side is held to
   its own order.
   - From `test-tool-env.py`, by the same names: `repeat_reuses_generation_and_repairs_launcher`,
     `changed_lock_publishes_new_generation_and_keeps_old`, `failed_install_keeps_working_launchers_and_retry_succeeds`,
-    `failed_smoke_does_not_publish`, `failed_publication_keeps_the_record_and_a_rerun_completes_it`,
+    `failed_smoke_does_not_publish`,
     `rebuild_new_path_is_not_relocated_and_is_reused`, `python_uses_locked_sync_with_selected_runtime`,
     `damaged_published_generation_is_rebuilt_beside_it`, `published_generation_without_marker_is_never_rebuilt_in_place`,
     `failed_rebuild_of_unmarked_published_generation_changes_nothing`,
     `unrecorded_generation_the_launchers_run_is_not_rebuilt_in_place`,
     `failed_validation_publishes_nothing_and_leaves_no_partial_generation`, `corrupt_record_is_rebuilt`,
     `repeat_install_with_nothing_changed_renames_nothing`.
-  - New: `a_second_sync_waits_and_finds_the_work_done`: uv held by its stand-in; the second process says once that it waits; after
+  - `failed_publication_keeps_the_record_and_a_rerun_completes_it` becomes `failed_publication_is_published_and_a_rerun_completes_it`: at the third launcher: exit 1, the record names the new generation, the message names the launchers behind, the two written run the new
+    generation and the others what they ran before; the next sync starts no uv or npm and ends right. **Also after `--rebuild` and after a repair**, where the Python builds again.
+  - `the_build_is_the_recipe`: what the stand-ins recorded, with the paths put back into placeholders, is `recipe(…)`'s text, for both kinds.
+  - `stopped_at_each_row`: the states of 5.4's table, made by hand or by killing `ws` by its handle at a held stand-in; the next sync does what the table says, and the number of builds is the table's.
+  - `a_record_that_names_a_path_is_damaged`: `"generation": "../../x"`: treated as no record; nothing outside the root is looked at.
+  - `what_stands_at_a_launchers_place`: a link, a directory and another tool's file: exit 1 before uv or npm is started, `current.json` and every launcher unchanged, the message names the file and what to do. One that appears during the build: the same, and the finished
+    generation stays and is reused by the next sync.
+  - `an_entry_outside_the_generation_is_refused`: a stand-in that builds a link leading out of it at a launcher's path: not published. The virtual environment's `python` leading to another runtime than the one given: not published.
+  - `a_second_sync_waits_and_finds_the_work_done`: uv held by its stand-in; the second process says once that it waits; after
     the release both exit 0 and uv was started once.
   - `a_wait_that_runs_out_changes_nothing`: bound 300 ms through `WS_DEBUG_TOOL_ENV_WAIT_MS` (debug builds only, as
-    `WS_DEBUG_REGISTRY_LOCK_MS`); exit 1; the message names the lock file; no file changed. `the_wait_is_for_the_whole_command`:
-    with `all --clean` and the second root's lock held, the time already waited for the first counts.
+    `WS_DEBUG_REGISTRY_LOCK_MS`); exit 1; the message names the lock file, the time waited for it and in all, and what was done before; no file changed. `the_wait_is_for_the_whole_command`:
+    with `all --clean` and the second root's lock held, the time already waited for the first counts, and a long build does not.
   - `an_old_sync_and_a_new_one_exclude_each_other`: both ways round, Linux and Windows, with the Python's process holding or
     asking. The binary waits for the Python; the Python fails at once against the binary, on Windows at the byte it writes before
     it locks. (That std's lock and `msvcrt.locking` exclude each other is already measured: phase 1's evidence, stage 3.)
   - `ctrl_c_ends_the_build_and_leaves_nothing`: an interrupt to the process group while uv holds: 130, no unmarked directory, the
     published environment unchanged. `ctrl_c_while_waiting_for_the_lock`: 130 within a second.
-  - `killed_during_a_build`: `ws` killed by its handle; the next sync builds beside what was left and publishes.
-  - `stopped_between_marker_and_record`: the state is made by hand, as section 5.4's rows 3 and 4 leave it. With the plain key's name
-    the next sync starts no uv or npm and finishes the launchers and the record. After a `--rebuild` every launcher is back on the
-    old generation. After a repair, the damaged generation fails its check again and one more is built.
-  - `a_way_of_building_has_its_number`: for `RECIPE` 1, the exact arguments of uv and npm, the variables set for them, the files
-    copied, and the arguments of the check, written out; the failure message ends "if this is meant, raise RECIPE".
+  - `a_tool_outlives_ws_only_on_linux`: `ws` killed by its handle while the stand-in holds. Linux: the stand-in lives, and `.building` is locked until the test releases it. Windows: the stand-in is gone within two seconds, without its `.ended` file.
   - `the_persons_network_settings_reach_uv_and_npm` (review focus 2): `HTTPS_PROXY`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`,
     `UV_INDEX_URL` and `npm_config_registry`, set by the case, are recorded by both stand-ins as set.
   - `a_python_path_does_not_change_the_check`: `PYTHONPATH` set by the case; the check's arguments begin `-I -c`.
-  - `what_stands_at_a_launchers_place` (review focus 3): a link to another program is replaced and its target is untouched; a
-    directory gives exit 1, the message names it, `current.json` is unchanged.
-  - `a_failure_says_which_launchers_were_written`: with a failure at the third launcher, the first two names; with a failed
-    build, "nothing was changed".
 - [ ] **Step 2:** `cargo test -p ws --test provision_environments`. Expected: FAIL to compile.
-- [ ] **Step 3: implement.** Order inside the lock: read the record; choose the generation; check or build; launchers; record.
-  The choice is one function without effects, `choose(record, key, state_of, rebuild) -> Choice` with
-  `Choice::{Check(name), Build(name)}`, tested by a table of the rows of `tool-env.py:229–246`. After a failed or interrupted build
-  the directory is removed only when the tool has ended; if it cannot be removed, that is said. The LSP check
+- [ ] **Step 3: implement** in 5.4's order. The choice of generation is one function without effects, `choose(record, key, state_of, rebuild) -> Choice` with
+  `Choice::{Check(name), Build(name)}`, tested by a table of the rows of `tool-env.py:229–246`. `.building` is made with `create_new`, locked, and given to the tool as standard input on Linux; on Windows standard input is empty and the child is tied to a job that ends with `ws`. After a failed or interrupted build
+  the directory is removed as E4 removes one, and only when the tool has ended; if it cannot be removed, that is said. The LSP check
   is: every launcher's file exists, then `--version` of `typescript-language-server` and `tsc`, as today.
 - [ ] **Step 4:** the same command. Expected: PASS on both systems. **Step 5: commit** `ws: build and publish the dependency environments`.
 
-### Task 2.3: cleaning and status
+### Task E4: cleaning and status
 
-**Files:** Modify `environments.rs`; test in `provision_environments.rs`.
+**Files:** Modify `environments.rs`, `crates/ws/src/core/owned.rs`; test in `provision_environments.rs` and `owned.rs`.
 
 **Interfaces:**
 
 ```rust
+// core::owned
+/// An existing directory, opened as itself (never through a link) and held, to be removed. An error for a link or another reparse point.
+pub(crate) fn existing(path: &Path) -> std::io::Result<OwnedDir>;
+impl OwnedDir { pub(crate) fn remove_file(&self, name: &str) -> std::io::Result<()>; }   // through the held directory
+
+// provision::environments
 pub struct Cleaned { pub removed: Vec<PathBuf>, pub left: Vec<(PathBuf, String)> }
-pub fn clean(places: &Places, watch: &Watch) -> Result<Cleaned, String>;
+pub fn clean(places: &Places, manifest: &Manifest, budget: &mut Budget, watch: &Watch) -> Result<Cleaned, String>;
 pub struct Status { pub problems: Vec<String>, pub notes: Vec<String>, pub generations: usize, pub runtimes: usize }
 impl Status { pub fn line(&self) -> String; pub fn code(&self) -> u8; }
 pub fn status(repo: &Path) -> Result<Status, String>;
@@ -532,18 +712,22 @@ pub fn status(repo: &Path) -> Result<Status, String>;
     `clean_without_a_published_generation_removes_nothing`, `without_clean_nothing_is_removed`,
     `status_reports_published_and_reclaimable`, `failed_cleanup_exits_nonzero_and_skips_prune`,
     `successful_cleanup_prunes_once`, `one_environment_never_prunes`.
-  - `a_removal_begins_with_the_marker`: a generation that cannot be removed whole (Unix: a directory of mode 0500 in it; Windows: a
+  - `a_removal_begins_with_the_marker`: a generation that cannot be removed whole (Unix: a file that may not be unlinked, by a parameter; Windows: a
     file held open) has no `.complete` afterwards.
-  - `clean_never_leaves_its_root`: a generation-like name that is a link to a directory: the link goes, the target stays. Names
-    that are not `^[0-9a-f]{20}(-[0-9a-f]{8})?$` stay.
-  - `every_launcher_is_looked_at`: one launcher other than the first names an older generation: 1, naming it.
+  - `clean_never_leaves_its_root`: each with a target outside that holds a `.complete` and a file, compared before and after: a generation's name that is a link or a junction (left and named, exit 1); a link and a junction inside a generation (removed as themselves); a generation swapped for a link between the
+    look and the removal, by a seam; the root itself a link or a junction (nothing removed, exit 1); a hard link to a file outside (the file stays).
+  - Names that are not `^[0-9a-f]{20}(-[0-9a-f]{8})?$` stay.
+  - `clean_waits_for_no_orphan_and_removes_none`: `ws` killed in a build whose stand-in holds: `--clean` leaves that directory, says why, exit 1, no prune; the stand-in then finishes writing without an error; after it has ended `--clean` removes the directory. Unmarked without `.building`: removed.
+  - `clean_removes_nothing_while_a_launcher_lags`: the state after an interrupted publication: `clean` alone removes nothing and says which launcher; `ws tool-env --clean` syncs first and then removes.
+  - `a_command_that_was_dropped`: a launcher of ours that no manifest names: a sync leaves it, `status` names it, `--clean` removes it; another tool's file of any name stays.
+  - `every_launcher_is_looked_at`: one launcher other than the first names an older generation, and one place holds another tool's file: 1, naming each.
   - `a_generation_deleted_by_hand` (review focus 4): 1; then a sync builds and exits 0.
   - `status_counts_what_mise_would_prune`: from `mise ls --prunable --json`; when that call fails or is not JSON, the line
     says that runtimes were not counted, and the code is that of the rest.
   - `status_changes_nothing`: the world before and after is equal, with an install lock held by another process.
-- [ ] **Step 2 to 4:** as in task 2.2. **Step 5: commit** `ws: clean up and report the dependency environments`.
+- [ ] **Step 2 to 4:** as in task E3; `owned.rs`'s present tests pass unchanged. **Step 5: commit** `ws: clean up and report the dependency environments`.
 
-### Task 2.4: the command, the gate, the real tools, the release
+### Task E5: the command, the gate, the real tools, the release
 
 **Files:** Modify `cli.rs`, `checkrepo.rs`, `tests/no_python.rs`, `tests/checkrepo.rs` (`environments` joins the parts that
 `the_real_checkout_with_a_pin_passes` copies), `scripts/test-tool-env-real.py`, `.github/workflows/ws-ci.yml` and
@@ -551,9 +735,9 @@ pub fn status(repo: &Path) -> Result<Status, String>;
 
 **Interfaces:**
 - `provision::environments::main(args: &[OsString]) -> ExitCode`, through `guarded(None, …)`; words and exit statuses as in
-  section 4.2.
+  section 4.2; one `Budget::of(120 s)` for the command.
 - `provision::environments::words(args: &[String]) -> Result<Asked, String>`, used by the command and by the gate.
-- `checkrepo::environment_inputs(tree, invocations)`, contract name `dependency environments`; it calls `manifest` for both kinds.
+- `checkrepo::environment_inputs(tree, invocations)`, contract name `dependency environments`; it calls `manifest` for both kinds and compares their names.
 - `scripts/test-tool-env-real.py --ws <path>`: the same checks through that binary in a scratch home and checkout copy.
 
 - [ ] **Step 1: failing tests:**
@@ -563,9 +747,9 @@ pub fn status(repo: &Path) -> Result<Status, String>;
   - `python_fails_and_the_servers_are_not_tried`: as today, the first failure ends `all`.
   - `no_python.rs`: `tool-env lsp` and `tool-env status` run with no Python anywhere and never ask mise for one.
     `pythons_asked_for` refuses every `mise which` but restic's today; it now also allows exactly `which node` and `which uv`, for this
-    command alone. `tool-env python` is listed as the one command whose work is a Python, with a test of its own: by
-    `WSFAKE_RECORD_SELF`, the only Python started is the generation's, by its absolute path, never a tripwire.
-  - `tests/checkrepo.rs`: `a_tree_that_syncs_must_have_its_inputs` (each refusal of task 2.1 is one finding; none in a tree that
+    command alone. `tool-env python` is listed as the one command whose work is a Python (4.6), with a test of its own: by
+    `WSFAKE_RECORD_SELF`, the only Python started is the generation's, by its absolute path, never a tripwire. `a_missing_runtime_is_named`: without a pinned Python, `tool-env python` fails and says which runtime is missing and the task that installs it.
+  - `tests/checkrepo.rs`: `a_tree_that_syncs_must_have_its_inputs` (each refusal of task E1 is one finding; none in a tree that
     does not call the command); `the_gate_knows_the_words_of_tool_env` (`tool-env env` in a task is a finding; `tool-env all` is not).
 - [ ] **Step 2:** run them. Expected: FAIL. **Step 3: implement.**
 - [ ] **Step 4: the real tools.** `test-tool-env-real.py` gains `--ws`. It makes one scratch directory with a home, mise directories of its
@@ -573,7 +757,7 @@ pub fn status(repo: &Path) -> Result<Status, String>;
   `environments/`, with `[tool.workstation]` added when the tree has none yet), and sets `WS_REPO`. It installs node, python and uv
   there with the lock file off, then **stops with an error unless `mise which node` answers with a path inside the scratch
   directory**: the server launchers are written beside that node. Then: `ws tool-env all` twice, the second building nothing;
-  `wpy -c "import duckdb, polars, textual"`; the TypeScript session as now. `ws-ci.yml`'s `rust` job runs it on both systems with the
+  `wpy -c "import duckdb, polars, textual"`; the TypeScript session as now; `--rebuild` and `--clean`, after which one generation is left. On Linux also: `ws` killed by its handle during a build, `--clean` while npm goes on, and again after it has ended. `ws-ci.yml`'s `rust` job runs it on both systems with the
   binary it built, in a step with its own `MISE_ENV`, `MISE_LOCKFILE=false` and `MISE_LOCKED=0`: at job level they would reach
   `cargo test`. Expected: `PASS: locked installs, …`. The old way of calling the script stays until 3.2c.
 - [ ] **Step 5:** whole suite, clippy, format, lint. **Commit** `ws 0.3.1: ws tool-env`; pull request with the line count.
@@ -587,7 +771,7 @@ pub fn status(repo: &Path) -> Result<Status, String>;
 
 ## Stage 3.2b: dependency environments, the switch
 
-### Task 2.5: the callers
+### Task E6: the callers
 
 **Files:**
 - Delete `tasks/tool-env`, `tasks/python-env`.
@@ -633,15 +817,14 @@ run = '"{{ tools["github:ArrushC/workstation"].path }}/ws" tool-env all'
     `test-tool-env-real.py --ws "$(mise where github:ArrushC/workstation)/ws"` (`ws.exe` on Windows). So a weekly bump of a lock is tried
     with the released binary that hosts will use.
   - `README.md` lines 13, 136, 342–348 and 1081: the task is the same on both systems; the raw `python …tool-env.py` lines go; one
-    sentence says that the environments are built once more after this update; and the promise in line 342 is limited to what 5.4 says
-    about a generation made by `--rebuild` or a repair.
+    sentence says that the environments are built once more after this update; what an interrupted publication leaves (5.4); what a launcher conflict is and what to do about it (5.5).
 - [ ] **Step 4:** `uv lock --check` in `environments/python` (the lock does not change), the lint, both install checks, `ws check-repo .` with
   the pinned release. Expected: PASS; no findings.
 - [ ] **Step 5: commit** `The dependency environments are built by ws`; pull request.
 
-### Task 2.6: host acceptance
+### Task E7: host acceptance
 
-- [ ] **Step 1: before,** on each host: `current.json` of both roots, the list and hashes of the launchers, the generations,
+- [ ] **Step 1: before,** on each host: `current.json` of both roots, the list and hashes of the launchers and of anything beside them that would be a conflict (5.5), the generations,
   `tool-env.py status`, free space.
 - [ ] **Step 2: the ordinary update,** one host at a time, on the owner's approval. Expected: one build of each environment.
 - [ ] **Step 3: after,** check: every launcher names the new generation; `wpy -c "import textual, polars, duckdb"`; each language server's
@@ -656,7 +839,7 @@ ran; then it is built again.
 
 ## Stage 3.2c: dependency environments, the deletion
 
-### Task 2.7
+### Task E8
 
 **Files:** Delete `scripts/tool-env.py`, `scripts/test-tool-env.py`. Modify `provision_environments.rs`, `provision_old.rs`,
 `scripts/test-tool-env-real.py` (only `--ws` is left; rename to `scripts/test-environments-real.py`), `check-invariants.sh`,
@@ -667,9 +850,9 @@ memory `project-tool-env-rollout.md`.
   expected value. `an_old_sync_and_a_new_one_exclude_each_other` becomes a test against a helper that takes `flock` or
   `msvcrt.locking` on the file as the old script did: a host that has not been updated for a while can still have one running.
 - [ ] **Step 2:** the pull request lists the 31 old cases with the new name of each. The five about renames are
-  `atomic_rename.rs`'s; `concurrent_installer_refuses_before_work` is replaced by the two waiting tests (decision 4);
+  `provision_folder.rs`'s; `concurrent_installer_refuses_before_work` is replaced by the two waiting tests (decision 4);
   `windows_launcher_quotes_spaces_and_literal_percent` is `launcher_text_is_the_pythons`, with its text written out;
-  `only_a_failed_sync_reports_partial_publication` is `a_failure_says_which_launchers_were_written`.
+  `only_a_failed_sync_reports_partial_publication` is `failed_publication_is_published_and_a_rerun_completes_it`.
 - [ ] **Step 3:** delete. `rg --hidden -n 'tool-env\.py' -g '!.git' -g '!docs/superpowers/**' -g '!.claude/memory/**'`. Expected: no output.
 - [ ] **Step 4:** workspace tests, lint, both real-tool jobs. Expected: PASS. **Commit** `Delete tool-env.py`; pull request.
 
@@ -677,45 +860,9 @@ memory `project-tool-env-rollout.md`.
 
 ---
 
-## Stage 3.3: the tool list
-
-### Task 3.1 (decision 2 as B): repair the generator
-
-**Files:** Modify `scripts/gen-tool-memory.sh`, `scripts/check-invariants.sh` (`check_tools_block`, `pin_vars_reachable`, the self-test
-list), `docs/claude/verification.md`, `CLAUDE.md`. Create `scripts/test-gen-tool-memory.sh`.
-
-**Interfaces:** `gen-tool-memory.sh [--check]`; `MEMFILE` stays, for the hook's test and this one. Exit 0; 1 when refused, or stale with
-`--check`; 2 for another argument.
-
-- [ ] **Step 1: failing tests** in `test-gen-tool-memory.sh`, on scratch files through `MEMFILE` and scratch copies of the three configs:
-  - `one_pair_or_refused`: no marker, no END, no START, END first, two pairs: exit 1, a message naming the file, the bytes unchanged.
-  - `the_mode_is_kept` (0644 and 0600), `crlf_is_kept`, `the_last_line_without_a_newline_is_kept`.
-  - `nothing_is_written_when_nothing_changed`: the same inode and modification time.
-  - `check_writes_nothing`: 0 when equal; 1 when stale, with the first lines that differ.
-  - `every_version_pin_is_listed`: a second `[vars]` key `other_version = "1"` gives the line `` - `other` 1 `` before `claude`.
-  - `the_block_of_this_tree_does_not_change`: the committed `dotfiles/claude/CLAUDE.md` passes `--check`.
-- [ ] **Step 2:** `bash scripts/test-gen-tool-memory.sh`. Expected: FAIL on every case but the last.
-- [ ] **Step 3: repair.** The splice moves from awk into the Python the script already starts, which reads and writes bytes: it counts the
-  markers, takes the START line's ending, compares, and writes a temporary file beside the target with the target's mode before the
-  rename. The host pins are a loop over the keys that end in `_version`. `check_tools_block` runs `--check` instead of making a copy, and
-  the third condition of `pin_vars_reachable` goes.
-- [ ] **Step 4:** the test, `bash .claude/hooks/test-hooks.sh`, `bash scripts/test-ws-pin.sh` and the lint. Expected: PASS.
-- [ ] **Step 5: commit** `gen-tool-memory.sh: refuse a file without one pair of markers`; pull request. The design's phase table gets its line:
-  the tool list's move to Rust is phase 6's.
-
-**Rollback:** revert. The block's text is the same before and after.
-
-**If the owner chooses A instead,** its task-level plan is written then. The review of this plan found what it must settle: the starter has to
-ask for the version pinned in the tree being edited, not the live checkout's (`mise where …@<version>`), and say what to do when that
-version is not installed; `ws-pin.sh` has to install the release it has just locked, and then check again that no other tool's lock entries
-changed; the first case of `test-hooks.sh` uses `MEMFILE` on the real checkout and would otherwise write to it; the lint, bump and pin jobs
-need the pinned `ws`, installed with the lock file off; and the CI installs should be merged first, by themselves.
-
----
-
 ## Stage 3.4: evidence and assessment
 
-### Task 4.1
+### Task A1
 
 **Files:** Create `docs/superpowers/specs/<date>-ws-phase3-assessment.md`; modify the design document's phase table (phase 3
 done) and `.claude/memory/project-ws-rust-migration.md`.
@@ -731,17 +878,29 @@ done) and `.claude/memory/project-ws-rust-migration.md`.
 
 | Spec | Task |
 |---|---|
-| 3, problems 1, 3 to 7 | 1.1, 1.2 |
-| 3, problem 2 | 0.3 (rename), 1.2 |
-| 3, problems 8 to 10 | 2.2, 2.3; 9 by 2.5 |
-| 3, problems 11, 12 | 3.1 |
-| 3, problem 13 | 1.4 (Linux; on Windows it stays, as 6.3 says) |
-| 4.2 to 4.4 commands, tasks, gate | 1.3, 1.4, 2.4, 2.5 |
-| 4.5 no circular dependency | 1.4 and 2.5 (`ws-install-check` in clean containers) |
-| 5.1 to 5.5 | 2.1 to 2.4 |
-| 6.1 to 6.3 | 1.1 to 1.4 |
-| 7.1, 7.2 | 3.1 |
-| 9 | step 6 of 1.3 and 2.4; 4.1 |
-| 10 | 0.1 to 0.3 and each component's tests |
-| 11 | the stage table; rollback notes; 1.5, 2.6 |
+| 3, problems 1, 3 to 7, 14 | S1, S3, S4 |
+| 3, problem 2 | S2 |
+| 3, problems 8 to 10, 16, 17 | E2, E3, E4; 9 by E6 |
+| 3, problems 11, 12 | L1 |
+| 3, problem 13 | S6 (Linux; on Windows it stays, as 6.8 says) |
+| 3, problem 15 | S5, S6, S7 |
+| 4.2 to 4.4 commands, tasks, gate | S5, S6, E5, E6 |
+| 4.5 no circular dependency | S6 and E6 (`ws-install-check` in clean containers) |
+| 4.6 no Python needed | S5, E5 (`no_python.rs`) |
+| 5.1 to 5.4, 5.7 | E1 to E5 |
+| 5.2 recipe | E1 (`a_way_of_building_has_its_number`), E3 (`the_build_is_the_recipe`) |
+| 5.3 the budget | S3 (`lock.rs`), E3 |
+| 5.5 launchers | E1 (names, paths), E2 (places, ownership), E3 (containment, conflict before a build) |
+| 5.6 cleanup, orphans | E3, E4 |
+| 6.1 | S1 |
+| 6.2, 6.3, 6.6 | S2, S4 |
+| 6.4 | S2, S4 |
+| 6.5 | S3, S4 |
+| 6.7, 6.8 | S5, S6, S7 |
+| 7 | L1 |
+| 9 | step 6 of S5 and E5; A1 |
+| 10 | G1 to G3 and each component's tests |
+| 11 | the stage table; rollback notes; S7, E7 |
+| 12.1 | an answer before S6 |
+| 12.2 | R1; the line count in each pull request |
 | 13 | no task: nothing of phases 4 to 6 is built here |

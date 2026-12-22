@@ -558,7 +558,7 @@ once in CI and was not investigated.
 | **Production** | `scripts/tool-env.py` (334 lines): the Python and language-server environments, on every host | Phase 3 |
 | **Production, small** | The Claude Code hooks fall back to `python3` only where `jq` is missing (`secret-guard.sh`, `dangerous-command-guard.sh`, the repository's `lib.sh`, `session-context.sh`, `session-end-notify.sh`) | On no plan |
 | **Production, inside other programs** | GDB's own Python runs `gef.py` and `gdbinit`; Herdr's `sessions` mod runs `list.py` on the machine it shows | Stays: those programs' extension languages |
-| **Repository maintenance** | The Python inside `scripts/gen-tool-memory.sh` | Phase 3 |
+| **Repository maintenance** | The Python inside `scripts/gen-tool-memory.sh` | Phase 3 (amended later on 2026-12-22, by the owner's decision: repaired in phase 3, moved to `wsdev` in phase 6) |
 | **Testing** | `tests/ws` (3,159 lines), `crates/ws/tests/support/*.py` (714), `scripts/test-tool-env*.py` | Stays: the owner's decision 5 |
 | **Development and CI** | Parts of `check-invariants.sh` and `bump-versions.sh`; `ws-bench-report.py` | Phase 6 for the checks; the rest stays |
 | **Third-party** | `glances`, `asciinema`, `harlequin` and basedpyright are installed from PyPI, with mise's Python; the `wpy` environment is a Python for the person's own scripts | Stays: the product, not a dependency of ours |

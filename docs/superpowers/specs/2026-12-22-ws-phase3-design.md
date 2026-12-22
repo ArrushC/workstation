@@ -1,38 +1,44 @@
 # ws in Rust, phase 3: provisioning helpers
 
-**Status: proposed.** Nothing here is approved or started. The staged plan is
-`../plans/2026-12-22-ws-phase3-provisioning.md`.
+**Status: direction approved by the owner on 2026-12-22, with amendments. This text carries them out and waits for
+approval.** No implementation is authorised. The staged plan is `../plans/2026-12-22-ws-phase3-provisioning.md`.
 
 Phase 3 covers three things: the dependency environments (`scripts/tool-env.py`), the Claude settings
 merge (two wrappers and a jq filter) and the generated tool list in `dotfiles/claude/CLAUDE.md`
 (`scripts/gen-tool-memory.sh`). It follows the approved design (`2026-12-04-ws-rust-design.md`, "the
 design" below: sections 5, 7, 8.2, 9, 13 and 14) and the lessons of the phase 2 assessment
-(`2026-12-22-ws-phase2-assessment.md`, pull request #265). Where it departs from the design it says so:
-4.3 and 7.3.
+(`2026-12-22-ws-phase2-assessment.md`). Where it departs from the design it says so: 4.3 and 7.3.
 
-"Measured" and "probed" mean done for this document on 2026-12-22, with the tree at `3168d06f`, in
-scratch directories or read-only on the hosts. Everything else about present behaviour was read in the
-code. Predictions are called predictions.
+"Measured", "probed" and "tried" mean done for this document on 2026-12-22, with the tree at `3168d06f`, in
+scratch directories or read-only on the hosts. "Documented" means read in Claude Code's or Microsoft's
+documentation on the same day. Everything else about present behaviour was read in the code. Predictions are
+called predictions.
 
 ## 1. Summary
 
 - **Two components move into `ws`** as hidden commands that tasks run: `ws tool-env` and
   `ws claude-settings`. The names people use (`mise run tool-env`, `mise run python-env`) stay.
-- **The third, the tool-list generator, is repaired now and moves in phase 6,** to the maintenance program
-  that runs the lint. This is a change to the phase table and the owner's to decide (7.3).
+- **The third, the tool-list generator, is repaired in place now and moves to `wsdev` in phase 6** (7.3). The
+  design's phase table says so from this change on.
 - **The main gain is correctness, not speed.** The settings merge can drop the security hooks and still
   report success, on Windows it deletes `settings.json` before replacing it, and the tool-list generator can
   delete the rest of a file. Section 3 has the list.
+- **What is a person's stays theirs.** A settings file that is empty, damaged, linked or changing is left as it is
+  and reported. A person's own permission rules survive, because `ws` records which rules it put there itself. A rule
+  whose owner is not clear is reported, never guessed at (6.5).
+- **"Merged" and "the guards run" are two statements.** The command has separate exit statuses for them, and says what
+  it cannot see (6.7).
 - **Tasks name the pinned binary directly**, with a template mise already has. No wrapper script and no
-  lookup on `PATH`. This matters on Windows, where a task's `PATH` finds an older `ws` and the wrong
-  Python first (measured, 4.3).
+  lookup on `PATH` (4.3).
 - **Two hand-kept lists leave the program.** Which launchers exist and what is imported as a check come from
   the lock file and the manifest, so a new Python library needs no release.
-- **No new dependency.** `serde_json`, `toml` and `sha2` are already in the crate.
-- **Five stages, two releases.** Test groundwork, one stage for each component, and the closing
-  assessment. A component that moves goes in steps: program and pin, then the callers, then the deletion,
-  with `main` working after every merge.
-- **Thirteen decisions** need the owner's word before the stage they affect (section 12).
+- **No new dependency.**
+- **Five stages, two releases**, in the order 3.0, 3.3, 3.1, 3.2, 3.4. A component that moves goes in steps: program
+  and pin, then the callers, then the deletion, with `main` working after every merge.
+- **The owner's thirteen decisions are carried out** (section 12). One new question came out of the amendments
+  (12.1).
+- **The size target will probably be missed.** The amendments ask for safeguards that the first estimate did not hold. I
+  now expect about 1,560 lines, so the review at 1,300 is planned as a step (12.2), not waited for.
 
 ## 2. Scope
 
@@ -40,11 +46,10 @@ code. Predictions are called predictions.
 |---|---|
 | `scripts/tool-env.py`, its two Linux tasks and its Windows task | What mise does: installing Python, uv, node |
 | `scripts/lib/claude-settings-merge.{jq,sh}`, `scripts/claude-settings-merge.ps1` | `settings.local.json` seeding, trail's install record, plugins: the rest of `tasks/claude` (phase 4) |
-| `scripts/gen-tool-memory.sh`: its faults | The other Python in the lint and the bumper (phases 6 and 7) |
+| `scripts/gen-tool-memory.sh`: its faults | Its move to Rust (phase 6); the other Python in the lint and the bumper (phases 6 and 7) |
 | The callers of all three | `mise-install.sh`'s disk check, `bootstrap.ps1`'s disk check (phase 4); `tasks/health` beyond the one row that calls `tool-env.py` (phase 5) |
 
-After phase 3 no first-party Python runs to provision a host. mise's Python stays in the tool list: the
-`wpy` environment is a Python for the person's scripts, and four tools are installed from PyPI.
+After phase 3 no first-party Python runs to provision a host. 4.6 says which Pythons remain and what for.
 
 ## 3. What is wrong today
 
@@ -55,17 +60,21 @@ Rust with care, and none of them is fixed by a literal translation.
 |---|---|---|---|
 | 1 | Settings | A live `settings.json` holding two JSON documents (a damaged file) is "merged": exit 0, and the enforced layer is **silently left out**. The guard hooks are missing and the message says success. The two inputs shift by one in `jq -s` | Probed |
 | 2 | Settings, Windows | `Move-Item -Force` over an existing file deletes it and then moves (PowerShell 7.7.0's `MoveFileInfoItem`, after the plain move fails). For a moment there is no `settings.json`, and if the second move fails the file is gone | Read in PowerShell's source |
-| 3 | Settings | An empty `settings.json` is never healed: every run says the merge failed, and the guards are never installed | Probed |
+| 3 | Settings | An empty `settings.json` is never healed, and the message ("merge failed") does not say why or what to do | Probed |
 | 4 | Settings, Linux | A symbolic link at `~/.claude/settings.json` is replaced by a file. The person's real file is no longer used | Probed |
 | 5 | Settings, Linux | The file is rewritten on every update even when nothing changed | Probed |
 | 6 | Settings | A change Claude Code writes between the read and the rename is lost | Read; the window is the whole merge (0.02 to 0.9 s, measured) |
-| 7 | Settings | The person's own entries in `permissions.allow` are removed at each merge, because the enforced list replaces the array | Probed; this one is by design today (decision 7) |
+| 7 | Settings | The person's own entries in `permissions.allow` are removed at each merge, because the enforced list replaces the array. Nothing says so | Probed |
 | 8 | Environments | Two syncs at once: the second fails at once, says "Sync failed … Some launchers may already have been updated", which is untrue when it was the first lock that was refused, and fails the whole post-tools hook | Read |
 | 9 | Environments, Windows | The task runs a bare `python`. On the Windows host that is a system Python 3.15, not mise's 3.14.8; on another it can be the Store's alias, which stops the update | Measured; the alias in phase 2's evidence (0.1.15) |
 | 10 | Environments | `--clean` deletes a generation in any order. If it is stopped half-way the `.complete` marker can outlive the files, and a later sync with the same key may reuse the damaged directory if its check happens to pass | Read |
 | 11 | Tool list | A `TOOLS:START` marker without its `TOOLS:END` deletes everything to the end of the file, exit 0 | Probed |
 | 12 | Tool list | The file is left with mode 0600; a CR LF file gets an LF block; missing markers are a silent success | Probed |
 | 13 | Settings | The merge can fail to run at all. On Linux it is step 3 of `tasks/claude`, after a download that can stop the script. On Windows it is one of nine tasks in one hook, and mise ends the others when one fails | Read, in `tasks/claude` and in mise 2026.12.0's `run.rs` |
+| 14 | Settings | A name written twice in an object is merged, and one of the two values is dropped without a word | Probed |
+| 15 | Settings | A merge that worked is reported as if the guards were installed. `disableAllHooks`, a managed policy or a missing hook file can keep them from running, and nothing looks | Read; documented |
+| 16 | Environments | After an interrupted build an orphaned uv or npm may go on writing into a directory that `--clean` is deleting | Read; tried (5.6) |
+| 17 | Environments | A sync silently replaces whatever file or link stands at a launcher's place, another tool's included | Read |
 
 ## 4. Shared design
 
@@ -76,19 +85,35 @@ One new module directory in the `ws` crate, as the design names it (5.1):
 ```
 crates/ws/src/provision/
   mod.rs
-  environments.rs   inputs, key, build, check, publish, clean, status
-  launchers.rs      the launcher files' text, for both systems
-  settings.rs       the three-layer merge and its write
+  folder.rs         a directory held open: look at a file in it, replace exactly what was seen
+  lock.rs           wait for a lock file within a budget, with interrupts seen
+  settings.rs       the file's states, the three-layer merge, the write, the guards
+  rules.rs          who owns a permission rule, and the record of it
+  environments.rs   inputs, key, recipe, build, check, publish, clean, status
+  launchers.rs      the launcher files: names, text, whose they are
 ```
 
-They use what phases 1 and 2 left in `core`: `fs` (atomic write, fingerprint, Windows rename retry),
-`process` and `delegate` (starting a program, holding an interrupt while it runs), `paths`, and std's
-`File::try_lock`. `serde_json` (order and numbers kept), `toml` (order kept) and `sha2` are already in the
-crate. The one regular expression is short enough to write as a function, so `regex` is not added.
+They use what phases 1 and 2 left in `core`:
 
-`environments` splits the *decisions* (which key, build or reuse, what to delete) from the *effects*
-(starting uv or npm, writing, deleting), so that the decisions are tested without processes. It does not
-copy `open`'s plan-and-executor types: there is no person to ask and no choice to validate here.
+- `core::json`, the strict reader and writer. It already refuses a name written twice, at any depth, and keeps
+  the order of members and the spelling of numbers. It gains three things: an error that holds a line, a column and fixed
+  words but none of the file's text (today's names the duplicate); a comparison that ignores the order of members; and a
+  writer that leaves UTF-8 text and numbers as they were read (today's writes the Python's bytes, for the registry).
+- `core::owned`, the removal of a directory tree that never follows a link and refuses a directory that was swapped.
+- `core::process` and `core::delegate`: starting a program, noting an interrupt while it runs, and on Windows the
+  job that ends a child with its parent.
+- `dotfiles::backup`'s `BackupSet`, `core::paths`, and std's `File::try_lock`.
+
+`toml` and `sha2` are already in the crate. The one regular expression is short enough to write as a function, so
+`regex` is not added. The Windows calls that std does not offer are declared by hand, as the crate does now.
+
+`folder` exists because the settings, the ownership record and the launchers need the same thing: replace the file I
+looked at, or create the one that was not there, and nothing else. 6.4 describes it, and says why
+`core::fs::atomic_write_if` is not used.
+
+`environments` and `rules` split the *decisions* (which key, build or reuse, what to delete, whose rule) from the
+*effects*, so that the decisions are tested without processes. They do not copy `open`'s plan-and-executor types:
+there is no person to ask and no choice to validate here.
 
 ### 4.2 The commands
 
@@ -96,7 +121,8 @@ copy `open`'s plan-and-executor types: there is no person to ask and no choice t
 |---|---|---|
 | `ws tool-env [all\|python\|lsp] [--rebuild] [--clean]` | Sync, and on request clean up | 0; 1 when a sync or a deletion failed; 2 for misuse; 130 after Ctrl-C |
 | `ws tool-env status` | One line for health | 0 fine, 1 something not published, 2 something to reclaim (as today) |
-| `ws claude-settings` | Merge the three layers | 0 merged or nothing to do; 1 left as it was, with the reason |
+| `ws claude-settings` | Merge the three layers | 0 merged or nothing to do, and nothing `ws` can see keeps the guards from running; 1 left as it was; 2 misuse; 3 merged, but the guards will not run; 4 merged but for the permission rules |
+| `ws claude-settings --keep-rules` or `--drop-rules` | The same, with a person's answer to a conflict about permission rules (6.5) | The same |
 
 The words of `ws tool-env` are the Python's, on purpose: tasks, tests and the documentation carry over.
 Both are hidden like `check-repo` and `activate`: not in the usage text, completion or palette. They join
@@ -125,9 +151,10 @@ letter works. On Linux also: appended words, listing and validating tasks, `--sk
 once, and a tool that is not installed, which is an error naming the field. (`--skip-tools` with the template
 on Windows is tested in stage 3.1b, before anything there uses it.)
 
-**This changes the design's 5.3,** which has every hook and task ask `mise where` and install the one tool
-first when it is absent. That stays right for the dotfile hooks and the activation, which run when the pin
-may not be there. The tasks here run after the tools phase, or by hand on a provisioned host.
+**This changes the design's 5.3,** which had every hook and task ask `mise where` and install the one tool
+first when it is absent. **That form stays wherever the pin may not be there yet**, and wherever a script has other
+work to do: the four dotfile hooks and the activation, `tasks/claude`, `tasks/health` and `bootstrap.ps1`. The tasks
+that use the template run after the tools phase, or by hand on a provisioned host.
 
 One limit: when the tool is missing, mise reports the error before it starts a shell, so `|| exit /b 0`
 does not catch it. After a tools phase that succeeded this cannot happen.
@@ -143,8 +170,6 @@ The released 0.2.0 gate already reads this form: in a scratch tree it accepted a
 this way and refused `ws env`, naming the task. So the two-step rule enforces itself: no task, hook or action
 can call these commands before a pinned release has them.
 
-`tasks/claude` stays a script (it has other work) and uses the `mise where` form its neighbours use.
-
 ### 4.4 The gate's new contracts
 
 `ws check-repo` gains a contract for each thing the binary reads, checked only when the tree calls the
@@ -152,10 +177,12 @@ command that reads it (so the gate accepts a tree that does not call it yet):
 
 - **`ws tool-env`:** its words are ones the binary knows; the four manifest and lock files exist and
   parse; `[tool.workstation]` in `pyproject.toml` has `launchers` and `check`, lists of plain names; every
-  direct dependency in `package-lock.json` (format 3) has its entry; no two define the same command, and none
-  defines a reserved one (5.2).
-- **`ws claude-settings`:** both layers are JSON objects, and each enforced hook event is a list of
-  objects.
+  direct dependency in `package-lock.json` (format 3) has its entry; every launcher name and path passes the
+  rules of 5.5.
+- **`ws claude-settings`:** no task, hook or action gives it a word, so that `--keep-rules` and `--drop-rules` stay a
+  person's own act; both layers are JSON objects by the strict reader; each enforced hook event is a list of objects, and
+  each command in it begins with `"$HOME/.claude/…"`, the form 6.7 reads the file's name from; each permission list
+  of the enforced layer holds texts, none twice, and none is in two lists.
 
 ### 4.5 No circular dependency
 
@@ -164,12 +191,27 @@ command that reads it (so the gate accepts a tree that does not call it yet):
 | A new host | mise, then dotfiles (their hook installs the pinned `ws` first), then every tool, then `post-tools` | Python, uv, node and `ws` are all installed when `ws tool-env` runs |
 | An update | pull, re-run the pulled task, `mise bootstrap` as above | The old tree's code never calls a new command, and the new tree's hooks run the new pin |
 | An update across several phases | the same | `tasks/update` and `update.ps1` do not change in phase 3 |
-| `bootstrap.ps1 -SkipToolInstall` or `-MaintenanceOnly` with no pinned `ws` | the settings merge is skipped with a warning | Today it needs `jq`; then it needs mise, its `miserc.toml` and the pinned `ws` |
+| `bootstrap.ps1 -SkipToolInstall` or `-MaintenanceOnly` with no pinned `ws` | the settings merge is skipped, with a warning that is repeated at the end | Today it needs `jq`; then it needs mise and the pinned `ws` |
 | `ws` itself | installed by mise from its release | It needs none of Python, uv, node or jq |
 | The pin's pull request | as today: `ws-pin.sh` writes the pin and the lock, then the script writes the tool list | It needs no `ws` (7.3) |
 
 `ws tool-env` never installs a runtime: it asks mise where the pinned ones are and fails with the task to
 run if one is missing.
+
+### 4.6 The Pythons, and which of them `ws` needs
+
+None. "Python" names several things here, and only one of them is what phase 3 is about:
+
+| Which | What it is for | Does `ws` need it to work? |
+|---|---|---|
+| mise's pinned Python | The **managed runtime being provisioned**: the `wpy` environment is built on it, and four tools from PyPI run on it | No. `ws tool-env python` cannot do its work without it, as a baker cannot without flour: it says that the runtime is missing. `ws tool-env lsp`, `status`, `ws claude-settings` and everything else never ask for it |
+| The Python of a built generation | The **product**. It is started to import nine libraries, because that is the check | No; it is what is being checked |
+| Any `python3` on `PATH` | The guard hooks use it when there is no `jq` | No. 6.7 looks whether one of the two is there |
+| The Python in `gen-tool-memory.sh`, the lint and the bumper | Maintenance of the repository | No (phases 6 and 7) |
+| `scripts/ws/ws.py` | The notice for shells opened before the switch (stage 2.8b) | No |
+
+`tests/no_python.rs` holds this: it starts every command with no Python to be found, and its one exception,
+`tool-env python`, may start only the generation's own, by its absolute path.
 
 ## 5. Dependency environments
 
@@ -182,11 +224,10 @@ run if one is missing.
 - A generation is built in a new directory at its final path and never changed or moved afterwards (a
   virtual environment holds its own absolute path). `.complete` is its last file.
 - Launchers name one generation by absolute path: `wpy`, `textual` and `typer` in `~/.local/bin`
-  (`%LOCALAPPDATA%\workstation\bin`), and the language servers beside mise's node. They are written only
+  (`%LOCALAPPDATA%\workstation\bin`), and the language servers beside mise's node (decision 13). They are written only
   after the generation passes its check, each atomically, only when its text changed or its execute bit is
-  gone. `current.json` (`{"key", "generation"}`) is written last. Then `mise reshim`, for the language servers.
-- The set of launchers is not atomic. A failure part-way leaves earlier ones on the new, checked
-  generation; a rerun finishes.
+  gone. `current.json` (`{"key", "generation"}`) is the record. Then `mise reshim`, for the language servers.
+- The set of launchers is not atomic. 5.4 says what an interruption leaves.
 - A damaged or unmarked generation is left alone and a new one is built beside it.
 - Old generations stay until `--clean`, which keeps the published one, deletes the others, and runs
   `mise prune --yes` only for `all` and only when every deletion succeeded.
@@ -207,26 +248,42 @@ started with.
 
 | Change | Reason |
 |---|---|
-| **The key has an explicit recipe number** instead of the hash of `tool-env.py`: SHA-256 over the number, the environment's name, the runtime's path and each input file's name, length and bytes; the first 20 hex digits, as now | Today a comment in the script forces every host to rebuild. The price is a guarantee: today any change to the script gives a new key, and a number must be raised by hand. So one test pins, for the present number, the exact commands, variables and files of a build, and says "raise RECIPE" when they differ. Another holds the key of fixed inputs |
-| **The launcher table goes.** The language servers' commands are read from `bin` in `package-lock.json` for each direct dependency | Compared today: the result is exactly the 10 entries of the table. A bump that moves an entry point is then followed by itself. A bump that adds or drops a *command* is not to pass unseen, because it goes on `PATH`: a test lists the ten names, and a name that belongs to another program (`node`, `npm`, `npx`, `corepack`; `ws`, `mise`, `hc` and the like) is refused by `ws` and by the gate |
+| **The key has an explicit recipe number** (decision 3) instead of the hash of `tool-env.py`: SHA-256 over the number, the environment's name, the runtime's path and each input file's name, length and bytes; the first 20 hex digits, as now | Today a comment in the script forces every host to rebuild. What is lost is that any change gives a new key by itself, so a test has to notice (below) |
+| **The launcher table goes** (decision 9). The language servers' commands are read from `bin` in `package-lock.json` for each direct dependency | Compared today: the result is exactly the 10 entries of the table. A bump that moves an entry point is then followed by itself. A bump that adds or drops a *command* must not pass unseen, because it goes on `PATH`: a test lists the ten names |
 | **The Python lists go to the manifest**: `[tool.workstation]` in `pyproject.toml`, with `launchers = ["textual", "typer"]` and `check = [the nine import names]` | Adding a library must not need a release of `ws`. uv accepts the table and the lock stays valid (tried) |
-| **A second sync waits** for the first, saying so once, for at most 120 s in the whole command; then exit 1 with what was not done | Problem 8. The waiting run then finds the work done |
-| **A failure says what is true**: nothing changed, or which launchers were written | Problem 8 |
+| **Names, paths and places of launchers are checked** (5.5) | Problem 17 |
+| **The record is written before the launchers** (5.4) | Then an interrupted publication, a rebuild's too, is finished by the next sync without another build |
+| **A second sync waits** for the first (decision 4; 5.3) | Problem 8. The waiting run then finds the work done |
+| **A failure says what is true**: nothing changed, or published but for the launchers named | Problem 8 |
 | **Python is asked with `-I`** in the check | A `PYTHONPATH` of the person's could otherwise make a broken environment pass, or a good one fail |
 | **The three runtime questions are asked together** | One mise start's time instead of three |
-| **`--clean` removes `.complete` first** | Problem 10 |
-| **Ctrl-C** ends the build, removes the unfinished directory and exits 130 | As the Python's own handling does; a Rust program must do it on purpose |
+| **Cleanup stays inside its root and out of a running build's way** (5.6) | Problems 10 and 16 |
+| **Ctrl-C** ends the build, removes the unfinished directory once the tool has ended, and exits 130 | As the Python's own handling does; a Rust program must do it on purpose |
 | **`python-env` exists on Windows too** | One task text for both systems. Today the README gives a raw `python …tool-env.py` command there |
+
+**How a change of the recipe is noticed.** The recipe is one value in the program, not a description beside it: for each
+environment and system, the files copied, each program started with its arguments, the variables set for it, its
+directory, and the check. `build` carries out exactly that value and has no other source for any of it. A test renders the
+value as text, with placeholders for paths, and compares its SHA-256 with a table that has one line for each recipe number.
+Changing the build without raising the number fails the test, and so does raising the number without a new line. A second
+test compares the stand-ins' recorded calls with the rendered recipe, so that `build` cannot do something the value does
+not say.
 
 ### 5.3 Locking, invalidation, reproducibility
 
-**Lock.** `<root>/.install.lock`, the same file as today, held from before `current.json` is read until after
-it is written. It is taken as the baseline store takes its own (`dotfiles/store.rs`): `File::try_lock`, tried
-again until the deadline. An old Python sync and a new one exclude each other: on Linux both use `flock`;
-on Windows std's lock covers the byte `msvcrt.locking` takes, which stage 3 of phase 1 measured on the
+**Lock.** `<root>/.install.lock`, the same file as today, held from before `current.json` is read until the launchers
+are written. `File::try_lock` is tried again every 25 ms. An old Python sync and a new one exclude each other: on Linux
+both use `flock`; on Windows std's lock covers the byte `msvcrt.locking` takes, which stage 3 of phase 1 measured on the
 baseline's lock (`2026-12-04-ws-phase1-evidence.md`). One difference is left to test: the old script writes a
-byte to the file before it locks, which against a holder fails instead of waiting. The lock file is never
-written, truncated or deleted by `ws`, and the system lets go of it when a process ends in any way.
+byte to the file before it locks, which against a holder fails instead of waiting. The lock file is opened without
+following a link and is never written, truncated or deleted by `ws`; the system lets go of it when a process ends in
+any way.
+
+**The budget.** One command waits at most 120 s in all, over both roots and `--clean`. The clock runs only while it waits:
+a build does not use it up. When it starts to wait it says so once, with the lock's path. When the budget is spent it
+stops with exit 1 and says which lock it was, how long it waited for that one and in all, and what was done and not done
+before that. An interrupt during a wait ends it at the next look (25 ms) with 130; the interrupt handling is started before
+the first question to mise and stays for the whole command.
 
 `status` takes no lock: `current.json` is replaced atomically, so it reads the old or the new state.
 
@@ -244,29 +301,115 @@ not mean byte-identical directories (compiled files and absolute paths differ).
 **A run at the same time as mise.** A `mise prune` typed by hand can remove a runtime an *old* generation
 needs; that is documented today and unchanged. The server launchers lie in the node installation, so a
 forced reinstall of node removes them, and after a node bump the new node has none until a sync has
-succeeded. Decision 13 is about that.
+succeeded.
 
-### 5.4 Interrupted at any point
+### 5.4 Publication, and what an interruption leaves
+
+The order inside the lock:
+
+1. Read `current.json`. A `generation` in it that does not have the form of a generation's name is a damaged record,
+   not a path to follow.
+2. Look at every launcher's place (5.5). A conflict ends the sync here, before a build is paid for.
+3. Reuse and check a generation, or build a new one and check it.
+4. Look at every launcher's place again.
+5. **Write `current.json`. This is the moment of publication.**
+6. Write the launchers that differ. Then `mise reshim`, for the servers.
+
+Before step 5 nothing that anyone uses has changed: no launcher, no record. After it, the next sync finishes what is
+missing without a build, because the record names the generation whatever its name is. The Python writes the record
+last, so a finished `--rebuild` that is stopped among its launchers is forgotten and built again.
 
 | Stopped | What is left | Next sync |
 |---|---|---|
-| Before or during a build, by Ctrl-C | Nothing; the unfinished directory is removed | Builds |
-| The same, by SIGTERM, SIGKILL or power. SIGTERM is ordinary here: mise sends it to a hook's other tasks when one fails | An unmarked directory that nothing uses. An orphaned uv or npm may go on writing into it | Builds beside it. `--clean` removes it |
-| After `.complete`, before all launchers | Old and new launchers, each whole, each on a checked generation | A generation with the plain key's name is reused and the rest is written. One made by `--rebuild` or a repair has a suffix that only the record could name, so the sync goes by the record: back to the old generation, or, if that is the damaged one, one more build |
-| After the launchers, before `current.json` | `status` compares every launcher with the record (today only one of each environment) and says 1 | The same |
+| Before or during a build, by Ctrl-C | Nothing; the unfinished directory is removed after the tool has ended | Builds |
+| The same, by SIGTERM, SIGKILL or power. SIGTERM is ordinary here: mise sends it to a hook's other tasks when one fails | An unmarked directory that nothing uses. On Linux an orphaned uv or npm may go on writing into it (5.6) | Builds beside it. `--clean` removes it once nothing holds it |
+| After `.complete`, before `current.json` | A finished generation that no record and no launcher names. Everything works as before the sync | One with the plain key's name is reused. One made by `--rebuild` or a repair has a suffix nothing knows: a rebuild is then as if it had not been asked for, and a repair builds once more |
+| After `current.json`, before all launchers | Some launchers run the new, checked generation; the others run what they ran before. `status` says 1 and names them | No build. Writes the rest |
+| A launcher cannot be written (a scanner holds it for over a second, a full disk) | The same, exit 1, with the launchers that were not written | The same |
+| Before `mise reshim` | Launchers right; a new command may lack its shim | `mise reshim` runs after every sync of the servers |
 | In `--clean` | Some old generations; none that looks complete and is not | `--clean` again |
 | In `mise prune` | mise's own state | `--clean` again |
-| In a settings merge, by a kill | The settings file whole, and perhaps a private temporary copy beside it (`.settings.json.ws-tmp-<pid>`, 0600). Nothing removes it, as nothing removes today's | Merges |
 
-The row about suffixed names is today's behaviour. It costs a build at most: a launcher is only ever changed to a
-generation that has passed its check, and one not yet changed runs what it ran before the sync, which in a repair is the
-damaged generation. The README promises more ("it reuses the checked generation") and is corrected with the switch.
+What a launcher runs in a half-finished publication: the new generation, which has passed its check, or what it ran before,
+which is still there, because `--clean` removes nothing while a launcher names something else than the record (5.6).
+
 SIGTERM is not handled specially: what it leaves is inert, and handling it would mean ending uv or npm from `ws`.
 
 Not covered: after a power cut, files of a large generation may not have reached the disk although
 `.complete` did. The check on every sync finds most such damage, not all.
 
-### 5.5 The three platforms
+### 5.5 Launchers: names, paths, and whose they are
+
+A launcher is a file on `PATH`, and its name comes from a lock file that changes every week. Each of these is refused by
+`ws` before anything is built, and by the gate in the pull request that brings it:
+
+| Checked | Rule |
+|---|---|
+| A name | Letters, digits, `_` and `-`, beginning with a letter or digit, at most 64. No dot, so no extension or `..`; nothing that a shell or `cmd` reads as more than a name |
+| Windows' own names | Not `CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, in any case. Checked on both systems, because one manifest serves both |
+| Reserved names | Not a program someone else owns: `node`, `npm`, `npx`, `corepack`, `uv`, `python`, `python3`, `pip`, `ws`, `mise`, `hc`, `hcs`, `herdr-core`, `claude`, `clice`, `docker`, `git`, `jq`, `sh`, `bash`, `cmd`, `pwsh`, `powershell`. `wpy` is ours, and no manifest may name it |
+| Duplicates | No two names equal when case is ignored, across both environments and on both systems |
+| A path in the lock's `bin` | Plain components below `node_modules/<package>`: not absolute, no `..`, no empty part, no backslash, drive or colon |
+| Containment | After a build, the file each launcher will name exists, and with every link resolved it lies inside the generation. One exception, by its nature: on Linux the virtual environment's `python` is a link to the runtime `ws` was given, and is held to be exactly that |
+
+**Whose file it is** is decided by its content, not by a list: a launcher is ours when it is an ordinary file whose
+whole text is what `ws` (or the Python before it) writes, and which names a generation under this environment's root. All 13
+on each host are (looked at on 2026-12-22). A rule by content needs no record that could be lost, and adopts nothing by
+its name.
+
+| At the place | What a sync does |
+|---|---|
+| Nothing | Creates it. If something appears there first, that is a conflict, not a replacement |
+| Ours | Replaces it when its text differs or its execute bit is gone |
+| Anything else: another tool's file or link, a directory, our form with something added | **Conflict.** Exit 1 before anything is changed. The message names the file and says: remove it, or move it away, or uninstall the package that put it there, then run the sync again. `ws` never does that itself |
+| Windows: the same name with another extension beside it (`tsc.exe`, `tsc.ps1`, `tsc`) | Conflict, because Windows would start one or the other by order of extension. None on the host today |
+
+Today such a file is silently replaced. The likely case is a language server that someone installed with `npm install -g`,
+which puts a link beside node.
+
+**A command that is dropped from the lock** leaves a launcher of ours that no manifest names. A sync leaves it: it still works.
+`status` names it and counts it as something to reclaim, and `--clean` removes it, before the generation it runs goes.
+
+### 5.6 Cleanup
+
+`--clean` deletes directories, so it proves what it deletes:
+
+1. **It holds the root's lock**, and removes nothing unless a generation is published, is marked complete, and every
+   launcher runs it.
+2. **The root itself must be a plain directory.** If it is a symbolic link, a junction or another reparse point, nothing
+   is removed and it says so. (A sync goes on working there, as today.) It is opened once, held and identified, and
+   everything below is reached from it.
+3. **Only names with the form of a generation** are looked at, and only the ones that are directories themselves. A link or
+   junction with such a name is left and named, exit 1: `ws` never made one.
+4. **A generation is opened as itself**, without following a link, and held; its identity is noted. The `.complete` marker
+   is removed first, *through that handle*, so it can never be the marker of a directory a link leads to. Then the
+   tree is removed by `core::owned`, the code phase 2 wrote for `ws`'s temporary directories: every directory below is
+   opened from its parent's handle and compared with what the parent listed, links and junctions are removed as
+   themselves, another file system is not entered, and a directory swapped for another in between is refused.
+5. **A generation that a package manager may still write into is left.** See below.
+6. What could not be removed is named, exit 1, and `mise prune` is skipped, as today.
+
+**An orphaned package manager.** If `ws` is killed during a build, uv or npm may live on.
+
+- **Linux.** Before it starts the tool, `ws` creates an empty file `.building` in the new generation, locks it, and gives it to the
+  tool as its standard input. The lock belongs to the open file, so it lives as long as either process has it. Tried in scratch with
+  the real npm and uv and the committed locks: after the parent was killed they went on for 8 and 5 seconds and finished their work, the
+  lock was held at every one of 261 looks in that time, and it was free when they had ended. `--clean` tries that lock on every
+  generation without `.complete`: if it is held, the generation is left and named ("a package manager is still running in it"),
+  exit 1. (An empty file as standard input also means that neither tool can ask a question.)
+- **Windows.** The tool is started in a job that ends it when `ws` ends in any way (`process::waiting::Tie`, from phase 2). There is
+  no orphan, but for the moment between the tool's start and its tie to the job.
+- **A sync** never builds into an existing directory, so an orphan can spoil only the directory it was given, which stays
+  unmarked.
+- **What this does not see:** a helper that uv started and that outlives uv; an orphan of the *Python's* sync, which has no
+  `.building` file.
+
+**A generation in use.** On Linux deletion succeeds, and a running language server may then miss files it has not loaded
+yet. On Windows the open files stay, are named, exit 1. Both as today: `--clean` is only ever asked for. Renaming a
+generation first, to test whether it is in use, was considered and dropped: on Windows the rename succeeds even while a
+program runs from the directory (tried).
+
+### 5.7 The three platforms
 
 | | WSL (EL9) and RHEL 8 | Windows |
 |---|---|---|
@@ -274,7 +417,6 @@ Not covered: after a power cut, files of a large generation may not have reached
 | Lock | `flock`, on local ext4 and xfs (checked) | `LockFileEx` |
 | Launchers | `sh`, 0755 | `.cmd`; `ws` writes UTF-8, which `cmd` reads in the console's code page, so a non-ASCII profile path would break, as it does today. The hosts' paths are ASCII |
 | Rename | atomic | atomic; retried for at most 1 s when a scanner holds the file (errors 5 and 32), as today |
-| Deleting a generation in use | succeeds; a running language server may then miss files it has not loaded yet. `--clean` is only ever asked for | fails, is named, exit 1, no prune |
 | Known noise | polars warns about missing CPU features on the RHEL host; it works, and the check passes | |
 
 ## 6. Claude settings
@@ -286,64 +428,277 @@ Three layers, later ones win: `settings.seed.json`, the person's `~/.claude/sett
 
 | Who owns it | Rule |
 |---|---|
-| The person | Every key that neither file of ours names, whatever its value; every key of the seed once it exists in the live file, `null` included; every hook event the enforced file does not name |
-| The repository | Every leaf in the enforced file. Objects are merged key by key; an array is one leaf |
+| The person | Every key that neither file of ours names, whatever its value; every key of the seed once it exists in the live file, `null` included; every hook event the enforced file does not name; every permission rule `ws` did not put there (6.5) |
+| The repository | Every leaf in the enforced file. Objects are merged key by key; an array is one leaf, but for the two cases below |
 | Shared: a hook event the enforced file names | Its groups first, then the live groups that are someone else's |
+| Shared: `permissions.allow`, `ask` and `deny`, where the repository names or named them | The repository's rules, then the person's (6.5) |
 
-"Someone else's", exactly as the filter has it: a live group is dropped when it equals an enforced one; a
+"Someone else's" hook, exactly as the filter has it: a live group is dropped when it equals an enforced one; a
 hook in it is dropped when its command contains `.claude/hooks/` or `.claude/notify.sh` after a path
 separator (either kind); a group left with no hooks goes; a group that is not an object goes; a group
 whose `hooks` is not a list stays. A `command` that is not text is searched as its JSON text, and an entry of
 `hooks` that is not an object stays. This is what lets another tool's hooks survive and an outdated one of
 ours disappear.
 
-`statusLine`, `enabledPlugins`, `permissions.allow` and the rest follow the general rule. For
-`permissions.allow` that costs the person something. Claude Code documents `~/.claude/settings.json` as the place
-for a person's own permission rules in every project, and a rule added there is gone after the next update. Its
-other file, `settings.local.json`, belongs to one project. Decision 7 has the options; in each of them `ws` prints
-the rules it removes, which nothing does today.
+### 6.2 The states of the file
 
-### 6.2 What changes, and why
+What stands at `~/.claude/settings.json` decides everything else. Each state has its own message.
 
-| Change | Reason |
+| State | What `ws` does | Exit |
+|---|---|---|
+| **Absent.** There is nothing by that name | Creates it from the seed and the enforced layer. The creation fails if anything has appeared meanwhile, and the merge then starts over with what is there | 0, 3 |
+| **One JSON object** | Merges | 0, 3, 4 |
+| **Empty** (no bytes), or **only white space** (or only a byte-order mark) | **Left as it is.** The message says which of the two it is, and how to recover | 1 |
+| **Malformed**: not UTF-8; not JSON; more than one document; not an object; a name twice in one object, at any depth; a lone surrogate escape; nested deeper than 64; a number that no float can hold | **Left as it is.** The message has the file, line and column, and the kind of error in fixed words, never a piece of the text (decision 12) | 1 |
+| **Changing**: it is not the same twice in a row | Starts over, at most three times, then stops: "it kept changing" | 1 |
+| **A symbolic link**, dangling or not; on Windows any **reparse point** | Left as it is (6.3) | 1 |
+| A directory, pipe, socket or device; unreadable; owned by another user (Unix); read-only (Windows) | Left as it is, with the reason | 1 |
+
+**Empty is not absent** (decision 5). A file can be empty because another program is about to fill it, or because a save was
+cut off and the only copy of the person's settings is somewhere else. Claude Code's own change log records both: a
+settings file left empty when a save was interrupted, and files briefly emptied on network homes. So no length of time
+makes overwriting right, and `ws` does not try to find one.
+
+An empty or malformed reading is read again after 250 ms. That only decides what the message says ("empty" or "changing");
+no reading of an empty or malformed file ever leads to a write.
+
+**To recover from an empty file** (in the message in short, in the README in full):
+
+1. Close Claude Code, on this host and wherever else it uses this home.
+2. Look at the file again. If it now has content, run `ws claude-settings` and stop here.
+3. If you have a copy of your settings (your own, or one that `ws` kept, 6.6), put it in the file's place. If not, delete the
+   empty file.
+4. Run `ws claude-settings`. A missing file is then created, a restored one merged.
+
+`ws` has no option that does step 3. It is one command, and the person who types it has looked.
+
+**Three inputs that are merged today will be refused** for the reasons above: text that is not UTF-8 (jq replaces the bytes, so
+the person's text is damaged silently), a name written twice, and, on Windows, a read-only file (`Move-Item -Force` clears the
+attribute). A byte-order mark before an object is accepted, and is itself a reason to write the file without it, as on
+Windows today. `5` and `5.0` in otherwise equal hook groups count as different, which changes nothing while all our hooks are
+recognised by their path.
+
+### 6.3 Links, reparse points and changing directories
+
+**A link is refused, not followed** (decision 6). `settings.json` is opened as itself: `O_NOFOLLOW` on Unix; on Windows
+`FILE_FLAG_OPEN_REPARSE_POINT`, and then the attributes are read from the same handle. On Windows *every* reparse point is refused:
+symbolic links, junctions, and the placeholders of cloud storage, because each can lead somewhere else than its name says. The
+link, its target and the modes and access rules of both are untouched. The message names the link, not where it leads.
+
+What it means for a person who keeps the file elsewhere and links it: Claude Code follows the link and goes on using their
+file (its change log); the repository's layers and guard hooks are not in it unless they put them there. The message says that.
+
+**`~/.claude` must itself be a plain directory**, by the same rule. It is on all three hosts. Directories above it are the
+person's way of arranging a home and are followed. A missing `~/.claude` is created (0700 on Unix).
+
+**The directory cannot be swapped under the merge.** It is opened once, held, and its identity noted:
+
+- **Unix:** everything is done relative to that descriptor (`openat`, `fstat`, `linkat`, `renameat`, `unlinkat`), never by the path
+  again. If the directory is renamed or replaced meanwhile, the merge works on the one it opened. (Tried.)
+- **Windows:** the handle does not share deletion, so neither the directory nor one above it can be renamed or removed while
+  the merge runs. (The same hold as phase 2's.)
+- **At the end** the path is looked up once more. If it no longer leads to the file just written, the result is exit 1 and "the
+  directory was replaced during the merge": the settings that count are not the ones that were written.
+
+On Unix the directory and the file must belong to the user who runs the command. A run under `sudo` with the person's
+home would otherwise leave a file they cannot read.
+
+**Hard links** are not refused. The rename gives the name `settings.json` a new file, and another name of the old one keeps the
+old content. The hosts have none.
+
+### 6.4 How the file is written
+
+**`core::fs::atomic_write_if` is not suitable here.** Reviewed line by line:
+
+| What it does | Why that is wrong for this file |
 |---|---|
-| Each file is parsed alone and must be one JSON object. Anything else (trailing text, a list, a duplicate document) leaves the live file untouched, exit 1 | Problem 1. Success is never reported without the enforced layer |
-| A file that is empty, and still empty two seconds later, counts as an absent one | Problem 3 (decision 5). The pause is there because another program may empty the file and then fill it: taking that moment for "absent" would lose everything in it |
-| The merged *value* is compared with the live one. Equal: nothing is written | Problem 5. The person's formatting and order stay |
-| When something changed, the live file's order is kept, seed keys are added at the end, and the text is two-space JSON in UTF-8 | A smaller change to the person's file. Windows' `\u` escapes were only for `jq`'s output through a console |
-| The write is `atomic_write_if`: just before the rename the file is read again, and if it changed the merge starts over, at most three times, then exit 1 | Problem 6. What is left is the moment between that look and the rename; Claude Code takes no lock that `ws` could use, as far as this investigation knows |
-| On Windows the rename replaces the file in one step | Problem 2 |
-| A symbolic link is followed and its target is written; a link to nowhere is refused | Problem 4 (decision 6) |
-| On Unix, a file others can read is set to 0600 even when its content is right | Today's guarantee (0600 always) must survive "write nothing when unchanged" |
-| Failure is exit 1, and the callers ignore it | Today the scripts always say 0, so nobody can tell. The hook must still never stop a bootstrap |
+| The temporary name is `.<name>.ws-tmp-<pid>` | Foreseeable |
+| It opens that name with create and truncate | A link planted there is followed and its target emptied (tried). A file that is already there is reused |
+| It corrects the mode after the content is written | The content of a reused file with a wider mode is readable for a moment |
+| It works by path | A directory swapped between the look and the rename is followed |
+| On Windows it goes on retrying the rename for up to a second after its one look | A change made in that second is overwritten |
 
-A byte-order mark is accepted, and is itself a reason to write the file without it, as on Windows today.
-Numbers keep their spelling.
+Its present users write to directories only the user can write to, and records and tests know its temporary names, so phase 3 leaves
+it as it is. Hardening it for them is a change of its own; it is listed in section 15.
 
-Three inputs that are merged today will be refused, with the reason and the file untouched: text that is not
-UTF-8 (jq replaces the bytes, so the person's text is damaged silently); a lone surrogate escape; and, on
-Windows, a read-only file (`Move-Item -Force` clears the attribute). And `5` and `5.0` in otherwise equal hook
-groups count as different, which changes nothing while all our hooks are recognised by their path.
+**`Folder::replace` instead.** Given what was seen (nothing, or a file with its bytes, identity and mode):
 
-### 6.3 Callers
+1. Create a temporary file in the held directory, **exclusively** (`O_CREAT|O_EXCL`, `CREATE_NEW`: a name that exists is refused,
+   and a link is not followed), with 64 random bits in its name, as mode 0600.
+2. On Windows give it the live file's access rules, before it has content (below).
+3. Write, and flush to the disk.
+4. Look at the live file again: the same file, the same bytes, the same mode. If not, remove the temporary file and say "changed".
+5. Put it in place. Over a file: rename. Where there was nothing: a hard link to the final name, then the temporary name is
+   removed (Unix), or a move that may not replace (Windows). Both fail when something has appeared. (Tried.)
+6. On Windows, when a scanner holds the file (errors 5 and 32), wait and go back to **step 4**, for at most a second.
 
-- **Linux:** `tasks/claude`: `"$dir/ws" claude-settings || echo …`, moved from step 3 to the start, so that a
-  failed download no longer keeps the guard hooks away (problem 13).
-- **Windows:** the task `claude-settings-win`, whose text becomes the template form with `|| exit /b 0`. That
-  mise ends a hook's other tasks when one fails is not changed here; such an update fails visibly.
-- **`bootstrap.ps1`:** `Invoke-ClaudeSettingsMerge` stays where it is and runs that task with
-  `mise -C $env:USERPROFILE run --skip-tools`, after `Initialize-MiseEnv` where the run has not done that yet. It
-  also serves `-SkipToolInstall` and `-MaintenanceOnly`, which the README documents. An update therefore still
-  merges twice on Windows; the second time finds nothing to do.
+`ReplaceFileW`, Windows' own call for this, was considered: Microsoft documents a failure in which the original no longer has its name.
 
-### 6.4 Not done here
+**Who can read it.** On Unix the file is 0600, whatever it was, also when nothing else changed; the mode is set through the open file, not by
+name. A POSIX access list or extended attribute of the old file is not carried over, as today. On Windows a new file has the access rules it
+inherits from `.claude`, which are the profile's own: on the host the file has exactly those and none of its own. If a person has given the
+live file rules of its own, or cut it off from its directory's, the temporary file gets the same (`GetSecurityInfo` and `SetSecurityInfo`,
+by handle), and if that fails nothing is written. `ws` never widens or tightens a Windows access list.
 
-- **No lock shared with Claude Code**, and no attempt to stop it. The merge is a short read and write, like
-  Claude Code's own.
-- **No backup of `settings.json`.** Nothing of the person's is removed but what section 6.1 says.
-- **An invalid live file still means no guard hooks,** as today (decision 12). Claude Code then uses nothing in the
-  file. It says so when an interactive session starts, and says nothing in a `-p` run (its documentation). The
-  message of `ws` names the file and the position of the error. A health row belongs to phase 5.
+**The result is written only when it differs** as a value from what is there. Then the live file's order is kept, seed keys are added
+at the end, and the text is two-space JSON in UTF-8, numbers spelled as they were.
+
+**Two `ws` at once** wait for each other: a lock file in `ws`'s state directory (`<state>/claude-settings.lock`), for at most 10 s, then exit 1.
+
+**Killed on the way,** the settings file is whole, old or new. A temporary file (0600) may stay beside it; its name is never used again, and nothing
+removes it.
+
+**What a concurrent writer can still lose.** Claude Code takes no lock that `ws` could take, as far as this investigation knows. So:
+
+- **A change written between step 4 and step 5 is overwritten.** Nothing is done between the two but the rename itself. The copy
+  6.6 keeps does not have it.
+- **A program that read the file before the merge and writes it back afterwards** undoes the merge: the enforced layer and the guard hooks
+  are out of the file until the next run. `ws` has ended by then and cannot see it.
+- **A program that has the old file open and writes into it after the rename** writes into a file that has no name any more (Unix).
+- **A file that is being filled in place** can be read half-written. It is then nearly always malformed and is left alone. If the half happens
+  to be a whole object, it is merged only if the file is still exactly that at step 4.
+- A running Claude Code normally picks up the new file by itself (documented); whether a given session did is not known.
+
+### 6.5 Permission rules: whose is which
+
+Claude Code documents `~/.claude/settings.json` as the place for a person's own rules in every project, and `permissions` holds three
+lists of them. Today the repository's `allow` list (104 rules) replaces the person's at every merge. Appending the lists instead would keep
+every rule the repository ever had. So `ws` keeps a record of what it put there (decision 7).
+
+**The record** is `permissions.json` in `ws`'s own state directory (`<state>/claude-settings/`), 0600. For each of the three lists it holds
+two sets: `ours`, the rules `ws` put into the file; and `seen`, every rule the repository has listed on this host since the record began. Both
+hold only rules of the repository, never one that is only the person's. It also names the settings file it is about.
+
+**The rule**, for each list by itself. *R* is the repository's list, *L* what the file has.
+
+- A rule in *R* is in the result, once, in the repository's order.
+- A rule in *L* but not in *R* is
+  - **removed** if it is in `ours`: we put it there and the repository has dropped it;
+  - **unclear** if it is in `seen` but not in `ours`: the repository had it, but it was not `ws` that put it into this file;
+  - **the person's** otherwise. It stays, after the repository's, in the order it had.
+- Afterwards `ours` is every rule of *R* that was already in `ours` or was not in *L*. A rule that the person had first does not become ours.
+- **If any rule of a list is unclear, that list is left exactly as it is**, and the conflict is reported (exit 4). Everything else is merged, the
+  hooks and the other two lists included.
+
+| Case | What follows |
+|---|---|
+| **First run** (the directory `<state>/claude-settings/` does not exist yet), and *L* is *R*, rule for rule in the same order | *R* is ours: this is what the old merge writes. (So on all three hosts today, and there are no other lists.) |
+| **First run**, and *L* is anything else | If *L* has no rule that is not in *R*, the list becomes *R*, but only the rules that were not in the file are ours: a person may have had one before the repository did. If *L* has any other rule, it may be the person's or an old one of ours: conflict, and the record says "not settled" for this list, if one is begun at all |
+| **The record is missing, damaged, of a later version, or about another file** | As the row above, also when *L* is exactly *R*: none of the rules already in the file is taken to be ours, because `ws` no longer knows who had one first. The list is kept up to date all the same, and the question comes up if the repository later drops one of its rules. A damaged record is replaced only when the conflict is resolved or there was none; the message says that it was damaged |
+| **The record is older than the file** (a state directory restored from a backup) | Rules the repository added since are in the file and not in `ours`. They stay, and if the repository later drops one it is unclear, and reported. Gap 3 below |
+| **The file is older than the record** (settings restored from a backup) | A rule the repository has dropped since is back in the file. It is in `seen` and not in `ours`: unclear, reported. Gap 4 below |
+| **The repository drops a rule** | Removed if ours; reported if not |
+| **The repository renames one** | A drop and an addition. Nothing guesses that the two belong together |
+| **A personal rule identical to a repository rule** | The file has it once. If the person had it first, it is not ours, so when the repository drops it, it is reported and not removed. If `ws` put it there and the person wants it too, the file cannot show that: gap 1 below |
+| **A person deletes a rule of the repository's** | It comes back at the next merge: the repository's list is enforced. A person's own `ask` or `deny` for it is the way to overrule it, and stays |
+| **The same rule in `allow` and in `ask` or `deny`** | Both stay. Claude Code asks `deny` first, then `ask`, then `allow` (documented), so the stricter one holds, whoever's it is. `ws` never removes a rule because of one in another list, and never moves one. It compares texts only: that two different patterns overlap is not looked for |
+| **The repository moves a rule from `allow` to `ask` or `deny`** | A drop in one list, an addition in the other. If the first is unclear and waits, the stricter one is added all the same |
+| **`ask` and `deny`**, which the repository does not name today | Not touched, whatever is in them. They come under the rule when the enforced file first names them; what is in them then, beside *R*, is the person's, because a sound record says that the repository never named that list. If the repository stops naming one, the rule goes on with an empty *R* |
+| **One list in conflict, another not** | Each is settled by itself. A list in conflict keeps its entry in the record as it was; if it had none, it is entered as "not settled", and is treated like one without a record until it is |
+| **A list that is not a list of texts**, or a `permissions` that is not an object | Conflict; left as it is |
+
+**Resolving a conflict** is one command, typed by a person, never by a task (4.4):
+
+- `ws claude-settings --keep-rules`: the unclear rules are mine. They stay, after the repository's, and leave `seen`.
+- `ws claude-settings --drop-rules`: the unclear rules go.
+
+Both answer only what was asked. In a list with a sound record the rules that are certainly ours are still removed and those that are certainly the
+person's still stay, whatever the answer; without one, every rule that the repository does not list is unclear. Both apply to every list
+that is in conflict, both keep a copy first (6.6), and neither helps with something that is not a list of texts: that is put right in the file. The
+message says how many rules are unclear, in which list, and the two commands. To see the rules the person opens the file; the message does not
+print one.
+
+**Interrupted between the two files.** The record is written first, then the settings, then the record again if it differs:
+
+1. The record, with the old and the new `ours` together, and the old and the new `seen`. A list whose question this run answers without a sound record stays "not settled" here.
+2. The settings.
+3. The record as it is to be.
+
+| Stopped | Next run |
+|---|---|
+| After 1 | The file is as it was. The rules to remove are still in `ours`, the ones to add are not in the file: the same result is worked out again |
+| After 2 | The file is right. `ours` still names rules that are gone from it, which changes nothing: the record is put right |
+| After 1 or 2, in a run with `--keep-rules` or `--drop-rules` | The conflict is reported again if there is still a rule to ask about. The answer has to be given again; it is never assumed |
+
+So no crash makes `ws` forget a rule it added, or claim one it has seen in the person's file. If the record cannot be written, the settings are not
+written either.
+
+**What the record cannot know.** The rule was run as a model over 480,000 random histories (edits by both sides, stops after each write, lost,
+damaged and restored files) before it was written down here. An earlier form of it, which took the whole list as ours on a first run whenever nothing was left over,
+failed that check. What remains are four cases in which the files look the same whoever wrote the rule:
+
+| | Case | What happens |
+|---|---|---|
+| 1 | A person deletes a rule of ours and writes it again before the next run, or wants a rule that is there already | It counts as ours, and goes when the repository drops it |
+| 2 | On a first run the person's own list is, rule for rule, the repository's. A state directory lost as a whole makes the next run a first run | The same |
+| 3 | An older record is put back | A rule that `ws` removed since, and the person wrote again, goes at the next run. A rule that the repository added *and* dropped since looks like the person's, and stays |
+| 4 | The settings file is put back from before the record began | A rule the repository dropped before that looks like the person's, and stays |
+
+Where a rule goes, the message counts it and the copy has it (6.6). Where one stays, it is one that a person's file already had.
+
+**What is said.** Numbers and the names of the lists: "3 added, 1 removed, 5 of your own kept". No rule is printed, in a message, a log or an error, and
+the evidence of this phase records numbers only. A rule can hold a path, a host or a customer's name.
+
+### 6.6 Getting something back
+
+Some values are replaced on purpose: a theme that `/theme` changed, a status line, an outdated hook of ours, a rule the repository dropped. So
+**before any write that removes or replaces a value that is in the file, the file is copied as it is**, byte for byte, into a private backup set:
+`<state>/claude-settings/backups/<time>-claude-settings/` (0700, the copy 0600, with a manifest), the form `ws apply` uses. It has its own
+directory, so these copies never push out those of the dotfiles. The newest 50 are kept. If the copy fails, nothing is written. A write that only
+adds needs no copy and makes none.
+
+The message gives the number of values, the copy's path, and the command that puts it back. **To restore:** close Claude Code, run that command, and
+start it again. The next update merges the file again: what the repository enforces is enforced again, and a dropped permission rule that came back with
+the copy is reported as a conflict.
+
+### 6.7 Merged is not the same as guarded
+
+A merge that worked means that the hooks are *in the file*. Whether they *run* is Claude Code's decision (decision 12). After a merge, and also when
+nothing had to be written, `ws` looks at what it can see without starting anything:
+
+| Looked at | The guards will not run when |
+|---|---|
+| The merged `settings.json` | `disableAllHooks` is anything but `false` or absent. It also turns off the status line |
+| The machine's managed settings (`managed-settings.json` and `managed-settings.d/*.json`, in `/etc/claude-code` or `C:\Program Files\ClaudeCode`) | One of them sets `disableAllHooks` or `allowManagedHooksOnly`, or locks hooks with `strictPluginOnlyCustomization`. One that cannot be read or parsed is reported as "cannot tell" |
+| `CLAUDE_CONFIG_DIR` in `ws`'s own environment | It leads elsewhere: Claude Code then reads another `settings.json` |
+| The file each enforced hook names, under `~/.claude` | It is missing, or on Linux not executable |
+| `jq` and `python3` on `ws`'s `PATH` | Neither is there. The guard scripts need one to read their input, and let everything pass without it |
+
+Any of these is exit 3, with one line for each. The words of success are "merged" and never "guards active".
+
+**What it cannot see**, and the README says so:
+
+- A value elsewhere in the file that Claude Code's own schema rejects. **It then skips the whole file, hooks included** (documented).
+  `claude doctor` shows it. `ws` does not know the schema.
+- A project's `settings.json` or `settings.local.json`, and `--settings`, `--setting-sources`, `--bare` and `--safe-mode` on a command line.
+- Policy from the Windows registry or from a server.
+- On Windows, whether Claude Code finds Git Bash. Without it, the hooks' command lines go to PowerShell (documented), which these are not written for.
+- What a session that is already running has loaded.
+
+Because of these, the acceptance on each host also feeds each guard script one input that it must refuse, as Claude Code would, and checks its answer.
+
+Claude Code itself reports a file it skips at the start of an interactive session and, in a `-p` run with text output, on the error stream (documented).
+
+### 6.8 Callers
+
+The callers stay soft: a failed merge does not stop a bootstrap. It is visible, and nothing calls it a success.
+
+- **Linux:** `tasks/claude`, as its **first** step instead of its third, so that a failed download no longer keeps the guard hooks away
+  (problem 13). On 1 and 3, and when `ws` cannot be started, it adds a line with a `!`: do not count on Claude Code's guard hooks. On 4: some permission rules wait for an answer.
+- **Windows, in the hook:** the task `claude-settings-win`, whose text becomes the template form with `|| exit /b 0`. `ws` has printed its
+  own line by then. That mise ends a hook's other tasks when one fails is not changed here; such an update fails visibly.
+- **`bootstrap.ps1`:** `Invoke-ClaudeSettingsMerge` stays where it is, near the end of every kind of run. It asks `mise where` for the pinned binary, starts
+  it, and gets the real exit status. Anything but 0, a missing mise or a missing pin is a warning there, worded as on Linux, and **once more in the last lines**, after
+  "Bootstrap complete". An update therefore still merges twice on Windows; the second time finds nothing to do.
+
+A row in `ws health` that repeats this on every host belongs to phase 5; `settings::guards` returns the facts as a value for it.
+
+### 6.9 Not done here
+
+- **No lock shared with Claude Code**, and no attempt to stop it. 6.4 has what that leaves open.
+- **`disableAllHooks` is reported, not reset** (12.1).
+- **No repair of a damaged file**, and none is set aside. Claude Code uses nothing in it, so there are no guard hooks until the person has
+  repaired it, and the message says that.
 
 ## 7. The tool list
 
@@ -366,40 +721,28 @@ everywhere. That is true today and stays.
   `vcpkg_version` itself, and a lint check exists only to notice when a new pin is not named there. The
   present block does not change.
 
-### 7.3 Where it should live
+### 7.3 Where it lives
 
-The approved documents point two ways. The phase table puts the block in phase 3. But the generator is a
-maintenance tool, run by an editing hook, the lint, the weekly bumper and the pin job, never to provision a
-host; the design gives such work to `wsdev` (5.2) and rejected putting checks into the released binary (section 4,
-approach B). `wsdev` needs a Rust toolchain where it runs, which hosts and those jobs get in phase 6.
+**In `scripts/gen-tool-memory.sh` until phase 6, then in `wsdev`** (decision 2, option B). The approved documents pointed two ways: the
+phase table put the block in phase 3, but the generator is a maintenance tool, run by an editing hook, the lint, the weekly bumper and the pin
+job, never to provision a host, and the design gives such work to `wsdev` (5.2) and keeps checks out of the released binary (section 4, approach
+B). `wsdev` needs a Rust toolchain where it runs, which hosts and those jobs get in phase 6. Moving it into `ws` now would have made three CI jobs,
+and the script that every release's pin depends on, install a `ws` first, for code that phase 6 deletes again.
 
-| | A. In `ws`, now | B. Repair the script now; `wsdev` in phase 6 |
-|---|---|---|
-| Now | Module and hidden command; the script becomes a starter for the pinned `ws` | The script's faults go (7.2), a small change in place |
-| Which version writes the block | Must be the pin of the tree being edited, which in a worktree is not the live checkout's and may not be installed | The tree's own script, always |
-| CI | The lint, the weekly bumps and the pin job must install the pinned `ws`; `ws-pin.sh` must install the release it has just locked before it can finish | Nothing |
-| The gate | Does not read `scripts/*.sh`, so it cannot hold the starter to the two-step rule | Nothing to hold |
-| Changing the block's format | A release, then its pin's pull request | One pull request |
-| In phase 6 | The command and the starter are deleted | The module is written once, where it stays |
-| What remains until then | Nothing | About 130 lines of bash and Python, run only by maintenance |
-
-**I recommend B.** My first draft of this document recommended A, as the phase table has it. Working out A's steps,
-and the review of them, showed that most of it is temporary: phase 6 deletes the command, the starter and the
-installs in CI, and one of them sits in the script every later release depends on. B removes the two faults that
-can damage a file now. It is a change to the approved phase table: the tool list's move to Rust goes from phase 3 to
-phase 6.
+The design's phase table is changed with this document: phase 3 repairs the generator, phase 6 moves it. 7.1 and 7.2 are its contract then.
 
 ## 8. Failure, permissions and concurrency at a glance
 
 | | Environments | Settings | Tool list (the script) |
 |---|---|---|---|
-| Files written | generations, launchers, `current.json`, `.install.lock` | `~/.claude/settings.json` | `dotfiles/claude/CLAUDE.md` in the checkout |
-| Mode (Unix) | launchers 0755, records default; directories default | 0600 | kept |
-| Atomic | each file; not the set of launchers | yes | yes |
-| Two at once | wait on the lock | last rename wins; both compute the same result | the same |
-| Other writers | none expected | Claude Code, `/config`, other tools: looked for just before the rename | an editor: not looked for |
-| On failure | the published generation is untouched and its launchers keep working; exit 1 fails the hook, as today. After a node bump the server launchers are missing until a sync succeeds (5.3) | file untouched; exit 1; the hook goes on | file untouched; exit 1 |
-| Recovery | run it again | run it again, or repair the JSON the message names | restore the marker lines |
+| Files written | generations, launchers, `current.json`, `.install.lock` | `~/.claude/settings.json`; in `ws`'s state directory `claude-settings.lock`, and `claude-settings/` with the record and the copies | `dotfiles/claude/CLAUDE.md` in the checkout |
+| Mode (Unix) | launchers 0755, records default; directories default | all 0600, directories 0700 | kept |
+| Atomic | each file; not the set of launchers | each file; record and settings in an order that survives a crash (6.5) | yes |
+| Two `ws` at once | wait, 120 s in all | wait, 10 s | last rename wins; both write the same |
+| Other writers | another tool's file at a launcher's place is a conflict | Claude Code, `/config`, other tools: looked for just before the rename; 6.4 has the gaps | an editor: not looked for |
+| Links | never followed when deleting (5.6); at a launcher's place a conflict | refused at the file and at `~/.claude` | not looked for: it is a file of the checkout |
+| On failure | before `current.json`: nothing changed. After it: published, with the launchers that lag named. Exit 1 fails the hook, as today. After a node bump the server launchers are missing until a sync succeeds (5.3) | file untouched; exit 1; the hook goes on, visibly | file untouched; exit 1 |
+| Recovery | run it again; for a conflict, move the file named | what the message says: 6.2, 6.5, 6.6 | restore the marker lines |
 
 No command here asks a question, needs a terminal, or follows an answer from outside the checkout, mise and
 the two package managers.
@@ -433,12 +776,12 @@ that form for its clarity, not for speed.
 
 | | Objective | Basis |
 |---|---|---|
-| Settings, nothing to change | under 5 ms on WSL, 10 on RHEL, 60 on Windows; no write | Prediction from `ws`'s measured start (0.3, 0.8 and 17 ms) and three small files |
-| Settings on Windows, both runs of an update | under 400 ms instead of about 1,190 | Prediction: two such runs, two starts of `cmd` and one more `mise run` |
+| Settings, nothing to change | under 10 ms on WSL, 15 on RHEL, 60 on Windows; no write | Prediction from `ws`'s measured start (0.3, 0.8 and 17 ms), four small files, a lock and the looks of 6.7 |
+| Settings on Windows, both runs of an update | under 400 ms instead of about 1,190 | Prediction: two such runs, a start of `cmd` and one `mise where` |
 | Sync that changes nothing | `ws`'s own share under 10 ms on Linux, 40 on Windows; the three runtime questions in the time of one | Prediction: 150 to 250 ms less in total. The check stays, and stays the largest part |
 | Building | not slower than the Python beyond its spread | uv and npm do the work |
 
-Nothing is cached and the check is not weakened to meet these. A missed objective is reported, not worked
+Nothing is cached and no check is weakened to meet these. A missed objective is reported, not worked
 around.
 
 ## 10. Testing
@@ -451,9 +794,11 @@ therefore has mise directories of its own and refuses to start when the node it 
 `wsfake` learns two things: to create the files a build would (under `--project`, or in its working directory),
 for the call that builds and no other; and to record which copy of itself was started. The guard that refuses to
 start a workspace command outside such a world is extended to the new commands and the old scripts. This is
-isolation by environment, checked before each start; it is not an operating-system sandbox.
+isolation by environment, checked before each start; it is not an operating-system sandbox. The managed settings of
+6.7 lie at fixed places outside any home, so a debug build takes their directory from a variable that a release build does
+not have, and the guard refuses a settings test that does not set it.
 
-**Differential, while both exist.** The same case is run by the old script and by the binary in two equal
+**Differential, while both exist** (decision 8). The same case is run by the old script and by the binary in two equal
 worlds, and these are compared: exit status, the arguments, working directory and named variables each
 stand-in received, every file made (names, bytes, modes), and which generations are left. Each decided
 difference is a named exception with its reason in the case.
@@ -461,18 +806,27 @@ difference is a named exception with its reason in the case.
 - *Environments:* the 31 cases of `test-tool-env.py`, each mapped by name to a case or to a reason it is
   gone.
 - *Settings:* about 30 written cases, the inputs of section 3's problems among them, and some 2,000 generated
-  documents (fixed seed) run through the real filter with `jq` and through the Rust function, on Linux.
+  documents (fixed seed) run through the real filter with `jq` and through the Rust function, on Linux. The three
+  permission lists are left out of that comparison, because their rule is new; they have tests of their own.
 
 **No body of frozen records.** Phase 2 kept 1,587 recorded files so that the Rust could be held to a deleted
 Python. Here the contracts are small enough to state: when the old code goes, each differential case
-becomes an ordinary test with its expected result written out (decision 8).
+becomes an ordinary test with its expected result written out.
+
+**Permission rules** are tested as a table of the cases in 6.5, and by properties over generated histories: a sequence of repository
+lists, edits by a person, lost, damaged and restored records, and stops after each write. In every history, but for the four cases that 6.5 names: no
+rule of the person's is removed but by `--drop-rules`; no rule that `ws` added and the repository dropped stays unless it is reported. In every
+history without exception, a run that is repeated changes nothing.
 
 **Real tools, in CI on Linux and Windows:** both environments built from the committed locks in a scratch
 home, the launchers run, and a TypeScript session initialised, as `test-tool-env-real.py` does now.
 
 **Concurrency and interruption:** two syncs; an old Python sync against a new one, both ways round and on both
-systems; a wait that runs out; Ctrl-C to a build; a kill at each row of section 5.4; a settings file
-changed between the read and the rename; a settings file replaced under four writers.
+systems; a wait that runs out; Ctrl-C to a build and to a wait; a kill at each row of section 5.4 and of 6.5's crash table; an orphan that holds
+its generation during `--clean`; a settings file and its directory changed between the look and the rename; a settings file replaced under four writers.
+
+**Links and access:** a symbolic link, a dangling one, a junction (Windows, which needs no privilege) at every place this document says one is
+refused or not followed; the target's bytes, mode and access list compared before and after. Access lists are read back with `icacls`.
 
 **On the hosts**, agent-operated with the released binary: a scratch sync and merge first, then the ordinary
 update. Whether the owner also wants to try something by hand is theirs to say at each
@@ -480,8 +834,12 @@ stage.
 
 ## 11. Release, rollout, rollback and deletion
 
-The two components that move go through the same three steps. The script's repair is one pull request without a
-release.
+**The order** is the owner's: 3.0 test groundwork, 3.3 tool-list repair, 3.1a–c settings, 3.2a–c environments, 3.4 assessment. The numbers are
+names from the first draft and are kept. I found no dependency that prevents it: 3.3 touches nothing the others use, and the environments use `folder` and
+`lock`, which the settings stage brings.
+
+The two components that move go through the same three steps, each with its own release, pin, switch, acceptance and deletion
+(decision 10). The script's repair is one pull request without a release.
 
 | Step | Merged | What is on `main` | Hosts |
 |---|---|---|---|
@@ -491,16 +849,21 @@ release.
 
 Hosts that skip step a are fine: the update installs the pin before the hooks call it.
 
+**The settings switch does not change the repository's permission list**, so that the first run on each host finds the list the old merge
+wrote. A host whose last update was before some earlier change of the list may hold a rule that has been dropped since; it reports a conflict, and
+`--drop-rules` settles it.
+
 **Rolling back.**
 
 | From | How | Effect |
 |---|---|---|
 | a | Leave the pin | None: nothing calls the command. (A reverted pin would be proposed again by the daily run of `ws-release.yml`) |
-| b | Revert the switch | The old script runs again. Its environments are still there under their old keys (unless `--clean` ran), so it republishes them without a download. `settings.json` has the same format |
+| b, settings | Revert the switch | The old merge reads the same file, and **removes the person's own rules again**, as it did before, without a copy. Keep a copy of the file first. The record stays where it is; after a second switch it may be older than the file, which 6.5 covers |
+| b, environments | Revert the switch | The old script runs again. Its environments are still there under their old keys (unless `--clean` ran), so it republishes them without a download |
 | c | Revert the deletion and the switch | As b |
 
 A new generation is ordinary to the Python: `status` and `--clean` recognise it, because the names have the
-same form.
+same form. The empty `.building` file in it means nothing to it.
 
 **No notice and no waiting period**, unlike `ws.py`: nothing outside the checkout starts these scripts. The
 README tells people two raw commands today (`tool-env.py status`, and `--rebuild` on Windows); both are
@@ -514,35 +877,62 @@ generation (the repository's rule against migration code).
 `pyvenv.cfg`), from before generations; about 6 MB on WSL. Nothing uses it and `--clean` does not see it. It
 stays inert; the owner can delete it by hand, and the command is given at the stage's acceptance.
 
-## 12. Decisions for the owner
+## 12. Decisions
 
-| # | Question | Recommendation | Otherwise | Needed before |
-|---|---|---|---|---|
-| 1 | Tasks name the binary through mise's `tools` template, which changes the design's 5.3 for tasks that run after the tools phase (4.3) | Yes | A `mise where` wrapper script per task and system | 3.1b |
-| 2 | Where the tool-list generator goes (7.3) | B: repair the script now, move it to `wsdev` in phase 6; the phase table changes | A: move it into `ws` now, with a third release and three CI jobs that install `ws` | 3.3 |
-| 3 | A key with a recipe number: one rebuild for each environment and host, and a test instead of today's automatic change (5.2) | Yes | Hash the old script's bytes for ever, to keep the keys | 3.2a |
-| 4 | A second sync waits, at most 120 s in the whole command, then fails (5.2) | Yes | Fail at once, as today, with a true message | 3.2a |
-| 5 | A `settings.json` that is empty for two seconds is treated as absent (6.2) | Yes: the guards are installed, and a file being written is not mistaken for an empty one | Leave it, with a warning on every update | 3.1a |
-| 6 | A symbolic link at `settings.json` is followed (6.2) | Yes | Refuse it, or replace it as today | 3.1a |
-| 7 | A person's own rules in `permissions.allow` (6.1) | **Keep today's rule:** the repository's list replaces the array, and `ws` now prints what it removes. A rule for all hosts goes into the repository's list | **Keep the person's rules too:** `ws` records the last list of ours, so that what is in the file beyond it is known to be the person's. About 40 lines and one state file. (Only appending, without a record, would keep every rule we ever remove) | 3.1a |
-| 8 | No frozen records; differential tests until the old code goes (10) | Yes | Phase 2's way, with its upkeep | 3.0 |
-| 9 | Launchers and checks are read from the lock and the manifest, with reserved names refused (5.2) | Yes | Two tables in the program; a release for each change | 3.2a |
-| 10 | Two releases, one for each component that moves (11) | Yes | One release for both: one pin fewer, one large review | 3.1a |
-| 11 | A size limit: about 1,000 lines of Rust outside tests for the phase; at 1,300 the work stops and the reason comes to you | Yes, after phase 2's nine to one | No limit | 3.1a |
-| 12 | A `settings.json` that is not valid JSON (6.4) | **Leave it,** as today, and fail with the position. Overwriting on a reading that may be a half-written file is the worse mistake, and Claude Code itself reports the file at the next interactive start | **Set it aside** under a dated name and write the seed and the enforced layer, so that the guards are active at once | 3.1a |
-| 13 | Where the language servers' launchers live | **Beside node, as today.** Nothing on `PATH` changes | **With `wpy`** (`~/.local/bin`; `%LOCALAPPDATA%\workstation\bin`). Simpler: no reshim, no gap after a node bump. But today's launchers in the node directory can come first on `PATH` and would keep running the old generation until they are deleted by hand or node is bumped. If wanted, it is better done by itself, after phase 3 | 3.2a |
+Given by the owner on 2026-12-22.
 
-The Python, bash, PowerShell and jq that 3.1 and 3.2 replace are about 565 lines (334 and 231), without their tests.
+| # | Subject | Decision | Carried out in |
+|---|---|---|---|
+| 1 | Tasks after the tools phase name the binary through mise's `tools` template | Approved. The earlier lookups stay where they are required | 4.3 |
+| 2 | The tool-list generator | Approved, option B: repaired in place in phase 3, moved to `wsdev` in phase 6; roadmap updated | 7; the design's 14 |
+| 3 | An explicit recipe number | Approved, with mechanical tests that detect a meaningful change of the build | 5.2 |
+| 4 | A second sync waits | Approved: 120 s cumulative across the command, interrupts and truthful timeouts kept | 5.3 |
+| 5 | An empty `settings.json` | Amended: time does not prove it safe. Absent, empty, white space, malformed and changing are told apart; only an absent file is initialised; an empty one is kept, reported, and has a recovery procedure | 6.2 |
+| 6 | A symbolic link at `settings.json` | Following it is rejected. Refused by default, dangling too, with nothing changed; equivalent rule for Windows reparse points; directory changes handled | 6.3 |
+| 7 | Personal permission rules | Amended: kept, with explicit ownership of the repository's; no plain union, no silent deletion, conflicts preserved and reported, no rule printed | 6.5 |
+| 8 | Differential tests, then permanent behavioural ones; no large frozen corpus | Approved | 10 |
+| 9 | Launchers from the lock and the manifest | Approved with safeguards on names, paths, places and ownership | 5.5 |
+| 10 | Two releases, each with its own boundaries | Approved | 11 |
+| 11 | About 1,000 production lines as a target, a mandatory review at 1,300; a complexity budget, not code golf | Approved | 12.2 |
+| 12 | A malformed `settings.json` | Approved with safeguards: kept, with file and position and no content; merged and guarded told apart; the soft failure visible | 6.2, 6.7, 6.8 |
+| 13 | Language-server launchers beside node | Approved | 5.1 |
+
+### 12.1 One new question
+
+**Should the repository enforce `disableAllHooks: false`?** The amendments ask for the key to be addressed. Two ways are open:
+
+- **Report it (what this document does, and what I recommend).** The merge leaves the key as the person set it, exits 3 and says on every update that the
+  guards are off. Turning hooks off for a while is something Claude Code offers on purpose, and a person who does it knows.
+- **Enforce `false`** in `settings.enforced.json`. One line. The guards come back at the next update without anyone doing anything. But a project's own settings can
+  still turn them off, so it promises more than it holds.
+
+It can be changed later either way, without a release: the enforced file is data.
+
+### 12.2 The size
+
+*Counted:* lines of code, without comments and blank lines, that phase 3 adds to `crates/ws/src` outside `#[cfg(test)]`, as `scc` counts them, less what it removes there.
+
+| Part | Predicted lines |
+|---|---|
+| Settings (3.1a): `folder` and `lock` 220, states, merge and write 230, rules 120, guards and copies 80, command 50, `core::json` 40, the gate 50 | about 790 |
+| Environments (3.2a): inputs, key and recipe 180, sync 200, cleanup 90, status 80, launchers 120, command 50, the gate 50 | about 770 |
+| **Total** | **about 1,560; I would not be surprised by anything from 1,300 to 1,700** |
+
+This is over the target of 1,000, and the reasons are the safeguards: the held directory and exact replacement, ownership of rules and launchers, the states, the copies and
+the guards are about 550 of these lines. The Python, bash, PowerShell and jq that go are about 565.
+
+So the mandatory review is planned: **after 3.1a is merged and before 3.2a is begun**, with the real count of 3.1a and a new estimate for 3.2a. The question then is not how to
+save lines but whether each part earns its place. If 3.2a passes 1,300 during its work, which it probably will, the work stops there as well, as decided.
 
 ## 13. Other phases
 
-**Stage 2.8b.** Independent. Neither waits for the other, and phase 3 does not touch the notice. Both edit
+**Stage 2.8b.** Independent, deferred, and needs its own approval. Neither waits for the other, and phase 3 does not touch the notice. Both edit
 `CLAUDE.md` and `check-invariants.sh`, so the second to merge may have small conflicts. If 2.8b needs a release, the
 version numbers of phase 3 move up by one.
 
 **Phase 4 (bootstrap and update).** What phase 3 leaves ready, and what it leaves alone:
 
-- `environments::sync` and `settings::merge` are library functions. `ws update` and `ws bootstrap` can call them,
+- `environments::sync` and `settings::run` are library functions. `ws update` and `ws bootstrap` can call them,
   but the hooks remain the way in, because a hand-run `mise bootstrap` must work too.
 - The design puts cleanup under the provisioning lock. That lock comes with phase 4. Until then `--clean` holds
   each root's own lock while it deletes, as today, and `mise prune` runs with none. Phase 4 adds the outer
@@ -557,12 +947,12 @@ version numbers of phase 3 move up by one.
   seeding: Claude Code documents a `settings.local.json` as one project's file, so the one in `~/.claude` probably has an
   effect only for sessions started in the home directory. Not tested here.
 
-**Phase 5 (health).** `environments::status` returns the facts as a value and the command prints them, so health
-can use the value on both systems. The row for `wpy`'s version stays in `tasks/health` until then. A row for "the
-enforced hooks are really in `settings.json`" becomes easy and is worth having; it is phase 5's.
+**Phase 5 (health).** `environments::status` and `settings::guards` return the facts as values, so health
+can use them on both systems. The row for `wpy`'s version stays in `tasks/health` until then. A row for "the
+guards are in the file, and nothing visible stops them" is worth having; it is phase 5's.
 
-**Phase 6 (`wsdev lint`).** The lock-against-manifest checks in `check_tool_environments` stay in the lint. With decision 2
-as recommended, phase 6 also takes the tool-list generator, with 7.1 and 7.2 as its contract.
+**Phase 6 (`wsdev lint`).** The lock-against-manifest checks in `check_tool_environments` stay in the lint. Phase 6 takes the tool-list
+generator, with 7.1 and 7.2 as its contract.
 
 ## 14. Risks
 
@@ -570,17 +960,23 @@ as recommended, phase 6 also takes the tool-list generator, with 7.1 and 7.2 as 
 |---|---|
 | mise changes what `tools[…].path` means | It is documented; the install checks in `ws-compat.yml` gain a case that runs a task written this way under the pinned mise, on both systems |
 | The enforced hooks go missing through a fault in the merge | The differential corpus, and a test that the result of *every* successful merge contains every enforced leaf and hook |
-| The person's settings are damaged | Never written unless parsed whole, one atomic rename, the last look before it, the pause for an empty file, and a test that every key of the live file outside the enforced layer survives |
-| A bump puts an unexpected command on `PATH` | Reserved names are refused, and the test that lists the ten names fails until a person has looked |
-| The way of building changes and hosts keep the old result | The test that pins a build to its recipe number |
-| The Rust grows as in phase 2 | Decision 11, and section 5.2's removal of tables instead of their translation |
-| An unreachable package index leaves a host without a new environment | As today: the hook fails loudly and the old one keeps working, but for the language servers after a node bump (5.3, decision 13) |
+| The person's settings are damaged | Never written unless parsed whole; the exact replacement of 6.4; a copy before anything of theirs is replaced; a test that every key of the live file outside the enforced layer survives |
+| A person's permission rule is removed, or an old one of ours is kept | 6.5's rule reports what it cannot tell apart; the histories in section 10. The four gaps that remain are written down there |
+| A conflict nobody resolves: the repository's new rules never arrive on that host | Exit 4 and a line on every update. The hooks are merged all the same, and missing `allow` rules only mean more questions |
+| A bump puts an unexpected command on `PATH` | 5.5, and the test that lists the ten names fails until a person has looked |
+| A stricter launcher check stops a sync that worked before | Only for a file that today's sync would have destroyed. The message says what to move |
+| The way of building changes and hosts keep the old result | The recipe is the only source of the build, and its digest is pinned to its number |
+| The Rust grows as in phase 2 | 12.2: counted by a stated rule, reviewed before the second half |
+| An unreachable package index leaves a host without a new environment | As today: the hook fails loudly and the old one keeps working, but for the language servers after a node bump (5.3) |
 
 ## 15. Not known, and not claimed
 
-- How Claude Code writes `settings.json`: whether it locks it, replaces it or fills it in place. The design relies on
-  one thing only: that a file being written is not empty for two seconds.
+- How Claude Code writes `settings.json`: whether it locks it, replaces it or fills it in place. Nothing here relies on an answer; 6.4 says what each would cost.
+- Whether the guards run in a given session (6.7).
 - How long builds take on RHEL and Windows, and what `mise reshim` costs. To be measured in stage 3.2a.
 - What an old sync does on Windows when a new one holds the lock: that it stops is expected, not yet seen (5.3).
 - Behaviour with a home on a network file system. All three hosts use local ones, and nothing here is
   offered for others.
+- **A finding outside this phase:** `core::fs`'s temporary files (6.4) have foreseeable names and are opened without exclusive creation. Their present
+  users write where only the user can write, so I know of no way to abuse it. Hardening them touches the pointer, the baseline store and recorded tests, and is the owner's
+  to order separately.
