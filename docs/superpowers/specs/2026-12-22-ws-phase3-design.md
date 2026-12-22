@@ -1,6 +1,6 @@
 # ws in Rust, phase 3: provisioning helpers
 
-**Status: direction and decisions approved by the owner on 2026-12-22 (section 12), with four final points, which this text carries out.**
+**Status: direction and decisions approved by the owner on 2026-12-22 (section 12), with four final points, which this text carries out. One question came out of the last review and is open (12.4).**
 No implementation is authorised: each stage, 3.0 first, needs the owner's own word. The staged plan is `../plans/2026-12-22-ws-phase3-provisioning.md`.
 
 Phase 3 covers three things: the dependency environments (`scripts/tool-env.py`), the Claude settings
@@ -38,7 +38,7 @@ what each read, what it found and what came of it.
   and pin, then the callers, then the deletion, with `main` working after every merge.
 - **The owner's decisions are carried out** (section 12).
 - **The size target will probably be missed.** The amendments ask for safeguards that the first estimate did not hold. I
-  now expect about 1,620 lines. That is a forecast, not a budget: the review at 1,300 is mandatory whenever it is reached (12.2).
+  now expect about 1,635 lines. That is a forecast, not a budget: the review at 1,300 is mandatory whenever it is reached (12.2).
 
 ## 2. Scope
 
@@ -125,7 +125,7 @@ there is no person to ask and no choice to validate here.
 | `ws tool-env status` | One line for health | 0 fine, 1 something not published or another tool's file at a launcher's place, 2 something to reclaim |
 | `ws claude-settings` | Merge the three layers | 0 merged or nothing to do, and nothing `ws` can see keeps the guards from running; 1 not merged, the settings are as they were; 2 misuse; 3 merged, but something `ws` can see keeps the guards from running, or may; 4 merged but for the permission rules. When 3 and 4 both hold: both are said, and 3 |
 | `ws claude-settings --keep-rules <state>`, `--drop-rules <state>`, `--adopt-rules <state>` | The same, with a person's decision about the permission rules as they were in that state (6.5) | The same; also 4 when the decision was not applied, because the state is another |
-| `ws claude-settings --compare` | Reads and writes nothing, takes no lock: what the lists hold in numbers, what the record knows, and the state (6.5) | 0 nothing waits; 1 the file cannot be merged; 4 a list waits, or would |
+| `ws claude-settings --compare` | Reads and writes nothing, takes no lock: what the lists hold in numbers, what the record knows, the state, and where the question file is (6.5) | 0 nothing waits; 1 the file cannot be merged; 4 a list waits, or would |
 
 The words of `ws tool-env` are the Python's, on purpose: tasks, tests and the documentation carry over.
 Both are hidden like `check-repo` and `activate`: not in the usage text, completion or palette. They join
@@ -561,6 +561,7 @@ it as it is. Hardening it for them is a change of its own; it is listed in secti
 5. Put it in place. Over a file: rename. Where there was nothing: a hard link to the final name, then the temporary name is
    removed (Unix), or a move that may not replace (Windows). Both fail when something has appeared. (Tried.)
 6. On Windows, when a scanner holds the file (errors 5 and 32), wait and go back to **step 4**, for at most a second.
+7. Have the move itself written to the disk before anything else is: on Unix flush the held directory, on Windows move with `MOVEFILE_WRITE_THROUGH`. Flushing a file does not do that for its name (`fsync(2)`), and the order of the record and the settings (6.5) counts after a power cut too.
 
 `ReplaceFileW`, Windows' own call for this, was considered: Microsoft documents a failure in which the original no longer has its name.
 
@@ -636,7 +637,7 @@ record was written looks like a recovery to the next one: it asks more, never le
 **What was in the file before the record.** After the first merge a named list holds *R*, and only the rules that were missing are ours. The ones that were there already are neither removed nor claimed. The first merge
 says how many they are, and `--compare` says it whenever it is asked. They cost one question each: when the repository drops such a rule, it is unclear, and reported.
 
-**Adoption** ends that. A person who knows that those rules are the repository's says so once: `ws claude-settings --adopt-rules <state>`. From then on the repository's rules that are in the file are ours. It is a statement about the
+**Adoption** ends that. A person who knows that those rules are the repository's says so once: `ws claude-settings --adopt-rules <state>`. From then on the repository's rules that are in the file are ours, beside those that were already. It is a statement about the
 record. It takes nothing out of the file by itself, but a rule given to `ws` in this way is removed when the repository drops it, so it is asked for only after a look:
 
 1. `ws claude-settings --compare` reads, and writes nothing. For each list it says in numbers what the repository names, what the file has, how many are in both and whether in the same order, how many are known to be ours, how many
@@ -657,8 +658,9 @@ record. It takes nothing out of the file by itself, but a rule given to `ws` in 
 | **The enforced file names `ask` or `deny` for the first time** | What is in the list then, beside *R*, is the person's, because the record has the list as settled |
 | **The repository stops naming a list** | The rule goes on with an empty *R*, also for a list that still waits: ours go, the unclear are still reported, the person's stay |
 | **One list in conflict, another not** | Each is dealt with by itself, in the same run and the same two writes |
-| **A list that is not a list of texts** | Conflict, left as it is; not in a settled list that the repository has never named here |
-| **A `permissions` that is not an object** | Conflict for every list the repository names; left as it is. (The jq filter replaces it) |
+| **A list that is not a list of texts** | Conflict, left as it is; not in a settled list that the repository has never named here. None of our rules can be seen in it, so its `ours` becomes empty, and what comes back when it is repaired counts as there before: asked about, not removed. The message says so. It is not settled by this, and `seen` stays |
+| **A `permissions` that is not an object** | The same for every list that is not settled or that the repository has ever named here; left as it is. (The jq filter replaces it) |
+| **A rule that stands twice in a list** | One of the repository's is in the result once. The person's own stay as they are |
 
 **Deciding a conflict.** Two more commands, typed by a person, never by a task (4.4):
 
@@ -668,11 +670,14 @@ record. It takes nothing out of the file by itself, but a rule given to `ws` in 
 Each answers only what was asked. In a settled list the rules that are certainly ours are still removed and those that are certainly the
 person's still stay. The decision is for every list that waits, and neither helps with something
 that is not a list of texts: that is put right in the file. When some of the unclear rules are to stay and others to go, the person deletes the ones to go by hand,
-which makes a new state, and then answers `--keep-rules` for that one. The message of a conflict says how many rules are unclear, in which list, that the list waits, these three ways, and the state. To see the
-rules the person opens the file; the message does not print one.
+which makes a new state, and then answers `--keep-rules` for that one. The message of a conflict says how many rules are unclear, in which list, that the list waits, these three ways, the state, and where the rules can be read. If nothing waits, because an earlier run that was stopped had already carried the
+decision out, it says that instead.
 
-**A decision is about a state, and holds for no other.** The state is eight hex digits: the beginning of a SHA-256 over the salt, the three lists of the repository, the three lists of the file as an ordinary merge would leave them, and what
-the record holds of them. (The salt keeps a rule from being guessed from a log.) An answer without one is misuse, exit 2. `ws` works the state out again, under its lock, for every attempt to write. If it is not the one named, **nothing of the decision is
+**What is asked can be read, in one private file.** A number is not enough to decide by: beside the unclear rules a list holds the person's own, and nothing in the settings tells them apart. So the last thing a merge writes is `<state>/claude-settings/question.json` (0600, like the copies, which hold the same rules): the state it belongs to and, for each list, the rules that
+are unclear and the ones that were there before the record. The message and `--compare` name the file and print none of it. `--compare` says so when the file belongs to another state; the next merge writes it anew. It is written only when it changes, also when nothing is open any more. `ws` never reads it to decide anything. If it cannot be written, the message says so,
+and the exit status is the merge's.
+
+**A decision is about a state, and holds for no other.** The state is eight hex digits: the beginning of a SHA-256 over the salt, the three lists of the repository, and the three lists of the file and what the record says of them, both as an ordinary merge would leave them. (The salt keeps a rule from being guessed from a log.) An answer without one is misuse, exit 2. `ws` works the state out again, under its lock, for every attempt to write. If it is not the one named, **nothing of the decision is
 carried out**: the run goes on as an ordinary merge, says that the decision was not applied because the rules or the record are not what it was about, asks again with the new state, and exits 4, also when nothing waits any more.
 
 | Between the question and the answer | The state | So |
@@ -708,24 +713,24 @@ interrupted run had shown. One that starts over because the settings changed doe
 pending step stays: the next run sees by the file which of the two it has. If step 1 fails, the settings are not written. If only
 step 3 fails, the settings are right and the pending step says so to the next run: a line on the error stream, and the exit status is the merge's.
 
-So a stop at any point, with or without an edit after it, neither makes `ws` forget a rule it added nor lets it claim one that a person wrote.
+So a stop of the program at any point, with or without an edit after it, neither makes `ws` forget a rule it added nor lets it claim one that a person wrote. For a power cut that depends on the file system keeping the order that 6.4 asks of it; it has not been tried. If it does not, the record can be older than the file: case 3 below.
 
-**What cannot be known.** In four cases the files look the same whoever wrote the rule:
+**What cannot be told.** In four cases the settings file and the record look the same whoever wrote the rule:
 
 | | Case | What `ws` does | Why it cannot do better |
 |---|---|---|---|
 | 1 | **Ours, and a person's as well.** They delete a rule of ours and write it again before the next run has finished, want one that is there already, or put back an older settings file that had it as theirs. Or, after an interrupted run, they bring the whole file, byte for byte, to one of the two states that run knew | It counts as ours, and goes when the repository drops it. The message counts it and the copy has it | A rule has no author in the file, and the file no history |
 | 2 | **There before the record.** On a first run and in a recovery | Never claimed and never removed by a merge. Reported when the repository drops it. After an adoption the person's word counts, also for a rule they turn out to have wanted | The old merge kept no record, and its result can equal what a person wrote |
-| 3 | **An older record is put back** | A rule that `ws` removed since, and the person wrote again, goes at the next run. A rule that the repository added *and* dropped since looks like the person's, and stays | An old record reads like a new one. A number that only goes up would have to be kept in the same directory, and would be put back with it |
-| 4 | **Ours from before the record, and nothing shows it.** A settings file from before the record is put back into a settled list; or the whole state directory is lost, or the repository stopped naming the list before the first run | It looks like the person's, and stays, unreported | Nothing on the host remembers it |
+| 3 | **The record is older than the file.** Someone put an old one back, or the old merge ran for a while after a revert (11) | A rule that `ws` removed since, and the person wrote again, goes at the next run; so does one that the person has since said is theirs. A rule that was added *and* dropped since looks like the person's, and stays | An old record reads like a new one. A number that only goes up, kept elsewhere, would show an old record alone, but not a state directory or a home that was put back whole |
+| 4 | **Ours, and this record has never seen it listed.** A settings file is put back or brought from another host, and a settled list in it has a rule that the repository dropped before the record began, or listed only there (also a copy of 6.6 from before a `--drop-rules`); or the whole state directory is lost, or the repository stopped naming the list before the first run | It looks like the person's, and stays, unreported. It is counted among "your own" | Neither file remembers it. **The checkout's history does,** for what the repository itself once listed: 12.4 |
 
-In 2 the person is asked. 4 errs towards keeping. In 1 and 3 a rule that a person wanted can go, but only one whose text the repository had and dropped, and never without a copy.
+1 and 2 cannot be known by any means: a rule has no author. 3 could be narrowed and 4 mostly closed, at a cost. In 2 the person is asked. 4 errs towards keeping. In 1 and 3 a rule that a person wanted can go, but only one whose text the repository had and dropped, and never without a copy.
 
-**How the rule was checked.** It was run as a model (`../acceptance/phase3-ownership-model.py`): 22 written-out cases, and 600,000 random histories of two lists that the repository names or does not, with edits by both sides, also during a run and between a question and its
-answer, decisions that are current or stale, stops after each write, lost and restored files and records, a replaced directory. Every misreading fell under case 1, 3 or 4. Nine wrong forms of the rule, eight of which were in a draft of this text, are each found by the
+**How the rule was checked.** It was run as a model (`../acceptance/phase3-ownership-model.py`): 24 written-out cases, and 600,000 random histories of two lists that the repository names or does not, with edits by both sides, also during a run and between a question and its
+answer, decisions that are current or stale, stops after each write, lost and restored files and records, a replaced directory. Every misreading fell under case 1, 3 or 4. Ten wrong forms of the rule, eight of which were in a draft of this text, are each found by the
 same model when they are put back. The evidence (`2026-12-22-ws-phase3-evidence.md`) has them, and stage 3.1a's tests repeat them.
 
-**What is said.** Numbers and the names of the lists: "3 added, 1 removed, 5 of your own kept". No rule is printed, in a message, a log or an error, and
+**What is said.** Numbers, the names of the lists and the path of the question file: "3 added, 1 removed, 5 of your own kept". No rule is printed, in a message, a log or an error, and
 the evidence of this phase records numbers only. A rule can hold a path, a host or a customer's name.
 
 ### 6.6 Getting something back
@@ -740,7 +745,7 @@ Of these, one that has the same bytes as the newest of its name is not kept twic
 
 The message gives the number of values, the copy's path, and the command that puts it back. **To restore:** close Claude Code, run that command, and
 start it again. The next update merges the file again: what the repository enforces is enforced again, and a dropped permission rule that came back with
-the copy is reported as a conflict.
+the copy is reported as a conflict, if the repository listed it since the record began. An older one, such as an unclear rule of the first merge that `--drop-rules` removed, counts as the person's: they brought it back (6.5, case 4).
 
 ### 6.7 Merged is not the same as guarded
 
@@ -836,9 +841,9 @@ The design's phase table is changed with this document: phase 3 repairs the gene
 
 | | Environments | Settings | Tool list (the script) |
 |---|---|---|---|
-| Files written | generations, launchers, `current.json`, `.install.lock` | `~/.claude/settings.json`; in `ws`'s state directory `claude-settings.lock`, and `claude-settings/` with the record and `copies/` (`--compare` writes nothing) | `dotfiles/claude/CLAUDE.md` in the checkout |
+| Files written | generations, launchers, `current.json`, `.install.lock` | `~/.claude/settings.json`; in `ws`'s state directory `claude-settings.lock`, and `claude-settings/` with the record, `question.json` and `copies/` (`--compare` writes nothing) | `dotfiles/claude/CLAUDE.md` in the checkout |
 | Mode (Unix) | launchers 0755, `current.json` and `.complete` 0600 as today; directories default | all 0600, directories 0700 | kept |
-| Atomic | each file; not the set of launchers | each file; record and settings in an order that survives a crash (6.5) | yes |
+| Atomic | each file; not the set of launchers | each file; record and settings in an order that survives the program's end at any point (6.5; a power cut: 6.4, step 7) | yes |
 | Two `ws` at once | wait, 120 s in all | wait, 10 s | last rename wins; both write the same |
 | Other writers | another tool's file at a launcher's place is left, and named at every sync | Claude Code, `/config`, other tools: looked for just before the rename; 6.4 has the gaps | an editor: not looked for |
 | Links | never followed when deleting (5.6); one at a launcher's place is left and named | refused at the file and at `~/.claude` | not looked for: it is a file of the checkout |
@@ -967,7 +972,7 @@ Until then an ordinary update goes on running the old merge, as it does today. N
 | From | How | Effect |
 |---|---|---|
 | a | Leave the pin | None: nothing calls the command. (A reverted pin would be proposed again by the daily run of `ws-release.yml`) |
-| b, settings | Revert the switch | The old merge reads the same file, and **removes the person's own rules again**, at every update and without a copy, as it does today. So no host is updated after such a revert before a private copy of its file is made, and the person's rules come back for good only with the switch. The record stays where it is; after a second switch it may be older than the file, which 6.5 covers |
+| b, settings | Revert the switch | The old merge reads the same file, and **removes the person's own rules again**, at every update and without a copy, as it does today. So no host is updated after such a revert before a private copy of its file is made, and the person's rules come back for good only with the switch. **Before a second switch** the record is older than the file, and a rule that the old merge brought meanwhile and that was dropped again would go unreported. So `permissions.json` is then renamed by hand and its directory left: the second switch begins as a recovery, and asks |
 | b, environments | Revert the switch | The old script runs again. Its environments are still there under their old keys, so it republishes them without a download, unless `--clean` ran or the published one had been rebuilt under a longer name: then it builds |
 | c | Revert the deletion and the switch | As b. After 3.2b, reverting 3.1b meets a renamed test case and needs a hand |
 
@@ -1018,14 +1023,14 @@ the project's wins. It can be changed later without a release: the enforced file
 
 | Part | Predicted lines |
 |---|---|
-| Settings (3.1a): `folder` and `lock` 220, states, merge and write 230, rules, the pending step, states and adoption 190, guards and copies 90, command and comparison 70, `core::json` 40, the gate 50 | about 890 |
+| Settings (3.1a): `folder` and `lock` 220, states, merge and write 230, rules, the pending step, states and adoption 190, guards, copies and the question file 105, command and comparison 70, `core::json` 40, the gate 50 | about 905 |
 | Environments (3.2a): inputs, key and recipe 180, sync 200, cleanup 90, status 70, launchers 90, command 50, the gate 50 | about 730 |
-| **Total** | **about 1,620; I would not be surprised by anything from 1,400 to 1,800** |
+| **Total** | **about 1,635; I would not be surprised by anything from 1,400 to 1,800** |
 
-The owner accepted 1,540 as a forecast, not as a budget without conditions. The final points (12.3) add about 80 to it: the comparison, the adoption and the states.
+The owner accepted 1,540 as a forecast, not as a budget without conditions. The final points (12.3) add about 95 to it: the comparison, the adoption, the states and the question file.
 
 This is over the target of 1,000, and the reasons are the safeguards: the held directory and exact replacement, ownership of rules and launchers, the states, the copies and
-the guards are about 610 of these lines. Counted the same way, the Python, bash, PowerShell and jq that go are about 410. So the program grows to about four times what it
+the guards are about 625 of these lines. Counted the same way, the Python, bash, PowerShell and jq that go are about 410. So the program grows to about four times what it
 replaces, and the review should ask for that plainly.
 
 The review of this text has already taken three things out that the requirements do not ask for: following launchers of dropped commands, looking for other extensions beside
@@ -1045,6 +1050,18 @@ Given on 2026-12-22 with the approval of the direction, of 12.1 and of 12.2.
 | A decision cannot reach a conflict that came after it; what happens when the settings or the record change meanwhile; a fresh decision where one is needed | 6.5 |
 | A launcher conflict need not fail the sync (5.5), provided that it is said at every sync, that status reports it, and that the acceptance of a host looks for unresolved ones | 5.5; plan, E7 |
 | A focused independent review of the final rule, and the model run again | The evidence |
+
+### 12.4 One open question: rules the repository listed before a record began
+
+Case 4 of 6.5 keeps an old rule of ours without a word, because the record knows only what was listed since it began. The checkout knows more: it is a full clone, and its history has every version of the enforced file. On 2026-12-22 that is 114 different `allow` rules, 104 of them listed today and **10 dropped**. That a rule was once
+listed does not prove whose it is, but it would be reason enough to ask.
+
+| | What happens | Cost |
+|---|---|---|
+| **A. Leave it, and say so** (recommended; the text above) | An old rule that comes back in one of case 4's ways stays, counted among "your own", and is not reported | None. An obsolete `allow` rule can stay on a host until someone sees it |
+| **B. Read the history** when a record begins | `seen` begins with every rule the enforced file ever listed, so such a rule is unclear, and reported. A file from a host that is ahead stays silent, and so does everything where there is no history (an export, a shallow clone, no `git`) | About 50 lines, `git` as a program the merge starts, and tests for each way it can be missing |
+
+Nothing of the person's is lost either way. The first merge of the three hosts is not touched by it: it asks about every rule in `allow` that is not the repository's, once listed or not. I recommend A: it takes an old settings file put back by hand, or a lost state directory together with a list that the repository has stopped naming, to get there, and the count is already over the target.
 
 ## 13. Other phases
 
@@ -1086,7 +1103,7 @@ generator, with 7.1 and 7.2 as its contract.
 | mise changes what `tools[…].path` means | It is documented; the install checks in `ws-compat.yml` gain a case that runs a task written this way under the pinned mise, on both systems |
 | The enforced hooks go missing through a fault in the merge | The differential corpus, and a test that the result of *every* successful merge contains every enforced leaf and hook |
 | The person's settings are damaged | Never written unless parsed whole; the exact replacement of 6.4; a copy before anything of theirs is replaced; a test that every key of the live file outside the enforced layer survives |
-| A person's permission rule is removed, or an old one of ours is kept | 6.5's rule reports what it cannot tell apart; the histories in section 10. The four cases that remain are written down there |
+| A person's permission rule is removed, or an old one of ours is kept | 6.5's rule reports what it cannot tell apart; the histories in section 10. The four cases that remain are written down there; one of them could be narrowed (12.4) |
 | A decision reaches a rule that came after it | It names a state, which is worked out again before every write (6.5) |
 | Nobody adopts the old rules, and each drop is a question on every host | One question for each rule and host, and `--compare` says how many are left. The safe side of the two |
 | A conflict nobody resolves: the repository's new rules never arrive on that host | Exit 4 and a line on every update, which says that the list waits. The hooks are merged all the same. Missing `allow` rules only mean more questions, and a dropped one stays allowed. The repository names no `ask` or `deny` rule today; one that waits would be missed more |

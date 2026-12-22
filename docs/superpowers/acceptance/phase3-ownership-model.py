@@ -14,7 +14,7 @@ put each rule into the file ("ws" or "person"), and what a person was shown befo
   - no rule of a person's is removed without a decision; an obsolete rule of ours is gone, reported, or waits;
   - a second run changes nothing.
 
-A fault puts a wrong form of the rule back. All but the last were once in a draft of the design:
+A fault puts a wrong form of the rule back. All but the last two were once in a draft of the design:
   subset        an unsettled list that holds nothing but the repository's rules is ours
   exact         an unsettled list that is the repository's, rule for rule, is ours
   no-pending    the old and the new sets are written together before the settings
@@ -24,6 +24,8 @@ A fault puts a wrong form of the rule back. All but the last were once in a draf
   lost-is-first a lost record is treated as if there had never been one
   unbound       a decision is applied to whatever waits when it is carried out
   looked-once   a decision is checked when the run starts, and not again when the file changed under it
+  adopt-instead adoption puts the repository's rules in the place of `ours`, and does not add them (histories do not show this
+                one: a dropped rule of ours is then asked about, not misread; its case does)
 """
 import copy
 import random
@@ -63,7 +65,7 @@ def settle(R, L, entry, decision=None):
             "exact" in FAULTS and live == rules or "subset" in FAULTS and set(live) < set(rules)):
         ours = ours | frozenset(rules)
     if decision == ADOPT:
-        ours = ours | (frozenset(rules) & frozenset(live))
+        ours = (NONE if "adopt-instead" in FAULTS else ours) | (frozenset(rules) & frozenset(live))
     extra = [x for x in live if x not in rules]
     unclear = frozenset(x for x in extra if x not in ours and (x in seen or not settled))
     if unclear and decision not in (KEEP, DROP):
@@ -517,6 +519,27 @@ def adoption_does_not_reach_a_rule_that_came_later():
     w.person("allow", "add", "N")
     w.repository("allow", "XN")
     return w.run(ADOPT, seen).end == "not applied" and w.record[1]["allow"].ours == NONE
+
+
+@case("adopt-instead")
+def adoption_forgets_no_rule_of_ours():
+    w = world("XYU", "U", yours="U")
+    w.run()                                                 # X and Y are ours, U was there
+    w.repository("allow", "Y")
+    asked = w.run()
+    adopted = w.run(ADOPT, asked.state)                     # the list waits for U; X is certain, and waits with it
+    w.run(KEEP, adopted.state)
+    return asked.waits == adopted.waits == {"allow": {"U"}} and w.L["allow"] == ["Y", "U"]
+
+
+@case("lost-is-first")
+def a_second_switch_with_the_record_set_aside():
+    w = world("Z", "Z", R_ask="Q", ask="Q")
+    w.run()
+    w.L, w.truth = {"allow": ["Z", "N"], "ask": ["Q", "M"]}, {"allow": {"Z": "ws", "N": "ws"}, "ask": {"Q": "ws", "M": "ws"}}
+    w.lose_record()                                         # after a revert the old merge wrote N and M; the record is renamed
+    w.repository("ask", None)                               # N, M and the `ask` list are dropped before the second switch
+    return w.run().waits == {"allow": {"N"}, "ask": {"Q", "M"}}
 
 
 # The residual cases: what the rule does where nobody can know. These describe, and no fault belongs to them.
