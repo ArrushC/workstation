@@ -1,9 +1,13 @@
-//! Whether a path is inside a test's world, by where it leads and not by how it is written.
-//! Shared by the worlds (`worlds.rs`) and by the stand-in that makes files (`wsfake.rs`), so
-//! that neither can take for inside what the other would refuse.
+//! What the worlds (`worlds.rs`) and the stand-in that runs in them (`wsfake.rs`, a program of
+//! its own) must agree on: what is inside a world, and which worlds give a program nothing of
+//! this machine's environment.
 
 use std::io::ErrorKind;
 use std::path::{Component, Path};
+
+/// A file in a world's root: its programs are given nothing of this process's environment
+/// (`provision.rs`). Only there does `wsfake` write a whole environment down.
+pub const FROM_NOTHING: &str = "environment-from-nothing";
 
 /// Whether `path` is inside `world`, links followed (on Windows junctions too). The nearest
 /// ancestor that is there, by its own metadata, decides: resolved, it is under the world's own

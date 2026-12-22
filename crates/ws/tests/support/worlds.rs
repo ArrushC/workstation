@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-mod inside;
 mod provision;
+mod shared;
 
 pub const WS: &str = env!("CARGO_BIN_EXE_ws");
 pub const FAKE: &str = env!("CARGO_BIN_EXE_wsfake");
@@ -761,7 +761,10 @@ impl World {
     /// every path it is told leads into the world, and every program is a stand-in or a real
     /// one admitted by name (`not_closed`).
     pub fn refuse_unless_isolated(&self, command: &Command) {
-        if self.starts_from_nothing() || provision::of_provisioning(command) {
+        if self.starts_from_nothing()
+            || provision::of_provisioning(command)
+            || provision::records_all(command)
+        {
             let wrong = self.not_closed(command);
             assert!(
                 wrong.is_empty(),
@@ -1012,6 +1015,10 @@ impl World {
             };
             if let Some(name) = file.strip_suffix(".calls") {
                 calls.insert(name.to_string(), self.normalise(&as_text(content)));
+            }
+            // What a stand-in was given, when it was told to write that down.
+            if let Some(name) = file.strip_suffix(".seen") {
+                calls.insert(format!("{name} (given)"), self.normalise(&as_text(content)));
             }
             // A stand-in picker's own records: the rows it was given, and what the preview
             // command printed for the row it chose.

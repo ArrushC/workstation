@@ -622,3 +622,410 @@ fn two_generations_are_named_in_the_order_of_their_paths() {
         "-C\t<ROOT>/home\twhich\tnode\n-C\t<ROOT>/home\twhich\tuv\n-C\t<ROOT>/home\treshim\n"
     );
 }
+
+// --- G2: a stand-in that builds --------------------------------------------------------
+
+/// A provisioning world with an empty directory `project`, and what `uv` builds there.
+fn building(case: &str, build: &str) -> World {
+    World::provisioning(case, "a", &|world| {
+        std::fs::create_dir(world.root.join("project")).unwrap();
+        world.write("fake/entry", "the entry point\n");
+        world.write("fake/uv.build", build);
+        world.stand_in("uv");
+    })
+}
+
+/// `uv` started in that world with `args`, `more` set, in the directory `project`.
+fn uv(world: &World, args: &[&str], more: &[(&str, &str)]) -> worlds::Seen {
+    let mut command = world.program_command(&world.stand_in("uv"), args);
+    command
+        .envs(more.iter().copied())
+        .current_dir(world.root.join("project"));
+    world.run(command)
+}
+
+/// What is under `project` afterwards, by name.
+fn built(seen: &worlds::Seen) -> Vec<&str> {
+    let mut names: Vec<&str> = seen
+        .state
+        .keys()
+        .filter_map(|path| path.strip_prefix("project/"))
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn a_stand_in_builds_under_its_project() {
+    let world = building(
+        "build-project",
+        "sync\t.venv/bin/tool\tfile\tentry\nsync\t.venv/bin/python\texe\t\n",
+    );
+    let project = world.root.join("project");
+    // Started somewhere else: `--project` says where.
+    let mut command = world.program_command(
+        &world.stand_in("uv"),
+        &["sync", "--project", project.to_str().unwrap(), "--locked"],
+    );
+    command.current_dir(world.home());
+    let seen = world.run(command);
+    assert_eq!((seen.code, seen.err.as_str()), (0, ""));
+    assert_eq!(
+        built(&seen),
+        [".venv/", ".venv/bin/", ".venv/bin/python", ".venv/bin/tool"]
+    );
+    let held = |path: &str| seen.state[path].0.clone();
+    assert!(held("project/.venv/bin/tool") == worlds::Content::File(b"the entry point\n".to_vec()));
+    // The program it made runs, and its call is written down as any stand-in's is.
+    let python = project.join(".venv").join("bin").join("python");
+    let seen = world.run(world.program_command(&python, &["-c", "import typer"]));
+    assert_eq!((seen.code, seen.err.as_str()), (0, ""));
+    assert_eq!(seen.calls["python"], "-c\timport typer\tNO_COLOR=\n");
+}
+
+#[test]
+fn a_stand_in_builds_in_its_directory() {
+    let world = building(
+        "build-directory",
+        "ci\tnode_modules/one/cli.js\tfile\tentry\n",
+    );
+    let seen = uv(&world, &["npm-cli.js", "ci"], &[]);
+    assert_eq!((seen.code, seen.err.as_str()), (0, ""));
+    assert_eq!(
+        built(&seen),
+        [
+            "node_modules/",
+            "node_modules/one/",
+            "node_modules/one/cli.js"
+        ]
+    );
+}
+
+#[test]
+fn a_stand_in_builds_only_for_the_call_named() {
+    let world = building("build-named", "npm-cli.js ci\tmade\tfile\tentry\n");
+    assert_eq!(built(&uv(&world, &["--version"], &[])), [""; 0]);
+    assert_eq!(built(&uv(&world, &["npm-cli.js", "ls"], &[])), [""; 0]);
+    assert_eq!(built(&uv(&world, &["npm-cli.js", "ci"], &[])), ["made"]);
+}
+
+#[test]
+fn a_stand_in_builds_after_its_hold() {
+    let world = building(
+        "build-late",
+        "sync\tearly\tfile\tentry\nsync\tlast\tfile\tentry\tlate\n",
+    );
+    world.write("fake/uv.hold", "60");
+    let mut command = world.program_command(&world.stand_in("uv"), &["sync"]);
+    command.current_dir(world.root.join("project"));
+    world.refuse_unless_isolated(&command);
+    let mut child = command.spawn().unwrap();
+    let began = std::time::Instant::now();
+    while !world.root.join("work").join("uv.ready").exists() {
+        assert!(began.elapsed().as_secs() < 30, "it never held");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let there = |name: &str| world.root.join("project").join(name).exists();
+    let while_held = (there("early"), there("last"));
+    world.write("work/stop", "");
+    assert!(child.wait().unwrap().success());
+    assert_eq!(while_held, (true, false));
+    assert!(there("early") && there("last"));
+}
+
+/// The virtual environment's `python` is a link to the runtime, outside the generation.
+#[cfg(unix)]
+#[test]
+fn a_stand_in_builds_a_link() {
+    let world = building(
+        "build-link",
+        "sync\t.venv/bin/python\tlink\ttools/python/bin/python3.14\n",
+    );
+    let seen = uv(&world, &["sync"], &[]);
+    assert_eq!((seen.code, seen.err.as_str()), (0, ""));
+    let link = world.root.join("project/.venv/bin/python");
+    assert_eq!(
+        link.read_link().unwrap(),
+        world.root.join("tools/python/bin/python3.14")
+    );
+}
+
+/// Whatever leads out of the world, by its name or by a link, makes nothing at all: not the
+/// other lines of the same call either.
+#[test]
+fn a_stand_in_never_builds_outside_its_world() {
+    let outside = Outside::new("build");
+    let name = outside.root.file_name().unwrap().to_str().unwrap();
+    let full = outside.root.join("made");
+    let up = format!("../../{name}/made");
+    let makes_nothing = |what: &str, build: &str, make: &dyn Fn(&World) -> Vec<String>| {
+        let world = building(
+            "build-outside",
+            &format!("sync\tgood\tfile\tentry\n{build}"),
+        );
+        // The world's own check comes first and would refuse most of what follows. It is left
+        // out here, after it has seen the world as it was: this is about what the stand-in,
+        // the only program started, does by itself.
+        let mut command = world.program_command(&world.stand_in("uv"), &["sync"]);
+        command
+            .args(make(&world))
+            .current_dir(world.root.join("project"));
+        let output = command.output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        outside.untouched();
+        assert_eq!(output.status.code(), Some(97), "{what}: {said}");
+        assert!(said.contains("nothing made"), "{what}: {said}");
+        assert!(
+            !world.root.join("project").join("good").exists(),
+            "{what}: a line of the refused call was made"
+        );
+    };
+    let nothing = |_: &World| Vec::new();
+    makes_nothing(
+        "a path through ..",
+        &format!("sync\t{up}\tfile\tentry\n"),
+        &nothing,
+    );
+    makes_nothing(
+        "a full path",
+        &format!("sync\t{}\tfile\tentry\n", full.display()),
+        &nothing,
+    );
+    #[cfg(windows)]
+    {
+        makes_nothing(
+            "the root of the drive",
+            "sync\t\\made\tfile\tentry\n",
+            &nothing,
+        );
+        makes_nothing(
+            "a drive's own directory",
+            "sync\tC:made\tfile\tentry\n",
+            &nothing,
+        );
+    }
+    makes_nothing("a project outside", "", &|_| {
+        vec!["--project".to_string(), outside.root.display().to_string()]
+    });
+    makes_nothing("a project through ..", "", &|world| {
+        let up = world.root.join("home").join("..").join("..").join(name);
+        assert!(up.join("kept").exists(), "the path does lead there");
+        vec!["--project".to_string(), up.display().to_string()]
+    });
+    makes_nothing("a project that is a link", "", &|world| {
+        let link = world.root.join("led-out");
+        link_directory(&link, &outside.root);
+        vec!["--project".to_string(), link.display().to_string()]
+    });
+    makes_nothing(
+        "a directory that is a link",
+        "sync\tsub/made\tfile\tentry\n",
+        &|world| {
+            link_directory(&world.root.join("project").join("sub"), &outside.root);
+            Vec::new()
+        },
+    );
+    // Content from outside is not brought in either: it could be the machine's.
+    makes_nothing(
+        "content from outside",
+        &format!("sync\tcopied\tfile\t../../{name}/kept\n"),
+        &nothing,
+    );
+    #[cfg(unix)]
+    {
+        makes_nothing(
+            "a link whose target is not there",
+            "sync\tnew\tfile\tentry\n",
+            &|world| {
+                let link = world.root.join("project").join("new");
+                std::os::unix::fs::symlink(&full, link).unwrap();
+                Vec::new()
+            },
+        );
+        makes_nothing(
+            "a link to outside",
+            &format!("sync\tout\tlink\t{up}\n"),
+            &nothing,
+        );
+        makes_nothing(
+            "a link to a full path",
+            &format!("sync\tout\tlink\t{}\n", full.display()),
+            &nothing,
+        );
+    }
+    // What is there already is never written over: it could be a second name of another file.
+    makes_nothing(
+        "something there already",
+        "sync\tthere\tfile\tentry\n",
+        &|world| {
+            std::fs::hard_link(
+                outside.root.join("kept"),
+                world.root.join("project").join("there"),
+            )
+            .unwrap();
+            Vec::new()
+        },
+    );
+}
+
+/// The older `.tree`, a restore that leaves files behind, goes by the same rule: it used to
+/// write through a link whose target was not there, and so make that target.
+#[cfg(unix)]
+#[test]
+fn a_tree_is_not_made_through_a_link_to_what_is_not_there() {
+    let outside = Outside::new("tree");
+    let world = building("tree-dangling", "");
+    world.write("fake/uv.tree", "good\tfile\t644\nled-out\tfile\t644\n");
+    let project = world.root.join("project");
+    std::os::unix::fs::symlink(outside.root.join("made"), project.join("led-out")).unwrap();
+    // (Past the world's own check, as above.)
+    let output = Command::new(world.stand_in("uv"))
+        .args(["restore", "--target", project.to_str().unwrap()])
+        .env_clear()
+        .env("WSFAKE_DIR", world.root.join("fake"))
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    outside.untouched();
+    let made = std::fs::read_to_string(world.root.join("fake/uv.made")).unwrap();
+    assert!(
+        made.contains("led-out\t(outside this world: not made)"),
+        "{made}"
+    );
+    assert!(project.join("good").exists());
+}
+
+#[test]
+fn a_stand_in_records_which_one_it_was() {
+    let world = building("record-self", "");
+    let runtime = std::fs::read_to_string(world.root.join("fake/which-python")).unwrap();
+    let tripwire = world.stand_in("python3");
+    let mut seen = Vec::new();
+    for program in [Path::new(runtime.trim()), &tripwire] {
+        let mut command = world.program_command(program, &["-V"]);
+        command.env("WSFAKE_RECORD_SELF", "1");
+        seen.push(world.run(command));
+    }
+    let last = |seen: &worlds::Seen, program: &Path| {
+        let name = program.file_stem().unwrap().to_str().unwrap();
+        seen.calls[name].lines().last().unwrap().to_string()
+    };
+    let shown =
+        |program: &Path| format!("\tself={}", world.normalise(&program.display().to_string()));
+    let runtime = Path::new(runtime.trim());
+    assert!(last(&seen[0], runtime).ends_with(&shown(runtime)));
+    assert!(last(&seen[1], &tripwire).ends_with(&shown(&tripwire)));
+    assert_ne!(shown(runtime), shown(&tripwire));
+}
+
+/// The whole environment a stand-in was given is the world's, name by name, whatever this
+/// process has: and the record of it holds nothing else.
+#[test]
+fn a_stand_in_records_what_it_was_given() {
+    let name = "a_stand_in_records_what_it_was_given";
+    if !again_with(name, &[(SENTINEL, SENTINEL_VALUE)]) {
+        return;
+    }
+    let world = building("record-all", "sync\tmade/by-the-call\tfile\tentry\n");
+    world.write("project/there/before", "");
+    let seen = uv(
+        &world,
+        &["sync"],
+        &[("WSFAKE_RECORD_ALL", "1"), ("GIVEN", "a\tb")],
+    );
+    assert_eq!((seen.code, seen.err.as_str()), (0, ""));
+    let record = &seen.calls["uv (given)"];
+    let (environment, directory) = record.split_once("-- in <ROOT>/project\n").unwrap();
+    // As it was started: not what the call then made.
+    assert_eq!(directory, "there/\nthere/before\n");
+    let names: Vec<&str> = environment
+        .strip_prefix("-- call 1\n")
+        .unwrap()
+        .lines()
+        .map(|line| line.split_once('=').unwrap().0)
+        .collect();
+    let mut expected = vec![
+        "EDITOR",
+        "GIVEN",
+        "HOME",
+        "LOCALAPPDATA",
+        "PATH",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "USERPROFILE",
+        "WSFAKE_DIR",
+        "WSFAKE_RECORD_ALL",
+        "WSFAKE_RECORD_ENV",
+        "WS_CONFIG_DIR",
+        "WS_DEBUG_MANAGED_SETTINGS",
+        "WS_NONINTERACTIVE",
+        "WS_OUT",
+        "WS_REPO",
+        "WS_SHELL",
+        "WS_STATE_DIR",
+        "XDG_RUNTIME_DIR",
+    ];
+    if cfg!(windows) {
+        expected.extend(["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT"]);
+    }
+    let folded = |names: &[&str]| {
+        let mut names: Vec<String> = names.iter().map(|name| name.to_uppercase()).collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(folded(&names), folded(&expected));
+    assert!(environment.contains("GIVEN=a\\tb\n"), "a value is one line");
+    // Nowhere in what the test sees, and in no file of the world.
+    assert!(!format!("{seen:?}").contains(SENTINEL_VALUE));
+    let mut files = 0;
+    let mut dirs = vec![world.root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                dirs.push(entry.path());
+            } else if kind.is_file() {
+                files += 1;
+                let held = std::fs::read(entry.path()).unwrap();
+                let value = SENTINEL_VALUE.as_bytes();
+                assert!(!held.windows(value.len()).any(|part| part == value));
+            }
+        }
+    }
+    assert!(files > 20, "only {files} files were looked at");
+}
+
+/// Where a program is given this process's environment, a stand-in does not write all of it
+/// down: the world refuses the start, and so does the stand-in by itself.
+#[test]
+fn an_inherited_environment_is_never_recorded_whole() {
+    let name = "an_inherited_environment_is_never_recorded_whole";
+    if !again_with(name, &[(SENTINEL, SENTINEL_VALUE)]) {
+        return;
+    }
+    let world = World::build("record-inherited", "a", &|_| {});
+    let uv = world.stand_in("uv");
+    refused("in a world of another kind", || {
+        let mut command = world.command("zsh", &["status"]);
+        command.env("WSFAKE_RECORD_ALL", "1");
+        world.refuse_unless_isolated(&command);
+    });
+    let output = Command::new(&uv)
+        .env("WSFAKE_DIR", world.root.join("fake"))
+        .env("WSFAKE_RECORD_ALL", "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(97));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains("not written down") && !said.contains(SENTINEL_VALUE),
+        "{said}"
+    );
+    assert!(!world.root.join("fake").join("uv.seen").exists());
+}

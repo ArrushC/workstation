@@ -25,12 +25,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use super::inside::inside;
+use super::shared::{FROM_NOTHING, inside};
 use super::{Content, EntryFacts, FAKE, Listed, Seen, WS, World, listed_as, repo};
-
-/// A file in a world's root: its programs are given nothing of this process's environment.
-/// (`wsfake` writes down a whole environment only where it lies.)
-pub const FROM_NOTHING: &str = "environment-from-nothing";
 
 /// What is taken from this machine's environment all the same: a Windows program starts
 /// others, finds its libraries and seeds its random numbers through these.
@@ -152,6 +148,13 @@ pub(super) fn of_provisioning(command: &Command) -> bool {
                         .is_some_and(|name| Some(name) == Path::new(script).file_name())
                 })
             })
+}
+
+/// Whether a command line has its stand-ins write down all they are given.
+pub(super) fn records_all(command: &Command) -> bool {
+    command
+        .get_envs()
+        .any(|(name, value)| fold(name) == "WSFAKE_RECORD_ALL" && value.is_some())
 }
 
 impl World {
@@ -339,8 +342,8 @@ impl World {
         path.starts_with(&self.root) && inside(&self.root, path)
     }
 
-    /// Why `command` may not be started here: for a provisioning command in any world, and
-    /// for anything at all in a world made for one. Nothing of a variable but its name is
+    /// Why `command` may not be started here: for a provisioning command in any world, for a
+    /// record of a whole environment, and for anything at all in a world made for one. Nothing of a variable but its name is
     /// said: what it holds may be the machine's.
     pub(super) fn not_closed(&self, command: &Command) -> Vec<String> {
         let mut wrong = Vec::new();
