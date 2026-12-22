@@ -20,8 +20,8 @@
 //! sandbox. What it does not see:
 //!
 //! - an absolute path a real program names by itself;
-//! - a path among a command's arguments, or inside a value that is something else
-//!   (`--option=/a/path`);
+//! - a path among a command's arguments, or inside something else (an option's value in a
+//!   variable, a column of an answer of mise);
 //! - a second name (hard link) of a file outside;
 //! - that the stand-ins in `bin` are on Unix links to the one this tree was built with: a
 //!   write through one would change that. (The runtimes are files of the world.)
@@ -601,17 +601,20 @@ impl World {
         }
     }
 
-    /// Every path mise's stand-in could answer with: where a runtime could be asked for, a
-    /// full path to a stand-in, or to nothing; anywhere else, a path in the world.
+    /// Every path mise's stand-in could answer with: to any `which`, a full path to a stand-in
+    /// that is a file of the world, or to nothing (so not one in `bin`, which on Unix is a
+    /// link); to anything else, a path in the world.
     fn runtimes_are_stand_ins(&self, wrong: &mut Vec<String>) {
         let fake = self.root.join("fake");
         let rules = std::fs::read_to_string(fake.join("mise.rules")).unwrap_or_default();
+        // The files a rule names: what is printed, and what goes to stderr.
         let mut answers: Vec<(&str, &str)> = rules
             .lines()
-            .filter_map(|line| {
-                let mut fields = line.split('\t');
-                Some((fields.next()?, fields.next()?))
+            .flat_map(|line| {
+                let fields: Vec<&str> = line.split('\t').collect();
+                [1, 3].map(|nth| Some((fields[0], *fields.get(nth)?)))
             })
+            .flatten()
             .collect();
         // What it prints when no rule is for the question.
         answers.push(("", "mise.stdout"));
@@ -622,13 +625,17 @@ impl World {
                     .iter()
                     .chain(&["python", "python3"])
                     .any(|tool| format!("-C {home} which {tool}").contains(text));
+            if !self.holds(&fake.join(file)) {
+                wrong.push(format!(
+                    "mise's answer to {text:?} is read outside the world"
+                ));
+                continue;
+            }
             let answer = match std::fs::read(fake.join(file)) {
-                Ok(bytes) if self.holds(&fake.join(file)) => bytes,
+                Ok(bytes) => bytes,
                 Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-                _ => {
-                    wrong.push(format!(
-                        "mise's answer to {text:?} cannot be read in the world"
-                    ));
+                Err(_) => {
+                    wrong.push(format!("mise's answer to {text:?} cannot be read"));
                     continue;
                 }
             };
@@ -643,7 +650,9 @@ impl World {
                 let fine = if asked {
                     self.holds(path) && (!there || is_stand_in(path))
                 } else {
-                    !rooted(path) || self.is_its_stand_in(path) || self.holds(path)
+                    !(rooted(path) || climbs(path))
+                        || self.is_its_stand_in(path)
+                        || self.holds(path)
                 };
                 if !fine {
                     wrong.push(format!(

@@ -759,7 +759,7 @@ impl World {
     /// And for a provisioning command or a script it replaces, and for anything started in a
     /// world made for one (phase 3, stage 3.0; `provision.rs`): nothing at all is inherited,
     /// every path it is told leads into the world, and every program is a stand-in or a real
-    /// one admitted by name (`not_closed`).
+    /// one admitted by name (`not_closed`; what it does not see is listed in `provision.rs`).
     pub fn refuse_unless_isolated(&self, command: &Command) {
         if self.starts_from_nothing()
             || provision::of_provisioning(command)

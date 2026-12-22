@@ -324,10 +324,41 @@ fn an_answer_of_mise_in_another_form_is_looked_at_too() {
         });
         nothing_started(&world);
     }
+    // Out by `..`, from the directory the program was started in.
+    let name = outside.root.file_name().unwrap().to_str().unwrap();
+    // And the file an answer, or what goes with it to stderr, is read from: also one that is
+    // not there yet.
+    let place = "is read outside the world";
+    let later = outside.root.join("later").display().to_string();
+    for (what, rule, because) in [
+        (
+            "climbs",
+            "ls --json\tlisted\t0".to_string(),
+            "mise would answer",
+        ),
+        ("a full path", format!("ls --json\t{later}\t0"), place),
+        (
+            "through ..",
+            format!("ls --json\t../../{name}/later\t0"),
+            place,
+        ),
+        ("to stderr", format!("ls --json\t\t0\t{later}"), place),
+    ] {
+        let world = World::provisioning("prov-answer-place", "a", &|world| {
+            let rules = world.root.join("fake/mise.rules");
+            let rules = std::fs::read_to_string(rules).unwrap();
+            world.write("fake/mise.rules", &format!("{rules}{rule}\n"));
+            world.write("fake/listed", &format!("../../../../{name}/node\n"));
+        });
+        refused(what, because, || {
+            world.command("zsh", &["tool-env"]);
+        });
+        nothing_started(&world);
+    }
     let world = World::provisioning("prov-answer", "a", &|_| {});
     std::fs::remove_file(world.root.join("fake/which-node")).unwrap();
     std::fs::create_dir(world.root.join("fake/which-node")).unwrap();
-    refused("a directory", "cannot be read in the world", || {
+    refused("a directory", "cannot be read", || {
         world.command("zsh", &["tool-env"]);
     });
     outside.untouched();
@@ -712,10 +743,10 @@ fn a_program_in_the_working_directory_is_refused() {
     nothing_started(&world);
 }
 
-/// The check of the workspace and tool commands (`worlds.rs`) reads a provisioning world as
-/// it is, whatever this system calls its `PATH`.
+/// The check of the workspace and tool commands (`worlds.rs`) takes a provisioning world for
+/// the closed one it is, whatever this system calls its `PATH` (`Path`, on Windows).
 #[test]
-fn a_tool_command_is_closed_off_here_too() {
+fn a_tool_command_is_not_refused_here() {
     let world = World::provisioning("prov-tool", "a", &|_| {});
     world.command("zsh", &["services", "status"]);
     nothing_started(&world);
