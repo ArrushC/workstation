@@ -144,6 +144,14 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
         "dotfiles/windows/Documents/**",
         "dotfiles/windows/AppData/Roaming/nushell/**",
         "scripts/ws-dotfiles-*.ps1",
+        // Copied into the worlds of the provisioning tests (tests/support/provision.rs).
+        "environments/**",
+        "dotfiles/claude/settings.*.json",
+        "dotfiles/claude/hooks/**",
+        "dotfiles/claude/notify.sh",
+        // The scripts tests/provision_old.rs runs, while there are any.
+        "scripts/tool-env.py",
+        "scripts/lib/claude-settings-merge.*",
     ] {
         assert!(
             paths("pull_request").contains(read),

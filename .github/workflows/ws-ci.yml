@@ -30,6 +30,14 @@ on:
       - 'dotfiles/windows/Documents/**'
       - 'dotfiles/windows/AppData/Roaming/nushell/**'
       - 'scripts/ws-dotfiles-*.ps1'
+      # The provisioning tests copy these into their worlds (tests/support/provision.rs).
+      - 'environments/**'
+      - 'dotfiles/claude/settings.*.json'
+      - 'dotfiles/claude/hooks/**'
+      - 'dotfiles/claude/notify.sh'
+      # And run these, the scripts of today, in them (tests/provision_old.rs).
+      - 'scripts/tool-env.py'
+      - 'scripts/lib/claude-settings-merge.*'
       # Nushell's ws is tested here with the binary (the step after the Rust suite).
       - 'scripts/test-config-nu.sh'
       - 'scripts/ws-suites.sh'
@@ -58,6 +66,14 @@ on:
       - 'dotfiles/windows/Documents/**'
       - 'dotfiles/windows/AppData/Roaming/nushell/**'
       - 'scripts/ws-dotfiles-*.ps1'
+      # The provisioning tests copy these into their worlds (tests/support/provision.rs).
+      - 'environments/**'
+      - 'dotfiles/claude/settings.*.json'
+      - 'dotfiles/claude/hooks/**'
+      - 'dotfiles/claude/notify.sh'
+      # And run these, the scripts of today, in them (tests/provision_old.rs).
+      - 'scripts/tool-env.py'
+      - 'scripts/lib/claude-settings-merge.*'
       # Nushell's ws is tested here with the binary (the step after the Rust suite).
       - 'scripts/test-config-nu.sh'
       - 'scripts/ws-suites.sh'

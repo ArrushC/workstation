@@ -29,6 +29,23 @@
 //! appended to `<name>.made`, a line each (`path<TAB>kind<TAB>mode`), so a test can show it
 //! was there even when it is gone afterwards.
 //!
+//! Before it answers, when `<name>.build` exists: what a program that builds a directory (uv,
+//! npm) leaves. Each line is `text<TAB>path<TAB>file|exe|link<TAB>source[<TAB>late]`, and is
+//! for a call whose space-joined arguments hold `text`. `path` is made under the directory
+//! given with `--project`, or else the one it was started in: a `file` with the content of
+//! `source` (in `WSFAKE_DIR`), an `exe` that is this stand-in again under that name, or
+//! (Unix) a `link` to `source`, a path under the world. `late`: only after the hold (below),
+//! so never for a call that a rule answers. Nothing is written over, and nothing is made
+//! outside its own world (the directory above `WSFAKE_DIR`), links followed: a call with one
+//! line that would makes none of its lines, says so and exits 97.
+//!
+//! With `WSFAKE_RECORD_SELF` set, a call's line ends in `\tself=<the path it was started
+//! by>`: two stand-ins of one name are told apart. With `WSFAKE_RECORD_ALL` set, each call
+//! also appends to `<name>.seen` its whole environment, sorted and escaped, and the names
+//! under the directory it would build in, as they are then. That is refused (exit 97), and
+//! nothing is written down, in a world whose programs inherit this machine's environment
+//! (`shared::FROM_NOTHING`) and where that directory is not inside its own world.
+//!
 //! After its rules (a call one of them answers is answered at once, never kept waiting) and
 //! before anything else it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
 //! interrupt), makes the file `ready` beside `WSFAKE_DIR`'s world (`work/ready`) and waits
@@ -106,6 +123,10 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+#[path = "shared.rs"]
+mod shared;
+use shared::{FROM_NOTHING, inside};
+
 fn main() -> ExitCode {
     let mut args = std::env::args();
     let me = PathBuf::from(args.next().unwrap_or_default());
@@ -120,6 +141,19 @@ fn main() -> ExitCode {
         eprintln!("{name} (stand-in): WSFAKE_DIR is not set");
         return ExitCode::from(99);
     };
+
+    let record_all = std::env::var_os("WSFAKE_RECORD_ALL").is_some();
+    if record_all && !dir.with_file_name(FROM_NOTHING).exists() {
+        eprintln!("{name} (stand-in): this environment is a machine's, and is not written down");
+        return ExitCode::from(97);
+    }
+    // Before anything is listed or written down, and whether or not there is a line to build:
+    // what lies in a directory outside is the machine's too.
+    let place = place();
+    if record_all && !dir.parent().is_some_and(|world| inside(world, &place)) {
+        eprintln!("{name} (stand-in): where it would build is not inside this world: not listed");
+        return ExitCode::from(97);
+    }
 
     let escape = std::env::var_os("WSFAKE_ESCAPE").is_some();
     let shown = |text: &str| -> String {
@@ -152,6 +186,9 @@ fn main() -> ExitCode {
         let here = std::env::current_dir().unwrap_or_default();
         line.push_str(&format!("\tcwd={}", shown(&here.display().to_string())));
     }
+    if std::env::var_os("WSFAKE_RECORD_SELF").is_some() {
+        line.push_str(&format!("\tself={}", shown(&me.display().to_string())));
+    }
     line.push('\n');
     let record = dir.join(format!("{name}.calls"));
     // Which call this is: the picker's answers are one per call, in order.
@@ -162,6 +199,16 @@ fn main() -> ExitCode {
         .open(&record);
     if let Ok(mut calls) = calls {
         let _ = calls.write_all(line.as_bytes());
+    }
+
+    if record_all {
+        append(dir.join(format!("{name}.seen")), &given(nth, &place));
+    }
+
+    let builds = std::fs::read_to_string(dir.join(format!("{name}.build"))).unwrap_or_default();
+    if let Err(why) = build(&dir, &builds, false) {
+        eprintln!("{name} (stand-in): {why}: nothing made");
+        return ExitCode::from(97);
     }
 
     if let Ok(tree) = std::fs::read_to_string(dir.join(format!("{name}.tree"))) {
@@ -296,6 +343,10 @@ fn main() -> ExitCode {
     if dir.join(format!("{name}.hold")).exists() {
         hold(&dir, &name);
     }
+    if let Err(why) = build(&dir, &builds, true) {
+        eprintln!("{name} (stand-in): {why}: nothing made");
+        return ExitCode::from(97);
+    }
 
     // As `mise exec` does: when `<name>.exec-env` exists, the program after the first `--`
     // is run with the words that follow it, in this process's environment changed as that
@@ -362,6 +413,132 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(_) => std::process::exit(code),
     }
+}
+
+/// The directory a call builds in: its `--project`, or the one it was started in.
+fn place() -> PathBuf {
+    let here = std::env::current_dir().unwrap_or_default();
+    let given: Vec<_> = std::env::args_os().collect();
+    match given.iter().position(|arg| arg == "--project") {
+        Some(at) => here.join(given.get(at + 1).cloned().unwrap_or_default()),
+        None => here,
+    }
+}
+
+/// What this call was given: its whole environment, and the names in `place`, where it would
+/// build (which the caller has found to be inside this world).
+fn given(nth: usize, place: &std::path::Path) -> String {
+    let one_line = |text: std::borrow::Cow<str>| {
+        text.replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    };
+    let mut lines: Vec<String> = std::env::vars_os()
+        .map(|(name, value)| {
+            let (name, value) = (name.to_string_lossy(), value.to_string_lossy());
+            format!("{}={}\n", one_line(name), one_line(value))
+        })
+        .collect();
+    lines.sort_unstable();
+    let mut names = Vec::new();
+    list(place, "", &mut names);
+    names.sort_unstable();
+    format!(
+        "-- call {}\n{}-- in {}\n{}",
+        nth + 1,
+        lines.concat(),
+        place.display().to_string().replace('\\', "/"),
+        names.concat()
+    )
+}
+
+/// The names under `dir`, a line each from `under` on, a directory's ending in `/`; no link
+/// is followed.
+fn list(dir: &std::path::Path, under: &str, into: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = format!("{under}{}", entry.file_name().to_string_lossy());
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            into.push(format!("{name}/\n"));
+            list(&entry.path(), &format!("{name}/"), into);
+        } else {
+            into.push(format!("{name}\n"));
+        }
+    }
+}
+
+/// Make the lines of a `.build` file that are for this call and for this moment (`late`: after
+/// the hold), or none of them. Before anything is made at all, the lines for later are looked
+/// at too.
+fn build(dir: &std::path::Path, lines: &str, late: bool) -> Result<(), String> {
+    let asked = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+    let world = dir.parent().ok_or("WSFAKE_DIR has no parent")?;
+    let place = place();
+    let me = std::env::current_exe().and_then(|me| me.canonicalize());
+    let me = me.map_err(|error| error.to_string())?;
+    // `path` under `base`: a plain relative path, and inside the world by where it leads.
+    let under = |base: &std::path::Path, path: &str| {
+        let at = base.join(path);
+        let plain = !path.is_empty()
+            && std::path::Path::new(path)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if plain && inside(world, &at) {
+            Ok(at)
+        } else {
+            Err(format!("{path} is not inside this world"))
+        }
+    };
+    let mut makes = Vec::new();
+    for line in lines.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [text, path, kind, source, when @ ..] = fields.as_slice() else {
+            return Err(format!("a line of {} fields", fields.len()));
+        };
+        let later = *when == ["late"];
+        if !asked.contains(text) || late && !later {
+            continue;
+        }
+        // (Of the whole path: so of the directory it is in, too.)
+        let at = under(&place, path)?;
+        let source = match *kind {
+            "file" => under(dir, source)?,
+            "exe" => me.clone(),
+            "link" if cfg!(unix) => under(world, source)?,
+            other => return Err(format!("no {other:?} here")),
+        };
+        if at.symlink_metadata().is_ok() {
+            return Err(format!("{path} is there already"));
+        }
+        if later == late {
+            makes.push((at, *kind, source));
+        }
+    }
+    for (at, kind, source) in makes {
+        make(&at, kind, &source).map_err(|error| format!("{}: {error}", at.display()))?;
+    }
+    Ok(())
+}
+
+/// One entry of a build, and the directories above it: always new, never through a link.
+#[cfg_attr(
+    not(unix),
+    expect(unused_variables, reason = "links and modes are Unix's")
+)]
+fn make(at: &std::path::Path, kind: &str, source: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(at.parent().unwrap_or(at))?;
+    #[cfg(unix)]
+    if kind == "link" {
+        return std::os::unix::fs::symlink(source, at);
+    }
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        new.mode(if kind == "exe" { 0o755 } else { 0o644 });
+    }
+    new.open(at)?.write_all(&std::fs::read(source)?)
 }
 
 /// Make what a `.tree` file lists under `target` (see the module's description).
@@ -462,30 +639,6 @@ fn hold(dir: &std::path::Path, name: &str) {
         "at its own limit"
     };
     let _ = std::fs::write(dir.join(format!("{name}.ended")), said);
-}
-
-/// Whether `path` is inside `world`, links followed: its nearest existing ancestor, with its
-/// links resolved, is under the world's own resolved path, and nothing after it climbs out.
-fn inside(world: &std::path::Path, path: &std::path::Path) -> bool {
-    let Ok(world) = world.canonicalize() else {
-        return false;
-    };
-    if path
-        .components()
-        .any(|part| part == std::path::Component::ParentDir)
-    {
-        return false;
-    }
-    let mut existing = path;
-    loop {
-        if let Ok(real) = existing.canonicalize() {
-            return real.starts_with(&world);
-        }
-        match existing.parent() {
-            Some(parent) => existing = parent,
-            None => return false,
-        }
-    }
 }
 
 fn make_tree(world: &std::path::Path, target: &std::path::Path, tree: &str) -> String {
