@@ -1,5 +1,8 @@
 """Whose permission rule is whose: section 6.5 of the phase 3 design as a model. Pure computation: it reads and writes no
-file and starts nothing. It is evidence for the design, not a test of ws; stage 3.1a's own tests repeat its cases in Rust.
+file and starts nothing.
+
+Design evidence, not production code and not a test of ws: nothing installs, imports or runs it, neither ws nor its tests nor CI. What it
+shows is about the rule, not about the program. Stage 3.1a writes its cases again in Rust, and reports those results by themselves.
 
 usage: python -I <this file> cases                                   every written-out case, right and with its fault
        python -I <this file> histories <count> <first seed> [fault]  generated histories; exit 1 when one is read wrongly

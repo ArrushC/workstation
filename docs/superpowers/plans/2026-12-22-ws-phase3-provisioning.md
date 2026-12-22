@@ -22,7 +22,7 @@ GitHub Actions.
 - No new dependency in any `Cargo.toml`. A Windows call that std lacks is declared by hand, as `core::owned` does.
 - **Size:** counted as section 12.2 says. The target is about 1,000 lines, and it is a budget for complexity: readability, error handling and
   tests are never cut for it. **The review at 1,300 is mandatory: the count is taken at every commit of 3.1a and 3.2a, and the work stops where it
-  reaches 1,300, however early.** The forecast (about 1,635) is not a budget. Besides that, a review is planned after stage 3.1a (R1). Each pull request states the running total.
+  reaches 1,300, however early.** The forecast (about 1,675) is not an approved budget. Besides that, a review is planned after stage 3.1a (R1). Each pull request states the running total.
 - A change to a release input (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain,
   `.cargo/config.toml`, `ws-release.yml`) carries a version bump. A change only under `crates/ws/tests` does not.
 - The two-step rule: no file on `main` calls a command that the pinned release does not have.
@@ -30,7 +30,7 @@ GitHub Actions.
 - `scripts/ws/ws.py`, its tests and `tests/ws/old_wrappers/` are not touched (stage 2.8b).
 - Never weaken `World::refuse_unless_isolated`, set `WS_BLESS*`, or change an accepted fixture or digest.
 - **No message, log, test name or evidence holds a permission rule or another value from a person's settings.** Numbers, list names, and a line and
-  column only. Test data is made up.
+  column only. Test data is made up. That holds for `question.json` above all: it is private on both systems, and nothing reads it to decide (6.5).
 - The versions below assume no other release in between. Otherwise read "the next version".
 - **A scratch home is not isolation for the environments.** The server launchers are written beside the node that
   mise names. Every run with real tools sets `MISE_DATA_DIR`, `MISE_CONFIG_DIR`, `MISE_STATE_DIR` and `MISE_CACHE_DIR` to
@@ -78,7 +78,7 @@ In this order. The stage numbers are the first draft's names and are kept.
 | 3.2c Environments: deletion | 1 | none | E8 | none |
 | 3.4 Assessment | 1 | none | A1 | read-only measurements |
 
-The decisions are given (section 12, 12.1 and 12.2 included), but for 12.4: this plan follows its option A. Option B would add to S3 and S4. What a stage still needs is the owner's word to begin it.
+The decisions are given (section 12, to 12.4). `ws` never reads the git history (12.4, option A). What a stage still needs is the owner's word to begin it.
 
 A stage is complete when: its tests pass in CI on both systems, an independent reviewer has read the pull request,
 the owner has approved the merge, and for a "switch" stage every host is accepted. The next stage does not
@@ -294,6 +294,9 @@ pub struct Folder { /* a `Held`, and the path for messages */ }
 impl Folder {
     /// On Unix the directory must belong to the user who runs this.
     pub fn open(path: &Path, links: Links) -> Result<Folder, String>;
+    /// `ws`'s own private directory (6.5): made 0700 or, on Windows, with a protected access list for the user, SYSTEM and Administrators *in the call that creates it*; one that is there is narrowed
+    /// through its handle. `replace` in it gives a file no access list of the old one, and checks through the open temporary file, before writing into it, that nobody else has access.
+    pub fn open_private(path: &Path) -> Result<Folder, String>;
     /// Reads at most `most` bytes: a longer file is `Other("too large")`.
     pub fn look(&self, name: &str, most: u64) -> std::io::Result<Found>;
     /// 6.4, steps 1 to 7. `at` is called at each `Stage` with the temporary file's name (tests look, or change the live file, there).
@@ -319,6 +322,11 @@ impl Folder {
     make one, a file symbolic link. `look` gives `Link` and `replace` with it gives an error. The target's bytes, mode and access list are the same afterwards.
   - `a_linked_directory_is_refused_or_followed` by `Links`; `someone_elses_directory_is_refused` (Unix; *in the module*, the expected owner is the seam). `a_large_file_is_not_read`: one byte over `most`.
   - `the_directory_is_held` (Unix): renamed away at `Stage::Made` and another put in its place: the write lands in the one opened, the new one is untouched, and `still_leads_to` is false. (Windows): the rename fails while it is held.
+  - `a_private_directory_is_private_from_its_creation`: *Unix:* under umask 0, the directory is 0700, and at `Stage::Made` the still empty file is 0600 and the user's. *Windows:* in a parent to which `icacls` has given `*S-1-1-0` (everyone) inheritable read access: at `Stage::Made` the empty file, and afterwards the file and the
+    directory, grant access to exactly three identities (compared by SID, not by name: names are translated), and the directory's list is marked protected. The control: a file made there by `std::fs::write` in an *ordinary* directory of that parent does grant it to everyone, so the case would see a miss.
+  - `a_private_directory_that_is_wider_is_narrowed`: 0755 (Unix), an added entry for everyone (Windows): narrowed. Windows: so are a file in it that inherited the entry and one that has it as its own; the list of each is read back. Another user's directory (Unix; the seam of `someone_elses_directory_is_refused`): refused.
+  - `a_wider_file_is_not_carried_over` (Windows): `question.json` with an added entry for everyone, then replaced: the new one has the three only.
+  - `what_cannot_be_private_is_not_written` *(in the module)*: the check is made to fail at `Stage::Made`: an error that names the path and no content, the temporary file removed and never written into.
   - `a_pipe_does_not_block` (Unix): a FIFO is `Other` within a second.
   - `the_access_list_is_kept` (Windows): a live file with an entry of its own, and one cut off from its directory's list, set with `icacls`: after `replace`, `icacls` prints the same lines. A file with only
     inherited entries still has only those. When the list cannot be set *(in the module)*, an error, and the live file untouched.
@@ -326,7 +334,7 @@ impl Folder {
     `a_change_while_waiting_is_seen`: the file is changed while the rename is being retried: `Changed`.
 - [ ] **Step 2:** `cargo test -p ws --test provision_folder`, `cargo test -p ws provision::folder`. Expected: FAIL to compile.
 - [ ] **Step 3: implement** with `openat`, `fstat`, `fchmod`, `linkat`, `renameat`, `unlinkat` (Unix); `CreateFileW` through std's `OpenOptionsExt`, `GetSecurityInfo`, `SetSecurityInfo` and
-  `MoveFileExW` with `MOVEFILE_WRITE_THROUGH` (Windows). After the rename the held directory is flushed on Unix. (No test shows either: a power cut can't be made here. The reviewer of the pull request looks for both.) On Unix a file is opened with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` and its type asked through the descriptor.
+  `MoveFileExW` with `MOVEFILE_WRITE_THROUGH` (Windows). The private directory: `CreateDirectoryW` with `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;<the user's SID>)` (`ConvertStringSecurityDescriptorToSecurityDescriptorW`; the SID from the process's token). After the rename the held directory is flushed on Unix. (No test shows either: a power cut can't be made here. The reviewer of the pull request looks for both.) On Unix a file is opened with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` and its type asked through the descriptor.
 - [ ] **Step 4:** the same command, on both systems. Expected: PASS. **Step 5: commit** `ws: replace exactly the file that was seen`.
 
 ### Task S3: the lock with a budget, and who owns a rule
@@ -346,22 +354,24 @@ pub fn take(path: &Path, budget: &mut Budget, watch: Option<&Watch>) -> Result<F
 
 // provision::rules
 pub const LISTS: [&str; 3] = ["allow", "ask", "deny"];
-pub struct Entry { pub ours: BTreeSet<String>, pub seen: BTreeSet<String>, pub settled: bool }
+/// A permission rule. No `Debug` and no `Display`: a message, an error or a panic that holds one does not compile. Its text comes out by one method, which `write_record` and the question file use.
+pub struct Rule(String);
+pub struct Entry { pub ours: BTreeSet<Rule>, pub seen: BTreeSet<Rule>, pub settled: bool }
 pub type Entries = BTreeMap<&'static str, Entry>;      // always all three of `LISTS`
 pub enum Decision { Keep, Drop, Adopt }                // the first two about the unclear rules, the third about those there before the record
-pub enum Unclear { Rules(Vec<String>), NotAList }       // for the question file; no `Debug`, so that no message prints one by accident
+pub enum Unclear { Rules(Vec<Rule>), NotAList }         // the rules are for the question file
 pub struct List {
-    pub rules: Option<Vec<String>>,                    // `None`: the list stays as the file has it
+    pub rules: Option<Vec<Rule>>,                      // `None`: the list stays as the file has it
     pub entry: Entry,                                  // what the record says of it from now on, also when it waits
     pub waits: Option<Unclear>,
     pub added: usize, pub removed: usize, pub kept: usize,
-    pub there: Vec<String>,                            // rules of the repository in the file that are not known to be ours
+    pub there: Vec<Rule>,                              // rules of the repository in the file that are not known to be ours
 }
 /// 6.5's rule for one list. `repo` is `None` where the repository does not name it.
-pub fn settle(repo: Option<&[String]>, live: Option<&Json>, entry: &Entry, decision: Option<Decision>) -> List;
+pub fn settle(repo: Option<&[Rule]>, live: Option<&Json>, entry: &Entry, decision: Option<Decision>) -> List;
 /// The entries of a run without a usable record. `trace`: `<state>/claude-settings/` was there before this run.
 pub fn begin(repo: &Lists, trace: bool) -> Entries;
-pub type Lists = BTreeMap<&'static str, Option<Vec<String>>>;    // the enforced layer's; always all three
+pub type Lists = BTreeMap<&'static str, Option<Vec<Rule>>>;    // the enforced layer's; always all three
 /// What a decision is about: 8 hex digits over the salt and, for each list, the repository's, and the list and the entry that an ordinary run would leave.
 pub fn state(salt: &[u8; 16], repo: &Lists, live: Option<&Json>, entries: &Entries) -> String;    // `live`: the file's `permissions`
 
@@ -391,6 +401,7 @@ impl Record { /** What counts for a settings file with this digest (6.5's table 
     state**; no rule of the person's was removed without `Drop`; each rule of ours that the repository dropped is gone, reported, or waits with its list. A second run writes nothing, without exception.
   - `the_written_out_cases`: the 24 of `docs/superpowers/acceptance/phase3-ownership-model.py`, under the names they have there (the four residual ones included, so that a change of the rule that closes or widens one is seen). They are there because the histories meet some of them seldom.
   - `the_wrong_forms_are_found`: the model lists ten and says which case finds which. For the pull request each is put into the Rust once, by hand, in the reviewer's or the author's own worktree, and the case that fails is noted. (A mutation of a pure function; nothing of the isolation is touched.)
+  - **The model is design evidence and no test of the program.** Nothing in `ws`, its tests or CI runs or reads it; the cases are written again in Rust, from section 6.5. The pull request and the evidence report these tests' results by themselves, and never add the model's numbers to them.
   - `the_record_holds_only_the_repositorys_rules`: in every history no text in the record is a rule that only the person had.
   - `lock.rs`: `only_waiting_uses_the_budget`, `the_budget_is_for_all_locks_together`, `a_link_at_the_lock_is_refused`, `the_refusal_says_which_and_how_long`, `an_interrupt_ends_the_wait`, `the_lock_file_is_never_written`.
 - [ ] **Step 2:** `cargo test -p ws --test provision_rules`, `cargo test -p ws provision::lock`. Expected: FAIL to compile.
@@ -450,15 +461,16 @@ pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and
   - `a_decision_meets_another_state`: for each row of 6.5's table: a rule added, removed or moved, the repository's lists changed, the record lost, damaged or an older one put back, *before* the command and, by the seam, *between its look and its rename*: `applied` is false, nothing of the decision is in the file or the record,
     everything else is merged, and the new state is another. A theme changed at the same two moments: applied. Two commands at once with the same state (two processes): one is applied, the other is not, or finds nothing left to decide.
   - `the_record_changed_during_a_run`: another one in its place before the settings are written: the attempt starts again from reading, and counts to the three. After them: that record is left as it is, the settings are merged, and a note says so.
-  - `the_question_file_says_what_is_asked`: after a conflict and after a first merge `question.json` (0600) has the state of the message and, for each list, exactly the unclear rules and the ones there before, told apart from the person's own; a second run does not write it; after a decision it holds what is still open, or nothing. One that cannot be written: said, the merge's status.
-    A changed or damaged one changes no result of a later run.
+  - `the_question_file_says_what_is_asked`: after a conflict and after a first merge `question.json` has its line about itself, the state of the message and, for each list, exactly the unclear rules and the ones there before, told apart from the person's own; a second run does not write it; after a decision it holds what is still open, or nothing. One that cannot be written: said, the merge's status.
+  - `the_question_file_decides_nothing`: the same run with the file as it was, missing, empty, damaged, with other rules and another state in it, and with a link or a directory at its name: the settings, the record, the decision carried out or not, and the exit status are the same each time; only the line about the file differs. The link's target is untouched.
+  - `what_ws_keeps_is_private`: the directory, the record, the question file and each kind of copy after a first run, a recovery, a conflict, a decision and an adoption, on both systems, looked at as in S2's cases. If the directory cannot be made private: exit 1, and the settings untouched.
   - `an_unreadable_permissions_loses_ours_and_says_so`: a rule of ours, then `permissions` as a text for one run, then repaired, then dropped by the repository: asked about, not removed.
   - `compare_writes_nothing`: for each state of the file and of the record: no file or directory made, no time, byte or mode changed, also with a state directory that does not exist, and while another process holds the lock. Its state is the one the next conflict message names.
   - `a_record_that_cannot_be_written_stops_the_run`: the settings untouched. `one_that_cannot_be_finished_does_not`: merged, a note, the status of the merge; the next run finishes it.
   - `a_conflict_leaves_its_list_and_nothing_else`: the list byte-equal as a value, the hooks merged, the numbers right.
   - `four_writers_leave_a_whole_file` (Linux and Windows): four processes (the test program started again, as `wsstore.rs` does) run the merge 50 times each while a fifth, which takes no lock, takes an enforced
     key out by an atomic write between them; the test counts at least 100 renames. A reader parses the file continuously: every read is a whole object. `Changing` is allowed here. (On Windows a read refused by sharing is retried.)
-  - `no_message_holds_a_value`: every case above runs with marker words in the rules, keys and values; no text in `Merged` or `Left` holds one. (S5 asks the same of the command's output.)
+  - `no_message_holds_a_value`: every case above runs with marker words in the rules, keys and values; no text in `Merged` or `Left` holds one, nor in the error of a record, copy or question file that cannot be written. (S5 asks the same of the command's output.)
 - [ ] **Step 2:** `cargo test -p ws --test provision_settings`. Expected: FAIL, `run` is not defined.
 - [ ] **Step 3: implement.** Lock (10 s); open `~/.claude`; look; read the record, or see that there is none and whether there is a trace, and work out what counts, once. The order in an attempt: **the state, if a decision was given: another one, and the decision is dropped**; settle and merge; copy if something is lost, or always in the cases of 6.6; the record, if the one on the disk is still the one read (what counts, and the pending step); `Folder::replace`; `still_leads_to`; the record without the step; the question file, if it is another. `Changed` starts the attempt again with a new look and the
   same entries; after the third what counted at the beginning is written back, without a pending step. Every file is written through `Folder::replace`. Seams are parameters of an inner `run_with`; there is no environment variable for them.
@@ -485,9 +497,10 @@ pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and
   - `the_words_of_success_do_not_promise_guards`: no output of a run that exits 0 holds "guard" or "active".
   - Through `World::command`: `the_command_merges_and_says_so_once` (one line naming the file; nothing printed when nothing changed and nothing is wrong); `a_failure_is_one_and_says_how_to_recover` (the empty file's message has the steps of 6.2);
     `a_conflict_is_four_and_names_the_three_ways_out` (with the state in the commands, which work as they are printed, and the question file's path); `the_same_decision_after_a_kill` (the settings were written: 4, and the message says that nothing waits); `a_decision_for_another_state_is_four_and_changes_nothing_it_was_about`; `the_first_merge_says_how_many_rules_were_there` and which of a first run and a recovery it was;
+    `the_advice_to_review_is_given`: the message with the command that restores a copy, the one of a first run and the one of a recovery each say that obsolete permission rules may have stayed, and where the README says what to do;
     `compare_speaks_in_numbers` (each line of 6.5's step 1, statuses 0, 1 and 4); `the_command_in_the_message_puts_the_copy_back` (started as it is printed, in the world); `no_output_holds_a_value` (marker words, for each status); `the_words` (2); `an_older_binary_refuses` (the checkout copy pins 9.9.9 and
     `WS_ASSUME_RELEASE=1`, because a development build never refuses: 1, file untouched).
-  - `no_python.rs`: a case for `claude-settings` in a world with the two layers, the three hook files (executable) and an empty managed directory: exit 0, nothing started.
+  - `no_python.rs`: a case for `claude-settings` in a world with the two layers, the three hook files (executable) and an empty managed directory: exit 0, nothing started, `git` included (12.4).
   - `tests/checkrepo.rs`: `a_tree_that_calls_the_merge_must_have_its_layers`: with a task that runs
     `ws claude-settings` in the template form, each breach of 4.4 (a missing layer, one that is a list, a name twice, an event that is not a list, a hook command of another form, a rule twice, a rule in two lists) is
     one finding; the good tree has none; the same layers in a tree that does not call the command
@@ -551,7 +564,8 @@ esac
     and `run = "true"`.
   - `bootstrap.ps1`: the function asks `mise -C $env:USERPROFILE where …`, starts `ws.exe claude-settings` with `$env:WS_REPO = $RepoPath` (put back afterwards), and keeps a non-zero status in `$script:ClaudeSettingsProblem`. One function says it again, called right before the script's last `exit 0` and right before the one of `if ($MaintenanceOnly)`. The merge's call stays where it is,
     for every kind of run.
-  - `README.md`: the settings paragraph (what is whose; a person's own rules stay; the exit statuses; what `ws` cannot see, 6.7), a section "When Claude's settings can't be merged" with the recovery of 6.2, the comparison and the three decisions of 6.5 with what a state is, and the restore of 6.6;
+  - `README.md`: the settings paragraph (what is whose; a person's own rules stay; the exit statuses; what `ws` cannot see, 6.7), a section "When Claude's settings can't be merged" with the recovery of 6.2, the comparison and the three decisions of 6.5 with what a state is, what `question.json` is and is not, and the restore of 6.6;
+    **a section "After restoring settings, bringing them from another host, or losing ws's record"** with 6.6's warning (obsolete rules can stay without a word) and its four steps, linked from each of the others;
     line 156 (`-MaintenanceOnly`) says that the merge needs mise and the pinned `ws`.
 - [ ] **Step 4:** run both again, `mise run lint`, and the gate of the pinned release on the tree (`ws check-repo .`).
   Expected: PASS; no findings.
@@ -570,14 +584,16 @@ No update is run to prepare a host, and nothing is done to make its lists equal 
   conflict that step 1 announced; a second update leaves the bytes and modification times of the file and the record as they are.
 - [ ] **Step 5: open conflicts.** A host with an unresolved permission conflict is not accepted, unless the owner accepts that one by name (host, list and number of rules). The person decides it, in their own terminal, from the question file. Nothing of that file goes into the evidence but its numbers.
 - [ ] **Step 6: adoption, at the owner's choice and on their approval for each host:** they see that host's numbers and state, and read the rules in its question file; `ws claude-settings --adopt-rules <state>`; the settings are byte-equal before and after, two more copies are there, and `--compare` counts none as "there before". Not adopting is a complete result too.
-- [ ] **Step 7: the guards themselves,** on each host: give each of the two guard scripts, started as Claude Code would start it (on Windows through Git Bash by its full path), one made-up input it must refuse and one it must pass, on standard input. Nothing it names exists. Record the
+- [ ] **Step 7: privacy, read-only,** on each host: the owner and the mode, or the access list by SID, of `<state>/claude-settings/`, the record, the question file and one copy: as 6.5 says. The update's output and the logs it wrote are searched, on the host, for each rule in the question file; only the number of hits is reported. It is 0, but for a rule that is an ordinary word (the name of a tool), whose hits are looked at one by one.
+  (On RHEL that includes the durable update log.)
+- [ ] **Step 8: the guards themselves,** on each host: give each of the two guard scripts, started as Claude Code would start it (on Windows through Git Bash by its full path), one made-up input it must refuse and one it must pass, on standard input. Nothing it names exists. Record the
   answers.
-- [ ] **Step 8: in a scratch home on each host,** with the released binary: an empty file, a malformed one, a link, a personal rule, a conflict, the three decisions, and one with a state that is no longer true. Compare with 6.2, 6.3 and 6.5.
-- [ ] **Step 9:** add to the evidence (`docs/superpowers/specs/2026-12-22-ws-phase3-evidence.md`, which holds the design's reviews and is continued by
+- [ ] **Step 9: in a scratch home on each host,** with the released binary: an empty file, a malformed one, a link, a personal rule, a conflict, the three decisions, one with a state that is no longer true, and an old settings file put back with a made-up rule that the record never saw: it stays, unreported, and the message says to review (case 4 as 6.5 describes it). Compare with 6.2, 6.3, 6.5 and 6.6.
+- [ ] **Step 10:** add to the evidence (`docs/superpowers/specs/2026-12-22-ws-phase3-evidence.md`, which holds the design's reviews and is continued by
   every stage, as phase 2's was; no private name, rule or value) and ask for acceptance.
 
 **Rollback of 3.1b:** copy `~/.claude/settings.json`, revert the pull request and update. The old scripts are still in the tree and read the same file, **but they remove a person's own permission rules at every update**, as they
-do today (section 11). So no host is updated after the revert before that copy is made. Before a second switch `<state>/claude-settings/permissions.json` is renamed on each host, by the owner or on their approval, and its directory left (section 11): that merge is then a recovery.
+do today (section 11). So no host is updated after the revert before that copy is made. Whoever puts a copy back reviews its permissions against the current `settings.enforced.json` (6.6). Before a second switch `<state>/claude-settings/permissions.json` is renamed on each host, by the owner or on their approval, and its directory left (section 11): that merge is then a recovery.
 
 ## Stage 3.1c: Claude settings, the deletion
 
@@ -996,5 +1012,5 @@ done) and `.claude/memory/project-ws-rust-migration.md`.
 | 12.1 | S5 (`disableAllHooks` is reported, and left) |
 | 12.2 | the count at every commit; R1 |
 | 12.3 | S3, S4, S5, S7; E7 for launcher conflicts |
-| 12.4 | open; option A needs no task |
+| 12.4 | S2 (the private directory), S3 (a rule cannot be printed), S4, S5, S6 (README), S7 |
 | 13 | no task: nothing of phases 4 to 6 is built here |

@@ -1,7 +1,7 @@
 # ws phase 3: evidence
 
 Design: `2026-12-22-ws-phase3-design.md`. Plan: `../plans/2026-12-22-ws-phase3-provisioning.md`. One section per step, in the order they
-happened. What was read, what was computed, what was tried in isolation and what ran on a host are kept apart. No private name, permission rule
+happened. What was read, what was computed, what was tried in isolation, what an implementation test showed and what ran on a host are kept apart. No private name, permission rule
 or value from a person's settings stands here.
 
 ## Design: reviews and the ownership model (2026-12-22, documents only)
@@ -60,7 +60,9 @@ Two points that the reviews had let pass were rejected by the owner on 2026-12-2
 
 A third point was a gap: `--keep-rules` and `--drop-rules` applied to whatever was in conflict when they ran, not to what the person had been shown.
 
-### The ownership rule as a model
+### The ownership rule as a model: design evidence, not a test of the program
+
+**There is no implementation yet.** The numbers below say something about the *rule* of section 6.5 and nothing about `ws`. The model is not production code: nothing installs, imports or runs it, neither `ws` nor its tests nor CI. The results of the Rust tests, when stage 3.1a has them, get a section of their own and are never added to these.
 
 `../acceptance/phase3-ownership-model.py`: pure computation, no file read or written, nothing started. It keeps what the rule cannot see (who put each rule there, and what a person was shown before they decided) beside what the rule sees.
 
@@ -111,7 +113,7 @@ Each finding was checked by the author: the histories by running them against th
 | # | Weight | Finding | What came of it |
 |---|---|---|---|
 | 1 | major | The person is told a number, and nothing tells the unclear rules from their own in the file. Both answers could then be wrong for good | A private question file (0600) beside the record names them; messages give its path and print none (6.5; plan, S4, S7) |
-| 2 | major | Case 4 was called unknowable, but the checkout's history has every list the repository ever had. Checked: 114 different rules, 10 of them dropped | The text now says so. **Whether `ws` reads that history is the owner's to decide** (12.4) |
+| 2 | major | Case 4 was called unknowable, but the checkout's history has every list the repository ever had. Checked: 114 different rules, 10 of them dropped | The text now says so. The owner decided the same day that `ws` does not read it (12.4, option A), with the recovery instructions of 6.6 as a condition |
 | 3 | minor | 6.6 promised a report for every dropped rule that comes back with a copy; one from before the record is not reported | Corrected, and in case 4 |
 | 4 | minor | After a revert and a second switch the record is older than the file, and a rule that came and went meanwhile stays unreported | The record is set aside by hand before a second switch: a recovery, which asks. A written-out case |
 | 5 | minor | Cases 3 and 4 were described more narrowly than they are: a file from another host; a rule the person had already claimed | Both rows widened |
@@ -127,3 +129,13 @@ copies ("One deviation"); a documentation page that was too large was saved by i
 **Not checked by it:** anything on RHEL or Windows, or any host's real numbers; whether Claude Code ever rewrites the text of a rule (its documentation does not say; one of ours would then look like the person's); the order of renames after a power cut.
 
 The corrections made after this review were checked by the author and the model, and read by nobody else.
+
+### The owner's decision on 12.4
+
+On 2026-12-22 the owner chose option A and set conditions; 12.4 lists them and where they are carried out. In working them in, two things came to light by reading:
+
+- `question.json` was called "0600, like the copies". On Windows that promised nothing: `core::fs::private_dir` and the `PRIVATE` mode have no effect there, so everything `ws` keeps has only the access the profile gives. The private directory of 6.5 is new for that reason, and adds about 40 lines to the forecast. Its calls were read in Microsoft's documentation
+  ("DACL for a New Object", `CreateDirectoryW`, "Security Descriptors for New Objects") and not tried.
+- What phases 1 and 2 keep on Windows is in the same position. That is outside this phase and is written down in section 15.
+
+No broad review was made of these last amendments, by the owner's word. The author read the difference once more as a whole.
