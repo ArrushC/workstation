@@ -11547,8 +11547,13 @@ the scripts. RHEL's originals are on the host, in `ws-update-028a-262-20261221`.
   operating-system sandbox. In RHEL's formal run the host's real `fzf` was started, in a scratch world.
 - On Windows the current functions are read, not run, against the real binary.
 - CI's binary is built from `main`'s source, not the released file.
-- The suite still assumes no `fzf`, `glow` or `bat` in the system directories, so `mise run lint` and
-  the pre-commit hook can fail on RHEL for that reason (inferred from the same tests; not run there).
+- Two tests of the suite assume no `fzf`, `glow` or `bat` in the system directories, so the suite
+  fails on RHEL where it is given a binary (`WS_BIN`), as the acceptance gives it.
+  - **Correction (2026-12-22):** this section first said that `mise run lint` and the pre-commit hook
+    could fail on RHEL for the same reason. That was inferred, and wrong. The two tests need
+    `WS_BIN`, which neither sets, so they are skipped there. `scripts/test-ws.sh`, run from RHEL's
+    live checkout as lint runs it, passes (98 tests, 42 skipped; the whole lint was not run there).
+    That checkout has no pre-commit hook installed.
 - A legacy POSIX wrapper's temporary file (accepted by the owner earlier) is unchanged.
 
 **A separate follow-up, not part of this stage:** Nushell's `ws` on Windows and the Recycle Bin
