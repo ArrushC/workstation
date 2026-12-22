@@ -29,6 +29,9 @@
   block): `bash scripts/test-mise-install.sh` (PASS), then on a real host `mise doctor`
   (activated + shims_on_path yes) and `zsh -c 'command -v node'` resolving to the mise shim. A
   second `mise bootstrap --yes` is a fast no-op.
+- `scripts/test-gen-tool-memory.sh` (in lint): the generated tool list against small inputs in scratch checkouts:
+  the bytes and mode around the block, `--check`, each refusal (also through the editing hook), and this
+  checkout's own list, byte for byte. By hand: `scripts/gen-tool-memory.sh --check`.
 - Locks: never hand-edit. Regenerate from outside the checkout for the changed tools, then fold any
   `.mise/locks/` into `locks/` as `normalize_lock_sidecars` in `scripts/bump-versions.sh` does:
   `L=$(mktemp -d); ln -s ~/.config/mise "$L/mise"`, then

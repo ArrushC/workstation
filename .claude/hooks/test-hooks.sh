@@ -214,9 +214,10 @@ ok "dotfiles-tree config.toml (helix) -> silent, not mise config" empty
 # worktree: an edit in a SECOND checkout must regenerate THAT checkout's
 # memory file even when CLAUDE_PROJECT_DIR points at this (main) one.
 WT="$(mktemp -d)"
-mkdir -p "$WT/scripts" "$WT/dotfiles/claude"
+mkdir -p "$WT/scripts" "$WT/dotfiles/claude" "$WT/environments/lsp"
 cp "$ROOT/scripts/gen-tool-memory.sh" "$WT/scripts/"
 cp "$ROOT/config.toml" "$ROOT/config.linux.toml" "$ROOT/config.windows.toml" "$WT/"
+cp "$ROOT/environments/lsp/package.json" "$WT/environments/lsp/"
 printf 'x\n<!-- TOOLS:START -->\nstale\n<!-- TOOLS:END -->\n' >"$WT/dotfiles/claude/CLAUDE.md"
 OUT="$(printf '%s' "$(j --arg f "$WT/config.toml" '{tool_name:"Edit",tool_input:{file_path:$f}}')" | CLAUDE_PROJECT_DIR="$ROOT" bash "$RH/sync-tool-memory.sh" 2>/dev/null)"
 ok "worktree edit -> commit nudge" has 'commit'

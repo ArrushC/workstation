@@ -160,8 +160,8 @@ pin_bumper_handles() {
 }
 
 # pin_vars_reachable — every config.toml [vars] *_version pin is reported by
-# tasks/check-updates (as UPPER_CASE), bumped by scripts/bump-versions.sh (by name)
-# and listed by scripts/gen-tool-memory.sh.
+# tasks/check-updates (as UPPER_CASE) and bumped by scripts/bump-versions.sh (by name).
+# scripts/gen-tool-memory.sh lists every such key by itself.
 pin_vars_reachable() {
   local key missing="" n=0
   while read -r key; do
@@ -169,12 +169,11 @@ pin_vars_reachable() {
     n=$((n + 1))
     grep -q "$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')" tasks/check-updates || missing="$missing $key(tasks/check-updates)"
     grep -q "$key" scripts/bump-versions.sh || missing="$missing $key(bump-versions.sh)"
-    grep -q "$key" scripts/gen-tool-memory.sh || missing="$missing $key(gen-tool-memory.sh)"
   done < <("$PY" -c 'import tomllib
 for k in tomllib.load(open("config.toml","rb")).get("vars",{}):
     print(k) if k.endswith("_version") else None')
   if [ "$n" -eq 0 ]; then missing=" <none found>"; fi
-  if [ "$n" -gt 0 ] && [ -z "$missing" ]; then ok "all $n [vars] *_version pin(s) reach check-updates, bump-versions and gen-tool-memory"; else bad "[vars] pin(s) not covered:$missing"; fi
+  if [ "$n" -gt 0 ] && [ -z "$missing" ]; then ok "all $n [vars] *_version pin(s) reach check-updates and bump-versions"; else bad "[vars] pin(s) not covered:$missing"; fi
 }
 
 check_pins() {
@@ -456,25 +455,14 @@ check_sentinels() {
 
 check_tools_block() {
   hdr "machine-memory TOOLS block in sync"
-  local mem="dotfiles/claude/CLAUDE.md" tmp
-  if [ ! -f "$mem" ]; then
-    bad "missing: $mem"
-    return
-  fi
+  local out
   need_py "TOOLS block drift check" || return
-  tmp="$(mktemp)"
-  cp "$mem" "$tmp"
-  if MEMFILE="$tmp" scripts/gen-tool-memory.sh >/dev/null 2>&1; then
-    if diff -q "$mem" "$tmp" >/dev/null; then
-      ok "TOOLS block matches gen-tool-memory.sh output"
-    else
-      bad "TOOLS block stale — run: scripts/gen-tool-memory.sh"
-      diff "$mem" "$tmp" | sed 's/^/       /' | head -30
-    fi
+  if out="$(MEMFILE="" scripts/gen-tool-memory.sh --check 2>&1)"; then
+    ok "TOOLS block matches gen-tool-memory.sh output"
   else
-    bad "gen-tool-memory.sh failed against a temp copy"
+    bad "TOOLS block stale, or an input of it refused:"
+    printf '%s\n' "$out" | sed 's/^/       /'
   fi
-  rm -f "$tmp"
 }
 
 check_mise_config_files() {
@@ -1336,9 +1324,9 @@ check_bootstrap() {
 # The hook and pin-table self-tests run on every lint. git exports GIT_INDEX_FILE /
 # GIT_DIR / GIT_WORK_TREE to its hooks; the tests make temp repos, so unset them.
 check_self_tests() {
-  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws-suites.sh, scripts/test-ws-bench.sh, scripts/test-ws.sh)"
+  hdr "self-tests (.claude/hooks/test-hooks.sh, scripts/test-check-pins.sh, scripts/lib/test-verify-binary.sh, scripts/test-term-fallback.sh, scripts/test-shell-marks.sh, scripts/test-editing-keys.sh, scripts/test-wezterm-sshconfig.sh, scripts/test-lint-root.sh, scripts/test-bump-lock-retry.sh, scripts/test-gen-tool-memory.sh, scripts/test-ci-scope.sh, scripts/test-kiri.sh, scripts/test-docker-engine.sh, scripts/test-clipboard.sh, scripts/test-hx-build.sh, scripts/test-claude-settings-merge.sh, scripts/test-trail-install-record.sh, scripts/test-ws-pin.sh, scripts/test-upgrade-matrix.sh, scripts/test-ws-suites.sh, scripts/test-ws-bench.sh, scripts/test-ws.sh)"
   local out t
-  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws-suites.sh scripts/test-ws-bench.sh scripts/test-ws.sh; do
+  for t in .claude/hooks/test-hooks.sh "scripts/test-check-pins.sh --no-self" scripts/lib/test-verify-binary.sh scripts/test-term-fallback.sh scripts/test-shell-marks.sh scripts/test-editing-keys.sh scripts/test-wezterm-sshconfig.sh scripts/test-lint-root.sh scripts/test-bump-lock-retry.sh scripts/test-gen-tool-memory.sh scripts/test-ci-scope.sh scripts/test-kiri.sh scripts/test-docker-engine.sh scripts/test-clipboard.sh scripts/test-hx-build.sh scripts/test-claude-settings-merge.sh scripts/test-trail-install-record.sh scripts/test-ws-pin.sh scripts/test-upgrade-matrix.sh scripts/test-ws-suites.sh scripts/test-ws-bench.sh scripts/test-ws.sh; do
     if [ "${t%% *}" = .claude/hooks/test-hooks.sh ] && ! command -v jq >/dev/null 2>&1; then
       note "jq missing — test-hooks.sh skipped (it builds its inputs with jq)"
       continue
