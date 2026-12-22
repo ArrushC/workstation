@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+# The system's own directories, the end of every test's PATH (Scratch).
+SYSTEM_PATH = ("/usr/bin", "/bin")
 TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parent.parent
 WS = REPO / "scripts" / "ws"
@@ -124,7 +126,7 @@ class Scratch(unittest.TestCase):
         (self.root / "run").mkdir(mode=0o700)
         env = {"HOME": str(self.home), "WS_REPO": str(self.repo), "WS_STATE_DIR": str(self.state),
                "WS_CONFIG_DIR": str(self.root / "cfg"), "NO_COLOR": "1", "WS_NONINTERACTIVE": "1",
-               "PATH": os.pathsep.join((str(self.bin), "/usr/bin", "/bin")), "WS_SHELL": "zsh",
+               "PATH": os.pathsep.join((str(self.bin), *SYSTEM_PATH)), "WS_SHELL": "zsh",
                "XDG_RUNTIME_DIR": str(self.root / "run")}
         self._env = mock.patch.dict(os.environ, env)
         self._env.start()
@@ -150,6 +152,21 @@ class Scratch(unittest.TestCase):
         link.unlink(missing_ok=True)
         link.symlink_to(target)
         return link
+
+    def only(self, *names: str) -> Path:
+        """From here on, PATH is one new directory that holds these programs and nothing else,
+        for a case that needs a program to be absent: a host may have it in the system's
+        directories (fzf, glow and bat are distribution packages), and a stand-in that fails is
+        a program that is there. Each name is this test's own from `bin` (a fake, a stand-in or
+        one linked by `real`), else the system's; one that is nowhere fails the test."""
+        links = [(name, shutil.which(name, path=os.pathsep.join((str(self.bin), *SYSTEM_PATH)))) for name in names]
+        missing = [name for name, found in links if not found]
+        assert not missing, f"not installed, and this case needs them: {missing}"
+        closed = Path(tempfile.mkdtemp(prefix="only-", dir=self.root))
+        for name, found in links:
+            (closed / name).symlink_to(str(found))
+        os.environ["PATH"] = str(closed)
+        return closed
 
     # --- files -------------------------------------------------------------------
 

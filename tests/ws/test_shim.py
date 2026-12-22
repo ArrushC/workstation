@@ -427,6 +427,24 @@ class Shim(Scratch):
             self.assertEqual(os.getcwd(), was_in)
             self.assertFalse(inner.root.exists())
 
+    def test_a_path_of_only_some_programs_holds_nothing_else(self) -> None:
+        # A unit test of helpers.Scratch.only: a program not named is absent (no file of that
+        # name, not a stand-in that fails), though this world has a stand-in for it and the
+        # system's directories may have the program; what is named is this test's own first,
+        # else the system's; a name that is nowhere fails, and PATH stays as it was.
+        mine = self.fake("mise", "echo mine")
+        before = os.environ["PATH"]
+        with self.assertRaisesRegex(AssertionError, "no-such-program"):
+            self.only("mise", "no-such-program")
+        self.assertEqual(os.environ["PATH"], before)
+        closed = self.only("mise", "sh")
+        self.assertEqual(os.environ["PATH"], str(closed))
+        self.assertEqual(sorted(p.name for p in closed.iterdir()), ["mise", "sh"])
+        self.assertEqual((closed / "mise").readlink(), mine)
+        for tool in TOOLS:
+            self.assertEqual(shutil.which(tool), str(closed / "mise") if tool == "mise" else None, tool)
+        self.assertTrue((self.bin / "fzf").exists(), "the stand-ins themselves are left where they were")
+
     def test_a_setup_that_fails_leaves_nothing_to_the_tests_after_it(self) -> None:
         # Scratch registers each undoing as it makes the step, so a setUp that fails after it
         # (a subclass's, here) leaves no patched environment, no working directory and no

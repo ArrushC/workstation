@@ -4,7 +4,8 @@ from the reconcile list, and Esc leaves everything as it was. Skipped without fz
 
 Keys are only ever sent to a ws (and the fzf it starts) that works on a scratch home,
 checkout, state, configuration, working directory and temporary directory, with a PATH
-that holds the test's stand-ins, this fzf and the system's own directories: no mise, editor,
+that holds the test's stand-ins, this fzf and the system's own directories (a case that needs a
+program to be absent has only the programs it names, Scratch.only): no mise, editor,
 multiplexer or other tool of the machine's can be started by a pick. A session is ended by
 this process (the pty is closed and the program killed), never by typing into it.
 (The owner's rule, 2026-12-08; CLAUDE.md, "Interactive tests never touch a live home".)"""
@@ -25,7 +26,7 @@ import termios
 import time
 import unittest
 
-from helpers import GIT, WS_CMD, Scratch, default_signals, needs_binary
+from helpers import GIT, SYSTEM_PATH, WS_CMD, Scratch, default_signals, needs_binary
 
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]|\r")
 
@@ -486,12 +487,14 @@ esac''')
         t.send(b"\r")
         self.assertEqual(t.wait(), 0)
         self.assertEqual(self.edits.read_text().splitlines(), [str(self.repo / "config.local.toml")])
+        self.a_document_is_shown_by_the_pager()
+
+    def a_document_is_shown_by_the_pager(self) -> None:
         # The document is shown by the first viewer found (glow, bat), else by the pager, less.
-        # This is the pager's case: the two viewers' stand-ins are taken away for it, and
-        # neither is anywhere else on this test's PATH (none of less's settings is inherited:
-        # helpers.UNSET).
-        for viewer in ("glow", "bat"):
-            (self.bin / viewer).unlink()
+        # This is the pager's case: PATH holds the pager, the picker and what the mise stand-in
+        # needs, so neither viewer is on it, whatever the host has installed (none of less's
+        # settings is inherited: helpers.UNSET).
+        self.only("mise", "bash", "fzf", "less")
         self.assertEqual([shutil.which(viewer) for viewer in ("glow", "bat")], [None, None],
                          "a viewer of the machine's would show the document")
         t = self.pick("read the", "readme")
@@ -572,11 +575,36 @@ esac''')
         listed = subprocess.run([*WS_CMD, "local", "edits"], capture_output=True, text=True, cwd=self.cwd)
         self.assertEqual((listed.returncode, listed.stderr), (0, ""))
         self.assertRegex(listed.stdout, r"^change  Record local edits +mise -C .* dot add --changed 'two words'\n$")
-        (self.bin / "fzf").unlink()
+        self.without_fzf_the_actions_are_listed()
+
+    def without_fzf_the_actions_are_listed(self) -> None:
+        # At a terminal, with no fzf on PATH whatever the host has installed: only the mise
+        # stand-in and the shell it is written in.
+        self.only("mise", "bash")
+        self.assertIsNone(shutil.which("fzf"), "the machine's fzf would open the picker")
         t = self.tty("local", "edits")
         t.expect(r"change  Record local edits")
         self.assertEqual(t.wait(), 0)
         self.assertNotIn("dot add", self.ran())
+
+    def test_a_program_the_host_has_installed_cannot_reach_the_cases_that_need_it_absent(self) -> None:
+        # A host with fzf, glow and bat in its system directories (RHEL 8 with those packages,
+        # 2026-12-21: both cases failed there), made here as one more directory on PATH whose
+        # programs record a start. Taking away the stand-ins alone leaves the host's to be found;
+        # the two cases find none and start none.
+        host, started = self.root / "host", self.root / "host.calls"
+        for name in ("fzf", "glow", "bat"):
+            self.write(host / name, f'#!/bin/sh\necho "{name} $*" >>"{started}"\nexit 0\n', 0o755)
+        beside = os.pathsep.join((str(self.bin), str(host), *SYSTEM_PATH))
+        for case, needed_absent in ((self.a_document_is_shown_by_the_pager, ("glow", "bat")),
+                                    (self.without_fzf_the_actions_are_listed, ("fzf",))):
+            with self.subTest(case=case.__name__):
+                os.environ["PATH"] = beside
+                for name in needed_absent:
+                    (self.bin / name).unlink()
+                    self.assertEqual(shutil.which(name), str(host / name), "the host's program is in reach")
+                case()
+                self.assertFalse(started.exists(), started.read_text() if started.exists() else "")
 
     def test_health_offers_the_repair_of_a_row_and_asks(self) -> None:
         t = self.tty("health")
