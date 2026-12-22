@@ -385,6 +385,35 @@ fn a_stand_in_that_starts_programs_is_refused() {
     }
 }
 
+/// And it can be told to copy a file to wherever a variable says (`.copy`). No provisioning
+/// case needs that, so it is not to be had here either; other worlds have it as they did.
+#[test]
+fn a_stand_in_that_copies_is_refused() {
+    let copies = |world: &World| {
+        world.write("fake/rows.tsv", "a row\n");
+        world.write("fake/mise.copy", "WS_HEALTH_ROWS\trows.tsv\n");
+    };
+    let world = World::provisioning("prov-copy", "a", &|_| {});
+    // The variable leads nowhere else: it is the copying itself that is refused.
+    let to = world.root.join("tmp").join("rows");
+    let mut command = world.program_command(&world.stand_in("mise"), &["run", "health"]);
+    command.env("WS_HEALTH_ROWS", &to);
+    world.refuse_unless_isolated(&command);
+    copies(&world);
+    refused("a copy", "fake/mise.copy is not looked at", || {
+        world.run(command);
+    });
+    nothing_started(&world);
+    assert!(!to.exists());
+    // The control: in a world of another kind it is taken, and copies.
+    let world = World::build("copy-other-kind", "a", &copies);
+    let to = world.root.join("tmp").join("rows");
+    let mut command = world.program_command(&world.stand_in("mise"), &["run", "health"]);
+    command.env("WS_HEALTH_ROWS", &to);
+    assert_eq!(world.run(command).code, 0);
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "a row\n");
+}
+
 /// The runtimes are files of the world, not links to the stand-in this tree was built with:
 /// what is written beside one, or into it, stays in the world, also when its path is
 /// resolved first.
@@ -1292,6 +1321,12 @@ fn a_stand_in_records_what_it_was_given() {
     assert!(environment.contains("GIVEN=a\\tb\n"), "a value is one line");
     // Nowhere in what the test sees, and in no file of the world.
     assert!(!format!("{seen:?}").contains(SENTINEL_VALUE));
+    assert_eq!(files_with(&world, SENTINEL_VALUE), Vec::<PathBuf>::new());
+}
+
+/// The files of this world that hold `text`.
+fn files_with(world: &World, text: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
     let mut files = 0;
     let mut dirs = vec![world.root.clone()];
     while let Some(dir) = dirs.pop() {
@@ -1302,12 +1337,183 @@ fn a_stand_in_records_what_it_was_given() {
             } else if kind.is_file() {
                 files += 1;
                 let held = std::fs::read(entry.path()).unwrap();
-                let value = SENTINEL_VALUE.as_bytes();
-                assert!(!held.windows(value.len()).any(|part| part == value));
+                if held.windows(text.len()).any(|part| part == text.as_bytes()) {
+                    found.push(entry.path());
+                }
             }
         }
     }
     assert!(files > 20, "only {files} files were looked at");
+    found
+}
+
+/// A name in a directory outside, which no record and no message may show.
+const PRIVATE: &str = "private-name-7b31e0";
+
+/// All that is under `dir`: each name, when it was changed, and what a file holds.
+fn everything(dir: &Path) -> Vec<(PathBuf, std::time::SystemTime, Vec<u8>)> {
+    let mut all = vec![(
+        dir.to_path_buf(),
+        dir.metadata().unwrap().modified().unwrap(),
+        vec![],
+    )];
+    for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+        if entry.file_type().unwrap().is_dir() {
+            all.extend(everything(&entry.path()));
+        } else {
+            let changed = entry.metadata().unwrap().modified().unwrap();
+            all.push((entry.path(), changed, std::fs::read(entry.path()).unwrap()));
+        }
+    }
+    all.sort_unstable();
+    all
+}
+
+/// Say that `dir` was last read a day before now, for `was_listed` to tell.
+#[cfg(unix)]
+fn as_if_never_listed(dir: &Path) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    let times = std::fs::FileTimes::new().set_accessed(then);
+    std::fs::File::open(dir).unwrap().set_times(times).unwrap();
+}
+
+/// Whether `dir` has been listed since `as_if_never_listed`.
+#[cfg(unix)]
+fn was_listed(dir: &Path) -> bool {
+    let read = dir.metadata().unwrap().accessed().unwrap();
+    read.elapsed().is_ok_and(|ago| ago.as_secs() < 24 * 3600)
+}
+
+/// Where a stand-in would list a directory outside its world for the record of what it was
+/// given, it looks at the place first: it lists nothing, writes nothing down and says so. So
+/// too when it has nothing to build, or nothing for this call.
+#[test]
+fn a_stand_in_never_lists_outside_its_world() {
+    let outside = Outside::new("listed");
+    let below = outside.root.join(PRIVATE);
+    std::fs::create_dir(&below).unwrap();
+    std::fs::write(below.join(format!("{PRIVATE}.txt")), "").unwrap();
+    let before = everything(&outside.root);
+    let name = outside.root.file_name().unwrap();
+    // The control: that a directory was listed can be told here (not where a file system is
+    // mounted without access times).
+    #[cfg(unix)]
+    let can_tell = {
+        as_if_never_listed(&outside.root);
+        let never = !was_listed(&outside.root);
+        everything(&outside.root);
+        never && was_listed(&outside.root)
+    };
+
+    let project = |at: &Path| vec!["--project".to_string(), at.display().to_string()];
+    type Way<'a> = (&'a str, &'a dyn Fn(&World, &mut Command));
+    let ways: [Way; 4] = [
+        ("a project outside", &|_, command| {
+            command.args(project(&outside.root));
+        }),
+        ("a project through ..", &|world, command| {
+            let up = world.root.join("home").join("..").join("..").join(name);
+            assert!(up.join(PRIVATE).exists(), "the path does lead there");
+            command.args(project(&up));
+        }),
+        ("a project that is a link", &|world, command| {
+            let link = world.root.join("led-out");
+            link_directory(&link, &outside.root);
+            command.args(project(&link));
+        }),
+        ("started outside", &|_, command| {
+            command.current_dir(&outside.root);
+        }),
+    ];
+    let builds = [
+        ("nothing to build", None),
+        ("nothing for this call", Some("other\tmade\tfile\tentry\n")),
+        ("something for this call", Some("sync\tmade\tfile\tentry\n")),
+    ];
+    let mut wrong = Vec::new();
+    for (what, way) in ways {
+        for (which, build) in builds {
+            let world = building("list-outside", build.unwrap_or_default());
+            if build.is_none() {
+                std::fs::remove_file(world.root.join("fake/uv.build")).unwrap();
+            }
+            // (Past the world's own check, as above: this is what the stand-in does by itself.)
+            let mut command = world.program_command(&world.stand_in("uv"), &["sync"]);
+            command
+                .env("WSFAKE_RECORD_ALL", "1")
+                .current_dir(world.root.join("project"));
+            way(&world, &mut command);
+            #[cfg(unix)]
+            as_if_never_listed(&outside.root);
+            let output = command.output().unwrap();
+            #[cfg(unix)]
+            let listed = can_tell && was_listed(&outside.root);
+            #[cfg(not(unix))]
+            let listed = false;
+            let said = String::from_utf8_lossy(&output.stderr);
+            let shown = String::from_utf8_lossy(&output.stdout).contains(PRIVATE);
+            for (held, claim) in [
+                (!listed, "nothing outside is listed"),
+                (output.status.code() == Some(97), "it is refused"),
+                (said.contains("not inside this world"), "it says why"),
+                (!shown && !said.contains(PRIVATE), "no name is said"),
+                (
+                    !world.root.join("fake/uv.seen").exists(),
+                    "no record is made",
+                ),
+                (
+                    files_with(&world, PRIVATE).is_empty(),
+                    "no name is written down",
+                ),
+                (
+                    everything(&outside.root) == before,
+                    "nothing outside is changed",
+                ),
+            ] {
+                if !held {
+                    wrong.push(format!("{what}, {which}: not so: {claim}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // What is recorded in the world is what it was: another project than the directory it was
+    // started in, one that is not there yet, and one with a link in it, which is named and not
+    // followed.
+    let world = building("list-inside", "");
+    world.write("elsewhere/there/file", "");
+    let mut asked = [
+        ("elsewhere", ""),
+        ("not-made-yet", ""),
+        ("project", "led-out\n"),
+    ]
+    .map(|(at, link)| {
+        let at = world.root.join(at);
+        let args = ["sync", "--project", at.to_str().unwrap()];
+        let mut command = world.program_command(&world.stand_in("uv"), &args);
+        command.env("WSFAKE_RECORD_ALL", "1");
+        (command, at, link)
+    });
+    link_directory(&world.root.join("project/led-out"), &outside.root);
+    for (nth, (command, at, link)) in asked.iter_mut().enumerate() {
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let record = std::fs::read_to_string(world.root.join("fake/uv.seen")).unwrap();
+        let of_this = record
+            .split_once(&format!("-- call {}\n", nth + 1))
+            .unwrap()
+            .1;
+        let place = format!("-- in {}\n", at.display()).replace('\\', "/");
+        let expected = if nth == 0 {
+            "there/\nthere/file\n"
+        } else {
+            *link
+        };
+        assert_eq!(of_this.split_once(&place).unwrap().1, expected);
+    }
+    assert_eq!(files_with(&world, PRIVATE), Vec::<PathBuf>::new());
+    assert_eq!(everything(&outside.root), before);
 }
 
 /// Where a program is given this process's environment, a stand-in does not write all of it

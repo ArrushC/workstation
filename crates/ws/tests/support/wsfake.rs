@@ -42,8 +42,9 @@
 //! With `WSFAKE_RECORD_SELF` set, a call's line ends in `\tself=<the path it was started
 //! by>`: two stand-ins of one name are told apart. With `WSFAKE_RECORD_ALL` set, each call
 //! also appends to `<name>.seen` its whole environment, sorted and escaped, and the names
-//! under the directory it would build in, as they are then. That is refused (exit 97) in a
-//! world whose programs inherit this machine's environment (`shared::FROM_NOTHING`).
+//! under the directory it would build in, as they are then. That is refused (exit 97), and
+//! nothing is written down, in a world whose programs inherit this machine's environment
+//! (`shared::FROM_NOTHING`) and where that directory is not inside its own world.
 //!
 //! After its rules (a call one of them answers is answered at once, never kept waiting) and
 //! before anything else it answers, on Windows, when `<name>.deaf` exists: it ignores Ctrl-C (a console's
@@ -146,6 +147,13 @@ fn main() -> ExitCode {
         eprintln!("{name} (stand-in): this environment is a machine's, and is not written down");
         return ExitCode::from(97);
     }
+    // Before anything is listed or written down, and whether or not there is a line to build:
+    // what lies in a directory outside is the machine's too.
+    let place = place();
+    if record_all && !dir.parent().is_some_and(|world| inside(world, &place)) {
+        eprintln!("{name} (stand-in): where it would build is not inside this world: not listed");
+        return ExitCode::from(97);
+    }
 
     let escape = std::env::var_os("WSFAKE_ESCAPE").is_some();
     let shown = |text: &str| -> String {
@@ -194,7 +202,7 @@ fn main() -> ExitCode {
     }
 
     if record_all {
-        append(dir.join(format!("{name}.seen")), &given(nth));
+        append(dir.join(format!("{name}.seen")), &given(nth, &place));
     }
 
     let builds = std::fs::read_to_string(dir.join(format!("{name}.build"))).unwrap_or_default();
@@ -417,8 +425,9 @@ fn place() -> PathBuf {
     }
 }
 
-/// What this call was given: its whole environment, and the names where it would build.
-fn given(nth: usize) -> String {
+/// What this call was given: its whole environment, and the names in `place`, where it would
+/// build (which the caller has found to be inside this world).
+fn given(nth: usize, place: &std::path::Path) -> String {
     let one_line = |text: std::borrow::Cow<str>| {
         text.replace('\\', "\\\\")
             .replace('\t', "\\t")
@@ -432,9 +441,8 @@ fn given(nth: usize) -> String {
         })
         .collect();
     lines.sort_unstable();
-    let place = place();
     let mut names = Vec::new();
-    list(&place, "", &mut names);
+    list(place, "", &mut names);
     names.sort_unstable();
     format!(
         "-- call {}\n{}-- in {}\n{}",

@@ -52,9 +52,9 @@ const ADMITTED: &str = "fake/admitted-programs";
 /// The name the interpreter of an old script is admitted under.
 const INTERPRETER: &str = "(interpreter)";
 
-/// The files that have a stand-in start programs, or write where its arguments say. None of
-/// that is looked at here, and no case needs it.
-const LOOSE: &[&str] = &["spawn", "exec-env", "pick", "between", "export"];
+/// The files that have a stand-in start programs, or write where its arguments or a variable
+/// say. None of that is looked at here, and no case needs it.
+const LOOSE: &[&str] = &["spawn", "exec-env", "pick", "between", "export", "copy"];
 
 /// Never run for real, whatever a link to them is called.
 const NEVER: &[&str] = &[
