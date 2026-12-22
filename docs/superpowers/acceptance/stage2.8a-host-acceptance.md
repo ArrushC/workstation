@@ -281,6 +281,14 @@ really absent, not replaced by a stand-in that fails.
 | the Python suite, the 4 `RealMise` tests included | Windows (its script does not run it) | the same `ws-ci` run, on Linux; the Windows script has checks of its own for the notice and the binary |
 | the current PowerShell and Nushell functions, run against the real binary | Windows (read there, not run) | in part: the PowerShell and Nushell functions against the binary in the same `ws-ci` run, on Linux; the PowerShell one on Windows in `windows-http`, with an argument recorder in the binary's place. That job last ran, and passed, on #261's head `e8faaffe`; nothing it reads has changed since. No job runs these functions on Windows against the binary |
 
+## Accepted by the owner (2026-12-22)
+
+The owner gave stage 2.8a final acceptance at `2026-12-22T08:50:24.021Z`, on these agent-operated
+results as they are recorded: the first RHEL run a FAIL, the masked run supplementary, the unmasked
+repeat with no failure. The exclusions above were accepted as not verified on a host, the partial
+coverage of the current Windows functions included. The compatibility period and the conditions for
+stage 2.8b are in the phase 2 evidence.
+
 ## Findings
 
 All three were fixed in #262 (tests only). They are kept here as found.

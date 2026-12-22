@@ -11640,6 +11640,34 @@ with nothing skipped:
 `SHA256SUMS` `d2ef17e4…`). The first one is unchanged and still verifies. RHEL's originals are on the
 host, in `ws-update-028a-264-20261222`.
 
-**Open.** This awaits the owner's final acceptance. The 14-day compatibility period has not started:
-its start is recorded only after that. Stage 2.8b is not authorised, and does not begin by itself
-when the period ends.
+### Stage 2.8a accepted by the owner; the compatibility period (2026-12-22)
+
+"I grant final acceptance of Stage 2.8a and approve merging PR #263." This is the owner's approval of
+an **agent-operated** host acceptance: an agent ran the checks and the owner accepted their record.
+
+| | UTC |
+|---|---|
+| Acceptance received: the 14-day compatibility period starts | `2026-12-22T08:50:24.021Z` |
+| Earliest time at which stage 2.8b is eligible (14 complete days later) | `2027-01-05T08:50:24.021Z` |
+
+The start is the time the session's own record gives the owner's message.
+
+**What was accepted:** the results as recorded above, none of them relabelled. RHEL's first formal run
+stays a FAIL. The masked run stays supplementary. RHEL's unmasked repeat on `d6b599eb` is its formal
+result with no failure (verdict INCOMPLETE: 87 passed, 0 failed, 3 not verified). WSL's and Windows'
+results are those of 2026-12-21, on `ff627c38`.
+
+**What the owner accepted as not verified on a host.** None of these is a host pass:
+- the 4 `RealMise` tests, on every host (`ws-ci` runs them);
+- on RHEL, 8 PowerShell tests and Nushell's suite (`ws-ci` runs them; WSL's formal run had both);
+- on Windows, the current PowerShell and Nushell functions run against the real binary. There they were
+  read, not run, and CI's coverage is **partial**: against the binary on Linux only, and on Windows
+  PowerShell only, with an argument recorder in the binary's place.
+
+**Until stage 2.8b:**
+- `scripts/ws/ws.py`, the notice, stays as it is, with `old_wrappers/` and the notice's tests.
+- Stage 2.8b needs both: the 14 complete days, **and** the owner's explicit authorisation. The end of
+  the period starts nothing. No deletion is automatic, no migration is scheduled, and production does
+  not change for it.
+- Production stays on ws 0.2.0. Nushell's `ws` and the Recycle Bin on Windows stays a separate
+  follow-up.
