@@ -3566,7 +3566,7 @@ the assessment for phase 2 is accepted.
 ## 14. Not in phase 2
 
 Health checks themselves (phase 5). `tool-env.py`, the Claude settings merge and the tool
-inventory (phase 3). Bootstrap and update (phase 4). Performance work beyond the port: the
+inventory (phase 3; since 2026-12-22 its generator is repaired there and moves in phase 6). Bootstrap and update (phase 4). Performance work beyond the port: the
 measurements say the remaining time is in starting mise and, on Windows, in starting
 processes, and neither is addressed here. No change to the shell wrappers, the hooks, the
 gate's contracts or the release process.

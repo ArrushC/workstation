@@ -1,7 +1,7 @@
 # ws in Rust: design and phase plan
 
-Date: 2026-12-04. Status: approved; phase 0 complete (see
-`2026-12-04-ws-phase0-evidence.md`). Phase 1 awaits the owner's approval.
+Date: 2026-12-04. Status: approved; phases 0 to 2 complete (stage 2.8b deferred), phase 3 in design
+(section 14; `2026-12-22-ws-phase2-assessment.md`).
 
 ## 1. Intent
 
@@ -75,7 +75,7 @@ The measure of success is a repository that is simpler to change, not the amount
 Cargo.toml            workspace
 Cargo.lock            committed
 crates/ws/            the released program (bin + lib modules)
-crates/wsdev/         maintenance: lint, later the bumper; never released
+crates/wsdev/         maintenance: lint, later the tool-list generator and the bumper; never released
 ```
 
 `crates/ws` modules, by responsibility: `cli`, `core` (paths, processes, atomic files, locks,
@@ -98,7 +98,7 @@ runtime, no TUI framework, no HTTP client (mise and the launchers download).
 | mise | Tool versions, locks, installs (including `ws`), dnf and winget batches, `/etc` files, dotfile deployment, services, hooks, tasks. |
 | `ws` | Everything after mise exists: host config, sudo decision, miserc, disk check, calling `mise bootstrap`, login shell, update and handover, dotfile baseline/backup/reconcile/apply, workspaces, palette, health, dependency environments, Claude settings merge, Windows terminal launcher files. |
 | Native tasks and scripts | dnf/sudo steps, vcpkg, fonts, terminfo, herdr-core, Kiri, Windows font registration, Herdr app, WezTerm nightly, `nu-init.nu`. `ws` runs them through mise's hooks as today. |
-| `wsdev` | Repository checks, later the version bumper. |
+| `wsdev` | Repository checks, later the tool-list generator and the version bumper. |
 
 ### 5.3 How ws is found
 
@@ -128,7 +128,10 @@ mise per call, and nothing depends on the current directory or a project's mise 
   happened, and must not be decided by an older release the pointer still is. They take the
   pinned binary's path from mise each time (`mise where`), installing that one tool first
   when it is absent.
-  This is the path on a first bootstrap too, before a pointer exists.
+  This is the path on a first bootstrap too, before a pointer exists. Amended 2026-12-22 (phase
+  3): a task that runs only after the tools phase may name the pinned binary with mise's own
+  template instead, `{{ tools["github:ArrushC/workstation"].path }}`; the dotfile hooks, the
+  activation and scripts with other work to do keep `mise where`.
 - **An old binary cannot be used silently.** Between a pull and the end of provisioning the
   pointer still names the old version; every repo-processing command compares its own version
   with the checkout's pin and refuses if it is older (section 7), and `ws update` hands over.
@@ -559,14 +562,18 @@ Each phase is one or more PRs, leaves `main` working, and names what it deletes.
 | 0 | Distribution spike (below) | owner actions | nothing |
 | 1 | Foundation; real `check-repo` and its CI gate; the active pointer; baseline hooks, fail closed (5.4); `ws update` as a pass-through (8.5); then dotfile core (status, apply, reconcile, backups); wrappers call the binary, which forwards unported commands to `ws.py` | 0 | Python baseline hooks, "no python3 yet" paths |
 | 2 | Rest of the CLI: palette, help, completion, open, resume, runs, bench, backup, services, debug | 1 | `scripts/ws/`, the forwarding, the 3.6 rules |
-| 3 | Dependency environments, Claude settings merge, tool-memory block | 1 | `tool-env.py`, merge wrappers and jq filter |
+| 3 | Dependency environments, Claude settings merge; the tool-list generator repaired in place (amended 2026-12-22) | 1 | `tool-env.py`, merge wrappers and jq filter |
 | 4 | Bootstrap and update: `ws bootstrap`, `ws update` with 8.1 to 8.4, launchers reduced, Windows launcher files, asymmetries resolved the Linux way | 1, 3 | duplicated policy in both launchers, `bootstrap-fn.sh`; `tasks/update` and `update.ps1` shrink to "install the pinned ws, run `ws update`" |
 | 5 | Health on both OSes | 1 | `tasks/health` |
-| 6 | `wsdev lint` for structured checks; zsh/bash common file | 2, 4 | the bash checks it replaces, parity checks made moot |
+| 6 | `wsdev lint` for structured checks; the tool-list generator (amended 2026-12-22, from phase 3); zsh/bash common file | 2, 4 | the bash checks it replaces, parity checks made moot, `gen-tool-memory.sh` |
 | 7 | Version bumper in `wsdev` | 6 | `bump-versions.sh` |
 | 8 | README split, `CLAUDE.md`, memory | all | superseded docs |
 
 The forwarding in phase 1 is the one temporary mechanism; it is deleted in phase 2.
+
+**Amended 2026-12-22 (the owner's decisions on phase 3).** The generator of the tool list in `dotfiles/claude/CLAUDE.md`
+is repository maintenance, which 5.2 gives to `wsdev`; it moves with the lint in phase 6, and phase 3 only repairs
+the script. Phase 3's design is `2026-12-22-ws-phase3-design.md`.
 
 **Existing hosts crossing a phase.** Today's `tasks/update` pulls and then re-runs the pulled
 copy of itself, so that file and `update.ps1` stay for good as the task entry: a few lines that
