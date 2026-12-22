@@ -160,6 +160,21 @@ fn never(path: &Path) -> bool {
         || path.components().any(|part| part.as_os_str() == "shims")
 }
 
+/// The files a stand-in's `.rules` name in their fields `nth`, each with the text it is for.
+fn rules(path: &Path, nth: &[usize]) -> Vec<(String, String)> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .flat_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            nth.iter()
+                .filter_map(|nth| Some((fields[0].to_string(), fields.get(*nth)?.to_string())))
+                .filter(|(_, file)| !file.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// The Pythons that may be asked their version: the one `named`, by its path, else those on
 /// `path`, in its order. Never a shim of mise's: that one would start mise.
 pub fn pythons(named: Option<OsString>, path: &OsStr) -> Vec<PathBuf> {
@@ -458,6 +473,16 @@ impl World {
     /// of a variable but its name is said: what it holds may be the machine's.
     pub(super) fn not_closed(&self, command: &Command) -> Vec<String> {
         let mut wrong = Vec::new();
+        // First what is read here itself: through a link that leads out, nothing is.
+        let fake = self.root.join("fake");
+        if self.holds(&fake) {
+            self.links_out(&fake, &mut wrong);
+        } else {
+            wrong.push("fake leads out of the world".to_string());
+        }
+        if !wrong.is_empty() {
+            return wrong;
+        }
         let given: Vec<(OsString, Option<OsString>)> = command
             .get_envs()
             .map(|(name, value)| (name.to_os_string(), value.map(OsStr::to_os_string)))
@@ -534,10 +559,7 @@ impl World {
                 self.programs_in(&dir, &mut wrong);
             }
         }
-        for entry in std::fs::read_dir(self.root.join("fake"))
-            .into_iter()
-            .flatten()
-        {
+        for entry in std::fs::read_dir(&fake).into_iter().flatten() {
             let path = entry.unwrap().path();
             let kind = path.extension().unwrap_or_default();
             if LOOSE.iter().any(|loose| kind == *loose) {
@@ -545,6 +567,17 @@ impl World {
                     "{} is not looked at, so it is not to be had here",
                     self.named(&path)
                 ));
+            }
+            // What a stand-in answers by its rules, and says to stderr with it.
+            if kind == "rules" {
+                for (text, file) in rules(&path, &[1, 3]) {
+                    if !self.holds(&fake.join(file)) {
+                        wrong.push(format!(
+                            "the answer of {} to {text:?} is read outside the world",
+                            self.named(&path)
+                        ));
+                    }
+                }
             }
         }
         self.runtimes_are_stand_ins(&mut wrong);
@@ -606,32 +639,21 @@ impl World {
     /// link); to anything else, a path in the world.
     fn runtimes_are_stand_ins(&self, wrong: &mut Vec<String>) {
         let fake = self.root.join("fake");
-        let rules = std::fs::read_to_string(fake.join("mise.rules")).unwrap_or_default();
-        // The files a rule names: what is printed, and what goes to stderr.
-        let mut answers: Vec<(&str, &str)> = rules
-            .lines()
-            .flat_map(|line| {
-                let fields: Vec<&str> = line.split('\t').collect();
-                [1, 3].map(|nth| Some((fields[0], *fields.get(nth)?)))
-            })
-            .flatten()
-            .collect();
+        let mut answers = rules(&fake.join("mise.rules"), &[1]);
         // What it prints when no rule is for the question.
-        answers.push(("", "mise.stdout"));
+        answers.push((String::new(), "mise.stdout".to_string()));
         let home = self.home().display().to_string();
-        for (text, file) in answers.into_iter().filter(|(_, file)| !file.is_empty()) {
+        for (text, file) in answers {
             let asked = text.contains("which")
                 || NEVER
                     .iter()
                     .chain(&["python", "python3"])
-                    .any(|tool| format!("-C {home} which {tool}").contains(text));
-            if !self.holds(&fake.join(file)) {
-                wrong.push(format!(
-                    "mise's answer to {text:?} is read outside the world"
-                ));
+                    .any(|tool| format!("-C {home} which {tool}").contains(&text));
+            // (Refused already, for any stand-in.)
+            if !self.holds(&fake.join(&file)) {
                 continue;
             }
-            let answer = match std::fs::read(fake.join(file)) {
+            let answer = match std::fs::read(fake.join(&file)) {
                 Ok(bytes) => bytes,
                 Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
                 Err(_) => {

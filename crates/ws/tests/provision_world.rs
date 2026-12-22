@@ -88,8 +88,8 @@ fn link_directory(link: &Path, target: &Path) {
 }
 
 /// What `make` was refused with, which must say `because`: several checks look at the same
-/// command, and a refusal by another one would show nothing. `make` builds a command line and
-/// starts nothing.
+/// command, and a refusal by another one would show nothing. `make` builds a command line;
+/// where it would start it too, the refusal comes first.
 #[track_caller]
 fn refused(what: &str, because: &str, make: impl FnOnce()) -> String {
     let said = match catch_unwind(AssertUnwindSafe(make)) {
@@ -330,24 +330,44 @@ fn an_answer_of_mise_in_another_form_is_looked_at_too() {
     // not there yet.
     let place = "is read outside the world";
     let later = outside.root.join("later").display().to_string();
-    for (what, rule, because) in [
+    for (what, tool, rule, because) in [
         (
             "climbs",
+            "mise",
             "ls --json\tlisted\t0".to_string(),
             "mise would answer",
         ),
-        ("a full path", format!("ls --json\t{later}\t0"), place),
+        (
+            "a full path",
+            "mise",
+            format!("ls --json\t{later}\t0"),
+            place,
+        ),
         (
             "through ..",
+            "mise",
             format!("ls --json\t../../{name}/later\t0"),
             place,
         ),
-        ("to stderr", format!("ls --json\t\t0\t{later}"), place),
+        (
+            "to stderr",
+            "mise",
+            format!("ls --json\t\t0\t{later}"),
+            place,
+        ),
+        // Any stand-in's, not only mise's.
+        ("of uv", "uv", format!("sync\t{later}\t0"), place),
+        (
+            "of uv to stderr",
+            "uv",
+            format!("sync\t\t1\t{later}"),
+            place,
+        ),
     ] {
         let world = World::provisioning("prov-answer-place", "a", &|world| {
-            let rules = world.root.join("fake/mise.rules");
-            let rules = std::fs::read_to_string(rules).unwrap();
-            world.write("fake/mise.rules", &format!("{rules}{rule}\n"));
+            let file = format!("fake/{tool}.rules");
+            let rules = std::fs::read_to_string(world.root.join(&file)).unwrap_or_default();
+            world.write(&file, &format!("{rules}{rule}\n"));
             world.write("fake/listed", &format!("../../../../{name}/node\n"));
         });
         refused(what, because, || {
@@ -361,6 +381,12 @@ fn an_answer_of_mise_in_another_form_is_looked_at_too() {
     refused("a directory", "cannot be read", || {
         world.command("zsh", &["tool-env"]);
     });
+    // The control: a mise that has no such runtime, and says so in words.
+    let world = World::provisioning("prov-answer-none", "a", &|world| {
+        world.write("fake/mise.rules", "which node\t\t1\tno-node\n");
+        world.write("fake/no-node", "mise ERROR node is not a mise bin\n");
+    });
+    world.command("zsh", &["tool-env"]);
     outside.untouched();
 }
 
@@ -874,7 +900,9 @@ fn a_world_of_another_kind_inherits_as_it_did() {
     let path = path.unwrap().1.unwrap().to_os_string();
     let mut whole = vec![world.root.join("bin")];
     whole.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), whole);
+    // (Not shown where it differs: it is the machine's.)
+    let same = std::env::split_paths(&path).eq(whole);
+    assert!(same, "PATH is not what it was");
 }
 
 /// What a program cannot do without on Windows is there, and has this machine's value.
@@ -1326,6 +1354,8 @@ fn a_stand_in_records_what_it_was_given() {
 
 /// The files of this world that hold `text`.
 fn files_with(world: &World, text: &str) -> Vec<PathBuf> {
+    // (The stand-ins by themselves are most of what is in a world.)
+    let stand_in = std::fs::read(worlds::FAKE).unwrap();
     let mut found = Vec::new();
     let mut files = 0;
     let mut dirs = vec![world.root.clone()];
@@ -1337,7 +1367,8 @@ fn files_with(world: &World, text: &str) -> Vec<PathBuf> {
             } else if kind.is_file() {
                 files += 1;
                 let held = std::fs::read(entry.path()).unwrap();
-                if held.windows(text.len()).any(|part| part == text.as_bytes()) {
+                let holds = |text: &[u8]| held.windows(text.len()).any(|part| part == text);
+                if held != stand_in && holds(text.as_bytes()) {
                     found.push(entry.path());
                 }
             }
@@ -1384,6 +1415,41 @@ fn was_listed(dir: &Path) -> bool {
     read.elapsed().is_ok_and(|ago| ago.as_secs() < 24 * 3600)
 }
 
+/// What the check itself goes by (`fake`) is read only where it is the world's own: through a
+/// link that leads out it would list, and say, what is there.
+#[test]
+fn what_the_check_reads_is_in_the_world() {
+    let outside = Outside::new("told");
+    std::fs::write(outside.root.join(format!("{PRIVATE}.pick")), "").unwrap();
+    std::fs::write(
+        outside.root.join("rules"),
+        format!("{PRIVATE}\t/{PRIVATE}\t0\n"),
+    )
+    .unwrap();
+    let before = everything(&outside.root);
+    let world = World::provisioning("prov-told", "a", &|_| {});
+    let command = world.command("zsh", &["tool-env"]);
+    let fake = world.root.join("fake");
+    #[cfg(unix)]
+    {
+        let rules = fake.join("mise.rules");
+        std::fs::remove_file(&rules).unwrap();
+        std::os::unix::fs::symlink(outside.root.join("rules"), &rules).unwrap();
+        let because = "fake/mise.rules leads out of the world";
+        let said = refused("the rules", because, || {
+            world.refuse_unless_isolated(&command);
+        });
+        assert!(!said.contains(PRIVATE), "{said}");
+    }
+    std::fs::rename(&fake, world.root.join("fake-before")).unwrap();
+    link_directory(&fake, &outside.root);
+    let said = refused("the directory", "fake leads out of the world", || {
+        world.refuse_unless_isolated(&command);
+    });
+    assert!(!said.contains(PRIVATE), "{said}");
+    assert_eq!(everything(&outside.root), before);
+}
+
 /// Where a stand-in would list a directory outside its world for the record of what it was
 /// given, it looks at the place first: it lists nothing, writes nothing down and says so. So
 /// too when it has nothing to build, or nothing for this call.
@@ -1395,8 +1461,9 @@ fn a_stand_in_never_lists_outside_its_world() {
     std::fs::write(below.join(format!("{PRIVATE}.txt")), "").unwrap();
     let before = everything(&outside.root);
     let name = outside.root.file_name().unwrap();
-    // The control: that a directory was listed can be told here (not where a file system is
-    // mounted without access times).
+    // The control: that a directory was listed can be told here. (Not on Windows, nor where a
+    // file system keeps no access times: there only what is said and written down is looked
+    // at.)
     #[cfg(unix)]
     let can_tell = {
         as_if_never_listed(&outside.root);
@@ -1404,6 +1471,12 @@ fn a_stand_in_never_lists_outside_its_world() {
         everything(&outside.root);
         never && was_listed(&outside.root)
     };
+    #[cfg(unix)]
+    if !can_tell {
+        let why = "no access times in the temporary directory: whether a directory was listed";
+        assert!(std::env::var_os("CI").is_none(), "{why} must be told in CI");
+        eprintln!("skipped: {why}");
+    }
 
     let project = |at: &Path| vec!["--project".to_string(), at.display().to_string()];
     type Way<'a> = (&'a str, &'a dyn Fn(&World, &mut Command));
