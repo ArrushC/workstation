@@ -11548,7 +11548,8 @@ the scripts. RHEL's originals are on the host, in `ws-update-028a-262-20261221`.
 - On Windows the current functions are read, not run, against the real binary.
 - CI's binary is built from `main`'s source, not the released file.
 - Two tests of the suite assume no `fzf`, `glow` or `bat` in the system directories, so the suite
-  fails on RHEL where it is given a binary (`WS_BIN`), as the acceptance gives it.
+  fails on RHEL where it is given a binary (`WS_BIN`), as the acceptance gives it. (Fixed in #264,
+  below.)
   - **Correction (2026-12-22):** this section first said that `mise run lint` and the pre-commit hook
     could fail on RHEL for the same reason. That was inferred, and wrong. The two tests need
     `WS_BIN`, which neither sets, so they are skipped there. `scripts/test-ws.sh`, run from RHEL's
@@ -11558,6 +11559,86 @@ the scripts. RHEL's originals are on the host, in `ws-update-028a-262-20261221`.
 
 **A separate follow-up, not part of this stage:** Nushell's `ws` on Windows and the Recycle Bin
 ("Seen, not changed", above). Production behaviour is unchanged.
+
+### #264: the two tests closed off from the host; RHEL's formal acceptance repeated (2026-12-22)
+
+The results above are kept as recorded: RHEL's first formal run is a FAIL, and the masked run is
+supplementary.
+
+**The owner's decision:** the WSL and Windows results and the diagnosis accepted; final acceptance
+withheld. The test fault was to be fixed first, in a tests-only PR, then RHEL's formal acceptance
+repeated with no masking, no mount namespace and no change to the host's packages.
+
+**The cause.** Two `NativePalette` tests take a stand-in away and expect no such program to be left:
+`fzf` in one, `glow` and `bat` in the other. But the suite's scratch `PATH` ends in `/usr/bin:/bin`,
+where RHEL has all three. The tests relied on the host not having them. `ws` did as it should: it used
+the programs it found.
+
+**#264** (three files: `tests/ws/helpers.py`, `test_fzf.py`, `test_shim.py`):
+- **The fix:** `Scratch.only` makes the whole `PATH` one new directory with links to only the named
+  programs. What is not named is really absent. No assertion was weakened and no skip added.
+- **New tests:** one repeats both cases with recording `fzf`, `glow` and `bat` installed on the host's
+  part of the `PATH`; the other holds `Scratch.only` itself.
+- **Before and after:** on a scratch stand-in for the host, `ff627c38` fails exactly the two tests and
+  the branch passes. On RHEL, from a scratch copy, the branch passed with nothing masked. Three
+  mutations fail as they should.
+- **Review:** an independent review found no blocking defect. It did find that a case could pass
+  without its stand-in having started; fixed in the second commit, and its second pass had no findings.
+- **CI:** the first Ubuntu run on `795adaf8` stopped on an HTTP 502 while downloading a released
+  binary, before the Python suite. That job alone was run again on the same commit, and passed.
+
+**Merged** at the approved head `795adaf8` as `d6b599eb` (parents `ff627c38` and `795adaf8`):
+- **Tree:** `main`'s tree is the approved head's (`b912ae24…`). Exactly the three files differ from
+  `ff627c38`.
+- **Release inputs** since the pin (`131dec61`): none changed. The pin is 0.2.0; no release was made.
+- **CI on `d6b599eb`,** before any host was touched: `ws-ci` and `ws-compat` passed (`ws-ci`: 100 tests
+  and Nushell's 59, nothing skipped). `lint` succeeded without repeating its jobs. That is its rule for
+  a merge whose tree already passed as its pull request, and it was so for #261 and #262 too. The full
+  `invariants` job passed on `795adaf8`.
+
+**The three checkouts were fast-forwarded** as for #262, one at a time, with the same scripts (only the
+commits, the file list and the directory names changed), tried first on scratch clones. Each preflight
+equalled the host's last verified state, but for `origin/main`.
+
+| | WSL | RHEL | Windows |
+|---|---|---|---|
+| When (2026-12-22) | 08:34:57Z to 08:34:59Z | 08:35:21Z to 08:35:24Z, detached | 08:35:53Z to 08:35:59Z |
+| Log | `ac95ed82…` | `700e36ac…`, kept on the host | `95dbe6ce…` |
+| Caches kept | 49 | 30 | 19 |
+| Untracked and ignored files, by size, time and content | same (55) | same (33) | same (21) |
+| Local changes | the two, unchanged | the Winc file, `fbee8b5c…` | none |
+| State, configuration, pointer, binary | same | same | records, backup count and binary the same |
+| Post check | as after #262, but for the commit | the same | byte-identical to #262's |
+
+**RHEL's formal acceptance, repeated on `d6b599eb`** (started 08:36:19Z), the script unmodified
+(`de5d30c2…`):
+
+| Run | Result |
+|---|---|
+| Formal, 2026-12-21, on `ff627c38` | **FAIL**: 86 passed, 1 failed, 1 not verified |
+| Supplementary, 2026-12-21, three programs masked | 87 passed, 0 failed, 3 not verified |
+| Formal, 2026-12-22, on `d6b599eb`, nothing masked | 87 passed, **0 failed**, 3 not verified |
+
+- **Conditions:** the host's own mount namespace; its real `fzf`, `glow` and `bat` in `/usr/bin`, the
+  same before and after; a short scratch path, as the procedure requires.
+- **The suite:** 100 tests, 88 passed, 12 skipped, none failed.
+- **Production:** unchanged by the script's fingerprints and by the preflight.
+- **WSL and Windows** keep their results of 2026-12-21, on `ff627c38`. They were not repeated, as the
+  owner decided.
+
+**Not verified on a host, and not counted as host passes.** `ws-ci` on `d6b599eb` ran the first two,
+with nothing skipped:
+- the 4 `RealMise` tests: left out on purpose, on every host;
+- on RHEL, 8 PowerShell tests and Nushell's suite: neither program is installed there. WSL's formal run
+  had both.
+- on Windows, the current PowerShell and Nushell functions are read, not run against the binary. CI
+  covers this in part: against the binary on Linux (`ws-ci`), and on Windows with an argument recorder
+  in the binary's place, PowerShell only (`windows-http`, last run on `e8faaffe`; nothing it reads has
+  changed since).
+
+**Raw records** are in a second private directory on WSL (`ws-028a-acceptance-evidence-20261222`, its
+`SHA256SUMS` `d2ef17e4…`). The first one is unchanged and still verifies. RHEL's originals are on the
+host, in `ws-update-028a-264-20261222`.
 
 **Open.** This awaits the owner's final acceptance. The 14-day compatibility period has not started:
 its start is recorded only after that. Stage 2.8b is not authorised, and does not begin by itself

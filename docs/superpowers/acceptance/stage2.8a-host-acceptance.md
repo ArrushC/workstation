@@ -62,9 +62,9 @@ env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/bash accept-28a-linux.sh \
   longer path scrolls it. The script refuses a longer one before it makes anything.
 - The script stops, starting nothing, if `/usr/bin` or `/bin` holds a `mise` or `wpy`. The suite
   would find it there.
-- Two tests of `test_fzf.NativePalette` also need `/usr/bin` and `/bin` to hold no `fzf`, `glow` or
-  `bat`. The script does not check this: on a host with those packages the suite fails there (see
-  "Results on the hosts").
+- **Before #264,** two tests of `test_fzf.NativePalette` also needed `/usr/bin` and `/bin` to hold no
+  `fzf`, `glow` or `bat`. The script did not check this, and the suite failed on a host with those
+  packages (see "Results on the hosts"). From #264 (`d6b599eb`) it does not matter what the host has.
 
 ### Windows
 
@@ -207,7 +207,9 @@ as before. No other check changed.
 
 ## Results on the hosts (2026-12-21)
 
-`main` at `ff627c38` on each host; the binary the deployed 0.2.0.
+`main` at `ff627c38` on each host; the binary the deployed 0.2.0. These results are kept as they were
+recorded. RHEL's formal acceptance was repeated the next day, after a fix to the tests: see "RHEL 8
+repeated" below.
 
 | Host | Formal result | Detail |
 |---|---|---|
@@ -237,6 +239,47 @@ cause. The production record is the same from before the first run to after the 
 
 CI runs the binary built from `main`'s source, which is the release's (no release input changed), not
 the released file.
+
+## RHEL 8 repeated (2026-12-22)
+
+The owner accepted the diagnosis, not the supplementary run as a substitute: the test fault was to be
+fixed first, and the formal run repeated with nothing masked.
+
+**The fix, #264** (`d6b599eb`; three files under `tests/ws`). Each of the two tests now runs with a
+`PATH` of one new directory, holding links to only the programs that case needs. A program left out is
+really absent, not replaced by a stand-in that fails.
+
+**The repeat** used the same script, byte for byte (`de5d30c2…`), started the same way, on `main` at
+`d6b599eb`:
+
+| Host | Formal result | Detail |
+|---|---|---|
+| RHEL 8 | 87 passed, **0 failed**, 3 not verified (the script's verdict: INCOMPLETE) | the suite 100 tests, 88 passed, 12 skipped; the notice on 3.14.8 and 3.6.8, 15 each; wrappers 48 of 48; 69 actions |
+
+- **Nothing was masked.** The script's own process was in the host's original mount namespace. Before
+  and after the run, `/usr/bin/fzf` (0.58.0), `glow` (3.1.0) and `bat` (0.24.0) were the packages'
+  files with nothing mounted over them; `rpm -V` reported no change, and the list of installed packages
+  was the same.
+- **The two tests ran.** The 12 skips have two reasons only, "PowerShell not installed" (8) and "mise
+  not installed" (4).
+- **Three not verified, not one:** nothing more was left out than before. The suite prints its skip
+  reasons only when it passes, so the first run could not count them.
+- **Every other line** of the result is the first formal run's, but for the commit.
+- **Production** is unchanged: the script's fingerprints, and the read-only preflight, are identical
+  before and after.
+- **WSL and Windows were not repeated** (the owner's decision). Their results above are for `ff627c38`.
+  Since then only those three test files changed. The Windows script runs none of them: it checks that
+  `test_shim.py` is there, and lists the directory for its before and after comparison.
+
+**Left out, not host passes,** with their coverage on `d6b599eb`:
+
+| What | Not run on | Covered by |
+|---|---|---|
+| the 4 `RealMise` tests (real mise) | WSL, RHEL; on purpose | `ws-ci` on `d6b599eb`: 100 tests, 0 skipped |
+| 8 PowerShell tests of the Linux suite | RHEL (no pwsh there) | the same `ws-ci` run; WSL's formal run on `ff627c38` |
+| Nushell's suite | RHEL (no nu there) | the same `ws-ci` run (59 passed, 0 failed); WSL's formal run on `ff627c38` |
+| the Python suite, the 4 `RealMise` tests included | Windows (its script does not run it) | the same `ws-ci` run, on Linux; the Windows script has checks of its own for the notice and the binary |
+| the current PowerShell and Nushell functions, run against the real binary | Windows (read there, not run) | in part: the PowerShell and Nushell functions against the binary in the same `ws-ci` run, on Linux; the PowerShell one on Windows in `windows-http`, with an argument recorder in the binary's place. That job last ran, and passed, on #261's head `e8faaffe`; nothing it reads has changed since. No job runs these functions on Windows against the binary |
 
 ## Findings
 
@@ -284,8 +327,8 @@ All three were fixed in #262 (tests only). They are kept here as found.
   suite itself still runs one test class per process.
 - **No Python 3.6 on WSL.** None is installed here and none was installed; RHEL 8's is
   `oldpy=/usr/libexec/platform-python`.
-- **System packages.** The suite assumes no `fzf`, `glow` or `bat` in `/usr/bin` or `/bin`, so it
-  fails on a host that has them.
+- **System packages.** Until #264 the suite assumed no `fzf`, `glow` or `bat` in `/usr/bin` or `/bin`,
+  and failed on a host that has them. Fixed there, and shown on RHEL 8 with all three installed.
 
 ## Appendix: the scripts, byte for byte
 
