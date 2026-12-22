@@ -23,6 +23,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod inside;
+mod provision;
+
 pub const WS: &str = env!("CARGO_BIN_EXE_ws");
 pub const FAKE: &str = env!("CARGO_BIN_EXE_wsfake");
 
@@ -395,6 +398,9 @@ impl World {
     }
 
     fn env(&self, command: &mut Command, shell: &str) {
+        if self.starts_from_nothing() {
+            self.empty(command);
+        }
         // The world's stand-ins first, then the machine's PATH; or the stand-ins alone, for
         // a case that needs a program to be nowhere (a file `only-world-path` in the root).
         let mut path = vec![self.root.join("bin")];
@@ -749,7 +755,21 @@ impl World {
     /// system would look for them (on Windows also the starting program's directory and the
     /// system's, which are searched before `PATH`); an editor named by path is inside the
     /// world; and no setting of those tools is inherited (`INHERITED_TOOL_SETTINGS`).
+    ///
+    /// And for a provisioning command or a script it replaces, and for anything started in a
+    /// world made for one (phase 3, stage 3.0; `provision.rs`): nothing at all is inherited,
+    /// every path it is told leads into the world, and every program is a stand-in or a real
+    /// one admitted by name (`not_closed`).
     pub fn refuse_unless_isolated(&self, command: &Command) {
+        if self.starts_from_nothing() || provision::of_provisioning(command) {
+            let wrong = self.not_closed(command);
+            assert!(
+                wrong.is_empty(),
+                "refused: a provisioning command is started only in a world of its own \
+                 (`World::provisioning`): {}",
+                wrong.join("; ")
+            );
+        }
         let tool = Self::of_a_tool(command);
         if !Self::of_a_workspace(command) && !tool {
             return;
@@ -1040,6 +1060,7 @@ impl World {
             // file is read, so a pipe never holds the listing, and nothing but an ordinary
             // file can be taken for one (an empty lock file, say).
             let content = match listed_as(EntryFacts::of(&meta)) {
+                Listed::Link | Listed::File if let Some(it) = self.as_stand_in(&path) => it,
                 Listed::Directory => {
                     // A directory is an entry too, with its own permissions: an empty one a
                     // side creates, or one made 0755 where the other made it 0700, differs.
