@@ -17,10 +17,17 @@
 //!
 //! All of it is looked at before each start, by `refuse_unless_isolated`, on the command as it
 //! is then. This is isolation by what a program is given; it is not an operating-system
-//! sandbox, and a real program that names an absolute path of its own is not held by it.
-//! A second name (hard link) of a file outside is not recognised either.
+//! sandbox. What it does not see:
+//!
+//! - an absolute path a real program names by itself;
+//! - a path among a command's arguments, or inside a value that is something else
+//!   (`--option=/a/path`);
+//! - a second name (hard link) of a file outside;
+//! - that the stand-ins in `bin` are on Unix links to the one this tree was built with: a
+//!   write through one would change that. (The runtimes are files of the world.)
 
 use std::ffi::{OsStr, OsString};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -44,6 +51,10 @@ const ADMITTED: &str = "fake/admitted-programs";
 
 /// The name the interpreter of an old script is admitted under.
 const INTERPRETER: &str = "(interpreter)";
+
+/// The files that have a stand-in start programs, or write where its arguments say. None of
+/// that is looked at here, and no case needs it.
+const LOOSE: &[&str] = &["spawn", "exec-env", "pick", "between", "export"];
 
 /// Never run for real, whatever a link to them is called.
 const NEVER: &[&str] = &[
@@ -75,12 +86,20 @@ const TOLD: &[&str] = &[
 ];
 
 /// A variable's name as the system compares it.
-fn fold(name: &OsStr) -> String {
-    let name = name.to_string_lossy();
+fn fold(name: &OsStr) -> OsString {
     if cfg!(windows) {
         name.to_ascii_uppercase()
     } else {
-        name.into_owned()
+        name.to_os_string()
+    }
+}
+
+/// Give `command` what a Windows program cannot do without (`PLATFORM`).
+fn platform(command: &mut Command) {
+    for name in PLATFORM {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
     }
 }
 
@@ -127,6 +146,11 @@ fn stays(world: &Path, link: &Path) -> bool {
 /// root of a drive (`\\x`) or from a drive's own current directory (`C:x`).
 fn rooted(path: &Path) -> bool {
     path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_)))
+}
+
+/// Whether `path` goes up anywhere (`..`).
+fn climbs(path: &Path) -> bool {
+    path.components().any(|part| part == Component::ParentDir)
 }
 
 /// Whether a program of this name, or one on mise's shims, may never be admitted.
@@ -226,14 +250,10 @@ impl World {
                     "tools/python/bin/python3.14",
                 ]
             };
+            world.make_stand_ins(&runtimes);
             let mut rules = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap();
             for (tool, path) in ["node", "uv", "python"].into_iter().zip(runtimes) {
                 let at: PathBuf = world.root.join(path).components().collect();
-                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-                #[cfg(unix)]
-                std::os::unix::fs::symlink(FAKE, &at).unwrap();
-                #[cfg(not(unix))]
-                std::fs::copy(FAKE, &at).unwrap();
                 world.write(
                     &format!("fake/which-{tool}"),
                     &format!("{}\n", at.display()),
@@ -243,6 +263,27 @@ impl World {
             world.write("fake/mise.rules", &rules);
             setup(world);
         })
+    }
+
+    /// The stand-in at each of `paths`, a file of its own. It makes them itself (`.build`):
+    /// on Unix a program cannot be started while anyone has it open for writing, and a child
+    /// another test starts meanwhile would have, for a moment, whatever this process has open.
+    fn make_stand_ins(&self, paths: &[&str]) {
+        let lines: String = paths
+            .iter()
+            .map(|path| format!("\t{path}\texe\t\n"))
+            .collect();
+        self.write("fake/wsfake.build", &lines);
+        let mut command = Command::new(FAKE);
+        command
+            .env_clear()
+            .env("WSFAKE_DIR", self.root.join("fake"));
+        platform(&mut command);
+        let made = command.current_dir(&self.root).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+        for file in ["wsfake.build", "wsfake.calls"] {
+            std::fs::remove_file(self.root.join("fake").join(file)).unwrap();
+        }
     }
 
     /// The inputs of the two environments, the two layers of Claude's settings, the scripts
@@ -300,13 +341,10 @@ impl World {
     /// The beginning of what `World::env` gives a program here: nothing of this process's.
     pub(super) fn empty(&self, command: &mut Command) {
         for (name, _) in std::env::vars_os() {
-            command.env_remove(name);
+            // (As `fold` has it, so that Windows' `Path` is `PATH` to whoever asks for it.)
+            command.env_remove(fold(&name));
         }
-        for name in PLATFORM {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
+        platform(command);
         command.env(MANAGED, self.root.join("managed"));
     }
 
@@ -354,6 +392,7 @@ impl World {
     /// this process's `PATH` happens to find first (a wrapper, a shim of mise's).
     #[cfg(unix)]
     pub fn real(&self, tool: &str) -> PathBuf {
+        assert!(!never(Path::new(tool)), "{tool} is never run for real here");
         let program = ["/usr/bin", "/bin"]
             .iter()
             .map(|dir| Path::new(dir).join(tool))
@@ -431,10 +470,11 @@ impl World {
         };
 
         // What it would inherit: whatever this process has that is neither taken out nor set.
-        let handled: Vec<String> = given.iter().map(|(name, _)| fold(name)).collect();
+        let handled: Vec<OsString> = given.iter().map(|(name, _)| fold(name)).collect();
         let inherited: Vec<String> = std::env::vars_os()
             .map(|(name, _)| fold(&name))
             .filter(|name| !handled.contains(name))
+            .map(|name| name.to_string_lossy().into_owned())
             .collect();
         if !inherited.is_empty() {
             wrong.push(format!(
@@ -454,18 +494,24 @@ impl World {
             let Some(value) = value else { continue };
             let told = TOLD.iter().any(|told| fold(name) == *told);
             // An address (a proxy, a package index) is not a path, whatever it looks like.
-            let address = !told && value.to_string_lossy().contains("://");
-            if address
-                || PLATFORM
-                    .iter()
-                    .any(|kept| fold(name) == fold(OsStr::new(kept)))
-            {
+            let text = value.to_string_lossy();
+            let address = !told && (text.starts_with("http://") || text.starts_with("https://"));
+            // What Windows needs, as this process has it.
+            let kept = PLATFORM.iter().any(|kept| {
+                fold(name) == fold(OsStr::new(kept))
+                    && std::env::var_os(kept).as_ref() == Some(value)
+            });
+            if address || kept {
                 continue;
             }
-            for path in std::env::split_paths(value) {
-                if (told || rooted(&path)) && !self.holds(&path) && !self.is_its_stand_in(&path) {
-                    wrong.push(format!("{} leads out of the world", name.to_string_lossy()));
-                }
+            // (A path from no root is from the directory the program is started in.)
+            let leads_out = std::env::split_paths(value).any(|path| {
+                (told || rooted(&path) || climbs(&path))
+                    && !self.holds(&path)
+                    && !self.is_its_stand_in(&path)
+            });
+            if leads_out {
+                wrong.push(format!("{} leads out of the world", name.to_string_lossy()));
             }
         }
         if !command.get_current_dir().is_some_and(|dir| self.holds(dir)) {
@@ -482,8 +528,24 @@ impl World {
 
         // What it could start, and what it could write through.
         self.program_is_known(command, &mut wrong);
+        // (Of a directory outside, refused above, nothing is listed: it is the machine's.)
         for dir in std::env::split_paths(&value("PATH").unwrap_or_default()) {
-            self.programs_in(&dir, &mut wrong);
+            if self.holds(&dir) {
+                self.programs_in(&dir, &mut wrong);
+            }
+        }
+        for entry in std::fs::read_dir(self.root.join("fake"))
+            .into_iter()
+            .flatten()
+        {
+            let path = entry.unwrap().path();
+            let kind = path.extension().unwrap_or_default();
+            if LOOSE.iter().any(|loose| kind == *loose) {
+                wrong.push(format!(
+                    "{} is not looked at, so it is not to be had here",
+                    self.named(&path)
+                ));
+            }
         }
         self.runtimes_are_stand_ins(&mut wrong);
         self.links_out(&self.root, &mut wrong);
@@ -560,22 +622,26 @@ impl World {
                     .iter()
                     .chain(&["python", "python3"])
                     .any(|tool| format!("-C {home} which {tool}").contains(text));
-            if !self.holds(&fake.join(file)) {
-                wrong.push(format!(
-                    "mise's answer to {text:?} is read outside the world"
-                ));
-                continue;
-            }
-            let answer = std::fs::read_to_string(fake.join(file)).unwrap_or_default();
-            for line in answer
-                .lines()
+            let answer = match std::fs::read(fake.join(file)) {
+                Ok(bytes) if self.holds(&fake.join(file)) => bytes,
+                Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+                _ => {
+                    wrong.push(format!(
+                        "mise's answer to {text:?} cannot be read in the world"
+                    ));
+                    continue;
+                }
+            };
+            // Line by line, and what a line quotes (an answer in JSON) by itself.
+            for part in String::from_utf8_lossy(&answer)
+                .split(['\n', '"'])
                 .map(str::trim)
-                .filter(|line| !line.is_empty())
+                .filter(|part| !part.is_empty())
             {
-                let path = Path::new(line);
+                let path = Path::new(part);
                 let there = path.symlink_metadata().is_ok();
                 let fine = if asked {
-                    self.is_its_stand_in(path) || !there && self.holds(path)
+                    self.holds(path) && (!there || is_stand_in(path))
                 } else {
                     !rooted(path) || self.is_its_stand_in(path) || self.holds(path)
                 };
@@ -619,21 +685,23 @@ impl World {
     }
 
     /// On Windows a program named without a path is looked for beside the program that starts
-    /// it and in the system's directories before `PATH`.
+    /// it, in the directory that one was started in and in the system's directories, all
+    /// before `PATH`.
     fn found_before_path(&self, command: &Command, wrong: &mut Vec<String>) {
-        let program = Path::new(command.get_program());
-        let mut dirs: Vec<PathBuf> = program
-            .parent()
-            .map(Path::to_path_buf)
+        let beside = Path::new(command.get_program()).parent();
+        let mut dirs: Vec<PathBuf> = [beside, command.get_current_dir()]
             .into_iter()
+            .flatten()
+            .map(Path::to_path_buf)
             .collect();
         if let Some(system) = std::env::var_os("SystemRoot").map(PathBuf::from) {
             dirs.extend([system.join("System32"), system.join("System"), system]);
         }
-        for dir in dirs.iter().filter(|dir| !self.holds(dir)) {
+        for dir in dirs {
             for name in NEVER.iter().chain(&["jq"]) {
                 for file in [format!("{name}.exe"), format!("{name}.cmd")] {
-                    if dir.join(&file).is_file() {
+                    let found = dir.join(&file);
+                    if found.is_file() && !self.is_its_stand_in(&found) {
                         wrong.push(format!("{file} would be found before PATH"));
                     }
                 }
@@ -649,11 +717,16 @@ impl World {
             .replace('\\', "/")
     }
 
-    /// What `World::list` says of a file or link here that is the stand-in: not where it is
-    /// or what is in it, which differ between systems and between builds.
+    /// What `World::list` says of a file here that is the stand-in, or a link to the one this
+    /// tree was built with: not where it is or what is in it, which differ between systems and
+    /// between builds. (A link to a stand-in in the world is listed as the link it is.)
     pub(super) fn as_stand_in(&self, path: &Path) -> Option<Content> {
-        (self.starts_from_nothing() && is_stand_in(path))
-            .then(|| Content::Special("the stand-in".to_string()))
+        let it = self.starts_from_nothing()
+            && match path.read_link() {
+                Ok(target) => target == Path::new(FAKE),
+                Err(_) => is_stand_in(path),
+            };
+        it.then(|| Content::Special("the stand-in".to_string()))
     }
 }
 
@@ -675,6 +748,8 @@ impl Seen {
     /// The same, with each generation's name made `<KEY n>` or `<KEY n>-<RANDOM n>`, numbered
     /// as they first appear in the order of the paths: in paths, links, contents, calls and
     /// what was printed. A key is made of the runtime's path, so two worlds never share one.
+    /// (Two generations in one directory are in the order of their random names: a case that
+    /// compares two worlds with more than one needs another way to number them.)
     /// And mise's `which` questions are put in one order among themselves: who asks them all at
     /// once gets no fixed one.
     pub fn without_keys(self) -> Seen {

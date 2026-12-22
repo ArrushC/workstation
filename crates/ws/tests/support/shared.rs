@@ -6,7 +6,9 @@ use std::io::ErrorKind;
 use std::path::{Component, Path};
 
 /// A file in a world's root: its programs are given nothing of this process's environment
-/// (`provision.rs`). Only there does `wsfake` write a whole environment down.
+/// (`provision.rs`, which looks at each command for that). Only in a world so marked does
+/// `wsfake` write a whole environment down; it goes by the mark, and cannot know whose
+/// variables it was given.
 pub const FROM_NOTHING: &str = "environment-from-nothing";
 
 /// Whether `path` is inside `world`, links followed (on Windows junctions too). The nearest

@@ -87,16 +87,23 @@ fn link_directory(link: &Path, target: &Path) {
     );
 }
 
-/// What `make` was refused with. `make` builds a command line and starts nothing.
+/// What `make` was refused with, which must say `because`: several checks look at the same
+/// command, and a refusal by another one would show nothing. `make` builds a command line and
+/// starts nothing.
 #[track_caller]
-fn refused(what: &str, make: impl FnOnce()) -> String {
-    match catch_unwind(AssertUnwindSafe(make)) {
+fn refused(what: &str, because: &str, make: impl FnOnce()) -> String {
+    let said = match catch_unwind(AssertUnwindSafe(make)) {
         Ok(()) => panic!("not refused: {what}"),
         Err(said) => said
             .downcast_ref::<String>()
             .cloned()
             .unwrap_or_else(|| panic!("{what}: a panic without a text")),
-    }
+    };
+    assert!(
+        said.contains(because),
+        "{what}: refused, but not because {because:?}: {said}"
+    );
+    said
 }
 
 /// No stand-in of this world was started.
@@ -149,9 +156,11 @@ fn a_provisioning_command_is_refused_outside_a_closed_world() {
                     world.write("only-world-path", "");
                 }
             });
-            refused(command, || {
+            let said = refused(command, "it would inherit", || {
                 world.command("zsh", &[command]);
             });
+            // What lies in this machine's directories is nobody's to read in a log.
+            assert!(!said.contains("is on PATH"), "programs are listed");
             nothing_started(&world);
         }
         // The control: in a world made for it, it is not refused.
@@ -173,7 +182,7 @@ fn an_old_script_is_refused_outside_a_closed_world() {
         });
         let program = world.stand_in("interpreter");
         let at = world.checkout().join("scripts").join(script);
-        refused(script, || {
+        refused(script, "it would inherit", || {
             world.program_command(&program, &[at.to_str().unwrap()]);
         });
         nothing_started(&world);
@@ -189,6 +198,8 @@ fn a_settings_command_without_its_managed_directory_is_refused() {
     let outside = Outside::new("managed");
     let world = World::provisioning("prov-managed", "a", &|_| {});
     let managed = "WS_DEBUG_MANAGED_SETTINGS";
+    let none = "WS_DEBUG_MANAGED_SETTINGS names no directory in the world";
+    let leads_out = "WS_DEBUG_MANAGED_SETTINGS leads out of the world";
     let asked = |change: &dyn Fn(&mut Command)| {
         let mut command = world.command("zsh", &["claude-settings"]);
         change(&mut command);
@@ -196,17 +207,17 @@ fn a_settings_command_without_its_managed_directory_is_refused() {
     };
     // The control: the directory the world gives it.
     asked(&|_| {});
-    refused("not set", || {
+    refused("not set", none, || {
         asked(&|command| {
             command.env_remove(managed);
         })
     });
-    refused("outside", || {
+    refused("outside", leads_out, || {
         asked(&|command| {
             command.env(managed, &outside.root);
         })
     });
-    refused("out through ..", || {
+    refused("out through ..", leads_out, || {
         let name = outside.root.file_name().unwrap();
         let path = world.root.join("managed").join("..").join("..").join(name);
         assert!(path.join("kept").exists(), "the path does lead there");
@@ -214,24 +225,24 @@ fn a_settings_command_without_its_managed_directory_is_refused() {
             command.env(managed, &path);
         })
     });
-    refused("not a full path", || {
+    refused("not a full path", none, || {
         asked(&|command| {
             command.env(managed, "managed");
         })
     });
-    refused("nothing there", || {
+    refused("nothing there", none, || {
         asked(&|command| {
             command.env(managed, world.root.join("managed-not-made"));
         })
     });
-    // In the world by its name, and outside by where it leads.
+    // In the world by its name, and outside by where it leads. (The command is there before
+    // the link is, which would be refused by itself.)
+    let mut command = world.command("zsh", &["claude-settings"]);
     link_directory(&world.root.join("managed-link"), &outside.root);
-    let said = refused("out through a link", || {
-        asked(&|command| {
-            command.env(managed, world.root.join("managed-link"));
-        })
+    command.env(managed, world.root.join("managed-link"));
+    refused("out through a link", leads_out, || {
+        world.refuse_unless_isolated(&command);
     });
-    assert!(said.contains("managed-link"), "{said}");
     nothing_started(&world);
     outside.untouched();
 }
@@ -251,9 +262,13 @@ fn a_runtime_outside_the_world_is_refused() {
         let world = World::provisioning("prov-runtime-setup", runtime, &|world| {
             world.write(&answer, &format!("{}\n", outer.display()));
         });
-        refused("an answer outside, from the setup", || {
-            world.command("zsh", &["tool-env"]);
-        });
+        refused(
+            "an answer outside, from the setup",
+            "mise would answer",
+            || {
+                world.command("zsh", &["tool-env"]);
+            },
+        );
         nothing_started(&world);
         // And afterwards.
         let world = World::provisioning("prov-runtime-after", runtime, &|_| {});
@@ -266,7 +281,7 @@ fn a_runtime_outside_the_world_is_refused() {
             ("not a full path", Path::new("tools").join(name)),
         ] {
             world.write(&answer, &format!("{}\n", path.display()));
-            refused(what, || {
+            refused(what, "mise would answer", || {
                 world.command("zsh", &["tool-env"]);
             });
         }
@@ -275,13 +290,97 @@ fn a_runtime_outside_the_world_is_refused() {
         link_directory(&world.root.join("tools").join("led-out"), &outside.root);
         let led = world.root.join("tools").join("led-out").join(name);
         world.write(&answer, &format!("{}\n", led.display()));
-        let said = refused("out through a link", || {
+        refused("out through a link", "mise would answer", || {
             world.command("zsh", &["tool-env"]);
         });
-        assert!(said.contains("led-out"), "{said}");
         nothing_started(&world);
     }
     outside.untouched();
+}
+
+/// Other forms of an answer: not text, quoted (as in JSON), and one that cannot be read.
+#[test]
+fn an_answer_of_mise_in_another_form_is_looked_at_too() {
+    let outside = Outside::new("answer");
+    let outer = outside.root.join("node");
+    let mut not_text = outer.display().to_string().into_bytes();
+    not_text.extend(b"-\xff\n");
+    let quoted = format!("{{\"node\": {:?}}}\n", outer.display().to_string());
+    for (what, file, held) in [
+        ("not text", "which-node", not_text),
+        ("quoted", "listed", quoted.into_bytes()),
+    ] {
+        // (A question that is not for a runtime: there a line need not be a path.)
+        let world = World::provisioning("prov-answer", "a", &|world| {
+            let rules = world.root.join("fake/mise.rules");
+            let rules = std::fs::read_to_string(rules).unwrap();
+            world.write("fake/mise.rules", &format!("{rules}ls --json\tlisted\t0\n"));
+            world.write("fake/listed", "{\"node\": \"27.0.0\"}\n");
+        });
+        world.command("zsh", &["tool-env"]);
+        std::fs::write(world.root.join("fake").join(file), held).unwrap();
+        refused(what, "mise would answer", || {
+            world.command("zsh", &["tool-env"]);
+        });
+        nothing_started(&world);
+    }
+    let world = World::provisioning("prov-answer", "a", &|_| {});
+    std::fs::remove_file(world.root.join("fake/which-node")).unwrap();
+    std::fs::create_dir(world.root.join("fake/which-node")).unwrap();
+    refused("a directory", "cannot be read in the world", || {
+        world.command("zsh", &["tool-env"]);
+    });
+    outside.untouched();
+}
+
+/// A stand-in can be told to start any program, and to write where its arguments say. Neither
+/// is looked at here, so neither is to be had here.
+#[test]
+fn a_stand_in_that_starts_programs_is_refused() {
+    for file in [
+        "uv.spawn",
+        "mise.exec-env",
+        "fzf.pick",
+        "uv.between",
+        "uv.export",
+    ] {
+        let world = World::provisioning("prov-loose", "a", &|_| {});
+        world.command("zsh", &["tool-env"]);
+        world.write(&format!("fake/{file}"), "");
+        refused(file, &format!("fake/{file} is not looked at"), || {
+            world.command("zsh", &["tool-env"]);
+        });
+        nothing_started(&world);
+    }
+}
+
+/// The runtimes are files of the world, not links to the stand-in this tree was built with:
+/// what is written beside one, or into it, stays in the world, also when its path is
+/// resolved first.
+#[test]
+fn a_runtime_leads_nowhere_else() {
+    let world = World::provisioning("prov-runtime-file", "a", &|_| {});
+    let within = world.root.canonicalize().unwrap();
+    for runtime in RUNTIMES {
+        let answer = format!("fake/which-{runtime}");
+        let at = std::fs::read_to_string(world.root.join(&answer)).unwrap();
+        let at = Path::new(at.trim());
+        assert!(at.symlink_metadata().unwrap().is_file(), "{runtime}");
+        assert!(at.canonicalize().unwrap().starts_with(&within), "{runtime}");
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(at).unwrap();
+            std::os::unix::fs::symlink(worlds::FAKE, at).unwrap();
+            refused("a link to the stand-in", "mise would answer", || {
+                world.command("zsh", &["tool-env"]);
+            });
+            std::fs::remove_file(at).unwrap();
+        }
+    }
+    // Making them left no trace of a call.
+    nothing_started(&world);
+    let seen = world.run(world.program_command(&world.stand_in("uv"), &[]));
+    assert_eq!(seen.calls.keys().collect::<Vec<_>>(), ["uv"]);
 }
 
 /// In the world, and still not to be started: anything there that is not the stand-in could be
@@ -296,7 +395,7 @@ fn a_runtime_that_is_no_stand_in_is_refused() {
             &format!("fake/which-{runtime}"),
             &format!("{}\n", other.display()),
         );
-        refused("no stand-in", || {
+        refused("no stand-in", "mise would answer", || {
             world.command("zsh", &["tool-env"]);
         });
         // One that is not there at all is a case a test may want.
@@ -315,7 +414,7 @@ fn a_program_on_the_path_is_a_stand_in_or_admitted_by_name() {
     world.command("zsh", &["tool-env"]);
     assert_eq!(world.admitted(), []);
     world.write("bin/node", "some other program\n");
-    refused("a program that is neither", || {
+    refused("a program that is neither", "bin/node is on PATH", || {
         world.command("zsh", &["tool-env"]);
     });
     nothing_started(&world);
@@ -335,7 +434,7 @@ fn a_real_program_is_admitted_on_purpose_and_never_a_package_manager() {
     assert_eq!(admitted[0].1, linked.canonicalize().unwrap());
     world.command("zsh", &["tool-env"]);
     for never in ["mise", "uv", "uvx", "node", "npm", "npx"] {
-        refused(never, || {
+        refused(never, "is never run for real", || {
             world.real(never);
         });
     }
@@ -343,7 +442,8 @@ fn a_real_program_is_admitted_on_purpose_and_never_a_package_manager() {
     std::fs::remove_file(&linked).unwrap();
     let another = Path::new("/usr/bin/env").canonicalize().unwrap();
     std::os::unix::fs::symlink(another, &linked).unwrap();
-    refused("another program under an admitted name", || {
+    let because = "bin/mktemp is on PATH";
+    refused("another program under an admitted name", because, || {
         world.command("zsh", &["tool-env"]);
     });
 }
@@ -367,12 +467,13 @@ fn an_interpreter_is_admitted_for_an_old_script_alone() {
     assert_eq!(world.admitted().len(), 1);
     // The same interpreter for anything else, and a script that is not the checkout's copy.
     let elsewhere = outside.root.join(script);
+    let not_admitted = "neither ws, a stand-in nor an admitted interpreter";
     for words in [
         vec!["-c", "print()"],
         vec![elsewhere.to_str().unwrap()],
         vec!["-c", at.to_str().unwrap()],
     ] {
-        refused("another use of the interpreter", || {
+        refused("another use of the interpreter", not_admitted, || {
             world.program_command(&interpreter, &words);
         });
     }
@@ -380,15 +481,22 @@ fn an_interpreter_is_admitted_for_an_old_script_alone() {
     let another = World::provisioning("prov-interpreter-none", "a", &|_| {});
     another.write("home/.config/mise/scripts/tool-env.py", "");
     let copy = another.checkout().join("scripts").join(script);
-    let said = refused("an interpreter nobody named", || {
+    refused("an interpreter nobody named", not_admitted, || {
         another.program_command(&interpreter, &[copy.to_str().unwrap()]);
     });
-    assert!(said.contains("nor an admitted interpreter"), "{said}");
     another.write("tmp/mise", "");
     another.write("tmp/shims/python3", "");
-    for never in ["mise", "shims/python3"] {
+    let mut names = vec!["mise", "shims/python3"];
+    #[cfg(unix)]
+    {
+        // Another name for one of them, too.
+        another.write("tmp/node", "");
+        std::os::unix::fs::symlink("node", another.root.join("tmp/python3")).unwrap();
+        names.push("python3");
+    }
+    for never in names.drain(..) {
         let never = another.root.join("tmp").join(never);
-        refused("never for real", || {
+        refused("never for real", "is never run for real", || {
             another.old_script_command(&never, script, &[]);
         });
     }
@@ -445,10 +553,9 @@ fn a_link_out_of_the_world_is_refused() {
         );
         world.command("zsh", &["tool-env"]);
         link_directory(&world.root.join(place), &outside.root);
-        let said = refused(place, || {
+        refused(place, &format!("{place} leads out of the world"), || {
             world.command("zsh", &["tool-env"]);
         });
-        assert!(said.contains(place), "{said}");
         nothing_started(&world);
     }
     #[cfg(unix)]
@@ -465,7 +572,8 @@ fn a_link_out_of_the_world_is_refused() {
         ] {
             std::fs::remove_file(&link).unwrap();
             std::os::unix::fs::symlink(&target, &link).unwrap();
-            refused("a link to what is not there yet", || {
+            let because = "home/.claude.json leads out of the world";
+            refused("a link to what is not there yet", because, || {
                 world.command("zsh", &["tool-env"]);
             });
         }
@@ -481,7 +589,11 @@ fn a_directory_outside_the_world_is_refused() {
     let up = world.root.join("home").join("..").join("..");
     // This one leads nowhere yet, and out as soon as someone makes the directory in it.
     let up_later = world.root.join("absent").join("..").join("..");
-    for name in [
+    // And this one is not from any root, but from the directory a program is started in.
+    let name = outside.root.file_name().unwrap();
+    let relative = Path::new("../../../..").join(name);
+    assert!(world.checkout().join(&relative).join("kept").exists());
+    let names = [
         "HOME",
         "USERPROFILE",
         "LOCALAPPDATA",
@@ -494,22 +606,38 @@ fn a_directory_outside_the_world_is_refused() {
         "XDG_RUNTIME_DIR",
         "WSFAKE_DIR",
         "PATH",
-        // None the world sets, and one no list names.
+        // None the world sets, one the old merge takes its destination from, and one no list
+        // names.
         "XDG_DATA_HOME",
+        "CLAUDE_SETTINGS_MERGE_DEST",
         "SOME_OTHER_DIRECTORY",
-    ] {
-        for value in [&outside.root, &up, &up_later] {
-            refused(name, || {
+    ];
+    let leads_out = |name: &str| format!("{name} leads out of the world");
+    for name in names {
+        for value in [&outside.root, &up, &up_later, &relative] {
+            let said = refused(name, &leads_out(name), || {
                 let mut command = world.command("zsh", &["tool-env"]);
                 command.env(name, value);
                 world.refuse_unless_isolated(&command);
             });
+            assert!(!said.contains("kept"), "what is there is listed: {said}");
         }
     }
+    // An address is no path, but only what is one from its beginning is taken for one.
+    let list = format!(
+        "{}{}http://proxy.invalid",
+        outside.root.display(),
+        if cfg!(windows) { ";" } else { ":" }
+    );
+    refused(&list, &leads_out("SOME_OTHER_DIRECTORY"), || {
+        let mut command = world.command("zsh", &["tool-env"]);
+        command.env("SOME_OTHER_DIRECTORY", &list);
+        world.refuse_unless_isolated(&command);
+    });
     // From the root of the world's own drive, and from the directory another drive is in.
     #[cfg(windows)]
     for value in [r"\outside", "Q:outside", "Q:"] {
-        refused(value, || {
+        refused(value, &leads_out("SOME_OTHER_DIRECTORY"), || {
             let mut command = world.command("zsh", &["tool-env"]);
             command.env("SOME_OTHER_DIRECTORY", value);
             world.refuse_unless_isolated(&command);
@@ -519,19 +647,78 @@ fn a_directory_outside_the_world_is_refused() {
     let mut command = world.command("zsh", &["tool-env"]);
     command.env("HTTPS_PROXY", "http://proxy.invalid:8080");
     world.refuse_unless_isolated(&command);
-    refused("the working directory", || {
+    // One that Windows needs, only with the value it has here.
+    #[cfg(windows)]
+    refused("another SystemRoot", "SYSTEMROOT leads out", || {
+        let mut command = world.command("zsh", &["tool-env"]);
+        command.env("SystemRoot", &outside.root);
+        world.refuse_unless_isolated(&command);
+    });
+    let directory = "its working directory is not in the world";
+    refused("the working directory", directory, || {
         let mut command = world.command("zsh", &["tool-env"]);
         command.current_dir(&outside.root);
         world.refuse_unless_isolated(&command);
     });
     // A home that is not set at all would be looked up in the system's own list of users.
-    refused("no home", || {
+    refused("no home", "HOME is not set", || {
         let mut command = world.command("zsh", &["tool-env"]);
         command.env_remove("HOME").env_remove("USERPROFILE");
         world.refuse_unless_isolated(&command);
     });
     nothing_started(&world);
     outside.untouched();
+}
+
+/// In the world by its name and outside by where it leads: each of them is refused for that
+/// itself, not only for the link that lies there.
+#[test]
+fn a_directory_is_judged_by_where_it_leads() {
+    let outside = Outside::new("leads");
+    let world = World::provisioning("prov-leads", "a", &|_| {});
+    // The commands are there before the link is, which would be refused by itself.
+    let names = ["HOME", "WS_STATE_DIR", "PATH", "XDG_DATA_HOME"];
+    let mut commands = names.map(|_| world.command("zsh", &["tool-env"]));
+    let mut started_there = world.command("zsh", &["tool-env"]);
+    let led = world.root.join("led");
+    link_directory(&led, &outside.root);
+    for (name, command) in names.into_iter().zip(&mut commands) {
+        for value in [led.clone(), led.join("not-made-yet")] {
+            command.env(name, value);
+            refused(name, &format!("{name} leads out of the world"), || {
+                world.refuse_unless_isolated(command);
+            });
+        }
+    }
+    started_there.current_dir(&led);
+    let directory = "its working directory is not in the world";
+    refused("the working directory", directory, || {
+        world.refuse_unless_isolated(&started_there);
+    });
+    nothing_started(&world);
+    outside.untouched();
+}
+
+/// Windows looks for a program in the directory it is started in before it looks on `PATH`.
+#[cfg(windows)]
+#[test]
+fn a_program_in_the_working_directory_is_refused() {
+    let world = World::provisioning("prov-here", "a", &|_| {});
+    world.command("zsh", &["tool-env"]);
+    world.write("home/.config/mise/node.exe", "some other program\n");
+    refused("found first", "node.exe would be found before PATH", || {
+        world.command("zsh", &["tool-env"]);
+    });
+    nothing_started(&world);
+}
+
+/// The check of the workspace and tool commands (`worlds.rs`) reads a provisioning world as
+/// it is, whatever this system calls its `PATH`.
+#[test]
+fn a_tool_command_is_closed_off_here_too() {
+    let world = World::provisioning("prov-tool", "a", &|_| {});
+    world.command("zsh", &["services", "status"]);
+    nothing_started(&world);
 }
 
 // --- G1: what a program is given -------------------------------------------------------
@@ -591,12 +778,13 @@ fn nothing_this_process_was_given_reaches_a_provisioning_world() {
 
     // A command that would inherit it is refused, and the refusal names the variable and does
     // not show what it holds.
-    let said = refused("a command with this process's environment", || {
+    let because = "it would inherit";
+    let said = refused("a command with this process's environment", because, || {
         let mut command = Command::new(worlds::WS);
         command.arg("tool-env").current_dir(world.checkout());
         world.refuse_unless_isolated(&command);
     });
-    assert!(said.contains("inherit"), "{said}");
+    assert!(said.contains(SENTINEL), "{said}");
     assert!(!said.contains(SENTINEL_VALUE), "the value is shown");
 }
 
@@ -833,6 +1021,11 @@ fn a_stand_in_builds_a_link() {
     assert_eq!(
         link.read_link().unwrap(),
         world.root.join("tools/python/bin/python3.14")
+    );
+    // Where it leads is what a comparison sees, not only that a stand-in is there.
+    assert!(
+        seen.state["project/.venv/bin/python"].0
+            == worlds::Content::Link("<ROOT>/tools/python/bin/python3.14".to_string())
     );
 }
 
@@ -1096,12 +1289,17 @@ fn an_inherited_environment_is_never_recorded_whole() {
     }
     let world = World::build("record-inherited", "a", &|_| {});
     let uv = world.stand_in("uv");
-    refused("in a world of another kind", || {
+    refused("in a world of another kind", "it would inherit", || {
         let mut command = world.command("zsh", &["status"]);
         command.env("WSFAKE_RECORD_ALL", "1");
         world.refuse_unless_isolated(&command);
     });
+    // (Given the sentinel and nothing else of this machine's, should it not refuse.)
+    let platform = worlds::provision::PLATFORM.iter();
     let output = Command::new(&uv)
+        .env_clear()
+        .envs(platform.filter_map(|name| Some((name, std::env::var_os(name)?))))
+        .env(SENTINEL, SENTINEL_VALUE)
         .env("WSFAKE_DIR", world.root.join("fake"))
         .env("WSFAKE_RECORD_ALL", "1")
         .output()

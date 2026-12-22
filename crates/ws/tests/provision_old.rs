@@ -407,18 +407,24 @@ fn the_old_sync_hands_on_nothing_of_this_machine() {
     };
     let world = environments("old-sync-given", "a");
     let seen = synced(&world, &python);
-    let given = |name: &str| -> Vec<String> {
-        let record = &seen.calls[&format!("{name} (given)")];
-        let mut names: Vec<String> = record
-            .lines()
-            .take_while(|line| !line.starts_with("-- in "))
-            .filter_map(|line| line.split_once('='))
-            .map(|(name, _)| name.to_uppercase())
-            // Python itself sets this one for a C locale (PEP 538).
-            .filter(|name| name != "LC_CTYPE")
-            .collect();
-        names.sort_unstable();
-        names
+    // Of every call: the names it was given.
+    let given = |name: &str| -> Vec<Vec<String>> {
+        seen.calls[&format!("{name} (given)")]
+            .split("-- call ")
+            .skip(1)
+            .map(|call| {
+                let mut names: Vec<String> = call
+                    .lines()
+                    .take_while(|line| !line.starts_with("-- in "))
+                    .filter_map(|line| line.split_once('='))
+                    .map(|(name, _)| name.to_uppercase())
+                    // Python itself sets this one for a C locale (PEP 538).
+                    .filter(|name| name != "LC_CTYPE")
+                    .collect();
+                names.sort_unstable();
+                names
+            })
+            .collect()
     };
     let mut world_gives: Vec<String> = world
         .program_command(&world.stand_in("uv"), &[])
@@ -428,11 +434,12 @@ fn the_old_sync_hands_on_nothing_of_this_machine() {
         .collect();
     world_gives.sort_unstable();
     assert!(world_gives.len() < 40, "{world_gives:?}");
-    assert_eq!(given("mise"), world_gives);
-    assert_eq!(given("node"), world_gives);
+    assert_eq!(given("mise"), vec![world_gives.clone(); 4]);
+    assert_eq!(given("node"), vec![world_gives.clone(); 3]);
+    assert_eq!(given("python"), vec![world_gives.clone(); 1]);
     world_gives.extend(["UV_PROJECT_ENVIRONMENT", "UV_PYTHON_DOWNLOADS"].map(String::from));
     world_gives.sort_unstable();
-    assert_eq!(given("uv"), world_gives);
+    assert_eq!(given("uv"), [world_gives]);
 }
 
 /// A second sync finds the work done: it builds nothing, asks both environments again whether
@@ -636,6 +643,13 @@ mod merge {
             assert!(seen.err.contains(said), "{what}: {}", seen.err);
             assert_eq!(text(&seen, LIVE), live, "{what}: the file was changed");
         }
+        // And where it cannot write: a file is where the directory would be.
+        let world = settings("old-merge-no-place", None);
+        world.write("home/.claude", "a file\n");
+        let seen = run(&world);
+        assert_eq!((seen.code, seen.out.as_str()), (0, ""));
+        assert!(seen.err.contains("could not create"), "{}", seen.err);
+        assert_eq!(text(&seen, "home/.claude"), "a file\n");
     }
 }
 

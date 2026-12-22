@@ -475,9 +475,7 @@ fn build(dir: &std::path::Path, lines: &str, late: bool) -> Result<(), String> {
             && std::path::Path::new(path)
                 .components()
                 .all(|part| matches!(part, std::path::Component::Normal(_)));
-        // (A runtime in the world is on Unix itself a link, to this very program.)
-        let runtime = || base == world && at.canonicalize().is_ok_and(|there| there == me);
-        if plain && (inside(world, &at) || runtime()) {
+        if plain && inside(world, &at) {
             Ok(at)
         } else {
             Err(format!("{path} is not inside this world"))
