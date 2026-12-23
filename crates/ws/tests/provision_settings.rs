@@ -12,9 +12,13 @@ mod generate;
 #[path = "support/worlds.rs"]
 mod worlds;
 
+use std::path::Path;
+
 use generate::Generator;
 use ws::core::json::{self, Json};
-use ws::provision::settings::merge;
+use ws::core::owned::OwnedDir;
+use ws::provision::rules::Rule;
+use ws::provision::settings::{Layers, layers, merge};
 
 const SEED: u64 = 20_261_222;
 const LISTS: [&str; 3] = ["allow", "ask", "deny"];
@@ -393,6 +397,210 @@ fn layers_that_must_never_reach_the_merge() {
         &stop(&[theirs, theirs]),
         &stop(&[theirs]),
     );
+}
+
+/// A checkout with these texts as its two layers (`None`: there is no such file).
+fn checkout(seed: Option<&str>, enforced: Option<&str>) -> OwnedDir {
+    let made = OwnedDir::make("ws-layers-").unwrap();
+    let claude = made.path().join("dotfiles/claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    for (name, text) in [("seed", seed), ("enforced", enforced)] {
+        if let Some(text) = text {
+            std::fs::write(claude.join(format!("settings.{name}.json")), text).unwrap();
+        }
+    }
+    made
+}
+
+/// Every kind of layer that must never reach the merge (the design's 4.4) is refused, and the
+/// message names the file and the place.
+#[test]
+fn layers_that_are_refused() {
+    let group = |hooks: &str| format!(r#"{{"hooks":{{"Stop":[{{"hooks":{hooks}}}]}}}}"#);
+    let ours = r#"{"command":"\"$HOME/.claude/hooks/a.sh\""}"#;
+    let refused = |seed: Option<&str>, enforced: Option<&str>, file: &str, place: &str| {
+        let made = checkout(seed, enforced);
+        let shown = format!("{seed:?} {enforced:?}");
+        let Err(why) = layers(made.path()) else {
+            panic!("accepted: {shown}")
+        };
+        let file = format!("settings.{file}.json");
+        assert!(why.contains(&file) && why.contains(place), "{shown}: {why}");
+    };
+    for name in ["permissions", "hooks"] {
+        for value in ["null", "[]", r#""text""#, "1", "true"] {
+            let layer = format!(r#"{{"{name}":{value}}}"#);
+            refused(Some("{}"), Some(&layer), "enforced", name);
+            refused(Some(&layer), Some("{}"), "seed", name);
+        }
+    }
+    for enforced in [
+        r#"{"env":null}"#,
+        r#"{"env":{"A":null}}"#,
+        r#"{"env":{"A":[{"b":null}]}}"#,
+    ] {
+        refused(Some("{}"), Some(enforced), "enforced", "env");
+    }
+    let (b, c) = (r#"{"a":{"b":1}}"#, r#"{"a":{"c":2}}"#);
+    refused(Some(b), Some(c), "seed", "`a`");
+    refused(Some(c), Some(b), "seed", "`a`");
+    refused(Some(r#"{"a":{}}"#), Some(r#"{"a":{}}"#), "seed", "`a`");
+    let tool = r#"{"command":"tool"}"#;
+    for enforced in [
+        group(&format!("[{tool}]")),
+        group(&format!("[{ours},{tool}]")),
+        group("[]"),
+        group("{}"),
+        group("[[]]"),
+        group(r#"[{"command":"\"$HOME/.claude/helpers/a.sh\""}]"#),
+        r#"{"hooks":{"Stop":[{"matcher":"Bash"}]}}"#.to_owned(),
+        r#"{"hooks":{"Stop":["text"]}}"#.to_owned(),
+        r#"{"hooks":{"Stop":{}}}"#.to_owned(),
+    ] {
+        refused(Some("{}"), Some(&enforced), "enforced", "hooks.Stop");
+    }
+    for list in LISTS {
+        for value in [r#""text""#, "{}", r#"["a",1]"#, r#"[["a"]]"#] {
+            let enforced = format!(r#"{{"permissions":{{"{list}":{value}}}}}"#);
+            let place = format!("permissions.{list}");
+            refused(Some("{}"), Some(&enforced), "enforced", &place);
+        }
+    }
+    for text in [
+        "",
+        "[]",
+        "null",
+        "{",
+        r#"{"a":1,"a":2}"#,
+        "{} {}",
+        "\u{feff}{}",
+    ] {
+        refused(Some("{}"), Some(text), "enforced", "");
+        refused(Some(text), Some("{}"), "seed", "");
+    }
+    refused(Some("{}"), None, "enforced", "");
+    refused(None, Some("{}"), "seed", "");
+}
+
+#[test]
+fn layers_that_are_accepted() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ours = layers(&repo).unwrap_or_else(|why| panic!("{why}"));
+    let named = ours.lists.each_ref().map(Option::is_some);
+    assert_eq!(named, [true, false, false]);
+    let accepted = |seed: &str, enforced: &str| {
+        let made = checkout(Some(seed), Some(enforced));
+        layers(made.path()).unwrap_or_else(|why| panic!("{seed} {enforced}: {why}"))
+    };
+    accepted("{}", "{}");
+    // (A seed's value stands where there is none: whatever it is, a second run finds it there.)
+    accepted(r#"{"a":null,"b":{"c":1},"d":1}"#, r#"{"b":2,"d":{"e":[]}}"#);
+    let lists = r#"{"permissions":{"ask":[],"deny":["x","y"],"defaultMode":"z"},"hooks":{}}"#;
+    let made = accepted("{}", lists).lists;
+    let texts = made.each_ref().map(|list| {
+        let list = list.as_ref()?;
+        Some(list.iter().map(Rule::text).collect::<Vec<_>>())
+    });
+    assert_eq!(texts, [None, Some(vec![]), Some(vec!["x", "y"])]);
+}
+
+/// With layers that are accepted, one merge settles the file: a second one changes nothing. And
+/// another tool's hook goes from an event only with a group that is one of the layer's own.
+#[test]
+fn accepted_layers_are_merged_once() {
+    let mut g = Generator(SEED);
+    let (mut accepted, mut theirs) = (0, 0);
+    for [seed, live, enforced] in generated() {
+        // What was generated, with the shapes put right that would be refused nearly always.
+        let enforced = sound(&mut g, enforced, &seed);
+        let Ok(layers) = Layers::new(sound(&mut g, seed, &Json::Null), enforced) else {
+            continue;
+        };
+        accepted += 1;
+        let once = merge(&layers.seed, &live, &layers.enforced);
+        let twice = merge(&layers.seed, &once, &layers.enforced);
+        assert!(
+            twice.same(&once),
+            "{}\n{}\n{}",
+            text(&live),
+            text(&once),
+            text(&twice)
+        );
+        for (event, group, hook) in hooks(&live) {
+            let is_enforced = hooks(&layers.enforced).any(|(_, one, _)| one.same(group));
+            let is_ours = hook.get("command").is_some_and(|command| {
+                let command = text(command).replace("\\\\", "/");
+                command.contains("/.claude/hooks/") || command.contains("/.claude/notify.sh")
+            });
+            let stays = hooks(&once).any(|(other, _, kept)| other == event && kept.same(hook));
+            assert!(stays || is_enforced || is_ours, "{}", text(hook));
+            theirs += usize::from(stays && !is_enforced && !is_ours);
+        }
+    }
+    assert!(accepted > 1000 && theirs > 500, "{accepted} {theirs}");
+}
+
+/// Every hook of a file, with its event and its group.
+fn hooks(file: &Json) -> impl Iterator<Item = (&str, &Json, &Json)> {
+    fn items(value: Option<&Json>) -> &[Json] {
+        match value {
+            Some(Json::Array(items)) => items,
+            _ => &[],
+        }
+    }
+    let members = match file.get("hooks") {
+        Some(Json::Object(members)) => members.as_slice(),
+        _ => &[],
+    };
+    let members = members.iter();
+    members.flat_map(|(event, groups)| {
+        items(Some(groups)).iter().flat_map(move |group| {
+            let hooks = items(group.get("hooks")).iter();
+            hooks.map(move |hook| (event.as_str(), group, hook))
+        })
+    })
+}
+
+/// A generated layer without most of what `layers` refuses: no null in it, no object where
+/// `other` has one, texts in its permission lists, and only hooks of ours.
+fn sound(g: &mut Generator, layer: Json, other: &Json) -> Json {
+    fn filled(value: Json) -> Json {
+        match value {
+            Json::Null => Json::Bool(true),
+            Json::Array(items) => Json::Array(items.into_iter().map(filled).collect()),
+            Json::Object(members) => {
+                let members = members.into_iter();
+                Json::Object(members.map(|(name, value)| (name, filled(value))).collect())
+            }
+            other => other,
+        }
+    }
+    let Json::Object(mut members) = filled(layer) else {
+        return Json::Object(vec![]);
+    };
+    members.retain(|(name, value)| {
+        !matches!(
+            (value, other.get(name)),
+            (Json::Object(_), Some(Json::Object(_)))
+        )
+    });
+    for (name, value) in &mut members {
+        let Json::Object(held) = value else { continue };
+        for (event, groups) in held {
+            if name == "hooks" {
+                let one = || {
+                    let command = Json::text(*g.pick(&COMMANDS[..3]));
+                    let hook = Json::Object(vec![("command".into(), command)]);
+                    let hooks = ("hooks".into(), Json::Array(vec![hook]));
+                    Json::Object(vec![hooks])
+                };
+                *groups = Json::Array(std::iter::repeat_with(one).take(2).collect());
+            } else if name == "permissions" && LISTS.contains(&event.as_str()) {
+                *groups = Json::Array(vec![Json::text("x"), Json::text("y")]);
+            }
+        }
+    }
+    Json::Object(members)
 }
 
 /// The events of `settings.enforced.json`, and one it does not name.

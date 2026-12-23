@@ -13,7 +13,10 @@ use std::time::Duration;
 use std::time::Instant;
 
 use ws::core::owned::{self, OwnedDir};
-use ws::provision::folder::{Folder, Found, Put, Stage};
+use ws::provision::folder::{Folder, Found, Put, Seen, Stage};
+
+#[path = "support/metadata.rs"]
+mod metadata;
 
 const MOST: u64 = 1 << 20;
 const NAME: &str = "settings.json";
@@ -808,6 +811,126 @@ fn a_temporary_file_that_another_program_changed_is_not_placed() {
     }
 }
 
+// --- what a replacement would lose --------------------------------------------------------
+
+fn seen(folder: &Folder, name: &str) -> Seen {
+    match folder.look(name, MOST).unwrap() {
+        Found::File(seen) => seen,
+        _ => panic!("no file"),
+    }
+}
+
+/// Another program's data, or a restriction of access, that a new file would not have: it is part
+/// of what was seen. Nothing of it is said or changed.
+#[test]
+fn what_a_replacement_would_lose_is_seen() {
+    let scratch = Scratch::new();
+    for (n, (what, extra, add)) in metadata::losses().into_iter().enumerate() {
+        let (dir, folder) = scratch.folder(&n.to_string());
+        let file = dir.join(NAME);
+        put(&folder, NAME, b"old");
+        assert_eq!(seen(&folder, NAME).extra, None, "{what}");
+        add(&file);
+        let before = (state(&dir), metadata::all(&file));
+        assert_eq!(seen(&folder, NAME).extra, Some(extra), "{what}");
+        assert_eq!((state(&dir), metadata::all(&file)), before, "{what}");
+    }
+}
+
+/// It comes while the new file is being written: the content is as it was, and the file is not.
+#[test]
+fn what_comes_with_a_file_before_the_last_look_is_a_change() {
+    let scratch = Scratch::new();
+    for (n, (what, _, add)) in metadata::losses().into_iter().enumerate() {
+        let (dir, folder) = scratch.folder(&n.to_string());
+        let file = dir.join(NAME);
+        put(&folder, NAME, b"old");
+        let was = folder.look(NAME, MOST).unwrap();
+        let mut before = Default::default();
+        let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, _| {
+            if stage == Stage::Written {
+                add(&file);
+                before = metadata::all(&file);
+            }
+            Ok(())
+        });
+        assert!(matches!(answer, Ok(Put::Changed)), "{what}: {answer:?}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"old", "{what}");
+        assert_eq!(metadata::all(&file), before, "{what}");
+        assert_eq!(names(&folder), [NAME], "{what}");
+    }
+}
+
+/// What the directory passes on, the new file has as well: a file with that is an ordinary one.
+/// (On Unix an entry with other rights than those that are passed on is not.)
+#[test]
+fn what_the_directory_passes_on_is_nothing_to_lose() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let file = dir.join(NAME);
+    metadata::pass_on(&dir);
+    std::fs::write(&file, "old").unwrap();
+    let before = metadata::all(&file);
+    assert!(
+        before.contains(if cfg!(unix) { "posix_acl" } else { "Low" }),
+        "{before}"
+    );
+    assert_eq!(seen(&folder, NAME).extra, None);
+    for _ in 0..2 {
+        assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
+        assert_eq!(seen(&folder, NAME).extra, None);
+        #[cfg(windows)]
+        assert_eq!(metadata::all(&file).lines().next(), before.lines().next());
+    }
+    #[cfg(unix)]
+    {
+        // (It names the same user, for whom nothing is left of it in a file that is 0600.)
+        let entry = metadata::list(&[(2, 4, 12_345)], 0);
+        assert!(metadata::all(&file).contains(&format!("{entry:?}")));
+        metadata::set(&file, metadata::LIST, &metadata::list(&[(2, 6, 12_345)], 0));
+        assert!(seen(&folder, NAME).extra.is_some());
+        // Rights for nobody by name are the mode, whatever way they are written.
+        metadata::set(&file, metadata::LIST, &metadata::list(&[], 0));
+        assert_eq!(seen(&folder, NAME).extra, None);
+    }
+}
+
+/// Its other name would change with it, so whether it has one is part of what was seen.
+#[cfg(unix)]
+#[test]
+fn another_name_is_seen() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    put(&folder, NAME, b"old");
+    let was = folder.look(NAME, MOST).unwrap();
+    assert!(!seen(&folder, NAME).linked);
+    let mut link = |stage, _: &str| {
+        if stage == Stage::Written {
+            std::fs::hard_link(dir.join(NAME), dir.join("other")).unwrap();
+        }
+        Ok(())
+    };
+    let answer = folder.set_mode(NAME, &was, 0o640, &mut link).unwrap();
+    assert!(matches!(answer, Put::Changed), "{answer:?}");
+    assert_eq!(mode(&dir.join("other")), 0o600);
+    assert!(seen(&folder, NAME).linked);
+}
+
+/// The directory that is held, and what its path leads to now.
+#[test]
+fn a_directory_that_was_replaced_is_told() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    assert!(folder.is_in_place());
+    if std::fs::rename(&dir, scratch.at("away")).is_ok() {
+        assert!(!folder.is_in_place());
+        std::fs::create_dir(&dir).unwrap();
+        assert!(!folder.is_in_place());
+    } else {
+        assert!(cfg!(windows) && folder.is_in_place());
+    }
+}
+
 /// The temporary name is free again once the new file is in place: what another program makes
 /// there then is not taken for ours.
 #[test]
@@ -995,7 +1118,8 @@ fn a_mode_does_not_change_under_another_name() {
     assert_eq!(mode(&dir.join(NAME)), 0o600);
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"bytes");
     assert_eq!(names(&folder), [NAME]);
-    // The same for a name that is given while the file is looked at.
+    // A name that is given while the file is looked at is a change: nothing is done, because the
+    // caller has to know that the file is replaced (and to keep what it was). Then as above.
     for (case, at) in [Stage::Written, Stage::Looked].into_iter().enumerate() {
         let name = format!("late-{case}");
         let other = away.join(&name);
@@ -1008,6 +1132,10 @@ fn a_mode_does_not_change_under_another_name() {
             }
             Ok(())
         });
+        assert!(matches!(answer.unwrap(), Put::Changed), "{at:?}");
+        assert_eq!((mode(&other), mode(&dir.join(&name))), (0o644, 0o644));
+        let now = folder.look(&name, MOST).unwrap();
+        let answer = folder.set_mode(&name, &now, 0o600, &mut nothing);
         assert!(matches!(answer.unwrap(), Put::Done(_)), "{at:?}");
         assert_eq!((mode(&other), mode(&dir.join(&name))), (0o644, 0o600));
         assert_eq!(std::fs::read(dir.join(&name)).unwrap(), b"bytes");
