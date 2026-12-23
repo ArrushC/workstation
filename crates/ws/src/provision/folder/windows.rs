@@ -456,20 +456,11 @@ fn narrow_at(path: &Path, me: &Me, directory: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// The ordinary file `name`, opened to be read, or what is there instead.
+/// The ordinary file `name`, opened to be read, or what is there instead. (Whose it is can only be
+/// told of what can be read: with an ordinary list, who may not read a file may not ask that.)
 pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
-    let path = at(folder, name)?;
-    let is_known = |open: &File| read(open).map(|(owner, _)| folder.me.is_known(&owner));
-    // (Whose it is can often be asked of what cannot be read.)
-    let is_someone_elses = || {
-        let open = file::open_for(&path, READ_CONTROL);
-        matches!(open.and_then(|open| is_known(&open)), Ok(false))
-    };
-    let open = match file::open_for(&path, GENERIC_READ) {
+    let open = match file::open_for(&at(folder, name)?, GENERIC_READ) {
         Err(error) if is_absent(&error) => return Ok(Err(Found::Nothing)),
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied && is_someone_elses() => {
-            return Ok(Err(Found::Other(SOMEONE_ELSES)));
-        }
         open => open?,
     };
     let attributes = file::information(&open)?.attributes;
@@ -477,7 +468,7 @@ pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
         Err(Found::Link)
     } else if attributes & file::DIRECTORY != 0 {
         Err(Found::Other(NOT_ORDINARY))
-    } else if !is_known(&open)? {
+    } else if !folder.me.is_known(&read(&open)?.0) {
         Err(Found::Other(SOMEONE_ELSES))
     } else {
         Ok(open)
@@ -772,29 +763,6 @@ mod tests {
             assert_eq!(folder.names().unwrap(), ["file"]);
         }
         drop(folder);
-        assert!(scratch.remove().complete());
-    }
-
-    /// Whose a file is comes before what its list says: nobody is told to change the list of what
-    /// is not theirs. (Only where it can be asked: what is another account's can refuse that too.)
-    #[test]
-    fn what_cannot_be_read_can_be_someone_elses() {
-        let scratch = owned::OwnedDir::make("ws-folder-unread-").unwrap();
-        let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
-        std::fs::write(scratch.path().join("file"), "x").unwrap();
-        let file = file::open_for(&folder.real.join("file"), READ_CONTROL | WRITE_DAC).unwrap();
-        // (A service's account alone: the owner may still read the list, and change it.)
-        write(&file, true, "(A;;FA;;;LS)").unwrap();
-        let error = folder.look("file", 100).err().unwrap();
-        assert_eq!(error.raw_os_error(), Some(5));
-        folder.me = Me {
-            sid: "S-1-5-21-1-2-3-4".into(),
-            spelled: vec!["S-1-5-21-1-2-3-4".into(); 3],
-        };
-        let found = folder.look("file", 100).unwrap();
-        assert!(matches!(found, Found::Other(SOMEONE_ELSES)));
-        write(&file, false, "").unwrap();
-        drop((folder, file));
         assert!(scratch.remove().complete());
     }
 

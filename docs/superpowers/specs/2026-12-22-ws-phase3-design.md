@@ -1250,7 +1250,7 @@ generator, with 7.1 and 7.2 as its contract.
 - Whether the guards run in a given session (6.7), and whether a `false` in the user's file wins over a project's `disableAllHooks` (12.1).
 - How long builds take on RHEL and Windows, and what `mise reshim` costs. To be measured in stage 3.2a.
 - What a power cut leaves on either system (6.4, 6.5). It cannot be made here, and no test shows that a flush is made at all: that was read, by the author and by the reviewers.
-- Whose a settings file is that refuses even the question (Windows: another account's, with a list that names neither the user nor a group of theirs). Then the answer is the system's "access denied", which S4 has to say without calling it a matter of the list.
+- On Windows, whose a settings file is that cannot be read. With an ordinary list, who may not read a file may not ask that either. The answer is then the system's "access denied", and S4 has to say that it can be the owner or the list, and not which. (On Unix the owner can always be asked, and is.)
 - Whether a network file system does anything of 6.4 as described. What such a one is known for, that it takes the name of an open file away before the new one has it, is tested as a fault that is put in, not on one.
 - What an old sync does on Windows when a new one holds the lock: that it stops is expected, not yet seen (5.3).
 - Behaviour with a home on a network file system. All three hosts use local ones, and nothing here is
