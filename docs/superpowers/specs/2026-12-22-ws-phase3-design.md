@@ -33,7 +33,8 @@ what each read, what it found and what came of it.
   lookup on `PATH` (4.3).
 - **Two hand-kept lists leave the program.** Which launchers exist and what is imported as a check come from
   the lock file and the manifest, so a new Python library needs no release.
-- **No new dependency.**
+- **One new direct dependency, on Windows only:** `windows-sys`, whose version 0.101.0 the lock file already had
+  (approved by the owner on 2026-12-23 as a narrow exception, 4.1).
 - **Five stages, two releases**, in the order 3.0, 3.3, 3.1, 3.2, 3.4. A component that moves goes in steps: program
   and pin, then the callers, then the deletion, with `main` working after every merge.
 - **The owner's decisions are carried out** (section 12).
@@ -107,7 +108,11 @@ They use what phases 1 and 2 left in `core`:
 - `core::paths`, and std's `File::try_lock`.
 
 `toml` and `sha2` are already in the crate. The one regular expression is short enough to write as a function, so
-`regex` is not added. The Windows calls that std does not offer are declared by hand, as the crate does now.
+`regex` is not added. The Windows calls that std does not offer were declared by hand. For `folder` that became about 110 lines of
+constants, structures and signatures, so on 2026-12-23 the owner approved the maintained declarations instead: `windows-sys`, the version
+0.101.0 that `Cargo.lock` had already (for `clap`, which only `wsdev` uses, so the shipped program had no part of it), only on Windows and with
+three features. It holds declarations and no code that runs. It is used by `provision::folder` and `core::owned` and nowhere else. The one crate
+that comes with it is `windows-link` 0.101.0, the macro that names the DLL of each call; that too was in the lock file.
 
 `folder` exists because everything phase 3 writes needs the same thing: replace the file I looked at, or create the one that
 was not there, and nothing else. The settings, their copies, the ownership record, `current.json`, `.complete` and the launchers all

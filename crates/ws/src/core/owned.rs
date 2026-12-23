@@ -735,88 +735,42 @@ pub(crate) mod windows {
 
     use super::Identity;
 
-    pub const DIRECTORY: u32 = 0x10;
-    pub const REPARSE_POINT: u32 = 0x400;
-    const FILE_LIST_DIRECTORY: u32 = 0x1;
-    pub const FILE_READ_ATTRIBUTES: u32 = 0x80;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    pub const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-
-    /// `BY_HANDLE_FILE_INFORMATION`.
-    #[repr(C)]
-    #[derive(Default)]
-    struct ByHandle {
-        attributes: u32,
-        creation: [u32; 2],
-        access: [u32; 2],
-        write: [u32; 2],
-        volume: u32,
-        size_high: u32,
-        size_low: u32,
-        links: u32,
-        index_high: u32,
-        index_low: u32,
-    }
-
-    /// `FILE_ID_INFO`.
-    #[repr(C)]
-    #[derive(Default)]
-    struct FileIdInfo {
-        volume: u64,
-        id: [u8; 16],
-    }
-    /// `FileIdInfo` of `FILE_INFO_BY_HANDLE_CLASS`.
-    const FILE_ID_INFO: i32 = 18;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetFileInformationByHandle(file: *mut std::ffi::c_void, info: *mut ByHandle) -> i32;
-        fn GetFileInformationByHandleEx(
-            file: *mut std::ffi::c_void,
-            class: i32,
-            info: *mut std::ffi::c_void,
-            size: u32,
-        ) -> i32;
-    }
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FILE_LIST_DIRECTORY, FileDispositionInfo,
+        FileDispositionInfoEx, FileIdInfo, FileRenameInfo, FileRenameInfoEx,
+        GetFileInformationByHandle, GetFileInformationByHandleEx, SetFileInformationByHandle,
+    };
+    pub use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_ATTRIBUTE_DIRECTORY as DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT as REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES,
+    };
 
     /// What a file is, through the handle on it: the volume and the 128-bit file id
     /// (unique on ReFS too), or where the file system gives none, the 32-bit volume serial
     /// and 64-bit index of `information`.
     pub fn identity_of(file: &std::fs::File, info: &Information) -> Identity {
-        let mut id = FileIdInfo::default();
+        let mut id = FILE_ID_INFO::default();
         // SAFETY: a handle the caller holds open, and a struct of the size passed, which
         // the call fills.
         let got = unsafe {
             GetFileInformationByHandleEx(
                 file.as_raw_handle().cast(),
-                FILE_ID_INFO,
+                FileIdInfo,
                 (&raw mut id).cast(),
-                std::mem::size_of::<FileIdInfo>() as u32,
+                std::mem::size_of::<FILE_ID_INFO>() as u32,
             )
         };
-        if got != 0 && id.id != [0; 16] {
+        if got != 0 && id.FileId.Identifier != [0; 16] {
             return Identity {
-                device: id.volume,
-                file: u128::from_le_bytes(id.id),
+                device: id.VolumeSerialNumber,
+                file: u128::from_le_bytes(id.FileId.Identifier),
             };
         }
         info.identity()
     }
-
-    /// `FILE_DISPOSITION_INFO_EX`, and `FILE_DISPOSITION_INFO`.
-    #[repr(C)]
-    struct DispositionEx {
-        flags: u32,
-    }
-    #[repr(C)]
-    struct Disposition {
-        delete_file: u8,
-    }
-    const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
-    const FILE_DISPOSITION_INFO_EX_CLASS: i32 = 21;
-    const FILE_DISPOSITION_FLAG_DELETE: u32 = 0x1;
-    const FILE_DISPOSITION_FLAG_POSIX_SEMANTICS: u32 = 0x2;
-    pub const DELETE: u32 = 0x0001_0000;
 
     /// `FILE_RENAME_INFO`, with room for the longest path. (For the older class the first byte
     /// of the flags is its `ReplaceIfExists`.)
@@ -827,20 +781,8 @@ pub(crate) mod windows {
         length: u32,
         name: [u16; 1 << 15],
     }
-    const FILE_RENAME_INFO_CLASS: i32 = 3;
-    const FILE_RENAME_INFO_EX_CLASS: i32 = 22;
     const FILE_RENAME_FLAG_REPLACE_IF_EXISTS: u32 = 0x1;
     const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x2;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetFileInformationByHandle(
-            file: *mut std::ffi::c_void,
-            class: i32,
-            info: *const std::ffi::c_void,
-            size: u32,
-        ) -> i32;
-    }
 
     fn set<T>(file: &std::fs::File, class: i32, info: &T) -> io::Result<()> {
         // SAFETY: a handle held open here, and a struct of the size passed.
@@ -867,13 +809,13 @@ pub(crate) mod windows {
     /// Deletes the open file or empty directory, whatever its name now is (POSIX semantics
     /// where the file system has them, else the ordinary disposition).
     pub fn delete(file: &std::fs::File) -> io::Result<()> {
-        let ex = DispositionEx {
-            flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        let ex = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
         };
-        match set(file, FILE_DISPOSITION_INFO_EX_CLASS, &ex) {
+        match set(file, FileDispositionInfoEx, &ex) {
             Err(error) if is_unknown(&error) => {
-                let plain = Disposition { delete_file: 1 };
-                set(file, FILE_DISPOSITION_INFO_CLASS, &plain)
+                let plain = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+                set(file, FileDispositionInfo, &plain)
             }
             done => done,
         }
@@ -884,10 +826,8 @@ pub(crate) mod windows {
     pub fn rename(file: &std::fs::File, to: &Path, over: bool) -> io::Result<()> {
         let replace = u32::from(over) * FILE_RENAME_FLAG_REPLACE_IF_EXISTS;
         let posix = replace | FILE_RENAME_FLAG_POSIX_SEMANTICS;
-        match rename_as(file, FILE_RENAME_INFO_EX_CLASS, posix, to) {
-            Err(error) if is_unknown(&error) => {
-                rename_as(file, FILE_RENAME_INFO_CLASS, replace, to)
-            }
+        match rename_as(file, FileRenameInfoEx, posix, to) {
+            Err(error) if is_unknown(&error) => rename_as(file, FileRenameInfo, replace, to),
             done => done,
         }
     }
@@ -982,16 +922,16 @@ pub(crate) mod windows {
     }
 
     pub fn information(file: &std::fs::File) -> io::Result<Information> {
-        let mut info = ByHandle::default();
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // SAFETY: a handle the caller holds open, and a struct of the layout the call fills.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &mut info) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(Information {
-            attributes: info.attributes,
-            volume: info.volume,
-            index: (u128::from(info.index_high) << 32) | u128::from(info.index_low),
-            links: info.links,
+            attributes: info.dwFileAttributes,
+            volume: info.dwVolumeSerialNumber,
+            index: (u128::from(info.nFileIndexHigh) << 32) | u128::from(info.nFileIndexLow),
+            links: info.nNumberOfLinks,
         })
     }
 
@@ -1012,7 +952,7 @@ pub(crate) mod windows {
                 .write(true)
                 .open(at("new"))
                 .unwrap();
-            let rename = |flags, to: &Path| rename_as(&file, FILE_RENAME_INFO_CLASS, flags, to);
+            let rename = |flags, to: &Path| rename_as(&file, FileRenameInfo, flags, to);
             let error = rename(0, &at("there")).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
             assert_eq!(std::fs::read(at("there")).unwrap(), b"there");
@@ -1022,8 +962,8 @@ pub(crate) mod windows {
             rename(FILE_RENAME_FLAG_REPLACE_IF_EXISTS, &at("there")).unwrap();
             assert_eq!(std::fs::read(at("there")).unwrap(), b"");
             assert!(!at("new").exists() && !at("free").exists());
-            let plain = Disposition { delete_file: 1 };
-            set(&file, FILE_DISPOSITION_INFO_CLASS, &plain).unwrap();
+            let plain = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+            set(&file, FileDispositionInfo, &plain).unwrap();
             drop(file);
             assert!(!at("there").exists());
             assert!(scratch.remove().complete());
@@ -1031,8 +971,8 @@ pub(crate) mod windows {
 
         #[test]
         fn the_information_structs_are_the_sizes_the_system_expects() {
-            assert_eq!(std::mem::size_of::<super::ByHandle>(), 52);
-            assert_eq!(std::mem::size_of::<super::FileIdInfo>(), 24);
+            assert_eq!(std::mem::size_of::<BY_HANDLE_FILE_INFORMATION>(), 52);
+            assert_eq!(std::mem::size_of::<FILE_ID_INFO>(), 24);
             // (64-bit Windows: the directory's handle is aligned to 8.)
             assert_eq!(std::mem::offset_of!(super::Rename, length), 16);
             assert_eq!(std::mem::offset_of!(super::Rename, name), 20);

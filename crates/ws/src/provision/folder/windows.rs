@@ -24,111 +24,38 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
+use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, LocalFree};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_FILE_OBJECT, SetSecurityInfo,
+};
+use windows_sys::Win32::Security::{
+    DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES,
+    TokenUser, UNPROTECTED_DACL_SECURITY_INFORMATION,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_ENCRYPTED, FILE_FLAG_WRITE_THROUGH,
+    READ_CONTROL, WRITE_DAC,
+};
+use windows_sys::Win32::System::SystemServices::MAXIMUM_ALLOWED;
+
 use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
 use crate::core::owned::{self, Held, Identity, windows as file};
 
-/// What an ordinary file has none of, and what `cipher` sets.
+/// What an ordinary file has none of.
 const KIND: u32 = file::REPARSE_POINT | file::DIRECTORY;
-const ENCRYPTED: u32 = 0x4000;
-const READ_CONTROL: u32 = 0x0002_0000;
-const WRITE_DAC: u32 = 0x0004_0000;
-const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
-const GENERIC_READ: u32 = 0x8000_0000;
-const GENERIC_WRITE: u32 = 0x4000_0000;
-const CREATE_NEW: u32 = 1;
-const WRITE_THROUGH: u32 = 0x8000_0000;
+const OWNER_AND_LIST: u32 = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
 
-/// `SE_FILE_OBJECT`, `SDDL_REVISION_1`, and what is asked of a descriptor or set in one.
-const FILE_OBJECT: u32 = 1;
-const REVISION: u32 = 1;
-const OWNER: u32 = 0x1;
-const DACL: u32 = 0x4;
-const PROTECTED: u32 = 0x8000_0000;
-const UNPROTECTED: u32 = 0x2000_0000;
-
-/// `SECURITY_ATTRIBUTES`.
-#[repr(C)]
-struct Attributes {
-    length: u32,
-    descriptor: *mut c_void,
-    inherit: i32,
-}
-
-impl Attributes {
-    /// For what is to have this descriptor. (Where that has no list, it is the one that the
-    /// directory passes on.)
-    fn of(descriptor: &Local) -> Attributes {
-        Attributes {
-            length: size_of::<Attributes>() as u32,
-            descriptor: descriptor.0,
-            inherit: 0,
-        }
+/// For what is to have this descriptor. (Where that has no list, it is the one that the
+/// directory passes on.)
+fn attributes(descriptor: &Local) -> SECURITY_ATTRIBUTES {
+    SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
     }
-}
-
-#[link(name = "advapi32")]
-unsafe extern "system" {
-    fn GetTokenInformation(
-        token: *mut c_void,
-        class: i32,
-        info: *mut c_void,
-        size: u32,
-        length: *mut u32,
-    ) -> i32;
-    fn ConvertSidToStringSidW(sid: *mut c_void, text: *mut *mut c_void) -> i32;
-    fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        text: *const u16,
-        revision: u32,
-        descriptor: *mut *mut c_void,
-        size: *mut u32,
-    ) -> i32;
-    fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
-        descriptor: *mut c_void,
-        revision: u32,
-        what: u32,
-        text: *mut *mut c_void,
-        length: *mut u32,
-    ) -> i32;
-    fn GetSecurityDescriptorDacl(
-        descriptor: *mut c_void,
-        present: *mut i32,
-        list: *mut *mut c_void,
-        defaulted: *mut i32,
-    ) -> i32;
-    fn GetSecurityInfo(
-        handle: *mut c_void,
-        kind: u32,
-        what: u32,
-        owner: *mut *mut c_void,
-        group: *mut *mut c_void,
-        list: *mut *mut c_void,
-        audit: *mut *mut c_void,
-        descriptor: *mut *mut c_void,
-    ) -> u32;
-    fn SetSecurityInfo(
-        handle: *mut c_void,
-        kind: u32,
-        what: u32,
-        owner: *mut c_void,
-        group: *mut c_void,
-        list: *mut c_void,
-        audit: *mut c_void,
-    ) -> u32;
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn LocalFree(memory: *mut c_void) -> *mut c_void;
-    fn CreateDirectoryW(path: *const u16, attributes: *const Attributes) -> i32;
-    fn CreateFileW(
-        path: *const u16,
-        access: u32,
-        share: u32,
-        attributes: *const Attributes,
-        disposition: u32,
-        flags: u32,
-        template: *mut c_void,
-    ) -> *mut c_void;
 }
 
 /// Memory the system allocated for an answer (or null, which is freed as nothing).
@@ -178,7 +105,7 @@ fn descriptor(text: &str) -> io::Result<Local> {
     Local::from(|made| unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             text.as_ptr(),
-            REVISION,
+            SDDL_REVISION_1,
             made,
             null_mut(),
         )
@@ -210,9 +137,9 @@ fn parts(descriptor: &Local) -> io::Result<(String, Access)> {
     let text = Local::from(|text| unsafe {
         ConvertSecurityDescriptorToStringSecurityDescriptorW(
             descriptor.0,
-            REVISION,
-            OWNER | DACL,
-            text,
+            SDDL_REVISION_1,
+            OWNER_AND_LIST,
+            text.cast(),
             null_mut(),
         )
     })?;
@@ -234,17 +161,16 @@ fn parse(text: &str) -> Option<(String, Access)> {
 /// Whose an open file or directory is, and its access.
 pub fn read(open: &File) -> io::Result<(String, Access)> {
     let mut found = null_mut();
-    let none = null_mut::<*mut c_void>;
     // SAFETY: a handle held open, and a pointer the call fills; what is not wanted is null.
     let failed = unsafe {
         GetSecurityInfo(
             open.as_raw_handle().cast(),
-            FILE_OBJECT,
-            OWNER | DACL,
-            none(),
-            none(),
-            none(),
-            none(),
+            SE_FILE_OBJECT,
+            OWNER_AND_LIST,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
             &mut found,
         )
     };
@@ -252,7 +178,7 @@ pub fn read(open: &File) -> io::Result<(String, Access)> {
         return Err(io::Error::from_raw_os_error(failed as i32));
     }
     let (owner, mut access) = parts(&Local(found))?;
-    access.encrypted = file::information(open)?.attributes & ENCRYPTED != 0;
+    access.encrypted = file::information(open)?.attributes & FILE_ATTRIBUTE_ENCRYPTED != 0;
     Ok((owner, access))
 }
 
@@ -269,12 +195,15 @@ fn write(open: &File, protected: bool, entries: &str) -> io::Result<()> {
     if present == 0 || list.is_null() {
         return Err(io::Error::other("there is no list to give it"));
     }
-    let what = DACL | if protected { PROTECTED } else { UNPROTECTED };
+    let what = match protected {
+        true => DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        false => DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
     // SAFETY: a handle held open, and a list that lives as long as its descriptor.
     let failed = unsafe {
         SetSecurityInfo(
             open.as_raw_handle().cast(),
-            FILE_OBJECT,
+            SE_FILE_OBJECT,
             what,
             null_mut(),
             null_mut(),
@@ -298,12 +227,12 @@ pub struct Me {
 pub fn me() -> io::Result<Me> {
     // `TOKEN_USER`: a pointer to the user's SID, which is behind it.
     let mut user = [0u64; 32];
-    // SAFETY: -4 is the process's own token (`GetCurrentProcessToken`), 1 `TokenUser`, and
-    // the buffer is as long as said.
+    // SAFETY: -4 is the process's own token (`GetCurrentProcessToken`), and the buffer is as
+    // long as said.
     worked(unsafe {
         GetTokenInformation(
             -4isize as *mut c_void,
-            1,
+            TokenUser,
             user.as_mut_ptr().cast(),
             size_of_val(&user) as u32,
             &mut 0,
@@ -311,7 +240,7 @@ pub fn me() -> io::Result<Me> {
     })?;
     // SAFETY: the call wrote the pointer first, and to a SID in the same buffer.
     let sid = Local::from(|text| unsafe {
-        ConvertSidToStringSidW(*user.as_ptr().cast::<*mut c_void>(), text)
+        ConvertSidToStringSidW(*user.as_ptr().cast::<*mut c_void>(), text.cast())
     })?
     .text();
     let list = format!("O:{sid}{}", private_list(&sid, ""));
@@ -364,7 +293,7 @@ pub fn make_private(path: &Path, me: &Me) -> io::Result<()> {
     let descriptor = descriptor(&private_list(&me.sid, "OICI"))?;
     let wide = wide(path.as_os_str());
     // SAFETY: a NUL-terminated path, and attributes whose descriptor outlives the call.
-    match worked(unsafe { CreateDirectoryW(wide.as_ptr(), &Attributes::of(&descriptor)) }) {
+    match worked(unsafe { CreateDirectoryW(wide.as_ptr(), &attributes(&descriptor)) }) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             // (Looked at first: to change it asks for a handle that may delete it too, which
             // whoever is in it, or holds it, refuses. For that reason also before it is held.)
@@ -507,9 +436,9 @@ pub fn create(folder: &Folder, name: &OsStr, was: &Found) -> io::Result<File> {
             path.as_ptr(),
             GENERIC_READ | GENERIC_WRITE | WRITE_DAC | file::DELETE,
             0x7,
-            &Attributes::of(&descriptor),
+            &attributes(&descriptor),
             CREATE_NEW,
-            WRITE_THROUGH | file::FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_FLAG_WRITE_THROUGH | file::FILE_FLAG_OPEN_REPARSE_POINT,
             null_mut(),
         )
     };

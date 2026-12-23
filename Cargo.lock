@@ -712,6 +712,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml",
+ "windows-sys",
 ]
 
 [[package]]

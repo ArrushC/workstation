@@ -19,7 +19,7 @@ GitHub Actions.
 
 ## Global constraints
 
-- No new dependency in any `Cargo.toml`. A Windows call that std lacks is declared by hand, as `core::owned` does.
+- No new dependency in any `Cargo.toml` but one: `windows-sys` 0.101.0, on Windows only, for `provision::folder` and `core::owned` (the owner's exception of 2026-12-23, design 4.1). A new use of it elsewhere, another feature or another version is a new decision.
 - **Size:** counted as section 12.2 says. The target is about 1,000 lines, and it is a budget for complexity: readability, error handling and
   tests are never cut for it. **The review at 1,300 is mandatory: the count is taken at every commit of 3.1a and 3.2a, and the work stops where it
   reaches 1,300, however early.** The forecast (about 1,675) is not an approved budget. Besides that, a review is planned after stage 3.1a (R1). Each pull request states the running total.
