@@ -139,3 +139,37 @@ On 2026-12-22 the owner chose option A and set conditions; 12.4 lists them and w
 - What phases 1 and 2 keep on Windows is in the same position. That is outside this phase and is written down in section 15.
 
 No broad review was made of these last amendments, by the owner's word. The author read the difference once more as a whole.
+
+## Incident: a search from the root of the file system reached a network mount (2026-12-23)
+
+Written before any further implementation, from what was already known at the time; nothing was asked of the host for it.
+
+**What was run.** At 12:12:47 GMT, during the analysis for the review at 1,300 lines, the author (the agent) ran this in the owner's WSL as one part of a longer read-only command:
+
+```
+fd -t d 'windows-sys-0' / --exclude proc 2>/dev/null | head; fd -t f 'windows-sys-0.*crate' / --exclude proc 2>/dev/null | head
+```
+
+**Why.** To find the source of the `windows-sys` crate, for the figures the owner had asked for. The search was not needed: the scratch cargo directory that every build of this stage uses is a known path, and the crate was there.
+
+**What happened.**
+
+| Time (GMT) | |
+|---|---|
+| 12:12:47 | `fd` came to the mount point of a corporate network file system that systemd mounts on demand. systemd recorded the request, with `fd` as the program that caused it, and began to mount it |
+| 12:12:48 | The server refused ("access denied by server"). The mount unit ended as failed. The automount unit stayed active and waiting |
+| about 12:15 | The search, still running, was stopped by its task id. The state of the two units and their journal were read once and kept outside the repository, because they name a server |
+
+**What it changed.** Nothing was mounted, and no file was read or written there. **But the host was not unchanged:** a mount request left it for a corporate server, which refused it and may have recorded it, and one mount unit went from inactive to failed. The comparison of 13 groups of files that the author reported beside it as "0 changed" does not look at units or at the network, so it said nothing about this.
+
+**Which rule it broke.** No network file system, a standing rule of the owner's since the incident of 2026-12-16 (phase 2 evidence), which had set off the same kind of mount. The author knew the rule. It had been written down as one about programs under test, and a search was not thought of as something that reaches a mount.
+
+**What was not done.** No repair, no reset of the unit, no second look. By the owner's word the mount and the network are not inspected, tried again, reset, repaired or touched otherwise.
+
+**What changes.**
+
+- A search or any other walk over files names a local directory that the task needs, written out: a worktree or a directory in it, the session's scratch directory, a named tool's own directory. Never `/`, a home directory as a whole, `/mnt`, or a directory whose mounts are not known. No link is followed out of it.
+- Leaving names out (`--exclude`) is no protection, because it needs every mount to be known; nor is staying on one file system (`--one-file-system`, `-xdev`), because the look at the mount point can be what sets it off.
+- Where a tool keeps its files is asked of its configuration, not searched for. If the place is not known, the work stops there and says so.
+- The rule stands in `CLAUDE.md` and in the project's memory, and in the brief of every reviewer and agent.
+- "The host is unchanged" is said only of what was compared, by name.
