@@ -780,8 +780,13 @@ mod tests {
             ("{}\r\n x", 2, 2, AFTER),
             ("\u{feff}{}", 1, 1, MARK),
             ("", 1, 1, "it ends where a value was expected"),
-            (r#"{"a":"é\é"}"#, 1, 9, "an unknown escape"),
-            (r#"{"a":"\u00é"}"#, 1, 11, "an unknown escape"),
+            (r#"{"a":"é\é"}"#, 1, 9, "an escape that is not JSON's"),
+            (
+                r#"{"a":"\u00é"}"#,
+                1,
+                9,
+                "four hexadecimal digits were expected after `\\u`",
+            ),
         ] {
             let fault = read_private(text).unwrap_err();
             assert_eq!(

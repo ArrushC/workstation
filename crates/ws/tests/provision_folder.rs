@@ -1021,7 +1021,7 @@ fn a_file_that_cannot_be_opened_is_its_own_trouble() {
     // (Its owner may only read it, and not change its list; and somebody has it open alone.)
     #[cfg(windows)]
     let held = {
-        access::icacls(&shut, &["/inheritance:r", "/grant", "*S-1-3-4:(R)"]);
+        access::only(&shut, "*S-1-3-4:(R)");
         use std::os::windows::fs::OpenOptionsExt;
         let mut alone = std::fs::OpenOptions::new();
         alone.read(true).share_mode(0).open(&shut).unwrap()
@@ -1034,9 +1034,21 @@ fn a_file_that_cannot_be_opened_is_its_own_trouble() {
     #[cfg(windows)]
     let root = false;
     assert!(root || folder.look("shut", MOST).is_err());
-    assert!(root || folder.narrow("shut").is_err());
     #[cfg(windows)]
-    drop(held);
+    let before = access::list(&shut);
+    let narrowed = folder.narrow("shut");
+    #[cfg(unix)]
+    assert!(root || narrowed.is_err());
+    // (One who may restore files may give it another list, whoever has it open.)
+    #[cfg(windows)]
+    {
+        let now = access::list(&shut);
+        match narrowed {
+            Ok(()) => assert_eq!(access::accounts(&now), access::ours()),
+            Err(why) => assert_eq!(now, before, "{why}"),
+        }
+        drop(held);
+    }
     folder.narrow(NAME).unwrap();
     assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
     #[cfg(unix)]
@@ -1108,6 +1120,14 @@ mod access {
 
     pub fn grant(path: &Path, whom: &str) {
         icacls(path, &["/grant", whom]);
+    }
+
+    /// `path` cut off from what it inherits, with this one entry and no other.
+    pub fn only(path: &Path, whom: &str) {
+        grant(path, whom);
+        icacls(path, &["/inheritance:r"]);
+        let now = list(path);
+        assert!(protected(&now) && now.matches('(').count() == 1, "{now}");
     }
 
     /// The access list of `path` as text (SDDL), as Windows' own tool saves it.
@@ -1256,7 +1276,7 @@ fn a_private_directory_that_cannot_be_used_is_put_right() {
     for (case, grant) in ["*S-1-5-18:(F)", "*S-1-3-4:(F)"].into_iter().enumerate() {
         let dir = scratch.at(&case.to_string());
         std::fs::create_dir(&dir).unwrap();
-        access::icacls(&dir, &["/inheritance:r", "/grant", grant]);
+        access::only(&dir, grant);
         let folder = private(&dir);
         let list = access::list(&dir);
         assert!(access::protected(&list), "{list}");
