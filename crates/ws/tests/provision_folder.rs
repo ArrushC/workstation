@@ -1848,6 +1848,8 @@ fn a_file_of_another_account_is_left() {
     let user = format!("*{}", access::user().0);
     for whom in [&*user, "*S-1-5-18", "*S-1-5-32-544"] {
         put(&folder, NAME, b"old");
+        // (So that its list has the marks of what is inherited: the test after this one.)
+        access::icacls(&file, &["/reset"]);
         give_to(whom);
         let list = access::list(&file);
         assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)), "{whom}");
@@ -1870,6 +1872,24 @@ fn a_file_of_another_account_is_left() {
         give_to(&user);
         assert_ne!(access::owner(&file), before.2, "{whom}");
     }
+}
+
+/// A list whose inherited entries do not say so (CI's temporary directory passes such on) lets
+/// the same accounts do the same afterwards. Only the marks are new: Windows' reader of lists
+/// finds out what is inherited, for the old file as for the new one.
+#[cfg(windows)]
+#[test]
+fn a_list_without_marks_lets_the_same_accounts_in() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let file = dir.join(NAME);
+    std::fs::write(&file, "old").unwrap();
+    let before = access::list(&file);
+    assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
+    let after = access::list(&file);
+    let unmarked = |list: &str| list.replacen("D:AI(", "D:(", 1).replace(";ID;", ";;");
+    assert_eq!(unmarked(&after), unmarked(&before), "{before} -> {after}");
+    println!("{before} -> {after}");
 }
 
 /// A file that was moved here keeps what it inherited where it was made, which no new file can

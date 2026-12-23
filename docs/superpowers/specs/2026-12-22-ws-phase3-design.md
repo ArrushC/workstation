@@ -624,6 +624,8 @@ Every new file is the user's, also in an elevated prompt, where Windows would ma
 - *Named data streams* (NTFS): content that a program stored beside the file's own. **They are gone after a replacement, and nothing says so.** One that Windows itself writes is `Zone.Identifier`, on a file that came from elsewhere, such as a restored copy.
 - *Security metadata beside the owner and the list:* an integrity label, and audit entries, which only a program with a special privilege can read. The new file has what its directory gives.
 
+An access list may come back in another spelling. Some lists do not say which of their entries were inherited (a directory made by an old program passes such on; CI's temporary one does). Windows' own reader works that out by comparing with the directory, for the old file as for the new one, and the new list says it. The same accounts may do the same as before (`a_list_without_marks_lets_the_same_accounts_in`).
+
 Whether a file with named streams is to be refused, and whether a label is looked at, is **open: the owner decides before S4**, on the options and their cost in the report of S3. Until then nothing of `ws` replaces a settings file. Encryption is looked at already: a file that would not be encrypted as the old one is, is not written.
 
 **The result is written only when it differs** as a value from what is there. Then the live file's order is kept, seed keys are added
