@@ -146,27 +146,26 @@ fn is_inherited(entry: &str) -> bool {
     flags.is_some_and(|flags| flags.contains("ID"))
 }
 
-/// The owner, the list and the label of a descriptor. One that has no list lets everybody do
-/// everything, and is an error here.
+/// `what` of a descriptor, as text.
+fn text(descriptor: &Local, what: u32) -> io::Result<String> {
+    // SAFETY: a valid descriptor, and a pointer the call fills.
+    let text = Local::from(|text| unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor.0,
+            SDDL_REVISION_1,
+            what,
+            text.cast(),
+            null_mut(),
+        )
+    });
+    text.map(|text| text.text())
+}
+
+/// The owner and the list of a descriptor. One that has no list lets everybody do everything,
+/// and is an error here.
 fn parts(descriptor: &Local) -> io::Result<(String, Access)> {
-    let text = |what| {
-        // SAFETY: a valid descriptor, and a pointer the call fills.
-        let text = Local::from(|text| unsafe {
-            ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                descriptor.0,
-                SDDL_REVISION_1,
-                what,
-                text.cast(),
-                null_mut(),
-            )
-        });
-        text.map(|text| text.text())
-    };
-    let (owner, mut access) =
-        parse(&text(OWNER_AND_LIST)?).ok_or_else(|| io::Error::other("it has no access list"))?;
-    let label = text(LABEL_SECURITY_INFORMATION)?;
-    access.label = label.find('(').map_or("", |at| &label[at..]).to_owned();
-    Ok((owner, access))
+    let text = text(descriptor, OWNER_AND_LIST)?;
+    parse(&text).ok_or_else(|| io::Error::other("it has no access list"))
 }
 
 /// `O:<owner>D:<flags><entries>`.
@@ -182,15 +181,26 @@ fn parse(text: &str) -> Option<(String, Access)> {
     (!flags.contains("NO_ACCESS_CONTROL")).then(|| (owner.to_owned(), access))
 }
 
-/// Whose an open file or directory is, and its access.
+/// Whose an open file or directory is, and its access. The label is asked for by itself: in one
+/// call with the list Windows does not work out which entries were inherited, and leaves those
+/// that do not say so as if they were the file's own.
 pub fn read(open: &File) -> io::Result<(String, Access)> {
+    let (owner, mut access) = parts(&security(open, OWNER_AND_LIST)?)?;
+    let label = security(open, LABEL_SECURITY_INFORMATION)?;
+    let label = text(&label, LABEL_SECURITY_INFORMATION)?;
+    access.label = label.find('(').map_or("", |at| &label[at..]).to_owned();
+    access.encrypted = file::information(open)?.attributes & FILE_ATTRIBUTE_ENCRYPTED != 0;
+    Ok((owner, access))
+}
+
+fn security(open: &File, what: u32) -> io::Result<Local> {
     let mut found = null_mut();
     // SAFETY: a handle held open, and a pointer the call fills; what is not wanted is null.
     let failed = unsafe {
         GetSecurityInfo(
             open.as_raw_handle().cast(),
             SE_FILE_OBJECT,
-            OWNER_AND_LIST | LABEL_SECURITY_INFORMATION,
+            what,
             null_mut(),
             null_mut(),
             null_mut(),
@@ -201,9 +211,7 @@ pub fn read(open: &File) -> io::Result<(String, Access)> {
     if failed != 0 {
         return Err(io::Error::from_raw_os_error(failed as i32));
     }
-    let (owner, mut access) = parts(&Local(found))?;
-    access.encrypted = file::information(open)?.attributes & FILE_ATTRIBUTE_ENCRYPTED != 0;
-    Ok((owner, access))
+    Ok(Local(found))
 }
 
 /// Gives the open file or directory these entries of its own; one that is not `protected` has
