@@ -6,7 +6,7 @@ use std::ffi::{OsStr, OsString, c_void};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
@@ -14,6 +14,7 @@ use std::ptr::null_mut;
 use super::{Folder, Found};
 use crate::core::owned::{self, Held, Identity, windows as file};
 
+const NOT_ORDINARY: u32 = file::REPARSE_POINT | file::DIRECTORY;
 const READ_CONTROL: u32 = 0x0002_0000;
 const WRITE_DAC: u32 = 0x0004_0000;
 const GENERIC_READ: u32 = 0x8000_0000;
@@ -331,7 +332,7 @@ pub fn narrow(folder: &Folder) -> io::Result<()> {
 
 fn narrow_one(path: &Path, me: &Me, directory: bool) -> io::Result<()> {
     let open = file::open_for(path, READ_CONTROL | WRITE_DAC | file::FILE_READ_ATTRIBUTES)?;
-    if !directory && !is_ordinary(&open)? {
+    if !directory && file::information(&open)?.attributes & NOT_ORDINARY != 0 {
         return Ok(());
     }
     let private = || read(&open).map(|found| me.alone(&found) && (found.1.protected || !directory));
@@ -343,11 +344,6 @@ fn narrow_one(path: &Path, me: &Me, directory: bool) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-fn is_ordinary(open: &File) -> io::Result<bool> {
-    let attributes = file::information(open)?.attributes;
-    Ok(attributes & (file::REPARSE_POINT | file::DIRECTORY) == 0)
 }
 
 /// The ordinary file `name`, opened to be read, or what is there instead.
@@ -448,15 +444,17 @@ pub fn names(folder: &Folder) -> io::Result<Vec<OsString>> {
         .collect()
 }
 
+/// (Not through a handle of ours: a file whose list lets nobody in cannot be opened, and is still
+/// removed so, by the right to delete what is in the directory. No link is followed.)
 pub fn remove(folder: &Folder, name: &OsStr) -> io::Result<bool> {
-    let access = file::DELETE | file::FILE_READ_ATTRIBUTES;
-    let open = match file::open_for(&folder.real.join(name), access) {
+    let path = folder.real.join(name);
+    let attributes = match path.symlink_metadata() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        open => open?,
+        meta => meta?.file_attributes(),
     };
-    let ordinary = is_ordinary(&open)?;
+    let ordinary = attributes & NOT_ORDINARY == 0;
     if ordinary {
-        file::delete(&open)?;
+        std::fs::remove_file(path)?;
     }
     Ok(ordinary)
 }
@@ -501,7 +499,8 @@ mod tests {
         let scratch = owned::OwnedDir::make("ws-folder-list-").unwrap();
         let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
         std::fs::write(scratch.path().join("file"), "old").unwrap();
-        // One that Windows does not take, and one that it takes and then shows as another.
+        // One that Windows does not take, and one that it takes and then shows as another (which
+        // lets nobody in: the temporary file must go all the same).
         for entries in ["(A;;FA;;;nobody)", "(A;ID;FA;;;WD)"] {
             let Found::File(mut was) = folder.look("file", 100).unwrap() else {
                 panic!("no file");
@@ -516,7 +515,7 @@ mod tests {
                     Ok(())
                 });
             assert!(answer.is_err(), "{entries}");
-            assert_eq!(folder.names().unwrap(), ["file"]);
+            assert_eq!(folder.names().unwrap(), ["file"], "{entries}");
             assert_eq!(std::fs::read(scratch.path().join("file")).unwrap(), b"old");
         }
         drop(folder);

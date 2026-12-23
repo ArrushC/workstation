@@ -816,7 +816,7 @@ pub(crate) mod windows {
     const FILE_DISPOSITION_INFO_EX_CLASS: i32 = 21;
     const FILE_DISPOSITION_FLAG_DELETE: u32 = 0x1;
     const FILE_DISPOSITION_FLAG_POSIX_SEMANTICS: u32 = 0x2;
-    pub const DELETE: u32 = 0x0001_0000;
+    const DELETE: u32 = 0x0001_0000;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -833,8 +833,12 @@ pub(crate) mod windows {
     /// access, checked, and its deletion set on that handle (POSIX semantics where the file
     /// system has them, else the ordinary disposition). It must be empty.
     pub fn delete_if(path: &Path, want: Identity) -> Result<(), String> {
-        let file =
-            open_for(path, DELETE | FILE_READ_ATTRIBUTES).map_err(|error| error.to_string())?;
+        let file = std::fs::OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(0x7)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(|error| error.to_string())?;
         let info = information(&file).map_err(|error| error.to_string())?;
         if info.attributes & REPARSE_POINT != 0
             || info.attributes & DIRECTORY == 0
@@ -842,11 +846,6 @@ pub(crate) mod windows {
         {
             return Err(super::REPLACED.into());
         }
-        delete(&file).map_err(|error| error.to_string())
-    }
-
-    /// Delete the file or empty directory open as `file` (with delete access).
-    pub fn delete(file: &std::fs::File) -> io::Result<()> {
         let handle = file.as_raw_handle().cast();
         let ex = DispositionEx {
             flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
@@ -867,7 +866,7 @@ pub(crate) mod windows {
         // ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION: no POSIX
         // deletion on this file system; the ordinary one, through the same handle.
         if !matches!(ex_error.raw_os_error(), Some(87) | Some(50) | Some(1)) {
-            return Err(ex_error);
+            return Err(ex_error.to_string());
         }
         let plain = Disposition { delete_file: 1 };
         // SAFETY: as above.
@@ -880,7 +879,7 @@ pub(crate) mod windows {
             )
         } == 0
         {
-            return Err(io::Error::last_os_error());
+            return Err(io::Error::last_os_error().to_string());
         }
         Ok(())
     }
