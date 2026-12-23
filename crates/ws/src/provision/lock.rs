@@ -71,7 +71,9 @@ impl Locked {
     }
 
     /// Whether the lock still protects what is written under it: an error says why not. Once it
-    /// did not, it never does again: another `ws` may have been here meanwhile.
+    /// did not, it never does again: another `ws` may have been here meanwhile. A look that fails
+    /// counts as one that found something else, and is said in the same words: nothing more is
+    /// written then either.
     pub fn still(&self) -> Result<(), String> {
         if let (None, Err(why)) = (self.lost.get(), self.guard.still()) {
             let _ = self.lost.set(why);

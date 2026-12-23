@@ -356,13 +356,13 @@ pub(crate) struct Which { pub name: &'static str, pub whose: &'static str, pub d
 pub(crate) fn take_as(which: &'static Which, configured: &Path, bound: Duration, after: &mut dyn FnMut(&Path)) -> Result<Guard, String>;
 
 // provision::lock
-pub struct Locked(Guard);
+pub struct Locked { /* the guard, and why it was lost, once it was */ }
 /// The lock in this state directory, within 10 s. Every refusal says that nothing was changed.
 pub fn take(state: &Path) -> Result<Locked, String>;
 impl Locked {
     pub fn state(&self) -> &Path;                     // where the state directory resolves: the record is in it, never in the configured path
     pub fn still(&self) -> Result<(), String>;        // the lock file and the state directory are the ones that were taken
-    /// `at` of `Folder::replace` and `set_mode`, with `still` as the last thing before the step that writes. Every write of S4 goes through it, also where only the record changes.
+    /// `at` of `Folder::replace` and `set_mode`, with `still` before the new bytes are written, and again after the last look at the file, before the step that puts them in place. Every write of S4 goes through it, also where only the record changes.
     pub fn guarding(&self, at: &mut dyn FnMut(Stage, &str) -> Result<(), String>) -> impl FnMut(Stage, &str) -> Result<(), String>;
 }
 
@@ -393,7 +393,7 @@ pub fn state(salt: &[u8; 16], repo: &Lists, live: Option<&Json>, entries: &Entri
 
 pub struct Step { pub before: Option<[u8; 32]>, pub after: [u8; 32], pub entries: Entries }   // `before` is `None` for an absent file
 pub struct Record { pub salt: [u8; 16], pub entries: Entries, pub pending: Option<Step> }
-/// `Err`: there is a record and it cannot be used ("damaged", "of a later version", "about another file"). Damaged is every text that `write_record` would not have written.
+/// `Err`: there is a record and it cannot be used ("damaged", "of a later version", "about another file"). Damaged is every text that `write_record` would not have made of a record that a run can leave (so also one with a rule in `ours` and not in `seen`), and one that does not say which file it is about.
 pub fn read_record(bytes: &[u8], settings: &Path) -> Result<Record, &'static str>;
 pub fn write_record(record: &Record, settings: &Path) -> Vec<u8>;    // {"version":1,"salt":…,"settings":…,"lists":{…},"pending":{…}}
 impl Record { /** What counts for a settings file with this digest (6.5's table of three). */ pub fn entries_for(&self, file: Option<[u8; 32]>) -> Entries; }
@@ -402,7 +402,7 @@ impl Record { /** What counts for a settings file with this digest (6.5's table 
 - [ ] **Step 1: failing tests:**
   - `each_case_of_ownership`: a table with a row for every line of 6.5's rule and table: *(R, L, entry, decision) → (list, entry, what waits, numbers)*. Among them, from `begin`'s entries: the exact list, the same in another order, and
     fewer rules (**none that was there is ours**, the missing ones are, `there` counts the others); one more (conflict); a rule dropped by the repository that is ours, that the person had first (conflict), that came back with an old copy
-    (conflict); renamed; deleted by the person (comes back); an `ask` list named for the first time with personal rules in it (they stay); one the repository stops naming, settled and still waiting; a list with a number in it and a text instead of a list, named, never named, and not settled and not named (a recovery): the list waits, `ours` is empty afterwards, `seen` and `settled` are as they were; a rule twice in a list, ours and the person's.
+    (conflict); renamed; deleted by the person (comes back); an `ask` list named for the first time with personal rules in it (they stay); one the repository stops naming, settled and still waiting; a list with a number in it and a text instead of a list, named, never named, and not settled and not named (a recovery): the list waits, `ours` is empty afterwards, `seen` has gained the repository's rules as always (corrected on 2026-12-23: it was "as they were" before), `settled` is as it was; a rule twice in a list, ours and the person's.
   - `a_first_run_and_a_recovery`: `begin` with and without a trace: a list the repository does not name is settled in the first only.
   - `a_decision_is_about_its_rules_only`: one list with a rule of ours that was dropped, an unclear one and one of the person's: `Keep` removes the first only, `Drop` the first two, `Adopt` neither, and it still waits. After either of the first two, the same call without a decision has no
     conflict and changes nothing (review focus 5, first half). `Adopt` **adds** to `ours` the repository's rules that are in the file, also in a list that waits, takes none out of it, and changes no list. None of the three settles one that is not a list of texts.
@@ -468,7 +468,7 @@ pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and
   - **Required since 2026-12-23** (6.4; a finding of the corrective pass's review): `a_step_that_took_the_settings_away_says_where_they_are`: `folder` answers `Unsure`, the name leads to nothing, and the new file is in `left`. The run ends with 1, and its message never says that the settings are as they were: it names that file, says that it has everything the settings had and what the
     merge added, and gives the command that puts it in place. The next run finds no settings and makes them anew, as 6.2 says; if a file of exactly that form stands beside them, its message names it too.
   - **Required since 2026-12-23** (6.5): the message of a file that cannot be read: "belongs to another account" where `folder` can tell (on Unix always), otherwise the system's reason, and that it can be its owner or its access list.
-  - **Required since 2026-12-23** (6.4; findings of S3's review): `a_lost_lock_ends_the_run`: the lock file taken away or replaced, and the state directory pointed elsewhere, right before each thing that a run writes or removes: the copy, the record (three times), the settings, the question file, a copy beyond the fifty, a stopped run's temporary file, a file that is narrowed, the private directory when it is made. From there on nothing is written or removed, writing back what counted included; the run ends with 1; and its message says what had been replaced by then. `Folder::narrow`, `remove` and `open_private` have no place for the look, so `run` asks `Locked::still` before each.
+  - **Required since 2026-12-23** (6.4; findings of S3's review): `a_lost_lock_ends_the_run`: the lock file taken away or replaced, and the state directory pointed elsewhere, right before each thing that a run writes or removes: the copy, the record (three times), the settings, the question file, a copy beyond the fifty, a stopped run's temporary file, a file that is narrowed, the private directory when it is made. From there on nothing is written or removed, writing back what counted included; the run ends with 1; and its message says what had been replaced by then, and does not state as a fact that somebody replaced the lock: a look that failed counts as lost too. `Folder::narrow`, `remove` and `open_private` have no place for the look, so `run` asks `Locked::still` before each.
   - **Required since 2026-12-23** (6.5): `the_private_directory_replaced_during_the_run` (Unix): `<state>/claude-settings` moved away, and another made in its place, after the record has its pending step: `run` asks `still_leads_to` for it before the settings are replaced, and leaves them. Otherwise they are written, and the record that says so is where nobody looks.
   - **Decided by the owner before S4 begins:** whether the settings file has the look at the lock before its own last look (6.4).
   - `no_time_makes_an_empty_file_absent`: empty at every look of a run that is given a pause of 0, and of one with the real pause: never written.

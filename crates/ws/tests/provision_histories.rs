@@ -152,9 +152,10 @@ struct World {
     last: [BTreeSet<char>; 3],
     /// An older record was put back, and no run has finished since.
     older: bool,
-    /// What the repository listed when a run finished, since the record began. (Empty again when
-    /// another record takes its place, and without what a person has said is theirs.)
+    /// What the repository listed when a run finished, since the record began, without what a
+    /// person has said is theirs; and the same for every record that can be put back.
     listed: [BTreeSet<char>; 3],
+    listed_by: BTreeMap<Vec<u8>, [BTreeSet<char>; 3]>,
     /// What a person has said by a decision.
     declared: BTreeMap<Item, Whose>,
     /// What the last run's decision dropped.
@@ -258,6 +259,7 @@ impl World {
             last: Default::default(),
             older: false,
             listed: Default::default(),
+            listed_by: BTreeMap::new(),
             declared: BTreeMap::new(),
             dropped: BTreeSet::new(),
             shown: BTreeMap::new(),
@@ -277,7 +279,10 @@ impl World {
     /// What there is before a step, for a step that puts it back.
     fn snap(&mut self) {
         self.files.push(self.saved());
-        self.records.extend(self.record.clone());
+        if let Some(record) = self.record.clone() {
+            self.listed_by.insert(record.clone(), self.listed.clone());
+            self.records.push(record);
+        }
     }
 
     // ---- judging
@@ -311,7 +316,7 @@ impl World {
             let is_known =
                 pending.is_some_and(|step| step.before == Some(now) || step.after == now);
             // (The second: no run that finished has seen it gone.)
-            if is_known || kind == Kind::Claimed && self.last[n].contains(&x) {
+            if kind == Kind::Claimed && (is_known || self.last[n].contains(&x)) {
                 return Some(Case::Again);
             }
             (self.older && kind == Kind::Claimed).then_some(Case::Older)
@@ -323,7 +328,7 @@ impl World {
         let is_unknown = is_let_go && !self.listed[n].contains(&x);
         match event {
             Event::Edit => by_person(),
-            Event::RecordPutBack => Some(Case::Older),
+            Event::RecordPutBack => (!is_let_go || is_unknown).then_some(Case::Older),
             Event::FilePutBack if kind == Kind::Claimed => Some(Case::Again),
             Event::FilePutBack => is_unknown.then_some(Case::Before),
             Event::SettingsLost => {
@@ -448,10 +453,10 @@ impl World {
 
     fn put_back_record(&mut self, record: Vec<u8>) {
         self.snap();
+        self.listed = self.listed_by[&record].clone();
         self.record = Some(record);
         self.trace = true;
         self.older = true;
-        self.listed = Default::default();
         self.judge_now(Event::RecordPutBack);
     }
 
@@ -667,9 +672,9 @@ impl World {
                     return ends(End::Stopped);
                 }
                 if let Some(older) = how.older {
+                    self.listed = self.listed_by[&older].clone();
                     self.record = Some(older);
                     self.older = true;
-                    self.listed = Default::default();
                     self.judge_now(Event::RecordPutBack);
                     return ends(End::Unfinished);
                 }

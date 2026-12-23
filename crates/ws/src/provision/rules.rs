@@ -298,7 +298,7 @@ pub fn write_record(record: &Record, settings: &Path) -> Vec<u8> {
 
 /// The record in these bytes, or why it cannot be used. It has to be what `write_record` makes of
 /// it, byte for byte: whatever else is in it, or missing, was not written by this version. (What
-/// is changed within a rule, the salt or a digest is not seen: that is a record too.)
+/// is changed within a rule, the salt or a digest is mostly not seen: that is a record too.)
 pub fn read_record(bytes: &[u8], settings: &Path) -> Result<Record, &'static str> {
     const DAMAGED: &str = "damaged";
     let value = std::str::from_utf8(bytes).ok().map(json::read_private);
