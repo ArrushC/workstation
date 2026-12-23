@@ -1,10 +1,8 @@
 //! Claude Code's settings, `~/.claude/settings.json`: the person's file, with the repository's
 //! two layers put into it (the phase 3 design, section 6).
 
+use super::rules::LISTS;
 use crate::core::json::{self, Json};
-
-/// The three lists of permission rules: whose rule is whose is not decided by a layer winning.
-const LISTS: [&str; 3] = ["allow", "ask", "deny"];
 
 /// `seed`, then `live`, then `enforced`, later ones winning (6.1): objects are merged member by
 /// member, an array is one value. The order is the live file's; what it did not have comes at

@@ -69,7 +69,8 @@ enum Event {
     Edit,
     RecordPutBack,
     FilePutBack,
-    /// The settings that a run wrote are lost, and its record is not: that may misread nothing.
+    /// The settings that a run wrote are lost, and its record is not. That may misread nothing but
+    /// a rule that a person's decision had just dropped, and that the record has never seen listed.
     SettingsLost,
     /// `first`: nothing showed that there had been a record.
     Run {
@@ -145,6 +146,8 @@ struct World {
     older: bool,
     /// What a person has said by a decision.
     declared: BTreeMap<Item, Whose>,
+    /// What the last run's decision dropped.
+    dropped: BTreeSet<Item>,
     /// For each state, what a person was shown with it.
     shown: BTreeMap<String, BTreeSet<Item>>,
     states: Vec<String>,
@@ -237,6 +240,7 @@ impl World {
             last: Default::default(),
             older: false,
             declared: BTreeMap::new(),
+            dropped: BTreeSet::new(),
             shown: BTreeMap::new(),
             states: Vec::new(),
             files: Vec::new(),
@@ -298,7 +302,10 @@ impl World {
             Event::RecordPutBack => Some(Case::Older),
             Event::FilePutBack if kind == Kind::Claimed => Some(Case::Again),
             Event::FilePutBack => Some(Case::Before),
-            Event::SettingsLost => None,
+            Event::SettingsLost => {
+                let is_undone = kind == Kind::LetGo && self.dropped.contains(&(n, x));
+                is_undone.then_some(Case::Before)
+            }
             Event::Run { first } => by_run(first),
             Event::GaveUp { first } => by_person().or(by_run(first)),
         }
@@ -471,6 +478,9 @@ impl World {
             Some(Decision::Adopt) => Some(Whose::Ws),
             _ => None,
         };
+        if real && decision == Some(Decision::Drop) {
+            self.dropped = reach.clone();
+        }
         let mut truth = Truth::default();
         for (n, list) in lists.iter().enumerate() {
             for x in list.iter().flatten().copied() {
@@ -505,6 +515,7 @@ impl World {
 
     fn run(&mut self, how: How) -> Outcome {
         self.snap();
+        self.dropped.clear();
         let first = self.record.is_none() && !self.trace;
         let event = Event::Run { first };
         let (salt, entries) = match self.record.as_deref().map(read) {
@@ -932,6 +943,28 @@ fn a_decision_stopped_after_the_settings_is_not() {
     w.right();
 }
 
+/// A decision was carried out, and a power cut took the settings of that run and not its record:
+/// the old file is back. A rule that the record has seen listed is asked about again. One that it
+/// has not (residual case 4) counts as the person's, and nothing says so.
+#[test]
+fn a_decision_whose_settings_were_lost() {
+    for (is_known, then) in [(true, "U"), (false, "")] {
+        let mut w = world(if is_known { "ZU" } else { "Z" }, "ZU", "");
+        w.runs();
+        w.repository(ALLOW, Some("Z"));
+        let asked = w.runs();
+        waits(&asked, "U", "");
+        let before = w.saved();
+        w.decides(Decision::Drop, &asked.state.unwrap());
+        assert_eq!(w.list(ALLOW), "Z");
+        w.put_back_file(before, Event::SettingsLost);
+        waits(&w.runs(), then, "");
+        assert_eq!(w.list(ALLOW), "ZU");
+        assert_eq!(w.met(Case::Before), usize::from(!is_known));
+        w.right();
+    }
+}
+
 /// The same for a decision that leaves the settings as they are: there is only the record to
 /// write, so it is carried out or it is not.
 #[test]
@@ -1353,7 +1386,7 @@ fn histories() {
         "{met:?}"
     );
     assert!(
-        steps.len() == 21 && steps.values().all(|count| *count > 1_000),
+        steps.len() == 20 && steps.values().all(|count| *count > 1_000),
         "{steps:?}"
     );
 }
