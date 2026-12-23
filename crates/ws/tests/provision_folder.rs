@@ -264,6 +264,41 @@ fn what_is_written_after_the_last_look() {
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
 }
 
+/// A file that can no longer be read, or a directory: an error, and not that it changed.
+#[cfg(unix)]
+#[test]
+fn what_cannot_be_looked_at_again_is_an_error() {
+    // SAFETY: `geteuid` cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // (Root reads everything.)
+    }
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let file = dir.join(NAME);
+    put(&folder, NAME, b"old");
+    let was = folder.look(NAME, MOST).unwrap();
+    for (at, shut) in [(Stage::Written, &file), (Stage::Looked, &dir)] {
+        let mut shut_it = |stage: Stage, _: &str| {
+            if stage == at {
+                set_mode(shut, 0);
+            }
+            Ok(())
+        };
+        for replaced in [false, true] {
+            let answer = if replaced {
+                folder.replace(NAME, &was, b"new", 0o600, &mut shut_it)
+            } else {
+                folder.set_mode(NAME, &was, 0o640, &mut shut_it)
+            };
+            set_mode(&dir, 0o700);
+            set_mode(&file, 0o600);
+            let error = answer.unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        }
+    }
+}
+
 /// A caller that finds, at the last moment, that it must not write (its lock is gone, say).
 #[test]
 fn a_caller_can_stop_it_until_the_step() {
@@ -416,6 +451,38 @@ fn a_temporary_file_that_was_moved_away_is_not_placed() {
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"old");
     assert_eq!(std::fs::read(taken).unwrap(), b"theirs");
     assert_eq!(dir.join("moved").exists(), cfg!(unix));
+}
+
+/// What another program writes into the temporary file, or lets in, is not put in place.
+#[test]
+fn a_temporary_file_that_another_program_changed_is_not_placed() {
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut changes: Vec<(&str, Change)> = vec![
+        ("other bytes", |file| std::fs::write(file, "wen").unwrap()),
+        ("fewer bytes", |file| std::fs::write(file, "ne").unwrap()),
+        ("more bytes", |file| std::fs::write(file, "newer").unwrap()),
+    ];
+    #[cfg(unix)]
+    changes.push(("another mode", |file| set_mode(file, 0o644)));
+    #[cfg(windows)]
+    changes.push(("another list", |file| access::grant(file, "*S-1-1-0:R")));
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    put(&folder, NAME, b"old");
+    let was = folder.look(NAME, MOST).unwrap();
+    let before = state(&dir);
+    for (what, change) in changes {
+        for at in [Stage::Written, Stage::Looked] {
+            let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+                if stage == at {
+                    change(&dir.join(temporary));
+                }
+                Ok(())
+            });
+            assert!(answer.is_err(), "{what}, at {at:?}");
+            assert_eq!(state(&dir), before, "{what}, at {at:?}");
+        }
+    }
 }
 
 /// The temporary name is free again once the new file is in place: what another program makes
@@ -571,6 +638,24 @@ fn a_mode_does_not_change_under_another_name() {
     assert_eq!(mode(&dir.join(NAME)), 0o600);
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"bytes");
     assert_eq!(names(&folder), [NAME]);
+    // The same for a name that is given while the file is looked at.
+    for (case, at) in [Stage::Written, Stage::Looked].into_iter().enumerate() {
+        let name = format!("late-{case}");
+        let other = away.join(&name);
+        std::fs::write(dir.join(&name), "bytes").unwrap();
+        set_mode(&dir.join(&name), 0o644);
+        let was = folder.look(&name, MOST).unwrap();
+        let answer = folder.set_mode(&name, &was, 0o600, &mut |stage, _| {
+            if stage == at && !other.exists() {
+                std::fs::hard_link(dir.join(&name), &other).unwrap();
+            }
+            Ok(())
+        });
+        assert!(matches!(answer.unwrap(), Put::Done(_)), "{at:?}");
+        assert_eq!((mode(&other), mode(&dir.join(&name))), (0o644, 0o600));
+        assert_eq!(std::fs::read(dir.join(&name)).unwrap(), b"bytes");
+        std::fs::remove_file(dir.join(&name)).unwrap();
+    }
     // One that has the mode is left as it is, with its other name.
     set_mode(&away.join("theirs"), 0o600);
     std::fs::hard_link(away.join("theirs"), dir.join("linked")).unwrap();
@@ -667,12 +752,9 @@ fn a_link_is_seen_as_a_link() {
     for link in links {
         let was = folder.look(link, MOST).unwrap();
         assert!(matches!(was, Found::Link), "{link}");
-        assert!(
-            folder
-                .replace(link, &was, b"new", 0o600, &mut nothing)
-                .is_err(),
-            "{link}"
-        );
+        let error = folder.replace(link, &was, b"new", 0o600, &mut nothing);
+        let why = error.unwrap_err().to_string();
+        assert!(why.ends_with("is a link"), "{why}");
         assert!(!folder.remove(link).unwrap(), "{link}");
     }
     assert_eq!((state(&dir), state(&away)), before);
@@ -684,7 +766,14 @@ fn a_directory_is_never_opened_through_a_link() {
     let (dir, _folder) = scratch.folder("d");
     let link = scratch.at("link");
     point(&link, &dir);
-    for refused in [Folder::open(&link), Folder::open_private(&link)] {
+    // (With a separator at its end, a path leads through a link.)
+    let through = link.join("");
+    for refused in [
+        Folder::open(&link),
+        Folder::open_private(&link),
+        Folder::open(&through),
+        Folder::open_private(&through),
+    ] {
         let why = refused.err().unwrap();
         assert!(why.contains(&link.display().to_string()), "{why}");
         assert!(!why.contains(&dir.display().to_string()), "{why}");
@@ -848,8 +937,10 @@ fn a_private_directory_that_is_wider_is_narrowed() {
     let dir = scratch.at("private");
     std::fs::create_dir(&dir).unwrap();
     set_mode(&dir, 0o755);
-    std::fs::write(dir.join("wide"), "x").unwrap();
-    set_mode(&dir.join("wide"), 0o644);
+    for (wide, mode) in [("wide", 0o644), ("group", 0o640), ("others", 0o601)] {
+        std::fs::write(dir.join(wide), "x").unwrap();
+        set_mode(&dir.join(wide), mode);
+    }
     std::fs::create_dir(dir.join("directory")).unwrap();
     set_mode(&dir.join("directory"), 0o755);
     let away = scratch.at("away");
@@ -871,9 +962,11 @@ fn a_private_directory_that_is_wider_is_narrowed() {
     let why = folder.narrow("linked").unwrap_err();
     assert!(why.to_string().contains("another name"), "{why}");
     assert_eq!(state(&dir), before.0);
-    folder.narrow("wide").unwrap();
-    assert_eq!(mode(&dir.join("wide")), 0o600);
-    assert_eq!(std::fs::read(dir.join("wide")).unwrap(), b"x");
+    for wide in ["wide", "group", "others"] {
+        folder.narrow(wide).unwrap();
+        assert_eq!(mode(&dir.join(wide)), 0o600);
+        assert_eq!(std::fs::read(dir.join(wide)).unwrap(), b"x");
+    }
     assert_eq!(mode(&dir.join("unrelated")), 0o644);
     assert_eq!(mode(&away), 0o644);
     // An ordinary directory is not touched.
@@ -881,6 +974,31 @@ fn a_private_directory_that_is_wider_is_narrowed() {
     set_mode(&plain, 0o755);
     opened(&plain);
     assert_eq!(mode(&plain), 0o755);
+}
+
+/// Another `ws` has it open, or a shell is in it: it is private already, and opened.
+#[test]
+fn a_private_directory_that_is_in_use_is_opened() {
+    let scratch = Scratch::new();
+    let dir = scratch.at("private");
+    let first = private(&dir);
+    put(&first, NAME, b"old");
+    let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "cat" });
+    #[cfg(windows)]
+    child.args(["/d", "/c", "set /p x="]);
+    let mut child = child
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let second = Folder::open_private(&dir).map(|folder| {
+        let put = put(&folder, NAME, b"new");
+        matches!(put, Put::Done(_))
+    });
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    assert_eq!(second, Ok(true));
 }
 
 /// A file that nobody can open (`question.json`, say) is its own trouble: the directory is
@@ -900,8 +1018,14 @@ fn a_file_that_cannot_be_opened_is_its_own_trouble() {
         set_mode(&shut, 0o044);
         set_mode(&dir.join(NAME), 0o644);
     }
+    // (Its owner may only read it, and not change its list; and somebody has it open alone.)
     #[cfg(windows)]
-    access::icacls(&shut, &["/inheritance:r"]);
+    let held = {
+        access::icacls(&shut, &["/inheritance:r", "/grant", "*S-1-3-4:(R)"]);
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut alone = std::fs::OpenOptions::new();
+        alone.read(true).share_mode(0).open(&shut).unwrap()
+    };
     let folder = private(&dir);
     // (Root opens everything.)
     #[cfg(unix)]
@@ -911,6 +1035,8 @@ fn a_file_that_cannot_be_opened_is_its_own_trouble() {
     let root = false;
     assert!(root || folder.look("shut", MOST).is_err());
     assert!(root || folder.narrow("shut").is_err());
+    #[cfg(windows)]
+    drop(held);
     folder.narrow(NAME).unwrap();
     assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
     #[cfg(unix)]
@@ -1121,6 +1247,117 @@ fn a_private_directory_that_is_wider_is_narrowed() {
     assert_eq!(access::list(&away), before[3]);
 }
 
+/// One that is cut off, and does not let its user in or passes nothing on: what is made in it
+/// would not be private, or not be the user's. It is put right.
+#[cfg(windows)]
+#[test]
+fn a_private_directory_that_cannot_be_used_is_put_right() {
+    let scratch = Scratch::new();
+    for (case, grant) in ["*S-1-5-18:(F)", "*S-1-3-4:(F)"].into_iter().enumerate() {
+        let dir = scratch.at(&case.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        access::icacls(&dir, &["/inheritance:r", "/grant", grant]);
+        let folder = private(&dir);
+        let list = access::list(&dir);
+        assert!(access::protected(&list), "{list}");
+        assert_eq!(access::accounts(&list), access::ours());
+        assert_eq!(list.matches("OICI").count(), 3, "{list}");
+        assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
+        let list = access::list(&dir.join(NAME));
+        assert_eq!(access::accounts(&list), access::ours());
+    }
+}
+
+/// A path longer than the 260 characters that Windows' older calls take.
+#[cfg(windows)]
+#[test]
+fn a_private_directory_may_have_a_long_path() {
+    let scratch = Scratch::new();
+    let mut dir = scratch.at("long");
+    for _ in 0..3 {
+        std::fs::create_dir(&dir).unwrap();
+        dir.push("x".repeat(100));
+    }
+    assert!(dir.as_os_str().len() > 260);
+    for bytes in [b"old", b"new"] {
+        assert!(matches!(put(&private(&dir), NAME, bytes), Put::Done(_)));
+    }
+    assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
+}
+
+/// A held directory that is empty can become a junction where it is, and keeps its identity:
+/// nothing is written into what it then leads to.
+#[cfg(windows)]
+#[test]
+fn a_held_directory_that_became_a_junction_is_not_written_through() {
+    let scratch = Scratch::new();
+    let away = scratch.at("away");
+    std::fs::create_dir(&away).unwrap();
+    let dir = scratch.at("private");
+    let folder = private(&dir);
+    make_a_junction_of(&dir, &away);
+    let answer = folder.replace(NAME, &Found::Nothing, b"new", 0o600, &mut |stage, _| {
+        panic!("it was made: {stage:?}")
+    });
+    assert!(answer.is_err());
+    assert!(state(&away).is_empty());
+    drop(folder);
+    std::fs::remove_dir(&dir).unwrap();
+}
+
+/// The empty directory `dir` made a junction to `to`, as itself.
+#[cfg(windows)]
+fn make_a_junction_of(dir: &Path, to: &Path) {
+    use std::ffi::c_void;
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn DeviceIoControl(
+            device: *mut c_void,
+            code: u32,
+            input: *const c_void,
+            input_size: u32,
+            output: *mut c_void,
+            output_size: u32,
+            returned: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+    }
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00a4;
+    const MOUNT_POINT: u32 = 0xa000_0003;
+    let to = to.to_str().unwrap().trim_start_matches(r"\\?\");
+    let to: Vec<u16> = OsString::from(format!(r"\??\{to}")).encode_wide().collect();
+    let length = to.len() as u16 * 2;
+    // `REPARSE_DATA_BUFFER`: the tag, the length of what follows, a reserved field; where in
+    // the names the target and the (empty) name to show are; the names, each with its NUL.
+    let mut buffer = MOUNT_POINT.to_le_bytes().to_vec();
+    for field in [length + 12, 0, 0, length, length + 2, 0] {
+        buffer.extend(field.to_le_bytes());
+    }
+    for unit in to.into_iter().chain([0, 0]) {
+        buffer.extend(unit.to_le_bytes());
+    }
+    let open = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(0x0200_0000 | 0x0020_0000)
+        .open(dir)
+        .unwrap();
+    // SAFETY: a handle held open, a buffer of the length said, and nothing asked back.
+    let done = unsafe {
+        DeviceIoControl(
+            open.as_raw_handle().cast(),
+            FSCTL_SET_REPARSE_POINT,
+            buffer.as_ptr().cast(),
+            buffer.len() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut 0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(done != 0, "{}", std::io::Error::last_os_error());
+}
+
 #[cfg(windows)]
 #[test]
 fn a_wider_file_is_not_carried_over() {
@@ -1174,6 +1411,32 @@ fn the_access_list_is_kept() {
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         assert_eq!(access::list(&file), before, "{name}");
     }
+}
+
+/// A file that was moved here keeps what it inherited where it was made, which no new file can
+/// be given: it stays, and the error says what is wrong.
+#[cfg(windows)]
+#[test]
+fn a_list_inherited_elsewhere_stops_the_replacement() {
+    let scratch = Scratch::new();
+    let parent = open_to_everyone(&scratch);
+    let elsewhere = scratch.at("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join(NAME), "old").unwrap();
+    std::fs::rename(elsewhere.join(NAME), parent.join(NAME)).unwrap();
+    let before = state(&parent);
+    let folder = opened(&parent);
+    let was = folder.look(NAME, MOST).unwrap();
+    let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, _| {
+        assert!(stage == Stage::Made, "it was written");
+        Ok(())
+    });
+    let why = answer.unwrap_err().to_string();
+    assert!(why.contains(NAME) && why.contains("inherited"), "{why}");
+    assert_eq!(state(&parent), before);
+    // What the error says to do.
+    access::icacls(&parent.join(NAME), &["/reset"]);
+    assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
 }
 
 /// `file` opened so that others can do no more than `share` with it, and let go after `length`
@@ -1257,8 +1520,8 @@ fn a_read_only_file_is_not_replaced() {
     read_only(false);
 }
 
-/// While it is written, and until it is in place, the new file is open: others can still read
-/// and replace what is at the name, and a new one that is in place can be written at once.
+/// Once the new file is in place `ws` has it open no more: another program can open it, also
+/// one that shares it with nobody.
 #[cfg(windows)]
 #[test]
 fn nobody_is_kept_from_the_new_file() {
@@ -1267,8 +1530,11 @@ fn nobody_is_kept_from_the_new_file() {
     let answer = folder
         .replace(NAME, &Found::Nothing, b"new", 0o600, &mut |stage, _| {
             if stage == Stage::Placed {
-                assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
-                std::fs::write(dir.join(NAME), "theirs").unwrap();
+                use std::os::windows::fs::OpenOptionsExt;
+                let mut alone = std::fs::OpenOptions::new();
+                alone.read(true).write(true).share_mode(0);
+                let mut file = alone.open(dir.join(NAME)).unwrap();
+                std::io::Write::write_all(&mut file, b"theirs").unwrap();
             }
             Ok(())
         })

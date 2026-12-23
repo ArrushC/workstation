@@ -207,6 +207,14 @@ fn table() -> Vec<(&'static str, String, String, String, String, Filter)> {
             "an equal live group is dropped, its members in another order",
             r#"{"hooks":[{"command":"\"$HOME/.claude/hooks/a.sh\"","type":"command"}],"matcher":"M"}"#,
         ),
+        row(
+            "an equal live group is dropped, though its command is no file of ours",
+            "{}",
+            &hooks(r#"{"hooks":[{"type":"t","command":"other"}]},{"hooks":[{"command":"other"}]}"#),
+            &hooks(r#"{"hooks":[{"command":"other","type":"t"}]}"#),
+            &hooks(r#"{"hooks":[{"command":"other","type":"t"}]},{"hooks":[{"command":"other"}]}"#),
+            Same,
+        ),
         dropped("ours by a full path", &of(r#""/h/.claude/hooks/x.sh""#)),
         dropped(
             "ours by a Windows path",
@@ -298,6 +306,14 @@ fn table() -> Vec<(&'static str, String, String, String, String, Filter)> {
             r#"{"permissions":{"allow":["x"],"deny":"text","mode":"l","dirs":1}}"#,
             r#"{"permissions":{"allow":["y"],"ask":["z"],"deny":[],"dirs":2}}"#,
             r#"{"permissions":{"allow":["x"],"deny":"text","mode":"l","dirs":2,"more":1}}"#,
+            Same,
+        ),
+        row(
+            "a permission list of the seed is not added",
+            r#"{"permissions":{"allow":["s"],"ask":["s"],"mode":"s"}}"#,
+            r#"{"permissions":{"ask":["x"]}}"#,
+            "{}",
+            r#"{"permissions":{"ask":["x"],"mode":"s"}}"#,
             Same,
         ),
         row(

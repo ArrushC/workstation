@@ -780,6 +780,8 @@ mod tests {
             ("{}\r\n x", 2, 2, AFTER),
             ("\u{feff}{}", 1, 1, MARK),
             ("", 1, 1, "it ends where a value was expected"),
+            (r#"{"a":"é\é"}"#, 1, 9, "an unknown escape"),
+            (r#"{"a":"\u00é"}"#, 1, 11, "an unknown escape"),
         ] {
             let fault = read_private(text).unwrap_err();
             assert_eq!(
@@ -798,17 +800,17 @@ mod tests {
     /// `&'static str`: they cannot come from the text. This holds it to more than its type.)
     #[test]
     fn no_fault_holds_a_piece_of_the_text() {
-        let good = r#"{"MARKER":{"b":["MARKER",1.5,null,{"MARKER":"x\nMARKER"}]},"c":true}"#;
+        let good = r#"{"MARKER":{"b":["MARKER",1.5,null,{"MARKER":"é\nMARKER"}]},"é":true}"#;
         let (mut faults, mut state) = (0, 20_261_222u64);
         for _ in 0..4000 {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1);
             let mut broken = good.to_string();
-            let at = (state >> 33) as usize % broken.len();
+            let at = broken.floor_char_boundary((state >> 33) as usize % broken.len());
             match state >> 62 {
                 0 => broken.truncate(at),
-                1 => broken.insert_str(at, "MARKER"),
+                1 => broken.insert_str(at, ["MARKER", "\\é"][(state >> 20) as usize % 2]),
                 2 => drop(broken.remove(at)),
                 _ => broken.insert(at, ['"', '{', ',', '\\'][(state >> 20) as usize % 4]),
             }

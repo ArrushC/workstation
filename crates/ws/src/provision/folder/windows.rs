@@ -564,18 +564,21 @@ mod tests {
             spelled: vec!["S-1-5-21-1-2-3-4".into()],
         };
         let scratch = owned::OwnedDir::make("ws-folder-owner-").unwrap();
-        let file = scratch.path().join("file");
+        // (Not the scratch directory itself: that is held, and cannot be opened to be narrowed.)
+        let dir = scratch.path().join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("file");
         std::fs::write(&file, "theirs").unwrap();
         let list = |path: &Path| read(&file::open_for(path, READ_CONTROL).unwrap()).unwrap();
-        let before = [scratch.path(), &file].map(list);
-        let why = make_private(scratch.path(), &someone()).unwrap_err();
+        let before = [&dir, &file].map(|path| list(path));
+        let why = make_private(&dir, &someone()).unwrap_err();
         assert!(why.to_string().contains("another user"), "{why}");
-        let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let mut folder = Folder::open(&dir).unwrap_or_else(|why| panic!("{why}"));
         folder.me = someone();
         folder.private = true;
         assert!(folder.narrow("file").is_err());
         assert!(keep_private(&folder).is_err());
-        assert!([scratch.path(), &file].map(list) == before);
+        assert!([&dir, &file].map(|path| list(path)) == before);
         // A new file that turns out not to be the user's alone is not written into.
         let error = folder
             .replace("new", &Found::Nothing, b"x", 0o600, &mut |stage, _| {
