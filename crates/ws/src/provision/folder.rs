@@ -16,17 +16,19 @@
 //! for it. That its bytes and its access are still what they were is seen right before the last
 //! look at the file, not after it: reading them there would make the moment longer in which the
 //! other file is lost. Windows moves and deletes it through its handle, whatever has its name.
-//! A temporary file that could not be removed, or not be looked at, is named in `left`; one that
-//! another program gave another name cannot be.
+//! A temporary file that could not be removed, or not be looked at, is named in `left`, and so is
+//! one that is not removed because it may be the only whole file left (after a step that failed
+//! when it had taken the old name away); one that another program gave another name cannot be.
 //!
 //! **What Unix leaves open.** It moves and removes by name, right after a look that finds the
 //! name to be still that file; the look and the step are two calls. A program that has seen the
 //! name, and may write to the directory, can put a file of its own there between them. Before the
 //! step: that file takes the place of the one that was seen, which is lost but for the bytes in
 //! `was`, and the answer is `Unsure`. Before a removal: that file is removed, and nothing says so.
-//! It can do no more: what was to be written is the user's alone to read. Who may write to the
-//! directory is its user, root, and whoever its mode lets in: `open` takes one that others may
-//! write to as it is. Each of them can also write to the file itself.
+//! It can do no more: it reads nothing of what was to be written that the mode asked for does not
+//! let it read. Who may write to the directory is its user, root, and whoever its mode lets in:
+//! `open` takes one that others may write to as it is. Each of them can also replace the file
+//! itself.
 //!
 //! (A program file cannot be started on Linux while it is open to be written, and `Known` keeps
 //! the new file so: for stage 3.2a, the first to put one in place.)
@@ -128,8 +130,9 @@ pub enum Put {
     /// The caller stopped it, for this reason: nothing was replaced.
     Stopped(String),
     /// It was replaced, or may have been, and then this failed. This is the file that was to be
-    /// there: it may not last a power cut, or something else may be there (`still_leads_to`
-    /// tells). What was there before is then in `was` alone, unless the caller has kept it.
+    /// there: it may not last a power cut, or something else may be there, or nothing
+    /// (`still_leads_to` tells): then it is under its temporary name, if it has one still, which
+    /// `left` says. What was there before is in `was` alone, unless the caller has kept it.
     Unsure(Known, io::Error),
 }
 
@@ -144,8 +147,8 @@ pub struct Folder {
     left: RefCell<Vec<String>>,
 }
 
-/// The temporary file of a replacement, removed when that ends, but for one that is, or may be,
-/// in place and nowhere else.
+/// The temporary file of a replacement, removed when that ends, but for one that is `placed`: in
+/// place, or not to be removed by its temporary name for another reason.
 struct Temporary<'a> {
     folder: &'a Folder,
     name: &'a str,
@@ -189,11 +192,17 @@ impl Temporary<'_> {
             name: now(name),
             temporary: now(self.name).map(|now| now == Some(ours)),
         };
-        self.placed = after.temporary != Some(true);
+        self.placed = after.temporary == Some(false);
         if after.temporary.is_none() {
-            self.folder.left.borrow_mut().push(self.name.to_owned());
+            self.stays();
         }
         after
+    }
+
+    /// It is not removed, and is named.
+    fn stays(&mut self) {
+        self.placed = true;
+        self.folder.left.borrow_mut().push(self.name.to_owned());
     }
 }
 
@@ -375,7 +384,14 @@ impl Folder {
                                 Failed::Untouched if after.temporary == Some(true) => error,
                                 Failed::Untouched => return Err(error),
                                 Failed::Changed => return Ok(Put::Changed),
-                                Failed::Unsure => return Ok(Put::Unsure(ours, error)),
+                                Failed::Unsure => {
+                                    // (The old one may be gone, and this be the only whole one.)
+                                    let there = after.name == Some(Some(ours.identity));
+                                    if after.temporary == Some(true) && !there {
+                                        new.stays();
+                                    }
+                                    return Ok(Put::Unsure(ours, error));
+                                }
                             }
                         }
                         Err(error) => error,
@@ -465,8 +481,8 @@ impl Folder {
         system::names(self)
     }
 
-    /// The temporary files of this folder's replacements that could not be removed, or not be
-    /// looked at.
+    /// The temporary files of this folder's replacements that stayed: that could not be removed,
+    /// or not be looked at, or that may be the only whole file after an `Unsure`.
     pub fn left(&self) -> Vec<String> {
         self.left.borrow().clone()
     }

@@ -75,7 +75,9 @@ const READ: libc::c_int = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY;
 
 /// The ordinary file `name`, opened to be read, or what is there instead.
 pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
-    let file = match walk::open_at(Some(&folder.held.dir), name, READ) {
+    let dir = &folder.held.dir;
+    let is_someone_elses = || walk::stat_at(dir, name).is_ok_and(|at| at.st_uid != folder.me);
+    let file = match walk::open_at(Some(dir), name, READ) {
         Ok(file) => File::from(file),
         Err(error) => {
             return match error.raw_os_error() {
@@ -83,6 +85,8 @@ pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
                 Some(libc::ELOOP) => Ok(Err(Found::Link)),
                 // (A socket, or a device that is not there.)
                 Some(libc::ENXIO) => Ok(Err(Found::Other(NOT_ORDINARY))),
+                // (Whose it is can be asked of what cannot be read.)
+                Some(libc::EACCES) if is_someone_elses() => Ok(Err(Found::Other(SOMEONE_ELSES))),
                 _ => Err(error),
             };
         }

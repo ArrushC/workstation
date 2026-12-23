@@ -592,14 +592,20 @@ it as it is. Hardening it for them is a change of its own; it is listed in secti
 6. On Windows, when another program holds the file (errors 5, 32, 33 and 1224), wait and go back to **step 4**, for at most a second.
 7. Have the step itself written to the disk before anything else is (*What lasts*, below).
 
-**If step 5 fails,** what has happened is told by what the two names lead to then, and by nothing else. "Nothing was changed" is said only where the name still leads to the file that was seen (or still to nothing). If it leads to the new file, to nothing where there was a file, or cannot be looked at, the answer is that it may have been replaced.
-That the new file still has its temporary name proves nothing about the old one.
+**If step 5 fails,** what has happened is told by what the two names lead to then, and, where nothing was there before, by whether the system says that the name exists already. There are three answers:
+
+- *Nothing was changed:* only where the name still leads to the file that was seen (or still to nothing).
+- *Changed:* it leads to another program's file, and the new one still has its temporary name (or something was in the way where nothing had been). Ours was never in place; that program's stays, and the run starts over.
+- *It may have been replaced:* it leads to the new file, to nothing where there was a file, or cannot be looked at. That the new file still has its temporary name proves nothing about the old one.
+
+**With the third answer the new file is not removed** unless the name leads to it. It may be the only whole file there is: a file system can take the old name away before it finds that it cannot give the new one that name. It stays under its temporary name, as private as it was made, and the answer names it. In the first two answers it is removed, because another file is
+known to have the name (or nothing ever had). (Found by a reviewer on 2026-12-23: until then it was removed there too. `what_may_be_the_only_whole_file_is_kept`.)
 
 **What lasts.** Five things are told apart here, and no more is claimed of any than is written:
 
 | | What is done | What is relied on |
 |---|---|---|
-| **The program is stopped**, at any point | Each file is whole, old or new. The order of the writes is the order in which they were made | The running system. No flush is needed for it. Tested |
+| **The program is stopped**, at any point | Each file is whole, old or new. The order of the writes is the order in which they were made | The running system. No flush is needed for it. Tested so far only with a replacement that ends with an error at each of its stages, not with a process that is killed; S4 stops a run between any two of its writes |
 | **The power goes: one file's content** | It is flushed before it gets its name (`fsync`; `FlushFileBuffers`, which writes "all the buffered information for a specified file") | The device keeps what it says it has. Not tested: a power cut cannot be made here |
 | **The power goes: the file's name** | *Unix:* the held directory is flushed after the step. *Windows:* the step is a rename **through the new file's own handle** (`SetFileInformationByHandle`, `FileRenameInfo`), which was opened with `FILE_FLAG_WRITE_THROUGH` | *Windows:* one sentence of the documentation, for NTFS only: such a handle "causes NTFS to flush any metadata changes, such as a time stamp update or a rename operation, that result from processing the request" (`CreateFileW`). It says nothing of the disk's own cache, which is asked to write through only together with `FILE_FLAG_NO_BUFFERING`. For another file system nothing is documented, and nothing is claimed. Not tested |
 | **Other files on the same volume** | Nothing. A flush of one file is not one of its volume: that takes a handle to the volume, and an administrator | No later flush is counted on to carry an earlier step with it, however likely NTFS's one journal makes that |
@@ -620,13 +626,13 @@ Every new file is the user's, also in an elevated prompt, where Windows would ma
 
 **What a replacement does not keep.** It is a new file under the old name. Three kinds of thing are told apart:
 
-- *Ordinary metadata:* the creation time, the attributes (hidden, archive, not indexed), and on Unix extended attributes and the inode's number. They are the new file's. Nothing of the person's is lost with them.
-- *Named data streams* (NTFS): content that a program stored beside the file's own. **They are gone after a replacement, and nothing says so.** One that Windows itself writes is `Zone.Identifier`, on a file that came from elsewhere, such as a restored copy.
-- *Security metadata beside the owner and the list:* an integrity label, and audit entries, which only a program with a special privilege can read. The new file has what its directory gives.
+- *Ordinary metadata:* the creation time, the attributes (hidden, archive, not indexed), and on Unix the inode's number. They are the new file's. Nothing of the person's is lost with them.
+- *Content beside the content:* named data streams (NTFS), and on Unix extended attributes of the user's (`user.*`). A program stored something there. **They are gone after a replacement, and nothing says so.** One that Windows itself writes is `Zone.Identifier`, on a file that came from elsewhere, such as a restored copy. The merge of today loses them in the same way.
+- *Security metadata beside the owner and the list (or mode):* on Windows an integrity label, and audit entries, which only a program with a special privilege can read; on Unix a POSIX access list and a label of the system's (`security.*`). The new file has what its directory gives.
 
 An access list may come back in another spelling. Some lists do not say which of their entries were inherited (a directory made by an old program passes such on; CI's temporary one does). Windows' own reader works that out by comparing with the directory, for the old file as for the new one, and the new list says it. The same accounts may do the same as before (`a_list_without_marks_lets_the_same_accounts_in`).
 
-Whether a file with named streams is to be refused, and whether a label is looked at, is **open: the owner decides before S4**, on the options and their cost in the report of S3. Until then nothing of `ws` replaces a settings file. Encryption is looked at already: a file that would not be encrypted as the old one is, is not written.
+Whether a file with named streams (or `user.*` attributes) is to be refused, and whether a label is looked at, is **open: the owner decides before S4**, on the options and their cost in the report of S3. Until then nothing of `ws` replaces a settings file. Encryption is looked at already: a file that would not be encrypted as the old one is, is not written.
 
 **The result is written only when it differs** as a value from what is there. Then the live file's order is kept, seed keys are added
 at the end, and the text is two-space JSON in UTF-8, numbers spelled as they were.
@@ -643,7 +649,7 @@ that another program could take, and `ws` does not rely on one that is not docum
   6.6 keeps does not have it.
 - **On Unix, another file under the temporary name.** The look at the temporary name and the step, or the removal, are two calls, and both work by name. A program that has seen the name and puts a file of its own there in that moment has it moved over the settings, or removed. Then the
   old settings are gone, the answer is "it may have been replaced", never "done", and where 6.6 made no copy the old bytes are kept nowhere. This takes a program that acts deliberately, and one that may write into the directory: the user's, root's, or, where the directory's mode lets others write (`ws` takes `~/.claude` as it is), theirs. Each of
-  them can write the settings file itself too. Accepted by the owner on 2026-12-23 as a residual race. It differs from the change above, which any program can make by accident. Windows does both through the handle, and has neither.
+  them can replace the settings file itself too. Accepted by the owner on 2026-12-23 as a residual race. It differs from the change above, which any program can make by accident. Windows does both through the handle, and has neither.
 - **A program that read the file before the merge and writes it back afterwards** undoes the merge: the enforced layer and the guard hooks
   are out of the file until the next run. `ws` has ended by then and cannot see it.
 - **A program that has the old file open and writes into it after the rename** writes into a file that has no name any more (Unix).
@@ -743,7 +749,7 @@ are unclear and the ones that were there before the record. The message and `--c
   - *Windows.* There a mode means nothing, and `ws`'s other private files have only what the profile gives (section 15). So `<state>\claude-settings\` is created **with** its access list, not given one afterwards: full access for the user, SYSTEM and Administrators, inherited by what is made in it, and protected, so that nothing comes from the directories above
     (`CreateDirectoryW` with a security descriptor; documented). Every file in it, the temporary one of 6.4 too, then has that access from its creation. An access list that a person has given one of these files is not carried over, other than for `settings.json`. A directory that is there already with wider access is narrowed through its open handle,
     file by file: what a later run wants to use is looked at by its name, and one that is wider gets the directory's list alone, through its own handle. Nothing is passed on to what is in it, because a directory does not guard its files on Windows ("File security and access rights"), and a file with entries of its own would keep them.
-    A temporary file that a stopped run left in this directory is removed by a later one, under the lock and only by the exact form of its name.
+    A temporary file that a stopped run left in this directory is removed by a later one, under the lock, only by the exact form of its name, and only where the file that it was to become is there: otherwise it may be the only one (6.4).
   - *Checked, not assumed.* Through the open file and before anything is written into it: on Unix the owner and the mode, on Windows that the list grants nothing to anyone but those three. If that is not so, or the file system has no access lists, the file is not written. For the question file that is a line in the message; a copy or a record that cannot be private
     counts as one that cannot be made, and stops the merge (6.6, and step 1 below).
   - An administrator can read it, as root can on Unix.
@@ -794,8 +800,11 @@ So a stop of the program at any point, with or without an edit after it, neither
 | The settings (step 2), the finished record is there | The file is older than the record | Every enforced setting and hook is merged again; **until that run the file has the old ones, a missing or outdated guard included**. A dropped rule of ours is back in the file: it is unclear, and asked about, and **its whole list waits**, so that a new rule of the repository's, a `deny` rule too, is not added until it is answered. A `--drop-rules` that was carried out is asked again. A rule that this run had added counts as ours though the file lacks it: it is added again, but if the person writes it themselves before that, it is residual case 1, and goes with a copy when the repository drops it |
 | The record's pending step (step 1) and all after it, the settings are there | The record is older than the file | Residual case 3 below: a rule that `ws` removed, and the person writes again, goes at the next run, with a copy; one that `ws` added is taken for one that was there before, and is asked about when it is dropped |
 | Only the finished record (step 3) | The pending step, and the settings it announced | Nothing: the table above |
-| The copy of 6.6, the settings are there | The replaced values are in neither | They are lost. This is the one outcome in which something of the person's goes without a copy. It takes a power cut within the run, and a device or file system that did not keep what it was told to |
+| The content of the new settings, their name is there | A file that is empty, cut off or something else: most likely the *empty* or *malformed* one of 6.2 | It is left alone, and the guards do not run, until the person puts a copy back. Where the merge only added and so made none (6.6), **the person's settings are lost** |
+| The copy of 6.6, the settings are there | The replaced values are in neither | They are lost |
 | On Windows, the name of a directory made in this run | With it, all that was put into it | As if that part had never been written: one of the rows above, or a first run again |
+
+In the two rows about the settings' content and the copy, something of the person's goes and no copy has it. Both take a power cut within the run, and a device or a file system that did not keep what it was told to.
 
 None of this was tried: a power cut cannot be made here. The histories of S3 have the first two rows as events of their own, because an old file and an old record look the same to `ws` whatever made them old.
 
@@ -824,7 +833,8 @@ Some values are replaced on purpose: a theme that `/theme` changed, a status lin
 `<state>/claude-settings/copies/<time>-<8 hex digits>.json` (directories 0700, the copy 0600), through `Folder::replace` like everything else, so with an exclusively
 created temporary file. (`ws apply`'s backup sets use `core::fs::atomic_write`, and have a store of their own, so these copies never push out those of the
 dotfiles.) The newest 50 are kept. If the copy fails, nothing is written. A write that only adds needs no copy of what it replaces, because it takes nothing away, and makes none.
-**So the old bytes are not kept at every replacement, and this text does not promise it.** After a merge that only adds, they are nowhere else if the replacement goes wrong in one of the ways of 6.4: the residual race on Unix, or a step that failed after it had taken the old name away. Then the answer is "it may have been replaced", and `ws` has no copy to name.
+**So the old bytes are not kept at every replacement, and this text does not promise it.** After a merge that only adds, they are nowhere else if the replacement goes wrong in one of the ways of 6.4: the residual race on Unix, a step that failed after it had taken the old name away, or a power cut after which the new content is not there. After the
+second of these the new settings, which have everything the old ones had, are still under the temporary name, and the answer names that file; after the other two `ws` has nothing to name.
 (**Open: the owner decides before S4** whether every replacement of an existing settings file makes a copy.) There are two exceptions, which keep one always and under a name of their own that the fifty never push out:
 a merge without a usable record (`first-…` or `recovery-…`, and `record-…` for a record that could not be used), and an adoption (`adoption-…`, of the settings and of the record).
 Of these, one that has the same bytes as the newest of its name is not kept twice, so a run that fails again and again does not fill the directory.
@@ -1240,6 +1250,7 @@ generator, with 7.1 and 7.2 as its contract.
 - Whether the guards run in a given session (6.7), and whether a `false` in the user's file wins over a project's `disableAllHooks` (12.1).
 - How long builds take on RHEL and Windows, and what `mise reshim` costs. To be measured in stage 3.2a.
 - What a power cut leaves on either system (6.4, 6.5). It cannot be made here, and no test shows that a flush is made at all: that was read, by the author and by the reviewers.
+- Whose a settings file is that refuses even the question (Windows: another account's, with a list that names neither the user nor a group of theirs). Then the answer is the system's "access denied", which S4 has to say without calling it a matter of the list.
 - Whether a network file system does anything of 6.4 as described. What such a one is known for, that it takes the name of an open file away before the new one has it, is tested as a fault that is put in, not on one.
 - What an old sync does on Windows when a new one holds the lock: that it stops is expected, not yet seen (5.3).
 - Behaviour with a home on a network file system. All three hosts use local ones, and nothing here is

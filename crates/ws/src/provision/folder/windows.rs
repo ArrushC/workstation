@@ -458,8 +458,18 @@ fn narrow_at(path: &Path, me: &Me, directory: bool) -> io::Result<()> {
 
 /// The ordinary file `name`, opened to be read, or what is there instead.
 pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
-    let open = match file::open_for(&at(folder, name)?, GENERIC_READ) {
+    let path = at(folder, name)?;
+    let is_known = |open: &File| read(open).map(|(owner, _)| folder.me.is_known(&owner));
+    // (Whose it is can often be asked of what cannot be read.)
+    let is_someone_elses = || {
+        let open = file::open_for(&path, READ_CONTROL);
+        matches!(open.and_then(|open| is_known(&open)), Ok(false))
+    };
+    let open = match file::open_for(&path, GENERIC_READ) {
         Err(error) if is_absent(&error) => return Ok(Err(Found::Nothing)),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied && is_someone_elses() => {
+            return Ok(Err(Found::Other(SOMEONE_ELSES)));
+        }
         open => open?,
     };
     let attributes = file::information(&open)?.attributes;
@@ -467,7 +477,7 @@ pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
         Err(Found::Link)
     } else if attributes & file::DIRECTORY != 0 {
         Err(Found::Other(NOT_ORDINARY))
-    } else if !folder.me.is_known(&read(&open)?.0) {
+    } else if !is_known(&open)? {
         Err(Found::Other(SOMEONE_ELSES))
     } else {
         Ok(open)
@@ -591,7 +601,9 @@ pub fn identity(folder: &Folder, name: &OsStr) -> io::Result<Identity> {
 }
 
 pub fn names(folder: &Folder) -> io::Result<Vec<OsString>> {
-    // (Not those in what an empty one has been made to lead to.)
+    // (Not those in what an empty one has been made to lead to; one that is made so between the
+    // two steps is not seen. Names are all that would come from there: whatever is done with one
+    // looks again.)
     at(folder, OsStr::new(""))?;
     std::fs::read_dir(&folder.real)?
         .map(|entry| entry.map(|entry| entry.file_name()))
