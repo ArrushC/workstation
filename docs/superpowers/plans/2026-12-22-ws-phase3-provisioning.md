@@ -405,7 +405,8 @@ impl Record { /** What counts for a settings file with this digest (6.5's table 
     (conflict); renamed; deleted by the person (comes back); an `ask` list named for the first time with personal rules in it (they stay); one the repository stops naming, settled and still waiting; a list with a number in it and a text instead of a list, named, never named, and not settled and not named (a recovery): the list waits, `ours` is empty afterwards, `seen` has gained the repository's rules as always (corrected on 2026-12-23: it was "as they were" before), `settled` is as it was; a rule twice in a list, ours and the person's.
   - `a_first_run_and_a_recovery`: `begin` with and without a trace: a list the repository does not name is settled in the first only.
   - `a_decision_is_about_its_rules_only`: one list with a rule of ours that was dropped, an unclear one and one of the person's: `Keep` removes the first only, `Drop` the first two, `Adopt` neither, and it still waits. After either of the first two, the same call without a decision has no
-    conflict and changes nothing (review focus 5, first half). `Adopt` **adds** to `ours` the repository's rules that are in the file, also in a list that waits, takes none out of it, and changes no list. None of the three settles one that is not a list of texts.
+    conflict and changes nothing (review focus 5, first half). `Adopt` **adds** to `ours` the repository's rules that are in the file, also in a list that waits, takes none out of it that is still in the file, and changes no list. (S3's calculation merged the list all the same, and its row "adopted at once on a first run" said so. Corrected at the start of S4, on the owner's word:
+    the calculation and the command agree, and `an_adoption_and_a_run_can_change_places` shows that nobody's rules are decided otherwise than before.) None of the three settles one that is not a list of texts.
   - `the_state`: every row of 6.5's table "between the question and the answer" that has a state, as *(what changed) → same or another*; another salt, another state; an ordinary run in between, the same. It is 8 lower-case hex digits.
   - `the_file_says_which_step_was_done`: `entries_for` with the digest before, the digest after, another one, and none. For another one: `ours` what both have, `seen` what either has, settled only if both are.
   - `two_hosts_have_two_records` (review focus 5): the same history on two worlds, resolved on one: the other still reports its conflict, and does not take the first one's state.
@@ -428,32 +429,32 @@ impl Record { /** What counts for a settings file with this digest (6.5's table 
 
 ### Task S4: the file's states, the run, the copies
 
-**Files:** Modify `crates/ws/src/provision/settings.rs`; test in `provision_settings.rs`, and *in the module* all that is stopped, filled, swapped or refused between two steps of a run.
+**Files:** Modify `crates/ws/src/provision/settings.rs` (the layers' check), `folder.rs`, `folder/unix.rs` and `folder/windows.rs` (what a replacement would lose, another account's file told apart), `rules.rs` (adoption); create `crates/ws/src/provision/transaction.rs` (the run, the copies, the comparison). Tests: `provision_settings.rs`, `provision_folder.rs`,
+`provision_transaction.rs` (new), and `provision_histories.rs`, which now also runs on the real transaction.
 
 **Interfaces:**
 
 ```rust
-pub struct Places { pub repo: PathBuf, pub home: PathBuf, pub state: PathBuf }
-pub enum Left { Empty, OnlyWhiteSpace, Malformed(Fault), Changing, Link, DirectoryReplaced, Refused(String) }   // the settings that count are as they were
-pub struct Merged {
-    pub written: bool,
-    pub value: Json,
-    pub lists: Vec<(&'static str, usize, usize, usize, usize)>, // added, removed, kept, there before the record
-    pub unclear: Vec<(&'static str, Unclear)>,
-    pub question: Result<PathBuf, String>,                       // the private file with the rules; the message names it and prints none
-    pub state: String,                                           // what a decision would be about now
-    pub applied: Option<bool>,                                   // of the decision that was given; `Some(false)`: the state is another
-    pub began: Began,
-    pub copy: Option<(PathBuf, usize)>,                          // where, and how many values were replaced or removed
-    pub notes: Vec<String>,                                      // "made anew", a record that could not be finished
-}
-pub enum Began { Recorded, First, Recovered(&'static str) }      // the last: "missing", "damaged", "of a later version", "about another file"
-pub struct Answer { pub decision: Decision, pub state: String }
-pub fn run(places: &Places, answer: Option<&Answer>) -> Result<Merged, Left>;
-pub struct Compared { /* for each list: in the repository, in the file, in both, same order, ours, there before, unclear */ pub began: Began, pub state: Option<String>, pub question: Option<(PathBuf, bool)> /* whether it is about this state */ }
-pub fn compare(places: &Places) -> Result<Compared, Left>;       // opens to read only; makes nothing, not even the lock
+// settings.rs
 pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and the enforced layer, checked as 4.4 says
+// folder.rs
+pub enum Found { Nothing, File(Seen), Link, SomeoneElses, Other(&'static str) }
+pub struct Seen { …, pub extra: Option<Extra> /* what a replacement would lose */, pub linked: bool /* it has another name */ }
+pub enum Extra { Streams, Label, Attributes, AccessList }
+// transaction.rs
+pub struct Places { pub repo: PathBuf, pub home: PathBuf, pub state: PathBuf }
+pub struct Answer { pub decision: Decision, pub state: String }
+pub enum Began { Recorded, First, Recovered(&'static str) }      // the last: "missing", "damaged", "of a later version", "about another file"
+pub struct Merged { value, written, lists: [List; 3], state: Option<String>, applied: Option<bool>, began, copy: Option<PathBuf>, question: Result<PathBuf, String>, behind: bool /* an adoption: a run has something to do */, notes: Vec<String> }
+pub enum Why { Empty, WhiteSpace, Malformed(Fault), Changing, Link, SomeoneElses, Extra(Extra), DirectoryReplaced, Other(String) }
+pub enum Fate { AsTheyWere, Replaced, Gone(Option<PathBuf>), Unknown }   // of the settings: no failure says "as they were" when they were replaced
+pub struct Failure { pub why: Why, pub settings: Fate }          // its `Display` is the message: the file, what became of it, what to do; no value
+pub trait Steps { fn pause(&mut self); fn at(&mut self, name: &str, stage: Stage); }   // where a test looks in: before each thing that a run writes, removes or waits for
+pub fn run(places: &Places, answer: Option<&Answer>) -> Result<Merged, Failure>;       // `run_with` takes the `Steps`
+pub fn compare(places: &Places) -> Result<Compared, Failure>;    // opens to read only; makes nothing, not even the lock
 ```
+
+A test stops a run between two steps with a panic in `at`: nothing of the run is written back then, as after a kill. (A temporary file is removed, which a kill would leave: that has a case of its own.) How many values were replaced is the message's to say, and comes with it in S5.
 
 - [ ] **Step 1: failing tests:**
   - `each_state_of_the_file`: a table with a row for every line of 6.2. For each state that is left: the file's bytes, inode, modification time and mode are the same, nothing else was made but the lock, and the result names the state. `""`, `" \n"` and a byte-order
@@ -463,14 +464,21 @@ pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and
     well-known service account in the test's own directory, as in S2's test) is refused.
   - **Required since 2026-12-23** (4.4; F8 and the two shapes that a merge does not settle): `the_layers_are_refused_before_anything_is_written`: each row of 4.4's table, with exactly the examples there (they are `layers_that_must_never_reach_the_merge`'s), and each with the seed and the enforced layer changed places where that makes a difference: `layers` is an error that names
     the place, the settings file and the state directory are untouched, and the exit status is 1. Then a property: for every generated pair of layers that `layers` accepts, and every live file, a second merge changes nothing, and no personal rule, hook or variable goes that 6.1 does not say goes.
-  - **Decided by the owner before S4 begins, and then tested here:** whether every replacement of an existing settings file makes a private copy (6.6); whether a file with named data streams, or with a label, is refused (6.4). Until then the two questions block S4.
+  - **Decided by the owner on 2026-12-23** (6.4, 6.6), each a test here:
+    - `what_a_replacement_would_lose_is_refused`: *Unix:* a `user.*` attribute; a named user in the access list; the same entry where the directory passes it on (merged). *Windows:* a named stream, `Zone.Identifier`, a label of the file's own; a label that the directory passes on (merged). Refused: exit 1, content, mode or list, attributes and streams as they were, no copy, no record, no private directory;
+      the message names the kind and a command that shows it, and no name or content. With nothing to change in the settings: not refused. A mode that is too wide is corrected beside a `user.*` attribute, which stays, and not beside an access list of the file's own.
+    - `what_comes_with_the_file_during_the_run_is_seen`: each of these added after the first look, the content untouched, at the last moment at which a test can: the run starts over and refuses.
+    - `a_selinux_label_is_compared_by_type_and_level`: user and role differ: the same; the type or the level: another. (No host of the tests has SELinux on. The comparison is tested with texts, and the reading with an attribute that stands in for the label.)
+    - `the_lock_is_looked_at_after_the_settings`: after the last look at the settings, which stay the same, another `ws` takes a new lock file and changes the record: nothing is replaced. The look at the settings alone would have let it.
+    - `an_adoption_changes_the_record_only`: with a record: a missing rule of the repository's, a dropped one of ours, a changed theme, a missing hook, a mode that is too wide, an unclear list and one that is no list: the settings are the same file with the same bytes, times and mode; the record has what 6.5 says; there is a copy of each. With another state: the record is the same too, and there is no copy.
+      Without a record, with a damaged one, and without a settings file: nothing is made. The state is another when the file changes between its look and its write.
   - `what_a_stopped_run_left_is_cleared`: in the private directory a temporary file with exactly the form of 6.4's name is removed by the next run, under the lock; one with any other name, a link or a directory of that name stays, and so does one whose own file is not there (`.record.json.ws-…` without a `record.json`). In `~/.claude` nothing is removed.
   - **Required since 2026-12-23** (6.4; a finding of the corrective pass's review): `a_step_that_took_the_settings_away_says_where_they_are`: `folder` answers `Unsure`, the name leads to nothing, and the new file is in `left`. The run ends with 1, and its message never says that the settings are as they were: it names that file, says that it has everything the settings had and what the
     merge added, and gives the command that puts it in place. The next run finds no settings and makes them anew, as 6.2 says; if a file of exactly that form stands beside them, its message names it too.
   - **Required since 2026-12-23** (6.5): the message of a file that cannot be read: "belongs to another account" where `folder` can tell (on Unix always), otherwise the system's reason, and that it can be its owner or its access list.
   - **Required since 2026-12-23** (6.4; findings of S3's review): `a_lost_lock_ends_the_run`: the lock file taken away or replaced, and the state directory pointed elsewhere, right before each thing that a run writes or removes: the copy, the record (three times), the settings, the question file, a copy beyond the fifty, a stopped run's temporary file, a file that is narrowed, the private directory when it is made. From there on nothing is written or removed, writing back what counted included; the run ends with 1; and its message says what had been replaced by then, and does not state as a fact that somebody replaced the lock: a look that failed counts as lost too. `Folder::narrow`, `remove` and `open_private` have no place for the look, so `run` asks `Locked::still` before each.
   - **Required since 2026-12-23** (6.5): `the_private_directory_replaced_during_the_run` (Unix): `<state>/claude-settings` moved away, and another made in its place, after the record has its pending step: `run` asks `still_leads_to` for it before the settings are replaced, and leaves them. Otherwise they are written, and the record that says so is where nobody looks.
-  - **Decided by the owner before S4 begins:** whether the settings file has the look at the lock before its own last look (6.4).
+
   - `no_time_makes_an_empty_file_absent`: empty at every look of a run that is given a pause of 0, and of one with the real pause: never written.
   - `a_file_being_filled_is_changing_and_then_merged`: emptied before the first look and filled in the pause: the result holds what it was filled with. `a_file_that_never_rests_is_given_up`: changed before each of the three attempts: `Changing`, the other writer's last bytes there.
   - `an_absent_file_is_made`: 0600, seed and enforced, `~/.claude` made 0700; with a record of an earlier merge the note says that it was made anew. `one_that_appears_meanwhile_is_merged_not_replaced`.
@@ -479,8 +487,8 @@ pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and
   - `the_directory_replaced_during_the_run`: `DirectoryReplaced`; the new directory's file unchanged; the record has its pending step. The next run is right with either directory in place, also when the repository has dropped a rule since that the stopped run added.
   - `nothing_to_do_writes_nothing`: file and record have the same inode, time and bytes; no copy is made. `a_change_keeps_the_order`. `a_byte_order_mark_is_taken_out`, also when nothing else changed.
   - `the_file_is_private_whatever_it_was` (Unix): 0644 becomes 0600, also when nothing else changed.
-  - `what_is_replaced_is_kept`: a changed theme, an outdated hook of ours, a dropped rule: one private copy (0700, 0600) in `<state>/claude-settings/copies`, byte-equal, and `Merged.copy` names it. A write that only adds makes none. A copy that
-    cannot be made: nothing written.
+  - `what_is_replaced_is_kept`: a changed theme, an outdated hook of ours, a dropped rule, **and a run that only adds**: one private copy (0700, 0600) in `<state>/claude-settings/copies`, byte-equal, and `Merged.copy` names it. A run that starts over with other bytes: a copy of those too. A mode corrected in place: none; one that takes a new file, because the old one has another name: one. A copy that
+    cannot be made, or not be made private: nothing written.
   - `the_first_merge_keeps_a_copy_always`: a first run and a recovery, also when they only add; a record that cannot be used is kept as it was; an adoption keeps the settings and the record. These names (6.6) are still there after 60 further copies. Five recoveries in a row that cannot write their record keep one copy, not five.
   - `a_trace_makes_it_a_recovery`: `<state>/claude-settings/` with nothing in it, with a damaged, a later and a foreign record: `Recovered`, with its word, and a rule in an `ask` list that the repository does not name waits. No such directory: `First`, and the same list is not looked at.
     A first run that is refused before its first write there leaves no directory.
@@ -502,10 +510,14 @@ pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and
     key out by an atomic write between them; the test counts at least 100 renames. A reader parses the file continuously: every read is a whole object. `Changing` is allowed here. (On Windows a read refused by sharing is retried.)
   - `no_message_holds_a_value`: every case above runs with marker words in the rules, keys and values; no text in `Merged` or `Left` holds one, nor in the error of a record, copy or question file that cannot be written. (S5 asks the same of the command's output.)
 - [ ] **Step 2:** `cargo test -p ws --test provision_settings`. Expected: FAIL, `run` is not defined.
-- [ ] **Step 3: implement.** Lock (10 s); open `~/.claude`; look; read the record, or see that there is none and whether there is a trace, and work out what counts, once. The order in an attempt: **the state, if a decision was given: another one, and the decision is dropped**; settle and merge; copy if something is lost, or always in the cases of 6.6; the record, if the one on the disk is still the one read (what counts, and the pending step); `Folder::replace`; `still_leads_to`; the record without the step; the question file, if it is another. `Changed` starts the attempt again with a new look and the
+- [ ] **Step 3: implement.** Lock (10 s); open `~/.claude`; look; read the record, or see that there is none and whether there is a trace, and work out what counts, once. The order in an attempt: **the state, if a decision was given: another one, and the decision is dropped**; settle and merge; copy if the settings are to be replaced, or always in the cases of 6.6; the record, if the one on the disk is still the one read (what counts, and the pending step); `Folder::replace`; `still_leads_to`; the record without the step; the question file, if it is another. `Changed` starts the attempt again with a new look and the
   same entries; after the third what counted at the beginning is written back, without a pending step. Every file is written through `Folder::replace`. Seams are parameters of an inner `run_with`; there is no environment variable for them.
+  An adoption is a path of its own: look, state, copies, record. **It never comes to `Folder::replace` of the settings.**
 - [ ] **Step 4:** the same command. Expected: PASS on both systems.
-- [ ] **Step 5: commit** `ws: the Claude settings file is merged, kept or refused, and never guessed at`.
+- [ ] **Step 5: the histories of S3 on the real transaction** (the owner, 2026-12-23): the same generated histories, each run made by `run_with` on files in a directory of the test's own; after every step what is on the disk is what the test's own order of a run says it must be: the lists, the record's entries, whether a step is pending, the outcome, the state. Then the four mutations that S3 could only make in the
+  test's own order, **in `transaction.rs`**: no pending step, going on from the raw old entries, a decision that is not held to its state, one whose state is looked at once. Each has to be found.
+- [ ] **Step 6: commit** `ws: the Claude settings file is merged, kept or refused, and never guessed at`.
+- [ ] **Step 7: an independent review of S4 and of how it meets S1 to S3,** in an environment in which no bare interpreter and no tool of the host can be started; every finding with its disposition; the last corrections reviewed as well. Then stop. S5 needs the owner's word.
 
 ### Task S5: the guards, the command, its gate contract, the release
 

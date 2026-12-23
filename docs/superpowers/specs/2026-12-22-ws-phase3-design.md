@@ -129,7 +129,8 @@ there is no person to ask and no choice to validate here.
 | `ws tool-env [all\|python\|lsp] [--rebuild] [--clean]` | Sync, and on request clean up | 0, also when another tool's file holds a launcher's place: that is said, and `status` reports it (5.5); 1 when a sync or a deletion failed; 2 for misuse; 130 after Ctrl-C |
 | `ws tool-env status` | One line for health | 0 fine, 1 something not published or another tool's file at a launcher's place, 2 something to reclaim |
 | `ws claude-settings` | Merge the three layers | 0 merged or nothing to do, and nothing `ws` can see keeps the guards from running; 1 not merged, the settings are as they were; 2 misuse; 3 merged, but something `ws` can see keeps the guards from running, or may; 4 merged but for the permission rules. When 3 and 4 both hold: both are said, and 3 |
-| `ws claude-settings --keep-rules <state>`, `--drop-rules <state>`, `--adopt-rules <state>` | The same, with a person's decision about the permission rules as they were in that state (6.5) | The same; also 4 when the decision was not applied, because the state is another |
+| `ws claude-settings --keep-rules <state>`, `--drop-rules <state>` | The same, with a person's decision about the permission rules as they were in that state (6.5) | The same; also 4 when the decision was not applied, because the state is another |
+| `ws claude-settings --adopt-rules <state>` | **No merge.** It changes who owns the repository's rules that are in the file, in `ws`'s record, and nothing in the settings (6.5) | 0 adopted; 1 it could not be recorded; 3 as above; 4 adopted, and a list still waits, or not adopted, because the state is another or there is no record yet |
 | `ws claude-settings --compare` | Reads and writes nothing, takes no lock: what the lists hold in numbers, what the record knows, the state, and where the question file is (6.5) | 0 nothing waits; 1 the file cannot be merged; 4 a list waits, or would |
 
 The words of `ws tool-env` are the Python's, on purpose: tasks, tests and the documentation carry over.
@@ -623,21 +624,32 @@ A move by name (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`) was in an earlier d
 `ReplaceFileW`, Windows' own call for this, was considered: Microsoft documents a failure in which the original no longer has its name.
 
 **Who can read it.** On Unix the file is 0600, whatever it was, also when nothing else changed; the mode is set through the open file, not by
-name. A POSIX access list or extended attribute of the old file is not carried over, as today. On Windows a new file has the access rules it
+name. A file with a POSIX access list of its own, or with extended attributes, is refused (*What a replacement would lose*, below). On Windows a new file has the access rules it
 inherits from `.claude`, which are the profile's own: on the host the file has exactly those and none of its own. If a person has given the
 live file rules of its own, or cut it off from its directory's, the temporary file gets the same (`GetSecurityInfo` and `SetSecurityInfo`,
 by handle), and if that fails nothing is written. `ws` never widens or tightens the access list of the settings file. (Its own private directory is another matter: 6.5.)
 Every new file is the user's, also in an elevated prompt, where Windows would make it the Administrators'.
 
-**What a replacement does not keep.** It is a new file under the old name. Three kinds of thing are told apart:
+**What a replacement would lose** (decided by the owner on 2026-12-23: a replacement that would discard it is refused). It is a new file under the old name. What is on the old one beside its content is of three kinds:
 
-- *Ordinary metadata:* the creation time, the attributes (hidden, archive, not indexed), and on Unix the inode's number. They are the new file's. Nothing of the person's is lost with them.
-- *Content beside the content:* named data streams (NTFS), and on Unix extended attributes of the user's (`user.*`). A program stored something there. **They are gone after a replacement, and nothing says so.** One that Windows itself writes is `Zone.Identifier`, on a file that came from elsewhere, such as a restored copy. The merge of today loses them in the same way.
-- *Security metadata beside the owner and the list (or mode):* on Windows an integrity label, and audit entries, which only a program with a special privilege can read; on Unix a POSIX access list and a label of the system's (`security.*`). The new file has what its directory gives.
+| | What | What `ws` does |
+|---|---|---|
+| Ordinary metadata | The creation time, the attributes (hidden, archive, not indexed), on Unix the inode's number and the times | They are the new file's. Nothing of the person's is lost with them |
+| What the new file has again | The owner; the mode or the access list; on Windows an integrity label that the directory passes on; on Unix the entries of an access list that the directory passes on (its *default* list), and a SELinux label of the same type and level | Compared, where it could differ: the new file is looked at before it has content, and is not put in place if it lacks something |
+| **What would be gone** | *Windows:* a named data stream; an integrity label that was given to the file itself. *Unix:* an extended attribute of the user's (`user.*`); an entry for a named user or group in the POSIX access list that the directory does not pass on; a SELinux label of another type or level than a new file here gets | **Refused:** exit 1. The file, and all that is on it, stays as it is |
+
+- **`Zone.Identifier` is a named stream like any other.** It says that the file came from elsewhere. A new file without it would be one that nobody unblocked and that is unblocked all the same. The message says how to look at it, and that removing it is the person's to do.
+- **Only where something would be lost.** A run that has nothing to change in the settings replaces nothing, and refuses nothing. On Unix a mode that is too wide is corrected on the file itself, which keeps its attributes. An access list with entries of its own is refused there too: 0600 would take from those entries what somebody gave them.
+- **Looked at twice.** What is on the file is part of what was *seen*. The last look before the step (4, above) looks for it again, so that a stream, an attribute, an entry or a label that comes during the run is a change like any other: the run starts over, and then refuses. What comes between that look and the step is not seen, as with the content.
+- **Told by kind, in fixed words,** with a command that shows it (`Get-Item … -Stream *`, `icacls`, `getfattr`, `getfacl`, `ls -Z`). No name of a stream or an attribute is printed, and no content. `ws` removes and resets nothing.
+- **An ordinary labelled file on RHEL stays usable.** Under SELinux every file has a label. A new file in `~/.claude` gets the type of that directory, as the one before it did. The user and role of a label say who made the file, differ between a shell and a service, and are not compared.
+
+*What can be seen without more rights than the file's owner has:* the names of its streams and their sizes; its owner, its access list and its integrity label; the names and values of `user.*`, the access list, and the SELinux label. *What cannot, or is not looked for:* on Windows the audit entries (they take `SeSecurityPrivilege`, and `ws` does not ask for it), resource
+attributes and central policies of a domain, and NTFS's own *extended attributes*, which WSL and Windows' code integrity use; on Unix `trusted.*`, which only root sees, and what else is in `security.*`, such as a hash that the kernel keeps itself. A replacement drops those, as the merge of today does.
 
 An access list may come back in another spelling. Some lists do not say which of their entries were inherited (a directory made by an old program passes such on; CI's temporary one does). Windows' own reader works that out by comparing with the directory, for the old file as for the new one, and the new list says it. The same accounts may do the same as before (`a_list_without_marks_lets_the_same_accounts_in`).
 
-Whether a file with named streams (or `user.*` attributes) is to be refused, and whether a label is looked at, is **open: the owner decides before S4**, on the options and their cost in the report of S3. Until then nothing of `ws` replaces a settings file. Encryption is looked at already: a file that would not be encrypted as the old one is, is not written.
+Encryption is looked at too: a file that would not be encrypted as the old one is, is not written.
 
 **The result is written only when it differs** as a value from what is there. Then the live file's order is kept, seed keys are added
 at the end, and the text is two-space JSON in UTF-8, numbers spelled as they were.
@@ -655,10 +667,10 @@ removes it. (In `ws`'s own private directory a later run does, under the lock, a
 **What a concurrent writer can still lose.** Claude Code's processes coordinate their own saves in some way (its change log, 2.1.330), but it documents no lock
 that another program could take, and `ws` does not rely on one that is not documented. So:
 
-- **A change written between step 4 and step 5 is overwritten.** Between the two are only the last look at the lock and the state directory (three looks at a path), the one at the new file's own name, and the rename. The look at the lock makes that time longer by some 17 µs (the mean of 2,000 replacements, a debug build on Linux, on a busy machine; not measured on Windows). A state directory on a slow volume makes it longer. (**Open: the owner decides before S4** whether the settings file has the look at the lock before its own last look instead of after it. That look sees what another `ws` has written, too.) The copy
-  6.6 keeps does not have it.
+- **A change written between step 4 and step 5 is overwritten.** Between the two are only the last look at the lock and the state directory (three looks at a path), the one at the new file's own name, and the rename. The look at the lock makes that time longer by some 17 µs (the mean of 2,000 replacements, a debug build on Linux, on a busy machine; not measured on Windows). A state directory on a slow volume makes it longer. **The look at the lock stays the last** (decided by the owner on 2026-12-23). A look at the settings sees what another `ws` wrote *there*. It cannot see that the lock was lost, or that the record of who owns which rule was changed, while the settings stayed the same. The copy
+  6.6 keeps does not have such a change.
 - **On Unix, another file under the temporary name.** The look at the temporary name and the step, or the removal, are two calls, and both work by name. A program that has seen the name and puts a file of its own there in that moment has it moved over the settings, or removed. Then the
-  old settings are gone, the answer is "it may have been replaced", never "done", and where 6.6 made no copy the old bytes are kept nowhere. This takes a program that acts deliberately, and one that may write into the directory: the user's, root's, or, where the directory's mode lets others write (`ws` takes `~/.claude` as it is), theirs. Each of
+  old settings are gone but for the copy of 6.6, and the answer is "it may have been replaced", never "done". This takes a program that acts deliberately, and one that may write into the directory: the user's, root's, or, where the directory's mode lets others write (`ws` takes `~/.claude` as it is), theirs. Each of
   them can replace the settings file itself too. Accepted by the owner on 2026-12-23 as a residual race. It differs from the change above, which any program can make by accident. Windows does both through the handle, and has neither.
 - **A program that read the file before the merge and writes it back afterwards** undoes the merge: the enforced layer and the guard hooks
   are out of the file until the next run. `ws` has ended by then and cannot see it.
@@ -714,12 +726,23 @@ record was written looks like a recovery to the next one: it asks more, never le
 says how many they are, and `--compare` says it whenever it is asked. They cost one question each: when the repository drops such a rule, it is unclear, and reported.
 
 **Adoption** ends that. A person who knows that those rules are the repository's says so once: `ws claude-settings --adopt-rules <state>`. From then on the repository's rules that are in the file are ours, beside those that were already. It is a statement about the
-record. It takes nothing out of the file by itself, but a rule given to `ws` in this way is removed when the repository drops it, so it is asked for only after a look:
+record, **and it changes nothing else** (clarified on 2026-12-23, below). A rule given to `ws` in this way is removed when the repository drops it, by a later merge, so it is asked for only after a look:
 
 1. `ws claude-settings --compare` reads, and writes nothing. For each list it says in numbers what the repository names, what the file has, how many are in both and whether in the same order, how many are known to be ours, how many
    were there before, and how many are unclear; whether this is a first run, a recovery or an ordinary one; and, once there is a record, the *state*.
 2. The person decides, and names that state.
 3. Before the record changes, the settings and the record are copied (6.6). If that fails, nothing is written.
+
+*What an adoption does to a list:* what a run does to a list that waits, and it does it to all three. The list stays as it is. *R* is added to `seen`; `ours` gains what is in both *R* and *L*, and loses what is no longer in the file; `settled` stays. So a missing rule of the repository's is not added, one of ours that it has dropped is not removed, and an unclear one is not
+decided. All that is left to the next ordinary run, which finds more of the rules to be ours and nothing else changed: to adopt and then merge gives the same list and the same record as to merge and then adopt (`an_adoption_and_a_run_can_change_places`, for every small case).
+
+*What the command does to the settings:* nothing, whatever else is waiting in them. A changed theme, a missing hook or a missing rule stays as it is, the mode too, and the message says when an ordinary run has something to do. (Until 2026-12-23 the pure calculation of stage S3 merged the list in the same step, against the plan's own sentence that adoption changes no list.
+The command would have installed missing rules, removed dropped ones and rewritten the rest. The calculation is corrected; who owns what is decided as before.)
+
+*When it does nothing at all:*
+
+- **The state is another.** The settings and the record stay as they are, and there is no merge either. Only the question file is brought up to date, so that what the person reads is about the state that the message names. Exit 4.
+- **There is no usable record** (a first run, a recovery), so no state that could be named, **or no settings file.** Nothing is written, not even the private directory, whose existence would say that `ws` had been here. An ordinary run comes first. Exit 4.
 
 | Case | What follows |
 |---|---|
@@ -766,7 +789,7 @@ are unclear and the ones that were there before the record. The message and `--c
 - **Its contents go nowhere else:** not to the output, an error, a log, a panic's text, `ws health`, a test's output on a host, or evidence. In the program a rule is a type of its own that cannot be formatted, so that a message with one in it does not compile. The settings as they were read are JSON values, which can be formatted: that no message has one is held by tests (S4's `no_message_holds_a_value`, S5's `no_output_holds_a_value`), not by the compiler. What an error says about this file is its path and the system's reason.
 
 **A decision is about a state, and holds for no other.** The state is eight hex digits: the beginning of a SHA-256 over the salt, the three lists of the repository, and the three lists of the file and what the record says of them, both as an ordinary merge would leave them. (The salt keeps a rule from being guessed from a log.) An answer without one is misuse, exit 2. `ws` works the state out again, under its lock, for every attempt to write. If it is not the one named, **nothing of the decision is
-carried out**: the run goes on as an ordinary merge, says that the decision was not applied because the rules or the record are not what it was about, asks again with the new state, and exits 4, also when nothing waits any more.
+carried out**: the run goes on as an ordinary merge (after `--adopt-rules` it ends there, above), says that the decision was not applied because the rules or the record are not what it was about, asks again with the new state, and exits 4, also when nothing waits any more.
 
 | Between the question and the answer | The state | So |
 |---|---|---|
@@ -810,11 +833,11 @@ So a stop of the program at any point, with or without an edit after it, neither
 | The settings (step 2), the finished record is there | The file is older than the record | Every enforced setting and hook is merged again; **until that run the file has the old ones, a missing or outdated guard included**. A dropped rule of ours is back in the file: it is unclear, and asked about, and **its whole list waits**, so that a new rule of the repository's, a `deny` rule too, is not added until it is answered. A `--drop-rules` that was carried out is asked again for the rules that the record has seen listed; **one that it has not (case 4 below) is back in the file, counts as the person's, and nothing says so.** A rule that this run had added counts as ours though the file lacks it: it is added again, but if the person writes it themselves before that, it is residual case 1, and goes with a copy when the repository drops it |
 | The record's pending step (step 1) and all after it, the settings are there | The record is older than the file | Residual case 3 below: a rule that `ws` removed, and the person writes again, goes at the next run, with a copy; one that `ws` added is taken for one that was there before, and is asked about when it is dropped |
 | Only the finished record (step 3) | The pending step, and the settings it announced | Nothing: the table above |
-| The content of the new settings, their name is there | A file that is empty, cut off or something else: most likely the *empty* or *malformed* one of 6.2 | It is left alone, and the guards do not run, until the person puts a copy back. Where the merge only added and so made none (6.6), **the person's settings are lost** |
+| The content of the new settings, their name is there | A file that is empty, cut off or something else: most likely the *empty* or *malformed* one of 6.2 | It is left alone, and the guards do not run, until the person puts the copy of 6.6 back. If that was lost as well, **the person's settings are lost** |
 | The copy of 6.6, the settings are there | The replaced values are in neither | They are lost |
 | On Windows, the name of a directory made in this run | With it, all that was put into it | As if that part had never been written: one of the rows above, or a first run again |
 
-In the two rows about the settings' content and the copy, something of the person's goes and no copy has it. Both take a power cut within the run, and a device or a file system that did not keep what it was told to.
+A copy is made before every replacement, flushed, and under its name before the settings are touched. That makes the loss of both unlikely, and is no promise: where a device or a file system did not keep what it was told to, both can be gone.
 
 None of this was tried: a power cut cannot be made here. The histories of S3 have the first two rows as events of their own, because an old file and an old record look the same to `ws` whatever made them old. (They found, on 2026-12-23, that the first row had promised a second question for every dropped rule. The record cannot remember one that the repository never listed: it may be a person's own, and those are not written down.)
 
@@ -838,16 +861,21 @@ the evidence of this phase records numbers only. A rule can hold a path, a host 
 
 ### 6.6 Getting something back
 
-Some values are replaced on purpose: a theme that `/theme` changed, a status line, an outdated hook of ours, a rule the repository dropped. So
-**before any write that removes or replaces a value that is in the file, the file is copied as it is**, byte for byte, to
+Some values are replaced on purpose: a theme that `/theme` changed, a status line, an outdated hook of ours, a rule the repository dropped. And any replacement can go wrong (6.4). So
+**before every replacement of an existing settings file, the file that was seen is copied as it is** (decided by the owner on 2026-12-23), byte for byte, also when the merge only adds, to
 `<state>/claude-settings/copies/<time>-<8 hex digits>.json` (directories 0700, the copy 0600), through `Folder::replace` like everything else, so with an exclusively
 created temporary file. (`ws apply`'s backup sets use `core::fs::atomic_write`, and have a store of their own, so these copies never push out those of the
-dotfiles.) The newest 50 are kept. If the copy fails, nothing is written. A write that only adds needs no copy of what it replaces, because it takes nothing away, and makes none.
-**So the old bytes are not kept at every replacement, and this text does not promise it.** After a merge that only adds, they are nowhere else if the replacement goes wrong in one of the ways of 6.4: the residual race on Unix, a step that failed after it had taken the old name away, or a power cut after which the new content is not there. After the
-second of these the new settings, which have everything the old ones had, are still under the temporary name, and the answer names that file; after the other two `ws` has nothing to name.
-(**Open: the owner decides before S4** whether every replacement of an existing settings file makes a copy.) There are two exceptions, which keep one always and under a name of their own that the fifty never push out:
-a merge without a usable record (`first-…` or `recovery-…`, and `record-…` for a record that could not be used), and an adoption (`adoption-…`, of the settings and of the record).
-Of these, one that has the same bytes as the newest of its name is not kept twice, so a run that fails again and again does not fill the directory.
+dotfiles.)
+
+- **If the copy cannot be made, or not be made private, nothing is replaced.**
+- **It is a copy of the very bytes that are replaced.** A run that starts over because the settings changed makes one of what it finds then.
+- **The newest 50 are kept,** counted by the name; the one just made is never among those that go. Only an ordinary file whose name has exactly this form is removed, after the new copy is complete. If one cannot be removed, that is said, and the run goes on.
+- **A run that replaces nothing makes none.** That is a run with nothing to do, one that changes only the record, and on Unix one that only corrects the mode: it changes the file that is there. A file with another name (a hard link) is not changed in place, because its other name would change with it. It is replaced, and so it is copied.
+
+Two kinds of run keep a copy always, also when the settings stay as they are, and under a name of their own that the fifty never push out:
+a merge without a usable record (`first-…` or `recovery-…`, and `record-…` for a record that could not be used), and an adoption (`adoption-…` of the settings, `adoption-record-…` of the record).
+
+A file with the same bytes as the newest copy of its kind is not copied again, once that copy is found to be private and to have those bytes. So a run that fails again and again does not fill the directory.
 
 The message gives the number of values, the copy's path, and the command that puts it back. **To restore:** close Claude Code, run that command, and
 start it again. The next update merges the file again: what the repository enforces is enforced again, and a dropped permission rule that came back with
@@ -1168,6 +1196,8 @@ a new estimate for 3.2a. The question then is not how to save lines but whether 
 forecast and no approved budget.** Work on 3.1a goes on to the end of S3 at most, and stops at 1,600 lines wherever that comes. R1 stays, and compares completing 3.2a in Rust with repairing the Python that is there.
 
 **2026-12-23, at the end of S3:** 1,532 lines, tests aside. Worked out again part by part against what S4 and S5 have to do by now: S4 530 to 720 lines, S5 230 to 320. That makes 2,290 to 2,570 for 3.1a, above the forecast before it. It is a forecast too, and no approved budget.
+
+**The next mandatory checkpoint is at 2,300 lines** (the owner, the same day, with the approval of S4 only). Work stops there, in the middle of a task if it comes so, and otherwise at the end of S4 and its review.
 
 ### 12.3 The owner's final points
 
