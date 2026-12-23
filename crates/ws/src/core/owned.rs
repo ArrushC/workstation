@@ -816,7 +816,21 @@ pub(crate) mod windows {
     const FILE_DISPOSITION_INFO_EX_CLASS: i32 = 21;
     const FILE_DISPOSITION_FLAG_DELETE: u32 = 0x1;
     const FILE_DISPOSITION_FLAG_POSIX_SEMANTICS: u32 = 0x2;
-    const DELETE: u32 = 0x0001_0000;
+    pub const DELETE: u32 = 0x0001_0000;
+
+    /// `FILE_RENAME_INFO`, with room for the longest path. (For the older class the first byte
+    /// of the flags is its `ReplaceIfExists`.)
+    #[repr(C)]
+    struct Rename {
+        flags: u32,
+        root: *mut std::ffi::c_void,
+        length: u32,
+        name: [u16; 1 << 15],
+    }
+    const FILE_RENAME_INFO_CLASS: i32 = 3;
+    const FILE_RENAME_INFO_EX_CLASS: i32 = 22;
+    const FILE_RENAME_FLAG_REPLACE_IF_EXISTS: u32 = 0x1;
+    const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x2;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -826,6 +840,71 @@ pub(crate) mod windows {
             info: *const std::ffi::c_void,
             size: u32,
         ) -> i32;
+    }
+
+    fn set<T>(file: &std::fs::File, class: i32, info: &T) -> io::Result<()> {
+        // SAFETY: a handle held open here, and a struct of the size passed.
+        let done = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle().cast(),
+                class,
+                (&raw const *info).cast(),
+                std::mem::size_of::<T>() as u32,
+            )
+        };
+        if done == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION: no POSIX
+    /// semantics on this file system; the ordinary form is asked for, through the same handle.
+    fn is_unknown(error: &io::Error) -> bool {
+        matches!(error.raw_os_error(), Some(87 | 50 | 1))
+    }
+
+    /// Deletes the open file or empty directory, whatever its name now is (POSIX semantics
+    /// where the file system has them, else the ordinary disposition).
+    pub fn delete(file: &std::fs::File) -> io::Result<()> {
+        let ex = DispositionEx {
+            flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        };
+        match set(file, FILE_DISPOSITION_INFO_EX_CLASS, &ex) {
+            Err(error) if is_unknown(&error) => {
+                let plain = Disposition { delete_file: 1 };
+                set(file, FILE_DISPOSITION_INFO_CLASS, &plain)
+            }
+            done => done,
+        }
+    }
+
+    /// Gives the open file the path `to` in one step, whatever its name now is. What is there is
+    /// replaced if `over` says so, and otherwise in the way (`AlreadyExists`).
+    pub fn rename(file: &std::fs::File, to: &Path, over: bool) -> io::Result<()> {
+        let replace = u32::from(over) * FILE_RENAME_FLAG_REPLACE_IF_EXISTS;
+        let posix = replace | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+        match rename_as(file, FILE_RENAME_INFO_EX_CLASS, posix, to) {
+            Err(error) if is_unknown(&error) => {
+                rename_as(file, FILE_RENAME_INFO_CLASS, replace, to)
+            }
+            done => done,
+        }
+    }
+
+    fn rename_as(file: &std::fs::File, class: i32, flags: u32, to: &Path) -> io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        let path: Vec<u16> = to.as_os_str().encode_wide().collect();
+        let mut info = Box::new(Rename {
+            flags,
+            root: std::ptr::null_mut(),
+            length: std::mem::size_of_val(&path[..]) as u32,
+            name: [0; 1 << 15],
+        });
+        let name = info.name.get_mut(..path.len());
+        name.ok_or(io::ErrorKind::InvalidInput)?
+            .copy_from_slice(&path);
+        set(file, class, &*info)
     }
 
     /// Delete the directory at `path` if, through the handle that deletes it, it is still
@@ -846,42 +925,7 @@ pub(crate) mod windows {
         {
             return Err(super::REPLACED.into());
         }
-        let handle = file.as_raw_handle().cast();
-        let ex = DispositionEx {
-            flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-        };
-        // SAFETY: a handle held open here, and structs of the sizes passed.
-        let done = unsafe {
-            SetFileInformationByHandle(
-                handle,
-                FILE_DISPOSITION_INFO_EX_CLASS,
-                (&raw const ex).cast(),
-                std::mem::size_of::<DispositionEx>() as u32,
-            )
-        } != 0;
-        if done {
-            return Ok(());
-        }
-        let ex_error = io::Error::last_os_error();
-        // ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION: no POSIX
-        // deletion on this file system; the ordinary one, through the same handle.
-        if !matches!(ex_error.raw_os_error(), Some(87) | Some(50) | Some(1)) {
-            return Err(ex_error.to_string());
-        }
-        let plain = Disposition { delete_file: 1 };
-        // SAFETY: as above.
-        if unsafe {
-            SetFileInformationByHandle(
-                handle,
-                FILE_DISPOSITION_INFO_CLASS,
-                (&raw const plain).cast(),
-                std::mem::size_of::<Disposition>() as u32,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error().to_string());
-        }
-        Ok(())
+        delete(&file).map_err(|error| error.to_string())
     }
 
     /// A directory held so that no one can rename or delete it while the handle is open:
@@ -899,8 +943,6 @@ pub(crate) mod windows {
         pub attributes: u32,
         pub volume: u32,
         pub index: u128,
-        /// (Read by the tests: an outside file has its one link again.)
-        #[cfg_attr(not(test), allow(dead_code))]
         pub links: u32,
     }
 
@@ -955,10 +997,45 @@ pub(crate) mod windows {
 
     #[cfg(test)]
     mod tests {
+        use super::*;
+
+        /// The forms asked for where a file system has no POSIX semantics (this one has them,
+        /// so they are asked for here).
+        #[test]
+        fn the_older_forms_rename_and_delete_too() {
+            let scratch = super::super::OwnedDir::make("ws-owned-older-").unwrap();
+            let at = |name: &str| scratch.path().join(name);
+            std::fs::write(at("there"), "there").unwrap();
+            let file = std::fs::OpenOptions::new()
+                .access_mode(DELETE)
+                .create_new(true)
+                .write(true)
+                .open(at("new"))
+                .unwrap();
+            let rename = |flags, to: &Path| rename_as(&file, FILE_RENAME_INFO_CLASS, flags, to);
+            let error = rename(0, &at("there")).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(at("there")).unwrap(), b"there");
+            let error = rename(0, &at(&"x".repeat(1 << 15))).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            rename(0, &at("free")).unwrap();
+            rename(FILE_RENAME_FLAG_REPLACE_IF_EXISTS, &at("there")).unwrap();
+            assert_eq!(std::fs::read(at("there")).unwrap(), b"");
+            assert!(!at("new").exists() && !at("free").exists());
+            let plain = Disposition { delete_file: 1 };
+            set(&file, FILE_DISPOSITION_INFO_CLASS, &plain).unwrap();
+            drop(file);
+            assert!(!at("there").exists());
+            assert!(scratch.remove().complete());
+        }
+
         #[test]
         fn the_information_structs_are_the_sizes_the_system_expects() {
             assert_eq!(std::mem::size_of::<super::ByHandle>(), 52);
             assert_eq!(std::mem::size_of::<super::FileIdInfo>(), 24);
+            // (64-bit Windows: the directory's handle is aligned to 8.)
+            assert_eq!(std::mem::offset_of!(super::Rename, length), 16);
+            assert_eq!(std::mem::offset_of!(super::Rename, name), 20);
         }
     }
 }

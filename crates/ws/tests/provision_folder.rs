@@ -186,9 +186,9 @@ fn a_file_is_replaced_only_if_it_is_what_was_seen() {
     let scratch = Scratch::new();
     let (dir, folder) = scratch.folder("unchanged");
     let file = dir.join(NAME);
-    assert!(matches!(put(&folder, NAME, b"old"), Put::Done));
+    assert!(matches!(put(&folder, NAME, b"old"), Put::Done(_)));
     let before = owned::identity(&file).unwrap();
-    assert!(matches!(put(&folder, NAME, b"new"), Put::Done));
+    assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
     assert_eq!(std::fs::read(&file).unwrap(), b"new");
     assert_ne!(owned::identity(&file).unwrap(), before);
     assert_eq!(names(&folder), [NAME]);
@@ -260,7 +260,7 @@ fn what_is_written_after_the_last_look() {
     assert!(matches!(attempt(), Put::Changed));
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"theirs");
     assert_eq!(names(&folder), [NAME]);
-    assert!(matches!(attempt(), Put::Done));
+    assert!(matches!(attempt(), Put::Done(_)));
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
 }
 
@@ -310,18 +310,275 @@ fn a_failure_after_the_replacement_is_not_called_untouched() {
         assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
         assert_eq!(names(&folder), [NAME]);
     }
-    // The move fails, and whether it was made cannot be told: never "untouched".
+    // Another program puts its own file there at once: ours is not what the name leads to.
     let was = folder.look(NAME, MOST).unwrap();
     let answer = folder
-        .replace(NAME, &was, b"newer", 0o600, &mut |stage, temporary| {
-            if stage == Stage::Written {
-                std::fs::remove_file(dir.join(temporary)).unwrap();
+        .replace(NAME, &was, b"newer", 0o600, &mut |stage, _| {
+            if stage == Stage::Placed {
+                std::fs::write(dir.join("aside"), "theirs").unwrap();
+                std::fs::rename(dir.join("aside"), dir.join(NAME)).unwrap();
             }
             Ok(())
         })
         .unwrap();
     assert!(matches!(answer, Put::Unsure(_)));
-    assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
+    assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"theirs");
+    assert_eq!(names(&folder), [NAME]);
+}
+
+// --- the temporary file is the one that was made ------------------------------------------
+
+/// What another program does to the temporary file.
+fn thefts() -> Vec<(&'static str, Change)> {
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut thefts: Vec<(&'static str, Change)> = vec![
+        ("removed", |file| std::fs::remove_file(file).unwrap()),
+        ("removed, and another file there", |file| {
+            std::fs::remove_file(file).unwrap();
+            std::fs::write(file, "theirs").unwrap();
+        }),
+        ("another file renamed over it", |file| {
+            let aside = file.with_extension("aside");
+            std::fs::write(&aside, "theirs").unwrap();
+            std::fs::rename(&aside, file).unwrap();
+        }),
+        ("removed, and a directory there", |file| {
+            std::fs::remove_file(file).unwrap();
+            std::fs::create_dir(file).unwrap();
+        }),
+    ];
+    #[cfg(unix)]
+    thefts.push(("removed, and a link there", |file| {
+        std::fs::remove_file(file).unwrap();
+        std::os::unix::fs::symlink(file.with_file_name(NAME), file).unwrap();
+    }));
+    thefts
+}
+
+/// Whatever takes the temporary file's name, whenever before the step: it is neither put in
+/// place nor removed, and nothing is replaced. The same when the caller stops there.
+#[test]
+fn what_takes_the_temporary_name_is_neither_placed_nor_removed() {
+    let scratch = Scratch::new();
+    let mut case = 0;
+    for (what, theft) in thefts() {
+        for at in [Stage::Made, Stage::Written, Stage::Looked] {
+            for (old, stop) in [(false, false), (true, false), (true, true)] {
+                case += 1;
+                let what = format!("{what}, at {at:?}, over a file: {old}, stopped: {stop}");
+                let (dir, folder) = scratch.folder(&case.to_string());
+                if old {
+                    put(&folder, NAME, b"old");
+                }
+                let was = folder.look(NAME, MOST).unwrap();
+                let mut after = Vec::new();
+                let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+                    if stage == at {
+                        theft(&dir.join(temporary));
+                        after = state(&dir);
+                        if stop {
+                            return Err("not now".into());
+                        }
+                    }
+                    Ok(())
+                });
+                match answer {
+                    Ok(Put::Stopped(_)) => assert!(stop, "{what}"),
+                    Err(_) => assert!(!stop, "{what}"),
+                    Ok(_) => panic!("{what}: replaced"),
+                }
+                assert_eq!(state(&dir), after, "{what}");
+            }
+        }
+    }
+}
+
+/// Moved away before the step, with another program's file at its name: nothing is replaced, and
+/// that file stays. Ours is removed where it is found by its handle (Windows); by its name it
+/// cannot be found, and it stays what the other program made of it.
+#[test]
+fn a_temporary_file_that_was_moved_away_is_not_placed() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    put(&folder, NAME, b"old");
+    let was = folder.look(NAME, MOST).unwrap();
+    let mut taken = PathBuf::new();
+    let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+        if stage == Stage::Looked {
+            taken = dir.join(temporary);
+            std::fs::rename(&taken, dir.join("moved")).unwrap();
+            std::fs::write(&taken, "theirs").unwrap();
+        }
+        Ok(())
+    });
+    let why = answer.unwrap_err().to_string();
+    assert!(why.contains("temporary file"), "{why}");
+    assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"old");
+    assert_eq!(std::fs::read(taken).unwrap(), b"theirs");
+    assert_eq!(dir.join("moved").exists(), cfg!(unix));
+}
+
+/// The temporary name is free again once the new file is in place: what another program makes
+/// there then is not taken for ours.
+#[test]
+fn what_takes_the_temporary_name_afterwards_is_let_be() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    for _ in 0..2 {
+        let was = folder.look(NAME, MOST).unwrap();
+        let mut theirs = PathBuf::new();
+        let answer = folder
+            .replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+                if stage == Stage::Placed {
+                    theirs = dir.join(temporary);
+                    std::fs::write(&theirs, "theirs").unwrap();
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(answer, Put::Done(_)));
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
+    }
+}
+
+// --- the mode alone -----------------------------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn a_mode_is_changed_and_nothing_else() {
+    use std::os::unix::fs::MetadataExt;
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let file = dir.join(NAME);
+    std::fs::write(&file, "theirs").unwrap();
+    set_mode(&file, 0o644);
+    std::fs::write(dir.join("other"), "x").unwrap();
+    set_mode(&dir.join("other"), 0o644);
+    let others = |dir: &Path| {
+        let mut state = state(dir);
+        state.retain(|line| !line.contains(NAME));
+        state
+    };
+    let stamp = |file: &Path| {
+        let meta = std::fs::metadata(file).unwrap();
+        (meta.ino(), meta.mtime_nsec(), std::fs::read(file).unwrap())
+    };
+    let (before, beside) = (stamp(&file), others(&dir));
+    let set = || {
+        let was = folder.look(NAME, MOST).unwrap();
+        folder.set_mode(NAME, &was, 0o600, &mut nothing).unwrap()
+    };
+    let Put::Done(known) = set() else {
+        panic!("not done")
+    };
+    assert!(folder.still_leads_to(NAME, &known));
+    assert_eq!(mode(&file), 0o600);
+    assert_eq!((stamp(&file), others(&dir)), (before, beside));
+    // One that is right already is not touched at all.
+    let changed = || {
+        let meta = std::fs::metadata(&file).unwrap();
+        (meta.ctime(), meta.ctime_nsec())
+    };
+    let before = changed();
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(matches!(set(), Put::Done(_)));
+    assert_eq!(changed(), before);
+}
+
+/// A file that is no longer what was seen keeps its mode, whatever it is now and wherever the
+/// one that was seen is.
+#[cfg(unix)]
+#[test]
+fn a_mode_is_changed_only_on_what_was_seen() {
+    let scratch = Scratch::new();
+    let mut case = 0;
+    // (At the last moment, what is seen is whether the name still leads to the same file.)
+    let moments = [
+        (Stage::Written, changes()),
+        (Stage::Looked, changes().split_off(1)),
+    ];
+    for (at, changes) in moments {
+        for (what, change) in changes {
+            if at == Stage::Looked && what == "another mode" {
+                continue;
+            }
+            case += 1;
+            let (dir, folder) = scratch.folder(&case.to_string());
+            let file = dir.join(NAME);
+            std::fs::write(&file, "old").unwrap();
+            set_mode(&file, 0o640);
+            let was = folder.look(NAME, MOST).unwrap();
+            let mut after = Vec::new();
+            let answer = folder
+                .set_mode(NAME, &was, 0o600, &mut |stage, _| {
+                    if stage == at {
+                        change(&file);
+                        after = state(&dir);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            assert!(matches!(answer, Put::Changed), "{what}, at {at:?}");
+            assert_eq!(state(&dir), after, "{what}, at {at:?}");
+        }
+    }
+    let (dir, folder) = scratch.folder("stopped");
+    std::fs::write(dir.join(NAME), "old").unwrap();
+    set_mode(&dir.join(NAME), 0o644);
+    std::os::unix::fs::symlink(NAME, dir.join("link")).unwrap();
+    let before = state(&dir);
+    let was = folder.look(NAME, MOST).unwrap();
+    for at in [Stage::Written, Stage::Looked] {
+        let answer = folder
+            .set_mode(NAME, &was, 0o600, &mut |stage, _| {
+                if stage == at {
+                    Err("not now".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap();
+        assert!(matches!(answer, Put::Stopped(why) if why == "not now"));
+    }
+    for name in ["link", "missing"] {
+        let was = folder.look(name, MOST).unwrap();
+        assert!(folder.set_mode(name, &was, 0o600, &mut nothing).is_err());
+    }
+    // (The file that was seen, asked for under the link's name.)
+    let answer = folder.set_mode("link", &was, 0o600, &mut nothing).unwrap();
+    assert!(matches!(answer, Put::Changed));
+    assert_eq!(state(&dir), before);
+}
+
+/// Another name of the file (a hard link) keeps the file and its mode; the name asked for gets
+/// a new one with the same bytes.
+#[cfg(unix)]
+#[test]
+fn a_mode_does_not_change_under_another_name() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let away = scratch.at("away");
+    std::fs::create_dir(&away).unwrap();
+    std::fs::write(away.join("theirs"), "bytes").unwrap();
+    set_mode(&away.join("theirs"), 0o644);
+    std::fs::hard_link(away.join("theirs"), dir.join(NAME)).unwrap();
+    let before = state(&away);
+    let was = folder.look(NAME, MOST).unwrap();
+    let answer = folder.set_mode(NAME, &was, 0o600, &mut nothing).unwrap();
+    assert!(matches!(answer, Put::Done(_)));
+    assert_eq!(state(&away), before);
+    assert_eq!(mode(&dir.join(NAME)), 0o600);
+    assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"bytes");
+    assert_eq!(names(&folder), [NAME]);
+    // One that has the mode is left as it is, with its other name.
+    set_mode(&away.join("theirs"), 0o600);
+    std::fs::hard_link(away.join("theirs"), dir.join("linked")).unwrap();
+    let before = state(&dir);
+    let was = folder.look("linked", MOST).unwrap();
+    let answer = folder.set_mode("linked", &was, 0o600, &mut nothing);
+    assert!(matches!(answer.unwrap(), Put::Done(_)));
+    assert_eq!(state(&dir), before);
 }
 
 #[cfg(unix)]
@@ -347,7 +604,7 @@ fn the_mode_is_the_one_asked_for() {
                     Ok(())
                 })
                 .unwrap();
-            assert!(matches!(answer, Put::Done));
+            assert!(matches!(answer, Put::Done(_)));
             assert_eq!(mode(&dir.join(NAME)), asked);
             assert!(
                 matches!(folder.look(NAME, MOST).unwrap(), Found::File(seen) if seen.mode == asked)
@@ -492,7 +749,6 @@ fn the_directory_is_held() {
     let (dir, folder) = scratch.folder("above/d");
     let aside = scratch.at("aside");
     put(&folder, NAME, b"old");
-    assert!(folder.still());
     let was = folder.look(NAME, MOST).unwrap();
     let answer = folder
         .replace(NAME, &was, b"new", 0o600, &mut |stage, _| {
@@ -512,12 +768,14 @@ fn the_directory_is_held() {
             Ok(())
         })
         .unwrap();
-    assert!(matches!(answer, Put::Done));
+    let Put::Done(known) = answer else {
+        panic!("not done")
+    };
     #[cfg(unix)]
     {
         assert_eq!(std::fs::read(aside.join(NAME)).unwrap(), b"new");
         assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"theirs");
-        assert!(!folder.still());
+        assert!(!folder.still_leads_to(NAME, &known));
         assert_eq!(names(&folder), [NAME]);
         assert!(folder.remove(NAME).unwrap());
         assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"theirs");
@@ -525,7 +783,34 @@ fn the_directory_is_held() {
     #[cfg(windows)]
     {
         assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
-        assert!(folder.still());
+        assert!(folder.still_leads_to(NAME, &known));
+    }
+}
+
+/// Whether the path still leads to the file that was installed, or seen: its name alone says
+/// nothing, and neither does its number, which a file system gives again (ext4 does at once).
+#[test]
+fn the_path_leads_to_the_file_or_to_another() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let file = dir.join(NAME);
+    for round in 0..50 {
+        let Put::Done(installed) = put(&folder, NAME, b"new") else {
+            panic!("not done")
+        };
+        let Found::File(seen) = folder.look(NAME, MOST).unwrap() else {
+            panic!("no file")
+        };
+        assert!(installed == seen.known);
+        std::fs::write(&file, "edited in place").unwrap();
+        assert!(folder.still_leads_to(NAME, &installed));
+        assert!(!folder.still_leads_to("other", &installed));
+        std::fs::remove_file(&file).unwrap();
+        assert!(!folder.still_leads_to(NAME, &installed));
+        std::fs::write(&file, "new").unwrap();
+        for known in [&installed, &seen.known] {
+            assert!(!folder.still_leads_to(NAME, known), "round {round}");
+        }
     }
 }
 
@@ -552,7 +837,7 @@ fn a_private_directory_is_private_from_its_creation() {
             Ok(())
         })
         .unwrap();
-    assert!(matches!(answer, Put::Done));
+    assert!(matches!(answer, Put::Done(_)));
     assert_eq!(mode(&dir.join(NAME)), 0o600);
 }
 
@@ -571,17 +856,70 @@ fn a_private_directory_that_is_wider_is_narrowed() {
     std::fs::write(&away, "x").unwrap();
     set_mode(&away, 0o644);
     std::os::unix::fs::symlink(&away, dir.join("link")).unwrap();
-    private(&dir);
+    std::fs::write(dir.join("unrelated"), "x").unwrap();
+    set_mode(&dir.join("unrelated"), 0o644);
+    std::fs::hard_link(&away, dir.join("linked")).unwrap();
+    let before = (state(&dir), owned::identity(&dir).unwrap());
+    let folder = private(&dir);
     assert_eq!(mode(&dir), 0o700);
+    // Nothing in it is changed, but the files that are asked for.
+    assert_eq!((state(&dir), owned::identity(&dir).unwrap()), before);
+    for name in ["directory", "link", "missing"] {
+        folder.narrow(name).unwrap();
+    }
+    // (What is done to a file is done to all its names.)
+    let why = folder.narrow("linked").unwrap_err();
+    assert!(why.to_string().contains("another name"), "{why}");
+    assert_eq!(state(&dir), before.0);
+    folder.narrow("wide").unwrap();
     assert_eq!(mode(&dir.join("wide")), 0o600);
-    // What is not an ordinary file of its own is let be: the directory guards it.
-    assert_eq!(mode(&dir.join("directory")), 0o755);
+    assert_eq!(std::fs::read(dir.join("wide")).unwrap(), b"x");
+    assert_eq!(mode(&dir.join("unrelated")), 0o644);
     assert_eq!(mode(&away), 0o644);
     // An ordinary directory is not touched.
     let (plain, _folder) = scratch.folder("plain");
     set_mode(&plain, 0o755);
     opened(&plain);
     assert_eq!(mode(&plain), 0o755);
+}
+
+/// A file that nobody can open (`question.json`, say) is its own trouble: the directory is
+/// opened and made private, and the files beside it are read, narrowed and replaced.
+#[test]
+fn a_file_that_cannot_be_opened_is_its_own_trouble() {
+    let scratch = Scratch::new();
+    let dir = scratch.at("private");
+    std::fs::create_dir(&dir).unwrap();
+    let shut = dir.join("shut");
+    for file in [&shut, &dir.join(NAME)] {
+        std::fs::write(file, "old").unwrap();
+    }
+    #[cfg(unix)]
+    {
+        set_mode(&dir, 0o755);
+        set_mode(&shut, 0o044);
+        set_mode(&dir.join(NAME), 0o644);
+    }
+    #[cfg(windows)]
+    access::icacls(&shut, &["/inheritance:r"]);
+    let folder = private(&dir);
+    // (Root opens everything.)
+    #[cfg(unix)]
+    // SAFETY: `geteuid` cannot fail.
+    let root = unsafe { libc::geteuid() } == 0;
+    #[cfg(windows)]
+    let root = false;
+    assert!(root || folder.look("shut", MOST).is_err());
+    assert!(root || folder.narrow("shut").is_err());
+    folder.narrow(NAME).unwrap();
+    assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
+    #[cfg(unix)]
+    assert_eq!((mode(&dir), mode(&dir.join(NAME))), (0o700, 0o600));
+    #[cfg(windows)]
+    for path in [&dir, &dir.join(NAME)] {
+        assert_eq!(access::accounts(&access::list(path)), access::ours());
+    }
+    assert_eq!(names(&folder), [NAME, "shut"]);
 }
 
 /// The access is looked at again when the file is still empty: what is not private then is
@@ -737,7 +1075,7 @@ fn a_private_directory_is_private_from_its_creation() {
             },
         )
         .unwrap();
-    assert!(matches!(answer, Put::Done));
+    assert!(matches!(answer, Put::Done(_)));
     assert_eq!(
         access::accounts(&access::list(&dir.join(NAME))),
         access::ours()
@@ -754,13 +1092,33 @@ fn a_private_directory_that_is_wider_is_narrowed() {
     std::fs::write(dir.join("inherits"), "x").unwrap();
     std::fs::write(dir.join("own"), "x").unwrap();
     access::grant(&dir.join("own"), "*S-1-1-0:R");
-    private(&dir);
+    std::fs::write(dir.join("unrelated"), "x").unwrap();
+    // A name in it of a file that is somewhere else.
+    let away = parent.join("away");
+    std::fs::write(&away, "x").unwrap();
+    std::fs::hard_link(&away, dir.join("linked")).unwrap();
+    let files = ["inherits", "own", "unrelated", "linked"];
+    let before = files.map(|name| access::list(&dir.join(name)));
+    let folder = private(&dir);
     let list = access::list(&dir);
     assert!(access::protected(&list), "{list}");
-    for path in [dir.clone(), dir.join("inherits"), dir.join("own")] {
-        assert_eq!(access::accounts(&access::list(&path)), access::ours());
-        assert!(path == dir || std::fs::read(&path).unwrap() == b"x");
+    assert_eq!(access::accounts(&list), access::ours());
+    // Nothing in it is changed, but the files that are asked for.
+    assert_eq!(files.map(|name| access::list(&dir.join(name))), before);
+    let why = folder.narrow("linked").unwrap_err();
+    assert!(why.to_string().contains("another name"), "{why}");
+    folder.narrow("missing").unwrap();
+    assert_eq!(files.map(|name| access::list(&dir.join(name))), before);
+    for name in ["inherits", "own"] {
+        folder.narrow(name).unwrap();
+        assert_eq!(
+            access::accounts(&access::list(&dir.join(name))),
+            access::ours()
+        );
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"x");
     }
+    assert_eq!(access::list(&dir.join("unrelated")), before[2]);
+    assert_eq!(access::list(&away), before[3]);
 }
 
 #[cfg(windows)]
@@ -772,7 +1130,7 @@ fn a_wider_file_is_not_carried_over() {
     put(&folder, NAME, b"old");
     access::grant(&dir.join(NAME), "*S-1-1-0:R");
     assert!(access::accounts(&access::list(&dir.join(NAME))).contains("WD"));
-    assert!(matches!(put(&folder, NAME, b"new"), Put::Done));
+    assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
     assert_eq!(
         access::accounts(&access::list(&dir.join(NAME))),
         access::ours()
@@ -812,16 +1170,18 @@ fn the_access_list_is_kept() {
                 Ok(())
             })
             .unwrap();
-        assert!(matches!(answer, Put::Done), "{name}");
+        assert!(matches!(answer, Put::Done(_)), "{name}");
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         assert_eq!(access::list(&file), before, "{name}");
     }
 }
 
-/// `file` opened so that no one else can, and let go after `length` (having `last` done with it).
+/// `file` opened so that others can do no more than `share` with it, and let go after `length`
+/// (having `last` done with it).
 #[cfg(windows)]
 fn hold(
     file: &Path,
+    share: u32,
     length: Duration,
     last: fn(&mut std::fs::File),
 ) -> std::thread::JoinHandle<()> {
@@ -829,7 +1189,7 @@ fn hold(
     let mut held = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .share_mode(0)
+        .share_mode(share)
         .open(file)
         .unwrap();
     std::thread::spawn(move || {
@@ -845,9 +1205,9 @@ fn a_file_that_is_held_is_waited_for_a_second() {
     let scratch = Scratch::new();
     let (dir, folder) = scratch.folder("d");
     let file = dir.join(NAME);
-    let attempt = |length, last| {
+    let attempt = |share, length, last| {
         let was = folder.look(NAME, MOST).unwrap();
-        let held = hold(&file, Duration::from_millis(length), last);
+        let held = hold(&file, share, Duration::from_millis(length), last);
         let started = Instant::now();
         let answer = folder.replace(NAME, &was, b"new", 0o600, &mut nothing);
         let took = started.elapsed();
@@ -855,19 +1215,64 @@ fn a_file_that_is_held_is_waited_for_a_second() {
         assert_eq!(names(&folder), [NAME]);
         (answer, took)
     };
-    put(&folder, NAME, b"old");
-    let (answer, _) = attempt(200, |_| {});
-    assert!(matches!(answer, Ok(Put::Done)));
-    assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    // Shared with nobody, the look is refused; shared to be read and written, only the step.
+    for share in [0, 0x1 | 0x2] {
+        put(&folder, NAME, b"old");
+        let (answer, _) = attempt(share, 200, |_| {});
+        assert!(matches!(answer, Ok(Put::Done(_))), "{share}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
 
-    put(&folder, NAME, b"old");
-    let (answer, _) = attempt(200, |held| held.write_all(b"theirs").unwrap());
-    assert!(matches!(answer, Ok(Put::Changed)));
-    assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+        put(&folder, NAME, b"old");
+        let (answer, _) = attempt(share, 200, |held| held.write_all(b"theirs").unwrap());
+        assert!(matches!(answer, Ok(Put::Changed)), "{share}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
 
+        put(&folder, NAME, b"old");
+        let (answer, took) = attempt(share, 3000, |_| {});
+        assert!(answer.is_err(), "{share}");
+        assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(3));
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+    }
+}
+
+/// Windows refuses to replace a read-only file: an error, and nothing is changed.
+#[cfg(windows)]
+#[test]
+fn a_read_only_file_is_not_replaced() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
     put(&folder, NAME, b"old");
-    let (answer, took) = attempt(3000, |_| {});
+    let read_only = |on| {
+        let mut permissions = std::fs::metadata(dir.join(NAME)).unwrap().permissions();
+        permissions.set_readonly(on);
+        std::fs::set_permissions(dir.join(NAME), permissions).unwrap();
+    };
+    read_only(true);
+    let was = folder.look(NAME, MOST).unwrap();
+    assert!(matches!(&was, Found::File(seen) if seen.read_only));
+    let before = state(&dir);
+    let answer = folder.replace(NAME, &was, b"new", 0o600, &mut nothing);
     assert!(answer.is_err());
-    assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(3));
-    assert_eq!(std::fs::read(&file).unwrap(), b"old");
+    assert_eq!(state(&dir), before);
+    read_only(false);
+}
+
+/// While it is written, and until it is in place, the new file is open: others can still read
+/// and replace what is at the name, and a new one that is in place can be written at once.
+#[cfg(windows)]
+#[test]
+fn nobody_is_kept_from_the_new_file() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let answer = folder
+        .replace(NAME, &Found::Nothing, b"new", 0o600, &mut |stage, _| {
+            if stage == Stage::Placed {
+                assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
+                std::fs::write(dir.join(NAME), "theirs").unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(answer, Put::Done(_)));
+    assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"theirs");
 }

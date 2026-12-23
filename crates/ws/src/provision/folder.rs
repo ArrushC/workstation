@@ -12,8 +12,15 @@
 //! What another program writes between that look and that step is lost; nothing can prevent it.
 //! `Put` tells what failed before that step from what failed after it.
 //!
-//! **A private directory** (`open_private`) is `ws`'s own: it is made private, and so is every
-//! file in it, and what cannot be is an error before anything is written into it.
+//! **The new file stays open** from its making to the end, and nothing else is put in place or
+//! removed for it. Windows moves and deletes it through its handle, whatever has its name.
+//! Unix does both by name, right after a look that finds the name to be still that file: what
+//! another program of the same user puts there between that look and the step is moved into
+//! place (then the look after the step sees it, and the answer is `Unsure`), or removed.
+//!
+//! **A private directory** (`open_private`) is `ws`'s own: it is made private, and what cannot
+//! be is an error. A file in it is made private by name (`narrow`), so that the caller says
+//! what follows when one cannot be; nothing else in it is touched.
 
 #[cfg(unix)]
 mod unix;
@@ -21,6 +28,7 @@ mod unix;
 mod windows;
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -30,6 +38,8 @@ use crate::core::owned::{self, Held, Identity};
 use unix as system;
 #[cfg(windows)]
 use windows as system;
+
+const LINKED: &str = "it has another name (a hard link), which would change with it";
 
 /// How long a file that another program holds (a scanner, on Windows) is waited for.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -45,6 +55,31 @@ pub enum Stage {
     Placed,
 }
 
+/// Which file one is that was seen or installed. On Unix it is kept open: the number of a file
+/// that has gone is given to a new one. (Windows counts that in the number.)
+#[derive(Debug)]
+pub struct Known {
+    identity: Identity,
+    #[cfg(unix)]
+    open: File,
+}
+
+impl Known {
+    fn of(open: &File) -> io::Result<Known> {
+        Ok(Known {
+            identity: owned::identity_of_open(open)?,
+            #[cfg(unix)]
+            open: open.try_clone()?,
+        })
+    }
+}
+
+impl PartialEq for Known {
+    fn eq(&self, other: &Known) -> bool {
+        self.identity == other.identity
+    }
+}
+
 /// An ordinary file as it was seen. It has no `Debug`: what is in it may be a person's.
 #[derive(PartialEq)]
 pub struct Seen {
@@ -52,7 +87,7 @@ pub struct Seen {
     /// (0 on Windows.)
     pub mode: u32,
     pub read_only: bool,
-    identity: Identity,
+    pub known: Known,
     access: system::Access,
 }
 
@@ -66,10 +101,12 @@ pub enum Found {
     Other(&'static str),
 }
 
-/// What became of a replacement; an error beside it means that nothing was replaced.
+/// What became of a replacement, or of a mode's change; an error beside it means that nothing
+/// was done.
 #[derive(Debug)]
 pub enum Put {
-    Done,
+    /// This file is there now.
+    Done(Known),
     /// The file is not what was seen: nothing was replaced.
     Changed,
     /// The caller stopped it, for this reason: nothing was replaced.
@@ -90,12 +127,20 @@ pub struct Folder {
     private: bool,
 }
 
-/// The temporary file of a replacement, removed when that ends (put in place, it has gone).
-struct Temporary<'a>(&'a Folder, &'a str);
+/// The temporary file of a replacement, removed when that ends, but for one that is, or may be,
+/// in place.
+struct Temporary<'a> {
+    folder: &'a Folder,
+    name: &'a str,
+    file: File,
+    placed: bool,
+}
 
 impl Drop for Temporary<'_> {
     fn drop(&mut self) {
-        let _ = self.0.remove(self.1);
+        if !self.placed {
+            let _ = system::discard(self.folder, &self.file, self.name.as_ref());
+        }
     }
 }
 
@@ -107,7 +152,7 @@ impl Folder {
     }
 
     /// `ws`'s own directory at `path`, made private when it is not there (what it is in must
-    /// be), and made so again, with every file in it, when it is wider.
+    /// be), and made so again when it is wider. What is in it is not touched: `narrow`.
     pub fn open_private(path: &Path) -> Result<Folder, String> {
         let said = |error: io::Error| format!("{}: {error}", path.display());
         let me = system::me().map_err(said)?;
@@ -116,7 +161,7 @@ impl Folder {
             made => made.map_err(said)?,
         }
         let folder = Folder::open_as(path, me, true)?;
-        system::narrow(&folder).map_err(said)?;
+        system::keep_private(&folder).map_err(said)?;
         Ok(folder)
     }
 
@@ -160,7 +205,7 @@ impl Folder {
             bytes,
             mode: system::mode(&meta),
             read_only: meta.permissions().readonly(),
-            identity: owned::identity_of_open(&file)?,
+            known: Known::of(&file)?,
             access: system::access(&file)?,
         }))
     }
@@ -196,55 +241,112 @@ impl Folder {
         let (over, length) = match was {
             Found::Nothing => (false, 0),
             Found::File(seen) => (true, seen.bytes.len() as u64),
-            _ => {
-                let why = format!("{} is not an ordinary file", shown.display());
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
-            }
+            _ => return Err(self.not_ordinary(name)),
         };
-        let mut file = system::create(self, temporary.as_ref())?;
-        let _temporary = Temporary(self, temporary);
-        system::dress(self, &file, was, mode)?;
+        let mut new = Temporary {
+            folder: self,
+            name: temporary,
+            file: system::create(self, temporary.as_ref())?,
+            placed: false,
+        };
+        system::dress(self, &new.file, was, mode)?;
         if let Err(why) = at(Stage::Made, temporary) {
             return Ok(Put::Stopped(why));
         }
-        if !system::is_dressed(self, &file, was, mode)? {
+        if !system::is_dressed(self, &new.file, was, mode)? {
             return Err(io::Error::other(format!(
                 "{} cannot be given the access it has to have, so it was not written",
                 shown.display()
             )));
         }
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        let ours = owned::identity_of_open(&file)?;
-        drop(file);
+        new.file.write_all(bytes)?;
+        new.file.sync_all()?;
+        let ours = Known::of(&new.file)?;
         let started = Instant::now();
         loop {
             if let Err(why) = at(Stage::Written, temporary) {
                 return Ok(Put::Stopped(why));
             }
-            let placed = match self.look(name, length) {
+            let error = match self.look(name, length) {
                 Ok(now) if now != *was => return Ok(Put::Changed),
                 Ok(_) => {
                     if let Err(why) = at(Stage::Looked, temporary) {
                         return Ok(Put::Stopped(why));
                     }
-                    system::place(self, temporary.as_ref(), name.as_ref(), over)
+                    if !self.is_there(temporary, &ours) {
+                        let why = "another program took its temporary file away";
+                        return Err(io::Error::other(why));
+                    }
+                    let step = system::place(self, &new.file, temporary, name, over);
+                    let Err(error) = step else { break };
+                    let placed = self.is_there(name, &ours);
+                    let kept = self.is_there(temporary, &ours);
+                    new.placed = placed || !kept;
+                    if new.placed || !system::is_held(&error) {
+                        return failed(error, over, placed, kept);
+                    }
+                    error
                 }
-                Err(error) => Err(error),
+                Err(error) => error,
             };
-            let Err(error) = placed else { break };
-            let is_ours = |name: &str| system::identity(self, name.as_ref()).ok() == Some(ours);
-            let placed = is_ours(name);
-            if !placed && system::is_held(&error) && started.elapsed() < PATIENCE {
-                std::thread::sleep(Duration::from_millis(25));
-                continue;
+            if !system::is_held(&error) || started.elapsed() >= PATIENCE {
+                return Err(error);
             }
-            return failed(error, over, placed, is_ours(temporary));
+            std::thread::sleep(Duration::from_millis(25));
         }
+        new.placed = true;
         let lasting = at(Stage::Placed, temporary)
             .map_err(io::Error::other)
-            .and_then(|()| system::flush(self));
-        Ok(lasting.map_or_else(Put::Unsure, |()| Put::Done))
+            .and_then(|()| system::flush(self, &new.file));
+        Ok(match lasting {
+            Err(error) => Put::Unsure(error),
+            Ok(()) if self.is_there(name, &ours) => Put::Done(ours),
+            Ok(()) => Put::Unsure(io::Error::other("another program's file is there now")),
+        })
+    }
+
+    /// The file that was seen given another mode, through the open file and if it is still what
+    /// is there; nothing is written, and it stays the same file. What is done to a file is done
+    /// to all its names: one that has others gives way to a new file with the same bytes.
+    ///
+    /// `at` is called before the last look and after it, as in `replace` (without a name). What
+    /// another program does to the file after that is not seen, as there.
+    #[cfg(unix)]
+    pub fn set_mode(
+        &self,
+        name: &str,
+        was: &Found,
+        mode: u32,
+        at: &mut dyn FnMut(Stage, &str) -> Result<(), String>,
+    ) -> io::Result<Put> {
+        let Found::File(seen) = was else {
+            return Err(self.not_ordinary(name));
+        };
+        if seen.mode != mode && system::has_other_names(&seen.known.open)? {
+            return self.replace(name, was, &seen.bytes, mode, at);
+        }
+        if let Err(why) = at(Stage::Written, "") {
+            return Ok(Put::Stopped(why));
+        }
+        let known = match self.look(name, seen.bytes.len() as u64)? {
+            Found::File(now) if now == *seen => now.known,
+            _ => return Ok(Put::Changed),
+        };
+        if let Err(why) = at(Stage::Looked, "") {
+            return Ok(Put::Stopped(why));
+        }
+        if !self.is_there(name, &known) {
+            return Ok(Put::Changed);
+        }
+        system::give(self, &known.open, mode)?;
+        Ok(Put::Done(known))
+    }
+
+    /// In a private directory: the file `name` made private, through the open file, if it is
+    /// wider. What is no ordinary file is let be, and so, with an error, is a file that has
+    /// another name, which would change with it.
+    pub fn narrow(&self, name: &str) -> io::Result<()> {
+        system::narrow(self, name.as_ref())
     }
 
     /// The names in the directory.
@@ -257,9 +359,18 @@ impl Folder {
         system::remove(self, name.as_ref())
     }
 
-    /// Whether the path still leads to the directory held.
-    pub fn still(&self) -> bool {
-        owned::identity(&self.path).ok() == Some(self.held.identity)
+    /// Whether the path still leads to the directory held, and `name` in it to that file.
+    pub fn still_leads_to(&self, name: &str, file: &Known) -> bool {
+        owned::identity(&self.path).ok() == Some(self.held.identity) && self.is_there(name, file)
+    }
+
+    fn is_there(&self, name: &str, file: &Known) -> bool {
+        system::identity(self, name.as_ref()).ok() == Some(file.identity)
+    }
+
+    fn not_ordinary(&self, name: &str) -> io::Error {
+        let why = format!("{} is not an ordinary file", self.path.join(name).display());
+        io::Error::new(io::ErrorKind::InvalidInput, why)
     }
 }
 
@@ -333,18 +444,18 @@ mod tests {
     fn what_appeared_is_not_replaced_by_the_last_step_either() {
         let scratch = OwnedDir::make("ws-folder-step-").unwrap();
         let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
-        for name in ["new", "there"] {
-            std::fs::write(scratch.path().join(name), name).unwrap();
-        }
-        let (new, there) = ("new".as_ref(), "there".as_ref());
-        let error = system::place(&folder, new, there, false).unwrap_err();
+        std::fs::write(scratch.path().join("there"), "there").unwrap();
+        let mut file = system::create(&folder, "new".as_ref()).unwrap();
+        file.write_all(b"new").unwrap();
+        let error = system::place(&folder, &file, "new", "there", false).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(
             std::fs::read(scratch.path().join("there")).unwrap(),
             b"there"
         );
-        system::place(&folder, new, "free".as_ref(), false).unwrap();
-        system::place(&folder, "free".as_ref(), there, true).unwrap();
+        system::place(&folder, &file, "new", "free", false).unwrap();
+        assert_eq!(folder.names().unwrap().len(), 2);
+        system::place(&folder, &file, "free", "there", true).unwrap();
         assert_eq!(std::fs::read(scratch.path().join("there")).unwrap(), b"new");
         assert_eq!(folder.names().unwrap(), ["there"]);
         drop(folder);
@@ -404,7 +515,7 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("was not written"), "{error}");
         assert_eq!(folder.names().unwrap(), ["file"]);
-        assert!(system::narrow(&folder).is_err());
+        assert!(system::keep_private(&folder).is_err());
         drop(folder);
         assert!(scratch.remove().complete());
     }

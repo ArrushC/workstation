@@ -4,13 +4,13 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
-use super::{Folder, Found};
+use super::{Folder, Found, LINKED};
 use crate::core::fs;
-use crate::core::owned::{Identity, unix_walk as walk};
+use crate::core::owned::{self, Identity, unix_walk as walk};
 
 /// The user everything here must belong to.
 pub type Me = libc::uid_t;
@@ -30,22 +30,36 @@ pub fn is_mine(folder: &Folder) -> io::Result<bool> {
     Ok(walk::stat(&folder.held.dir)?.st_uid == folder.me)
 }
 
-/// The directory and every ordinary file in it given to the user alone.
-pub fn narrow(folder: &Folder) -> io::Result<()> {
-    let only_mine = |open: &OwnedFd, mode: libc::mode_t| {
-        walk::chmod(open, mode)?;
-        let now = walk::stat(open)?;
-        if now.st_uid == folder.me && now.st_mode & 0o7777 == mode {
-            return Ok(());
-        }
-        Err(io::Error::other("it cannot be made private"))
+/// The directory given to the user alone.
+pub fn keep_private(folder: &Folder) -> io::Result<()> {
+    give(folder, &File::from(folder.held.dir.try_clone()?), 0o700)
+}
+
+/// The ordinary file `name` given to the user alone, if it is not.
+pub fn narrow(folder: &Folder, name: &OsStr) -> io::Result<()> {
+    let Ok(file) = open(folder, name)? else {
+        return Ok(());
     };
-    let dir = &folder.held.dir;
-    only_mine(dir, 0o700)?;
-    for name in walk::names(dir)? {
-        let mode = walk::stat_at(dir, &name)?.st_mode;
-        if mode & libc::S_IFMT == libc::S_IFREG && mode & 0o077 != 0 {
-            only_mine(&walk::open_at(Some(dir), &name, READ)?, 0o600)?;
+    if mode(&file.metadata()?) & 0o077 == 0 {
+        return Ok(());
+    }
+    if has_other_names(&file)? {
+        return Err(io::Error::other(LINKED));
+    }
+    give(folder, &file, 0o600)
+}
+
+pub fn has_other_names(open: &File) -> io::Result<bool> {
+    Ok(open.metadata()?.nlink() > 1)
+}
+
+/// The open file given `mode`, if it has another.
+pub fn give(folder: &Folder, open: &File, mode: u32) -> io::Result<()> {
+    let has_it = || is_dressed(folder, open, &Found::Nothing, mode);
+    if !has_it()? {
+        dress(folder, open, &Found::Nothing, mode)?;
+        if !has_it()? {
+            return Err(io::Error::other("it cannot be given its mode"));
         }
     }
     Ok(())
@@ -105,9 +119,9 @@ pub fn is_dressed(folder: &Folder, file: &File, _: &Found, asked: u32) -> io::Re
 
 /// The new file put in place in one step: a rename over what is there, or a link, which nothing
 /// that is there gives way to.
-pub fn place(folder: &Folder, new: &OsStr, name: &OsStr, over: bool) -> io::Result<()> {
-    let dir = &folder.held.dir;
-    let (at, from, to) = (dir.as_raw_fd(), walk::c(new)?, walk::c(name)?);
+pub fn place(folder: &Folder, file: &File, new: &str, name: &str, over: bool) -> io::Result<()> {
+    let at = folder.held.dir.as_raw_fd();
+    let (from, to) = (walk::c(new.as_ref())?, walk::c(name.as_ref())?);
     // SAFETY: a descriptor held open, and two NUL-terminated names.
     let failed = unsafe {
         if over {
@@ -122,11 +136,19 @@ pub fn place(folder: &Folder, new: &OsStr, name: &OsStr, over: bool) -> io::Resu
     if over {
         Ok(())
     } else {
-        walk::unlink_at(dir, new, false)
+        discard(folder, file, new.as_ref())
     }
 }
 
-pub fn flush(folder: &Folder) -> io::Result<()> {
+/// `file` removed, if `name` is still its name.
+pub fn discard(folder: &Folder, file: &File, name: &OsStr) -> io::Result<()> {
+    if identity(folder, name).ok() == Some(owned::identity_of_open(file)?) {
+        walk::unlink_at(&folder.held.dir, name, false)?;
+    }
+    Ok(())
+}
+
+pub fn flush(folder: &Folder, _: &File) -> io::Result<()> {
     File::from(folder.held.dir.try_clone()?).sync_all()
 }
 
