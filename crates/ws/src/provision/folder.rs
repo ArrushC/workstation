@@ -738,7 +738,7 @@ mod tests {
         #[cfg(unix)]
         if unsafe { libc::geteuid() } != 0 {
             acts.push(|sub| {
-                let shut = std::os::unix::fs::PermissionsExt::from_mode(0);
+                let shut = std::os::unix::fs::PermissionsExt::from_mode(0o0);
                 std::fs::set_permissions(sub, shut).unwrap();
             });
         }
@@ -786,7 +786,7 @@ mod tests {
         let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
         let file = scratch.path().join("file");
         std::fs::write(&file, "x").unwrap();
-        let shut = std::os::unix::fs::PermissionsExt::from_mode(0);
+        let shut = std::os::unix::fs::PermissionsExt::from_mode(0o0);
         std::fs::set_permissions(&file, shut).unwrap();
         let error = folder.look("file", 100).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
