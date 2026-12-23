@@ -341,7 +341,12 @@ fn a_failure_after_the_replacement_is_not_called_untouched() {
                 Ok(())
             })
             .unwrap();
-        assert!(matches!(answer, Put::Unsure(why) if why.to_string() == "no flush"));
+        // It says which file it is, for a caller that has to remember that.
+        let Put::Unsure(known, why) = answer else {
+            panic!("not unsure")
+        };
+        assert_eq!(why.to_string(), "no flush");
+        assert!(folder.still_leads_to(NAME, &known));
         assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
         assert_eq!(names(&folder), [NAME]);
     }
@@ -356,7 +361,7 @@ fn a_failure_after_the_replacement_is_not_called_untouched() {
             Ok(())
         })
         .unwrap();
-    assert!(matches!(answer, Put::Unsure(_)));
+    assert!(matches!(answer, Put::Unsure(known, _) if !folder.still_leads_to(NAME, &known)));
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"theirs");
     assert_eq!(names(&folder), [NAME]);
 }
@@ -426,6 +431,56 @@ fn what_takes_the_temporary_name_is_neither_placed_nor_removed() {
             }
         }
     }
+}
+
+/// A temporary file that cannot be removed holds what was to be written: it is named.
+#[test]
+fn a_temporary_file_that_stays_is_named() {
+    // SAFETY: `geteuid` cannot fail.
+    #[cfg(unix)]
+    if unsafe { libc::geteuid() } == 0 {
+        return; // (Root removes it.)
+    }
+    // (Nothing in it can be removed; or, on Windows, no file that is read-only.)
+    let shut = |dir: &Path, temporary: &str, on: bool| {
+        let path = if cfg!(unix) {
+            dir.to_path_buf()
+        } else {
+            dir.join(temporary)
+        };
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(on);
+        std::fs::set_permissions(&path, permissions).unwrap();
+    };
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let mut name = String::new();
+    let answer = folder.replace(
+        NAME,
+        &Found::Nothing,
+        b"new",
+        0o600,
+        &mut |stage, temporary| {
+            if stage == Stage::Made {
+                return Ok(());
+            }
+            name = temporary.to_owned();
+            shut(&dir, temporary, true);
+            Err("not now".into())
+        },
+    );
+    shut(&dir, &name, false);
+    assert!(matches!(answer, Ok(Put::Stopped(_))));
+    assert_eq!(names(&folder), [&*name]);
+    assert_eq!(folder.left(), [&*name]);
+    assert!(folder.remove(&name).unwrap());
+    // One that is removed is not.
+    let (_, folder) = scratch.folder("another");
+    let stop = &mut |_: Stage, _: &str| Err("not now".into());
+    let answer = folder.replace(NAME, &Found::Nothing, b"new", 0o600, stop);
+    assert!(matches!(answer, Ok(Put::Stopped(_))));
+    assert!(folder.left().is_empty() && names(&folder).is_empty());
 }
 
 /// Moved away before the step, with another program's file at its name: nothing is replaced, and

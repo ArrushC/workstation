@@ -1,25 +1,34 @@
 //! What `folder` asks of Windows. Everything goes by a path that has no link in it, in a
 //! directory that nobody can rename or delete while it is held. Who may read a file is its
 //! access list, read and written as text (SDDL) and always read back.
+//!
+//! A file that replaces another has its access list, and an error is all there is where it
+//! cannot have it, or where it would not be encrypted as that one is. Its owner is the user.
+//! Its creation time, its attributes (hidden, say), its other streams, and what an
+//! administrator put on it beside the list (a label, an audit) are those of a new file.
 
 use std::ffi::{OsStr, OsString, c_void};
-use std::fs::{File, Metadata, OpenOptions};
+use std::fs::{File, Metadata};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::fs::MetadataExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
-use super::{Folder, Found, LINKED};
+use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES};
 use crate::core::owned::{self, Held, Identity, windows as file};
 
-const NOT_ORDINARY: u32 = file::REPARSE_POINT | file::DIRECTORY;
+/// What an ordinary file has none of, and what `cipher` sets.
+const KIND: u32 = file::REPARSE_POINT | file::DIRECTORY;
+const ENCRYPTED: u32 = 0x4000;
 const READ_CONTROL: u32 = 0x0002_0000;
 const WRITE_DAC: u32 = 0x0004_0000;
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
+const CREATE_NEW: u32 = 1;
+const WRITE_THROUGH: u32 = 0x8000_0000;
 
 /// `SE_FILE_OBJECT`, `SDDL_REVISION_1`, and what is asked of a descriptor or set in one.
 const FILE_OBJECT: u32 = 1;
@@ -35,6 +44,17 @@ struct Attributes {
     length: u32,
     descriptor: *mut c_void,
     inherit: i32,
+}
+
+impl Attributes {
+    /// For what is to have this descriptor, or, where that is null, what its directory passes on.
+    fn of(descriptor: &Local) -> Attributes {
+        Attributes {
+            length: size_of::<Attributes>() as u32,
+            descriptor: descriptor.0,
+            inherit: 0,
+        }
+    }
 }
 
 #[link(name = "advapi32")]
@@ -91,9 +111,18 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
     fn CreateDirectoryW(path: *const u16, attributes: *const Attributes) -> i32;
+    fn CreateFileW(
+        path: *const u16,
+        access: u32,
+        share: u32,
+        attributes: *const Attributes,
+        disposition: u32,
+        flags: u32,
+        template: *mut c_void,
+    ) -> *mut c_void;
 }
 
-/// Memory the system allocated for an answer.
+/// Memory the system allocated for an answer (or null, which is freed as nothing).
 struct Local(*mut c_void);
 
 impl Drop for Local {
@@ -148,11 +177,12 @@ fn descriptor(text: &str) -> io::Result<Local> {
 }
 
 /// Who may do what with a file: whether its list is cut off from its directory's, and the
-/// entries, as Windows writes them.
+/// entries, as Windows writes them. And whether it is encrypted for its user on the disk.
 #[derive(PartialEq)]
 pub struct Access {
     protected: bool,
     entries: String,
+    encrypted: bool,
 }
 
 impl Access {
@@ -187,6 +217,7 @@ fn parse(text: &str) -> Option<(String, Access)> {
     let access = Access {
         protected: flags.contains('P'),
         entries: entries.to_owned(),
+        encrypted: false,
     };
     (!flags.contains("NO_ACCESS_CONTROL")).then(|| (owner.to_owned(), access))
 }
@@ -210,7 +241,9 @@ fn read(open: &File) -> io::Result<(String, Access)> {
     if failed != 0 {
         return Err(io::Error::from_raw_os_error(failed as i32));
     }
-    parts(&Local(found))
+    let (owner, mut access) = parts(&Local(found))?;
+    access.encrypted = file::information(open)?.attributes & ENCRYPTED != 0;
+    Ok((owner, access))
 }
 
 /// Gives the open file or directory these entries of its own; one that is not `protected` has
@@ -222,6 +255,10 @@ fn write(open: &File, protected: bool, entries: &str) -> io::Result<()> {
     worked(unsafe {
         GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut list, &mut defaulted)
     })?;
+    // (No list at all would let everybody do everything.)
+    if present == 0 || list.is_null() {
+        return Err(io::Error::other("there is no list to give it"));
+    }
     let what = DACL | if protected { PROTECTED } else { UNPROTECTED };
     // SAFETY: a handle held open, and a list that lives as long as its descriptor.
     let failed = unsafe {
@@ -294,21 +331,33 @@ impl Me {
                 fields.len() == 6 && fields[0] == "A" && self.is_known(fields[5])
             })
     }
+
+    /// Whether a directory is private, and so will be what the user makes in it.
+    fn alone_in(&self, found: &(String, Access)) -> bool {
+        let mine = |entry: &str| entry.strip_prefix("A;OICI;FA;;;") == Some(&self.spelled[2]);
+        found.1.protected && self.alone(found) && found.1.each().any(mine)
+    }
 }
 
-/// A directory at `path`, private in the call that makes it, or narrowed when it is there.
+/// A directory at `path`, private in the call that makes it, or put right when it is there.
 pub fn make_private(path: &Path, me: &Me) -> io::Result<()> {
-    let descriptor = descriptor(&private_list(&me.sid, "OICI"))?;
-    let attributes = Attributes {
-        length: size_of::<Attributes>() as u32,
-        descriptor: descriptor.0,
-        inherit: 0,
+    // (A path that is resolved may be longer than 260 characters.)
+    let path = &match (path.parent(), path.file_name()) {
+        (Some(above), Some(name)) => above.canonicalize()?.join(name),
+        _ => path.to_path_buf(),
     };
+    let descriptor = descriptor(&private_list(&me.sid, "OICI"))?;
     let wide = wide(path.as_os_str());
-    // SAFETY: a NUL-terminated path, and attributes that live as long as the call.
-    match worked(unsafe { CreateDirectoryW(wide.as_ptr(), &attributes) }) {
-        // (Before it is held: such a handle may delete, which the hold refuses.)
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => narrow_at(path, me, true),
+    // SAFETY: a NUL-terminated path, and attributes whose descriptor outlives the call.
+    match worked(unsafe { CreateDirectoryW(wide.as_ptr(), &Attributes::of(&descriptor)) }) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            // (Looked at first: to change it asks for a handle that may delete it too, which
+            // whoever is in it, or holds it, refuses. For that reason also before it is held.)
+            if me.alone_in(&read(&file::open_for(path, READ_CONTROL)?)?) {
+                return Ok(());
+            }
+            narrow_at(path, me, true)
+        }
         made => made,
     }
 }
@@ -331,8 +380,7 @@ pub fn is_mine(_: &Folder) -> io::Result<bool> {
 /// Whether the directory that is held is the three's alone (`make_private` has seen to it).
 pub fn keep_private(folder: &Folder) -> io::Result<()> {
     let open = file::open_for(&folder.real, READ_CONTROL)?;
-    let found = read(&open)?;
-    if found.1.protected && folder.me.alone(&found) {
+    if folder.me.alone_in(&read(&open)?) {
         return Ok(());
     }
     Err(io::Error::other(NOT_PRIVATE))
@@ -359,16 +407,19 @@ fn narrow_at(path: &Path, me: &Me, directory: bool) -> io::Result<()> {
     };
     let open = file::open_for(path, access | file::FILE_READ_ATTRIBUTES)?;
     let info = file::information(&open)?;
-    if info.attributes & NOT_ORDINARY != kind {
+    if info.attributes & KIND != kind {
         return Ok(());
     }
-    let is_private = |found| me.alone(found) && (found.1.protected || !directory);
+    let is_private = |found: &_| match directory {
+        true => me.alone_in(found),
+        false => me.alone(found),
+    };
     let found = read(&open)?;
     if is_private(&found) {
         return Ok(());
     }
     if !me.is_known(&found.0) {
-        return Err(io::Error::other("it belongs to another user"));
+        return Err(io::Error::other(SOMEONE_ELSES));
     }
     if !directory && info.links > 1 {
         return Err(io::Error::other(LINKED));
@@ -384,16 +435,17 @@ fn narrow_at(path: &Path, me: &Me, directory: bool) -> io::Result<()> {
 /// The ordinary file `name`, opened to be read, or what is there instead.
 pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
     let open = match file::open_for(&folder.real.join(name), GENERIC_READ) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(Err(Found::Nothing));
-        }
+        // "File not found" alone: std calls a network that is away `NotFound` too.
+        Err(error) if error.raw_os_error() == Some(2) => return Ok(Err(Found::Nothing)),
         open => open?,
     };
     let attributes = file::information(&open)?.attributes;
     Ok(if attributes & file::REPARSE_POINT != 0 {
         Err(Found::Link)
     } else if attributes & file::DIRECTORY != 0 {
-        Err(Found::Other("is not an ordinary file"))
+        Err(Found::Other(NOT_ORDINARY))
+    } else if !folder.me.is_known(&read(&open)?.0) {
+        Err(Found::Other(SOMEONE_ELSES))
     } else {
         Ok(open)
     })
@@ -407,23 +459,48 @@ pub fn access(open: &File) -> io::Result<Access> {
     read(open).map(|(_, access)| access)
 }
 
-/// (`create_new` does not follow a link that is there: std 1.100.1. Everybody else may do what
-/// the list lets them while it is open.)
-pub fn create(folder: &Folder, name: &OsStr) -> io::Result<File> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .access_mode(GENERIC_WRITE | READ_CONTROL | WRITE_DAC | file::DELETE)
-        .open(folder.real.join(name))
+/// A new file, to be written and read again, which has what its directory passes on. One that is
+/// to take the place of another is private until it has that one's list: what a program may do
+/// with a file is settled when it opens it, so nobody else may before.
+///
+/// What is done through it is written through to the disk, the step that puts it in place too.
+/// Everybody may open it as well, who shares it with a program that writes and deletes.
+pub fn create(folder: &Folder, name: &OsStr, was: &Found) -> io::Result<File> {
+    let list = match was {
+        Found::File(_) => descriptor(&private_list(&folder.me.sid, ""))?,
+        _ => Local(null_mut()),
+    };
+    let path = wide(folder.real.join(name).as_os_str());
+    // SAFETY: a NUL-terminated path, and attributes whose descriptor outlives the call.
+    let made = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE | WRITE_DAC | file::DELETE,
+            0x7,
+            &Attributes::of(&list),
+            CREATE_NEW,
+            WRITE_THROUGH | file::FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        )
+    };
+    if made.addr() == usize::MAX {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a handle that was just opened, and is nobody else's.
+    Ok(unsafe { File::from_raw_handle(made.cast()) })
 }
 
-/// A new file has what its directory passes on. One that takes the place of another gets that
-/// one's own entries too, but in a private directory.
+/// The new file given the list it is to have: that of the file whose place it takes, its own
+/// entries and what the directory passes on; but in a private directory it stays private.
 pub fn dress(folder: &Folder, open: &File, was: &Found, _: u32) -> io::Result<()> {
+    // (An empty directory can be made a junction, held or not; with this file in it, no more.)
+    if file::information(&folder.held.dir)?.attributes & file::REPARSE_POINT != 0 {
+        return Err(io::Error::other("its directory has become a link"));
+    }
     let Found::File(seen) = was else {
         return Ok(());
     };
-    if folder.private || access(open)? == seen.access {
+    if folder.private {
         return Ok(());
     }
     let own: String = seen
@@ -440,11 +517,20 @@ pub fn dress(folder: &Folder, open: &File, was: &Found, _: u32) -> io::Result<()
     write(open, seen.access.protected, &own)
 }
 
+pub const NOT_DRESSED: &str = "a new file here does not get the access list it has to have, or is \
+     not encrypted as the one there is (`icacls <file> /reset` gives that one the list its \
+     directory passes on, if what it has was inherited elsewhere)";
+
 pub fn is_dressed(folder: &Folder, open: &File, was: &Found, _: u32) -> io::Result<bool> {
     let now = read(open)?;
     Ok(match was {
         _ if folder.private => folder.me.alone(&now),
-        Found::File(seen) => now.1 == seen.access,
+        // (In a directory that is encrypted, the new one is.)
+        Found::File(seen) => {
+            (now.1.encrypted || !seen.access.encrypted)
+                && now.1.protected == seen.access.protected
+                && now.1.entries == seen.access.entries
+        }
         _ => true,
     })
 }
@@ -459,14 +545,15 @@ pub fn discard(_: &Folder, open: &File, _: &OsStr) -> io::Result<()> {
     file::delete(open)
 }
 
-/// (A flush of a file writes what is known of it too, its name among that.)
-pub fn flush(_: &Folder, open: &File) -> io::Result<()> {
-    open.sync_all()
+/// (The step was written through: `create`.)
+pub fn flush(_: &Folder) -> io::Result<()> {
+    Ok(())
 }
 
-/// "Access denied" and "sharing violation": what a scanner's hold on a file looks like.
+/// "Access denied", a "sharing" or "lock violation", and "a user-mapped section open": what a
+/// scanner's hold on a file looks like.
 pub fn is_held(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(5 | 32))
+    matches!(error.raw_os_error(), Some(5 | 32 | 33 | 1224))
 }
 
 pub fn identity(folder: &Folder, name: &OsStr) -> io::Result<Identity> {
@@ -486,7 +573,7 @@ pub fn remove(folder: &Folder, name: &OsStr) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         meta => meta?.file_attributes(),
     };
-    let ordinary = attributes & NOT_ORDINARY == 0;
+    let ordinary = attributes & KIND == 0;
     if ordinary {
         std::fs::remove_file(path)?;
     }
@@ -519,6 +606,14 @@ mod tests {
         ] {
             assert_eq!(alone(wider), Some(false), "{wider}");
         }
+        // A directory: cut off from the one above it, and passed on to what the user makes.
+        let in_it = |list: &str| me.alone_in(&parse(&format!("O:BA{list}")).unwrap());
+        assert!(in_it(&list));
+        assert!(!in_it(&private_list(&me.sid, "")));
+        assert!(!in_it("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
+        assert!(!in_it("D:P(A;OICI;FR;;;S-1-5-21-1)"));
+        assert!(!in_it(&list.replacen("D:P", "D:AI", 1)));
+        assert!(!in_it(&format!("{list}(A;OICI;FR;;;WD)")));
         for unknown in ["O:SYD:NO_ACCESS_CONTROL", "O:SY", "D:(A;;FA;;;SY)", ""] {
             assert_eq!(alone(unknown), None, "{unknown}");
         }
@@ -533,16 +628,20 @@ mod tests {
         let scratch = owned::OwnedDir::make("ws-folder-list-").unwrap();
         let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
         std::fs::write(scratch.path().join("file"), "old").unwrap();
-        // One that Windows does not take, and one that it takes and then shows as another (which
-        // lets nobody in: the temporary file must go all the same).
-        for entries in ["(A;;FA;;;nobody)", "(A;ID;FA;;;WD)"] {
+        // One that Windows does not take, one that it takes and then shows as another (which lets
+        // nobody in: the temporary file must go all the same), one with a condition; and the one
+        // it has, of a file that is encrypted.
+        let condition = "(XA;;FR;;;WD;(@User.a==1))";
+        for entries in ["(A;;FA;;;nobody)", "(A;ID;FA;;;WD)", condition, "its own"] {
             let Found::File(mut was) = folder.look("file", 100).unwrap() else {
                 panic!("no file");
             };
-            was.access = Access {
-                protected: true,
-                entries: entries.into(),
-            };
+            if entries == "its own" {
+                was.access.encrypted = true;
+            } else {
+                was.access.protected = true;
+                was.access.entries = entries.into();
+            }
             let answer =
                 folder.replace("file", &Found::File(was), b"new", 0o600, &mut |stage, _| {
                     assert!(stage == super::super::Stage::Made, "it was written");
@@ -556,12 +655,32 @@ mod tests {
         assert!(scratch.remove().complete());
     }
 
+    /// Whoever opens the new file before it has the list of the one whose place it takes.
+    #[test]
+    fn a_new_file_lets_nobody_in_before_it_has_its_list() {
+        let scratch = owned::OwnedDir::make("ws-folder-first-").unwrap();
+        let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let dir = file::open_for(&folder.real, READ_CONTROL | WRITE_DAC).unwrap();
+        write(&dir, false, "(A;OICI;FR;;;WD)").unwrap();
+        std::fs::write(scratch.path().join("file"), "old").unwrap();
+        let was = folder.look("file", 100).unwrap();
+        // The control: where nothing was, a new file has what the directory passes on.
+        for (name, was, alone) in [("a", &Found::Nothing, false), ("b", &was, true)] {
+            let made = create(&folder, name.as_ref(), was).unwrap();
+            assert_eq!(folder.me.alone(&read(&made).unwrap()), alone, "{name}");
+            discard(&folder, &made, name.as_ref()).unwrap();
+        }
+        assert_eq!(folder.names().unwrap(), ["file"]);
+        drop((folder, dir));
+        assert!(scratch.remove().complete());
+    }
+
     /// (A test cannot make a file that is another user's, so it says who the user is.)
     #[test]
     fn what_is_someone_elses_is_not_narrowed() {
         let someone = || Me {
             sid: "S-1-5-21-1-2-3-4".into(),
-            spelled: vec!["S-1-5-21-1-2-3-4".into()],
+            spelled: vec!["S-1-5-21-1-2-3-4".into(); 3],
         };
         let scratch = owned::OwnedDir::make("ws-folder-owner-").unwrap();
         // (Not the scratch directory itself: that is held, and cannot be opened to be narrowed.)
@@ -576,7 +695,12 @@ mod tests {
         let mut folder = Folder::open(&dir).unwrap_or_else(|why| panic!("{why}"));
         folder.me = someone();
         folder.private = true;
-        assert!(folder.narrow("file").is_err());
+        assert!(matches!(
+            folder.look("file", 100).unwrap(),
+            Found::Other(SOMEONE_ELSES)
+        ));
+        let why = folder.narrow("file").unwrap_err().to_string();
+        assert!(why.contains(SOMEONE_ELSES), "{why}");
         assert!(keep_private(&folder).is_err());
         assert!([&dir, &file].map(|path| list(path)) == before);
         // A new file that turns out not to be the user's alone is not written into.
@@ -598,5 +722,6 @@ mod tests {
         assert!(me.sid.starts_with("S-1-"));
         assert_eq!(me.spelled.len(), 3);
         assert_eq!(me.spelled[..2], ["SY", "BA"]);
+        assert!(!me.spelled[2].is_empty());
     }
 }

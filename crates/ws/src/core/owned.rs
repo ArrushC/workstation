@@ -740,7 +740,7 @@ pub(crate) mod windows {
     const FILE_LIST_DIRECTORY: u32 = 0x1;
     pub const FILE_READ_ATTRIBUTES: u32 = 0x80;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    pub const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
     /// `BY_HANDLE_FILE_INFORMATION`.
     #[repr(C)]

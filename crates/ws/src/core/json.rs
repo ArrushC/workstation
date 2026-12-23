@@ -105,7 +105,8 @@ pub fn read(text: &str) -> Result<Json, String> {
 /// `read`, for a text whose contents are nobody's business: an error has none of it.
 pub fn read_private(text: &str) -> Result<Json, Fault> {
     whole(text).map_err(|stop| {
-        let before = &text[..stop.at];
+        // (It can stop inside a character: behind a backslash.)
+        let before = &text[..text.floor_char_boundary(stop.at)];
         let line = before.rfind('\n').map_or(0, |end| end + 1);
         Fault {
             line: before.matches('\n').count() + 1,

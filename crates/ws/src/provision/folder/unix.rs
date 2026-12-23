@@ -8,7 +8,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
-use super::{Folder, Found, LINKED};
+use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES};
 use crate::core::fs;
 use crate::core::owned::{self, Identity, unix_walk as walk};
 
@@ -23,7 +23,9 @@ pub fn me() -> io::Result<Me> {
 }
 
 pub fn make_private(path: &Path, _: &Me) -> io::Result<()> {
-    fs::make_private(path)
+    fs::make_private(path)?;
+    // (Its name is in the directory above it.)
+    File::open(path.join(".."))?.sync_all()
 }
 
 pub fn is_mine(folder: &Folder) -> io::Result<bool> {
@@ -37,8 +39,10 @@ pub fn keep_private(folder: &Folder) -> io::Result<()> {
 
 /// The ordinary file `name` given to the user alone, if it is not.
 pub fn narrow(folder: &Folder, name: &OsStr) -> io::Result<()> {
-    let Ok(file) = open(folder, name)? else {
-        return Ok(());
+    let file = match open(folder, name)? {
+        Ok(file) => file,
+        Err(Found::Other(SOMEONE_ELSES)) => return Err(io::Error::other(SOMEONE_ELSES)),
+        Err(_) => return Ok(()),
     };
     if mode(&file.metadata()?) & 0o077 == 0 {
         return Ok(());
@@ -46,7 +50,8 @@ pub fn narrow(folder: &Folder, name: &OsStr) -> io::Result<()> {
     if has_other_names(&file)? {
         return Err(io::Error::other(LINKED));
     }
-    give(folder, &file, 0o600)
+    give(folder, &file, 0o600)?;
+    file.sync_all()
 }
 
 pub fn has_other_names(open: &File) -> io::Result<bool> {
@@ -70,7 +75,6 @@ const READ: libc::c_int = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY;
 
 /// The ordinary file `name`, opened to be read, or what is there instead.
 pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
-    const NOT_ORDINARY: Found = Found::Other("is not an ordinary file");
     let file = match walk::open_at(Some(&folder.held.dir), name, READ) {
         Ok(file) => File::from(file),
         Err(error) => {
@@ -78,16 +82,16 @@ pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
                 Some(libc::ENOENT) => Ok(Err(Found::Nothing)),
                 Some(libc::ELOOP) => Ok(Err(Found::Link)),
                 // (A socket, or a device that is not there.)
-                Some(libc::ENXIO) => Ok(Err(NOT_ORDINARY)),
+                Some(libc::ENXIO) => Ok(Err(Found::Other(NOT_ORDINARY))),
                 _ => Err(error),
             };
         }
     };
     let meta = file.metadata()?;
     Ok(if !meta.is_file() {
-        Err(NOT_ORDINARY)
+        Err(Found::Other(NOT_ORDINARY))
     } else if meta.uid() != folder.me {
-        Err(Found::Other("belongs to another user"))
+        Err(Found::Other(SOMEONE_ELSES))
     } else {
         Ok(file)
     })
@@ -101,14 +105,17 @@ pub fn access(_: &File) -> io::Result<Access> {
     Ok(())
 }
 
-pub fn create(folder: &Folder, name: &OsStr) -> io::Result<File> {
-    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL;
+/// A new file, to be written and read again: the user's alone, whatever takes its place.
+pub fn create(folder: &Folder, name: &OsStr, _: &Found) -> io::Result<File> {
+    let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
     walk::open_at(Some(&folder.held.dir), name, flags).map(File::from)
 }
 
 pub fn dress(_: &Folder, file: &File, _: &Found, mode: u32) -> io::Result<()> {
     file.set_permissions(PermissionsExt::from_mode(mode))
 }
+
+pub const NOT_DRESSED: &str = "a new file here does not keep the owner and the mode it has to have";
 
 /// Whether the new file is the user's and has the mode asked for: a file system may keep
 /// neither, and say nothing.
@@ -148,7 +155,7 @@ pub fn discard(folder: &Folder, file: &File, name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-pub fn flush(folder: &Folder, _: &File) -> io::Result<()> {
+pub fn flush(folder: &Folder) -> io::Result<()> {
     File::from(folder.held.dir.try_clone()?).sync_all()
 }
 
