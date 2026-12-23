@@ -543,6 +543,37 @@ fn a_new_file_that_has_the_name_already_leaves_no_other() {
     assert!(folder.left().is_empty());
 }
 
+/// The same, and the second name cannot be removed: that is not said to be done, and it is named.
+#[cfg(unix)]
+#[test]
+fn a_second_name_that_stays_is_said() {
+    // SAFETY: `geteuid` cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // (Nothing is shut to root.)
+    }
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    put(&folder, NAME, b"old");
+    let was = folder.look(NAME, MOST).unwrap();
+    let mut name = String::new();
+    let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+        if stage == Stage::Looked {
+            name = temporary.to_owned();
+            std::fs::remove_file(dir.join(NAME)).unwrap();
+            std::fs::hard_link(dir.join(temporary), dir.join(NAME)).unwrap();
+            set_mode(&dir, 0o500);
+        }
+        Ok(())
+    });
+    set_mode(&dir, 0o700);
+    let Ok(Put::Unsure(known, _)) = &answer else {
+        panic!("{answer:?}");
+    };
+    assert!(folder.still_leads_to(NAME, known));
+    assert_eq!(folder.left(), [&*name]);
+    assert!(folder.still_leads_to(&name, known));
+}
+
 /// The step fails, after something was done to the file it was to replace. What the answer says is
 /// what is there: the old file (an error: nothing was replaced), another program's (`Changed`),
 /// or nothing at all, which is never called untouched. (A file system can take the old file's name

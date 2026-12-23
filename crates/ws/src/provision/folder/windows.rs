@@ -763,6 +763,29 @@ mod tests {
         assert!(scratch.remove().complete());
     }
 
+    /// Whose a file is comes before what its list says: nobody is told to change the list of what
+    /// is not theirs. (Only where it can be asked: what is another account's can refuse that too.)
+    #[test]
+    fn what_cannot_be_read_can_be_someone_elses() {
+        let scratch = owned::OwnedDir::make("ws-folder-unread-").unwrap();
+        let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        std::fs::write(scratch.path().join("file"), "x").unwrap();
+        let file = file::open_for(&folder.real.join("file"), READ_CONTROL | WRITE_DAC).unwrap();
+        // (A service's account alone: the owner may still read the list, and change it.)
+        write(&file, true, "(A;;FA;;;LS)").unwrap();
+        let error = folder.look("file", 100).err().unwrap();
+        assert_eq!(error.raw_os_error(), Some(5));
+        folder.me = Me {
+            sid: "S-1-5-21-1-2-3-4".into(),
+            spelled: vec!["S-1-5-21-1-2-3-4".into(); 3],
+        };
+        let found = folder.look("file", 100).unwrap();
+        assert!(matches!(found, Found::Other(SOMEONE_ELSES)));
+        write(&file, false, "").unwrap();
+        drop((folder, file));
+        assert!(scratch.remove().complete());
+    }
+
     #[test]
     fn a_hold_is_told_from_other_errors() {
         for code in 0..2000 {

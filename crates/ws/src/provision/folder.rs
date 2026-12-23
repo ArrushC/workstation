@@ -724,6 +724,79 @@ mod tests {
         assert!(scratch.remove().complete());
     }
 
+    /// The step failed, and the file that was seen is gone, or nobody can say where it is: the
+    /// new one may be the only whole file there is. It stays, and is named. (Here the directory
+    /// that the old one is in is taken away, or shut; a file system can take the name away in the
+    /// step itself.)
+    #[test]
+    fn what_may_be_the_only_whole_file_is_kept() {
+        type Act = fn(&Path);
+        let gone: Act = |sub| std::fs::rename(sub, sub.with_extension("away")).unwrap();
+        #[cfg_attr(windows, allow(unused_mut))]
+        let mut acts = vec![gone];
+        // SAFETY: `geteuid` cannot fail. (Nothing is shut to root.)
+        #[cfg(unix)]
+        if unsafe { libc::geteuid() } != 0 {
+            acts.push(|sub| {
+                let shut = std::os::unix::fs::PermissionsExt::from_mode(0);
+                std::fs::set_permissions(sub, shut).unwrap();
+            });
+        }
+        for act in acts {
+            let scratch = OwnedDir::make("ws-folder-only-").unwrap();
+            let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+            let sub = scratch.path().join("sub");
+            std::fs::create_dir(&sub).unwrap();
+            std::fs::write(sub.join("file"), "old").unwrap();
+            let name = Path::new("sub").join("file");
+            let name = name.to_str().unwrap();
+            let was = folder.look(name, 100).unwrap();
+            let answer = folder.replace_as("new", name, &was, b"new", 0o600, &mut |stage, _| {
+                if stage == Stage::Looked {
+                    act(&sub);
+                }
+                Ok(())
+            });
+            #[cfg(unix)]
+            if sub.exists() {
+                let open = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+                std::fs::set_permissions(&sub, open).unwrap();
+            }
+            let Ok(Put::Unsure(known, _)) = &answer else {
+                panic!("{answer:?}");
+            };
+            assert_eq!(folder.left(), ["new"]);
+            assert_eq!(std::fs::read(scratch.path().join("new")).unwrap(), b"new");
+            assert!(folder.still_leads_to("new", known));
+            drop((folder, was, answer));
+            assert!(scratch.remove().complete());
+        }
+    }
+
+    /// Whose a file is comes before what its mode says: nobody is told to change the mode of what
+    /// is not theirs.
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_read_can_be_someone_elses() {
+        // SAFETY: `geteuid` cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // (Root reads it.)
+        }
+        let scratch = OwnedDir::make("ws-folder-unread-").unwrap();
+        let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let file = scratch.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        let shut = std::os::unix::fs::PermissionsExt::from_mode(0);
+        std::fs::set_permissions(&file, shut).unwrap();
+        let error = folder.look("file", 100).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        folder.me += 1;
+        let found = folder.look("file", 100).unwrap();
+        assert!(matches!(found, Found::Other(SOMEONE_ELSES)));
+        drop(folder);
+        assert!(scratch.remove().complete());
+    }
+
     /// (A test cannot make a file that is another user's, so it says who the user is.)
     #[cfg(unix)]
     #[test]
