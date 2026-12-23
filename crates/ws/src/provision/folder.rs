@@ -483,6 +483,11 @@ impl Folder {
             return Ok(Put::Changed);
         }
         if seen.mode != mode && system::has_other_names(&known.open)? {
+            // (Also if it is gone again by the time `replace` looks: a caller that saw one name
+            // has not been told that the file would be replaced, and may not have kept it.)
+            if !seen.linked {
+                return Ok(Put::Changed);
+            }
             return self.replace(name, was, &seen.bytes, mode, at);
         }
         system::give(self, &known.open, mode)?;

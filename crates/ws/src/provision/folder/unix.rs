@@ -122,26 +122,38 @@ fn kept_of_label(label: &[u8]) -> Access {
     kept.map(str::to_owned)
 }
 
-/// What a new file in the place of this one would not have.
+/// What a new file in the place of this one would not have. The access list comes first: with it
+/// neither a new file nor another mode will do, with an attribute alone a mode will.
+///
+/// An entry for somebody by name is an ordinary one only if the directory passes it on and it
+/// gives nothing: a new file has it again, but 0600 cuts all of them to no rights.
 pub fn extra(folder: &Folder, open: &File, _: &Access) -> io::Result<Option<Extra>> {
+    let own = attribute(open, c"system.posix_acl_access")?;
+    let passed_on = attribute(&folder.held.dir, c"system.posix_acl_default")?;
+    let cut = entries(&own).find(|entry| entry[0] == 0x10);
+    let rights = cut.map_or(7, |entry| entry[2]);
+    let is_ordinary =
+        |entry: &[u8; 8]| entry[2] & rights == 0 && by_name(&passed_on).any(|other| other == entry);
+    if !by_name(&own).all(is_ordinary) {
+        return Ok(Some(Extra::AccessList));
+    }
     // SAFETY: a descriptor held open, and a buffer of the length said.
     let names =
         answer(|to, length| unsafe { libc::flistxattr(open.as_raw_fd(), to.cast(), length) })?;
     let mut names = names.split(|byte| *byte == 0);
-    if names.any(|name| name.starts_with(b"user.")) {
-        return Ok(Some(Extra::Attributes));
-    }
-    let own = attribute(open, c"system.posix_acl_access")?;
-    let passed_on = attribute(&folder.held.dir, c"system.posix_acl_default")?;
-    let is_passed_on = |entry: &[u8]| by_name(&passed_on).any(|other| other == entry);
-    Ok((!by_name(&own).all(is_passed_on)).then_some(Extra::AccessList))
+    let has_one = names.any(|name| name.starts_with(b"user."));
+    Ok(has_one.then_some(Extra::Attributes))
 }
 
-/// The entries of an access list for a user (2) or a group (8) by name. (A version of four bytes,
-/// then eight for each entry: its kind, its rights, and whose it is; little-endian.)
-fn by_name(list: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let entries = list.get(4..).unwrap_or_default().chunks(8);
-    entries.filter(|entry| matches!(entry[0], 2 | 8))
+/// The entries of an access list: a version of four bytes, then eight for each, which are its
+/// kind, its rights, and whose it is; little-endian. (The kind 0x10 is what the others are cut to.)
+fn entries(list: &[u8]) -> impl Iterator<Item = &[u8; 8]> {
+    list.get(4..).unwrap_or_default().as_chunks().0.iter()
+}
+
+/// Those for a user (2) or a group (8) by name.
+fn by_name(list: &[u8]) -> impl Iterator<Item = &[u8; 8]> {
+    entries(list).filter(|entry| matches!(entry[0], 2 | 8))
 }
 
 /// An attribute of an open file or directory; empty where it has none of the name.
