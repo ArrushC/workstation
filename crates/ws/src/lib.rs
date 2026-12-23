@@ -8,6 +8,7 @@ pub mod core;
 pub mod dotfiles;
 pub mod palette;
 pub mod pointer;
+pub mod provision;
 pub mod records;
 pub mod shell;
 pub mod ui;

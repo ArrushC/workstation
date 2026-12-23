@@ -20,6 +20,10 @@
 //! number. A number with more digits than a float holds would be rounded by the Python:
 //! it is written back as it was read instead. One a float cannot hold at all (`1e400`,
 //! which the Python turns into `Infinity`) is refused when the file is read.
+//!
+//! **A person's own file** (Claude's settings) is read by the same reader and written in
+//! another way: `read_private` says where a text is wrong and nothing of what is in it, and
+//! `write_kept` leaves text as UTF-8 and each number as it was written.
 
 /// A JSON value, with nothing dropped.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +54,39 @@ impl Json {
     }
 }
 
+/// Where a text is not what `read` accepts, and why, in fixed words: nothing of the text itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fault {
+    /// Both from 1; the column in characters.
+    pub line: usize,
+    pub column: usize,
+    pub what: &'static str,
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "line {}, column {}: {}",
+            self.line, self.column, self.what
+        )
+    }
+}
+
+const MARK: &str = "it begins with a byte order mark";
+const AFTER: &str = "there is something after its value";
+const TWICE: &str = "a name is written twice in one object";
+const LONE: &str = "it holds text that is not Unicode (a lone surrogate)";
+const BEYOND: &str = "a number is beyond what can be carried";
+
+/// Why the reader stopped: the byte, the fixed words for `Fault`, and what `read` says (which
+/// can name what it found).
+struct Stop {
+    at: usize,
+    what: &'static str,
+    said: String,
+}
+
 struct Reader<'a> {
     text: &'a str,
     at: usize,
@@ -62,8 +99,29 @@ const DEPTH: u32 = 64;
 
 /// The value `text` is, or why it is not read.
 pub fn read(text: &str) -> Result<Json, String> {
+    whole(text).map_err(|stop| stop.said)
+}
+
+/// `read`, for a text whose contents are nobody's business: an error has none of it.
+pub fn read_private(text: &str) -> Result<Json, Fault> {
+    whole(text).map_err(|stop| {
+        let before = &text[..stop.at];
+        let line = before.rfind('\n').map_or(0, |end| end + 1);
+        Fault {
+            line: before.matches('\n').count() + 1,
+            column: before[line..].chars().count() + 1,
+            what: stop.what,
+        }
+    })
+}
+
+fn whole(text: &str) -> Result<Json, Stop> {
     if text.starts_with('\u{feff}') {
-        return Err("it begins with a byte order mark".to_string());
+        return Err(Stop {
+            at: 0,
+            what: MARK,
+            said: MARK.to_string(),
+        });
     }
     let mut reader = Reader {
         text,
@@ -74,10 +132,11 @@ pub fn read(text: &str) -> Result<Json, String> {
     let value = reader.value()?;
     reader.space();
     if reader.at != text.len() {
-        return Err(format!(
-            "there is something after its value (at byte {})",
-            reader.at
-        ));
+        return Err(Stop {
+            at: reader.at,
+            what: AFTER,
+            said: format!("{AFTER} (at byte {})", reader.at),
+        });
     }
     Ok(value)
 }
@@ -93,11 +152,15 @@ impl Reader<'_> {
         }
     }
 
-    fn fail<T>(&self, what: &str) -> Result<T, String> {
-        Err(format!("it is not JSON: {what} (at byte {})", self.at))
+    fn fail<T>(&self, what: &'static str) -> Result<T, Stop> {
+        Err(Stop {
+            at: self.at,
+            what,
+            said: format!("it is not JSON: {what} (at byte {})", self.at),
+        })
     }
 
-    fn word(&mut self, word: &str, value: Json) -> Result<Json, String> {
+    fn word(&mut self, word: &str, value: Json) -> Result<Json, Stop> {
         if self.text[self.at..].starts_with(word) {
             self.at += word.len();
             Ok(value)
@@ -106,7 +169,7 @@ impl Reader<'_> {
         }
     }
 
-    fn value(&mut self) -> Result<Json, String> {
+    fn value(&mut self) -> Result<Json, Stop> {
         match self.peek() {
             Some(b'{') => self.nested(Self::object),
             Some(b'[') => self.nested(Self::array),
@@ -121,7 +184,7 @@ impl Reader<'_> {
         }
     }
 
-    fn nested(&mut self, read: fn(&mut Self) -> Result<Json, String>) -> Result<Json, String> {
+    fn nested(&mut self, read: fn(&mut Self) -> Result<Json, Stop>) -> Result<Json, Stop> {
         if self.depth >= DEPTH {
             return self.fail("it is nested too deeply");
         }
@@ -131,7 +194,7 @@ impl Reader<'_> {
         value
     }
 
-    fn object(&mut self) -> Result<Json, String> {
+    fn object(&mut self) -> Result<Json, Stop> {
         self.at += 1;
         let mut members: Vec<(String, Json)> = Vec::new();
         self.space();
@@ -144,12 +207,17 @@ impl Reader<'_> {
             if self.peek() != Some(b'"') {
                 return self.fail("a name was expected");
             }
+            let at = self.at;
             let name = self.string()?;
             if members.iter().any(|(known, _)| *known == name) {
-                return Err(format!(
-                    "the name {name:?} is written twice in one object: reading it would \
-                     drop one of the two"
-                ));
+                return Err(Stop {
+                    at,
+                    what: TWICE,
+                    said: format!(
+                        "the name {name:?} is written twice in one object: reading it would \
+                         drop one of the two"
+                    ),
+                });
             }
             self.space();
             if self.peek() != Some(b':') {
@@ -171,7 +239,7 @@ impl Reader<'_> {
         }
     }
 
-    fn array(&mut self) -> Result<Json, String> {
+    fn array(&mut self) -> Result<Json, Stop> {
         self.at += 1;
         let mut items = Vec::new();
         self.space();
@@ -194,7 +262,7 @@ impl Reader<'_> {
         }
     }
 
-    fn hex4(&mut self) -> Result<u32, String> {
+    fn hex4(&mut self) -> Result<u32, Stop> {
         let digits = self.text.get(self.at..self.at + 4);
         match digits.and_then(|d| {
             d.bytes()
@@ -210,11 +278,12 @@ impl Reader<'_> {
         }
     }
 
-    fn string(&mut self) -> Result<String, String> {
+    fn string(&mut self) -> Result<String, Stop> {
         self.at += 1;
         let mut out = String::new();
         loop {
-            let rest = &self.text[self.at..];
+            let from = self.at;
+            let rest = &self.text[from..];
             let Some(c) = rest.chars().next() else {
                 return self.fail("a string is not closed");
             };
@@ -244,17 +313,17 @@ impl Reader<'_> {
                                         self.at += 2;
                                         let low = self.hex4()?;
                                         if !(0xDC00..=0xDFFF).contains(&low) {
-                                            return Err(lone());
+                                            return Err(lone(from));
                                         }
                                         0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
                                     } else {
-                                        return Err(lone());
+                                        return Err(lone(from));
                                     }
                                 }
-                                0xDC00..=0xDFFF => return Err(lone()),
+                                0xDC00..=0xDFFF => return Err(lone(from)),
                                 unit => unit,
                             };
-                            out.push(char::from_u32(scalar).ok_or_else(lone)?);
+                            out.push(char::from_u32(scalar).ok_or_else(|| lone(from))?);
                         }
                         _ => return self.fail("an escape that is not JSON's"),
                     }
@@ -267,7 +336,7 @@ impl Reader<'_> {
         }
     }
 
-    fn number(&mut self) -> Result<Json, String> {
+    fn number(&mut self) -> Result<Json, Stop> {
         let start = self.at;
         let bytes = self.text.as_bytes();
         let digits = |at: &mut usize| {
@@ -316,15 +385,24 @@ impl Reader<'_> {
         self.at = at;
         let raw = &self.text[start..at];
         // A number is written back at once, so one that cannot be is refused here.
-        python_number(raw)?;
+        python_number(raw).map_err(|said| Stop {
+            at: start,
+            what: BEYOND,
+            said,
+        })?;
         Ok(Json::Number(raw.to_string()))
     }
 }
 
-fn lone() -> String {
-    "it holds text that is not Unicode (a lone surrogate, as a path that is not UTF-8 is \
-     written): it cannot be read and written back faithfully"
-        .to_string()
+fn lone(at: usize) -> Stop {
+    Stop {
+        at,
+        what: LONE,
+        said:
+            "it holds text that is not Unicode (a lone surrogate, as a path that is not UTF-8 is \
+               written): it cannot be read and written back faithfully"
+                .to_string(),
+    }
 }
 
 /// A number's value in a form two spellings of one value share: its sign, its digits
@@ -408,7 +486,8 @@ pub fn python_number(raw: &str) -> Result<String, String> {
     }
 }
 
-fn write_string(text: &str, out: &mut String) {
+/// `kept`: other characters as they are, and not as the Python escapes them.
+fn write_string(text: &str, kept: bool, out: &mut String) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -420,6 +499,7 @@ fn write_string(text: &str, out: &mut String) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             ' '..='~' => out.push(c),
+            c if kept && c >= ' ' => out.push(c),
             c => {
                 let mut units = [0u16; 2];
                 for unit in c.encode_utf16(&mut units) {
@@ -432,11 +512,13 @@ fn write_string(text: &str, out: &mut String) {
 }
 
 /// How a value is laid out: `Some(n)` is `indent=n` (a line a member, `n` spaces a
-/// level), `None` is one line with `", "` between members.
+/// level), `None` is one line with `", "` between members. `kept`: numbers and characters as
+/// they were read, which cannot fail.
 fn write_value(
     value: &Json,
     level: usize,
     indent: Option<usize>,
+    kept: bool,
     out: &mut String,
 ) -> Result<(), String> {
     let next = |level: usize, out: &mut String, first: bool| match indent {
@@ -453,8 +535,9 @@ fn write_value(
         Json::Null => out.push_str("null"),
         Json::Bool(true) => out.push_str("true"),
         Json::Bool(false) => out.push_str("false"),
+        Json::Number(raw) if kept => out.push_str(raw),
         Json::Number(raw) => out.push_str(&python_number(raw)?),
-        Json::String(text) => write_string(text, out),
+        Json::String(text) => write_string(text, kept, out),
         Json::Array(items) if items.is_empty() => out.push_str("[]"),
         Json::Array(items) => {
             out.push('[');
@@ -463,7 +546,7 @@ fn write_value(
                     out.push(',');
                 }
                 next(level + 1, out, at == 0);
-                write_value(item, level + 1, indent, out)?;
+                write_value(item, level + 1, indent, kept, out)?;
             }
             if indent.is_some() {
                 next(level, out, false);
@@ -478,9 +561,9 @@ fn write_value(
                     out.push(',');
                 }
                 next(level + 1, out, at == 0);
-                write_string(name, out);
+                write_string(name, kept, out);
                 out.push_str(": ");
-                write_value(member, level + 1, indent, out)?;
+                write_value(member, level + 1, indent, kept, out)?;
             }
             if indent.is_some() {
                 next(level, out, false);
@@ -499,7 +582,7 @@ pub fn write(value: &Json) -> Result<String, String> {
 /// `value` as `json.dumps(value, indent=<indent>) + "\n"` writes it.
 pub fn write_indented(value: &Json, indent: usize) -> Result<String, String> {
     let mut out = String::new();
-    write_value(value, 0, Some(indent), &mut out)?;
+    write_value(value, 0, Some(indent), false, &mut out)?;
     out.push('\n');
     Ok(out)
 }
@@ -507,8 +590,18 @@ pub fn write_indented(value: &Json, indent: usize) -> Result<String, String> {
 /// `value` as `json.dumps(value)` writes it: one line, no line break at its end.
 pub fn write_compact(value: &Json) -> Result<String, String> {
     let mut out = String::new();
-    write_value(value, 0, None, &mut out)?;
+    write_value(value, 0, None, false, &mut out)?;
     Ok(out)
+}
+
+/// `value` with `indent` spaces a level, text as UTF-8, numbers as they were read, and a last
+/// newline.
+pub fn write_kept(value: &Json, indent: usize) -> String {
+    let mut out = String::new();
+    let written = write_value(value, 0, Some(indent), true, &mut out);
+    debug_assert!(written.is_ok());
+    out.push('\n');
+    out
 }
 
 impl Json {
@@ -525,6 +618,22 @@ impl Json {
 
     pub fn text(value: impl Into<String>) -> Json {
         Json::String(value.into())
+    }
+
+    /// Whether the two are one value: the members of an object in any order, numbers as they
+    /// are written.
+    pub fn same(&self, other: &Json) -> bool {
+        match (self, other) {
+            (Json::Object(a), Json::Object(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|(name, value)| other.get(name).is_some_and(|held| value.same(held)))
+            }
+            (Json::Array(a), Json::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.same(b))
+            }
+            _ => self == other,
+        }
     }
 
     /// The member `name`, replaced where it is, or added at the end (as a Python dict's
@@ -644,5 +753,102 @@ mod tests {
             value.get("d").and_then(Json::as_str),
             Some("caf\u{e9} \u{1f600}\u{7f}\t\"")
         );
+    }
+
+    /// Where, and one of the fixed texts: nothing of what was read.
+    #[test]
+    fn a_fault_tells_the_place_and_nothing_else() {
+        let deep = "[".repeat(65);
+        for (text, line, column, what) in [
+            (r#"{"secret-name":1,"secret-name":2}"#, 1, 18, TWICE),
+            (
+                "{\"a\":\n {\"b\":[1,\n  {\"secret\":1,\"secret\":2}]}}",
+                3,
+                15,
+                TWICE,
+            ),
+            (r#"{"\u0061":1,"a":2}"#, 1, 13, TWICE),
+            (r#"{"é":1,"é":2}"#, 1, 8, TWICE),
+            (r#"{"a":"secret"#, 1, 13, "a string is not closed"),
+            (r#"{"a":"xy\udce9"}"#, 1, 9, LONE),
+            (r#"{"a":"\ud83dsecret"}"#, 1, 7, LONE),
+            (r#"{"a":"\ud83d\u0041"}"#, 1, 7, LONE),
+            (r#"{"a":NaN}"#, 1, 6, "NaN and Infinity are not JSON"),
+            (deep.as_str(), 1, 65, "it is nested too deeply"),
+            (r#"{"a":1e400}"#, 1, 6, BEYOND),
+            (r#"{}{"a":1}"#, 1, 3, AFTER),
+            ("{}\r\n x", 2, 2, AFTER),
+            ("\u{feff}{}", 1, 1, MARK),
+            ("", 1, 1, "it ends where a value was expected"),
+        ] {
+            let fault = read_private(text).unwrap_err();
+            assert_eq!(
+                (fault.line, fault.column, fault.what),
+                (line, column, what),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            read_private("{\"a\": [1]}"),
+            read("{\"a\": [1]}").map_err(|_| unreachable!())
+        );
+    }
+
+    /// A marker word anywhere in a broken document is in no fault. (The words of a fault are
+    /// `&'static str`: they cannot come from the text. This holds it to more than its type.)
+    #[test]
+    fn no_fault_holds_a_piece_of_the_text() {
+        let good = r#"{"MARKER":{"b":["MARKER",1.5,null,{"MARKER":"x\nMARKER"}]},"c":true}"#;
+        let (mut faults, mut state) = (0, 20_261_222u64);
+        for _ in 0..4000 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let mut broken = good.to_string();
+            let at = (state >> 33) as usize % broken.len();
+            match state >> 62 {
+                0 => broken.truncate(at),
+                1 => broken.insert_str(at, "MARKER"),
+                2 => drop(broken.remove(at)),
+                _ => broken.insert(at, ['"', '{', ',', '\\'][(state >> 20) as usize % 4]),
+            }
+            if let Err(fault) = read_private(&broken) {
+                assert!(
+                    !format!("{fault:?} {fault}").contains("MARKER"),
+                    "{fault:?}"
+                );
+                // One reader: what the other says no to, this one does.
+                assert!(read(&broken).is_err());
+                faults += 1;
+            }
+        }
+        assert!(faults > 2000, "{faults}");
+    }
+
+    #[test]
+    fn reading_and_writing_keeps_the_text_of_values() {
+        let text = "{\n  \"b\": 1.0,\n  \"a\": [\n    1e3,\n    12345678901234567890,\n    -0,\n    0.1000000000000000055511151231257827\n  ],\n  \"é\": \"é\u{2028}😀\",\n  \"c\": {},\n  \"d\": \"\\\"\\\\\\n\\u0001\"\n}\n";
+        assert_eq!(write_kept(&read_private(text).unwrap(), 2), text);
+    }
+
+    #[test]
+    fn the_same_value_in_any_order_of_its_members() {
+        let same = |a: &str, b: &str| read(a).unwrap().same(&read(b).unwrap());
+        assert!(same(
+            r#"{"a":1,"b":{"c":[1],"d":2}}"#,
+            r#"{"b":{"d":2,"c":[1]},"a":1}"#
+        ));
+        for (a, b) in [
+            (r#"{"a":1}"#, r#"{"a":1,"b":1}"#),
+            (r#"{"a":1,"b":1}"#, r#"{"a":1}"#),
+            (r#"{"a":1}"#, r#"{"b":1}"#),
+            ("[1,2]", "[2,1]"),
+            ("[1]", "[1,1]"),
+            ("5", "5.0"),
+            ("null", "false"),
+            ("{}", "[]"),
+        ] {
+            assert!(!same(a, b), "{a} {b}");
+        }
     }
 }
