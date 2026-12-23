@@ -737,6 +737,72 @@ mod tests {
         assert!(!permanent(&io::Error::other("something else")));
     }
 
+    /// Every message about the lock file, whole, as releases since 0.1.20 have worded it: the
+    /// words come from `Which` now, which another lock has others of.
+    #[test]
+    fn the_registrys_messages_are_the_ones_it_has_had() {
+        let root = scratch("messages");
+        let state = root.join("state");
+        let lock = state.join(NAME);
+        let shown = lock.display().to_string();
+        let of = |why: String| why.replace(&shown, "<lock>");
+        let taken = |after: &mut dyn FnMut(&Path)| {
+            let established = establish(&state).unwrap();
+            of(established
+                .lock_within(Duration::from_millis(60), after)
+                .unwrap_err())
+        };
+        std::fs::create_dir_all(&lock).unwrap();
+        assert_eq!(
+            of(take(&state).unwrap_err()),
+            "the workspace registry's lock file (<lock>) is a directory, which is never used as \
+             the lock: it is left as it is. Nothing was changed; move it away and try again"
+        );
+        std::fs::remove_dir(&lock).unwrap();
+        drop(take(&state).unwrap());
+        let held = holder(&lock);
+        assert_eq!(
+            taken(&mut |_| {}),
+            "another ws has been updating the workspace registry for 60 ms: it holds the lock \
+             file <lock>. Nothing was changed; try again. A ws that was stopped (Ctrl-Z) holds \
+             it until it is resumed or ended"
+        );
+        let_go(held);
+        #[cfg(unix)]
+        {
+            let guard = take(&state).unwrap();
+            std::fs::remove_file(&lock).unwrap();
+            assert_eq!(
+                of(guard.still().unwrap_err()),
+                "the workspace registry's lock file (<lock>) was removed or replaced while it \
+                 was held"
+            );
+            drop(guard);
+            assert_eq!(
+                taken(&mut |path| std::fs::remove_file(path).unwrap()),
+                "the workspace registry's lock file (<lock>) was removed or replaced each time \
+                 it was taken, for 60 ms. Nothing was changed; try again"
+            );
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |mode| {
+                std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            drop(take(&state).unwrap());
+            mode(0);
+            // (Root opens it all the same.)
+            if let Err(why) = take(&state) {
+                assert_eq!(
+                    of(why),
+                    "the workspace registry's lock file (<lock>) cannot be opened: Permission \
+                     denied (os error 13). The registry is not updated without its lock. Nothing \
+                     was changed"
+                );
+            }
+            mode(0o600);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A directory at the lock's path is refused at once (on Windows its open fails with
     /// "access denied", and what is there is looked at), and left as it is.
     #[test]
