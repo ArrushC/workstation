@@ -61,7 +61,8 @@ pub type Lists = [Option<Vec<Rule>>; 3];
 pub type Entries = [Entry; 3];
 
 /// What a person has decided: that the unclear rules are theirs, that they go, or that the
-/// repository's rules that are in the file are ours.
+/// repository's rules that are in the file are ours. The last is about the record alone: the
+/// lists stay as they are, and wait for a run without it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Keep,
@@ -143,13 +144,14 @@ pub fn settle(
     let is_unclear =
         |rule: &&Rule| !entry.ours.contains(rule) && (entry.seen.contains(rule) || !entry.settled);
     let unclear: BTreeSet<Rule> = others().filter(is_unclear).cloned().collect();
-    let is_decided = matches!(decision, Some(Decision::Keep | Decision::Drop));
-    if !unclear.is_empty() && !is_decided {
+    let is_unanswered = !unclear.is_empty() && decision.is_none();
+    if is_unanswered || decision == Some(Decision::Adopt) {
         entry.ours.retain(|rule| there.contains(rule));
         entry.seen.extend(rules);
+        let unclear: Vec<Rule> = unclear.into_iter().collect();
         return List {
             entry,
-            waits: Some(Unclear::Rules(unclear.into_iter().collect())),
+            waits: (!unclear.is_empty()).then_some(Unclear::Rules(unclear)),
             there: before,
             ..List::default()
         };
