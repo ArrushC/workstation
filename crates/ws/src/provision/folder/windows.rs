@@ -692,7 +692,7 @@ mod tests {
             let found = read(&made).unwrap();
             assert_eq!(folder.me.alone(&found), alone, "{name}");
             // (An entry for a file's owner, or for whoever made it, means the user then.)
-            assert!(!alone || found.0 == folder.me.spelled[2], "{}", found.0);
+            assert_eq!(found.0, folder.me.spelled[2], "{name}");
             discard(&folder, &made, name).unwrap();
         }
         assert_eq!(folder.names().unwrap(), ["file"]);
@@ -739,6 +739,86 @@ mod tests {
         assert_eq!(folder.names().unwrap(), ["file"]);
         drop(folder);
         assert!(scratch.remove().complete());
+    }
+
+    #[test]
+    fn a_hold_is_told_from_other_errors() {
+        for code in 0..2000 {
+            let is_one = [5, 32, 33, 1224].contains(&code);
+            assert_eq!(
+                is_held(&io::Error::from_raw_os_error(code)),
+                is_one,
+                "{code}"
+            );
+        }
+        assert!(!is_held(&io::Error::other("no")));
+    }
+
+    /// The directory made a link just before the new file was made in it: the file is where that
+    /// leads, and nothing is written into it.
+    #[test]
+    fn a_new_file_that_is_somewhere_else_is_not_written() {
+        let scratch = owned::OwnedDir::make("ws-folder-away-").unwrap();
+        let away = scratch.path().join("away");
+        std::fs::create_dir(&away).unwrap();
+        for private in [false, true] {
+            let dir = scratch.path().join(if private { "private" } else { "dir" });
+            std::fs::create_dir(&dir).unwrap();
+            let mut folder = Folder::open(&dir).unwrap_or_else(|why| panic!("{why}"));
+            folder.private = private;
+            let made = File::create(away.join("new")).unwrap();
+            dress(&folder, &made, &Found::Nothing, 0).unwrap();
+            lead_away(&dir, &away);
+            let why = dress(&folder, &made, &Found::Nothing, 0).unwrap_err();
+            assert!(why.to_string().contains("become a link"), "{why}");
+            drop((folder, made));
+            std::fs::remove_dir(&dir).unwrap();
+        }
+        assert!(scratch.remove().complete());
+    }
+
+    /// The empty directory `dir`, held or not, made a junction to `to`.
+    fn lead_away(dir: &Path, to: &Path) {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn DeviceIoControl(
+                device: *mut c_void,
+                code: u32,
+                input: *const c_void,
+                input_size: u32,
+                output: *mut c_void,
+                output_size: u32,
+                returned: *mut u32,
+                overlapped: *mut c_void,
+            ) -> i32;
+        }
+        let to = to.to_str().unwrap().trim_start_matches(r"\\?\");
+        let to: Vec<u16> = OsString::from(format!(r"\??\{to}")).encode_wide().collect();
+        let length = to.len() as u16 * 2;
+        // `REPARSE_DATA_BUFFER`: the tag of a mount point, the length of what follows, a reserved
+        // field; where the target and the (empty) name to show are; both, each with its NUL.
+        let mut buffer = 0xa000_0003u32.to_le_bytes().to_vec();
+        for field in [length + 12, 0, 0, length, length + 2, 0] {
+            buffer.extend(field.to_le_bytes());
+        }
+        for unit in to.into_iter().chain([0, 0]) {
+            buffer.extend(unit.to_le_bytes());
+        }
+        let open = file::open_for(dir, GENERIC_WRITE).unwrap();
+        // SAFETY: a handle held open, a buffer of the length said, and nothing asked back.
+        worked(unsafe {
+            DeviceIoControl(
+                open.as_raw_handle().cast(),
+                0x0009_00a4, // FSCTL_SET_REPARSE_POINT
+                buffer.as_ptr().cast(),
+                buffer.len() as u32,
+                null_mut(),
+                0,
+                &mut 0,
+                null_mut(),
+            )
+        })
+        .unwrap();
     }
 
     #[test]

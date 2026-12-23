@@ -569,44 +569,62 @@ mod tests {
         assert!(scratch.remove().complete());
     }
 
+    /// What a failed step is said to have done, by what the two names lead to now.
     #[test]
-    fn a_step_that_failed_is_told_by_where_the_new_file_is() {
+    fn a_step_that_failed_is_told_by_what_is_there_now() {
         use io::ErrorKind::{AlreadyExists, PermissionDenied};
-        const YES: Option<bool> = Some(true);
-        const NO: Option<bool> = Some(false);
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Now {
+            Ours,
+            Old,
+            Another,
+            Nothing,
+            Unknown,
+        }
+        use Now::{Another, Nothing, Old, Ours, Unknown};
         let scratch = OwnedDir::make("ws-folder-failed-").unwrap();
         let file = File::create(scratch.path().join("file")).unwrap();
         let ours = || Known::of(&file).unwrap();
-        let answer = |kind: io::ErrorKind, over, placed, kept| match failed(
-            kind.into(),
-            over,
-            placed,
-            kept,
-            ours(),
-        ) {
-            Ok(Put::Unsure(known, error)) if known == ours() && error.kind() == kind => "unsure",
-            Ok(Put::Changed) => "changed",
-            Err(error) if error.kind() == kind => "not replaced",
-            _ => "something else",
-        };
-        for over in [false, true] {
-            // It is at its name, whatever the error says, or it is nowhere, or nobody knows.
-            for kind in [AlreadyExists, PermissionDenied] {
-                for kept in [YES, NO, None] {
-                    assert_eq!(answer(kind, over, YES, kept), "unsure");
+        let answer = |kind: io::ErrorKind, over: bool, now, kept| {
+            let placed = match now {
+                Unknown => None,
+                now => Some(now == Ours),
+            };
+            match failed(kind.into(), over, placed, kept, ours()) {
+                Ok(Put::Unsure(known, error)) if known == ours() && error.kind() == kind => {
+                    "unsure"
                 }
-                assert_eq!(answer(kind, over, None, NO), "unsure");
-                assert_eq!(answer(kind, over, None, None), "unsure");
-                // Where nothing was, it can be at both; a rename leaves it at one.
-                let known = if over { "not replaced" } else { "unsure" };
-                assert_eq!(answer(kind, over, None, YES), known);
+                Ok(Put::Changed) => "changed",
+                Err(error) if error.kind() == kind => "nothing",
+                _ => "something else",
             }
-            assert_eq!(answer(PermissionDenied, over, NO, NO), "unsure");
-            assert_eq!(answer(PermissionDenied, over, NO, None), "unsure");
-            assert_eq!(answer(PermissionDenied, over, NO, YES), "not replaced");
+        };
+        // For each: "it exists already", and any other error; in both the temporary name leads to
+        // the new file, does not, or cannot be looked at.
+        let (n, c, u) = ("nothing", "changed", "unsure");
+        let mut wrong = Vec::new();
+        for (over, now, exists, other) in [
+            (true, Ours, [u, u, u], [u, u, u]),
+            (true, Old, [n, n, n], [n, n, n]),
+            (true, Another, [c, u, u], [c, u, u]),
+            (true, Nothing, [u, u, u], [u, u, u]),
+            (true, Unknown, [u, u, u], [u, u, u]),
+            (false, Ours, [u, u, u], [u, u, u]),
+            // (What was in the way can have gone again.)
+            (false, Another, [c, c, c], [c, u, u]),
+            (false, Nothing, [c, c, c], [n, n, n]),
+            (false, Unknown, [u, u, u], [u, u, u]),
+        ] {
+            for (kind, row) in [(AlreadyExists, exists), (PermissionDenied, other)] {
+                for (kept, expected) in [Some(true), Some(false), None].into_iter().zip(row) {
+                    let said = answer(kind, over, now, kept);
+                    if said != expected {
+                        wrong.push(format!("{kind:?}, over: {over}, {now:?}, {kept:?}: {said}"));
+                    }
+                }
+            }
         }
-        assert_eq!(answer(AlreadyExists, false, NO, YES), "changed");
-        assert_eq!(answer(AlreadyExists, true, NO, YES), "not replaced");
+        assert!(wrong.is_empty(), "{wrong:#?}");
         drop(file);
         assert!(scratch.remove().complete());
     }

@@ -274,6 +274,73 @@ fn what_is_written_after_the_last_look() {
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"theirs");
 }
 
+/// Between the last look at the file and the step nothing is read, in no file: as the system
+/// itself reports it. What reads the temporary file there makes the moment longer in which what
+/// another program writes is lost.
+#[cfg(target_os = "linux")]
+#[test]
+fn nothing_is_read_between_the_last_look_and_the_step() {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    put(&folder, NAME, b"old");
+    let was = folder.look(NAME, MOST).unwrap();
+    // SAFETY: a new descriptor, which is nobody else's.
+    let mut watch = unsafe {
+        let watch = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+        assert!(watch >= 0);
+        std::fs::File::from_raw_fd(watch)
+    };
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a descriptor held open and a NUL-terminated path.
+    let added = unsafe {
+        libc::inotify_add_watch(
+            watch.as_raw_fd(),
+            path.as_ptr(),
+            libc::IN_OPEN | libc::IN_ACCESS,
+        )
+    };
+    assert!(added >= 0);
+    // The names of the files that were opened or read since it was last asked, in order.
+    let mut since = || {
+        let mut read = [0; 4096];
+        let length = watch.read(&mut read).unwrap_or(0);
+        let mut rest = &read[..length];
+        let mut names = Vec::new();
+        while let Some((head, behind)) = rest.split_first_chunk::<16>() {
+            let length = u32::from_ne_bytes(*head.last_chunk().unwrap()) as usize;
+            let name = behind[..length].split(|byte| *byte == 0).next().unwrap();
+            names.push(String::from_utf8(name.to_vec()).unwrap());
+            rest = &behind[length..];
+        }
+        names
+    };
+    let mut seen = Vec::new();
+    let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+        seen.push((stage, temporary.to_owned(), since()));
+        Ok(())
+    });
+    assert!(matches!(answer, Ok(Put::Done(_))));
+    let [
+        ..,
+        (Stage::Looked, temporary, before),
+        (Stage::Placed, _, after),
+    ] = &seen[..]
+    else {
+        panic!("{seen:?}");
+    };
+    let first = before.iter().position(|name| name == NAME).unwrap();
+    // (The temporary file was read before that look, so that this can see it being read.)
+    assert!(before[..first].contains(temporary), "{before:?}");
+    assert!(
+        before[first..].iter().all(|name| name == NAME),
+        "{before:?}"
+    );
+    assert!(after.is_empty(), "{after:?}");
+}
+
 /// A file that can no longer be read, or a directory: an error, and not that it changed.
 #[cfg(unix)]
 #[test]
@@ -441,6 +508,134 @@ fn what_takes_the_temporary_name_is_neither_placed_nor_removed() {
                 assert!(folder.left().is_empty(), "{what}");
             }
         }
+    }
+}
+
+/// The settings made another name of the new file before the step: a rename of one name of a file
+/// over another does nothing on Unix, and says that it worked. The new file is in place, and no
+/// second name of it stays, with what is private in it, unsaid.
+#[test]
+fn a_new_file_that_has_the_name_already_leaves_no_other() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    put(&folder, NAME, b"old");
+    let was = folder.look(NAME, MOST).unwrap();
+    let answer = folder
+        .replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+            if stage == Stage::Looked {
+                std::fs::remove_file(dir.join(NAME)).unwrap();
+                std::fs::hard_link(dir.join(temporary), dir.join(NAME)).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+    // (Windows may refuse such a step; then it is not known to last.)
+    let (Put::Done(known) | Put::Unsure(known, _)) = &answer else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        cfg!(windows) || matches!(answer, Put::Done(_)),
+        "{answer:?}"
+    );
+    assert!(folder.still_leads_to(NAME, known));
+    assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
+    assert_eq!(names(&folder), [NAME]);
+    assert!(folder.left().is_empty());
+}
+
+/// The step fails, after something was done to the file it was to replace. What the answer says is
+/// what is there: the old file (an error: nothing was replaced), another program's (`Changed`),
+/// or nothing at all, which is never called untouched. (A file system can take the old file's name
+/// away before it finds that it cannot give the new one that name: a network one does so with a
+/// file that is open. Here the test takes it.)
+#[test]
+fn what_a_failed_step_left_is_what_is_said() {
+    // SAFETY: `geteuid` cannot fail.
+    #[cfg(unix)]
+    if unsafe { libc::geteuid() } == 0 {
+        return; // (Nothing is shut to root.)
+    }
+    type Act = fn(&Path);
+    let theirs: Act = |dir| {
+        std::fs::write(dir.join("aside"), "theirs").unwrap();
+        std::fs::rename(dir.join("aside"), dir.join(NAME)).unwrap();
+    };
+    let a_directory: Act = |dir| {
+        let _ = std::fs::remove_file(dir.join(NAME));
+        std::fs::create_dir(dir.join(NAME)).unwrap();
+    };
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut cases: Vec<(&str, bool, Act, bool, &str)> = vec![
+        (
+            "a directory took its name",
+            true,
+            a_directory,
+            false,
+            "changed",
+        ),
+        ("a directory appeared", false, a_directory, false, "changed"),
+    ];
+    // (On Unix a directory that nobody may write to refuses the step.)
+    #[cfg(unix)]
+    cases.extend([
+        ("nothing", true, (|_| {}) as Act, true, "an error"),
+        ("nothing, and nothing was", false, |_| {}, true, "an error"),
+        (
+            "another program's took its name",
+            true,
+            theirs,
+            true,
+            "changed",
+        ),
+        (
+            "it has no name any more",
+            true,
+            |dir| std::fs::rename(dir.join(NAME), dir.join(".held")).unwrap(),
+            true,
+            "unsure",
+        ),
+    ]);
+    #[cfg(windows)]
+    let _ = theirs;
+    let scratch = Scratch::new();
+    for (what, old, act, shut, expected) in cases {
+        let (dir, folder) = scratch.folder(what);
+        if old {
+            put(&folder, NAME, b"old");
+        }
+        let was = folder.look(NAME, MOST).unwrap();
+        let mut after = Vec::new();
+        let mut name = String::new();
+        let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+            if stage == Stage::Looked {
+                act(&dir);
+                name = temporary.to_owned();
+                after = state(&dir);
+                #[cfg(unix)]
+                if shut {
+                    set_mode(&dir, 0o500);
+                }
+            }
+            Ok(())
+        });
+        #[cfg(unix)]
+        set_mode(&dir, 0o700);
+        let said = match &answer {
+            Ok(Put::Changed) => "changed",
+            Ok(Put::Unsure(..)) => "unsure",
+            Ok(_) => "something else",
+            Err(_) => "an error",
+        };
+        assert_eq!(said, expected, "{what}: {answer:?}");
+        // The new file could not be removed either where nothing can be: then it is named.
+        assert_eq!(folder.left().len(), usize::from(shut), "{what}");
+        for left in folder.left() {
+            assert_eq!(left, name, "{what}");
+        }
+        if !shut {
+            after.retain(|line| !line.contains(&name));
+        }
+        assert_eq!(state(&dir), after, "{what}");
     }
 }
 
@@ -1177,6 +1372,29 @@ fn a_file_that_cannot_be_opened_is_its_own_trouble() {
     assert_eq!(names(&folder), [NAME, "shut"]);
 }
 
+/// A mode that lets anybody else in is refused in a private directory, before anything is made or
+/// changed there.
+#[test]
+fn a_private_directory_takes_no_wider_mode() {
+    let scratch = Scratch::new();
+    let dir = scratch.at("private");
+    let folder = private(&dir);
+    let begun = &mut |stage: Stage, _: &str| -> Result<(), String> { panic!("{stage:?}") };
+    for mode in [0o644, 0o640, 0o604, 0o601] {
+        let answer = folder.replace(NAME, &Found::Nothing, b"new", mode, begun);
+        assert!(answer.is_err(), "{mode:o}");
+    }
+    assert!(names(&folder).is_empty());
+    #[cfg(unix)]
+    {
+        put(&folder, NAME, b"old");
+        let before = state(&dir);
+        let was = folder.look(NAME, MOST).unwrap();
+        assert!(folder.set_mode(NAME, &was, 0o644, begun).is_err());
+        assert_eq!(state(&dir), before);
+    }
+}
+
 /// The access is looked at again when the file is still empty: what is not private then is
 /// never written into, and the error has the path and nothing of the content.
 #[test]
@@ -1266,6 +1484,16 @@ mod access {
         assert!(out.remove().complete());
         let list = text.lines().find(|line| line.starts_with("D:"));
         list.unwrap_or_else(|| panic!("no list: {text}")).to_owned()
+    }
+
+    /// The line of `dir` that says whose `file` is.
+    pub fn owner(file: &Path) -> String {
+        let said = run(Command::new("cmd")
+            .args(["/d", "/c", "dir", "/q"])
+            .arg(file));
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let line = said.lines().find(|line| line.ends_with(name));
+        line.unwrap_or_else(|| panic!("{said}")).to_owned()
     }
 
     /// Who a list names, each as the list spells it.
@@ -1465,6 +1693,7 @@ fn a_held_directory_that_became_a_junction_is_not_written_through() {
     assert_eq!((state(&away), access::list(&theirs)), before);
     assert!(folder.remove(NAME).is_err());
     assert!(folder.look(NAME, MOST).is_err());
+    assert!(folder.names().is_err());
     assert_eq!((state(&away), access::list(&theirs)), before);
     drop(folder);
     std::fs::remove_dir(&dir).unwrap();
@@ -1585,6 +1814,59 @@ fn the_access_list_is_kept() {
     }
 }
 
+/// What is made where nothing was is the user's, whoever an elevated prompt would make the owner:
+/// an entry for whoever makes a file then means the same in it as in the one that replaces it.
+#[cfg(windows)]
+#[test]
+fn a_file_that_it_made_can_be_replaced() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    access::grant(&dir, "*S-1-3-0:(OI)(CI)(IO)(R)");
+    assert!(matches!(put(&folder, NAME, b"old"), Put::Done(_)));
+    let list = access::list(&dir.join(NAME));
+    let was = folder.look(NAME, MOST).unwrap();
+    let answer = folder.replace(NAME, &was, b"new", 0o600, &mut nothing);
+    assert!(matches!(answer, Ok(Put::Done(_))), "{list}: {answer:?}");
+    assert_eq!(access::list(&dir.join(NAME)), list);
+}
+
+/// The settings may belong to the user, to SYSTEM or to the administrators. Those of any other
+/// account stay as they are, and that is said in other words than that a list cannot be kept.
+/// (To give a file to another account takes an elevated prompt, which CI's is.)
+#[cfg(windows)]
+#[test]
+fn a_file_of_another_account_is_left() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let file = dir.join(NAME);
+    let give_to = |whom: &str| access::icacls(&file, &["/setowner", whom]);
+    let user = format!("*{}", access::user().0);
+    for whom in [&*user, "*S-1-5-18", "*S-1-5-32-544"] {
+        put(&folder, NAME, b"old");
+        give_to(whom);
+        let list = access::list(&file);
+        assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)), "{whom}");
+        assert_eq!(access::list(&file), list, "{whom}");
+    }
+    // A service's account, and a group the user may be in.
+    for whom in ["*S-1-5-19", "*S-1-5-32-545"] {
+        let was = folder.look(NAME, MOST).unwrap();
+        give_to(whom);
+        let now = || (state(&dir), access::list(&file), access::owner(&file));
+        let before = now();
+        let found = folder.look(NAME, MOST).unwrap();
+        assert!(
+            matches!(found, Found::Other("belongs to another user")),
+            "{whom}"
+        );
+        let answer = folder.replace(NAME, &was, b"new", 0o600, &mut nothing);
+        assert!(matches!(answer, Ok(Put::Changed)), "{whom}: {answer:?}");
+        assert_eq!(now(), before, "{whom}");
+        give_to(&user);
+        assert_ne!(access::owner(&file), before.2, "{whom}");
+    }
+}
+
 /// A file that was moved here keeps what it inherited where it was made, which no new file can
 /// be given: it stays, and the error says what is wrong.
 #[cfg(windows)]
@@ -1607,6 +1889,7 @@ fn a_list_inherited_elsewhere_stops_the_replacement() {
     });
     let why = answer.unwrap_err().to_string();
     assert!(why.contains(NAME) && why.contains("inherited"), "{why}");
+    assert!(!why.contains("another user"), "{why}");
     assert_eq!(state(&parent), before);
     // What the error says to do.
     access::icacls(&parent.join(NAME), &["/reset"]);
@@ -1670,6 +1953,74 @@ fn a_file_that_is_held_is_waited_for_a_second() {
         assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(3));
         assert_eq!(std::fs::read(&file).unwrap(), b"old");
     }
+}
+
+/// The same for a part of the file that another program has locked: reading it is refused.
+#[cfg(windows)]
+#[test]
+fn a_file_with_a_lock_in_it_is_waited_for_a_second() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    for (length, is_replaced) in [(200, true), (3000, false)] {
+        put(&folder, NAME, b"old");
+        let was = folder.look(NAME, MOST).unwrap();
+        let mut options = std::fs::OpenOptions::new();
+        let locked = options.read(true).write(true).open(dir.join(NAME)).unwrap();
+        locked.lock().unwrap();
+        let error = folder.look(NAME, MOST).err().unwrap();
+        assert_eq!(error.raw_os_error(), Some(33));
+        let held = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(length));
+            drop(locked);
+        });
+        let answer = folder.replace(NAME, &was, b"new", 0o600, &mut nothing);
+        held.join().unwrap();
+        assert_eq!(
+            matches!(answer, Ok(Put::Done(_))),
+            is_replaced,
+            "{answer:?}"
+        );
+        assert_eq!(answer.is_err(), !is_replaced);
+        assert_eq!(names(&folder), [NAME]);
+    }
+}
+
+/// Ours cannot be removed and is somewhere else, and another program's file has its name: that
+/// one is not named as one of ours.
+#[cfg(windows)]
+#[test]
+fn another_programs_file_is_not_named_as_ours() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let read_only = |file: &Path, on| {
+        let mut permissions = std::fs::metadata(file).unwrap().permissions();
+        permissions.set_readonly(on);
+        std::fs::set_permissions(file, permissions).unwrap();
+    };
+    let moved = dir.join("moved");
+    let mut taken = PathBuf::new();
+    let answer = folder.replace(
+        NAME,
+        &Found::Nothing,
+        b"new",
+        0o600,
+        &mut |stage, temporary| {
+            if stage == Stage::Made {
+                return Ok(());
+            }
+            taken = dir.join(temporary);
+            read_only(&taken, true);
+            std::fs::rename(&taken, &moved).unwrap();
+            std::fs::write(&taken, "theirs").unwrap();
+            Err("not now".into())
+        },
+    );
+    assert!(matches!(answer, Ok(Put::Stopped(_))));
+    assert_eq!(std::fs::read(&taken).unwrap(), b"theirs");
+    // (The control: ours is still there.)
+    assert_eq!(std::fs::read(&moved).unwrap(), b"new");
+    assert!(folder.left().is_empty());
+    read_only(&moved, false);
 }
 
 /// Windows refuses to replace a read-only file: an error, and nothing is changed.
