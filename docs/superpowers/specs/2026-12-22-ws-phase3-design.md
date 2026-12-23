@@ -852,7 +852,7 @@ None of this was tried: a power cut cannot be made here. The histories of S3 hav
 
 1 and 2 cannot be known by any means: a rule has no author. 3 could be narrowed and 4 mostly closed, at a cost that is not paid (12.4). **All four remain, and the recovery instructions say so (6.6).** In 2 the person is asked. 4 errs towards keeping. In 1 and 3 a rule that a person wanted can go, but only one whose text the repository had and dropped, and never without a copy.
 
-**How the rule was checked.** It was run as a model (`../acceptance/phase3-ownership-model.py`; evidence for this text, not production code, and no test of `ws`): 24 written-out cases, and 600,000 random histories of two lists that the repository names or does not, with edits by both sides, also during a run and between a question and its
+**How the rule was checked.** It was run as a model (`../acceptance/phase3-ownership-model.py`; evidence for this text, not production code, and no test of `ws`): 25 written-out cases, and 600,000 random histories of two lists that the repository names or does not, with edits by both sides, also during a run and between a question and its
 answer, decisions that are current or stale, stops after each write, lost and restored files and records, a replaced directory. Every misreading fell under case 1, 3 or 4. Ten wrong forms of the rule, eight of which were in a draft of this text, are each found by the
 same model when they are put back. The evidence (`2026-12-22-ws-phase3-evidence.md`) has them, and stage 3.1a's tests repeat them.
 

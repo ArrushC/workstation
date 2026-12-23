@@ -22,7 +22,8 @@ GitHub Actions.
 - No new dependency in any `Cargo.toml` but one: `windows-sys` 0.101.0, on Windows only, for `provision::folder` and `core::owned` (the owner's exception of 2026-12-23, design 4.1). A new use of it elsewhere, another feature or another version is a new decision.
 - **Size:** counted as section 12.2 says. The target is about 1,000 lines, and it is a budget for complexity: readability, error handling and
   tests are never cut for it. **The review at 1,300 is mandatory: the count is taken at every commit of 3.1a and 3.2a, and the work stops where it
-  reaches 1,300, however early.** The forecast (about 1,675) is not an approved budget. Besides that, a review is planned after stage 3.1a (R1). Each pull request states the running total.
+  reaches 1,300, however early.** The forecast (about 1,675) is not an approved budget. Besides that, a review is planned after stage 3.1a (R1). Each pull request states the running total. (That review was held on 2026-12-23, before S3. **The next mandatory checkpoint is at 2,300,**
+  unfinished work counted: 12.2.)
 - A change to a release input (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain,
   `.cargo/config.toml`, `ws-release.yml`) carries a version bump. A change only under `crates/ws/tests` does not.
 - The two-step rule: no file on `main` calls a command that the pinned release does not have.
@@ -416,7 +417,7 @@ impl Record { /** What counts for a settings file with this digest (6.5's table 
     for each state what was shown with it. After *every* step no rule may be misread, that is a person's in `ours`, or one of ours in neither set of a settled list, but for cases 1, 3 and 4
     of 6.5's last table; each may be claimed only by the step that makes the misreading (the first half of case 1 only for a rule that no finished run has seen gone), and only as long as it lasts. After each run: **no rule that was in the file became ours but by `Adopt`; no decision reached a rule that was not shown with its
     state**; no rule of the person's was removed without `Drop`; each rule of ours that the repository dropped is gone, reported, or waits with its list. A second run writes nothing, without exception.
-  - `the_written_out_cases`: the 24 of `docs/superpowers/acceptance/phase3-ownership-model.py`, under the names they have there (the four residual ones included, so that a change of the rule that closes or widens one is seen). They are there because the histories meet some of them seldom.
+  - `the_written_out_cases`: those of `docs/superpowers/acceptance/phase3-ownership-model.py` (24, and since S4 25), under the names they have there (the four residual ones included, so that a change of the rule that closes or widens one is seen). They are there because the histories meet some of them seldom.
   - `the_wrong_forms_are_found`: the model lists ten and says which case finds which. For the pull request each is put into the Rust once, by hand, in the reviewer's or the author's own worktree, and the case that fails is noted. (A mutation of a pure function; nothing of the isolation is touched.)
   - **The model is design evidence and no test of the program.** Nothing in `ws`, its tests or CI runs or reads it; the cases are written again in Rust, from section 6.5. The pull request and the evidence report these tests' results by themselves, and never add the model's numbers to them.
   - `the_record_holds_only_the_repositorys_rules`: in every history no text in the record is a rule that only the person had.
@@ -436,10 +437,11 @@ impl Record { /** What counts for a settings file with this digest (6.5's table 
 
 ```rust
 // settings.rs
-pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and the enforced layer, checked as 4.4 says
+pub struct Layers { pub seed: Json, pub enforced: Json, pub lists: rules::Lists }
+pub fn layers(repo: &Path) -> Result<Layers, String>;            // checked as 4.4 says
 // folder.rs
-pub enum Found { Nothing, File(Seen), Link, SomeoneElses, Other(&'static str) }
-pub struct Seen { …, pub extra: Option<Extra> /* what a replacement would lose */, pub linked: bool /* it has another name */ }
+pub const SOMEONE_ELSES: &str;                                   // `Found::Other` with exactly this word: another account's
+pub struct Seen { …, pub extra: Option<Extra> /* what a replacement would lose */, #[cfg(unix)] pub linked: bool /* it has another name */ }
 pub enum Extra { Streams, Label, Attributes, AccessList }
 // transaction.rs
 pub struct Places { pub repo: PathBuf, pub home: PathBuf, pub state: PathBuf }
@@ -669,7 +671,7 @@ Modify `crates/ws/tests/provision_settings.rs`, `provision_old.rs`, `scripts/che
 - [ ] **Step 3:** for each part over its prediction, and for each safeguard: what it protects against, and what leaving it out would mean. A recommendation for each: keep, simplify, or drop.
 - [ ] **Step 4:** present it to the owner. Stage 3.2a begins on their word.
 
-**The same review is due at once, wherever the count reaches 1,300** (section 12.2): during 3.1a, before its pull request is opened; during 3.2a, at that commit. Nothing further is written until the owner has answered.
+**The same review is due at once, wherever the count reaches 1,300** (section 12.2): during 3.1a, before its pull request is opened; during 3.2a, at that commit. Nothing further is written until the owner has answered. (Held on 2026-12-23. The next one is due where the count reaches 2,300.)
 
 ---
 

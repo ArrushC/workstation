@@ -148,7 +148,7 @@ struct World {
     ever: [BTreeSet<char>; 3],
     /// The misreadings that a residual case allows, for as long as they last.
     gap: BTreeMap<(usize, char, Kind), Case>,
-    /// What the file had when a run last finished.
+    /// What the file had when a run last finished, and what runs wrote into it since.
     last: [BTreeSet<char>; 3],
     /// An older record was put back, and no run has finished since.
     older: bool,
@@ -585,17 +585,16 @@ impl World {
             waits: Default::default(),
             state,
         };
-        let Some(entries) = self.now() else {
+        let Some(record) = self.record.as_deref().map(read) else {
             return ends(End::NotApplied, None);
         };
-        let salt = read(self.record.as_deref().unwrap()).salt;
+        let salt = record.salt;
         let mut edits = edits.into_iter();
         for _ in 0..3 {
+            // (What counts is worked out each time: nothing was written yet.)
+            let entries = self.now().unwrap();
             if self.state(&salt, &entries) != about {
-                // (The record stays: it is as if the person had edited without a run.)
-                self.judge_now(Event::Edit);
-                let now = self.now().unwrap();
-                let state = self.show(&salt, &now);
+                let state = self.show(&salt, &entries);
                 return ends(End::NotApplied, Some(state));
             }
             let decision = Some(Decision::Adopt);
@@ -612,7 +611,7 @@ impl World {
             if let Some(edit) = edits.next() {
                 let before = digest(&self.live, self.other);
                 self.edit(edit);
-                self.judge(Event::Edit, Some(&entries));
+                self.judge_now(Event::Edit);
                 if digest(&self.live, self.other) != before {
                     continue;
                 }
@@ -633,7 +632,6 @@ impl World {
                 state: Some(self.show(&salt, &new)),
             };
         }
-        self.judge_now(Event::Edit);
         ends(End::Changing, None)
     }
 
@@ -683,11 +681,11 @@ impl World {
                 }
             }
             let reach = self.reach(decision, &entries);
-            if let Some((_, about)) = about {
-                if self.shown.get(about).map(|shown| &shown[0]) != Some(&reach) {
-                    self.breaches
-                        .push("a decision is not about just what the person was shown for it");
-                }
+            if let Some((_, about)) = about
+                && self.shown.get(about).map(|shown| &shown[0]) != Some(&reach)
+            {
+                self.breaches
+                    .push("a decision is not about just what the person was shown for it");
             }
 
             let after = digest(&lists, self.other);
@@ -729,6 +727,9 @@ impl World {
                 }
                 self.truth = self.outcome(&lists, decision, &reach, true);
                 self.live = lists;
+                for (last, live) in self.last.iter_mut().zip(&self.live) {
+                    last.extend(live.iter().flatten());
+                }
                 if how.stop == 2 {
                     self.judge_now(event);
                     return ends(End::Stopped);
@@ -1244,11 +1245,30 @@ fn residual_1_ours_deleted_and_written_again() {
     w.right();
 }
 
-/// A stopped run's step stays pending over an adoption that does nothing, and meanwhile the
-/// person writes, byte for byte, what that run was about to write. (The model found it, seven
-/// times in 600,000 histories: it is the same as if there had been no adoption.)
+/// The same, where the runs that put X there and that found it to be ours were both stopped after
+/// the settings: no finished run has seen it gone. (The model found this one too.)
 #[test]
-fn residual_1_during_an_adoption_that_does_nothing() {
+fn residual_1_after_two_stopped_runs() {
+    let mut w = world("Y", "Y", "");
+    w.runs();
+    w.repository(ALLOW, Some("YX"));
+    w.stops(2);
+    w.repository(ALLOW, Some("YXZ"));
+    w.stops(2);
+    w.person(Edit::Delete(ALLOW, 'X'));
+    w.person(Edit::Add(ALLOW, 'X'));
+    w.repository(ALLOW, Some("YZ"));
+    assert_eq!(w.runs().end, End::Done);
+    assert_eq!(w.list(ALLOW), "YZ");
+    assert_eq!(w.met(Case::Again), 1);
+    w.right();
+}
+
+/// While an adoption runs, the person writes, byte for byte, what a run that was stopped was
+/// about to write: X counts as that run's, as it does without an adoption. What the decision is
+/// about, Y alone, is the same after it, and so it is applied. (The model found this one.)
+#[test]
+fn residual_1_while_an_adoption_runs() {
     let mut w = world("Y", "Y", "");
     w.runs();
     let asked = w.compare().unwrap();
@@ -1264,7 +1284,8 @@ fn residual_1_during_an_adoption_that_does_nothing() {
         edits: vec![Edit::Add(ALLOW, 'X')],
         ..How::default()
     });
-    assert_eq!(then.end, End::NotApplied);
+    assert_eq!(then.end, End::Done);
+    assert_eq!(letters(&w.entry().ours), "XY");
     assert_eq!(w.met(Case::Again), 1);
     w.repository(ALLOW, Some("Y"));
     assert_eq!(w.runs().end, End::Done);

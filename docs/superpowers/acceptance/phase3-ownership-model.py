@@ -112,7 +112,7 @@ class World:
         self.record, self.trace, self.salts = None, False, 0
         self.ever = {name: set(R[name] or ()) for name in LISTS}
         self.gap = {}                                       # misreadings that a residual case allows
-        self.last = {name: set() for name in LISTS}         # what the file had when a run last finished
+        self.last = {name: set() for name in LISTS}         # what the file had when a run last finished, and what runs wrote since
         self.older = False                                  # an older record was put back, and no run has finished since
         self.declared = {}                                  # what a person has said by a decision
         self.shown = {}                                     # state -> what a person was shown with it
@@ -281,6 +281,8 @@ class World:
                         self.breaches.append("a rule of the person's is removed")
             self.truth = self.outcome(lists, apply, reach, True)
             self.L = copy.deepcopy(lists)
+            for n in LISTS:
+                self.last[n] |= set(lists[n] or ())
             if stop == 2:
                 self.judge("a stop after the settings", self.now(), why)
                 return Result("stopped", {}, None)
@@ -314,8 +316,9 @@ class World:
         """An adoption (since 2026-12-23): one write, of the record. With another state or no record: nothing."""
         if self.record is None:
             return Result("not applied", {}, None)
-        salt, entries = self.record[0], counts(self.record, self.digest())
+        salt = self.record[0]
         for _ in range(3):
+            entries = counts(self.record, self.digest())    # each time: nothing was written yet
             if "unbound" not in FAULTS and state(salt, self.R, self.L, entries) != about:
                 return Result("not applied", {}, self.show(salt, entries))
             reach = self.reach(ADOPT, entries)
@@ -325,7 +328,7 @@ class World:
             if edits:
                 before = self.digest()
                 self.edit(*edits.pop(0))
-                self.judge("an edit during a run", entries, self.by_person)
+                self.judge("an edit during a run", self.now(), self.by_person)
                 if self.digest() != before:
                     continue
             new = {n: left[n][1] for n in LISTS}
@@ -590,6 +593,20 @@ def residual_1_ours_deleted_and_written_again():
     w.person("allow", "add", "X")
     w.repository("allow", "Y")
     return w.run().end == "done" and w.L["allow"] == ["Y"] and w.gaps[AGAIN] == 1
+
+
+@case()
+def residual_1_after_two_stopped_runs():
+    w = world("Y", "Y")
+    w.run()
+    w.repository("allow", "YX")
+    w.run(stop=2)
+    w.repository("allow", "YXZ")
+    w.run(stop=2)                                           # it found that X is ours
+    w.person("allow", "delete", "X")
+    w.person("allow", "add", "X")                           # and no finished run has seen it gone
+    w.repository("allow", "YZ")
+    return w.run().end == "done" and w.L["allow"] == ["Y", "Z"] and w.gaps[AGAIN] == 1
 
 
 @case()

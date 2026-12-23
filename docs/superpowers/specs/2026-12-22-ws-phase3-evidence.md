@@ -92,6 +92,15 @@ python3.14 -I docs/superpowers/acceptance/phase3-ownership-model.py histories <c
 
 The last two are why the cases are written out as well: histories meet `stale-ours` only once in 10,000. The command with the fault's name prints the shortest history of every kind of breach, with the state before each step.
 
+**Run again on 2026-12-23, with an adoption that changes no list** (the owner's decision before S4; the calculation had merged the list in the same step). The rule is the same; what the model's adoption does is one write, of the record. The numbers above are those of before.
+
+- 25 written-out cases, all right. The new one is `residual_1_after_two_stopped_runs`.
+- 600,000 histories (the same seeds): **none read wrongly**. A decision took effect in 180,013. Residual case 1 was met in 6,322, case 3 in 11,827, case 4 in 13,525.
+- The ten wrong forms, 60,000 histories each as above: `exact` 31,703, `subset` 11,124, `unbound` 4,095, `raw-base` 1,448, `unnamed` 981, `no-pending` 683, `lost-is-first` 455, `looked-once` 273, `stale-ours` 6, `adopt-instead` 0 (its case finds it).
+- On the way there the model reported 7 histories, and after a first correction 1. **Both were faults of its judge, and all eight are residual case 1.** In the seven, a person brings the file, byte for byte, to what a stopped run was about to write while an adoption runs. In the one, a rule was put there by a run that was stopped, found to be ours by another that was stopped, taken out, and written again by the person: the judge
+  remembered only what *finished* runs had left. Each is a case by itself now, in the Rust tests too.
+- One run of the 600,000 was worth nothing: its six parts began at the seeds 1 to 6 and so were the same 100,000 histories six times. It had found no fault. It was seen by the equal numbers, and the run with six separate ranges found the one above.
+
 **The earlier models were wrong too,** and it is worth knowing how:
 
 - All of the author's five began from lists that the old merge had written, so every rule in them was ours. Three had an excuse ready for a person's list that equals the repository's. So the owner's first point appeared as one of the things that cannot be known, not as a fault.
