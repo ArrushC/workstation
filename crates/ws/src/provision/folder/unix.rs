@@ -65,7 +65,10 @@ pub fn has_other_names(open: &File) -> io::Result<bool> {
 
 /// The open file given `mode`, if it has another.
 pub fn give(folder: &Folder, open: &File, mode: u32) -> io::Result<()> {
-    let has_it = || Ok::<_, io::Error>(is_dressed(folder, &read(open)?, &Found::Nothing, mode));
+    let has_it = || {
+        let lacks = lacks(folder, &read(open)?, &Found::Nothing, mode);
+        Ok::<_, io::Error>(lacks.is_none())
+    };
     if !has_it()? {
         dress(folder, open, &Found::Nothing, mode)?;
         if !has_it()? {
@@ -187,8 +190,8 @@ pub fn dress(_: &Folder, file: &File, _: &Found, mode: u32) -> io::Result<()> {
     file.set_permissions(PermissionsExt::from_mode(mode))
 }
 
-pub const NOT_DRESSED: &str = "a new file here does not keep the owner and the mode it has to \
-     have, or has another SELinux label than the one there is (`ls -Z` shows them)";
+/// How to see what a file has, which changes nothing.
+pub const SHOWN_BY: &str = "`ls -lZ` shows both";
 
 /// Whose an open file is, its mode, and its label.
 pub fn read(open: &File) -> io::Result<(Me, u32, Access)> {
@@ -196,15 +199,24 @@ pub fn read(open: &File) -> io::Result<(Me, u32, Access)> {
     Ok((meta.uid(), mode(&meta), access(open)?))
 }
 
-/// Whether the new file is the user's and has the mode asked for: a file system may keep
-/// neither, and say nothing. And whether it has the label of the one whose place it takes, but
-/// for `ws`'s own files in a private directory, which may have that directory's.
-pub fn is_dressed(folder: &Folder, now: &(Me, u32, Access), was: &Found, asked: u32) -> bool {
+/// What the new file has otherwise than it has to, as the end of a sentence. It is to be the
+/// user's and to have the mode asked for: a file system may keep neither, and say nothing. And it
+/// is to have the label of the one whose place it takes, but for `ws`'s own files in a private
+/// directory, which may have that directory's.
+pub fn lacks(
+    folder: &Folder,
+    new: &(Me, u32, Access),
+    was: &Found,
+    asked: u32,
+) -> Option<&'static str> {
     let is_labelled = match was {
-        Found::File(seen) => folder.private || seen.access == now.2,
+        Found::File(seen) => folder.private || seen.access == new.2,
         _ => true,
     };
-    (now.0, now.1) == (folder.me, asked) && is_labelled
+    if (new.0, new.1) != (folder.me, asked) {
+        return Some("does not keep the owner and the mode it has to have");
+    }
+    (!is_labelled).then_some("has another SELinux label than the one there")
 }
 
 /// The new file put in place in one step: a rename over what is there, or a link, which nothing

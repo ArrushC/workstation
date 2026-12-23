@@ -521,34 +521,46 @@ pub fn dress(folder: &Folder, open: &File, was: &Found, _: u32) -> io::Result<()
     write(open, seen.access.protected, &own)
 }
 
-pub const NOT_DRESSED: &str = "a new file here does not get the access list or the integrity \
-     label it has to have, or is \
-     not encrypted as the one there is (`icacls <file> /reset` gives that one the list its \
-     directory passes on, if what it has was inherited elsewhere; if it is the administrators', \
-     `icacls <file> /setowner <user>` makes it yours first)";
-
-pub fn is_dressed(folder: &Folder, now: &(String, Access), was: &Found, _: u32) -> bool {
+/// What the new file has otherwise than it has to, as the end of a sentence: than the one whose
+/// place it takes, or in a private directory than the user's alone. Why it has is not known here
+/// (a file that was moved, another owner, a fault of ours), so nobody is told to change anything.
+pub fn lacks(folder: &Folder, new: &(String, Access), was: &Found, _: u32) -> Option<&'static str> {
+    let now = &new.1;
     let seen = match was {
         Found::File(seen) => Some(&seen.access),
         _ => None,
     };
     // (In a directory that is encrypted, the new one is.)
-    if seen.is_some_and(|seen| seen.encrypted) && !now.1.encrypted {
-        return false;
+    if seen.is_some_and(|seen| seen.encrypted) && !now.encrypted {
+        return Some("is not encrypted, and the one there is");
     }
-    let parts = |access: &Access| {
-        (
-            access.protected,
-            access.entries.clone(),
-            access.label.clone(),
-        )
+    if folder.private {
+        return (!folder.me.alone(new)).then_some("is not yours alone");
+    }
+    let seen = seen?;
+    let own = |access: &Access| {
+        let own = access.each().filter(|entry| !is_inherited(entry));
+        own.map(str::to_owned).collect::<Vec<_>>()
     };
-    let same = |seen: &Access| parts(seen) == parts(&now.1);
-    match folder.private {
-        true => folder.me.alone(now),
-        false => seen.is_none_or(same),
+    if seen.protected && !now.protected {
+        Some("inherits its directory's permissions, and the one there does not")
+    } else if seen.protected != now.protected {
+        Some("does not inherit its directory's permissions, and the one there does")
+    } else if own(seen) != own(now) {
+        Some("does not get the permissions that were given to the one there itself")
+    } else if seen.entries != now.entries {
+        Some("does not inherit the same permissions as the one there has inherited")
+    } else if seen.label != now.label {
+        Some("does not get the integrity label that the one there has")
+    } else {
+        None
     }
 }
+
+/// How to see what a file has, which changes nothing.
+pub const SHOWN_BY: &str = "`icacls` shows the permissions of a file and those that its \
+     directory passes on, and in PowerShell `(Get-Acl <file>).Owner` whose it is; if they are as \
+     they should be, the fault is in ws";
 
 /// The new file put in place in one step, through its handle.
 pub fn place(folder: &Folder, open: &File, _: &str, name: &str, over: bool) -> io::Result<()> {
@@ -759,6 +771,77 @@ mod tests {
             "{wrong:?}, with the label and without:\n{said}"
         );
         drop((folder, made));
+        assert!(scratch.remove().complete());
+    }
+
+    /// Each thing that can differ, by itself: it stops the replacement and is named, in words
+    /// that tell nobody to change anything.
+    #[test]
+    fn what_a_new_file_lacks_is_named() {
+        let scratch = owned::OwnedDir::make("ws-folder-lacks-").unwrap();
+        let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        std::fs::write(scratch.path().join("file"), "old").unwrap();
+        let list = |text: &str, label: &str, encrypted| Access {
+            label: label.to_owned(),
+            encrypted,
+            ..parse(text).unwrap().1
+        };
+        let plain = "O:SYD:AI(A;;FR;;;WD)(A;ID;FA;;;SY)";
+        let same = || list(plain, "(ML;ID;NW;;;LW)", false);
+        let cases = [
+            (list(plain, "(ML;ID;NW;;;LW)", true), "encrypted"),
+            (
+                list(&plain.replace("AI", "PAI"), "(ML;ID;NW;;;LW)", false),
+                "and the one there does not",
+            ),
+            (
+                list(&plain.replace("FR", "FA"), "(ML;ID;NW;;;LW)", false),
+                "given to the one there itself",
+            ),
+            (
+                list(&plain.replace("SY)", "BA)"), "(ML;ID;NW;;;LW)", false),
+                "has inherited",
+            ),
+            // (The same entries in another order let others in, where one of them refuses.)
+            (
+                list(
+                    "O:SYD:AI(A;ID;FA;;;SY)(A;;FR;;;WD)",
+                    "(ML;ID;NW;;;LW)",
+                    false,
+                ),
+                "has inherited",
+            ),
+            (list(plain, "", false), "integrity label"),
+        ];
+        let mut lacks = |private, was: Access, now: Access| {
+            folder.private = private;
+            let Found::File(mut seen) = folder.look("file", 100).unwrap() else {
+                panic!("no file");
+            };
+            seen.access = was;
+            lacks(&folder, &("SY".to_owned(), now), &Found::File(seen), 0)
+        };
+        assert_eq!(lacks(false, same(), same()), None);
+        for (was, named) in cases {
+            let is_encrypted = was.encrypted;
+            let said = lacks(false, was, same()).expect(named);
+            assert!(said.contains(named), "{named}: {said}");
+            // (In a private directory only these two count: it is not to be as it was.)
+            let alone = || list("O:SYD:P(A;;FA;;;SY)", "", false);
+            let was = list(plain, "", is_encrypted);
+            assert_eq!(lacks(true, was, alone()).is_some(), is_encrypted, "{named}");
+        }
+        let cut_off = list(&plain.replace("AI", "PAI"), "(ML;ID;NW;;;LW)", false);
+        assert!(
+            lacks(false, same(), cut_off)
+                .unwrap()
+                .contains("does not inherit its")
+        );
+        assert!(lacks(true, same(), same()).unwrap().contains("yours alone"));
+        for change in ["/reset", "/setowner", "/grant", "takeown"] {
+            assert!(!SHOWN_BY.contains(change));
+        }
+        drop(folder);
         assert!(scratch.remove().complete());
     }
 

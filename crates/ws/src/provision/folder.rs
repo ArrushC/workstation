@@ -368,11 +368,11 @@ impl Folder {
             return Ok(Put::Stopped(why));
         }
         let dressed = system::read(&new.file)?;
-        if !system::is_dressed(self, &dressed, was, mode) {
+        if let Some(what) = system::lacks(self, &dressed, was, mode) {
             return Err(io::Error::other(format!(
-                "{} was not written: {}",
+                "{} was not written: a new file in its place {what} ({})",
                 shown.display(),
-                system::NOT_DRESSED
+                system::SHOWN_BY
             )));
         }
         new.file.write_all(bytes)?;
