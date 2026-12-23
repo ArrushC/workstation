@@ -6,8 +6,12 @@
 //! cannot have it, or where it would not be encrypted as that one is. Every new file's owner is
 //! the user. (A file that another program made in an elevated prompt can be the administrators':
 //! then an entry that the directory passes on to each file's owner names another in it, and it
-//! cannot be replaced.) Its creation time, its attributes (hidden, say), its other streams, and
-//! what an administrator put on it beside the list (a label, an audit) are those of a new file.
+//! cannot be replaced.) Its creation time and its attributes (hidden, say) are those of a new
+//! file. What it would have lost is told before (`extra`).
+//!
+//! **What is not looked for.** Audit entries: to read them takes a privilege, and none is asked
+//! for. Resource attributes and central policies, which a domain gives. And NTFS's extended
+//! attributes, which WSL and Windows' own code integrity use. A new file has none of them.
 //!
 //! **What lasts.** A new file's content is flushed (`FlushFileBuffers`) before the step that puts
 //! it in place, and that step is made through a handle opened to write through, for which it is
@@ -24,7 +28,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, LocalFree};
+use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, GENERIC_READ, GENERIC_WRITE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
@@ -32,16 +36,16 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES,
-    TokenUser, UNPROTECTED_DACL_SECURITY_INFORMATION,
+    LABEL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    SECURITY_ATTRIBUTES, TokenUser, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_ENCRYPTED, FILE_FLAG_WRITE_THROUGH,
-    READ_CONTROL, WRITE_DAC,
+    FileStreamInfo, GetFileInformationByHandleEx, READ_CONTROL, WRITE_DAC,
 };
 use windows_sys::Win32::System::SystemServices::MAXIMUM_ALLOWED;
 
-use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
+use super::{Extra, Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
 use crate::core::owned::{self, Held, Identity, windows as file};
 
 /// What an ordinary file has none of.
@@ -113,37 +117,56 @@ fn descriptor(text: &str) -> io::Result<Local> {
 }
 
 /// Who may do what with a file: whether its list is cut off from its directory's, and the
-/// entries, as Windows writes them. And whether it is encrypted for its user on the disk.
+/// entries, as Windows writes them; the same of its integrity label. And whether it is encrypted
+/// for its user on the disk.
 #[derive(PartialEq)]
 pub struct Access {
     protected: bool,
     entries: String,
+    label: String,
     encrypted: bool,
 }
 
 impl Access {
-    /// The entries, without their parentheses. (One with parentheses inside, a condition, is
-    /// taken apart wrongly: then nothing that is made of the parts equals the list.)
     fn each(&self) -> impl Iterator<Item = &str> {
-        let entries = self.entries.trim_start_matches('(').trim_end_matches(')');
-        entries.split(")(").filter(|entry| !entry.is_empty())
+        each(&self.entries)
     }
 }
 
-/// The owner and the list of a descriptor. One that has no list lets everybody do everything,
-/// and is an error here.
+/// The entries, without their parentheses. (One with parentheses inside, a condition, is taken
+/// apart wrongly: then nothing that is made of the parts equals the list.)
+fn each(entries: &str) -> impl Iterator<Item = &str> {
+    let entries = entries.trim_start_matches('(').trim_end_matches(')');
+    entries.split(")(").filter(|entry| !entry.is_empty())
+}
+
+/// Whether an entry comes from the directory.
+fn is_inherited(entry: &str) -> bool {
+    let flags = entry.split(';').nth(1);
+    flags.is_some_and(|flags| flags.contains("ID"))
+}
+
+/// The owner, the list and the label of a descriptor. One that has no list lets everybody do
+/// everything, and is an error here.
 fn parts(descriptor: &Local) -> io::Result<(String, Access)> {
-    // SAFETY: a valid descriptor, and a pointer the call fills.
-    let text = Local::from(|text| unsafe {
-        ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            descriptor.0,
-            SDDL_REVISION_1,
-            OWNER_AND_LIST,
-            text.cast(),
-            null_mut(),
-        )
-    })?;
-    parse(&text.text()).ok_or_else(|| io::Error::other("it has no access list"))
+    let text = |what| {
+        // SAFETY: a valid descriptor, and a pointer the call fills.
+        let text = Local::from(|text| unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor.0,
+                SDDL_REVISION_1,
+                what,
+                text.cast(),
+                null_mut(),
+            )
+        });
+        text.map(|text| text.text())
+    };
+    let (owner, mut access) =
+        parse(&text(OWNER_AND_LIST)?).ok_or_else(|| io::Error::other("it has no access list"))?;
+    let label = text(LABEL_SECURITY_INFORMATION)?;
+    access.label = label.find('(').map_or("", |at| &label[at..]).to_owned();
+    Ok((owner, access))
 }
 
 /// `O:<owner>D:<flags><entries>`.
@@ -153,6 +176,7 @@ fn parse(text: &str) -> Option<(String, Access)> {
     let access = Access {
         protected: flags.contains('P'),
         entries: entries.to_owned(),
+        label: String::new(),
         encrypted: false,
     };
     (!flags.contains("NO_ACCESS_CONTROL")).then(|| (owner.to_owned(), access))
@@ -166,7 +190,7 @@ pub fn read(open: &File) -> io::Result<(String, Access)> {
         GetSecurityInfo(
             open.as_raw_handle().cast(),
             SE_FILE_OBJECT,
-            OWNER_AND_LIST,
+            OWNER_AND_LIST | LABEL_SECURITY_INFORMATION,
             null_mut(),
             null_mut(),
             null_mut(),
@@ -412,6 +436,30 @@ pub fn access(open: &File) -> io::Result<Access> {
     read(open).map(|(_, access)| access)
 }
 
+/// What a new file in the place of this one would not have.
+pub fn extra(_: &Folder, open: &File, access: &Access) -> io::Result<Option<Extra>> {
+    if !each(&access.label).all(is_inherited) {
+        return Ok(Some(Extra::Label));
+    }
+    // `FILE_STREAM_INFO`: how far behind it the next one is, its name's length, its size twice,
+    // and its name. The first is the content itself, which there is room for, and no more.
+    let mut first = [0u64; 8];
+    // SAFETY: a handle held open, and a buffer of the length said.
+    let asked = worked(unsafe {
+        GetFileInformationByHandleEx(
+            open.as_raw_handle().cast(),
+            FileStreamInfo,
+            first.as_mut_ptr().cast(),
+            size_of_val(&first) as u32,
+        )
+    });
+    let has_another = match asked {
+        Err(error) if error.raw_os_error() == Some(ERROR_MORE_DATA as i32) => true,
+        asked => asked.map(|()| first[0] as u32 != 0)?,
+    };
+    Ok(has_another.then_some(Extra::Streams))
+}
+
 /// A new file, to be written and read again, which has what its directory passes on. One that is
 /// to take the place of another is private until it has that one's list: what a program may do
 /// with a file is settled when it opens it, so nobody else may before.
@@ -460,21 +508,13 @@ pub fn dress(folder: &Folder, open: &File, was: &Found, _: u32) -> io::Result<()
     if folder.private {
         return Ok(());
     }
-    let own: String = seen
-        .access
-        .each()
-        .filter(|entry| {
-            !entry
-                .split(';')
-                .nth(1)
-                .is_some_and(|flags| flags.contains("ID"))
-        })
-        .map(|entry| format!("({entry})"))
-        .collect();
+    let own = seen.access.each().filter(|entry| !is_inherited(entry));
+    let own: String = own.map(|entry| format!("({entry})")).collect();
     write(open, seen.access.protected, &own)
 }
 
-pub const NOT_DRESSED: &str = "a new file here does not get the access list it has to have, or is \
+pub const NOT_DRESSED: &str = "a new file here does not get the access list or the integrity \
+     label it has to have, or is \
      not encrypted as the one there is (`icacls <file> /reset` gives that one the list its \
      directory passes on, if what it has was inherited elsewhere; if it is the administrators', \
      `icacls <file> /setowner <user>` makes it yours first)";
@@ -488,7 +528,14 @@ pub fn is_dressed(folder: &Folder, now: &(String, Access), was: &Found, _: u32) 
     if seen.is_some_and(|seen| seen.encrypted) && !now.1.encrypted {
         return false;
     }
-    let same = |seen: &Access| (seen.protected, &seen.entries) == (now.1.protected, &now.1.entries);
+    let parts = |access: &Access| {
+        (
+            access.protected,
+            access.entries.clone(),
+            access.label.clone(),
+        )
+    };
+    let same = |seen: &Access| parts(seen) == parts(&now.1);
     match folder.private {
         true => folder.me.alone(now),
         false => seen.is_none_or(same),
@@ -584,6 +631,20 @@ mod tests {
         let protected = |text: &str| parse(text).unwrap().1.protected;
         assert!(protected("O:SYD:PAI(A;;FA;;;SY)") && protected("O:SYD:P"));
         assert!(!protected("O:SYD:AI(A;;FA;;;SY)") && !protected("O:SYD:(A;;FA;;;SY)"));
+    }
+
+    /// A label that a directory passes on is an ordinary one; one of the file's own is not.
+    #[test]
+    fn an_entry_says_whether_it_was_inherited() {
+        for (label, own) in [
+            ("", false),
+            ("(ML;ID;NW;;;LW)", false),
+            ("(ML;OICIID;NW;;;LW)", false),
+            ("(ML;;NW;;;LW)", true),
+            ("(ML;OICI;NW;;;ME)", true),
+        ] {
+            assert_eq!(!each(label).all(is_inherited), own, "{label}");
+        }
     }
 
     /// The file that is there has a list that cannot be given to the new one.

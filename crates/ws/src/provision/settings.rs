@@ -1,8 +1,102 @@
 //! Claude Code's settings, `~/.claude/settings.json`: the person's file, with the repository's
 //! two layers put into it (the phase 3 design, section 6).
 
-use super::rules::LISTS;
+use std::path::Path;
+
+use super::rules::{self, LISTS, Lists};
 use crate::core::json::{self, Json};
+
+/// The repository's two layers, of a shape that `merge` can take.
+pub struct Layers {
+    pub seed: Json,
+    pub enforced: Json,
+    /// The permission lists of the enforced one.
+    pub lists: Lists,
+}
+
+/// The layers in this checkout. An error names the file and the place: a layer of another shape
+/// could take something of the person's away, or never come to rest (the design's 4.4), so none
+/// of those reaches the merge.
+pub fn layers(repo: &Path) -> Result<Layers, String> {
+    let read = |file: &str| {
+        let path = repo.join("dotfiles/claude").join(file);
+        let said = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
+        let text = std::fs::read_to_string(&path).map_err(|error| said(&error))?;
+        json::read_private(&text).map_err(|fault| said(&fault))
+    };
+    Layers::new(read(SEED)?, read(ENFORCED)?)
+}
+
+const SEED: &str = "settings.seed.json";
+const ENFORCED: &str = "settings.enforced.json";
+
+impl Layers {
+    pub fn new(seed: Json, enforced: Json) -> Result<Layers, String> {
+        for (layer, file) in [(&seed, SEED), (&enforced, ENFORCED)] {
+            if !is_object(layer) {
+                return Err(format!("{file} is not an object"));
+            }
+            for name in ["permissions", "hooks"] {
+                if layer.get(name).is_some_and(|value| !is_object(value)) {
+                    return Err(format!("{file}: `{name}` is not an object"));
+                }
+            }
+        }
+        for (name, value) in members(&enforced) {
+            if has_null(value) {
+                return Err(format!("{ENFORCED}: there is a null in `{name}`"));
+            }
+            if is_object(value) && seed.get(name).is_some_and(is_object) {
+                let both = format!("`{name}` is an object there and in {ENFORCED}");
+                return Err(format!("{SEED}: {both}, and only one of them can have it"));
+            }
+        }
+        for (event, groups) in enforced.get("hooks").map_or(&[][..], members) {
+            let is_sound = |group: &Json| match group.get("hooks") {
+                Some(Json::Array(hooks)) => !hooks.is_empty() && hooks.iter().all(is_ours),
+                _ => false,
+            };
+            if !matches!(groups, Json::Array(groups) if groups.iter().all(is_sound)) {
+                return Err(format!(
+                    "{ENFORCED}: `hooks.{event}` is not a list of groups that each have hooks, \
+                     all of them running a file in ~/.claude/hooks/ or ~/.claude/notify.sh"
+                ));
+            }
+        }
+        let mut lists = Lists::default();
+        let named = rules::lists(enforced.get("permissions"));
+        for ((list, named), name) in lists.iter_mut().zip(named).zip(LISTS) {
+            if named.is_some() {
+                let why = || format!("{ENFORCED}: `permissions.{name}` is not a list of texts");
+                *list = Some(rules::texts(named).ok_or_else(why)?);
+            }
+        }
+        Ok(Layers {
+            seed,
+            enforced,
+            lists,
+        })
+    }
+}
+
+fn is_object(value: &Json) -> bool {
+    matches!(value, Json::Object(_))
+}
+
+fn members(value: &Json) -> &[(String, Json)] {
+    match value {
+        Json::Object(members) => members,
+        _ => &[],
+    }
+}
+
+fn has_null(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::Array(items) => items.iter().any(has_null),
+        value => members(value).iter().any(|(_, value)| has_null(value)),
+    }
+}
 
 /// `seed`, then `live`, then `enforced`, later ones winning (6.1): objects are merged member by
 /// member, an array is one value. The order is the live file's; what it did not have comes at

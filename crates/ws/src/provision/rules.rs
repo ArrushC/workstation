@@ -184,7 +184,7 @@ pub fn settle(
 }
 
 /// The rules of the file's list; `None` for what is there and no list of texts.
-fn texts(live: Option<&Json>) -> Option<Vec<Rule>> {
+pub(super) fn texts(live: Option<&Json>) -> Option<Vec<Rule>> {
     match live {
         None => Some(Vec::new()),
         Some(Json::Array(items)) => items

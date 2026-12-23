@@ -56,7 +56,8 @@ use unix as system;
 use windows as system;
 
 const LINKED: &str = "it has another name (a hard link), which would change with it";
-const SOMEONE_ELSES: &str = "belongs to another user";
+/// What `Found::Other` and an error say of what is another account's, and of nothing else.
+pub const SOMEONE_ELSES: &str = "belongs to another user";
 const NOT_ORDINARY: &str = "is not an ordinary file";
 
 /// How long a file that another program holds (a scanner, on Windows) is waited for.
@@ -105,8 +106,27 @@ pub struct Seen {
     /// (0 on Windows.)
     pub mode: u32,
     pub read_only: bool,
+    /// It has another name, a hard link, which changes with it where it is not replaced.
+    #[cfg(unix)]
+    pub linked: bool,
+    /// What a new file in its place would not have. (`replace` does not ask: the caller does.)
+    pub extra: Option<Extra>,
     pub known: Known,
     access: system::Access,
+}
+
+/// What another program or a person has put on a file beside its content, and a new one does not
+/// get from its directory. Only its kind is told, never its name or what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra {
+    /// Windows: a named data stream, such as the mark of a download (`Zone.Identifier`).
+    Streams,
+    /// Windows: an integrity label of the file's own.
+    Label,
+    /// Unix: an extended attribute of the user's (`user.*`).
+    Attributes,
+    /// Unix: an entry for a user or a group by name in its access list.
+    AccessList,
 }
 
 /// What has a name in a directory. `Other` says what it is, as the end of a sentence.
@@ -289,12 +309,16 @@ impl Folder {
             return Ok(Found::Other("is too large"));
         }
         let meta = file.metadata()?;
+        let access = system::access(&file)?;
         Ok(Found::File(Seen {
             bytes,
             mode: system::mode(&meta),
             read_only: meta.permissions().readonly(),
+            #[cfg(unix)]
+            linked: system::has_other_names(&file)?,
+            extra: system::extra(self, &file, &access)?,
             known: Known::of(&file)?,
-            access: system::access(&file)?,
+            access,
         }))
     }
 
@@ -427,7 +451,8 @@ impl Folder {
 
     /// The file that was seen given another mode, through the open file and if it is still what
     /// is there; nothing is written, and it stays the same file. What is done to a file is done
-    /// to all its names: one that has others gives way to a new file with the same bytes.
+    /// to all its names: one that was seen with others gives way to a new file with the same
+    /// bytes, and one that got another since is `Changed`.
     ///
     /// `at` is called as in `replace`, but without a name and not at `Made`; for a file with
     /// other names then again by that. What another program does to the file between the last look
@@ -493,10 +518,14 @@ impl Folder {
         system::remove(self, name.as_ref())
     }
 
-    /// Whether the path still leads to the directory held, and `name` in it to that file.
-    pub fn still_leads_to(&self, name: &str, file: &Known) -> bool {
+    /// Whether the path still leads to the directory held.
+    pub fn is_in_place(&self) -> bool {
         owned::identity(&self.path).ok() == Some(self.held.identity)
-            && self.is_there(name, file.identity).unwrap_or(false)
+    }
+
+    /// Whether it does, and `name` in it to that file.
+    pub fn still_leads_to(&self, name: &str, file: &Known) -> bool {
+        self.is_in_place() && self.is_there(name, file.identity).unwrap_or(false)
     }
 
     fn is_there(&self, name: &str, file: Identity) -> io::Result<bool> {

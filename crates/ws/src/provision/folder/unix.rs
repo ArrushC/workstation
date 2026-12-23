@@ -1,21 +1,26 @@
 //! What `folder` asks of a Unix system: everything relative to the held descriptor, no link
-//! followed. Who may read a file is its owner and its mode.
+//! followed. Who may read a file is its owner and its mode, the entries for others in its access
+//! list, which count only as far as the mode lets them, and with SELinux its label.
+//!
+//! **What is not looked for.** `trusted.*`, which only root is shown, and what else the system
+//! keeps in `security.*`, such as a hash of its own: a file that replaces another has what the
+//! system gives it.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{CStr, OsStr, OsString, c_void};
 use std::fs::{File, Metadata};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
-use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
+use super::{Extra, Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
 use crate::core::fs;
 use crate::core::owned::{self, Identity, unix_walk as walk};
 
 /// The user everything here must belong to.
 pub type Me = libc::uid_t;
-/// (The mode says it.)
-pub type Access = ();
+/// The SELinux label, as far as it says who may use the file; `None` where there is none.
+pub type Access = Option<String>;
 
 pub fn me() -> io::Result<Me> {
     // SAFETY: `geteuid` cannot fail.
@@ -105,8 +110,59 @@ pub fn mode(meta: &Metadata) -> u32 {
     meta.mode() & 0o7777
 }
 
-pub fn access(_: &File) -> io::Result<Access> {
-    Ok(())
+pub fn access(open: &File) -> io::Result<Access> {
+    attribute(open, c"security.selinux").map(|label| kept_of_label(&label))
+}
+
+/// Of `user:role:type:level` the type and the level. The first two say who made the file, and
+/// differ between a shell and a service of the same person's.
+fn kept_of_label(label: &[u8]) -> Access {
+    let label = String::from_utf8_lossy(label);
+    let kept = label.trim_end_matches('\0').splitn(3, ':').nth(2);
+    kept.map(str::to_owned)
+}
+
+/// What a new file in the place of this one would not have.
+pub fn extra(folder: &Folder, open: &File, _: &Access) -> io::Result<Option<Extra>> {
+    // SAFETY: a descriptor held open, and a buffer of the length said.
+    let names =
+        answer(|to, length| unsafe { libc::flistxattr(open.as_raw_fd(), to.cast(), length) })?;
+    let mut names = names.split(|byte| *byte == 0);
+    if names.any(|name| name.starts_with(b"user.")) {
+        return Ok(Some(Extra::Attributes));
+    }
+    let own = attribute(open, c"system.posix_acl_access")?;
+    let passed_on = attribute(&folder.held.dir, c"system.posix_acl_default")?;
+    let is_passed_on = |entry: &[u8]| by_name(&passed_on).any(|other| other == entry);
+    Ok((!by_name(&own).all(is_passed_on)).then_some(Extra::AccessList))
+}
+
+/// The entries of an access list for a user (2) or a group (8) by name. (A version of four bytes,
+/// then eight for each entry: its kind, its rights, and whose it is; little-endian.)
+fn by_name(list: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let entries = list.get(4..).unwrap_or_default().chunks(8);
+    entries.filter(|entry| matches!(entry[0], 2 | 8))
+}
+
+/// An attribute of an open file or directory; empty where it has none of the name.
+fn attribute(open: &impl AsRawFd, name: &CStr) -> io::Result<Vec<u8>> {
+    // SAFETY: a descriptor held open, a NUL-terminated name, and a buffer of the length said.
+    answer(|to, length| unsafe { libc::fgetxattr(open.as_raw_fd(), name.as_ptr(), to, length) })
+}
+
+/// What a call writes that returns the length of it. (Linux has no list or value that is longer.)
+fn answer(call: impl FnOnce(*mut c_void, usize) -> isize) -> io::Result<Vec<u8>> {
+    let mut bytes = vec![0; 1 << 16];
+    let Ok(length) = usize::try_from(call(bytes.as_mut_ptr().cast(), bytes.len())) else {
+        let error = io::Error::last_os_error();
+        // (No such attribute, or a file system that has none.)
+        return match error.raw_os_error() {
+            Some(libc::ENODATA | libc::ENOTSUP) => Ok(Vec::new()),
+            _ => Err(error),
+        };
+    };
+    bytes.truncate(length);
+    Ok(bytes)
 }
 
 /// A new file, to be written and read again: the user's alone, whatever takes its place.
@@ -119,17 +175,24 @@ pub fn dress(_: &Folder, file: &File, _: &Found, mode: u32) -> io::Result<()> {
     file.set_permissions(PermissionsExt::from_mode(mode))
 }
 
-pub const NOT_DRESSED: &str = "a new file here does not keep the owner and the mode it has to have";
+pub const NOT_DRESSED: &str = "a new file here does not keep the owner and the mode it has to \
+     have, or has another SELinux label than the one there is (`ls -Z` shows them)";
 
-/// Whose an open file is, and its mode.
-pub fn read(open: &File) -> io::Result<(Me, u32)> {
-    open.metadata().map(|meta| (meta.uid(), mode(&meta)))
+/// Whose an open file is, its mode, and its label.
+pub fn read(open: &File) -> io::Result<(Me, u32, Access)> {
+    let meta = open.metadata()?;
+    Ok((meta.uid(), mode(&meta), access(open)?))
 }
 
 /// Whether the new file is the user's and has the mode asked for: a file system may keep
-/// neither, and say nothing.
-pub fn is_dressed(folder: &Folder, now: &(Me, u32), _: &Found, asked: u32) -> bool {
-    *now == (folder.me, asked)
+/// neither, and say nothing. And whether it has the label of the one whose place it takes, but
+/// for `ws`'s own files in a private directory, which may have that directory's.
+pub fn is_dressed(folder: &Folder, now: &(Me, u32, Access), was: &Found, asked: u32) -> bool {
+    let is_labelled = match was {
+        Found::File(seen) => folder.private || seen.access == now.2,
+        _ => true,
+    };
+    (now.0, now.1) == (folder.me, asked) && is_labelled
 }
 
 /// The new file put in place in one step: a rename over what is there, or a link, which nothing
@@ -188,4 +251,76 @@ pub fn remove(folder: &Folder, name: &OsStr) -> io::Result<bool> {
         walk::unlink_at(dir, name, false)?;
     }
     Ok(ordinary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Put, Stage};
+    use super::*;
+    use crate::core::owned::OwnedDir;
+
+    /// The user and the role say who made a file; the type and the level, who may use it.
+    #[test]
+    fn a_label_is_compared_by_type_and_level() {
+        let kept = |text: &str| kept_of_label(text.as_bytes());
+        let ordinary = kept("unconfined_u:object_r:user_home_t:s0\0");
+        assert_eq!(ordinary.as_deref(), Some("user_home_t:s0"));
+        assert_eq!(kept("system_u:object_r:user_home_t:s0\0"), ordinary);
+        assert_eq!(kept("unconfined_u:object_r:user_home_t:s0"), ordinary);
+        for other in [
+            "unconfined_u:object_r:user_tmp_t:s0\0",
+            "unconfined_u:object_r:user_home_t:s0:c1,c2\0",
+            "",
+        ] {
+            assert_ne!(kept(other), ordinary, "{other}");
+        }
+    }
+
+    /// (None of the systems that the tests run on has SELinux on, so an attribute that anybody
+    /// may write stands in for the label.)
+    #[test]
+    fn a_file_with_another_label_is_not_replaced() {
+        let scratch = OwnedDir::make("ws-folder-label-").unwrap();
+        let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let path = scratch.path().join("file");
+        std::fs::write(&path, "old").unwrap();
+        let open = File::open(&path).unwrap();
+        assert_eq!(attribute(&open, c"user.label").unwrap(), b"");
+        // SAFETY: a descriptor held open, a NUL-terminated name, a value of the length said.
+        let failed = unsafe {
+            let label = b"u:r:other_t:s0\0";
+            libc::fsetxattr(
+                open.as_raw_fd(),
+                c"user.label".as_ptr(),
+                label.as_ptr().cast(),
+                label.len(),
+                0,
+            )
+        };
+        assert_eq!(failed, 0, "{}", io::Error::last_os_error());
+        let label = kept_of_label(&attribute(&open, c"user.label").unwrap());
+        assert_eq!(label.as_deref(), Some("other_t:s0"));
+        // In a private directory all files are `ws`'s own, and may take the directory's label.
+        for private in [false, true] {
+            folder.private = private;
+            let Found::File(mut was) = folder.look("file", 100).unwrap() else {
+                panic!("no file");
+            };
+            was.access = label.clone();
+            let answer =
+                folder.replace("file", &Found::File(was), b"new", 0o600, &mut |stage, _| {
+                    assert!(private || stage == Stage::Made, "it was written");
+                    Ok(())
+                });
+            match answer {
+                Err(error) => assert!(!private && error.to_string().contains("SELinux"), "{error}"),
+                // (Here it differs from what is there: the case has made it up.)
+                Ok(put) => assert!(private && matches!(put, Put::Changed), "{put:?}"),
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), b"old");
+            assert_eq!(folder.names().unwrap(), ["file"]);
+        }
+        drop(folder);
+        assert!(scratch.remove().complete());
+    }
 }
