@@ -576,9 +576,73 @@ impl World {
         self.record = Some(bytes);
     }
 
+    /// `--adopt-rules`: the record alone is written, once, and nothing is merged. With another
+    /// state, or without a record that could have one, nothing is written at all. (`how`'s stops,
+    /// and what it does to a directory or a record, lie between writes that are not made here.)
+    fn adopt(&mut self, about: &str, edits: Vec<Edit>) -> Outcome {
+        let ends = |end, state| Outcome {
+            end,
+            waits: Default::default(),
+            state,
+        };
+        let Some(entries) = self.now() else {
+            return ends(End::NotApplied, None);
+        };
+        let salt = read(self.record.as_deref().unwrap()).salt;
+        let mut edits = edits.into_iter();
+        for _ in 0..3 {
+            if self.state(&salt, &entries) != about {
+                // (The record stays: it is as if the person had edited without a run.)
+                self.judge_now(Event::Edit);
+                let now = self.now().unwrap();
+                let state = self.show(&salt, &now);
+                return ends(End::NotApplied, Some(state));
+            }
+            let decision = Some(Decision::Adopt);
+            let reach = self.reach(decision, &entries);
+            if self.shown.get(about).map(|shown| &shown[1]) != Some(&reach) {
+                self.breaches
+                    .push("a decision is not about just what the person was shown for it");
+            }
+            let left: [_; 3] = std::array::from_fn(|n| {
+                settled(&self.repo[n], &self.live[n], &entries[n], decision)
+            });
+            let lists = left.each_ref().map(|list| list.0.clone());
+            assert_eq!(lists, self.live, "an adoption changes a list");
+            if let Some(edit) = edits.next() {
+                let before = digest(&self.live, self.other);
+                self.edit(edit);
+                self.judge(Event::Edit, Some(&entries));
+                if digest(&self.live, self.other) != before {
+                    continue;
+                }
+            }
+            let new = left.each_ref().map(|list| list.1.clone());
+            self.truth = self.outcome(&lists, decision, &reach, true);
+            self.write(salt, &new, None);
+            self.judge(Event::Run { first: false }, Some(&new));
+            self.remembered(&new);
+            let waits = left.map(|list| list.2);
+            let end = match waits.iter().all(BTreeSet::is_empty) {
+                true => End::Done,
+                false => End::Waits,
+            };
+            return Outcome {
+                end,
+                waits: waits.map(String::from_iter),
+                state: Some(self.show(&salt, &new)),
+            };
+        }
+        self.judge_now(Event::Edit);
+        ends(End::Changing, None)
+    }
+
     fn run(&mut self, how: How) -> Outcome {
         self.snap();
         self.dropped.clear();
+        if let Some((Decision::Adopt, about)) = &how.decision {
+            return self.adopt(about, how.edits);
+        }
         let first = self.record.is_none() && !self.trace;
         let event = Event::Run { first };
         let (salt, entries) = match self.record.as_deref().map(read) {
@@ -613,16 +677,14 @@ impl World {
                     .iter()
                     .flatten()
                     .any(|x| has(&new[n].ours, *x) && !has(&entries[n].ours, *x));
-                if claims && decision != Some(Decision::Adopt) {
+                if claims {
                     self.breaches
                         .push("an ordinary run claims a rule that was there");
                 }
             }
             let reach = self.reach(decision, &entries);
-            if let Some((decision, about)) = about {
-                let shown = self.shown.get(about);
-                let shown = shown.map(|shown| &shown[usize::from(*decision == Decision::Adopt)]);
-                if shown != Some(&reach) {
+            if let Some((_, about)) = about {
+                if self.shown.get(about).map(|shown| &shown[0]) != Some(&reach) {
                     self.breaches
                         .push("a decision is not about just what the person was shown for it");
                 }
@@ -705,7 +767,29 @@ impl World {
         ends(End::Changing)
     }
 
-    /// What has to hold when a run has finished.
+    /// What has to hold of the record when a run has finished, an adoption too.
+    fn remembered(&mut self, new: &Entries) {
+        for (n, entry) in new.iter().enumerate() {
+            let named = self.repo[n].iter().flatten().copied();
+            if !named.clone().all(|x| has(&entry.seen, x)) {
+                self.breaches
+                    .push("what the repository lists is not remembered");
+            }
+            self.listed[n].extend(named);
+            let known = letters(entry.ours.union(&entry.seen));
+            if !known.chars().all(|x| self.ever[n].contains(&x)) {
+                self.breaches
+                    .push("the record holds a rule that is only the person's");
+            }
+        }
+        self.last = self
+            .live
+            .each_ref()
+            .map(|list| list.iter().flatten().copied().collect());
+        self.older = false;
+    }
+
+    /// What has to hold when a merge has finished.
     fn finished(&mut self, new: &Entries, waits: &[BTreeSet<char>; 3]) {
         for (n, entry) in new.iter().enumerate() {
             for x in self.live[n].iter().flatten().copied() {
@@ -719,32 +803,18 @@ impl World {
                 }
             }
             let named = self.repo[n].iter().flatten().copied();
-            if !named.clone().all(|x| has(&entry.seen, x)) {
-                self.breaches
-                    .push("what the repository lists is not remembered");
-            }
-            self.listed[n].extend(named.clone());
             let is_merged = waits[n].is_empty() && self.repo[n].is_some();
             let there = self.live[n].iter().flatten().copied();
             if is_merged && !there.take(named.clone().count()).eq(named) {
                 self.breaches
                     .push("a merged list does not begin with the repository's");
             }
-            let known = letters(entry.ours.union(&entry.seen));
-            if !known.chars().all(|x| self.ever[n].contains(&x)) {
-                self.breaches
-                    .push("the record holds a rule that is only the person's");
-            }
             let again = settled(&self.repo[n], &self.live[n], entry, None);
             if again != (self.live[n].clone(), entry.clone(), waits[n].clone()) {
                 self.breaches.push("a second run is not quiet");
             }
         }
-        self.last = self
-            .live
-            .each_ref()
-            .map(|list| list.iter().flatten().copied().collect());
-        self.older = false;
+        self.remembered(new);
     }
 }
 
@@ -1086,6 +1156,47 @@ fn adoption_does_not_reach_a_rule_that_came_later() {
     w.right();
 }
 
+/// The person has deleted a rule, the repository has dropped one of ours and added another: an
+/// adoption leaves all of that to the next run, in the list and in the record.
+#[test]
+fn adoption_changes_no_list() {
+    let mut w = world("XYD", "XY", "XY");
+    w.runs(); // D is ours, X and Y were there.
+    w.repository(ALLOW, Some("XYN"));
+    w.person(Edit::Delete(ALLOW, 'Y'));
+    w.person(Edit::Add(ALLOW, 'P'));
+    let asked = w.compare().unwrap();
+    assert_eq!(w.decides(Decision::Adopt, &asked).end, End::Done);
+    assert_eq!(w.list(ALLOW), "XDP");
+    assert_eq!(letters(&w.entry().ours), "DX");
+    w.runs();
+    assert_eq!(w.list(ALLOW), "XYNP");
+    assert_eq!(letters(&w.entry().ours), "NXY");
+    w.right();
+}
+
+/// With another state an adoption does nothing, and neither does it without a record: then there
+/// is still nothing that would show that `ws` had been here.
+#[test]
+fn a_stale_adoption_does_nothing() {
+    let mut w = world("XY", "X", "");
+    let nothing = w.decides(Decision::Adopt, "00000000");
+    assert_eq!((nothing.end, nothing.state), (End::NotApplied, None));
+    assert!(w.record.is_none() && !w.trace);
+    w.runs();
+    let asked = w.compare().unwrap();
+    w.repository(ALLOW, Some("XYN"));
+    let record = w.record.clone();
+    let then = w.decides(Decision::Adopt, &asked);
+    assert_eq!(then.end, End::NotApplied);
+    assert_eq!(w.list(ALLOW), "XY");
+    assert!(w.record == record);
+    let then = w.decides(Decision::Adopt, &then.state.unwrap());
+    assert_eq!(then.end, End::Done);
+    assert_eq!(letters(&w.entry().ours), "XY");
+    w.right();
+}
+
 #[test]
 fn adoption_forgets_no_rule_of_ours() {
     let mut w = world("XYU", "U", "U");
@@ -1130,6 +1241,34 @@ fn residual_1_ours_deleted_and_written_again() {
     assert_eq!(w.runs().end, End::Done);
     assert_eq!(w.list(ALLOW), "Y");
     assert_eq!(w.met(Case::Again), 1);
+    w.right();
+}
+
+/// A stopped run's step stays pending over an adoption that does nothing, and meanwhile the
+/// person writes, byte for byte, what that run was about to write. (The model found it, seven
+/// times in 600,000 histories: it is the same as if there had been no adoption.)
+#[test]
+fn residual_1_during_an_adoption_that_does_nothing() {
+    let mut w = world("Y", "Y", "");
+    w.runs();
+    let asked = w.compare().unwrap();
+    w.repository(ALLOW, Some("YX"));
+    w.stops(1);
+    let then = w.run(How {
+        decision: Some((Decision::Adopt, asked)),
+        ..How::default()
+    });
+    assert_eq!(then.end, End::NotApplied);
+    let then = w.run(How {
+        decision: Some((Decision::Adopt, then.state.unwrap())),
+        edits: vec![Edit::Add(ALLOW, 'X')],
+        ..How::default()
+    });
+    assert_eq!(then.end, End::NotApplied);
+    assert_eq!(w.met(Case::Again), 1);
+    w.repository(ALLOW, Some("Y"));
+    assert_eq!(w.runs().end, End::Done);
+    assert_eq!(w.list(ALLOW), "Y");
     w.right();
 }
 

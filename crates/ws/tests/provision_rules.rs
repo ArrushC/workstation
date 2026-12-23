@@ -181,9 +181,15 @@ const ROWS: &[Row] = &[
     ("adopted: only what was there before, and it still waits", "Y", "XUPY", "X/UXY/settled", ADOPT,
         "- XY/UXY/settled waits: U +0 -0 =0 there: "),
     ("adopted in a list that does not wait", "XY", "XY", "/XY/settled", ADOPT,
-        "XY XY/XY/settled waits: nothing +0 -0 =0 there: "),
-    ("adopted at once on a first run", "XY", "X", "//open", ADOPT,
-        "XY XY/XY/settled waits: nothing +1 -0 =0 there: "),
+        "- XY/XY/settled waits: nothing +0 -0 =0 there: "),
+    ("adopted, and the missing rule is not added", "XY", "X", "//open", ADOPT,
+        "- X/XY/open waits: nothing +0 -0 =0 there: "),
+    ("adopted, and what the repository dropped is not removed", "Y", "XYP", "X/XY/settled", ADOPT,
+        "- XY/XY/settled waits: nothing +0 -0 =0 there: "),
+    ("adopted, and one of ours is not in the file", "XY", "Y", "X/XY/settled", ADOPT,
+        "- Y/XY/settled waits: nothing +0 -0 =0 there: "),
+    ("adopted in a list that is not named", "-", "P", "//settled", ADOPT,
+        "- //settled waits: nothing +0 -0 =0 there: "),
     ("kept on a first run", "Z", "UZ", "//open", KEEP,
         "ZU /Z/settled waits: nothing +0 -0 =1 there: Z"),
     ("dropped on a first run", "Z", "UZ", "//open", DROP,
@@ -206,6 +212,11 @@ fn each_case_of_ownership() {
         let (repo, list) = (rules(repo), live(list));
         let answer = settle(repo.as_deref(), list.as_ref(), &entry(before), *decision);
         assert_eq!(said(&answer), *expected, "{what}");
+        if *decision == ADOPT {
+            // (It leaves the list to a run: `an_adoption_and_a_run_can_change_places`.)
+            assert!(answer.rules.is_none(), "{what}");
+            continue;
+        }
 
         // The same again, without a decision: nothing more happens. What waited waits still.
         let result = match &answer.rules {
@@ -236,6 +247,87 @@ fn live_of(answer: &List, before: &Option<Json>) -> Option<Json> {
         None => before.clone(),
         Some(rules) => live(&letters(rules)),
     }
+}
+
+/// Every list of up to three of these letters, and none, in each order.
+fn every(letters: &str) -> Vec<String> {
+    let mut found = vec![String::new()];
+    let mut from = 0;
+    while from < found.len() {
+        let more = letters.chars().filter(|x| !found[from].contains(*x));
+        let more: Vec<String> = more.map(|x| format!("{}{x}", found[from])).collect();
+        found.extend(more);
+        from += 1;
+    }
+    found
+}
+
+/// An adoption changes who owns what, and nothing that a run does or decides: to adopt and then
+/// merge is to merge and then adopt, in every small case. Neither the list nor what waits is
+/// touched by it, and it forgets no rule of ours that is in the file.
+#[test]
+fn an_adoption_and_a_run_can_change_places() {
+    let mut cases = 0;
+    let named = || every("XY").into_iter().map(Some).chain([None]);
+    let sets = |letters: &str| -> Vec<BTreeSet<Rule>> {
+        let sorted = |list: &String| list.chars().is_sorted();
+        let lists = every(letters).into_iter().filter(sorted);
+        lists
+            .map(|list| rules(&list).unwrap().into_iter().collect())
+            .collect()
+    };
+    for (repo, list) in named().flat_map(|repo| {
+        every("XYU")
+            .into_iter()
+            .map(move |list| (repo.clone(), list))
+    }) {
+        for seen in sets("XYU") {
+            for ours in sets("XYU").into_iter().filter(|ours| ours.is_subset(&seen)) {
+                for settled in [false, true] {
+                    let entry = Entry {
+                        ours: ours.clone(),
+                        seen: seen.clone(),
+                        settled,
+                    };
+                    let what = format!("{repo:?} {list} {}", entry_said(&entry));
+                    let repo = repo.as_deref().and_then(rules);
+                    let start = live(&list);
+                    let run = |list: &Option<Json>, entry: &Entry, decision| {
+                        let answer = settle(repo.as_deref(), list.as_ref(), entry, decision);
+                        (live_of(&answer, list), answer)
+                    };
+                    let (same, adopted) = run(&start, &entry, ADOPT);
+                    assert_eq!(same, start, "{what}");
+                    let (merged, first) = run(&start, &entry, NONE);
+                    assert_eq!(adopted.entry.settled, settled, "{what}");
+                    let waits = |list: &List| {
+                        let said = said(list);
+                        let (_, waits) = said.split_once("waits: ").unwrap();
+                        waits.split_once(" +").unwrap().0.to_owned()
+                    };
+                    assert_eq!(waits(&adopted), waits(&first), "{what}");
+                    let there = |rule: &Rule| list.contains(rule.text());
+                    let is_named = |rule: &Rule| repo.iter().flatten().any(|named| named == rule);
+                    for rule in seen.iter().filter(|rule| there(rule)) {
+                        let is_ours = ours.contains(rule) || is_named(rule);
+                        assert_eq!(adopted.entry.ours.contains(rule), is_ours, "{what}");
+                    }
+                    assert!(adopted.entry.ours.iter().all(there), "{what}");
+
+                    let (then_merged, second) = run(&same, &adopted.entry, NONE);
+                    let (_, then_adopted) = run(&merged, &first.entry, ADOPT);
+                    assert_eq!(then_merged, merged, "{what}");
+                    assert_eq!(
+                        entry_said(&second.entry),
+                        entry_said(&then_adopted.entry),
+                        "{what}"
+                    );
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 5_184);
 }
 
 /// Without a record every set is empty. A list that the repository does not name is a person's
