@@ -43,12 +43,13 @@ impl Rule {
     }
 }
 
-/// What the record says of a list. Both sets hold only rules that the repository has listed.
+/// What the record says of a list. Both sets hold only rules that the repository has listed, and
+/// what is in `ours` is in `seen`.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Entry {
     /// `ws` put them there, or a person gave them to it.
     pub ours: BTreeSet<Rule>,
-    /// Every rule the repository has listed since the record began.
+    /// Every rule that the repository listed at a run that finished, since the record began.
     pub seen: BTreeSet<Rule>,
     /// Whether `ws` has once gone through the list to the end: a rule in it that `ws` does not
     /// know is then the person's.
@@ -117,6 +118,7 @@ pub fn settle(
     }
     let Some(there) = texts(live) else {
         entry.ours.clear();
+        entry.seen.extend(repo.unwrap_or_default().iter().cloned());
         return List {
             entry,
             waits: Some(Unclear::NotAList),
@@ -295,7 +297,8 @@ pub fn write_record(record: &Record, settings: &Path) -> Vec<u8> {
 }
 
 /// The record in these bytes, or why it cannot be used. It has to be what `write_record` makes of
-/// it, byte for byte: whatever else is in it, or missing, was not written by this version.
+/// it, byte for byte: whatever else is in it, or missing, was not written by this version. (What
+/// is changed within a rule, the salt or a digest is not seen: that is a record too.)
 pub fn read_record(bytes: &[u8], settings: &Path) -> Result<Record, &'static str> {
     const DAMAGED: &str = "damaged";
     let value = std::str::from_utf8(bytes).ok().map(json::read_private);
@@ -309,8 +312,10 @@ pub fn read_record(bytes: &[u8], settings: &Path) -> Result<Record, &'static str
         }
         _ => return Err(DAMAGED),
     }
-    if value.get("settings").and_then(Json::as_str) != Some(&name_of(settings)) {
-        return Err("about another file");
+    match value.get("settings").and_then(Json::as_str) {
+        None => return Err(DAMAGED),
+        Some(about) if about != name_of(settings) => return Err("about another file"),
+        Some(_) => {}
     }
     let record = record(&value).ok_or(DAMAGED)?;
     match write_record(&record, settings) == bytes {
@@ -349,6 +354,9 @@ fn entries(value: &Json) -> Option<Entries> {
             seen: set("seen")?,
             settled: matches!(list.get("settled")?, Json::Bool(true)),
         };
+        if !entry.ours.is_subset(&entry.seen) {
+            return None;
+        }
     }
     Some(found)
 }

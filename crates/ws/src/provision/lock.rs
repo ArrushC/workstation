@@ -5,17 +5,24 @@
 //! lock: another file, other words, and another type, so that neither lets anybody write what is
 //! the other's. One thread holds one of the two at a time.
 //!
-//! **The two looks are made again before every write** (`guarding`), also where only the record
-//! changes: the lock file's name still leads to the file that is held, and the configured state
-//! directory to the one that was established. If not, nothing is written: another `ws` may hold
-//! the lock that is there now, or the record would be written where nobody looks for it.
+//! **The two looks are made again at every write** (`guarding`), also where only the record
+//! changes: before the new bytes are written into a temporary file, and right before that takes
+//! the old one's place. The lock file's name still leads to the file that is held, and the
+//! configured state directory to the one that was established. If not, nothing is written, then
+//! or later under this lock: another `ws` may hold the one that is there now, or the record would
+//! be written where nobody looks for it. `Folder::narrow`, `remove` and `open_private` have no
+//! place for the looks: who calls them under the lock asks `still` first.
 //!
 //! **What stays open.** The looks and the write are several calls. A lock file that is removed or
 //! replaced, or a state directory that is pointed elsewhere, between them is not seen by that
 //! write, only by the next. (Windows refuses to remove, rename or replace the lock file while it
 //! is held.) And the lock is between programs that take it: an editor, Claude Code or an older
-//! `ws` does not, and the last look at the file itself is all that there is against those.
+//! `ws` does not, and the last look at the file itself is all that there is against those. The
+//! last looks at the lock come after that one, and make the time in which a change by such a
+//! program is lost longer by three looks at a path. Two `ws` with different state directories
+//! have two locks (and two records), and do not wait for each other.
 
+use std::cell::OnceCell;
 use std::path::Path;
 use std::time::Duration;
 
@@ -34,7 +41,11 @@ const BOUND: Duration = Duration::from_secs(10);
 
 /// The lock, held until this is dropped.
 #[derive(Debug)]
-pub struct Locked(Guard);
+pub struct Locked {
+    guard: Guard,
+    /// Why it protects nothing any more, once that was seen.
+    lost: OnceCell<String>,
+}
 
 /// The lock in this state directory, which is made when it is not there. Every refusal says that
 /// nothing was changed.
@@ -49,22 +60,28 @@ fn take_within(
     bound: Duration,
     after: &mut dyn FnMut(&Path),
 ) -> Result<Locked, String> {
-    take_as(&SETTINGS, state, bound, after).map(Locked)
+    let lost = OnceCell::new();
+    take_as(&SETTINGS, state, bound, after).map(|guard| Locked { guard, lost })
 }
 
 impl Locked {
     /// The state directory that the lock is in, with no link on the way to it.
     pub fn state(&self) -> &Path {
-        self.0.established()
+        self.guard.established()
     }
 
-    /// Whether the lock still protects what is written under it: an error says why not.
+    /// Whether the lock still protects what is written under it: an error says why not. Once it
+    /// did not, it never does again: another `ws` may have been here meanwhile.
     pub fn still(&self) -> Result<(), String> {
-        self.0.still()
+        if let (None, Err(why)) = (self.lost.get(), self.guard.still()) {
+            let _ = self.lost.set(why);
+        }
+        self.lost.get().cloned().map_or(Ok(()), Err)
     }
 
-    /// `at` for a write under the lock (`Folder::replace`, `set_mode`): with `still` as the last
-    /// thing before the step that writes.
+    /// `at` for a write under the lock (`Folder::replace`, `set_mode`): with `still` before
+    /// anything is written, and again after the last look at the file, before the step that puts
+    /// the new one in its place (only the look at the new file's own name comes after it).
     pub fn guarding(
         &self,
         at: &mut dyn FnMut(Stage, &str) -> Result<(), String>,
@@ -72,7 +89,7 @@ impl Locked {
         move |stage, name| {
             at(stage, name)?;
             match stage {
-                Stage::Looked => self.still(),
+                Stage::Made | Stage::Looked => self.still(),
                 _ => Ok(()),
             }
         }
