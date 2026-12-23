@@ -677,6 +677,12 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
     with the pin. Linux only: `config.toml`'s `~/.claude/skills` entry excludes it.
 - **Generated blocks (never edit inside):**
   - `<!-- TOOLS:START/END -->` in `dotfiles/claude/CLAUDE.md`, from `scripts/gen-tool-memory.sh`
+    (`--check` writes nothing). It refuses (exit 1, nothing written) a target without exactly one pair of
+    marker lines, an input it can't read, and one without what this repository always has: `[tools]` in
+    both configs, `node` in `config.toml`'s, a `[vars]` key ending in `_version` (each is listed by
+    itself), a `dnf:` package, a language server in `environments/lsp/package.json`. Removing such a
+    category on purpose changes its line in the script. No counts, no comparison with an earlier list.
+    It moves to `wsdev` in phase 6; `scripts/test-gen-tool-memory.sh` (lint) is its contract.
   - `disk-budget.toml`, from `.github/workflows/disk-budget.yml`
 - **Parity pairs (change them together):**
   - `zshrc.tera` ↔ `bashrc.tera` (their `ws()` bodies differ only in `WS_SHELL` and the prompt
@@ -708,7 +714,8 @@ Repo hooks (`.claude/settings.json`) source `lib.sh` (JSON in/out; fail open). L
 - `post-edit-guard.sh` repairs CRLF, exec bits and `.ps1` BOMs.
 - `parity-reminder.sh` names the other half of zshrc/bashrc or the Nushell/PowerShell profiles.
 - `memory-routing-guard.sh` denies home-dir memory writes.
-- `sync-tool-memory.sh` regenerates the TOOLS block after a `config*.toml` edit.
+- `sync-tool-memory.sh` regenerates the TOOLS block after a `config*.toml` edit (silent when the generator
+  refuses; lint reports it).
 - `session-context.sh` (SessionStart) reports drift, host, miserc tokens, `sudo=no`, exported `MISE_ENV`, WSL interop, tools.
 - `session-end-notify.sh` (SessionEnd) notifies when the repo or dotfiles are dirty.
 
