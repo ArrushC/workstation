@@ -745,15 +745,20 @@ mod tests {
         assert!(why.contains(SOMEONE_ELSES), "{why}");
         assert!(keep_private(&folder).is_err());
         assert!([&dir, &file].map(|path| list(path)) == before);
-        // A new file that turns out not to be the user's alone is not written into.
-        let error = folder
-            .replace("new", &Found::Nothing, b"x", 0o600, &mut |stage, _| {
-                assert!(stage == super::super::Stage::Made, "it was written");
-                Ok(())
-            })
-            .unwrap_err();
-        assert!(error.to_string().contains("was not written"), "{error}");
-        assert_eq!(folder.names().unwrap(), ["file"]);
+        // A new file that cannot be the user's is not made (`ERROR_INVALID_OWNER`), and one that
+        // turns out not to be the user's alone is not written into.
+        let mine = me().unwrap().sid;
+        for (sid, said) in [(someone().sid, "1307"), (mine, "was not written")] {
+            folder.me.sid = sid;
+            let error = folder
+                .replace("new", &Found::Nothing, b"x", 0o600, &mut |stage, _| {
+                    assert!(stage == super::super::Stage::Made, "it was written");
+                    Ok(())
+                })
+                .unwrap_err();
+            assert!(error.to_string().contains(said), "{error}");
+            assert_eq!(folder.names().unwrap(), ["file"]);
+        }
         drop(folder);
         assert!(scratch.remove().complete());
     }
