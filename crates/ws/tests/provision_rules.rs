@@ -149,7 +149,9 @@ const ROWS: &[Row] = &[
     ("a number in it", "X", r#"=["X",1]"#, "X/X/settled", NONE,
         "- /X/settled waits: no list +0 -0 =0 there: "),
     ("a text", "X", r#"="X""#, "//open", NONE,
-        "- //open waits: no list +0 -0 =0 there: "),
+        "- /X/open waits: no list +0 -0 =0 there: "),
+    ("a rule that the repository adds meanwhile is remembered", "XN", "=5", "X/X/settled", NONE,
+        "- /NX/settled waits: no list +0 -0 =0 there: "),
     ("null", "X", "=null", "X/X/settled", NONE,
         "- /X/settled waits: no list +0 -0 =0 there: "),
     ("no longer named", "-", "=5", "X/X/settled", NONE,
@@ -530,6 +532,15 @@ fn a_record_that_cannot_be_used_is_not() {
         String::new(),
         "null".into(),
         "{}".into(),
+        // (It does not say what it is about: that is not another file.)
+        r#"{"version": 1}"#.into(),
+        changed(&format!("\"{SETTINGS}\""), "5"),
+        // One of ours that the repository has never listed.
+        changed("\"ours\": [\n        \"X\"", "\"ours\": [\n        \"Z\""),
+        step(
+            "\"ours\": [\n          \"M\"",
+            "\"ours\": [\n          \"N\"",
+        ),
         WRITTEN[..WRITTEN.len() / 2].into(),
         // One text for one record.
         WRITTEN.trim_end().into(),

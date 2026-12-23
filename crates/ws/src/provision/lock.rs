@@ -239,12 +239,17 @@ mod tests {
                 if before {
                     take_away();
                 }
+                let mut reached = Vec::new();
                 let answer = written(&locked, &own, &mut |stage, _| {
+                    reached.push(stage);
                     if stage == Stage::Looked && !before {
                         take_away();
                     }
                     Ok(())
                 });
+                // (When it is known before, the new bytes are not even in a temporary file.)
+                let all = [Stage::Made, Stage::Written, Stage::Looked];
+                assert_eq!(reached, all[..if before { 1 } else { 3 }]);
                 let Put::Stopped(why) = answer else {
                     panic!("{replaced} {before}: {answer:?}");
                 };
@@ -320,6 +325,16 @@ mod tests {
         assert_eq!(std::fs::read(own.join("record.json")).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(&own).unwrap().count(), 1);
         assert_eq!(std::fs::read_dir(&two).unwrap().count(), 0);
+        // Pointed back: what was lost once stays lost.
+        unpoint(&link);
+        point(&link, &one);
+        assert_eq!(locked.still(), Err(why.clone()));
+        let answer = written(&locked, &own, &mut nothing);
+        assert!(
+            matches!(&answer, Put::Stopped(again) if *again == why),
+            "{answer:?}"
+        );
+        assert_eq!(std::fs::read(own.join("record.json")).unwrap(), b"old");
         drop(locked);
         unpoint(&link);
         assert!(root.remove().complete());

@@ -792,8 +792,10 @@ mod tests {
         assert!(!permanent(&io::Error::other("something else")));
     }
 
-    /// Every message about the lock file, whole, as releases since 0.1.20 have worded it: the
-    /// words come from `Which` now, which another lock has others of.
+    /// The messages about the lock file that a test can bring about, whole, as releases since
+    /// 0.1.20 have worded them: the words come from `Which` now, which another lock has others of.
+    /// (Not here: that it cannot be locked at all, or in time for another reason than a holder,
+    /// and that it cannot be looked at, when it is opened or once it is taken.)
     #[test]
     fn the_registrys_messages_are_the_ones_it_has_had() {
         let root = scratch("messages");

@@ -33,6 +33,9 @@ const SETTINGS: &str = "/home/x/.claude/settings.json";
 const ALLOW: usize = 0;
 const ASK: usize = 1;
 
+/// Stands in a list of the file for what is there and is no list of texts. It is no rule.
+const BROKEN: char = '!';
+
 /// The three lists, of the file or of the repository; `None`: not there, not named.
 type Three = [Option<Vec<char>>; 3];
 type Item = (usize, char);
@@ -87,6 +90,11 @@ enum Edit {
     Add(usize, char),
     Delete(usize, char),
     Reorder(usize),
+    /// A rule that is there, once more.
+    Again(usize, char),
+    /// Something that is no list in its place. The next `Add` puts it right, from the
+    /// repository's list as it is then.
+    Break(usize),
     /// Another setting.
     Other,
 }
@@ -144,12 +152,18 @@ struct World {
     last: [BTreeSet<char>; 3],
     /// An older record was put back, and no run has finished since.
     older: bool,
+    /// What the repository listed when a run finished, since the record began. (Empty again when
+    /// another record takes its place, and without what a person has said is theirs.)
+    listed: [BTreeSet<char>; 3],
     /// What a person has said by a decision.
     declared: BTreeMap<Item, Whose>,
     /// What the last run's decision dropped.
     dropped: BTreeSet<Item>,
-    /// For each state, what a person was shown with it.
-    shown: BTreeMap<String, BTreeSet<Item>>,
+    /// For each state, what a person was shown with it: what is unclear, and what was there
+    /// before the record.
+    shown: BTreeMap<String, [BTreeSet<Item>; 2]>,
+    /// How many decisions with something to decide were carried out: keep, drop, adopt.
+    decided: [usize; 3],
     states: Vec<String>,
     files: Vec<Saved>,
     records: Vec<Vec<u8>>,
@@ -170,6 +184,9 @@ fn has(rules: &BTreeSet<Rule>, letter: char) -> bool {
 }
 
 fn json(rules: &[char]) -> Json {
+    if rules == [BROKEN] {
+        return Json::text("no list");
+    }
     Json::Array(rules.iter().map(|x| Json::text(x.to_string())).collect())
 }
 
@@ -198,7 +215,8 @@ fn read(record: &[u8]) -> Record {
     rules::read_record(record, Path::new(SETTINGS)).unwrap_or_else(|why| panic!("a record: {why}"))
 }
 
-/// One list settled: what it becomes, what the record says of it, and the unclear rules.
+/// One list settled: what it becomes, what the record says of it, and the unclear rules
+/// (`BROKEN` for a list that waits because it is none).
 fn settled(
     repo: &Option<Vec<char>>,
     live: &Option<Vec<char>>,
@@ -217,7 +235,7 @@ fn settled(
     let unclear = match &answer.waits {
         None => String::new(),
         Some(Unclear::Rules(unclear)) => letters(unclear),
-        Some(Unclear::NotAList) => panic!("every list here is one"),
+        Some(Unclear::NotAList) => BROKEN.to_string(),
     };
     (result, answer.entry, unclear.chars().collect())
 }
@@ -239,9 +257,11 @@ impl World {
             gap: BTreeMap::new(),
             last: Default::default(),
             older: false,
+            listed: Default::default(),
             declared: BTreeMap::new(),
             dropped: BTreeSet::new(),
             shown: BTreeMap::new(),
+            decided: [0; 3],
             states: Vec::new(),
             files: Vec::new(),
             records: Vec::new(),
@@ -296,14 +316,18 @@ impl World {
             }
             (self.older && kind == Kind::Claimed).then_some(Case::Older)
         };
-        let by_run = |first| (first && kind == Kind::LetGo).then_some(Case::Before);
+        // (A list that the repository names is asked about, by a first run too.)
+        let is_let_go = kind == Kind::LetGo;
+        let by_run = |first| (first && is_let_go && self.repo[n].is_none()).then_some(Case::Before);
+        // (One that the record has seen listed is asked about.)
+        let is_unknown = is_let_go && !self.listed[n].contains(&x);
         match event {
             Event::Edit => by_person(),
             Event::RecordPutBack => Some(Case::Older),
             Event::FilePutBack if kind == Kind::Claimed => Some(Case::Again),
-            Event::FilePutBack => Some(Case::Before),
+            Event::FilePutBack => is_unknown.then_some(Case::Before),
             Event::SettingsLost => {
-                let is_undone = kind == Kind::LetGo && self.dropped.contains(&(n, x));
+                let is_undone = is_unknown && self.dropped.contains(&(n, x));
                 is_undone.then_some(Case::Before)
             }
             Event::Run { first } => by_run(first),
@@ -348,6 +372,25 @@ impl World {
 
     fn edit(&mut self, edit: Edit) {
         match edit {
+            Edit::Break(n) => {
+                self.live[n] = Some(vec![BROKEN]);
+                self.truth[n] = BTreeMap::from([(BROKEN, Whose::Person)]);
+            }
+            Edit::Add(n, x) if self.live[n].as_deref() == Some(&[BROKEN]) => {
+                let mut list = self.repo[n].clone().unwrap_or_default();
+                if !list.contains(&x) {
+                    list.push(x);
+                }
+                self.truth[n] = list.iter().map(|x| (*x, Whose::Person)).collect();
+                self.declared.retain(|(list, _), _| *list != n);
+                self.live[n] = Some(list);
+            }
+            Edit::Again(n, x) => {
+                let list = self.live[n].iter_mut().flatten();
+                if list.into_iter().any(|there| *there == x) {
+                    self.live[n].as_mut().unwrap().push(x);
+                }
+            }
             Edit::Add(n, x) => {
                 let list = self.live[n].get_or_insert_default();
                 if !list.contains(&x) {
@@ -391,6 +434,7 @@ impl World {
         self.snap();
         self.trace |= self.record.is_some();
         self.record = None;
+        self.listed = Default::default();
         self.gap.clear();
     }
 
@@ -398,6 +442,7 @@ impl World {
         self.snap();
         self.trace = false;
         self.record = None;
+        self.listed = Default::default();
         self.gap.clear();
     }
 
@@ -406,6 +451,7 @@ impl World {
         self.record = Some(record);
         self.trace = true;
         self.older = true;
+        self.listed = Default::default();
         self.judge_now(Event::RecordPutBack);
     }
 
@@ -441,8 +487,8 @@ impl World {
                     found.extend(there.map(|x| (n, x)));
                 }
                 Some(Decision::Keep | Decision::Drop) => {
-                    let unclear = settled(repo, live, entry, None).2;
-                    found.extend(unclear.into_iter().map(|x| (n, x)));
+                    let unclear = settled(repo, live, entry, None).2.into_iter();
+                    found.extend(unclear.filter(|x| *x != BROKEN).map(|x| (n, x)));
                 }
             }
         }
@@ -452,9 +498,12 @@ impl World {
     /// What a message, or `--compare`, shows: the state, and what a decision would be about.
     fn show(&mut self, salt: &[u8; 16], entries: &Entries) -> String {
         let state = self.state(salt, entries);
-        let mut shown = self.reach(Some(Decision::Keep), entries);
-        shown.extend(self.reach(Some(Decision::Adopt), entries));
-        self.shown.insert(state.clone(), shown);
+        let shown = [Decision::Keep, Decision::Adopt];
+        let shown = shown.map(|decision| self.reach(Some(decision), entries));
+        let before = self.shown.insert(state.clone(), shown.clone());
+        if before.is_some_and(|before| before != shown) {
+            self.breaches.push("one state for two questions");
+        }
         self.states.push(state.clone());
         state
     }
@@ -478,8 +527,17 @@ impl World {
             Some(Decision::Adopt) => Some(Whose::Ws),
             _ => None,
         };
-        if real && decision == Some(Decision::Drop) {
-            self.dropped = reach.clone();
+        if let Some(decision) = decision.filter(|_| real && !reach.is_empty()) {
+            self.decided[decision as usize] += 1;
+            match decision {
+                Decision::Keep => {
+                    for (n, x) in reach {
+                        self.listed[*n].remove(x);
+                    }
+                }
+                Decision::Drop => self.dropped = reach.clone(),
+                Decision::Adopt => {}
+            }
         }
         let mut truth = Truth::default();
         for (n, list) in lists.iter().enumerate() {
@@ -556,10 +614,13 @@ impl World {
                 }
             }
             let reach = self.reach(decision, &entries);
-            let shown = asked.and_then(|(_, about)| self.shown.get(about));
-            if !reach.is_empty() && !shown.is_some_and(|shown| reach.is_subset(shown)) {
-                self.breaches
-                    .push("a decision reaches a rule the person was not shown");
+            if let Some((decision, about)) = about {
+                let shown = self.shown.get(about);
+                let shown = shown.map(|shown| &shown[usize::from(*decision == Decision::Adopt)]);
+                if shown != Some(&reach) {
+                    self.breaches
+                        .push("a decision is not about just what the person was shown for it");
+                }
             }
 
             let after = digest(&lists, self.other);
@@ -590,8 +651,10 @@ impl World {
                 for n in 0..3 {
                     let stays = |x: &char| lists[n].iter().flatten().any(|there| there == x);
                     for x in self.live[n].iter().flatten().filter(|x| !stays(x)) {
-                        let is_explained = reach.contains(&(n, *x))
-                            || self.gap.contains_key(&(n, *x, Kind::Claimed));
+                        let is_dropped =
+                            decision == Some(Decision::Drop) && reach.contains(&(n, *x));
+                        let is_explained =
+                            is_dropped || self.gap.contains_key(&(n, *x, Kind::Claimed));
                         if self.truth[n][x] == Whose::Person && !is_explained {
                             self.breaches.push("a rule of the person's is removed");
                         }
@@ -606,6 +669,7 @@ impl World {
                 if let Some(older) = how.older {
                     self.record = Some(older);
                     self.older = true;
+                    self.listed = Default::default();
                     self.judge_now(Event::RecordPutBack);
                     return ends(End::Unfinished);
                 }
@@ -648,6 +712,18 @@ impl World {
                     self.breaches
                         .push("an obsolete rule of ours stays unreported");
                 }
+            }
+            let named = self.repo[n].iter().flatten().copied();
+            if !named.clone().all(|x| has(&entry.seen, x)) {
+                self.breaches
+                    .push("what the repository lists is not remembered");
+            }
+            self.listed[n].extend(named.clone());
+            let is_merged = waits[n].is_empty() && self.repo[n].is_some();
+            let there = self.live[n].iter().flatten().copied();
+            if is_merged && !there.take(named.clone().count()).eq(named) {
+                self.breaches
+                    .push("a merged list does not begin with the repository's");
             }
             let known = letters(entry.ours.union(&entry.seen));
             if !known.chars().all(|x| self.ever[n].contains(&x)) {
@@ -1130,6 +1206,26 @@ fn two_hosts_have_two_records() {
     waits(&then, "U", "");
     assert_eq!(then.state, Some(other));
     assert_eq!(two.list(ALLOW), "ZU");
+    one.right();
+    two.right();
+}
+
+/// The list is no list for a while, an update brings N meanwhile, and the person puts the list
+/// right from the repository's as it is then. The repository drops N before the next run. It is
+/// asked about: a run has seen it listed, and it was not `ws` that put it there.
+#[test]
+fn a_rule_that_came_while_the_list_was_none() {
+    let mut w = world("Z", "Z", "");
+    assert_eq!(w.runs().end, End::Done);
+    w.person(Edit::Break(ALLOW));
+    w.repository(ALLOW, Some("ZN"));
+    waits(&w.runs(), "!", "");
+    w.person(Edit::Add(ALLOW, 'N'));
+    assert_eq!(w.list(ALLOW), "ZN");
+    w.repository(ALLOW, Some("Z"));
+    waits(&w.runs(), "N", "");
+    assert_eq!(w.list(ALLOW), "ZN");
+    w.right();
 }
 
 // ---- the generated histories
@@ -1172,10 +1268,12 @@ fn any_world(mut g: Generator) -> World {
 fn any_edit(g: &mut Generator) -> Edit {
     let n = *g.pick(&[ALLOW, ASK]);
     let x = *g.pick(&NAMES);
-    match g.below(7) {
-        0..3 => Edit::Add(n, x),
-        3 | 4 => Edit::Delete(n, x),
-        5 => Edit::Reorder(n),
+    match g.below(16) {
+        0..6 => Edit::Add(n, x),
+        6..10 => Edit::Delete(n, x),
+        10 | 11 => Edit::Reorder(n),
+        12 => Edit::Again(n, x),
+        13 => Edit::Break(n),
         _ => Edit::Other,
     }
 }
@@ -1349,7 +1447,7 @@ fn any_step(w: &mut World) -> &'static str {
 
 #[test]
 fn histories() {
-    let (mut wrong, mut met, mut decided) = (Vec::new(), BTreeMap::new(), 0);
+    let (mut wrong, mut met, mut decided) = (Vec::new(), BTreeMap::new(), [0; 3]);
     let mut steps: BTreeMap<&str, usize> = BTreeMap::new();
     for n in 0..HISTORIES {
         let mut g = Generator(SEED + n);
@@ -1367,7 +1465,7 @@ fn histories() {
         for case in w.gaps.keys() {
             *met.entry(*case).or_insert(0) += 1;
         }
-        decided += usize::from(!w.declared.is_empty());
+        decided = std::array::from_fn(|n| decided[n] + w.decided[n]);
     }
     wrong.sort_by_key(|(length, n, ..)| (*length, *n));
     let shortest = wrong.first();
@@ -1377,8 +1475,8 @@ fn histories() {
         wrong.len()
     );
     // (That they reach what they are for.)
-    println!("{HISTORIES} histories; decided {decided}; residual cases {met:?}; steps {steps:?}");
-    assert!(decided > 2_000, "{decided}");
+    println!("{HISTORIES} histories; decided {decided:?}; residual cases {met:?}; steps {steps:?}");
+    assert!(decided.iter().all(|count| *count > 1_000), "{decided:?}");
     assert!(
         [Case::Again, Case::Older, Case::Before]
             .iter()
