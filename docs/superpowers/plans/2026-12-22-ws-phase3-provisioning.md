@@ -334,8 +334,11 @@ impl Folder {
     `a_change_while_waiting_is_seen`: the file is changed while the rename is being retried: `Changed`.
 - [ ] **Step 2:** `cargo test -p ws --test provision_folder`, `cargo test -p ws provision::folder`. Expected: FAIL to compile.
 - [ ] **Step 3: implement** with `openat`, `fstat`, `fchmod`, `linkat`, `renameat`, `unlinkat` (Unix); `CreateFileW` through std's `OpenOptionsExt`, `GetSecurityInfo`, `SetSecurityInfo` and
-  `MoveFileExW` with `MOVEFILE_WRITE_THROUGH` (Windows). The private directory: `CreateDirectoryW` with `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;<the user's SID>)` (`ConvertStringSecurityDescriptorToSecurityDescriptorW`; the SID from the process's token). After the rename the held directory is flushed on Unix. (No test shows either: a power cut can't be made here. The reviewer of the pull request looks for both.) On Unix a file is opened with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` and its type asked through the descriptor.
+  `SetFileInformationByHandle` with `FileRenameInfo`, through the new file's own handle, which is opened to write through (Windows; 6.4, *What lasts*). The private directory: `CreateDirectoryW` with `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;<the user's SID>)` (`ConvertStringSecurityDescriptorToSecurityDescriptorW`; the SID from the process's token). After the rename the held directory is flushed on Unix. (No test shows either: a power cut can't be made here. The reviewer of the pull request looks for both.) On Unix a file is opened with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` and its type asked through the descriptor.
 - [ ] **Step 4:** the same command, on both systems. Expected: PASS. **Step 5: commit** `ws: replace exactly the file that was seen`.
+
+**As it was built** (2026-12-23, after four reviews), where it differs from the above: `open` has no `Links` (a link is refused; followed ones come with the stage that needs them); `Stage` also has `Looked` and `Placed`, and `at` can stop the replacement; `Put` is `Done`, `Changed`, `Stopped` or `Unsure`, the last for "it was replaced, or may have been, and then something failed";
+`narrow`, `remove` and `left` (the temporary files that stayed) are there for S4; in a private directory a mode that lets others in is an error. The interface is `crates/ws/src/provision/folder.rs`; the tests are `provision_folder.rs` and the module's own.
 
 ### Task S3: the lock with a budget, and who owns a rule
 
@@ -441,6 +444,13 @@ pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and
 - [ ] **Step 1: failing tests:**
   - `each_state_of_the_file`: a table with a row for every line of 6.2. For each state that is left: the file's bytes, inode, modification time and mode are the same, nothing else was made but the lock, and the result names the state. `""`, `" \n"` and a byte-order
     mark alone are told apart from absent. A directory, an unreadable file (skipped as root), a file of another owner (through a parameter, not `chown`), a read-only file on Windows.
+  - **Required since 2026-12-23** (6.2; the owner's decision on F5): `a_file_of_another_account_is_refused`: `Left` has a value of its own for it, apart from the access list's (`folder` says both in words only today: S4 needs them apart). The run ends with 1, the file, its owner and its list are the same bytes and lines
+    afterwards, and the message says that the guard hooks were not updated, whose file it is not, and how to look. It holds no command that changes an owner by itself. Windows: the user's, SYSTEM's and the Administrators' file is merged, and the new one is the user's with the same list; one of another account (`icacls /setowner` to a
+    well-known service account in the test's own directory, as in S2's test) is refused.
+  - **Required since 2026-12-23** (4.4; F8 and the two shapes that a merge does not settle): `the_layers_are_refused_before_anything_is_written`: each row of 4.4's table, with exactly the examples there (they are `layers_that_must_never_reach_the_merge`'s), and each with the seed and the enforced layer changed places where that makes a difference: `layers` is an error that names
+    the place, the settings file and the state directory are untouched, and the exit status is 1. Then a property: for every generated pair of layers that `layers` accepts, and every live file, a second merge changes nothing, and no personal rule, hook or variable goes that 6.1 does not say goes.
+  - **Decided by the owner before S4 begins, and then tested here:** whether every replacement of an existing settings file makes a private copy (6.6); whether a file with named data streams, or with a label, is refused (6.4). Until then the two questions block S4.
+  - `what_a_stopped_run_left_is_cleared`: in the private directory a temporary file with exactly the form of 6.4's name is removed by the next run, under the lock; one with any other name, a link or a directory of that name stays. In `~/.claude` nothing is removed.
   - `no_time_makes_an_empty_file_absent`: empty at every look of a run that is given a pause of 0, and of one with the real pause: never written.
   - `a_file_being_filled_is_changing_and_then_merged`: emptied before the first look and filled in the pause: the result holds what it was filled with. `a_file_that_never_rests_is_given_up`: changed before each of the three attempts: `Changing`, the other writer's last bytes there.
   - `an_absent_file_is_made`: 0600, seed and enforced, `~/.claude` made 0700; with a record of an earlier merge the note says that it was made anew. `one_that_appears_meanwhile_is_merged_not_replaced`.
@@ -502,7 +512,7 @@ pub fn layers(repo: &Path) -> Result<(Json, Json), String>;      // the seed and
     `WS_ASSUME_RELEASE=1`, because a development build never refuses: 1, file untouched).
   - `no_python.rs`: a case for `claude-settings` in a world with the two layers, the three hook files (executable) and an empty managed directory: exit 0, nothing started, `git` included (12.4).
   - `tests/checkrepo.rs`: `a_tree_that_calls_the_merge_must_have_its_layers`: with a task that runs
-    `ws claude-settings` in the template form, each breach of 4.4 (a missing layer, one that is a list, a name twice, an event that is not a list, a hook command of another form, a rule twice, a rule in two lists) is
+    `ws claude-settings` in the template form, each breach of 4.4 (a missing layer, one that is a list, a name twice, an event that is not a list, a hook command of another form, a rule twice, a rule in two lists, **and each row of 4.4's table of shapes that must never reach the merge, with its example**) is
     one finding; the good tree has none; the same layers in a tree that does not call the command
     give none. `a_task_never_answers_for_a_person`: `ws claude-settings` with any word in a task is a finding (each of the four is tried), and so is `ws claude-settings "$@"` (`Call.open_ended`).
     `the_real_checkout_with_a_pin_passes` copies a fixed list of parts: `dotfiles/claude` joins it here, or the switch would

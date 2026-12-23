@@ -186,7 +186,21 @@ command that reads it (so the gate accepts a tree that does not call it yet):
 - **`ws claude-settings`:** no task, hook or action gives it a word, or arguments that are only known at run time (`"$@"`), so that
   a decision stays a person's own act (the lint looks for `--keep-rules`, `--drop-rules` and `--adopt-rules` in `bootstrap.ps1`, the scripts and the workflows); both layers are JSON objects by the strict reader; each enforced hook event is a list of objects, and
   each command in it begins with `"$HOME/.claude/…"`, the form 6.7 reads the file's name from; each permission list
-  of the enforced layer holds texts, none twice, and none is in two lists.
+  of the enforced layer holds texts, none twice, and none is in two lists. **And the shapes below are refused.**
+
+**Layers that must never reach the merge.** Found by the review of 2026-12-23. No checkout has had one; a mistake in an edit could make one. An invalid layer must never erase
+a personal setting, so `layers` (stage S4) refuses each of these before anything is written, with exit 1 and the name of the place, and the gate has a finding for each. The table is an acceptance requirement of S4 and of the gate, and
+`layers_that_must_never_reach_the_merge` (`provision_settings.rs`) holds what the merge itself does with its examples today:
+
+| Shape | The smallest example (seed `{}` unless it is given) | What the merge makes of it | What is required |
+|---|---|---|---|
+| An enforced value that is no object where personal settings are kept in one (F8) | live `{"permissions":{"allow":["mine"],"deny":["mine too"]}}`, enforced `{"permissions":null}` | `{"permissions":null}`: every personal rule is gone | `permissions` and `hooks`, wherever a layer names them, are objects |
+| The same for hooks | live `{"hooks":{"Stop":[{"hooks":[{"command":"tool"}]}]}}`, enforced `{"hooks":null}` | `{"hooks":null}`: another tool's hooks are gone | The same |
+| The same for any other name | live `{"env":{"MINE":"1"}}`, enforced `{"env":null}` | `{"env":null}` | No `null` anywhere in the enforced layer. An enforced value of another kind over an object of the person's stays what 6.1 says, the repository's, and is never written without the copy of 6.6 |
+| An object at the same place in both layers | seed `{"a":{"b":1}}`, live `{"a":null}`, enforced `{"a":{"c":2}}` | `{"a":{"c":2}}`, and at the next run `{"a":{"b":1,"c":2}}`: a merge that is not settled by one run | The seed holds no object where the enforced layer has one. (Today it holds none at all) |
+| An enforced hook that 6.1's rule does not know as ours | live `{"hooks":{"Stop":[{"hooks":[{"command":"tool"},{"command":"/h/.claude/hooks/old.sh"}]}]}}`, enforced `{"hooks":{"Stop":[{"hooks":[{"command":"tool"}]}]}}` | The enforced group twice, and at the next run once | Every enforced group has at least one hook, and every enforced command runs a file under `.claude/hooks/` or `.claude/notify.sh`, by the very function that the merge asks. `"$HOME/.claude/…"` alone, as above, is too wide |
+
+The first three come from one cause, the last two are the only ones among the 2,000 generated cases (33 of them) in which a second run changes something. The jq filter does the same with the last two.
 
 ### 4.5 No circular dependency
 
@@ -478,7 +492,8 @@ What stands at `~/.claude/settings.json` decides everything else. Each state has
 | **Malformed**: not UTF-8; not JSON; more than one document; not an object; a name twice in one object, at any depth; a lone surrogate escape; nested deeper than 64; a number that no float can hold | **Left as it is.** The message has the file, line and column, and the kind of error in fixed words, never a piece of the text (decision 12) | 1 |
 | **Changing**: it is not the same twice in a row | Starts over, at most three times, then stops: "it kept changing" | 1 |
 | **A symbolic link**, dangling or not; on Windows any **reparse point** | Left as it is (6.3) | 1 |
-| A directory, pipe, socket or device; unreadable; owned by another user (Unix); read-only (Windows) | Left as it is, with the reason | 1 |
+| A directory, pipe, socket or device; unreadable; read-only (Windows) | Left as it is, with the reason | 1 |
+| **Another account's**: on Unix any owner but the user; on Windows any but the user, SYSTEM and the Administrators group | Left as it is. The message says whose problem it is, that the guard hooks were **not** updated, and how to look (below) | 1 |
 
 **Empty is not absent** (decision 5). A file can be empty because another program is about to fill it, or because a save was
 cut off and the only copy of the person's settings is somewhere else. Claude Code's own change log records both: a
@@ -500,6 +515,19 @@ that finds `ws`'s new file in its way.
 5. If you put a copy back, **review its permissions** (6.6): an old file can bring back rules that the repository has dropped, and `ws` may not notice.
 
 `ws` has no option that does step 3. It is one command, and the person who types it has looked.
+
+**A file of another account** (Windows; decided by the owner on 2026-12-23). The merge of today replaces such a file, and the new one is then the user's. That hides something a person has to see: another account can have written every setting in it, and hooks run programs. So `ws` refuses it. It never
+takes ownership, never resets an access list and never widens one. The three owners that are accepted are those that an ordinary file in a profile has: the user, SYSTEM, and the Administrators group, which Windows makes the owner of what a program makes in an elevated prompt. A file that the last two own is replaced by one that
+is the user's, with the same list.
+
+The message, in S4's words, has these parts and no more: the file; that it belongs to another account, so nothing was changed; that the enforced settings and the guard hooks were not updated; and the way to look, `(Get-Acl "$HOME\.claude\settings.json").Owner` in PowerShell. The README has the rest:
+
+1. **Look who it is** before anything else. Do not take over a file whose owner you do not know: read it first, and ask whoever looks after the machine.
+2. If it is your own former account (a rebuilt or a moved profile) and the content is yours: `icacls "%USERPROFILE%\.claude\settings.json" /setowner "%USERDOMAIN%\%USERNAME%"` in a Command Prompt. It changes the owner of that one file and nothing else. It may need an elevated prompt; use one only if it is refused without.
+3. Run `ws claude-settings`.
+
+**An owner is not an access list.** A file whose owner is accepted, but whose list cannot be given to its replacement, is another state with another message (6.4): there the way out is about the list (`icacls <file> /reset`), and it is no remedy for an owner. Neither message names the other's command as its own remedy. The one case where
+both meet is a file of the Administrators in a directory that passes an entry for the owner on: the entry names them, and the user's new file cannot have the same. That message says to set the owner first.
 
 **Three inputs that are merged today will be refused** for the reasons above: text that is not UTF-8 (jq replaces the bytes, so
 the person's text is damaged silently), a name written twice, and, on Windows, a read-only file (`Move-Item -Force` clears the
@@ -559,10 +587,27 @@ it as it is. Hardening it for them is a change of its own; it is listed in secti
 2. On Windows give it the live file's access rules, before it has content (below).
 3. Write, and flush to the disk.
 4. Look at the live file again: the same file, the same bytes, the same mode. If not, remove the temporary file and say "changed".
-5. Put it in place. Over a file: rename. Where there was nothing: a hard link to the final name, then the temporary name is
-   removed (Unix), or a move that may not replace (Windows). Both fail when something has appeared. (Tried.)
-6. On Windows, when a scanner holds the file (errors 5 and 32), wait and go back to **step 4**, for at most a second.
-7. Have the move itself written to the disk before anything else is: on Unix flush the held directory, on Windows move with `MOVEFILE_WRITE_THROUGH`. Flushing a file does not do that for its name (`fsync(2)`), and the order of the record and the settings (6.5) counts after a power cut too.
+5. Put it in place. Over a file: rename. Where there was nothing: a hard link to the final name (Unix), or a move that may not replace (Windows). Both fail when something has appeared. (Tried.) On Unix the temporary name is then removed, after a rename too: a rename over
+   another name of the same file does nothing and succeeds.
+6. On Windows, when another program holds the file (errors 5, 32, 33 and 1224), wait and go back to **step 4**, for at most a second.
+7. Have the step itself written to the disk before anything else is (*What lasts*, below).
+
+**If step 5 fails,** what has happened is told by what the two names lead to then, and by nothing else. "Nothing was changed" is said only where the name still leads to the file that was seen (or still to nothing). If it leads to the new file, to nothing where there was a file, or cannot be looked at, the answer is that it may have been replaced.
+That the new file still has its temporary name proves nothing about the old one.
+
+**What lasts.** Five things are told apart here, and no more is claimed of any than is written:
+
+| | What is done | What is relied on |
+|---|---|---|
+| **The program is stopped**, at any point | Each file is whole, old or new. The order of the writes is the order in which they were made | The running system. No flush is needed for it. Tested |
+| **The power goes: one file's content** | It is flushed before it gets its name (`fsync`; `FlushFileBuffers`, which writes "all the buffered information for a specified file") | The device keeps what it says it has. Not tested: a power cut cannot be made here |
+| **The power goes: the file's name** | *Unix:* the held directory is flushed after the step. *Windows:* the step is a rename **through the new file's own handle** (`SetFileInformationByHandle`, `FileRenameInfo`), which was opened with `FILE_FLAG_WRITE_THROUGH` | *Windows:* one sentence of the documentation, for NTFS only: such a handle "causes NTFS to flush any metadata changes, such as a time stamp update or a rename operation, that result from processing the request" (`CreateFileW`). It says nothing of the disk's own cache, which is asked to write through only together with `FILE_FLAG_NO_BUFFERING`. For another file system nothing is documented, and nothing is claimed. Not tested |
+| **Other files on the same volume** | Nothing. A flush of one file is not one of its volume: that takes a handle to the volume, and an administrator | No later flush is counted on to carry an earlier step with it, however likely NTFS's one journal makes that |
+| **Two volumes** (the profile and the state directory can lie on different ones) | Nothing beyond the rows above | No order between them is documented. After a power cut any step may be there without an earlier one, if a device or a file system did not keep what it was told to |
+
+What each loss would mean for the record and the settings is worked out in 6.5 (*After a power cut*).
+
+A move by name (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`) was in an earlier draft. The rename through the handle was put in its place because the name of the temporary file can be given to another file between the look and the move, and the handle cannot. (Owner's decision of 2026-12-23: it stays.)
 
 `ReplaceFileW`, Windows' own call for this, was considered: Microsoft documents a failure in which the original no longer has its name.
 
@@ -571,20 +616,32 @@ name. A POSIX access list or extended attribute of the old file is not carried o
 inherits from `.claude`, which are the profile's own: on the host the file has exactly those and none of its own. If a person has given the
 live file rules of its own, or cut it off from its directory's, the temporary file gets the same (`GetSecurityInfo` and `SetSecurityInfo`,
 by handle), and if that fails nothing is written. `ws` never widens or tightens the access list of the settings file. (Its own private directory is another matter: 6.5.)
+Every new file is the user's, also in an elevated prompt, where Windows would make it the Administrators'.
+
+**What a replacement does not keep.** It is a new file under the old name. Three kinds of thing are told apart:
+
+- *Ordinary metadata:* the creation time, the attributes (hidden, archive, not indexed), and on Unix extended attributes and the inode's number. They are the new file's. Nothing of the person's is lost with them.
+- *Named data streams* (NTFS): content that a program stored beside the file's own. **They are gone after a replacement, and nothing says so.** One that Windows itself writes is `Zone.Identifier`, on a file that came from elsewhere, such as a restored copy.
+- *Security metadata beside the owner and the list:* an integrity label, and audit entries, which only a program with a special privilege can read. The new file has what its directory gives.
+
+Whether a file with named streams is to be refused, and whether a label is looked at, is **open: the owner decides before S4**, on the options and their cost in the report of S3. Until then nothing of `ws` replaces a settings file. Encryption is looked at already: a file that would not be encrypted as the old one is, is not written.
 
 **The result is written only when it differs** as a value from what is there. Then the live file's order is kept, seed keys are added
 at the end, and the text is two-space JSON in UTF-8, numbers spelled as they were.
 
 **Two `ws` at once** wait for each other: a lock file in `ws`'s state directory (`<state>/claude-settings.lock`), for at most 10 s, then exit 1.
 
-**Killed on the way,** the settings file is whole, old or new. A temporary file (0600) may stay beside it; its name is never used again, and nothing
-removes it.
+**Killed on the way,** the settings file is whole, old or new. A temporary file (0600) may stay beside it; its name is never used again, and nothing in `~/.claude`
+removes it. (In `ws`'s own private directory a later run does, under the lock, and only a file whose name has exactly the form of 6.4's: 6.5.)
 
 **What a concurrent writer can still lose.** Claude Code's processes coordinate their own saves in some way (its change log, 2.1.330), but it documents no lock
 that another program could take, and `ws` does not rely on one that is not documented. So:
 
 - **A change written between step 4 and step 5 is overwritten.** Nothing is done between the two but the rename itself. The copy
   6.6 keeps does not have it.
+- **On Unix, another file under the temporary name.** The look at the temporary name and the step, or the removal, are two calls, and both work by name. A program that has seen the name and puts a file of its own there in that moment has it moved over the settings, or removed. Then the
+  old settings are gone, the answer is "it may have been replaced", never "done", and where 6.6 made no copy the old bytes are kept nowhere. This takes a program that acts deliberately, and one that may write into the directory: the user's, root's, or, where the directory's mode lets others write (`ws` takes `~/.claude` as it is), theirs. Each of
+  them can write the settings file itself too. Accepted by the owner on 2026-12-23 as a residual race. It differs from the change above, which any program can make by accident. Windows does both through the handle, and has neither.
 - **A program that read the file before the merge and writes it back afterwards** undoes the merge: the enforced layer and the guard hooks
   are out of the file until the next run. `ws` has ended by then and cannot see it.
 - **A program that has the old file open and writes into it after the rename** writes into a file that has no name any more (Unix).
@@ -683,7 +740,8 @@ are unclear and the ones that were there before the record. The message and `--c
   - *Unix.* The directory is made 0700 and must belong to the user; one that is wider is narrowed first. The file is created exclusively as 0600, whatever the umask, before it has content (6.4).
   - *Windows.* There a mode means nothing, and `ws`'s other private files have only what the profile gives (section 15). So `<state>\claude-settings\` is created **with** its access list, not given one afterwards: full access for the user, SYSTEM and Administrators, inherited by what is made in it, and protected, so that nothing comes from the directories above
     (`CreateDirectoryW` with a security descriptor; documented). Every file in it, the temporary one of 6.4 too, then has that access from its creation. An access list that a person has given one of these files is not carried over, other than for `settings.json`. A directory that is there already with wider access is narrowed through its open handle,
-    and Windows passes the new list on to what inherits from it (`SetSecurityInfo`; documented). A file with entries of its own keeps those, and on Windows a directory does not guard what is in it ("File security and access rights"). So every file of ours in it is then looked at as well, and one that is wider gets the directory's list alone.
+    file by file: what a later run wants to use is looked at by its name, and one that is wider gets the directory's list alone, through its own handle. Nothing is passed on to what is in it, because a directory does not guard its files on Windows ("File security and access rights"), and a file with entries of its own would keep them.
+    A temporary file that a stopped run left in this directory is removed by a later one, under the lock and only by the exact form of its name.
   - *Checked, not assumed.* Through the open file and before anything is written into it: on Unix the owner and the mode, on Windows that the list grants nothing to anyone but those three. If that is not so, or the file system has no access lists, the file is not written. For the question file that is a line in the message; a copy or a record that cannot be private
     counts as one that cannot be made, and stops the merge (6.6, and step 1 below).
   - An administrator can read it, as root can on Unix.
@@ -725,7 +783,19 @@ interrupted run had shown. One that starts over because the settings changed doe
 pending step stays: the next run sees by the file which of the two it has. If step 1 fails, the settings are not written. If only
 step 3 fails, the settings are right and the pending step says so to the next run: a line on the error stream, and the exit status is the merge's.
 
-So a stop of the program at any point, with or without an edit after it, neither makes `ws` forget a rule it added nor lets it claim one that a person wrote. For a power cut that depends on the file system keeping the order that 6.4 asks of it; it has not been tried. If it does not, the record can be older than the file: case 3 below.
+So a stop of the program at any point, with or without an edit after it, neither makes `ws` forget a rule it added nor lets it claim one that a person wrote.
+
+**After a power cut** the same holds where every step was kept in its order. 6.4 says what that rests on, and that no order is documented between two volumes. If a step is lost though a later one was kept:
+
+| Lost, though a later step was kept | What the next run finds | What follows |
+|---|---|---|
+| The settings (step 2), the finished record is there | The file is older than the record | Every enforced setting and hook is merged again; **until that run the file has the old ones, a missing or outdated guard included**. A dropped rule of ours is back in the file: it is unclear, and asked about, and **its whole list waits**, so that a new rule of the repository's, a `deny` rule too, is not added until it is answered. A `--drop-rules` that was carried out is asked again. A rule that this run had added counts as ours though the file lacks it: it is added again, but if the person writes it themselves before that, it is residual case 1, and goes with a copy when the repository drops it |
+| The record's pending step (step 1) and all after it, the settings are there | The record is older than the file | Residual case 3 below: a rule that `ws` removed, and the person writes again, goes at the next run, with a copy; one that `ws` added is taken for one that was there before, and is asked about when it is dropped |
+| Only the finished record (step 3) | The pending step, and the settings it announced | Nothing: the table above |
+| The copy of 6.6, the settings are there | The replaced values are in neither | They are lost. This is the one outcome in which something of the person's goes without a copy. It takes a power cut within the run, and a device or file system that did not keep what it was told to |
+| On Windows, the name of a directory made in this run | With it, all that was put into it | As if that part had never been written: one of the rows above, or a first run again |
+
+None of this was tried: a power cut cannot be made here. The histories of S3 have the first two rows as events of their own, because an old file and an old record look the same to `ws` whatever made them old.
 
 **What cannot be told.** In four cases the settings file and the record look the same whoever wrote the rule:
 
@@ -751,7 +821,9 @@ Some values are replaced on purpose: a theme that `/theme` changed, a status lin
 **before any write that removes or replaces a value that is in the file, the file is copied as it is**, byte for byte, to
 `<state>/claude-settings/copies/<time>-<8 hex digits>.json` (directories 0700, the copy 0600), through `Folder::replace` like everything else, so with an exclusively
 created temporary file. (`ws apply`'s backup sets use `core::fs::atomic_write`, and have a store of their own, so these copies never push out those of the
-dotfiles.) The newest 50 are kept. If the copy fails, nothing is written. A write that only adds needs no copy and makes none, with two exceptions, which keep one always and under a name of their own that the fifty never push out:
+dotfiles.) The newest 50 are kept. If the copy fails, nothing is written. A write that only adds needs no copy of what it replaces, because it takes nothing away, and makes none.
+**So the old bytes are not kept at every replacement, and this text does not promise it.** After a merge that only adds, they are nowhere else if the replacement goes wrong in one of the ways of 6.4: the residual race on Unix, or a step that failed after it had taken the old name away. Then the answer is "it may have been replaced", and `ws` has no copy to name.
+(**Open: the owner decides before S4** whether every replacement of an existing settings file makes a copy.) There are two exceptions, which keep one always and under a name of their own that the fifty never push out:
 a merge without a usable record (`first-…` or `recovery-…`, and `record-…` for a record that could not be used), and an adoption (`adoption-…`, of the settings and of the record).
 Of these, one that has the same bytes as the newest of its name is not kept twice, so a run that fails again and again does not fill the directory.
 
@@ -871,7 +943,7 @@ The design's phase table is changed with this document: phase 3 repairs the gene
 | Files written | generations, launchers, `current.json`, `.install.lock` | `~/.claude/settings.json`; in `ws`'s state directory `claude-settings.lock`, and `claude-settings/` with the record, `question.json` and `copies/` (`--compare` writes nothing) | `dotfiles/claude/CLAUDE.md` in the checkout |
 | Mode (Unix) | launchers 0755, `current.json` and `.complete` 0600 as today; directories default | all 0600, directories 0700 | kept |
 | Access (Windows) | the profile's, inherited, as today | `settings.json`: as it was (6.4). `claude-settings\`: the user, SYSTEM and Administrators only, from its creation (6.5) | the checkout's |
-| Atomic | each file; not the set of launchers | each file; record and settings in an order that survives the program's end at any point (6.5; a power cut: 6.4, step 7) | yes |
+| Atomic | each file; not the set of launchers | each file; record and settings in an order that survives the program's end at any point (6.5; what a power cut can leave is there too, and in 6.4) | yes |
 | Two `ws` at once | wait, 120 s in all | wait, 10 s | last rename wins; both write the same |
 | Other writers | another tool's file at a launcher's place is left, and named at every sync | Claude Code, `/config`, other tools: looked for just before the rename; 6.4 has the gaps | an editor: not looked for |
 | Links | never followed when deleting (5.6); one at a launcher's place is left and named | refused at the file and at `~/.claude` | not looked for: it is a file of the checkout |
@@ -1070,6 +1142,9 @@ a `.cmd`, and looking for `jq` and `python3`.
 **The review at 1,300 is mandatory, and stops the work whenever the count reaches it**, in 3.1a too if it comes that early. The count is taken at every commit of 3.1a and 3.2a. Besides that a review is planned: **after 3.1a is merged and before 3.2a is begun**, with the real count of 3.1a and
 a new estimate for 3.2a. The question then is not how to save lines but whether each part earns its place.
 
+**2026-12-23, for the review at 1,300 lines** (held at 1,208, before S3; accepted by the owner). `folder` had cost 975 lines instead of about 220, nearly half of it for Windows: its access lists, a private directory, a rename by handle and the declarations for them. The new forecast is about 2,000 to 2,350 lines for 3.1a, and 1,000 to 1,300 for 3.2a. **It is a
+forecast and no approved budget.** Work on 3.1a goes on to the end of S3 at most, and stops at 1,600 lines wherever that comes. R1 stays, and compares completing 3.2a in Rust with repairing the Python that is there.
+
 ### 12.3 The owner's final points
 
 Given on 2026-12-22 with the approval of the direction, of 12.1 and of 12.2.
@@ -1162,11 +1237,12 @@ generator, with 7.1 and 7.2 as its contract.
 - How Claude Code writes `settings.json`: whether it locks it, replaces it or fills it in place. Nothing here relies on an answer; 6.4 says what each would cost.
 - Whether the guards run in a given session (6.7), and whether a `false` in the user's file wins over a project's `disableAllHooks` (12.1).
 - How long builds take on RHEL and Windows, and what `mise reshim` costs. To be measured in stage 3.2a.
-- Anything of `Folder` on Windows beyond the single calls that were tried (6.4): the review could only read it.
+- What a power cut leaves on either system (6.4, 6.5). It cannot be made here, and no test shows that a flush is made at all: that was read, by the author and by the reviewers.
+- Whether a network file system does anything of 6.4 as described. What such a one is known for, that it takes the name of an open file away before the new one has it, is tested as a fault that is put in, not on one.
 - What an old sync does on Windows when a new one holds the lock: that it stops is expected, not yet seen (5.3).
 - Behaviour with a home on a network file system. All three hosts use local ones, and nothing here is
   offered for others.
-- The private directory on Windows (6.5): every call is documented, none was tried for this text. Stage 3.1a's tests are the first proof.
+- The private directory and `Folder` on Windows were only read when this text was written. Stage 3.1a's tests run them in CI, on one version of Windows Server, as an administrator with an elevated token. A person's own Windows, not elevated, comes with the acceptance (plan, S7).
 - **A finding outside this phase:** on Windows `core::fs::private_dir` and `PRIVATE` set nothing. What phases 1 and 2 keep there (baselines, backups, notes) has the access the profile gives to `%LOCALAPPDATA%`, normally the user, SYSTEM and Administrators. Whether they should get a directory like 6.5's is the owner's to order separately.
 - **Another:** `core::fs`'s temporary files (6.4) have foreseeable names and are opened without exclusive creation. Their present
   users write where only the user can write, so I know of no way to abuse it. Hardening them touches the pointer, the baseline store and recorded tests, and is the owner's
