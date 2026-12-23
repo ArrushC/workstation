@@ -861,8 +861,79 @@ fn what_comes_with_a_file_before_the_last_look_is_a_change() {
     }
 }
 
+/// A file can have both, put there in either order. The list is what is told, because it stands
+/// in the way of more: a new mode takes nothing from an attribute, but rights from an entry.
+#[cfg(unix)]
+#[test]
+fn an_access_list_is_told_before_an_attribute() {
+    let scratch = Scratch::new();
+    let [attribute, user, group] = <[_; 3]>::try_from(metadata::losses()).unwrap();
+    for (n, list) in [user, group].into_iter().enumerate() {
+        for (m, order) in [[attribute, list], [list, attribute]].iter().enumerate() {
+            let (dir, folder) = scratch.folder(&format!("{n}-{m}"));
+            put(&folder, NAME, b"old");
+            for (_, _, add) in order {
+                add(&dir.join(NAME));
+            }
+            let all = metadata::all(&dir.join(NAME));
+            assert!(all.contains("user.") && all.contains("posix_acl"), "{all}");
+            assert_eq!(seen(&folder, NAME).extra, Some(metadata::Extra::AccessList));
+        }
+    }
+}
+
+/// An attribute stays where only the mode is corrected, and so does the file. An access list that
+/// comes to it during that is a change: its entries would lose the rights they give.
+#[cfg(unix)]
+#[test]
+fn a_mode_takes_nothing_from_an_attribute() {
+    use std::os::unix::fs::MetadataExt;
+    let scratch = Scratch::new();
+    let [(_, _, add), user, group] = <[_; 3]>::try_from(metadata::losses()).unwrap();
+    let mut case = 0;
+    let mut begin = || {
+        case += 1;
+        let (dir, folder) = scratch.folder(&case.to_string());
+        put(&folder, NAME, b"old");
+        add(&dir.join(NAME));
+        set_mode(&dir.join(NAME), 0o640);
+        (dir.join(NAME), folder)
+    };
+    let (file, folder) = begin();
+    let now = || {
+        (
+            metadata::all(&file),
+            std::fs::metadata(&file).unwrap().ino(),
+        )
+    };
+    let before = now();
+    let was = folder.look(NAME, MOST).unwrap();
+    assert_eq!(seen(&folder, NAME).extra, Some(metadata::Extra::Attributes));
+    let answer = folder.set_mode(NAME, &was, 0o600, &mut nothing);
+    assert!(matches!(answer, Ok(Put::Done(_))), "{answer:?}");
+    assert_eq!((now(), mode(&file)), (before, 0o600));
+    assert_eq!(std::fs::read(&file).unwrap(), b"old");
+    for (what, _, _) in [user, group] {
+        let (file, folder) = begin();
+        let kind = if what.contains("user") { 2 } else { 8 };
+        let list = metadata::list(&[(kind, 4, 12_345)], 4);
+        let was = folder.look(NAME, MOST).unwrap();
+        let mut before = Default::default();
+        let answer = folder.set_mode(NAME, &was, 0o600, &mut |stage, _| {
+            if stage == Stage::Written {
+                metadata::set(&file, metadata::LIST, &list);
+                before = (metadata::all(&file), mode(&file));
+            }
+            Ok(())
+        });
+        assert!(matches!(answer, Ok(Put::Changed)), "{what}: {answer:?}");
+        assert_eq!((metadata::all(&file), mode(&file)), before, "{what}");
+    }
+}
+
 /// What the directory passes on, the new file has as well: a file with that is an ordinary one.
-/// (On Unix an entry with other rights than those that are passed on is not.)
+/// (On Unix an entry with other rights than those that are passed on is not, and none is that
+/// lets somebody in: in a file that is 0600 nothing is left of what it gives.)
 #[test]
 fn what_the_directory_passes_on_is_nothing_to_lose() {
     let scratch = Scratch::new();
@@ -875,6 +946,13 @@ fn what_the_directory_passes_on_is_nothing_to_lose() {
         before.contains(if cfg!(unix) { "posix_acl" } else { "Low" }),
         "{before}"
     );
+    #[cfg(unix)]
+    {
+        // (Another program made it, with a mode of its own: the user that is named may read it.)
+        assert_eq!(mode(&file) & 0o070, 0o040);
+        assert_eq!(seen(&folder, NAME).extra, Some(metadata::Extra::AccessList));
+        set_mode(&file, 0o600);
+    }
     assert_eq!(seen(&folder, NAME).extra, None);
     for _ in 0..2 {
         assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
@@ -1141,6 +1219,29 @@ fn a_mode_does_not_change_under_another_name() {
         assert_eq!(std::fs::read(dir.join(&name)).unwrap(), b"bytes");
         std::fs::remove_file(dir.join(&name)).unwrap();
     }
+    // The same, and the name is gone again before anything could be put in the file's place. That
+    // it would have been replaced is what the caller has to know, and not whether it still would.
+    let (file, other) = (dir.join("brief"), away.join("brief"));
+    std::fs::write(&file, "bytes").unwrap();
+    set_mode(&file, 0o644);
+    let inode = |file: &Path| std::os::unix::fs::MetadataExt::ino(&file.metadata().unwrap());
+    let before = inode(&file);
+    let was = folder.look("brief", MOST).unwrap();
+    let mut stages = Vec::new();
+    let answer = folder.set_mode("brief", &was, 0o600, &mut |stage, _| {
+        stages.push(stage);
+        match stages[..] {
+            [Stage::Written, Stage::Looked] => std::fs::hard_link(&file, &other).unwrap(),
+            [.., Stage::Made] => std::fs::remove_file(&other).unwrap(),
+            _ => {}
+        }
+        Ok(())
+    });
+    assert!(matches!(answer, Ok(Put::Changed)), "{answer:?}, {stages:?}");
+    assert_eq!(stages, [Stage::Written, Stage::Looked]);
+    assert_eq!((inode(&file), mode(&file)), (before, 0o644));
+    assert_eq!(mode(&other), 0o644);
+    std::fs::remove_file(&file).unwrap();
     // One that has the mode is left as it is, with its other name.
     set_mode(&away.join("theirs"), 0o600);
     std::fs::hard_link(away.join("theirs"), dir.join("linked")).unwrap();

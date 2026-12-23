@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use ws::provision::folder::Extra;
+pub use ws::provision::folder::Extra;
 
 /// What a replacement would lose: its name in a test, what `ws` calls it, and how a file gets it.
 /// Neither the content nor the mode changes with it.
