@@ -8,7 +8,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
-use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES};
+use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
 use crate::core::fs;
 use crate::core::owned::{self, Identity, unix_walk as walk};
 
@@ -25,7 +25,7 @@ pub fn me() -> io::Result<Me> {
 pub fn make_private(path: &Path, _: &Me) -> io::Result<()> {
     fs::make_private(path)?;
     // (Its name is in the directory above it.)
-    File::open(path.join(".."))?.sync_all()
+    File::open(above(path))?.sync_all()
 }
 
 pub fn is_mine(folder: &Folder) -> io::Result<bool> {
@@ -60,7 +60,7 @@ pub fn has_other_names(open: &File) -> io::Result<bool> {
 
 /// The open file given `mode`, if it has another.
 pub fn give(folder: &Folder, open: &File, mode: u32) -> io::Result<()> {
-    let has_it = || is_dressed(folder, open, &Found::Nothing, mode);
+    let has_it = || Ok::<_, io::Error>(is_dressed(folder, &read(open)?, &Found::Nothing, mode));
     if !has_it()? {
         dress(folder, open, &Found::Nothing, mode)?;
         if !has_it()? {
@@ -117,11 +117,15 @@ pub fn dress(_: &Folder, file: &File, _: &Found, mode: u32) -> io::Result<()> {
 
 pub const NOT_DRESSED: &str = "a new file here does not keep the owner and the mode it has to have";
 
+/// Whose an open file is, and its mode.
+pub fn read(open: &File) -> io::Result<(Me, u32)> {
+    open.metadata().map(|meta| (meta.uid(), mode(&meta)))
+}
+
 /// Whether the new file is the user's and has the mode asked for: a file system may keep
 /// neither, and say nothing.
-pub fn is_dressed(folder: &Folder, file: &File, _: &Found, asked: u32) -> io::Result<bool> {
-    let meta = file.metadata()?;
-    Ok(meta.uid() == folder.me && mode(&meta) == asked)
+pub fn is_dressed(folder: &Folder, now: &(Me, u32), _: &Found, asked: u32) -> bool {
+    *now == (folder.me, asked)
 }
 
 /// The new file put in place in one step: a rename over what is there, or a link, which nothing
@@ -143,14 +147,14 @@ pub fn place(folder: &Folder, file: &File, new: &str, name: &str, over: bool) ->
     if over {
         Ok(())
     } else {
-        discard(folder, file, new.as_ref())
+        discard(folder, file, new)
     }
 }
 
 /// `file` removed, if `name` is still its name.
-pub fn discard(folder: &Folder, file: &File, name: &OsStr) -> io::Result<()> {
-    if identity(folder, name).ok() == Some(owned::identity_of_open(file)?) {
-        walk::unlink_at(&folder.held.dir, name, false)?;
+pub fn discard(folder: &Folder, file: &File, name: &str) -> io::Result<()> {
+    if folder.is_there(name, owned::identity_of_open(file)?)? {
+        walk::unlink_at(&folder.held.dir, name.as_ref(), false)?;
     }
     Ok(())
 }
@@ -175,7 +179,7 @@ pub fn names(folder: &Folder) -> io::Result<Vec<OsString>> {
 pub fn remove(folder: &Folder, name: &OsStr) -> io::Result<bool> {
     let dir = &folder.held.dir;
     let at = match walk::stat_at(dir, name) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if is_absent(&error) => return Ok(false),
         at => at?,
     };
     let ordinary = at.st_mode & libc::S_IFMT == libc::S_IFREG;

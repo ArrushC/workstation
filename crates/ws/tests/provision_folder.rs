@@ -1144,10 +1144,10 @@ fn a_file_that_cannot_be_opened_is_its_own_trouble() {
         set_mode(&shut, 0o044);
         set_mode(&dir.join(NAME), 0o644);
     }
-    // (Its owner may only read it, and not change its list; and somebody has it open alone.)
+    // (Somebody has it open alone. Its list can be changed all the same.)
     #[cfg(windows)]
     let held = {
-        access::only(&shut, "*S-1-3-4:(R)");
+        access::grant(&shut, "*S-1-1-0:R");
         use std::os::windows::fs::OpenOptionsExt;
         let mut alone = std::fs::OpenOptions::new();
         alone.read(true).share_mode(0).open(&shut).unwrap()
@@ -1160,19 +1160,10 @@ fn a_file_that_cannot_be_opened_is_its_own_trouble() {
     #[cfg(windows)]
     let root = false;
     assert!(root || folder.look("shut", MOST).is_err());
-    #[cfg(windows)]
-    let before = access::list(&shut);
-    let narrowed = folder.narrow("shut");
-    #[cfg(unix)]
-    assert!(root || narrowed.is_err());
-    // (One who may restore files may give it another list, whoever has it open.)
+    assert!(root || folder.narrow("shut").is_err() == cfg!(unix));
     #[cfg(windows)]
     {
-        let now = access::list(&shut);
-        match narrowed {
-            Ok(()) => assert_eq!(access::accounts(&now), access::ours()),
-            Err(why) => assert_eq!(now, before, "{why}"),
-        }
+        assert_eq!(access::accounts(&access::list(&shut)), access::ours());
         drop(held);
     }
     folder.narrow(NAME).unwrap();
@@ -1404,13 +1395,21 @@ fn a_private_directory_that_is_wider_is_narrowed() {
     assert_eq!(access::list(&away), before[3]);
 }
 
-/// One that is cut off, and does not let its user in or passes nothing on: what is made in it
-/// would not be private, or not be the user's. It is put right.
+/// One that is cut off and passes nothing on to what is made in it is put right. One that does
+/// not let its user in at all is an error, and stays as it is.
 #[cfg(windows)]
 #[test]
 fn a_private_directory_that_cannot_be_used_is_put_right() {
     let scratch = Scratch::new();
-    for (case, grant) in ["*S-1-5-18:(F)", "*S-1-3-4:(F)"].into_iter().enumerate() {
+    let shut = scratch.at("shut");
+    std::fs::create_dir(&shut).unwrap();
+    access::only(&shut, "*S-1-5-18:(F)");
+    let before = access::list(&shut);
+    assert!(Folder::open_private(&shut).is_err());
+    assert_eq!(access::list(&shut), before);
+    access::icacls(&shut, &["/reset"]);
+    let user = format!("*{}:(F)", access::user().0);
+    for (case, grant) in [&*user, "*S-1-3-4:(F)"].into_iter().enumerate() {
         let dir = scratch.at(&case.to_string());
         std::fs::create_dir(&dir).unwrap();
         access::only(&dir, grant);
@@ -1595,8 +1594,10 @@ fn a_list_inherited_elsewhere_stops_the_replacement() {
     let parent = open_to_everyone(&scratch);
     let elsewhere = scratch.at("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
+    access::grant(&elsewhere, "*S-1-5-32-545:(OI)(CI)R");
     std::fs::write(elsewhere.join(NAME), "old").unwrap();
     std::fs::rename(elsewhere.join(NAME), parent.join(NAME)).unwrap();
+    assert!(access::list(&parent.join(NAME)).contains("(A;ID;FR;;;BU)"));
     let before = state(&parent);
     let folder = opened(&parent);
     let was = folder.look(NAME, MOST).unwrap();

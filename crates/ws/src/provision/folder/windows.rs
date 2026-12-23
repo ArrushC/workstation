@@ -3,9 +3,11 @@
 //! access list, read and written as text (SDDL) and always read back.
 //!
 //! A file that replaces another has its access list, and an error is all there is where it
-//! cannot have it, or where it would not be encrypted as that one is. Its owner is the user.
-//! Its creation time, its attributes (hidden, say), its other streams, and what an
-//! administrator put on it beside the list (a label, an audit) are those of a new file.
+//! cannot have it, or where it would not be encrypted as that one is. Its owner is the user,
+//! who may have been the administrators before (then an entry that the directory passes on to
+//! each file's owner names another, and the file cannot be replaced). Its creation time, its
+//! attributes (hidden, say), its other streams, and what an administrator put on it beside the
+//! list (a label, an audit) are those of a new file.
 
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::{File, Metadata};
@@ -16,7 +18,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
-use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES};
+use super::{Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
 use crate::core::owned::{self, Held, Identity, windows as file};
 
 /// What an ordinary file has none of, and what `cipher` sets.
@@ -222,7 +224,8 @@ fn parse(text: &str) -> Option<(String, Access)> {
     (!flags.contains("NO_ACCESS_CONTROL")).then(|| (owner.to_owned(), access))
 }
 
-fn read(open: &File) -> io::Result<(String, Access)> {
+/// Whose an open file or directory is, and its access.
+pub fn read(open: &File) -> io::Result<(String, Access)> {
     let mut found = null_mut();
     let none = null_mut::<*mut c_void>;
     // SAFETY: a handle held open, and a pointer the call fills; what is not wanted is null.
@@ -340,11 +343,12 @@ impl Me {
 }
 
 /// A directory at `path`, private in the call that makes it, or put right when it is there.
+/// (One that does not let its user in at all cannot be opened for that, and is an error.)
 pub fn make_private(path: &Path, me: &Me) -> io::Result<()> {
     // (A path that is resolved may be longer than 260 characters.)
-    let path = &match (path.parent(), path.file_name()) {
-        (Some(above), Some(name)) => above.canonicalize()?.join(name),
-        _ => path.to_path_buf(),
+    let path = &match path.file_name() {
+        Some(name) => above(path).canonicalize()?.join(name),
+        None => path.to_path_buf(),
     };
     let descriptor = descriptor(&private_list(&me.sid, "OICI"))?;
     let wide = wide(path.as_os_str());
@@ -388,10 +392,19 @@ pub fn keep_private(folder: &Folder) -> io::Result<()> {
 
 const NOT_PRIVATE: &str = "it cannot be made private";
 
+/// The path of `name` in the directory that is held. (That one can be made a junction where it
+/// is as long as it is empty, held or not: with a file of ours in it, no more.)
+fn at(folder: &Folder, name: &OsStr) -> io::Result<PathBuf> {
+    if file::information(&folder.held.dir)?.attributes & file::REPARSE_POINT != 0 {
+        return Err(io::Error::other("its directory has become a link"));
+    }
+    Ok(folder.real.join(name))
+}
+
 /// The ordinary file `name` given to the three alone, if it is not.
 pub fn narrow(folder: &Folder, name: &OsStr) -> io::Result<()> {
-    match narrow_at(&folder.real.join(name), &folder.me, false) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+    match narrow_at(&at(folder, name)?, &folder.me, false) {
+        Err(error) if is_absent(&error) => Ok(()),
         done => done,
     }
 }
@@ -434,9 +447,8 @@ fn narrow_at(path: &Path, me: &Me, directory: bool) -> io::Result<()> {
 
 /// The ordinary file `name`, opened to be read, or what is there instead.
 pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
-    let open = match file::open_for(&folder.real.join(name), GENERIC_READ) {
-        // "File not found" alone: std calls a network that is away `NotFound` too.
-        Err(error) if error.raw_os_error() == Some(2) => return Ok(Err(Found::Nothing)),
+    let open = match file::open_for(&at(folder, name)?, GENERIC_READ) {
+        Err(error) if is_absent(&error) => return Ok(Err(Found::Nothing)),
         open => open?,
     };
     let attributes = file::information(&open)?.attributes;
@@ -467,10 +479,13 @@ pub fn access(open: &File) -> io::Result<Access> {
 /// Everybody may open it as well, who shares it with a program that writes and deletes.
 pub fn create(folder: &Folder, name: &OsStr, was: &Found) -> io::Result<File> {
     let list = match was {
-        Found::File(_) => descriptor(&private_list(&folder.me.sid, ""))?,
+        Found::File(_) => {
+            let sid = &folder.me.sid;
+            descriptor(&format!("O:{sid}{}", private_list(sid, "")))?
+        }
         _ => Local(null_mut()),
     };
-    let path = wide(folder.real.join(name).as_os_str());
+    let path = wide(at(folder, name)?.as_os_str());
     // SAFETY: a NUL-terminated path, and attributes whose descriptor outlives the call.
     let made = unsafe {
         CreateFileW(
@@ -493,10 +508,8 @@ pub fn create(folder: &Folder, name: &OsStr, was: &Found) -> io::Result<File> {
 /// The new file given the list it is to have: that of the file whose place it takes, its own
 /// entries and what the directory passes on; but in a private directory it stays private.
 pub fn dress(folder: &Folder, open: &File, was: &Found, _: u32) -> io::Result<()> {
-    // (An empty directory can be made a junction, held or not; with this file in it, no more.)
-    if file::information(&folder.held.dir)?.attributes & file::REPARSE_POINT != 0 {
-        return Err(io::Error::other("its directory has become a link"));
-    }
+    // (Looked at again: now the new file is in it, or in what it leads to.)
+    at(folder, OsStr::new(""))?;
     let Found::File(seen) = was else {
         return Ok(());
     };
@@ -521,27 +534,29 @@ pub const NOT_DRESSED: &str = "a new file here does not get the access list it h
      not encrypted as the one there is (`icacls <file> /reset` gives that one the list its \
      directory passes on, if what it has was inherited elsewhere)";
 
-pub fn is_dressed(folder: &Folder, open: &File, was: &Found, _: u32) -> io::Result<bool> {
-    let now = read(open)?;
-    Ok(match was {
-        _ if folder.private => folder.me.alone(&now),
-        // (In a directory that is encrypted, the new one is.)
-        Found::File(seen) => {
-            (now.1.encrypted || !seen.access.encrypted)
-                && now.1.protected == seen.access.protected
-                && now.1.entries == seen.access.entries
-        }
-        _ => true,
-    })
+pub fn is_dressed(folder: &Folder, now: &(String, Access), was: &Found, _: u32) -> bool {
+    let seen = match was {
+        Found::File(seen) => Some(&seen.access),
+        _ => None,
+    };
+    // (In a directory that is encrypted, the new one is.)
+    if seen.is_some_and(|seen| seen.encrypted) && !now.1.encrypted {
+        return false;
+    }
+    let same = |seen: &Access| (seen.protected, &seen.entries) == (now.1.protected, &now.1.entries);
+    match folder.private {
+        true => folder.me.alone(now),
+        false => seen.is_none_or(same),
+    }
 }
 
 /// The new file put in place in one step, through its handle.
 pub fn place(folder: &Folder, open: &File, _: &str, name: &str, over: bool) -> io::Result<()> {
-    file::rename(open, &folder.real.join(name), over)
+    file::rename(open, &at(folder, name.as_ref())?, over)
 }
 
 /// The new file removed, through its handle: it needs no access that its list may refuse.
-pub fn discard(_: &Folder, open: &File, _: &OsStr) -> io::Result<()> {
+pub fn discard(_: &Folder, open: &File, _: &str) -> io::Result<()> {
     file::delete(open)
 }
 
@@ -557,7 +572,7 @@ pub fn is_held(error: &io::Error) -> bool {
 }
 
 pub fn identity(folder: &Folder, name: &OsStr) -> io::Result<Identity> {
-    owned::identity(&folder.real.join(name))
+    owned::identity(&at(folder, name)?)
 }
 
 pub fn names(folder: &Folder) -> io::Result<Vec<OsString>> {
@@ -568,9 +583,9 @@ pub fn names(folder: &Folder) -> io::Result<Vec<OsString>> {
 
 /// (By the right to delete what is in the directory. No link is followed.)
 pub fn remove(folder: &Folder, name: &OsStr) -> io::Result<bool> {
-    let path = folder.real.join(name);
+    let path = at(folder, name)?;
     let attributes = match path.symlink_metadata() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if is_absent(&error) => return Ok(false),
         meta => meta?.file_attributes(),
     };
     let ordinary = attributes & KIND == 0;
@@ -678,7 +693,7 @@ mod tests {
             assert_eq!(folder.me.alone(&found), alone, "{name}");
             // (An entry for a file's owner, or for whoever made it, means the user then.)
             assert!(!alone || found.0 == folder.me.spelled[2], "{}", found.0);
-            discard(&folder, &made, name.as_ref()).unwrap();
+            discard(&folder, &made, name).unwrap();
         }
         assert_eq!(folder.names().unwrap(), ["file"]);
         drop((folder, dir));

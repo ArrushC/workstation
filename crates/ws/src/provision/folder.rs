@@ -12,13 +12,15 @@
 //! What another program writes to the file between that look and that step is lost (the design's
 //! 6.4 accepts it). `Put` tells what failed before that step from what failed after it.
 //!
-//! **The new file stays open** until it is in place, nothing else is put in place or removed
-//! for it, and it is put in place only as it was written. Windows moves and deletes it through
-//! its handle, whatever has its name. Unix does both by name, right after a look that finds the
-//! name to be still that file: what another program of the same user puts there between that
-//! look and the step is moved into place (then the look after the step sees it, and the answer
-//! is `Unsure`), or removed. A temporary file that could not be removed is named in `left`; one
-//! that another program gave another name cannot be.
+//! **The new file stays open** until it is in place, and nothing else is put in place or removed
+//! for it. That its bytes and its access are still what they were is seen right before the last
+//! look at the file, not after it: reading them there would make the moment longer in which the
+//! other file is lost. Windows moves and deletes it through its handle, whatever has its name.
+//! Unix does both by name, right after a look that finds the name to be still that file: what
+//! another program of the same user puts there between that look and the step is moved into
+//! place (then the look after the step sees it, and the answer is `Unsure`), or removed. A
+//! temporary file that could not be removed, or not be looked at, is named in `left`; one that
+//! another program gave another name cannot be.
 //!
 //! (A program file cannot be started on Linux while it is open to be written, and `Known` keeps
 //! the new file so: for stage 3.2a, the first to put one in place.)
@@ -148,24 +150,36 @@ struct Temporary<'a> {
 
 impl Drop for Temporary<'_> {
     fn drop(&mut self) {
-        if !self.placed && system::discard(self.folder, &self.file, self.name.as_ref()).is_err() {
+        if self.placed || system::discard(self.folder, &self.file, self.name).is_ok() {
+            return;
+        }
+        // (Another program's file that has taken the name is not one of ours.)
+        let ours = owned::identity_of_open(&self.file);
+        if !matches!(
+            ours.and_then(|ours| self.folder.is_there(self.name, ours)),
+            Ok(false)
+        ) {
             self.folder.left.borrow_mut().push(self.name.to_owned());
         }
     }
 }
 
-impl Temporary<'_> {
-    /// An error unless it is still what has its name, with these bytes and its access.
-    fn check(&self, ours: &Known, bytes: &[u8], was: &Found, mode: u32) -> io::Result<()> {
-        if self.folder.is_there(self.name, ours)?
-            && contents(&self.file, bytes.len() as u64)? == bytes
-            && system::is_dressed(self.folder, &self.file, was, mode)?
-        {
-            return Ok(());
-        }
-        let why = "another program changed its temporary file, or took it away";
-        Err(io::Error::other(why))
-    }
+/// An error unless `is_ours`.
+fn undisturbed(is_ours: bool) -> io::Result<()> {
+    let why = "another program changed its temporary file, or took it away";
+    is_ours.then_some(()).ok_or_else(|| io::Error::other(why))
+}
+
+/// No file has the name: not that the path, or a network, is not found, which std calls the
+/// same. (`ENOENT` and `ERROR_FILE_NOT_FOUND` are both 2.)
+fn is_absent(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(2)
+}
+
+/// The directory that `path` is in.
+fn above(path: &Path) -> &Path {
+    let above = path.parent().filter(|above| *above != Path::new(""));
+    above.unwrap_or(Path::new("."))
 }
 
 /// What is in the open file, or its first `most` bytes and one more.
@@ -285,7 +299,8 @@ impl Folder {
         if let Err(why) = at(Stage::Made, temporary) {
             return Ok(Put::Stopped(why));
         }
-        if !system::is_dressed(self, &new.file, was, mode)? {
+        let dressed = system::read(&new.file)?;
+        if !system::is_dressed(self, &dressed, was, mode) {
             return Err(io::Error::other(format!(
                 "{} was not written: {}",
                 shown.display(),
@@ -300,21 +315,35 @@ impl Folder {
             if let Err(why) = at(Stage::Written, temporary) {
                 return Ok(Put::Stopped(why));
             }
-            let error = match self.look(name, length) {
+            let is_ours = || {
+                self.is_there(temporary, ours.identity)
+                    .and_then(undisturbed)
+            };
+            let last_look = || {
+                let as_written = contents(&new.file, bytes.len() as u64)? == bytes;
+                undisturbed(as_written && system::read(&new.file)? == dressed)?;
+                is_ours()?;
+                self.look(name, length)
+            };
+            let error = match last_look() {
                 Ok(now) if now != *was => return Ok(Put::Changed),
                 Ok(_) => {
                     if let Err(why) = at(Stage::Looked, temporary) {
                         return Ok(Put::Stopped(why));
                     }
-                    match new.check(&ours, bytes, was, mode) {
+                    match is_ours() {
                         Ok(()) => {
                             let step = system::place(self, &new.file, temporary, name, over);
                             let Err(error) = step else { break };
-                            let kept = self.is_there(temporary, &ours).unwrap_or(false);
-                            let placed = self.is_there(name, &ours).unwrap_or(!kept);
+                            let kept = self.is_there(temporary, ours.identity).ok();
+                            let placed = self.is_there(name, ours.identity).ok();
                             // (On Unix a new file has both names for a moment.)
-                            new.placed = !kept;
-                            if placed || !kept || !system::is_held(&error) {
+                            new.placed = kept != Some(true);
+                            if kept.is_none() {
+                                self.left.borrow_mut().push(temporary.to_owned());
+                            }
+                            let untouched = (placed, kept) == (Some(false), Some(true));
+                            if !untouched || !system::is_held(&error) {
                                 return failed(error, over, placed, kept, ours);
                             }
                             error
@@ -332,27 +361,31 @@ impl Folder {
         new.placed = true;
         // (Closed at once: Windows refuses the file to a program that will not share it.)
         drop(new);
-        let lasting = at(Stage::Placed, temporary)
+        let flushed = at(Stage::Placed, temporary)
             .map_err(io::Error::other)
-            .and_then(|()| system::flush(self))
-            .and_then(|()| self.is_there(name, &ours));
-        Ok(match lasting {
+            .and_then(|()| system::flush(self));
+        Ok(self.settled(name, ours, flushed))
+    }
+
+    /// The answer for `ours`, which was put at `name` or changed there, and then `flushed`.
+    fn settled(&self, name: &str, ours: Known, flushed: io::Result<()>) -> Put {
+        match flushed.and_then(|()| self.is_there(name, ours.identity)) {
             Ok(true) => Put::Done(ours),
             Ok(false) => {
                 let why = "another program has replaced or removed it since";
                 Put::Unsure(ours, io::Error::other(why))
             }
             Err(error) => Put::Unsure(ours, error),
-        })
+        }
     }
 
     /// The file that was seen given another mode, through the open file and if it is still what
     /// is there; nothing is written, and it stays the same file. What is done to a file is done
     /// to all its names: one that has others gives way to a new file with the same bytes.
     ///
-    /// `at` is called before the last look and after it, as in `replace` (without a name), and
-    /// then again by that. What another program does to the file after that is not seen, as
-    /// there; nor is another name it gives it then.
+    /// `at` is called as in `replace`, but without a name and not at `Made`; for a file with
+    /// other names then again by that. What another program does to the file between the last look
+    /// and the change is not seen, as there; nor is another name it gives it then.
     #[cfg(unix)]
     pub fn set_mode(
         &self,
@@ -374,17 +407,17 @@ impl Folder {
         if let Err(why) = at(Stage::Looked, "") {
             return Ok(Put::Stopped(why));
         }
-        if !self.is_there(name, &known)? {
+        if !self.is_there(name, known.identity)? {
             return Ok(Put::Changed);
         }
         if seen.mode != mode && system::has_other_names(&known.open)? {
             return self.replace(name, was, &seen.bytes, mode, at);
         }
         system::give(self, &known.open, mode)?;
-        Ok(match known.open.sync_all() {
-            Ok(()) => Put::Done(known),
-            Err(error) => Put::Unsure(known, error),
-        })
+        let flushed = at(Stage::Placed, "")
+            .map_err(io::Error::other)
+            .and_then(|()| known.open.sync_all());
+        Ok(self.settled(name, known, flushed))
     }
 
     /// In a private directory: the file `name` made private, through the open file, if it is
@@ -400,7 +433,8 @@ impl Folder {
         system::names(self)
     }
 
-    /// The temporary files of this folder's replacements that could not be removed.
+    /// The temporary files of this folder's replacements that could not be removed, or not be
+    /// looked at.
     pub fn left(&self) -> Vec<String> {
         self.left.borrow().clone()
     }
@@ -414,13 +448,13 @@ impl Folder {
     /// Whether the path still leads to the directory held, and `name` in it to that file.
     pub fn still_leads_to(&self, name: &str, file: &Known) -> bool {
         owned::identity(&self.path).ok() == Some(self.held.identity)
-            && self.is_there(name, file).unwrap_or(false)
+            && self.is_there(name, file.identity).unwrap_or(false)
     }
 
-    fn is_there(&self, name: &str, file: &Known) -> io::Result<bool> {
+    fn is_there(&self, name: &str, file: Identity) -> io::Result<bool> {
         match system::identity(self, name.as_ref()) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            found => Ok(found? == file.identity),
+            Err(error) if is_absent(&error) => Ok(false),
+            found => Ok(found? == file),
         }
     }
 
@@ -436,13 +470,18 @@ impl Folder {
 }
 
 /// What a step that failed has done, by where the new file is: `placed`, at its name; `kept`,
-/// at its temporary one.
-fn failed(error: io::Error, over: bool, placed: bool, kept: bool, ours: Known) -> io::Result<Put> {
-    if placed {
-        Ok(Put::Unsure(ours, error))
-    } else if !over && error.kind() == io::ErrorKind::AlreadyExists {
+/// at its temporary one; `None`, that could not be looked at. (Where nothing was, it can be at
+/// both; a rename leaves it at one.)
+fn failed(
+    error: io::Error,
+    over: bool,
+    placed: Option<bool>,
+    kept: Option<bool>,
+    ours: Known,
+) -> io::Result<Put> {
+    if placed == Some(false) && !over && error.kind() == io::ErrorKind::AlreadyExists {
         Ok(Put::Changed)
-    } else if kept {
+    } else if kept == Some(true) && (placed == Some(false) || placed.is_none() && over) {
         Err(error)
     } else {
         Ok(Put::Unsure(ours, error))
@@ -464,6 +503,13 @@ mod tests {
         let names: std::collections::HashSet<_> = (0..10_000).map(|_| temporary("x")).collect();
         assert_eq!(names.len(), 10_000);
         assert!(names.iter().all(|name| name.len() == ".x.ws-".len() + 16));
+    }
+
+    #[test]
+    fn a_path_is_in_a_directory() {
+        for (path, dir) in [("x", "."), ("x/y", "x"), ("/x", "/"), ("../x", "..")] {
+            assert_eq!(above(Path::new(path)), Path::new(dir));
+        }
     }
 
     /// What stands at the temporary file's name, a link to a victim too, is never opened.
@@ -526,6 +572,8 @@ mod tests {
     #[test]
     fn a_step_that_failed_is_told_by_where_the_new_file_is() {
         use io::ErrorKind::{AlreadyExists, PermissionDenied};
+        const YES: Option<bool> = Some(true);
+        const NO: Option<bool> = Some(false);
         let scratch = OwnedDir::make("ws-folder-failed-").unwrap();
         let file = File::create(scratch.path().join("file")).unwrap();
         let ours = || Known::of(&file).unwrap();
@@ -542,16 +590,23 @@ mod tests {
             _ => "something else",
         };
         for over in [false, true] {
-            // It is at its name, whatever the error says, or it is nowhere.
+            // It is at its name, whatever the error says, or it is nowhere, or nobody knows.
             for kind in [AlreadyExists, PermissionDenied] {
-                assert_eq!(answer(kind, over, true, true), "unsure");
-                assert_eq!(answer(kind, over, true, false), "unsure");
+                for kept in [YES, NO, None] {
+                    assert_eq!(answer(kind, over, YES, kept), "unsure");
+                }
+                assert_eq!(answer(kind, over, None, NO), "unsure");
+                assert_eq!(answer(kind, over, None, None), "unsure");
+                // Where nothing was, it can be at both; a rename leaves it at one.
+                let known = if over { "not replaced" } else { "unsure" };
+                assert_eq!(answer(kind, over, None, YES), known);
             }
-            assert_eq!(answer(PermissionDenied, over, false, false), "unsure");
-            assert_eq!(answer(PermissionDenied, over, false, true), "not replaced");
+            assert_eq!(answer(PermissionDenied, over, NO, NO), "unsure");
+            assert_eq!(answer(PermissionDenied, over, NO, None), "unsure");
+            assert_eq!(answer(PermissionDenied, over, NO, YES), "not replaced");
         }
-        assert_eq!(answer(AlreadyExists, false, false, true), "changed");
-        assert_eq!(answer(AlreadyExists, true, false, true), "not replaced");
+        assert_eq!(answer(AlreadyExists, false, NO, YES), "changed");
+        assert_eq!(answer(AlreadyExists, true, NO, YES), "not replaced");
         drop(file);
         assert!(scratch.remove().complete());
     }
