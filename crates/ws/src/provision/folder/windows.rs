@@ -3,11 +3,17 @@
 //! access list, read and written as text (SDDL) and always read back.
 //!
 //! A file that replaces another has its access list, and an error is all there is where it
-//! cannot have it, or where it would not be encrypted as that one is. Its owner is the user,
-//! who may have been the administrators before (then an entry that the directory passes on to
-//! each file's owner names another, and the file cannot be replaced). Its creation time, its
-//! attributes (hidden, say), its other streams, and what an administrator put on it beside the
-//! list (a label, an audit) are those of a new file.
+//! cannot have it, or where it would not be encrypted as that one is. Every new file's owner is
+//! the user. (A file that another program made in an elevated prompt can be the administrators':
+//! then an entry that the directory passes on to each file's owner names another in it, and it
+//! cannot be replaced.) Its creation time, its attributes (hidden, say), its other streams, and
+//! what an administrator put on it beside the list (a label, an audit) are those of a new file.
+//!
+//! **What lasts.** A new file's content is flushed (`FlushFileBuffers`) before the step that puts
+//! it in place, and that step is made through a handle opened to write through, for which it is
+//! documented that NTFS flushes the rename too (`CreateFileW`, "Caching Behavior"). Nothing is
+//! documented so for another file system, and nothing is claimed here of the disk's own cache, of
+//! any other file, or of the order in which files on two volumes reach their disks.
 
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::{File, Metadata};
@@ -49,7 +55,8 @@ struct Attributes {
 }
 
 impl Attributes {
-    /// For what is to have this descriptor, or, where that is null, what its directory passes on.
+    /// For what is to have this descriptor. (Where that has no list, it is the one that the
+    /// directory passes on.)
     fn of(descriptor: &Local) -> Attributes {
         Attributes {
             length: size_of::<Attributes>() as u32,
@@ -344,6 +351,10 @@ impl Me {
 
 /// A directory at `path`, private in the call that makes it, or put right when it is there.
 /// (One that does not let its user in at all cannot be opened for that, and is an error.)
+///
+/// That a new one has its name is not flushed: Windows documents no call for it. If a power cut
+/// takes the name, what was put into the directory is gone with it, and to the next run it is one
+/// that was never made.
 pub fn make_private(path: &Path, me: &Me) -> io::Result<()> {
     // (A path that is resolved may be longer than 260 characters.)
     let path = &match path.file_name() {
@@ -475,16 +486,19 @@ pub fn access(open: &File) -> io::Result<Access> {
 /// to take the place of another is private until it has that one's list: what a program may do
 /// with a file is settled when it opens it, so nobody else may before.
 ///
-/// What is done through it is written through to the disk, the step that puts it in place too.
+/// It is the user's also in an elevated prompt, where the system would make it the
+/// administrators': an entry for whoever makes a file would then name them, and the one that is
+/// to replace this file, which is the user's, could not have its list.
+///
+/// What is done through it is written through, the step that puts it in place too (see above).
 /// Everybody may open it as well, who shares it with a program that writes and deletes.
 pub fn create(folder: &Folder, name: &OsStr, was: &Found) -> io::Result<File> {
+    let sid = &folder.me.sid;
     let list = match was {
-        Found::File(_) => {
-            let sid = &folder.me.sid;
-            descriptor(&format!("O:{sid}{}", private_list(sid, "")))?
-        }
-        _ => Local(null_mut()),
+        Found::File(_) => private_list(sid, ""),
+        _ => String::new(),
     };
+    let descriptor = descriptor(&format!("O:{sid}{list}"))?;
     let path = wide(at(folder, name)?.as_os_str());
     // SAFETY: a NUL-terminated path, and attributes whose descriptor outlives the call.
     let made = unsafe {
@@ -492,7 +506,7 @@ pub fn create(folder: &Folder, name: &OsStr, was: &Found) -> io::Result<File> {
             path.as_ptr(),
             GENERIC_READ | GENERIC_WRITE | WRITE_DAC | file::DELETE,
             0x7,
-            &Attributes::of(&list),
+            &Attributes::of(&descriptor),
             CREATE_NEW,
             WRITE_THROUGH | file::FILE_FLAG_OPEN_REPARSE_POINT,
             null_mut(),
@@ -532,7 +546,8 @@ pub fn dress(folder: &Folder, open: &File, was: &Found, _: u32) -> io::Result<()
 
 pub const NOT_DRESSED: &str = "a new file here does not get the access list it has to have, or is \
      not encrypted as the one there is (`icacls <file> /reset` gives that one the list its \
-     directory passes on, if what it has was inherited elsewhere)";
+     directory passes on, if what it has was inherited elsewhere; if it is the administrators', \
+     `icacls <file> /setowner <user>` makes it yours first)";
 
 pub fn is_dressed(folder: &Folder, now: &(String, Access), was: &Found, _: u32) -> bool {
     let seen = match was {
@@ -576,6 +591,8 @@ pub fn identity(folder: &Folder, name: &OsStr) -> io::Result<Identity> {
 }
 
 pub fn names(folder: &Folder) -> io::Result<Vec<OsString>> {
+    // (Not those in what an empty one has been made to lead to.)
+    at(folder, OsStr::new(""))?;
     std::fs::read_dir(&folder.real)?
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect()

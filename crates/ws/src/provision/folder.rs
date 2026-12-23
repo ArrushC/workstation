@@ -16,11 +16,17 @@
 //! for it. That its bytes and its access are still what they were is seen right before the last
 //! look at the file, not after it: reading them there would make the moment longer in which the
 //! other file is lost. Windows moves and deletes it through its handle, whatever has its name.
-//! Unix does both by name, right after a look that finds the name to be still that file: what
-//! another program of the same user puts there between that look and the step is moved into
-//! place (then the look after the step sees it, and the answer is `Unsure`), or removed. A
-//! temporary file that could not be removed, or not be looked at, is named in `left`; one that
+//! A temporary file that could not be removed, or not be looked at, is named in `left`; one that
 //! another program gave another name cannot be.
+//!
+//! **What Unix leaves open.** It moves and removes by name, right after a look that finds the
+//! name to be still that file; the look and the step are two calls. A program that has seen the
+//! name, and may write to the directory, can put a file of its own there between them. Before the
+//! step: that file takes the place of the one that was seen, which is lost but for the bytes in
+//! `was`, and the answer is `Unsure`. Before a removal: that file is removed, and nothing says so.
+//! It can do no more: what was to be written is the user's alone to read. Who may write to the
+//! directory is its user, root, and whoever its mode lets in: `open` takes one that others may
+//! write to as it is. Each of them can also write to the file itself.
 //!
 //! (A program file cannot be started on Linux while it is open to be written, and `Known` keeps
 //! the new file so: for stage 3.2a, the first to put one in place.)
@@ -121,8 +127,9 @@ pub enum Put {
     Changed,
     /// The caller stopped it, for this reason: nothing was replaced.
     Stopped(String),
-    /// It was replaced, or may have been, by this file, and then this failed: it may not last a
-    /// power cut, or not be there any more.
+    /// It was replaced, or may have been, and then this failed. This is the file that was to be
+    /// there: it may not last a power cut, or something else may be there (`still_leads_to`
+    /// tells). What was there before is then in `was` alone, unless the caller has kept it.
     Unsure(Known, io::Error),
 }
 
@@ -133,8 +140,6 @@ pub struct Folder {
     #[cfg(windows)]
     real: PathBuf,
     me: system::Me,
-    /// (On Unix the mode asked for says it.)
-    #[cfg_attr(unix, allow(dead_code))]
     private: bool,
     left: RefCell<Vec<String>>,
 }
@@ -161,6 +166,34 @@ impl Drop for Temporary<'_> {
         ) {
             self.folder.left.borrow_mut().push(self.name.to_owned());
         }
+    }
+}
+
+/// What the two names of a step lead to after it failed. (On Unix a new file can have both.)
+struct After {
+    /// `None`: that cannot be seen. `Some(None)`: to nothing.
+    name: Option<Option<Identity>>,
+    /// Whether the temporary one still leads to the new file; `None`: that cannot be seen.
+    temporary: Option<bool>,
+}
+
+impl Temporary<'_> {
+    /// The look after a step to `name` that failed. The new file is removed at the end only if it
+    /// still has its temporary name; if that cannot be seen, it is named.
+    fn after_a_failed_step(&mut self, name: &str, ours: Identity) -> After {
+        let now = |name: &str| match system::identity(self.folder, name.as_ref()) {
+            Err(error) if is_absent(&error) => Some(None),
+            found => found.ok().map(Some),
+        };
+        let after = After {
+            name: now(name),
+            temporary: now(self.name).map(|now| now == Some(ours)),
+        };
+        self.placed = after.temporary != Some(true);
+        if after.temporary.is_none() {
+            self.folder.left.borrow_mut().push(self.name.to_owned());
+        }
+        after
     }
 }
 
@@ -258,7 +291,8 @@ impl Folder {
 
     /// `bytes` put in the place of `was` (an ordinary file, or nothing), if that is still what
     /// is there. On Unix the new file has `mode`; on Windows it has the access list of `was`,
-    /// but in a private directory the directory's.
+    /// but in a private directory the directory's. (There a `mode` that lets anybody else in is
+    /// an error, on both.)
     ///
     /// `at` is called at each `Stage` with the temporary file's name, for every look again where
     /// a held file is waited for. It stops the replacement with an error; at `Placed` that is
@@ -283,6 +317,7 @@ impl Folder {
         mode: u32,
         at: &mut dyn FnMut(Stage, &str) -> Result<(), String>,
     ) -> io::Result<Put> {
+        self.takes(mode)?;
         let shown = self.path.join(name);
         let (over, length) = match was {
             Found::Nothing => (false, 0),
@@ -335,18 +370,13 @@ impl Folder {
                         Ok(()) => {
                             let step = system::place(self, &new.file, temporary, name, over);
                             let Err(error) = step else { break };
-                            let kept = self.is_there(temporary, ours.identity).ok();
-                            let placed = self.is_there(name, ours.identity).ok();
-                            // (On Unix a new file has both names for a moment.)
-                            new.placed = kept != Some(true);
-                            if kept.is_none() {
-                                self.left.borrow_mut().push(temporary.to_owned());
+                            let after = new.after_a_failed_step(name, ours.identity);
+                            match failed(&error, was, &after, ours.identity) {
+                                Failed::Untouched if after.temporary == Some(true) => error,
+                                Failed::Untouched => return Err(error),
+                                Failed::Changed => return Ok(Put::Changed),
+                                Failed::Unsure => return Ok(Put::Unsure(ours, error)),
                             }
-                            let untouched = (placed, kept) == (Some(false), Some(true));
-                            if !untouched || !system::is_held(&error) {
-                                return failed(error, over, placed, kept, ours);
-                            }
-                            error
                         }
                         Err(error) => error,
                     }
@@ -394,6 +424,7 @@ impl Folder {
         mode: u32,
         at: &mut dyn FnMut(Stage, &str) -> Result<(), String>,
     ) -> io::Result<Put> {
+        self.takes(mode)?;
         let Found::File(seen) = was else {
             return Err(self.not_ordinary(name, was));
         };
@@ -423,7 +454,8 @@ impl Folder {
     /// In a private directory: the file `name` made private, through the open file, if it is
     /// wider. What is no ordinary file is let be. So is, with an error, one of another user, and
     /// one that has another name, which would change with it (a name that it gets between that
-    /// look and the change does).
+    /// look and the change does). An error can also come after the change: the file may have been
+    /// made private, but may not last so, or was not found so.
     pub fn narrow(&self, name: &str) -> io::Result<()> {
         system::narrow(self, name.as_ref())
     }
@@ -458,6 +490,14 @@ impl Folder {
         }
     }
 
+    fn takes(&self, mode: u32) -> io::Result<()> {
+        if self.private && mode & 0o077 != 0 {
+            let why = "a file in a private directory is its user's alone";
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+        }
+        Ok(())
+    }
+
     fn not_ordinary(&self, name: &str, was: &Found) -> io::Error {
         let what = match was {
             Found::Link => "is a link",
@@ -469,22 +509,32 @@ impl Folder {
     }
 }
 
-/// What a step that failed has done, by where the new file is: `placed`, at its name; `kept`,
-/// at its temporary one; `None`, that could not be looked at. (Where nothing was, it can be at
-/// both; a rename leaves it at one.)
-fn failed(
-    error: io::Error,
-    over: bool,
-    placed: Option<bool>,
-    kept: Option<bool>,
-    ours: Known,
-) -> io::Result<Put> {
-    if placed == Some(false) && !over && error.kind() == io::ErrorKind::AlreadyExists {
-        Ok(Put::Changed)
-    } else if kept == Some(true) && (placed == Some(false) || placed.is_none() && over) {
-        Err(error)
-    } else {
-        Ok(Put::Unsure(ours, error))
+/// What a step that failed has done to the file that was seen.
+#[derive(Debug, PartialEq)]
+enum Failed {
+    /// Nothing: the name leads to it, or to nothing where nothing was.
+    Untouched,
+    /// Nothing: another program has put something else there.
+    Changed,
+    Unsure,
+}
+
+/// By what the names of the step lead to now. That the new file has its temporary one proves
+/// nothing of the file that was seen, whose name a file system may take away first (a network
+/// one does with a file that is open).
+fn failed(error: &io::Error, was: &Found, now: &After, ours: Identity) -> Failed {
+    let old = match was {
+        Found::File(seen) => Some(seen.known.identity),
+        _ => None,
+    };
+    let appeared = old.is_none() && error.kind() == io::ErrorKind::AlreadyExists;
+    match now.name {
+        Some(there) if there == Some(ours) => Failed::Unsure,
+        // (What was in the way can have gone again.)
+        Some(_) if appeared => Failed::Changed,
+        Some(there) if there == old => Failed::Untouched,
+        Some(Some(_)) if now.temporary == Some(true) => Failed::Changed,
+        _ => Failed::Unsure,
     }
 }
 
@@ -583,20 +633,26 @@ mod tests {
         }
         use Now::{Another, Nothing, Old, Ours, Unknown};
         let scratch = OwnedDir::make("ws-folder-failed-").unwrap();
-        let file = File::create(scratch.path().join("file")).unwrap();
-        let ours = || Known::of(&file).unwrap();
-        let answer = |kind: io::ErrorKind, over: bool, now, kept| {
-            let placed = match now {
-                Unknown => None,
-                now => Some(now == Ours),
-            };
-            match failed(kind.into(), over, placed, kept, ours()) {
-                Ok(Put::Unsure(known, error)) if known == ours() && error.kind() == kind => {
-                    "unsure"
-                }
-                Ok(Put::Changed) => "changed",
-                Err(error) if error.kind() == kind => "nothing",
-                _ => "something else",
+        let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let make = |name: &str| File::create(scratch.path().join(name)).unwrap();
+        let (file, another) = (make("file"), make("another"));
+        drop(make("old"));
+        let was = folder.look("old", 100).unwrap();
+        let ours = Known::of(&file).unwrap().identity;
+        let identity = |now| match now {
+            Ours => Some(Some(ours)),
+            Old => Some(Some(system::identity(&folder, "old".as_ref()).unwrap())),
+            Another => Some(Some(Known::of(&another).unwrap().identity)),
+            Nothing => Some(None),
+            Unknown => None,
+        };
+        let answer = |kind: io::ErrorKind, over: bool, now, temporary| {
+            let was = if over { &was } else { &Found::Nothing };
+            let name = identity(now);
+            match failed(&kind.into(), was, &After { name, temporary }, ours) {
+                Failed::Unsure => "unsure",
+                Failed::Changed => "changed",
+                Failed::Untouched => "nothing",
             }
         };
         // For each: "it exists already", and any other error; in both the temporary name leads to
@@ -625,7 +681,46 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
-        drop(file);
+        drop((folder, file, another, was));
+        assert!(scratch.remove().complete());
+    }
+
+    /// After a step that failed, neither name can be looked at: nobody knows what is there, the
+    /// new file is named, once, and nothing is removed.
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_looked_at_after_a_failed_step_is_named() {
+        // SAFETY: `geteuid` cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // (Nothing is shut to root.)
+        }
+        let scratch = OwnedDir::make("ws-folder-blind-").unwrap();
+        let dir = scratch.path().join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("file"), "old").unwrap();
+        let folder = Folder::open(&dir).unwrap_or_else(|why| panic!("{why}"));
+        let mode = |mode| {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+            std::fs::set_permissions(&dir, mode).unwrap();
+        };
+        let was = folder.look("file", 100).unwrap();
+        let mut new = Temporary {
+            folder: &folder,
+            name: "new",
+            file: system::create(&folder, "new".as_ref(), &was).unwrap(),
+            placed: false,
+        };
+        let ours = Known::of(&new.file).unwrap().identity;
+        mode(0);
+        let after = new.after_a_failed_step("file", ours);
+        drop(new);
+        mode(0o700);
+        assert!(after.name.is_none() && after.temporary.is_none());
+        let error = io::ErrorKind::PermissionDenied.into();
+        assert_eq!(failed(&error, &was, &after, ours), Failed::Unsure);
+        assert_eq!(folder.left(), ["new"]);
+        assert_eq!(folder.names().unwrap().len(), 2);
+        drop((folder, was));
         assert!(scratch.remove().complete());
     }
 

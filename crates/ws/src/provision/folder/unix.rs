@@ -129,7 +129,8 @@ pub fn is_dressed(folder: &Folder, now: &(Me, u32), _: &Found, asked: u32) -> bo
 }
 
 /// The new file put in place in one step: a rename over what is there, or a link, which nothing
-/// that is there gives way to.
+/// that is there gives way to. It is to have that name alone: a link leaves it the temporary one,
+/// and so does a rename over another name of the same file, which does nothing and succeeds.
 pub fn place(folder: &Folder, file: &File, new: &str, name: &str, over: bool) -> io::Result<()> {
     let at = folder.held.dir.as_raw_fd();
     let (from, to) = (walk::c(new.as_ref())?, walk::c(name.as_ref())?);
@@ -144,11 +145,7 @@ pub fn place(folder: &Folder, file: &File, new: &str, name: &str, over: bool) ->
     if failed != 0 {
         return Err(io::Error::last_os_error());
     }
-    if over {
-        Ok(())
-    } else {
-        discard(folder, file, new)
-    }
+    discard(folder, file, new)
 }
 
 /// `file` removed, if `name` is still its name.

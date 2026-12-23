@@ -636,6 +636,11 @@ fn what_a_failed_step_left_is_what_is_said() {
             after.retain(|line| !line.contains(&name));
         }
         assert_eq!(state(&dir), after, "{what}");
+        if let Ok(Put::Unsure(known, _)) = &answer {
+            // (The new file, which stayed: it is known again wherever it is.)
+            std::fs::rename(dir.join(&name), dir.join(NAME)).unwrap();
+            assert!(folder.still_leads_to(NAME, known), "{what}");
+        }
     }
 }
 

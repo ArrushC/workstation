@@ -336,6 +336,65 @@ fn each_rule_of_the_merge() {
     }
 }
 
+/// What the merge does with layers that no checkout has: the smallest example of each kind that
+/// takes something of the person's away, or that a second run changes again. Whoever reads the
+/// layers (`layers`, stage S4, and the gate) has to refuse them all before anything is written.
+/// This shows that the examples are ones; it does not say that the merge is right with them.
+#[test]
+fn layers_that_must_never_reach_the_merge() {
+    let theirs = r#"{"hooks":[{"command":"tool"}]}"#;
+    let with_ours = r#"{"hooks":[{"command":"tool"},{"command":"/h/.claude/hooks/old.sh"}]}"#;
+    let stop = |groups: &[&str]| format!(r#"{{"hooks":{{"Stop":[{}]}}}}"#, groups.join(","));
+    let row = |name, seed: &str, live: &str, enforced: &str, once: &str, twice: &str| {
+        let (seed, enforced) = (read(seed), read(enforced));
+        let first = merge(&seed, &read(live), &enforced);
+        assert!(first.same(&read(once)), "{name}: {}", text(&first));
+        let second = merge(&seed, &first, &enforced);
+        assert!(
+            second.same(&read(twice)),
+            "{name}, again: {}",
+            text(&second)
+        );
+    };
+    let live = r#"{"permissions":{"allow":["mine"],"deny":["mine too"]}}"#;
+    let null = r#"{"permissions":null}"#;
+    row("the person's rules go", "{}", live, null, null, null);
+    let null = r#"{"hooks":null}"#;
+    row(
+        "the person's hooks go",
+        "{}",
+        &stop(&[theirs]),
+        null,
+        null,
+        null,
+    );
+    let null = r#"{"env":null}"#;
+    row(
+        "the person's variables go",
+        "{}",
+        r#"{"env":{"MINE":"1"}}"#,
+        null,
+        null,
+        null,
+    );
+    row(
+        "an object in both layers and none in the file",
+        r#"{"a":{"b":1}}"#,
+        r#"{"a":null}"#,
+        r#"{"a":{"c":2}}"#,
+        r#"{"a":{"c":2}}"#,
+        r#"{"a":{"b":1,"c":2}}"#,
+    );
+    row(
+        "an enforced hook that is not known as ours",
+        "{}",
+        &stop(&[with_ours]),
+        &stop(&[theirs]),
+        &stop(&[theirs, theirs]),
+        &stop(&[theirs]),
+    );
+}
+
 /// The events of `settings.enforced.json`, and one it does not name.
 const EVENTS: [&str; 3] = ["PreToolUse", "Notification", "Stop"];
 const COMMANDS: [&str; 7] = [
