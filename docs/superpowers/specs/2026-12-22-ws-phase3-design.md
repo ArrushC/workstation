@@ -642,7 +642,11 @@ Whether a file with named streams (or `user.*` attributes) is to be refused, and
 **The result is written only when it differs** as a value from what is there. Then the live file's order is kept, seed keys are added
 at the end, and the text is two-space JSON in UTF-8, numbers spelled as they were.
 
-**Two `ws` at once** wait for each other: a lock file in `ws`'s state directory (`<state>/claude-settings.lock`), for at most 10 s, then exit 1.
+**Two `ws` at once** wait for each other: a lock file in `ws`'s state directory (`<state>/claude-settings.lock`), for at most 10 s, then exit 1. It is taken as the workspace registry's lock is (stage 2.6d), by the same code, and is another lock: another file, and a type of its own in the program.
+Once it is held, and again right before every replacement, also of the record alone, `ws` looks whether the lock file's name still leads to the file it holds and whether the configured state directory still leads to the one it began with. If not, it writes nothing more: another `ws` may hold the lock that is there now.
+
+- *What is not covered.* The look and the replacement are several calls. A lock file that is removed or replaced between them (Windows refuses that while it is held), or a state directory that is pointed elsewhere, is seen only by the next look. The record of that one write is then in the directory that `ws` began with.
+- *The lock is between programs that take it.* An editor, Claude Code, a restore, or a `ws` before 0.3.0 does not. Against those there is only the last look at the file itself, below.
 
 **Killed on the way,** the settings file is whole, old or new. A temporary file (0600) may stay beside it; its name is never used again, and nothing in `~/.claude`
 removes it. (In `ws`'s own private directory a later run does, under the lock, and only a file whose name has exactly the form of 6.4's: 6.5.)

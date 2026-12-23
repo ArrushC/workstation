@@ -340,27 +340,38 @@ impl Folder {
 **As it was built** (2026-12-23, after four reviews), where it differs from the above: `open` has no `Links` (a link is refused; followed ones come with the stage that needs them); `Stage` also has `Looked` and `Placed`, and `at` can stop the replacement; `Put` is `Done`, `Changed`, `Stopped` or `Unsure`, the last for "it was replaced, or may have been, and then something failed";
 `narrow`, `remove` and `left` (the temporary files that stayed) are there for S4; in a private directory a mode that lets others in is an error. The interface is `crates/ws/src/provision/folder.rs`; the tests are `provision_folder.rs` and the module's own.
 
-### Task S3: the lock with a budget, and who owns a rule
+### Task S3: the settings' lock, and who owns a rule
 
-**Files:** Create `crates/ws/src/provision/lock.rs`, `crates/ws/src/provision/rules.rs`. Test: `crates/ws/tests/provision_rules.rs`, and `lock.rs`'s own tests.
+**Files:** Create `crates/ws/src/provision/lock.rs`, `crates/ws/src/provision/rules.rs`; modify `crates/ws/src/workspace/lock.rs`. Test: `crates/ws/tests/provision_rules.rs`, `crates/ws/tests/provision_histories.rs`, and both locks' own tests.
+
+**The lock (the owner's decision of 2026-12-23).** The code that takes the workspace registry's lock takes this one too: the established state directory, 10 s at most, fail closed, the looks after it is taken. It is another lock file (`claude-settings.lock`) with its own words and its own type, so neither subsystem can write under the other's. Nothing of the registry's behaviour,
+timing, messages or tests changes. The lock that 3.2a needs has other demands (it is inherited, only ever closed, waited for within one budget with others, and can be interrupted: 5.6), and is 3.2a's.
 
 **Interfaces:**
 
 ```rust
+// workspace::lock
+/// Which lock is taken, and the words that messages have for it. The registry's own are a constant there.
+pub(crate) struct Which { pub name: &'static str, pub whose: &'static str, pub doing: &'static str, pub without: &'static str }
+pub(crate) fn take_as(which: &'static Which, configured: &Path, bound: Duration, after: &mut dyn FnMut(&Path)) -> Result<Guard, String>;
+
 // provision::lock
-pub struct Budget { /* what is left, what was waited */ }
-impl Budget { pub fn of(bound: Duration) -> Budget; }
-pub enum Wait { Refused(String), Interrupted }
-/// The file at `path`, opened without following a link, made when absent, and locked. Says once that it waits.
-/// Only waiting uses the budget up. The refusal says: which lock, how long for it, how long in all.
-pub fn take(path: &Path, budget: &mut Budget, watch: Option<&Watch>) -> Result<File, Wait>;
+pub struct Locked(Guard);
+/// The lock in this state directory, within 10 s. Every refusal says that nothing was changed.
+pub fn take(state: &Path) -> Result<Locked, String>;
+impl Locked {
+    pub fn state(&self) -> &Path;                     // where the state directory resolves: the record is in it, never in the configured path
+    pub fn still(&self) -> Result<(), String>;        // the lock file and the state directory are the ones that were taken
+    /// `at` of `Folder::replace` and `set_mode`, with `still` as the last thing before the step that writes. Every write of S4 goes through it, also where only the record changes.
+    pub fn guarding(&self, at: &mut dyn FnMut(Stage, &str) -> Result<(), String>) -> impl FnMut(Stage, &str) -> Result<(), String>;
+}
 
 // provision::rules
 pub const LISTS: [&str; 3] = ["allow", "ask", "deny"];
 /// A permission rule. No `Debug` and no `Display`: a message, an error or a panic that holds one does not compile. Its text comes out by one method, which `write_record` and the question file use.
 pub struct Rule(String);
 pub struct Entry { pub ours: BTreeSet<Rule>, pub seen: BTreeSet<Rule>, pub settled: bool }
-pub type Entries = BTreeMap<&'static str, Entry>;      // always all three of `LISTS`
+pub type Entries = [Entry; 3];                         // in the order of `LISTS`
 pub enum Decision { Keep, Drop, Adopt }                // the first two about the unclear rules, the third about those there before the record
 pub enum Unclear { Rules(Vec<Rule>), NotAList }         // the rules are for the question file
 pub struct List {
@@ -374,13 +385,15 @@ pub struct List {
 pub fn settle(repo: Option<&[Rule]>, live: Option<&Json>, entry: &Entry, decision: Option<Decision>) -> List;
 /// The entries of a run without a usable record. `trace`: `<state>/claude-settings/` was there before this run.
 pub fn begin(repo: &Lists, trace: bool) -> Entries;
-pub type Lists = BTreeMap<&'static str, Option<Vec<Rule>>>;    // the enforced layer's; always all three
+pub type Lists = [Option<Vec<Rule>>; 3];               // the enforced layer's
+/// The three lists of the file's `permissions`; in one that is no object none is a list.
+pub fn lists(permissions: Option<&Json>) -> [Option<&Json>; 3];
 /// What a decision is about: 8 hex digits over the salt and, for each list, the repository's, and the list and the entry that an ordinary run would leave.
 pub fn state(salt: &[u8; 16], repo: &Lists, live: Option<&Json>, entries: &Entries) -> String;    // `live`: the file's `permissions`
 
 pub struct Step { pub before: Option<[u8; 32]>, pub after: [u8; 32], pub entries: Entries }   // `before` is `None` for an absent file
 pub struct Record { pub salt: [u8; 16], pub entries: Entries, pub pending: Option<Step> }
-/// `Err`: there is a record and it cannot be used ("damaged", "of a later version", "about another file").
+/// `Err`: there is a record and it cannot be used ("damaged", "of a later version", "about another file"). Damaged is every text that `write_record` would not have written.
 pub fn read_record(bytes: &[u8], settings: &Path) -> Result<Record, &'static str>;
 pub fn write_record(record: &Record, settings: &Path) -> Vec<u8>;    // {"version":1,"salt":…,"settings":…,"lists":{…},"pending":{…}}
 impl Record { /** What counts for a settings file with this digest (6.5's table of three). */ pub fn entries_for(&self, file: Option<[u8; 32]>) -> Entries; }
@@ -406,10 +419,11 @@ impl Record { /** What counts for a settings file with this digest (6.5's table 
   - `the_wrong_forms_are_found`: the model lists ten and says which case finds which. For the pull request each is put into the Rust once, by hand, in the reviewer's or the author's own worktree, and the case that fails is noted. (A mutation of a pure function; nothing of the isolation is touched.)
   - **The model is design evidence and no test of the program.** Nothing in `ws`, its tests or CI runs or reads it; the cases are written again in Rust, from section 6.5. The pull request and the evidence report these tests' results by themselves, and never add the model's numbers to them.
   - `the_record_holds_only_the_repositorys_rules`: in every history no text in the record is a rule that only the person had.
-  - `lock.rs`: `only_waiting_uses_the_budget`, `the_budget_is_for_all_locks_together`, `a_link_at_the_lock_is_refused`, `the_refusal_says_which_and_how_long`, `an_interrupt_ends_the_wait`, `the_lock_file_is_never_written`.
-- [ ] **Step 2:** `cargo test -p ws --test provision_rules`, `cargo test -p ws provision::lock`. Expected: FAIL to compile.
-- [ ] **Step 3: implement.** `settle`, `begin`, `state` and `entries_for` have no effect and read nothing; the salt comes from `run` (S4), from the same source as a generation's random part. The lock polls every 25 ms, as `workspace::lock`, whose own code stays apart: it also proves which state directory it is in, and it unlocks when it is dropped, which this one
-  must not (5.6): it is only ever closed.
+  - `workspace/lock.rs`: `the_registrys_messages_are_the_ones_it_has_had`, whole messages, green before the change and after it.
+  - `provision/lock.rs`: `it_is_a_lock_of_its_own`, `another_merge_is_waited_for_and_named`, `the_last_thing_before_a_write_is_the_look_at_the_lock`, `nothing_is_written_under_a_lock_that_was_taken_away` (removed, or replaced by one that a second writer holds; before the write and as late as it can be seen; Windows:
+    `a_lock_that_is_held_cannot_be_taken_away`), `nothing_is_written_once_the_state_directory_leads_elsewhere`.
+- [ ] **Step 2:** `cargo test -p ws --test provision_rules --test provision_histories`, `cargo test -p ws provision::lock`. Expected: FAIL to compile.
+- [ ] **Step 3: implement.** `settle`, `begin`, `state` and `entries_for` have no effect and read nothing; the salt comes from `run` (S4), from the same source as a generation's random part.
 - [ ] **Step 4:** the same commands. Expected: PASS. **Step 5: commit** `ws: whose permission rule is whose`.
 
 ### Task S4: the file's states, the run, the copies
@@ -733,6 +747,10 @@ pub fn write(folder: &Folder, name: &str, argv: &[String]) -> std::io::Result<Wr
 
 **Files:** Modify `environments.rs`, `crates/ws/src/core/delegate.rs` (`Watch::run_tied`), `crates/ws/src/core/process.rs` (`waiting::Tie` reachable from there; no behaviour changes), `crates/ws/src/core/owned.rs`,
 `crates/ws/src/cli.rs` (`OWN`, dispatch: the tests below start the command), `crates/ws/tests/no_python.rs`. Test: `provision_environments.rs`, and `owned.rs`'s own.
+
+**The provisioning lock is made here** (it was in S3 until 2026-12-23). It shares no code with the settings' lock: it is inherited by what it is held for, so it is only ever closed and never unlocked, its wait is counted against one budget for all of a command's locks, and an interrupt ends the wait (5.6). `crates/ws/src/provision/budget.rs`:
+`Budget::of(bound)`, `enum Wait { Refused(String), Interrupted }`, `take(path, &mut Budget, Option<&Watch>) -> Result<File, Wait>` (never through a link; polled every 25 ms; says once that it waits; the refusal says which lock, how long for it, how long in all). Tests: `only_waiting_uses_the_budget`, `the_budget_is_for_all_locks_together`,
+`a_link_at_the_lock_is_refused`, `the_refusal_says_which_and_how_long`, `an_interrupt_ends_the_wait`, `the_lock_file_is_never_written`.
 
 **Interfaces:**
 

@@ -20,13 +20,21 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::folder::Stage;
+use crate::workspace::lock::{Guard, Which, take_as};
+
+const SETTINGS: Which = Which {
+    name: "claude-settings.lock",
+    whose: "the Claude settings'",
+    doing: "merging the Claude settings",
+    without: "settings are not written without their lock",
+};
 
 /// How long another merge is waited for, at most.
 const BOUND: Duration = Duration::from_secs(10);
 
 /// The lock, held until this is dropped.
 #[derive(Debug)]
-pub struct Locked;
+pub struct Locked(Guard);
 
 /// The lock in this state directory, which is made when it is not there. Every refusal says that
 /// nothing was changed.
@@ -34,32 +42,40 @@ pub fn take(state: &Path) -> Result<Locked, String> {
     take_within(state, BOUND, &mut |_| {})
 }
 
+/// `take`, within `bound`; `after` is told the lock file's path each time it is locked, before
+/// it is looked at.
 fn take_within(
-    _state: &Path,
-    _bound: Duration,
-    _after: &mut dyn FnMut(&Path),
+    state: &Path,
+    bound: Duration,
+    after: &mut dyn FnMut(&Path),
 ) -> Result<Locked, String> {
-    todo!()
+    take_as(&SETTINGS, state, bound, after).map(Locked)
 }
 
 impl Locked {
     /// The state directory that the lock is in, with no link on the way to it.
     pub fn state(&self) -> &Path {
-        todo!()
+        self.0.established()
     }
 
     /// Whether the lock still protects what is written under it: an error says why not.
     pub fn still(&self) -> Result<(), String> {
-        todo!()
+        self.0.still()
     }
 
     /// `at` for a write under the lock (`Folder::replace`, `set_mode`): with `still` as the last
     /// thing before the step that writes.
     pub fn guarding(
         &self,
-        _at: &mut dyn FnMut(Stage, &str) -> Result<(), String>,
+        at: &mut dyn FnMut(Stage, &str) -> Result<(), String>,
     ) -> impl FnMut(Stage, &str) -> Result<(), String> {
-        |_, _| todo!()
+        move |stage, name| {
+            at(stage, name)?;
+            match stage {
+                Stage::Looked => self.still(),
+                _ => Ok(()),
+            }
+        }
     }
 }
 

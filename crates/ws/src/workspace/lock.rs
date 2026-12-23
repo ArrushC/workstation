@@ -48,6 +48,10 @@
 //! files close-on-exec, and handles are not inheritable). A take in a thread that holds one
 //! already would wait for itself to the bound: debug builds assert against it.
 //!
+//! **Another lock is taken by the same code:** the Claude settings' (`provision::lock`, phase 3).
+//! It is another file beside this one, with its own words in the messages (`Which`). What is said
+//! here of taking and holding is true of both; what is said of the registry is this one's.
+//!
 //! **What it does not do.** It is advisory: only `ws` 0.1.20 and later take it. A 0.1.19 `ws`,
 //! an editor or a restore writing the registry is not excluded (`registry.rs` says what its
 //! look still catches). Paths are checked as paths: the moment between the last look and the
@@ -73,6 +77,45 @@ pub const REGISTRY: &str = "workspaces.json";
 const POLL: Duration = Duration::from_millis(25);
 /// How long it is waited for, at most (J1).
 const BOUND: Duration = Duration::from_secs(10);
+
+/// Which lock is taken, and the words that messages have for it. (The registry's is `LOCK`; the
+/// Claude settings' is `provision::lock`'s.)
+#[derive(Debug)]
+pub(crate) struct Which {
+    /// The lock file's name, in the established state directory.
+    pub name: &'static str,
+    /// Whose lock it is, before "lock".
+    pub whose: &'static str,
+    /// What another holder is doing.
+    pub doing: &'static str,
+    /// What does not happen without it, after "the".
+    pub without: &'static str,
+}
+
+/// The registry's.
+const LOCK: Which = Which {
+    name: NAME,
+    whose: "the workspace registry's",
+    doing: "updating the workspace registry",
+    without: "registry is not updated without its lock",
+};
+
+/// A lock file as messages name it: whose it is, and where, as configured.
+struct Shown {
+    which: &'static Which,
+    path: PathBuf,
+}
+
+impl std::fmt::Display for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(
+            f,
+            "{} lock file ({})",
+            self.which.whose,
+            self.path.display()
+        )
+    }
+}
 
 #[cfg(debug_assertions)]
 thread_local! {
@@ -240,14 +283,28 @@ impl Established {
     /// `lock`, within `bound`; `after` is told the lock file's path each time the lock is
     /// taken, before it is looked at (for tests: something that replaces it then).
     fn lock_within(self, bound: Duration, after: &mut dyn FnMut(&Path)) -> Result<Guard, String> {
+        self.lock_as(&LOCK, bound, after)
+    }
+
+    /// `lock_within`, of any lock.
+    fn lock_as(
+        self,
+        which: &'static Which,
+        bound: Duration,
+        after: &mut dyn FnMut(&Path),
+    ) -> Result<Guard, String> {
         #[cfg(debug_assertions)]
         assert!(
             !HELD.with(std::cell::Cell::get),
-            "the workspace registry's lock was taken again in a thread that holds it: the \
-             second take would wait for the first to its bound"
+            "{} lock was taken again in a thread that holds it: the second take would wait for \
+             the first to its bound",
+            which.whose
         );
-        let path = self.path.join(NAME);
-        let shown = self.configured.join(NAME);
+        let path = self.path.join(which.name);
+        let shown = Shown {
+            which,
+            path: self.configured.join(which.name),
+        };
         let deadline = Instant::now() + bound;
         loop {
             let file = open(&path, &shown, deadline)?;
@@ -265,15 +322,13 @@ impl Established {
                 if at >= deadline {
                     return Err(match now {
                         Err(error) if error.kind() != io::ErrorKind::NotFound => format!(
-                            "the workspace registry's lock file ({}) could not be looked at \
-                             once it was taken, for {}: {error}. Nothing was changed; try again",
-                            shown.display(),
+                            "{shown} could not be looked at once it was taken, for {}: {error}. \
+                             Nothing was changed; try again",
                             span(bound)
                         ),
                         _ => format!(
-                            "the workspace registry's lock file ({}) was removed or replaced \
-                             each time it was taken, for {}. Nothing was changed; try again",
-                            shown.display(),
+                            "{shown} was removed or replaced each time it was taken, for {}. \
+                             Nothing was changed; try again",
                             span(bound)
                         ),
                     });
@@ -281,7 +336,7 @@ impl Established {
                 std::thread::sleep(POLL.min(deadline - at));
                 continue;
             }
-            let guard = Guard::new(file, self, locked);
+            let guard = Guard::new(which, file, self, locked);
             // Check 2: the state directory is still the one established.
             guard
                 .still_established()
@@ -294,15 +349,26 @@ impl Established {
 /// The registry's lock in the configured state directory, established (`establish`) and
 /// taken (`Established::lock`): every refusal says that nothing was changed.
 pub fn take(configured: &Path) -> Result<Guard, String> {
+    take_as(&LOCK, configured, bound(), &mut |_| {})
+}
+
+/// `take`, of any lock, waited for within `bound`; `after` as for `lock_within`.
+pub(crate) fn take_as(
+    which: &'static Which,
+    configured: &Path,
+    bound: Duration,
+    after: &mut dyn FnMut(&Path),
+) -> Result<Guard, String> {
     establish(configured)
         .map_err(|why| format!("{why}. Nothing was changed"))?
-        .lock()
+        .lock_as(which, bound, after)
 }
 
 /// The registry's lock, held. It is let go (unlocked, then closed) when dropped, in the thread
 /// that took it (it cannot be sent to another).
 #[derive(Debug)]
 pub struct Guard {
+    which: &'static Which,
     file: File,
     state: Established,
     /// The lock file's identity, through the handle that holds it.
@@ -313,10 +379,11 @@ pub struct Guard {
 }
 
 impl Guard {
-    fn new(file: File, state: Established, locked: Identity) -> Guard {
+    fn new(which: &'static Which, file: File, state: Established, locked: Identity) -> Guard {
         #[cfg(debug_assertions)]
         HELD.with(|held| held.set(true));
         Guard {
+            which,
             file,
             state,
             locked,
@@ -346,7 +413,7 @@ impl Guard {
 
     /// The lock file held, in the established directory.
     pub fn lock_file(&self) -> PathBuf {
-        self.state.path.join(NAME)
+        self.state.path.join(self.which.name)
     }
 
     /// Both of D's looks again (the last look before the registry's rename): the lock file's
@@ -354,11 +421,11 @@ impl Guard {
     /// established.
     pub fn still(&self) -> Result<(), String> {
         if owned::identity(&self.lock_file()).ok() != Some(self.locked) {
-            return Err(format!(
-                "the workspace registry's lock file ({}) was removed or replaced while it was \
-                 held",
-                self.configured().join(NAME).display()
-            ));
+            let shown = Shown {
+                which: self.which,
+                path: self.configured().join(self.which.name),
+            };
+            return Err(format!("{shown} was removed or replaced while it was held"));
         }
         self.still_established()
     }
@@ -404,7 +471,8 @@ fn permanent(error: &io::Error) -> bool {
 }
 
 /// The lock taken, trying every `POLL` until `deadline`.
-fn wait(file: &File, shown: &Path, deadline: Instant, bound: Duration) -> Result<(), String> {
+fn wait(file: &File, shown: &Shown, deadline: Instant, bound: Duration) -> Result<(), String> {
+    let Which { doing, without, .. } = shown.which;
     loop {
         // This try's error, when it was one (and not another holder).
         let last = match file.try_lock() {
@@ -412,10 +480,8 @@ fn wait(file: &File, shown: &Path, deadline: Instant, bound: Duration) -> Result
             Err(TryLockError::WouldBlock) => None,
             Err(TryLockError::Error(error)) if permanent(&error) => {
                 return Err(format!(
-                    "the workspace registry's lock file ({}) cannot be locked: {error}. This file \
-                     system does not lock files here, and the registry is not updated without \
-                     its lock. Nothing was changed",
-                    shown.display()
+                    "{shown} cannot be locked: {error}. This file system does not lock files \
+                     here, and the {without}. Nothing was changed"
                 ));
             }
             Err(TryLockError::Error(error)) => Some(error),
@@ -424,17 +490,15 @@ fn wait(file: &File, shown: &Path, deadline: Instant, bound: Duration) -> Result
         if now >= deadline {
             return Err(match last {
                 None => format!(
-                    "another ws has been updating the workspace registry for {}: it holds the \
-                     lock file {}. Nothing was changed; try again. A ws that was stopped \
-                     (Ctrl-Z) holds it until it is resumed or ended",
+                    "another ws has been {doing} for {}: it holds the lock file {}. Nothing was \
+                     changed; try again. A ws that was stopped (Ctrl-Z) holds it until it is \
+                     resumed or ended",
                     span(bound),
-                    shown.display()
+                    shown.path.display()
                 ),
                 Some(error) => format!(
-                    "the workspace registry's lock file ({}) could not be locked in {}: \
-                     {error}. The registry is not updated without its lock. Nothing was \
+                    "{shown} could not be locked in {}: {error}. The {without}. Nothing was \
                      changed; try again",
-                    shown.display(),
                     span(bound)
                 ),
             });
@@ -485,35 +549,31 @@ fn not_ordinary(meta: &std::fs::Metadata) -> Option<&'static str> {
 }
 
 /// Why the lock file is not used: what it is.
-fn not_used(shown: &Path, what: &str) -> String {
+fn not_used(shown: &Shown, what: &str) -> String {
     format!(
-        "the workspace registry's lock file ({}) is {what}, which is never used as the lock: it \
-         is left as it is. Nothing was changed; move it away and try again",
-        shown.display()
+        "{shown} is {what}, which is never used as the lock: it is left as it is. Nothing was \
+         changed; move it away and try again"
     )
 }
 
 /// Why opening the lock file failed: what is there, when it is not an ordinary file (a link
 /// met where none is followed; on Windows a directory or a junction, which fail to open with
 /// "access denied"), else the error.
-fn not_opened(path: &Path, shown: &Path, error: &io::Error) -> String {
+fn not_opened(path: &Path, shown: &Shown, error: &io::Error) -> String {
     if let Some(what) = std::fs::symlink_metadata(path)
         .ok()
         .and_then(|meta| not_ordinary(&meta))
     {
         return not_used(shown, what);
     }
-    format!(
-        "the workspace registry's lock file ({}) cannot be opened: {error}. The registry is not \
-         updated without its lock. Nothing was changed",
-        shown.display()
-    )
+    let without = shown.which.without;
+    format!("{shown} cannot be opened: {error}. The {without}. Nothing was changed")
 }
 
 /// The lock file, opened (made when it is not there) for reading and writing, its last
 /// component never followed, never truncated.
 #[cfg(unix)]
-fn open(path: &Path, shown: &Path, _deadline: Instant) -> Result<File, String> {
+fn open(path: &Path, shown: &Shown, _deadline: Instant) -> Result<File, String> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
@@ -532,7 +592,7 @@ fn open(path: &Path, shown: &Path, _deadline: Instant) -> Result<File, String> {
 /// the bound (endpoint protection can hold a just-closed file for a moment, as `fs.rs`'s
 /// rename retries), unless what is there is a directory or a junction, which is refused at once.
 #[cfg(windows)]
-fn open(path: &Path, shown: &Path, deadline: Instant) -> Result<File, String> {
+fn open(path: &Path, shown: &Shown, deadline: Instant) -> Result<File, String> {
     use std::os::windows::fs::OpenOptionsExt;
     // FILE_SHARE_READ | FILE_SHARE_WRITE; FILE_FLAG_OPEN_REPARSE_POINT.
     const SHARE: u32 = 0x1 | 0x2;
@@ -565,7 +625,7 @@ fn open(path: &Path, shown: &Path, deadline: Instant) -> Result<File, String> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn open(path: &Path, shown: &Path, _deadline: Instant) -> Result<File, String> {
+fn open(path: &Path, shown: &Shown, _deadline: Instant) -> Result<File, String> {
     std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -577,14 +637,9 @@ fn open(path: &Path, shown: &Path, _deadline: Instant) -> Result<File, String> {
 
 /// The opened lock file's identity, after checking through the handle that it is an ordinary
 /// file; anything else is let go of and refused (and left as it is).
-fn ordinary(file: &File, shown: &Path) -> Result<Identity, String> {
-    let looked = |error: io::Error| {
-        format!(
-            "the workspace registry's lock file ({}) cannot be looked at: {error}. Nothing was \
-             changed",
-            shown.display()
-        )
-    };
+fn ordinary(file: &File, shown: &Shown) -> Result<Identity, String> {
+    let looked =
+        |error: io::Error| format!("{shown} cannot be looked at: {error}. Nothing was changed");
     let meta = file.metadata().map_err(&looked)?;
     if let Some(what) = not_ordinary(&meta) {
         return Err(not_used(shown, what));
