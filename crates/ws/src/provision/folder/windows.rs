@@ -626,13 +626,20 @@ mod tests {
     #[test]
     fn a_list_that_cannot_be_kept_stops_the_replacement() {
         let scratch = owned::OwnedDir::make("ws-folder-list-").unwrap();
-        let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
         std::fs::write(scratch.path().join("file"), "old").unwrap();
         // One that Windows does not take, one that it takes and then shows as another (which lets
         // nobody in: the temporary file must go all the same), one with a condition; and the one
         // it has, of a file that is encrypted.
         let condition = "(XA;;FR;;;WD;(@User.a==1))";
-        for entries in ["(A;;FA;;;nobody)", "(A;ID;FA;;;WD)", condition, "its own"] {
+        for (entries, private) in [
+            ("(A;;FA;;;nobody)", false),
+            ("(A;ID;FA;;;WD)", false),
+            (condition, false),
+            ("its own", false),
+            ("its own", true),
+        ] {
+            folder.private = private;
             let Found::File(mut was) = folder.look("file", 100).unwrap() else {
                 panic!("no file");
             };
@@ -667,7 +674,10 @@ mod tests {
         // The control: where nothing was, a new file has what the directory passes on.
         for (name, was, alone) in [("a", &Found::Nothing, false), ("b", &was, true)] {
             let made = create(&folder, name.as_ref(), was).unwrap();
-            assert_eq!(folder.me.alone(&read(&made).unwrap()), alone, "{name}");
+            let found = read(&made).unwrap();
+            assert_eq!(folder.me.alone(&found), alone, "{name}");
+            // (An entry for a file's owner, or for whoever made it, means the user then.)
+            assert!(!alone || found.0 == folder.me.spelled[2], "{}", found.0);
             discard(&folder, &made, name.as_ref()).unwrap();
         }
         assert_eq!(folder.names().unwrap(), ["file"]);

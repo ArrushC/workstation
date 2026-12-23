@@ -262,6 +262,16 @@ fn what_is_written_after_the_last_look() {
     assert_eq!(names(&folder), [NAME]);
     assert!(matches!(attempt(), Put::Done(_)));
     assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"new");
+    // Nothing is read in it, the temporary file neither: that would make it longer.
+    let was = folder.look(NAME, MOST).unwrap();
+    let answer = folder.replace(NAME, &was, b"newer", 0o600, &mut |stage, temporary| {
+        if stage == Stage::Looked {
+            std::fs::write(dir.join(temporary), "theirs").unwrap();
+        }
+        Ok(())
+    });
+    assert!(matches!(answer, Ok(Put::Done(_))));
+    assert_eq!(std::fs::read(dir.join(NAME)).unwrap(), b"theirs");
 }
 
 /// A file that can no longer be read, or a directory: an error, and not that it changed.
@@ -428,6 +438,7 @@ fn what_takes_the_temporary_name_is_neither_placed_nor_removed() {
                     Ok(_) => panic!("{what}: replaced"),
                 }
                 assert_eq!(state(&dir), after, "{what}");
+                assert!(folder.left().is_empty(), "{what}");
             }
         }
     }
@@ -481,6 +492,32 @@ fn a_temporary_file_that_stays_is_named() {
     let answer = folder.replace(NAME, &Found::Nothing, b"new", 0o600, stop);
     assert!(matches!(answer, Ok(Put::Stopped(_))));
     assert!(folder.left().is_empty() && names(&folder).is_empty());
+    // One that cannot even be looked at is.
+    #[cfg(unix)]
+    for at in [Stage::Made, Stage::Written, Stage::Looked] {
+        for stop in [false, true] {
+            let what = format!("{at:?}, stopped: {stop}");
+            let (dir, folder) = scratch.folder(&what);
+            let mut name = String::new();
+            let mut shut = |stage, temporary: &str| {
+                if stage != at {
+                    return Ok(());
+                }
+                name = temporary.to_owned();
+                set_mode(&dir, 0);
+                if stop { Err("not now".into()) } else { Ok(()) }
+            };
+            let answer = folder.replace(NAME, &Found::Nothing, b"new", 0o600, &mut shut);
+            set_mode(&dir, 0o700);
+            match answer {
+                Ok(Put::Stopped(_)) => assert!(stop, "{what}"),
+                Err(_) => assert!(!stop, "{what}"),
+                Ok(_) => panic!("{what}: replaced"),
+            }
+            assert_eq!(names(&folder), [&*name], "{what}");
+            assert_eq!(folder.left(), [&*name], "{what}");
+        }
+    }
 }
 
 /// Moved away before the step, with another program's file at its name: nothing is replaced, and
@@ -524,18 +561,18 @@ fn a_temporary_file_that_another_program_changed_is_not_placed() {
     let scratch = Scratch::new();
     let (dir, folder) = scratch.folder("d");
     put(&folder, NAME, b"old");
-    let was = folder.look(NAME, MOST).unwrap();
     let before = state(&dir);
     for (what, change) in changes {
-        for at in [Stage::Written, Stage::Looked] {
-            let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
-                if stage == at {
+        for name in [NAME, "another"] {
+            let was = folder.look(name, MOST).unwrap();
+            let answer = folder.replace(name, &was, b"new", 0o600, &mut |stage, temporary| {
+                if stage == Stage::Written {
                     change(&dir.join(temporary));
                 }
                 Ok(())
             });
-            assert!(answer.is_err(), "{what}, at {at:?}");
-            assert_eq!(state(&dir), before, "{what}, at {at:?}");
+            assert!(answer.is_err(), "{what}, for {name}");
+            assert_eq!(state(&dir), before, "{what}, for {name}");
         }
     }
 }
@@ -671,6 +708,40 @@ fn a_mode_is_changed_only_on_what_was_seen() {
     let answer = folder.set_mode("link", &was, 0o600, &mut nothing).unwrap();
     assert!(matches!(answer, Put::Changed));
     assert_eq!(state(&dir), before);
+}
+
+/// What goes wrong once the mode is changed is told apart too.
+#[cfg(unix)]
+#[test]
+fn a_failure_after_the_mode_is_not_called_untouched() {
+    let scratch = Scratch::new();
+    let (dir, folder) = scratch.folder("d");
+    let file = dir.join(NAME);
+    let set = |then: &dyn Fn() -> Result<(), String>| {
+        std::fs::write(&file, "x").unwrap();
+        set_mode(&file, 0o644);
+        let was = folder.look(NAME, MOST).unwrap();
+        folder
+            .set_mode(NAME, &was, 0o600, &mut |stage, _| match stage {
+                Stage::Placed => then(),
+                _ => Ok(()),
+            })
+            .unwrap()
+    };
+    let Put::Unsure(known, why) = set(&|| Err("no flush".into())) else {
+        panic!("not unsure")
+    };
+    assert_eq!(why.to_string(), "no flush");
+    assert!(folder.still_leads_to(NAME, &known));
+    assert_eq!(mode(&file), 0o600);
+    // Another program puts its own file there at once.
+    let answer = set(&|| {
+        std::fs::write(dir.join("aside"), "theirs").unwrap();
+        std::fs::rename(dir.join("aside"), &file).unwrap();
+        Ok(())
+    });
+    assert!(matches!(answer, Put::Unsure(known, _) if !folder.still_leads_to(NAME, &known)));
+    assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
 }
 
 /// Another name of the file (a hard link) keeps the file and its mode; the name asked for gets
@@ -965,7 +1036,7 @@ fn the_path_leads_to_the_file_or_to_another() {
 fn a_private_directory_is_private_from_its_creation() {
     // (Under 777 a directory is made that its own user cannot open: an error.)
     let case = "a_private_directory_is_private_from_its_creation";
-    let Some(scratch) = under_each_umask(case, &["000", "022", "277"]) else {
+    let Some(scratch) = under_each_umask(case, &["000", "022", "177", "277"]) else {
         return;
     };
     let dir = scratch.at("private");
@@ -1179,8 +1250,11 @@ mod access {
 
     /// `path` cut off from what it inherits, with this one entry and no other.
     pub fn only(path: &Path, whom: &str) {
-        grant(path, whom);
         icacls(path, &["/inheritance:r"]);
+        // (What a directory without the auto-inherit flag passed on counts as the file's own.)
+        let user = format!("*{}", user().0);
+        icacls(path, &["/remove", "*S-1-5-18", "*S-1-5-32-544", &user]);
+        grant(path, whom);
         let now = list(path);
         assert!(protected(&now) && now.matches('(').count() == 1, "{now}");
     }
@@ -1220,13 +1294,18 @@ mod access {
             .collect()
     }
 
-    /// The three who may read what is private: SYSTEM, the administrators, the user.
-    pub fn ours() -> BTreeSet<String> {
+    /// The user's SID, and how a list spells it.
+    pub fn user() -> (String, String) {
         let who = run(Command::new("whoami").args(["/user", "/fo", "csv", "/nh"]));
         let sid = who.trim().rsplit(',').next().unwrap().trim_matches('"');
         // (The machine's own administrator is spelled LA in a list.)
-        let user = if sid.ends_with("-500") { "LA" } else { sid };
-        BTreeSet::from(["SY".to_owned(), "BA".to_owned(), user.to_owned()])
+        let spelled = if sid.ends_with("-500") { "LA" } else { sid };
+        (sid.to_owned(), spelled.to_owned())
+    }
+
+    /// The three who may read what is private: SYSTEM, the administrators, the user.
+    pub fn ours() -> BTreeSet<String> {
+        BTreeSet::from(["SY".to_owned(), "BA".to_owned(), user().1])
     }
 
     pub fn protected(list: &str) -> bool {
@@ -1310,6 +1389,9 @@ fn a_private_directory_that_is_wider_is_narrowed() {
     assert!(why.to_string().contains("another name"), "{why}");
     folder.narrow("missing").unwrap();
     assert_eq!(files.map(|name| access::list(&dir.join(name))), before);
+    // (What a network that is away says too: "the path was not found", and not "the file".)
+    assert!(folder.narrow(r"missing\file").is_err());
+    assert!(folder.remove(r"missing\file").is_err());
     for name in ["inherits", "own"] {
         folder.narrow(name).unwrap();
         assert_eq!(
@@ -1376,6 +1458,15 @@ fn a_held_directory_that_became_a_junction_is_not_written_through() {
     });
     assert!(answer.is_err());
     assert!(state(&away).is_empty());
+    let theirs = away.join(NAME);
+    std::fs::write(&theirs, "theirs").unwrap();
+    access::grant(&theirs, "*S-1-1-0:R");
+    let before = (state(&away), access::list(&theirs));
+    assert!(folder.narrow(NAME).is_err());
+    assert_eq!((state(&away), access::list(&theirs)), before);
+    assert!(folder.remove(NAME).is_err());
+    assert!(folder.look(NAME, MOST).is_err());
+    assert_eq!((state(&away), access::list(&theirs)), before);
     drop(folder);
     std::fs::remove_dir(&dir).unwrap();
 }
@@ -1454,6 +1545,9 @@ fn a_wider_file_is_not_carried_over() {
 fn the_access_list_is_kept() {
     let scratch = Scratch::new();
     let parent = open_to_everyone(&scratch);
+    access::grant(&parent, "*S-1-3-0:(OI)(CI)(IO)(R)");
+    access::grant(&parent, "*S-1-5-32-545:(OI)(CI)(IO)(GR,GE)");
+    let (sid, user) = access::user();
     let folder = opened(&parent);
     let cases: [(&str, &[&[&str]]); 4] = [
         ("inherits", &[]),
@@ -1467,6 +1561,10 @@ fn the_access_list_is_kept() {
     for (name, changes) in cases {
         let file = parent.join(name);
         std::fs::write(&file, "old").unwrap();
+        // (An administrator's program makes files that are the administrators'.)
+        access::icacls(&file, &["/setowner", &format!("*{sid}")]);
+        access::icacls(&file, &["/reset"]);
+        assert!(access::list(&file).contains(&format!(";FR;;;{user})")));
         for change in changes {
             access::icacls(&file, change);
         }
