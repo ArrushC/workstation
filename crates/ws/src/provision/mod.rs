@@ -2,4 +2,6 @@
 //! Code's settings file, `ws claude-settings` (`settings`).
 
 pub mod folder;
+pub mod lock;
+pub mod rules;
 pub mod settings;
