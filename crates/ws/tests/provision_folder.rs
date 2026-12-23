@@ -2035,20 +2035,38 @@ fn a_file_of_another_account_is_left() {
 
 /// A list whose inherited entries do not say so (CI's temporary directory passes such on) lets
 /// the same accounts do the same afterwards. Only the marks are new: Windows' reader of lists
-/// finds out what is inherited, for the old file as for the new one.
+/// finds out what is inherited, for the old file as for the new one. The files are as another
+/// program leaves them, in an elevated prompt too (CI's is one): only what a case says is done
+/// to them before.
 #[cfg(windows)]
 #[test]
 fn a_list_without_marks_lets_the_same_accounts_in() {
     let scratch = Scratch::new();
-    let (dir, folder) = scratch.folder("d");
-    let file = dir.join(NAME);
-    std::fs::write(&file, "old").unwrap();
-    let before = access::list(&file);
-    assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
-    let after = access::list(&file);
     let unmarked = |list: &str| list.replacen("D:AI(", "D:(", 1).replace(";ID;", ";;");
-    assert_eq!(unmarked(&after), unmarked(&before), "{before} -> {after}");
-    println!("{before} -> {after}");
+    let user = format!("*{}", access::user().0);
+    let cases: [(&str, &[&str]); 5] = [
+        ("written", &[]),
+        ("the user's", &["/setowner", &user]),
+        ("an entry more", &["/grant", "*S-1-5-32-545:(R,W)"]),
+        ("a refusal", &["/deny", "*S-1-5-32-546:(W)"]),
+        ("cut off", &["/inheritance:d"]),
+    ];
+    for (case, change) in cases {
+        let (dir, folder) = scratch.folder(case);
+        let file = dir.join(NAME);
+        std::fs::write(&file, "old").unwrap();
+        if !change.is_empty() {
+            access::icacls(&file, change);
+        }
+        let before = access::list(&file);
+        let was = folder.look(NAME, MOST).unwrap();
+        let answer = folder.replace(NAME, &was, b"new", 0o600, &mut nothing);
+        assert!(matches!(answer, Ok(Put::Done(_))), "{case}: {answer:?}");
+        let after = access::list(&file);
+        assert_eq!(unmarked(&after), unmarked(&before), "{case}");
+        assert_eq!(access::protected(&after), case == "cut off", "{after}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"new", "{case}");
+    }
 }
 
 /// A file that was moved here keeps what it inherited where it was made, which no new file can
@@ -2074,8 +2092,13 @@ fn a_list_inherited_elsewhere_stops_the_replacement() {
     let why = answer.unwrap_err().to_string();
     assert!(why.contains(NAME) && why.contains("inherited"), "{why}");
     assert!(!why.contains("another user"), "{why}");
+    // It says how to look, and not what to change: why the two differ is not known.
+    assert!(why.contains("icacls"), "{why}");
+    for change in ["/reset", "/setowner", "/grant", "takeown"] {
+        assert!(!why.contains(change), "{why}");
+    }
     assert_eq!(state(&parent), before);
-    // What the error says to do.
+    // (With the list that its directory passes on, it is an ordinary file again.)
     access::icacls(&parent.join(NAME), &["/reset"]);
     assert!(matches!(put(&folder, NAME, b"new"), Put::Done(_)));
 }

@@ -647,6 +647,113 @@ mod tests {
         }
     }
 
+    /// What the system says of an open file when it is asked for `what`, and for no more.
+    fn asked(open: &File, what: u32) -> String {
+        let mut found = null_mut();
+        // SAFETY: a handle held open, and a pointer the call fills; what is not wanted is null.
+        let failed = unsafe {
+            GetSecurityInfo(
+                open.as_raw_handle().cast(),
+                SE_FILE_OBJECT,
+                what,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut found,
+            )
+        };
+        assert_eq!(failed, 0, "{what:#x}");
+        let found = Local(found);
+        // SAFETY: a valid descriptor, and a pointer the call fills.
+        let text = Local::from(|text| unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                found.0,
+                SDDL_REVISION_1,
+                what,
+                text.cast(),
+                null_mut(),
+            )
+        });
+        text.unwrap().text()
+    }
+
+    /// `O:<owner>D:<flags><entries>S:<flags><label>`, by what a comparison can find different.
+    fn properties(text: &str) -> [(&'static str, String); 6] {
+        let (text, label) = text.split_once("S:").unwrap_or((text, ""));
+        let (owner, list) = text.split_once("D:").unwrap();
+        let (flags, entries) = list.split_at(list.find('(').unwrap_or(list.len()));
+        let those = |inherited: bool| {
+            let those = each(entries).filter(|entry| is_inherited(entry) == inherited);
+            those.collect::<Vec<_>>().join(" ")
+        };
+        [
+            ("owner", owner.to_owned()),
+            ("cut off", flags.contains('P').to_string()),
+            ("other flags", flags.replace('P', "")),
+            ("own entries", those(false)),
+            ("inherited entries", those(true)),
+            ("label", label.to_owned()),
+        ]
+    }
+
+    /// Which entries a file inherited is worked out by the system's reader, where the file does
+    /// not say it itself (CI's temporary directory passes such on). That must not depend on what
+    /// else is asked for: each file is asked for its label with the rest and by itself.
+    #[test]
+    fn a_list_is_read_as_if_nothing_else_were_asked_for() {
+        let scratch = owned::OwnedDir::make("ws-folder-read-").unwrap();
+        let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let cases: [(&str, &[&str]); 5] = [
+            ("written", &[]),
+            ("reset", &["/reset"]),
+            ("own entry", &["/grant", "*S-1-5-32-545:(R)"]),
+            ("cut off", &["/inheritance:d"]),
+            ("label", &["/setintegritylevel", "L"]),
+        ];
+        for (name, change) in cases {
+            let file = scratch.path().join(name);
+            std::fs::write(&file, "old").unwrap();
+            if !change.is_empty() {
+                let mut tool = std::process::Command::new("icacls");
+                let run = tool.arg(&file).args(change).output().unwrap();
+                assert!(run.status.success(), "{name}: {run:?}");
+            }
+        }
+        // What is made to take the place of the first.
+        let was = folder.look("written", 100).unwrap();
+        let made = create(&folder, "made".as_ref(), &was).unwrap();
+        dress(&folder, &made, &was, 0).unwrap();
+        let mut said = String::new();
+        let mut wrong = Vec::new();
+        for name in cases.map(|(name, _)| name).into_iter().chain(["made"]) {
+            let open = file::open_for(&scratch.path().join(name), READ_CONTROL).unwrap();
+            let together = asked(&open, OWNER_AND_LIST | LABEL_SECURITY_INFORMATION);
+            let apart = asked(&open, OWNER_AND_LIST) + &asked(&open, LABEL_SECURITY_INFORMATION);
+            for ((what, together), (_, apart)) in
+                properties(&together).into_iter().zip(properties(&apart))
+            {
+                let differs = if together == apart { "" } else { " DIFFERS" };
+                said += &format!("{name}, {what}:{differs}\n  {together:?}\n  {apart:?}\n");
+            }
+            let (owner, access) = read(&open).unwrap();
+            let label = asked(&open, LABEL_SECURITY_INFORMATION);
+            let label = label.find('(').map_or("", |at| &label[at..]).to_owned();
+            let (owner_apart, mut list_apart) = parse(&asked(&open, OWNER_AND_LIST)).unwrap();
+            (list_apart.label, list_apart.encrypted) = (label, access.encrypted);
+            if owner != owner_apart || access != list_apart {
+                wrong.push(name);
+            }
+        }
+        discard(&folder, &made, "made").unwrap();
+        assert!(
+            wrong.is_empty(),
+            "{wrong:?}, with the label and without:\n{said}"
+        );
+        drop((folder, made));
+        assert!(scratch.remove().complete());
+    }
+
     /// The file that is there has a list that cannot be given to the new one.
     #[test]
     fn a_list_that_cannot_be_kept_stops_the_replacement() {
@@ -679,7 +786,18 @@ mod tests {
                     assert!(stage == super::super::Stage::Made, "it was written");
                     Ok(())
                 });
-            assert!(answer.is_err(), "{entries}");
+            let why = answer.unwrap_err().to_string();
+            // What is different is named. Nothing is to be done to the file before a person has
+            // looked at why.
+            let named = match (entries, private) {
+                ("its own", _) => "encrypted",
+                ("(A;ID;FA;;;WD)", _) => "inherited",
+                _ => "",
+            };
+            assert!(why.contains(named), "{entries}: {why}");
+            for change in ["/reset", "/setowner", "/grant", "takeown"] {
+                assert!(!why.contains(change), "{entries}: {why}");
+            }
             assert_eq!(folder.names().unwrap(), ["file"], "{entries}");
             assert_eq!(std::fs::read(scratch.path().join("file")).unwrap(), b"old");
         }
