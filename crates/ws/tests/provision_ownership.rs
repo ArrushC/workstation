@@ -2736,3 +2736,132 @@ fn two_answers_at_once() {
     applied.sort();
     assert_eq!((applied, host.allowed()), (vec![false, true], "AB".into()));
 }
+
+/// FOR ONE RUN OF CI, and taken out again: where the time of a run goes in a crowd on Windows,
+/// and how long the settings' name leads to nothing. It fails in any case, to be read.
+#[test]
+fn where_the_time_goes() {
+    use std::cell::RefCell;
+    use std::time::{Duration, Instant};
+    if let Some((_, places)) = part() {
+        let stop = places.state.with_file_name("stop");
+        let mut took = BTreeMap::<String, (Duration, Duration, usize)>::new();
+        let (mut ends, mut whole) = (BTreeMap::<String, usize>::new(), Vec::new());
+        while !stop.exists() {
+            std::thread::sleep(Duration::from_millis(30));
+            let began = Instant::now();
+            let last = RefCell::new((began, "the start and the lock".to_owned()));
+            let parts = RefCell::new(Vec::new());
+            let ended = ws::provision::transaction::run_with(
+                &places,
+                None,
+                &other(|name, stage| {
+                    // (A copy's name is a time.)
+                    let name = if name.starts_with("20") {
+                        "a copy"
+                    } else {
+                        name
+                    };
+                    let next = (Instant::now(), format!("{name} {stage:?}"));
+                    let (at, what) = last.replace(next);
+                    parts.borrow_mut().push((what, at.elapsed()));
+                }),
+            );
+            let (at, what) = last.into_inner();
+            parts.borrow_mut().push((what, at.elapsed()));
+            for (what, one) in parts.into_inner() {
+                let sum = took.entry(what).or_default();
+                *sum = (sum.0 + one, sum.1.max(one), sum.2 + 1);
+            }
+            whole.push(began.elapsed().as_millis());
+            let how = match ended {
+                Ok(merged) => format!("written {}", merged.written),
+                Err(failure) => match &failure.why {
+                    Why::Changing => "changing".into(),
+                    Why::Other(why) => why.rsplit(": ").next().unwrap().chars().take(60).collect(),
+                    _ => "another".into(),
+                },
+            };
+            *ends.entry(how).or_default() += 1;
+        }
+        whole.sort_unstable();
+        println!("runs {}: {ends:?}; ms {whole:?}", whole.len());
+        for (what, (sum, most, times)) in took {
+            let mean = sum.as_micros() / times as u128;
+            println!(
+                "  {what}: {times} times, mean {mean} us, most {} us",
+                most.as_micros()
+            );
+        }
+        return;
+    }
+    let began = Instant::now();
+    let mut told = String::new();
+    // (How many writers, how long the reader waits between two looks, and when the rest is done.)
+    for (writers, pause, quiet) in [
+        (4, 0, false),
+        (4, 10, false),
+        (1, 0, false),
+        (1, 10, false),
+        (4, 0, true),
+        (4, 10, true),
+        (1, 10, true),
+    ] {
+        while quiet && began.elapsed() < Duration::from_secs(130) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let host = Host::merged();
+        let children = in_processes(
+            "where_the_time_goes",
+            &["1", "2", "3", "4"][..writers],
+            &host,
+        );
+        let (from, mut reads, mut taken_out) = (Instant::now(), 0, 0);
+        let (mut errors, mut none, mut longest) = (BTreeMap::<String, usize>::new(), None, 0);
+        while from.elapsed() < Duration::from_secs(10) {
+            if pause > 0 {
+                std::thread::sleep(Duration::from_millis(pause));
+            }
+            let text = match std::fs::read_to_string(host.settings()) {
+                Ok(text) => text,
+                Err(error) => {
+                    *errors.entry(error.to_string()).or_default() += 1;
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        let since = *none.get_or_insert_with(Instant::now);
+                        longest = longest.max(since.elapsed().as_micros());
+                    }
+                    continue;
+                }
+            };
+            none = None;
+            reads += 1;
+            let value = json::read(&text).unwrap();
+            let record = std::fs::read_to_string(host.own(RECORD)).unwrap_or_default();
+            let is_finished =
+                json::read(&record).is_ok_and(|record| record.get("pending").is_none());
+            if value.get("theme").is_some() && (taken_out % 2 == 0 || is_finished) {
+                let Json::Object(mut members) = value else {
+                    panic!()
+                };
+                members.retain(|(name, _)| name != "theme");
+                let aside = host.at("aside");
+                std::fs::write(&aside, json::write_kept(&Json::Object(members), 2)).unwrap();
+                taken_out += usize::from(std::fs::rename(aside, host.settings()).is_ok());
+            }
+        }
+        std::fs::write(host.at("stop"), "").unwrap();
+        told += &format!(
+            "\n== {writers} writers, the reader waits {pause} ms, quiet {quiet}: {reads} reads, \
+             taken out {taken_out}, errors {errors:?}, no file for {longest} us at most\n"
+        );
+        for child in children {
+            let ended = child.wait_with_output().unwrap();
+            for line in String::from_utf8_lossy(&ended.stdout).lines() {
+                if line.contains("runs ") || line.starts_with("  ") {
+                    told += &format!("{line}\n");
+                }
+            }
+        }
+    }
+    panic!("{told}");
+}
