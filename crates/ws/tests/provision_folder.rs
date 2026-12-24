@@ -934,6 +934,49 @@ fn a_mode_takes_nothing_from_an_attribute() {
     }
 }
 
+/// The SELinux label by the name that the system has for it. (`folder/unix.rs` has the cases, with
+/// an attribute that stands for it.) Anybody may set one on their own file where the kernel has
+/// SELinux and no policy, as WSL's has. Where only root may, as on CI, this shows nothing, and
+/// says so.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_label_that_is_compared_is_the_systems() {
+    const HOME: &str = "unconfined_u:object_r:user_home_t:s0";
+    const TMP: &str = "unconfined_u:object_r:user_tmp_t:s0";
+    let scratch = Scratch::new();
+    let (directory, folder) = scratch.folder("here");
+    let give = |name: &str, label: &str| {
+        let path = directory.join(name).into_os_string().into_string().unwrap();
+        let path = std::ffi::CString::new(path).unwrap();
+        let (value, length) = (label.as_ptr().cast(), label.len());
+        let name = c"security.selinux".as_ptr();
+        // SAFETY: two NUL-terminated names, and a value of the length said.
+        unsafe { libc::lsetxattr(path.as_ptr(), name, value, length, 0) == 0 }
+    };
+    std::fs::write(directory.join(NAME), "old").unwrap();
+    if !give(NAME, HOME) {
+        eprintln!("no label can be set here: this shows nothing");
+        return;
+    }
+    let was = folder.look(NAME, MOST).unwrap();
+    for (label, text) in [(TMP, "old"), (HOME, "new")] {
+        let answer = folder.replace(NAME, &was, b"new", 0o600, &mut |stage, temporary| {
+            assert!(stage != Stage::Made || give(temporary, label));
+            Ok(())
+        });
+        match text {
+            "old" => {
+                let error = answer.expect_err(label).to_string();
+                assert!(error.contains("SELinux"), "{error}");
+            }
+            _ => assert!(matches!(answer, Ok(Put::Done(_))), "{answer:?}"),
+        }
+        let now = std::fs::read_to_string(directory.join(NAME)).unwrap();
+        assert_eq!(now, text, "{label}");
+    }
+    println!("the system's own label was compared");
+}
+
 /// What the directory passes on, the new file has as well: a file with that is an ordinary one.
 /// (On Unix an entry with other rights than those that are passed on is not, and none is that
 /// lets somebody in: in a file that is 0600 nothing is left of what it gives.)

@@ -21,6 +21,8 @@ use ws::core::json::{self, Json};
 use ws::core::owned;
 use ws::provision::folder::{Extra, Stage};
 use ws::provision::rules::Decision;
+#[cfg(unix)]
+use ws::provision::transaction::Places;
 use ws::provision::transaction::{Began, Fate, Merged, Why, run};
 
 const MARK: &str = "\u{feff}";
@@ -221,8 +223,9 @@ fn a_file_of_another_account_is_refused() {
             assert!(host.run().written);
             // (CI's temporary directory passes on a list that does not say what is inherited:
             // `provision_folder`'s `a_list_without_marks_lets_the_same_accounts_in`.)
+            let now = access::list(&file);
             let unmarked = access::unmarked;
-            assert_eq!(unmarked(&access::list(&file)), unmarked(&list));
+            assert!(now == list || unmarked(&list) == list && unmarked(&now) == list);
             continue;
         }
         let failure = host.refused();
@@ -241,6 +244,28 @@ fn a_file_of_another_account_is_refused() {
     }
 }
 
+/// A home of another account's (as under `sudo`), without a `~/.claude`: nothing is made there,
+/// nor in the state directory, which would be its owner's trouble afterwards.
+#[cfg(unix)]
+#[test]
+fn nothing_is_made_in_a_home_of_another_account() {
+    let home = Path::new("/usr");
+    if is_root() || home.join(".claude").exists() {
+        return;
+    }
+    let host = Host::new();
+    let places = Places {
+        repo: host.places.repo.clone(),
+        home: home.to_owned(),
+        state: host.places.state.clone(),
+    };
+    let failure = run(&places, None).err().unwrap();
+    let said = failure.to_string();
+    assert!(said.contains("/usr belongs to another"), "{said}");
+    assert_eq!(failure.settings, Fate::AsTheyWere);
+    assert!(!places.state.exists());
+}
+
 /// Settings that are encrypted on the disk: nothing of them is kept that is not.
 #[cfg(windows)]
 #[test]
@@ -254,6 +279,25 @@ fn what_is_kept_of_encrypted_settings_is_encrypted() {
         let run = cipher.args(["/e", "/b"]).arg(path).output().unwrap();
         assert!(run.status.success() && is_encrypted(path), "{run:?}");
     };
+    let is_refused = |host: &Host, directory: &Path| {
+        let before = host.tree();
+        let failure = host.refused();
+        let said = failure.to_string();
+        let name = directory.file_name().unwrap().to_str().unwrap();
+        for part in ["is encrypted", "not updated", &format!("{name} would")] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert_eq!(failure.settings, Fate::AsTheyWere);
+        assert_eq!(host.tree(), before);
+    };
+    let is_kept = |host: &Host| {
+        let merged = host.run();
+        assert!(merged.written);
+        let copy = merged.copy.unwrap();
+        for path in [&host.settings(), &copy, &host.own(RECORD)] {
+            assert!(is_encrypted(path), "{}", path.display());
+        }
+    };
     for has_state in [false, true] {
         let host = Host::new();
         host.person("A");
@@ -262,31 +306,25 @@ fn what_is_kept_of_encrypted_settings_is_encrypted() {
         if has_state {
             host.run_with(None, &Alone).err().unwrap();
         }
-        let before = host.tree();
-        let failure = host.refused();
-        let said = failure.to_string();
-        assert!(
-            said.contains("is encrypted") && said.contains("not updated"),
-            "{said}"
-        );
-        assert_eq!(failure.settings, Fate::AsTheyWere);
-        assert_eq!(host.tree(), before);
+        is_refused(&host, &host.places.state);
         assert!(!host.own("").exists());
         // With the state directory encrypted, everything that is made is.
         encrypt(&host.places.state);
-        let merged = host.run();
-        assert!(merged.written);
-        let copy = merged.copy.unwrap();
-        for path in [
-            &host.settings(),
-            &copy,
-            &host.own(RECORD),
-            &host.own(QUESTION),
-        ] {
-            assert!(is_encrypted(path), "{}", path.display());
-        }
+        is_kept(&host);
+        assert!(is_encrypted(&host.own(QUESTION)));
         assert_eq!(host.allowed(), "AB");
     }
+    // Where there are directories of `ws`'s own already, each of them has to be: a directory that
+    // is encrypted does nothing for one that was in it before.
+    let host = Host::merged();
+    host.edit("ours ", "mine ");
+    encrypt(&host.claude());
+    encrypt(&host.settings());
+    for path in [host.places.state.join("claude-settings"), host.own(COPIES)] {
+        is_refused(&host, &path);
+        encrypt(&path);
+    }
+    is_kept(&host);
 }
 
 #[test]
@@ -406,6 +444,18 @@ fn one_that_appears_meanwhile_is_merged_not_replaced() {
         assert!(copy.get("env").is_some() && copy.get("model").is_none());
         assert_eq!(host.said("env.MINE"), format!("\"{PRIVATE}\""));
     }
+    // The directory, too, right before it would be made.
+    let host = Host::new();
+    let came = Cell::new(false);
+    let steps = other(|name, stage| {
+        if (name, stage) == (".claude", None) {
+            host.person("B");
+            came.set(true);
+        }
+    });
+    let ended = host.run_with(None, &steps);
+    ended.unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!((host.allowed(), came.get()), ("AB".into(), true));
 }
 
 /// A program that deletes the file and then moves a new one there, as our own old script does.
@@ -842,19 +892,20 @@ fn each_version_that_is_replaced_is_kept() {
 /// is replaced, and the record is not touched either.
 #[test]
 fn without_its_copy_nothing_is_replaced() {
-    type Spoil = fn(&Host, &Path);
+    // (Its temporary file, and what it is to be.)
+    type Spoil = fn(&Host, &Path, &Path);
     let spoils: Vec<(&str, Stage, Spoil)> = vec![
         // (Windows lets nobody move a directory that is held.)
         #[cfg(unix)]
         (
             "in a directory that is moved away",
             Stage::Made,
-            |host, _| {
+            |host, _, _| {
                 std::fs::rename(host.own(COPIES), host.at("away")).unwrap();
                 std::fs::create_dir(host.own(COPIES)).unwrap();
             },
         ),
-        ("made wider", Stage::Made, |_, file| {
+        ("made wider", Stage::Made, |_, file, _| {
             #[cfg(unix)]
             set_mode(file, 0o640);
             #[cfg(windows)]
@@ -864,14 +915,26 @@ fn without_its_copy_nothing_is_replaced() {
         (
             "written into by another program",
             Stage::Written,
-            |_, file| {
+            |_, file, _| {
                 std::fs::write(file, "theirs").unwrap();
             },
         ),
         #[cfg(unix)]
-        ("taken away", Stage::Written, |_, file| {
+        ("taken away", Stage::Written, |_, file, _| {
             std::fs::remove_file(file).unwrap()
         }),
+        (
+            "taken away when it was in its place",
+            Stage::Placed,
+            |_, _, copy| std::fs::remove_file(copy).unwrap(),
+        ),
+        // (The step reports an error, and has been made.)
+        #[cfg(unix)]
+        (
+            "in its place all the same",
+            Stage::Looked,
+            |_, file, copy| std::fs::hard_link(file, copy).unwrap(),
+        ),
     ];
     for (case, at, spoil) in spoils {
         let host = Host::merged();
@@ -887,7 +950,11 @@ fn without_its_copy_nothing_is_replaced() {
                 let temporary = copies
                     .map(|entry| entry.unwrap().file_name())
                     .find(|name| name.to_str().unwrap().contains(".ws-"));
-                spoil(&host, &host.own(COPIES).join(temporary.unwrap()));
+                let of = |name: &Path| host.own(COPIES).join(name);
+                let temporary = temporary.map(|name| of(name.as_ref()));
+                assert_eq!(temporary.is_none(), at == Stage::Placed, "{case}");
+                let copy = of(name.as_ref());
+                spoil(&host, temporary.as_ref().unwrap_or(&copy), &copy);
             }
         });
         let failure = host.run_with(None, &steps).err().expect(case);
@@ -899,6 +966,29 @@ fn without_its_copy_nothing_is_replaced() {
         assert!(failure.to_string().contains(COPIES), "{case}: {failure}");
         assert_eq!(host.text(), text, "{case}");
         assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), record, "{case}");
+    }
+    // A copy that cannot be put in its place, and whose temporary file cannot be removed either:
+    // it has what is in the settings, so it is named.
+    #[cfg(unix)]
+    if !is_root() {
+        let host = Host::merged();
+        host.edit("ours ", "mine ");
+        let steps = other(|name, stage| {
+            let is_copy = name.starts_with(|c: char| c.is_ascii_digit());
+            if is_copy && stage == Some(Stage::Looked) {
+                set_mode(&host.own(COPIES), 0o500);
+            }
+        });
+        let failure = host.run_with(None, &steps).err().unwrap();
+        set_mode(&host.own(COPIES), 0o700);
+        assert_eq!(failure.settings, Fate::AsTheyWere, "{failure}");
+        let copies = std::fs::read_dir(host.own(COPIES)).unwrap();
+        let mut copies = copies.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let left = copies
+            .find(|name| name.contains(".ws-"))
+            .expect("it was removed");
+        let is_told = |note: &String| note.contains(&left) && note.contains("was not removed");
+        assert!(failure.notes.iter().any(is_told), "{:?}", failure.notes);
     }
     // Each kind of copy, and an adoption that has nothing to do with the settings but this: one
     // that is not private is none, whatever it is a copy of.
@@ -1119,6 +1209,16 @@ fn the_first_merge_keeps_a_copy_always() {
         (Began::First, 1, 0)
     );
     assert_eq!(host.copy(&first[0]), theirs.as_bytes());
+    // One that only adds, and one that has nothing to do to the settings.
+    for (text, is_written) in [("{\"env\":{\"MINE\":\"\"}}", true), (&host.text(), false)] {
+        let host = Host::new();
+        host.write(text);
+        let merged = host.run();
+        assert_eq!((merged.began, merged.written), (Began::First, is_written));
+        let first = host.copies("first-");
+        assert_eq!((first.len(), host.copies("").len()), (1, 0));
+        assert_eq!(host.copy(&first[0]), text.as_bytes());
+    }
     std::fs::write(host.own(RECORD), "{}").unwrap();
     let merged = host.run();
     assert_eq!(merged.began, Began::Recovered("damaged"));
@@ -1194,6 +1294,15 @@ fn what_an_unfinished_first_run_leaves_is_kept_apart() {
         assert_eq!(host.copies("first-"), first);
         assert_eq!(host.copies("").len(), 1);
     }
+    // Where the repository lists no rule there is none that a finished run has seen. That does
+    // not make each version a first one.
+    let host = Host::new();
+    host.enforced("{}");
+    host.person("A");
+    host.run();
+    host.edit("ours ", "mine ");
+    assert!(host.run().written);
+    assert_eq!([host.copies("first-").len(), host.copies("").len()], [1, 1]);
 }
 
 /// A run that fails again and again does not fill the directory: what is the same as the newest
@@ -1227,8 +1336,63 @@ fn the_same_is_not_kept_twice() {
         assert_eq!(host.copies("recovery-").len(), 1);
     }
     let copy = host.own(COPIES).join(&host.copies("recovery-")[0]);
-    // One that is not the same any more does not count.
-    std::fs::write(&copy, "something else").unwrap();
-    host.refused();
-    assert_eq!(host.copies("recovery-").len(), 2);
+    // One that is not the same any more does not count. It is the older one from now on, and the
+    // newer one does.
+    std::fs::remove_file(&copy).unwrap();
+    let older = host
+        .own(COPIES)
+        .join("recovery-20200101-000000-01234567.json");
+    std::fs::write(&older, "something else").unwrap();
+    for _ in 0..3 {
+        host.refused();
+        assert_eq!(host.copies("recovery-").len(), 2);
+    }
+}
+
+/// What is kept apart from the fifty stays, however many there are.
+#[test]
+fn what_is_kept_apart_has_no_number() {
+    let kinds = [
+        "first-",
+        "recovery-",
+        "record-",
+        "adoption-",
+        "adoption-record-",
+    ];
+    let plant = |host: &Host| {
+        std::fs::create_dir_all(host.own(COPIES)).unwrap();
+        #[cfg(unix)]
+        for name in ["", COPIES] {
+            set_mode(&host.own(name), 0o700);
+        }
+        for kind in kinds {
+            for n in 0..60 {
+                let name = format!("{kind}20200101-0000{n:02}-01234567.json");
+                std::fs::write(host.own(COPIES).join(name), "x").unwrap();
+            }
+        }
+    };
+    let counts = |host: &Host| kinds.map(|kind| host.copies(kind).len());
+    // A recovery, with a record that is no use, and an adoption after it.
+    let host = Host::merged();
+    for name in host.copies("first-") {
+        std::fs::remove_file(host.own(COPIES).join(name)).unwrap();
+    }
+    plant(&host);
+    std::fs::write(host.own(RECORD), "{}").unwrap();
+    let merged = host.run();
+    assert_eq!(counts(&host), [60, 61, 61, 60, 60]);
+    assert_eq!(
+        host.decide(Decision::Adopt, &state(&merged)).applied,
+        Some(true)
+    );
+    assert_eq!(counts(&host), [60, 61, 61, 61, 61]);
+    // A first run that was stopped, and the next one, which replaces another version.
+    let host = Host::new();
+    host.person("A");
+    host.stops(None, (NAME, Some(Stage::Made), 1));
+    plant(&host);
+    host.edit("mine ", "mine again ");
+    host.run();
+    assert_eq!(counts(&host)[0], 62);
 }

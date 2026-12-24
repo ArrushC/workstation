@@ -10,7 +10,8 @@
 //! malformed or have no lists; modes and metadata; the rest of what is merged but one value; what
 //! a run says it began with, its notes, its copies, the question file, and `behind`. A run is
 //! stopped here only before the settings are made and after they are in their place, an adoption
-//! nowhere, and the directory is replaced on Unix only. `provision_transaction` and
+//! nowhere, and the directory is replaced on Unix only, and only when the settings are in their
+//! place. A merge that writes the record alone meets no edit. `provision_transaction` and
 //! `provision_ownership` have those.
 
 use std::collections::BTreeMap;
@@ -213,6 +214,11 @@ impl Beside {
             }
             (End::Unfinished, Ok(merged)) => {
                 assert!(met && merged.written && !merged.notes.is_empty());
+                // (Nothing of it is in the record that is there: rules that were to go are gone.)
+                let decision = how.decision.as_ref().map(|(decision, _)| *decision);
+                let is_done = decision.map(|decision| decision == Decision::Drop);
+                assert!(merged.applied == is_done || merged.applied == Some(false));
+                assert_eq!(merged.state, None);
             }
             (End::Replaced, Err(failure)) => {
                 let is_so = matches!(failure.why, Why::DirectoryReplaced);

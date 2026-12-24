@@ -19,7 +19,7 @@ use ws::core::owned::{self, OwnedDir};
 use ws::provision::folder::Stage;
 use ws::provision::lock;
 use ws::provision::rules::{self, Decision, Record, Rule};
-use ws::provision::transaction::{Answer, Failure, Merged, Places, Steps, run_with};
+use ws::provision::transaction::{Answer, Failure, Merged, Places, Steps, compare, run_with};
 
 /// (The same word as in `metadata.rs`, for a test that has both.)
 pub const PRIVATE: &str = "privatenote";
@@ -154,11 +154,20 @@ impl Host {
 
     /// The person's settings with another list of rules to allow, all else as it is.
     pub fn allow(&self, letters: &str) {
+        self.allows(letters, false);
+    }
+
+    /// The same, if it `is_in_place` by a program that writes into the file that is there.
+    pub fn allows(&self, letters: &str, is_in_place: bool) {
         let mut value = self.value();
         let mut permissions = value.get("permissions").unwrap().clone();
         permissions.set("allow", json::read(&list(letters)).unwrap());
         value.set("permissions", permissions);
-        self.write(json::write_kept(&value, 2));
+        let text = json::write_kept(&value, 2);
+        match is_in_place {
+            true => std::fs::write(self.settings(), text).unwrap(),
+            false => self.write(text),
+        }
     }
 
     /// What is in the scratch directory.
@@ -317,14 +326,25 @@ impl Host {
         ended
     }
 
+    /// A merge with nobody else about. What it says that the settings are is what is there, and
+    /// the next one has nothing to do, by its own word and by that of a comparison.
     pub fn run(&self) -> Merged {
-        self.run_with(None, &Alone)
-            .unwrap_or_else(|why| panic!("{why}"))
+        let ended = self.run_with(None, &Alone);
+        let merged = ended.unwrap_or_else(|why| panic!("{why}"));
+        assert!(merged.value.same(&self.value()));
+        let compared = compare(&self.places).unwrap_or_else(|why| panic!("{why}"));
+        assert!(compared.live.same(&merged.value));
+        assert!(!merged.behind && !compared.behind);
+        merged
     }
 
     pub fn decide(&self, decision: Decision, state: &str) -> Merged {
         let ended = self.run_with(Some((decision, state)), &Alone);
-        ended.unwrap_or_else(|why| panic!("{why}"))
+        let merged = ended.unwrap_or_else(|why| panic!("{why}"));
+        if self.settings().exists() {
+            assert!(merged.value.same(&self.value()));
+        }
+        merged
     }
 
     pub fn refused(&self) -> Failure {
@@ -438,5 +458,10 @@ fn private(path: &Path) {
 #[cfg(unix)]
 pub fn is_root() -> bool {
     // SAFETY: `geteuid` cannot fail.
-    unsafe { libc::geteuid() == 0 }
+    let is_root = unsafe { libc::geteuid() == 0 };
+    if is_root {
+        // (No mode keeps root out. CI and the hosts run the tests as an ordinary user.)
+        eprintln!("as root this test does not show all that it is for");
+    }
+    is_root
 }
