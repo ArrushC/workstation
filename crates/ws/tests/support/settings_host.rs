@@ -1,9 +1,10 @@
 //! A host of the test's own for a merge of the Claude settings (`provision::transaction`): a
-//! checkout with two layers, a home and a state directory, all in one scratch directory. Nothing
-//! is started, and nothing outside it is read or written.
+//! checkout with two layers, a home and a state directory, all in one scratch directory. It starts
+//! nothing, and reads and writes nothing outside that.
 //!
-//! Every rule, name and value here is made up and holds the word `PRIVATE`. `Host::run_with` looks
-//! for it in everything a run says, in every case: no message may have it.
+//! Every rule and value here is made up and holds the word `PRIVATE`. `Host::run_with` looks for
+//! it in all the text a run gives, in every case: its failure, its notes, and why there is no
+//! question file.
 #![allow(dead_code)]
 
 use std::cell::RefCell;
@@ -305,7 +306,7 @@ impl Host {
         });
         let ended = run_with(&self.places, answer.as_ref(), steps);
         let said = match &ended {
-            Err(failure) => failure.to_string(),
+            Err(failure) => format!("{failure}\n{}", failure.notes.join("\n")),
             Ok(merged) => {
                 let question = merged.question.as_ref().err().cloned();
                 let said = merged.notes.iter().cloned().chain(question);
@@ -364,6 +365,12 @@ impl Host {
         }
         found
     }
+}
+
+/// Whether two paths lead to the same thing. (CI's temporary directory has a short name on
+/// Windows, `RUNNER~1`, which a path that `ws` has resolved spells out.)
+pub fn is_same(one: &Path, other: &Path) -> bool {
+    owned::identity(one).unwrap() == owned::identity(other).unwrap()
 }
 
 /// What the times come after, in what `see` says of a file.

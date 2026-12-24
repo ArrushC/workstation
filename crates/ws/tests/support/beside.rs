@@ -5,6 +5,13 @@
 //! true of one is true of the other.
 //!
 //! What a person or another program did in between is put on the host right before that (`sync`).
+//!
+//! **What is not compared here,** because the ordering has none of it: settings that are absent,
+//! malformed or have no lists; modes and metadata; the rest of what is merged but one value; what
+//! a run says it began with, its notes, its copies, the question file, and `behind`. A run is
+//! stopped here only before the settings are made and after they are in their place, an adoption
+//! nowhere, and the directory is replaced on Unix only. `provision_transaction` and
+//! `provision_ownership` have those.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -123,11 +130,14 @@ impl Beside {
         match &w.record {
             Some(bytes) => {
                 let bytes = &self.records[bytes];
+                // (It is put back with its directory, where that was lost.)
+                std::fs::create_dir_all(&own).unwrap();
                 if std::fs::read(&record).ok().as_ref() != Some(bytes) {
                     std::fs::write(&record, bytes).unwrap();
                 }
             }
             None if w.trace => {
+                std::fs::create_dir_all(&own).unwrap();
                 let _ = std::fs::remove_file(&record);
             }
             None if own.exists() => std::fs::remove_dir_all(&own).unwrap(),
@@ -148,6 +158,7 @@ impl Beside {
             (*decision, about)
         });
         let (mut edited, mut replaced, mut met) = (0, 0, false);
+        let mut before = Vec::new();
         let steps = other(|name, stage| {
             let is_last_look = stage == Some(Stage::Written);
             if is_last_look
@@ -161,20 +172,21 @@ impl Beside {
                 return;
             }
             if stage == Some(Stage::Looked) {
-                let now = std::fs::read(host.settings()).unwrap();
+                before = std::fs::read(host.settings()).unwrap();
                 assert!(
-                    is_kept(host, &now),
+                    is_kept(host, &before),
                     "it is about to be replaced, and not kept"
                 );
-                if how.swapped {
-                    let away = host.at(&format!("away-{}", self.records.len()));
-                    std::fs::rename(host.claude(), away).unwrap();
-                    host.write(&now);
-                    met = true;
-                }
             }
             replaced += usize::from(stage == Some(Stage::Placed));
+            if stage == Some(Stage::Placed) && how.swapped {
+                let away = host.at(&format!("away-{}", self.ends.values().sum::<usize>()));
+                std::fs::rename(host.claude(), away).unwrap();
+                host.write(&before);
+                met = true;
+            }
             if stage == Some(Stage::Placed)
+                && outcome.end == End::Unfinished
                 && let Some(older) = &how.older
             {
                 std::fs::write(host.own(RECORD), &self.records[older]).unwrap();
@@ -194,13 +206,7 @@ impl Beside {
             Err(why) => resume_unwind(why),
             Ok(ended) => ended,
         };
-        if edited < during.len() {
-            // An adoption that has nothing to write looks no second time: whatever is done to the
-            // file in that moment is done after it, and the record is as it was in both.
-            assert!(is_adoption && replaced == 0, "{edited} of {during:?}");
-            put(host, &during[during.len() - 1]);
-            return;
-        }
+        assert_eq!(edited, during.len(), "a moment for an edit did not come");
         match (outcome.end, ended) {
             (End::Done | End::Waits | End::NotApplied, Ok(merged)) => {
                 self.answered(outcome, &merged, how, is_adoption);
@@ -209,7 +215,8 @@ impl Beside {
                 assert!(met && merged.written && !merged.notes.is_empty());
             }
             (End::Replaced, Err(failure)) => {
-                assert!(met && matches!(failure.why, Why::DirectoryReplaced));
+                let is_so = matches!(failure.why, Why::DirectoryReplaced);
+                assert!(met && is_so && failure.settings == Fate::Unknown);
             }
             (End::Changing, Err(failure)) => {
                 let Failure { why, settings, .. } = &failure;

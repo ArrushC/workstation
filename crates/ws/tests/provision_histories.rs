@@ -586,6 +586,17 @@ impl World {
         truth
     }
 
+    /// A record without a pending step.
+    fn finished_record(salt: [u8; 16], entries: &Entries) -> Vec<u8> {
+        let entries = entries.clone();
+        let record = Record {
+            salt,
+            entries,
+            pending: None,
+        };
+        rules::write_record(&record, Path::new(SETTINGS))
+    }
+
     fn write(&mut self, salt: [u8; 16], entries: &Entries, pending: Option<Step>) {
         let entries = entries.clone();
         let record = Record {
@@ -634,7 +645,11 @@ impl World {
             });
             let lists = left.each_ref().map(|list| list.0.clone());
             assert_eq!(lists, self.live, "an adoption changes a list");
-            if let Some(edit) = edits.next() {
+            let new = left.each_ref().map(|list| list.1.clone());
+            // (Where the record says that already nothing is written, and nothing is looked at
+            // before: an edit then comes after it.)
+            let is_written = self.record != Some(World::finished_record(salt, &new));
+            if is_written && let Some(edit) = edits.next() {
                 let before = digest(&self.live, self.other);
                 self.edit(edit);
                 self.during.push((self.live.clone(), self.other));
@@ -643,7 +658,6 @@ impl World {
                     continue;
                 }
             }
-            let new = left.each_ref().map(|list| list.1.clone());
             self.truth = self.outcome(&lists, decision, &reach, true);
             self.write(salt, &new, None);
             self.judge(Event::Run { first: false }, Some(&new));
@@ -775,7 +789,11 @@ impl World {
                     self.judge_now(event);
                     return ends(End::Stopped);
                 }
-                if let Some(older) = how.older {
+                // (The same one is no other.)
+                let older = how
+                    .older
+                    .filter(|older| self.record.as_ref() != Some(older));
+                if let Some(older) = older {
                     self.listed = self.listed_by[&older].clone();
                     self.record = Some(older);
                     self.older = true;
@@ -1395,7 +1413,8 @@ fn residual_4_from_before_the_record() {
 }
 
 /// The same history on two hosts, and the conflict decided on one: the other still has its own,
-/// and the first one's state is no answer there.
+/// and the first one's state is no answer there. (That two records have two salts is what the case
+/// begins with; `provision_ownership`'s `an_answer_is_for_one_host` shows it of real ones.)
 #[test]
 fn two_hosts_have_two_records() {
     let host = |salts| {

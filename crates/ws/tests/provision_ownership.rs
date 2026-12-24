@@ -21,7 +21,7 @@ use settings_host::*;
 use ws::core::json::{self, Json};
 use ws::provision::folder::Stage;
 use ws::provision::rules::{Decision, Unclear};
-use ws::provision::transaction::{Began, Fate, Merged, Why, compare};
+use ws::provision::transaction::{Began, Fate, Merged, Why, compare, compare_with};
 
 /// The state that a decision has to name.
 fn state(merged: &Merged) -> String {
@@ -154,7 +154,7 @@ fn a_conflict_leaves_its_list_and_nothing_else() {
 }
 
 #[test]
-fn an_unreadable_permissions_loses_ours_and_says_so() {
+fn permissions_that_are_no_object_lose_what_was_ours() {
     let host = Host::merged();
     let text = host.text();
     let mut value = host.value();
@@ -178,8 +178,10 @@ type Stop = (&'static str, Option<Stage>, usize);
 
 /// Where a run can end: after each of its writes, and right before each. And what there is then:
 /// the copy, the step in the record, the new settings.
-const STOPS: [(Stop, [bool; 3]); 10] = [
+const STOPS: [(Stop, [bool; 3]); 13] = [
+    ((COPIES, None, 1), [false, false, false]),
     ((RECORD, Some(Stage::Made), 1), [true, false, false]),
+    ((RECORD, Some(Stage::Written), 1), [true, false, false]),
     ((RECORD, Some(Stage::Looked), 1), [true, false, false]),
     ((RECORD, Some(Stage::Placed), 1), [true, true, false]),
     ((NAME, Some(Stage::Made), 1), [true, true, false]),
@@ -189,6 +191,7 @@ const STOPS: [(Stop, [bool; 3]); 10] = [
     ((RECORD, Some(Stage::Looked), 2), [true, true, true]),
     ((RECORD, Some(Stage::Placed), 2), [true, false, true]),
     ((QUESTION, None, 1), [true, false, true]),
+    ((QUESTION, Some(Stage::Placed), 1), [true, false, true]),
 ];
 
 /// A run that ends there, and what it has left is what is said of that place.
@@ -243,6 +246,13 @@ fn stopped_between_any_two_writes() {
         );
         assert!(!host.entry().0.contains(['A', 'X', 'N']), "{stop:?}");
         assert!(host.record().pending.is_none(), "{stop:?}");
+        // B was ours, and to go. It has gone; but where a step was announced and the file is
+        // neither what it began with nor what it was to write, nobody knows that any more: it
+        // stays, and is asked about.
+        let [_, has_step, is_done] = there;
+        let is_asked = has_step && !is_done;
+        assert_eq!(host.allowed().contains('B'), is_asked, "{stop:?}");
+        assert_eq!(waits(&host.run()).as_deref(), is_asked.then_some("B"));
     }
     // The first run of all.
     let undisturbed = Host::new();
@@ -258,10 +268,35 @@ fn stopped_between_any_two_writes() {
         assert_eq!(left(&host), left(&undisturbed), "{stop:?}");
         assert_eq!(
             [host.copies("first-").len(), host.copies("recovery-").len()],
-            [1, usize::from(is_recovery)],
+            [usize::from(there[0]), usize::from(is_recovery)],
             "{stop:?}"
         );
     }
+}
+
+/// A new file is put where there was none by a link, and then loses its first name. A run that is
+/// killed between the two leaves both.
+#[cfg(unix)]
+#[test]
+fn settings_with_two_names_are_gone_on_from() {
+    let host = Host::new();
+    host.stops(None, (NAME, Some(Stage::Placed), 1));
+    let first = host.claude().join(".settings.json.ws-0123456789abcdef");
+    std::fs::hard_link(host.settings(), &first).unwrap();
+    let text = host.text();
+    let merged = host.run();
+    assert!(
+        !merged.written && merged.notes.is_empty(),
+        "{:?}",
+        merged.notes
+    );
+    assert!(host.record().pending.is_none());
+    assert_eq!(host.entry(), ("AB".into(), "AB".into()));
+    // What replaces it later has one name, and the other keeps what it was.
+    host.repository("ABC");
+    assert!(host.run().written);
+    assert_eq!(host.allowed(), "ABC");
+    assert_eq!(std::fs::read_to_string(first).unwrap(), text);
 }
 
 /// One that was stopped before the settings were written is asked for again with the same state;
@@ -304,7 +339,8 @@ fn what_a_stopped_run_left_is_cleared() {
     let stay = [
         ".permissions.json.ws-0123456789abcde",
         ".permissions.json.ws-0123456789abcdef0",
-        ".permissions.json.ws-0123456789ABCDEF",
+        // (On Windows two names that differ only in the case of a letter are one.)
+        ".permissions.json.ws-1123456789ABCDEF",
         "permissions.json.ws-0123456789abcdef",
         ".other.json.ws-0123456789abcdef",
         ".permissions.json.ws-tmp-1",
@@ -338,11 +374,17 @@ fn what_a_stopped_run_left_is_cleared() {
             .join(".settings.json.ws-0123456789abcdef")
             .exists()
     );
-    // Where the file itself is not there, it may be the only one.
-    std::fs::write(host.own(gone[0]), "x").unwrap();
-    std::fs::remove_file(host.own(RECORD)).unwrap();
+    // Where the file itself is not there, it may be the only one. It stays for that run, which
+    // writes a new record; and what is in it stays when the next one clears it.
+    let record = std::fs::read(host.own(RECORD)).unwrap();
+    std::fs::rename(host.own(RECORD), host.own(gone[0])).unwrap();
     host.run();
     assert!(host.own(gone[0]).exists());
+    host.run();
+    assert!(!host.own(gone[0]).exists());
+    let copies = host.copies("record-");
+    assert_eq!(copies.len(), 1);
+    assert_eq!(host.copy(&copies[0]), record);
 }
 
 /// The file system took the old name away and then failed: the message says where the settings
@@ -427,9 +469,10 @@ fn what_became_of_the_settings_is_said() {
         assert_eq!((times, std::fs::read(host.settings()).ok()), (1, theirs));
         assert!(host.record().pending.is_some());
         let said = failure.to_string();
-        let copy = host.own(COPIES).join(&host.copies("")[0]);
+        let copy = failure.copy.as_deref().unwrap();
+        assert!(is_same(copy, &host.own(COPIES).join(&host.copies("")[0])));
         assert!(said.contains(copy.to_str().unwrap()), "{said}");
-        for claim in ["as they were", "in their place all the same", "not updated"] {
+        for claim in ["as they were", "were put in their place", "not updated"] {
             assert!(!said.contains(claim), "{said}");
         }
         assert_eq!(std::fs::read(copy).unwrap(), before.as_bytes());
@@ -526,14 +569,107 @@ fn a_run_that_cannot_write_puts_the_record_back() {
         (&failure.settings, host.text()),
         (&Fate::AsTheyWere, before)
     );
+    // The new file cannot be removed there either: it is there, and it is named.
+    #[cfg(unix)]
+    {
+        let names = std::fs::read_dir(host.claude()).unwrap();
+        let mut names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let new = names.find(|name| name.starts_with(".settings.json.ws-"));
+        let new = new.expect("it was removed");
+        let is_told = |note: &String| note.contains(&new) && note.contains("was not removed");
+        assert!(failure.notes.iter().any(is_told), "{:?}", failure.notes);
+    }
     assert_eq!(left(&host), counted);
     assert!(host.record().pending.is_none());
     host.run();
     assert_eq!(host.allowed(), "ACX");
 }
 
+/// The settings are replaced, and their file system says that they are not: they are there under
+/// both names (as after a replacement that an NFS server made and did not answer for).
+#[cfg(unix)]
 #[test]
-fn one_that_cannot_be_finished_does_not() {
+fn a_step_that_was_made_and_failed_is_told_as_made() {
+    if is_root() {
+        return;
+    }
+    let host = waiting();
+    let before = host.text();
+    let new = RefCell::new(String::new());
+    let steps = other(|name, stage| {
+        if (name, stage) == (NAME, Some(Stage::Looked)) {
+            let names = std::fs::read_dir(host.claude()).unwrap();
+            let mut names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+            let made = names.find(|name| name.starts_with(".settings.json.ws-"));
+            *new.borrow_mut() = made.unwrap();
+            std::fs::remove_file(host.settings()).unwrap();
+            std::fs::hard_link(host.claude().join(&*new.borrow()), host.settings()).unwrap();
+            set_mode(&host.claude(), 0o500);
+        }
+    });
+    let failure = host.run_with(None, &steps).err().unwrap();
+    set_mode(&host.claude(), 0o700);
+    assert_eq!(failure.settings, Fate::Replaced, "{failure}");
+    assert_eq!(host.allowed(), "ACX");
+    let copy = failure.copy.as_deref().expect("no copy is named");
+    assert_eq!(std::fs::read(copy).unwrap(), before.as_bytes());
+    let said = failure.to_string();
+    for part in ["were put in their place", copy.to_str().unwrap()] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(
+        !said.contains("as they were") && !said.contains("not updated"),
+        "{said}"
+    );
+    let new = new.into_inner();
+    assert!(
+        failure.notes.iter().any(|note| note.contains(&new)),
+        "{:?}",
+        failure.notes
+    );
+    // The step stays for the next run, which sees that it was made.
+    assert!(host.record().pending.is_some());
+    let merged = host.run();
+    assert!(!merged.written && host.record().pending.is_none());
+    assert_eq!(host.entry(), ("C".into(), "ABC".into()));
+}
+
+/// The settings are replaced, and the record cannot be finished: its directory is shut. That is
+/// no failure of the merge, and the next run does it.
+#[cfg(unix)]
+#[test]
+fn a_record_that_cannot_be_finished_is_finished_by_the_next_run() {
+    if is_root() {
+        return;
+    }
+    let undisturbed = waiting();
+    undisturbed.run();
+    let host = waiting();
+    let times = Cell::new(0);
+    let steps = other(|name, stage| {
+        if (name, stage) == (RECORD, Some(Stage::Looked)) {
+            times.set(times.get() + 1);
+            if times.get() == 2 {
+                set_mode(&host.own(""), 0o500);
+            }
+        }
+    });
+    let ended = host.run_with(None, &steps);
+    set_mode(&host.own(""), 0o700);
+    let merged = ended.unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!((times.get(), merged.written), (2, true));
+    let is_told = |note: &String| {
+        note.contains("was not finished (") && note.contains("the next merge does that")
+    };
+    assert!(merged.notes.iter().any(is_told), "{:?}", merged.notes);
+    assert!(host.record().pending.is_some());
+    assert!(!host.run().written);
+    assert_eq!(left(&host), left(&undisturbed));
+}
+
+/// The same, but something else has the record's name.
+#[test]
+fn a_record_that_is_gone_is_not_finished() {
     let undisturbed = waiting();
     undisturbed.run();
     let host = waiting();
@@ -549,7 +685,12 @@ fn one_that_cannot_be_finished_does_not() {
     let merged = host
         .run_with(None, &steps)
         .unwrap_or_else(|why| panic!("{why}"));
-    assert!(merged.written && merged.notes.iter().any(|note| note.contains("record")));
+    let is_told = |note: &String| note.contains("not the one that this merge wrote");
+    assert!(
+        merged.written && merged.notes.iter().any(is_told),
+        "{:?}",
+        merged.notes
+    );
     assert_eq!(times.get(), 2);
     std::fs::remove_dir(host.own(RECORD)).unwrap();
     std::fs::rename(&away, host.own(RECORD)).unwrap();
@@ -630,22 +771,25 @@ fn the_record_changed_during_a_run() {
 /// settings that are not there any more.
 #[test]
 fn a_run_that_changes_only_the_record_looks_at_the_settings_again() {
-    let host = Host::merged();
-    host.repository("ABX"); // Nothing to change in the file: X is seen from now on.
-    let came = Cell::new(false);
-    let steps = other(|name, stage| {
-        if (name, stage) == (RECORD, Some(Stage::Written)) && !came.replace(true) {
-            host.allow("AB");
-        }
-    });
-    let merged = host
-        .run_with(None, &steps)
-        .unwrap_or_else(|why| panic!("{why}"));
-    assert!(came.get() && merged.written);
-    assert_eq!(
-        (host.allowed(), host.entry()),
-        ("ABX".into(), ("BX".into(), "ABX".into()))
-    );
+    for at in [Stage::Made, Stage::Written, Stage::Looked] {
+        let host = Host::merged();
+        host.repository("ABX"); // Nothing to change in the file: X is seen from now on.
+        let came = Cell::new(false);
+        let steps = other(|name, stage| {
+            if (name, stage) == (RECORD, Some(at)) && !came.replace(true) {
+                host.allow("AB");
+            }
+        });
+        let merged = host
+            .run_with(None, &steps)
+            .unwrap_or_else(|why| panic!("{why}"));
+        assert!(came.get() && merged.written, "{at:?}");
+        assert_eq!(
+            (host.allowed(), host.entry()),
+            ("ABX".into(), ("BX".into(), "ABX".into())),
+            "{at:?}"
+        );
+    }
 }
 
 // --- decisions ----------------------------------------------------------------------------
@@ -718,6 +862,18 @@ fn a_decision_meets_another_state() {
 }
 
 /// Two answers with the same state: one is carried out, the other finds another state.
+/// The same settings and the same question on two hosts: the answer to one is none to the other.
+#[test]
+fn an_answer_is_for_one_host() {
+    let ((one, about), (two, other)) = (asked(), asked());
+    assert_eq!(one.text(), two.text());
+    assert_ne!(about, other);
+    assert_eq!(two.decide(Decision::Drop, &about).applied, Some(false));
+    assert_eq!(two.allowed(), "ABX");
+    assert_eq!(one.decide(Decision::Drop, &about).applied, Some(true));
+    assert_eq!(one.allowed(), "AB");
+}
+
 #[test]
 fn an_answer_counts_once() {
     let (host, about) = asked();
@@ -773,7 +929,7 @@ fn an_adoption_changes_the_record_only() {
         (host.copy(&copies[0][0]), host.copy(&copies[1][0])),
         (text.into(), record)
     );
-    // A second one has nothing left to say, and an ordinary run does the rest.
+    // An ordinary run does the rest. Where nothing else is to be done, `behind` says that too.
     host.run();
     assert_eq!(host.allowed(), "AEX");
     assert_eq!(host.entry(), ("AEX".into(), "ABCEX".into()));
@@ -860,13 +1016,15 @@ fn an_adoption_that_is_not_applied_changes_nothing() {
 /// again, and is another or the same.
 #[test]
 fn an_adoption_looks_at_the_settings_again() {
-    for (letters, is_applied) in [("ABXN", false), ("ABX", true)] {
+    let stages = [Stage::Made, Stage::Written, Stage::Looked];
+    let cases = stages.map(|at| [("ABXN", false, at), ("ABX", true, at)]);
+    for (letters, is_applied, at) in cases.into_iter().flatten() {
         let (host, about) = asked();
         let before = std::fs::read(host.own(RECORD)).unwrap();
         let of_settings = || host.tree()[host.settings().to_str().unwrap()].clone();
         let mut theirs = None;
         let steps = other(|name, stage| {
-            if (name, stage) == (RECORD, Some(Stage::Written)) && theirs.is_none() {
+            if (name, stage) == (RECORD, Some(at)) && theirs.is_none() {
                 host.allow(letters);
                 host.edit("ours ", "mine ");
                 theirs = Some(of_settings());
@@ -875,11 +1033,37 @@ fn an_adoption_looks_at_the_settings_again() {
         let answer = host.run_with(Some((Decision::Adopt, &about)), &steps);
         let answer = answer.unwrap_or_else(|why| panic!("{why}"));
         assert_eq!(theirs, Some(of_settings()), "the settings were touched");
-        assert_eq!(answer.applied, Some(is_applied));
+        assert_eq!(answer.applied, Some(is_applied), "{at:?}");
         assert_eq!(
             std::fs::read(host.own(RECORD)).unwrap() == before,
             !is_applied
         );
+    }
+}
+
+/// An adoption that is stopped is made or not made, and the settings are as they were. Before the
+/// record is there the same answer counts again; after that it is about another state.
+#[test]
+fn an_adoption_that_was_stopped() {
+    for (stop, is_made) in [
+        ((COPIES, None, 1), false),
+        ((COPIES, None, 2), false),
+        ((RECORD, Some(Stage::Made), 1), false),
+        ((RECORD, Some(Stage::Looked), 1), false),
+        ((RECORD, Some(Stage::Placed), 1), true),
+        ((QUESTION, None, 1), true),
+    ] {
+        let (host, about) = asked();
+        let of_settings = |host: &Host| host.tree()[host.settings().to_str().unwrap()].clone();
+        let (settings, before) = (of_settings(&host), host.entry());
+        assert_eq!(before.0, "B");
+        host.stops(Some((Decision::Adopt, &about)), stop);
+        assert_eq!(host.entry() != before, is_made, "{stop:?}");
+        assert!(host.record().pending.is_none(), "{stop:?}");
+        let again = host.decide(Decision::Adopt, &about);
+        assert_eq!(again.applied, Some(!is_made), "{stop:?}");
+        assert_eq!(host.entry().0, "AB", "{stop:?}");
+        assert_eq!(of_settings(&host), settings, "{stop:?}");
     }
 }
 
@@ -900,12 +1084,21 @@ fn an_adoption_without_its_copies_is_none() {
 
 // --- the lock -----------------------------------------------------------------------------
 
-/// A host on which a run does all that one can: it narrows, clears, copies, removes a copy too
-/// many, writes the record twice... Or one on which it makes everything.
+/// A host for each kind of run, and what is decided there, if anything. One that makes
+/// everything; one that has a mode to correct and nothing else; an adoption; and one that does
+/// all that a run can: it narrows, clears, copies, removes a copy too many, writes the record
+/// twice.
 #[cfg(unix)]
-fn busy(makes_all: bool) -> Host {
-    if makes_all {
-        return Host::new();
+fn busy(kind: &str) -> (Host, Option<(Decision, String)>) {
+    if kind == "makes all" {
+        return (Host::new(), None);
+    } else if kind == "a mode" {
+        let host = Host::merged();
+        set_mode(&host.settings(), 0o644);
+        return (host, None);
+    } else if kind == "an adoption" {
+        let (host, about) = asked();
+        return (host, Some((Decision::Adopt, about)));
     }
     let host = waiting();
     for n in 0..50 {
@@ -916,7 +1109,7 @@ fn busy(makes_all: bool) -> Host {
     for name in [RECORD, QUESTION, ""] {
         set_mode(&host.own(name), if name.is_empty() { 0o755 } else { 0o644 });
     }
-    host
+    (host, None)
 }
 
 /// The lock taken away at every point at which a run looks in: from there on it writes, makes and
@@ -924,13 +1117,14 @@ fn busy(makes_all: bool) -> Host {
 #[cfg(unix)]
 #[test]
 fn a_lost_lock_ends_the_run() {
-    let steps_of = |makes_all| {
+    let steps_of = |kind| {
         let points = RefCell::new(Vec::new());
-        let host = busy(makes_all);
+        let (host, answer) = busy(kind);
         let steps = other(|name, stage| {
             points.borrow_mut().push((name.to_owned(), stage));
         });
-        host.run_with(None, &steps)
+        let answer = answer.as_ref().map(|(what, about)| (*what, &about[..]));
+        host.run_with(answer, &steps)
             .unwrap_or_else(|why| panic!("{why}"));
         points.take()
     };
@@ -963,30 +1157,52 @@ fn a_lost_lock_ends_the_run() {
             None
         }),
     ];
-    let mut met = [0, 0];
-    for makes_all in [false, true] {
-        let points = steps_of(makes_all);
-        // Every kind of thing that a run does is among them.
+    let mut met = [0, 0, 0];
+    let replaced = [Stage::Made, Stage::Written, Stage::Looked, Stage::Placed];
+    const LEFT: &str = ".permissions.json.ws-0123456789abcdef";
+    type Files = &'static [&'static str];
+    let kinds: [(&str, Files, Files); 4] = [
+        // What is replaced, or has its mode changed; and what is done in another way.
+        ("all", &[NAME, RECORD], &[RECORD, COPIES, LEFT, QUESTION]),
+        (
+            "makes all",
+            &[NAME, RECORD],
+            &[".claude", "claude-settings", PAUSE, QUESTION],
+        ),
+        ("a mode", &[NAME], &[RECORD, QUESTION]),
+        ("an adoption", &[RECORD], &[RECORD, COPIES, QUESTION]),
+    ];
+    for (kind, puts, does) in kinds {
+        let points = steps_of(kind);
+        // Every kind of thing that such a run does is among them, and an adoption never comes to
+        // the settings.
         let has = |name: &str, stage| points.contains(&(name.to_owned(), stage));
-        for stage in [Stage::Made, Stage::Written, Stage::Looked, Stage::Placed] {
-            assert!(
-                has(NAME, Some(stage)) && has(RECORD, Some(stage)),
-                "{points:?}"
-            );
+        for name in puts {
+            // (A mode is changed on the file that is there: none is made.)
+            let first = usize::from(kind == "a mode");
+            for stage in &replaced[first..] {
+                assert!(has(name, Some(*stage)), "{kind}: {name}: {points:?}");
+            }
         }
-        let (once, always) = match makes_all {
-            true => (vec![".claude", "claude-settings", PAUSE], [QUESTION]),
-            false => (
-                vec![RECORD, COPIES, ".permissions.json.ws-0123456789abcdef"],
-                [QUESTION],
-            ),
-        };
-        for name in once.into_iter().chain(always) {
-            assert!(has(name, None), "{name}: {points:?}");
+        for name in does {
+            assert!(has(name, None), "{kind}: {name}: {points:?}");
         }
+        assert_eq!(
+            points.iter().any(|(name, _)| name == NAME),
+            puts.contains(&NAME)
+        );
         for (case, lose) in loses {
             for (at, point) in points.iter().enumerate() {
-                let host = busy(makes_all);
+                let (host, answer) = busy(kind);
+                let answer = answer.as_ref().map(|(what, about)| (*what, &about[..]));
+                let entry = |host: &Host| {
+                    let places = [host.places.state.clone(), host.at("elsewhere")];
+                    let record = |state: &std::path::PathBuf| {
+                        std::fs::read(state.join("claude-settings").join(RECORD)).ok()
+                    };
+                    places.iter().find_map(record)
+                };
+                let recorded = entry(&host);
                 let (count, held) = (Cell::new(0), RefCell::new(None));
                 let then = RefCell::new(None);
                 let steps = other(|_, _| {
@@ -996,12 +1212,18 @@ fn a_lost_lock_ends_the_run() {
                         *then.borrow_mut() = Some((settled(&host), text));
                     }
                 });
-                let ended = host.run_with(None, &steps);
-                let shown = format!("{case}, {makes_all}, {at}: {point:?}");
+                let ended = host.run_with(answer, &steps);
+                let shown = format!("{case}, {kind}, {at}: {point:?}");
                 let (tree, text) = then.into_inner().expect(&shown);
                 assert_eq!(settled(&host), tree, "{shown}");
                 let failure = ended.err().expect(&shown);
-                let is_replaced = text.as_ref().is_some_and(|text| text.contains("ours "));
+                let is_new = text.as_ref().is_some_and(|text| text.contains("ours "));
+                let is_replaced = is_new && puts.contains(&NAME) && kind != "a mode";
+                // A decision that is on the disk by then is said to be there.
+                let is_told = failure.notes.iter().any(|note| note.contains("decided"));
+                let is_there = kind == "an adoption" && entry(&host) != recorded;
+                assert_eq!(is_told, is_there, "{shown}: {:?}", failure.notes);
+                met[2] += usize::from(is_told);
                 let fate = if is_replaced {
                     Fate::Replaced
                 } else {
@@ -1026,7 +1248,57 @@ fn a_lost_lock_ends_the_run() {
             }
         }
     }
-    assert!(met[0] > 60 && met[1] > 10, "{met:?}");
+    assert!(met[0] > 100 && met[1] > 10 && met[2] > 3, "{met:?}");
+}
+
+/// The state directory is reached by a link, which leads to another one all of a sudden: the lock
+/// file itself is as it was, and nothing that is written now would be found by the next run.
+#[cfg(unix)]
+#[test]
+fn a_state_directory_that_leads_elsewhere_ends_the_run() {
+    for (name, at, nth) in [
+        (RECORD, Stage::Made, 1),
+        (RECORD, Stage::Looked, 1),
+        (NAME, Stage::Made, 1),
+        (NAME, Stage::Looked, 1),
+        (RECORD, Stage::Looked, 2),
+    ] {
+        let host = waiting();
+        let (state, [first, second]) =
+            (&host.places.state, ["first", "second"].map(|n| host.at(n)));
+        std::fs::rename(state, &first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::os::unix::fs::symlink(&first, state).unwrap();
+        let before = host.text();
+        let times = Cell::new(0);
+        let steps = other(|now, stage| {
+            if (now, stage) == (name, Some(at)) {
+                times.set(times.get() + 1);
+                if times.get() == nth {
+                    std::fs::remove_file(state).unwrap();
+                    std::os::unix::fs::symlink(&second, state).unwrap();
+                }
+            }
+        });
+        let failure = host.run_with(None, &steps).err().unwrap();
+        let shown = format!("{name} {at:?} {nth}: {failure}");
+        assert_eq!(times.get(), nth, "{shown}");
+        assert_eq!(host.text() != before, nth == 2, "{shown}");
+        let fate = if nth == 2 {
+            Fate::Replaced
+        } else {
+            Fate::AsTheyWere
+        };
+        assert_eq!(failure.settings, fate, "{shown}");
+        let why = format!("the state directory ({}) no longer leads", state.display());
+        assert!(failure.to_string().contains(&why), "{shown}");
+        assert_eq!(std::fs::read_dir(&second).unwrap().count(), 0, "{shown}");
+        // With the link put right the next run goes on from there.
+        std::fs::remove_file(state).unwrap();
+        std::os::unix::fs::symlink(&first, state).unwrap();
+        host.run();
+        assert_eq!(host.allowed(), "ACX", "{shown}");
+    }
 }
 
 /// The settings stay exactly the same, so that a look at them finds nothing, while another `ws`
@@ -1132,45 +1404,54 @@ fn the_private_directory_replaced_during_the_run() {
         assert!(times.get() >= nth, "{name} {at:?} {nth}");
         let is_replaced = nth == 2 || (name, at) == (NAME, Stage::Placed);
         assert_eq!(host.text() != before, is_replaced, "{name} {at:?} {nth}");
-        match ended {
-            Ok(merged) => {
-                assert!(is_replaced && merged.notes.iter().any(|note| note.contains("record")));
-                assert!(merged.question.is_err());
-            }
-            Err(failure) => {
-                assert!(!is_replaced, "{failure}");
-                assert_eq!(failure.settings, Fate::AsTheyWere);
-                let said = failure.to_string();
-                assert!(said.contains("another directory has this name"), "{said}");
-            }
-        }
+        // (Merged or not, what a run has kept and recorded is not where anybody looks.)
+        let failure = ended.err().expect("it was merged");
+        let fate = match is_replaced {
+            true => Fate::Replaced,
+            false => Fate::AsTheyWere,
+        };
+        assert_eq!(failure.settings, fate, "{name} {at:?} {nth}");
+        let said = failure.to_string();
+        assert!(said.contains("does not lead to the directory"), "{said}");
     }
 }
 
-/// `~/.claude` itself is replaced: what counts there is as it was, and the pending step stays, so
-/// that the next run is right with either directory in place.
+/// `~/.claude` itself is replaced. Until the step nothing is replaced, in neither directory. After
+/// it the settings in the one that was moved away are the new ones, and the pending step stays.
+/// The next run is right with either directory in place.
 #[cfg(unix)]
 #[test]
 fn the_directory_replaced_during_the_run() {
-    for is_put_back in [false, true] {
+    let cases = [Stage::Made, Stage::Looked, Stage::Placed];
+    for (at, is_put_back) in cases.iter().flat_map(|at| [(*at, false), (*at, true)]) {
         let host = waiting();
         let away = host.at("away");
+        let before = host.text();
         let steps = other(|name, stage| {
-            if (name, stage) == (NAME, Some(Stage::Looked)) {
+            if (name, stage) == (NAME, Some(at)) {
+                assert_eq!(host.text() != before, at == Stage::Placed);
                 std::fs::create_dir(host.at("new")).unwrap();
-                std::fs::copy(host.settings(), host.at("new").join(NAME)).unwrap();
+                std::fs::write(host.at("new").join(NAME), &before).unwrap();
                 std::fs::rename(host.claude(), &away).unwrap();
                 std::fs::rename(host.at("new"), host.claude()).unwrap();
             }
         });
-        let before = host.text();
         let failure = host.run_with(None, &steps).err().unwrap();
         assert!(matches!(failure.why, Why::DirectoryReplaced), "{failure}");
+        let is_done = at == Stage::Placed;
+        let fate = match is_done {
+            true => Fate::Unknown,
+            false => Fate::AsTheyWere,
+        };
         assert_eq!(
-            (&failure.settings, host.text()),
-            (&Fate::AsTheyWere, before)
+            (&failure.settings, &host.text()),
+            (&fate, &before),
+            "{at:?}"
         );
-        assert!(host.record().pending.is_some());
+        let moved = std::fs::read_to_string(away.join(NAME)).unwrap();
+        assert_eq!(moved != before, is_done, "{at:?}");
+        // (Nor is the record written back under a path that leads somewhere else.)
+        assert!(host.record().pending.is_some(), "{at:?}");
         if is_put_back {
             std::fs::rename(host.claude(), host.at("new")).unwrap();
             std::fs::rename(&away, host.claude()).unwrap();
@@ -1181,9 +1462,158 @@ fn the_directory_replaced_during_the_run() {
         assert_eq!(
             (host.allowed(), waits(&merged)),
             ("AX".into(), None),
-            "{is_put_back}"
+            "{at:?} {is_put_back}"
         );
     }
+}
+
+/// The settings are put in their place, and right after that the path leads to another directory,
+/// to none, or cannot be looked at: it is not said that they are as they were.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_is_lost_after_the_step_is_no_settings_as_they_were() {
+    for case in ["another", "none", "shut"] {
+        if case == "shut" && is_root() {
+            continue;
+        }
+        let host = waiting();
+        let (away, home) = (host.at("away"), &host.places.home);
+        let before = host.text();
+        let met = Cell::new(false);
+        let steps = other(|name, stage| {
+            if (name, stage) != (NAME, Some(Stage::Placed)) {
+                return;
+            }
+            met.set(true);
+            assert_ne!(host.text(), before);
+            if case == "shut" {
+                return set_mode(home, 0);
+            }
+            std::fs::rename(host.claude(), &away).unwrap();
+            if case == "another" {
+                host.write(&before);
+            }
+        });
+        let ended = host.run_with(None, &steps);
+        if case == "shut" {
+            set_mode(home, 0o700);
+        }
+        assert!(met.get(), "{case}");
+        let failure = ended.err().expect(case);
+        assert!(matches!(failure.why, Why::DirectoryReplaced), "{failure}");
+        assert_eq!(failure.settings, Fate::Unknown, "{case}");
+        let (said, copies) = (failure.to_string(), host.copies(""));
+        assert!(said.contains(&copies[0]), "{said}");
+        assert_eq!(host.copy(&copies[0]), before.as_bytes());
+        for part in ["as they were", "not updated"] {
+            assert!(!said.contains(part), "{case}: {said}");
+        }
+        assert!(host.record().pending.is_some(), "{case}");
+        if case != "shut" {
+            let _ = std::fs::remove_dir_all(host.claude());
+            std::fs::rename(&away, host.claude()).unwrap();
+        }
+        host.run();
+        assert_eq!(host.allowed(), "ACX", "{case}");
+    }
+}
+
+/// Where nothing is written but the record, or nothing at all, the path has to lead to the same
+/// directory all the same: what was read is not what counts any more.
+#[cfg(unix)]
+#[test]
+fn another_directory_is_seen_where_the_settings_are_not_written() {
+    // An adoption, a run that writes the record alone, and one that has nothing to do.
+    for case in ["adoption", "record", "nothing"] {
+        let (host, about) = asked();
+        let answer = match case {
+            "adoption" => Some((Decision::Adopt, &about[..])),
+            "record" => Some((Decision::Keep, &about[..])),
+            _ => None,
+        };
+        let before = std::fs::read(host.own(RECORD)).unwrap();
+        let met = Cell::new(false);
+        let steps = other(|name, stage| {
+            let is_there = match case {
+                "nothing" => name == QUESTION,
+                _ => (name, stage) == (RECORD, Some(Stage::Written)),
+            };
+            if is_there && !met.replace(true) {
+                std::fs::rename(host.claude(), host.at("away")).unwrap();
+                host.person("AN");
+            }
+        });
+        let ended = host.run_with(answer, &steps);
+        assert!(met.get(), "{case}");
+        let failure = ended.err().expect(case);
+        assert!(matches!(failure.why, Why::DirectoryReplaced), "{failure}");
+        assert_eq!(failure.settings, Fate::AsTheyWere, "{case}");
+        assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), before, "{case}");
+        assert_eq!(host.allowed(), "AN", "{case}");
+    }
+}
+
+/// The settings are replaced, and then another program's record is found: the decision is not in
+/// it. So it is not said to be done, and no state is named that nobody will ask about.
+#[test]
+fn a_decision_that_is_in_no_record_is_not_told_as_done() {
+    for decision in [Decision::Keep, Decision::Drop] {
+        let (host, about) = asked();
+        host.edit("ours ", "mine ");
+        let theirs = std::fs::read(host.own(RECORD)).unwrap();
+        let times = Cell::new(0);
+        let steps = other(|name, stage| {
+            if (name, stage) == (RECORD, Some(Stage::Made)) {
+                times.set(times.get() + 1);
+                if times.get() == 2 {
+                    let aside = host.at("aside");
+                    std::fs::write(&aside, &theirs).unwrap();
+                    std::fs::rename(aside, host.own(RECORD)).unwrap();
+                }
+            }
+        });
+        let merged = host.run_with(Some((decision, &about)), &steps);
+        let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(times.get(), 2);
+        assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), theirs);
+        assert!(merged.written && host.said("theme").contains("ours"));
+        assert_eq!(merged.applied, Some(false));
+        assert_eq!(merged.state, None);
+        assert!(merged.question.is_err());
+        assert!(merged.notes.iter().any(|note| note.contains("record")));
+        // What the record on the disk makes of them is what the next run asks.
+        let next = host.run();
+        let is_kept = decision == Decision::Keep;
+        assert_eq!(waits(&next).as_deref(), is_kept.then_some("X"));
+    }
+}
+
+/// An earlier run was stopped after it had announced the very step that this one takes. This one
+/// writes nothing for that, and takes it back all the same when it cannot go on.
+#[cfg(unix)]
+#[test]
+fn a_step_that_was_there_already_is_taken_back() {
+    if is_root() {
+        return;
+    }
+    let host = waiting();
+    let counted = left(&host);
+    host.stops(None, (NAME, Some(Stage::Made), 1));
+    let announced = std::fs::read(host.own(RECORD)).unwrap();
+    assert!(host.record().pending.is_some());
+    let met = Cell::new(false);
+    let steps = other(|name, stage| {
+        if (name, stage) == (NAME, Some(Stage::Made)) {
+            assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), announced);
+            met.set(true);
+            set_mode(&host.claude(), 0o500);
+        }
+    });
+    let failure = host.run_with(None, &steps).err().unwrap();
+    set_mode(&host.claude(), 0o700);
+    assert!(met.get());
+    assert_eq!(failure.settings, Fate::AsTheyWere, "{failure}");
+    assert_eq!(left(&host), counted);
 }
 
 // --- the question file --------------------------------------------------------------------
@@ -1194,7 +1624,8 @@ fn the_question_file_says_what_is_asked() {
     let host = Host::new();
     host.person("A");
     let merged = host.run();
-    assert_eq!(merged.question.as_deref(), Ok(host.own(QUESTION).as_path()));
+    let told = merged.question.as_deref().unwrap();
+    assert!(is_same(told, &host.own(QUESTION)), "{}", told.display());
     assert_eq!(question(&host, "allow"), ("".into(), "A".into()));
     let text = std::fs::read_to_string(host.own(QUESTION)).unwrap();
     assert!(
@@ -1348,7 +1779,8 @@ fn what_ws_keeps_is_private() {
 
 // --- the comparison -----------------------------------------------------------------------
 
-/// `--compare` reads and writes nothing: not the lock, no directory, no time.
+/// `--compare` reads, and makes and changes nothing: neither the lock nor a directory nor the time
+/// of a change. (When a file was last read is not looked at here.)
 #[test]
 fn compare_writes_nothing() {
     let everything = |host: &Host| {
@@ -1450,6 +1882,39 @@ fn compare_names_the_state_of_the_next_question() {
     assert_eq!((shown.state, shown.began), (None, Began::First));
 }
 
+/// It waits only where the first look finds nothing that can be merged, gives up a file that never
+/// rests, and says so.
+#[test]
+fn compare_waits_only_where_it_must() {
+    let pauses = |host: &Host, does: &dyn Fn(usize)| {
+        let mut pauses = 0;
+        let steps = other(|name, stage| {
+            assert_eq!((name, stage), (PAUSE, None));
+            pauses += 1;
+            does(pauses);
+        });
+        let ended = compare_with(&host.places, &steps);
+        (pauses, ended)
+    };
+    let host = Host::merged();
+    let (times, ended) = pauses(&host, &|_| {});
+    assert!(times == 0 && ended.is_ok());
+    std::fs::remove_file(host.settings()).unwrap();
+    let (times, ended) = pauses(&host, &|_| {});
+    assert!(times == 1 && ended.is_ok());
+    // Empty at the first look, and whole at the second.
+    host.write("");
+    let (times, ended) = pauses(&host, &|_| host.person("AX"));
+    let shown = ended.unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!((times, shown.behind), (1, true));
+    // Another one each time.
+    host.write("{");
+    let (times, ended) = pauses(&host, &|n| host.write("{".repeat(n + 1)));
+    let failure = ended.err().unwrap();
+    assert!(matches!(failure.why, Why::Changing), "{failure}");
+    assert_eq!((times, failure.settings), (3, Fate::AsTheyWere));
+}
+
 // --- several at once ----------------------------------------------------------------------
 
 /// Runs this very test in processes of its own, each told its part by a variable.
@@ -1482,6 +1947,9 @@ fn part() -> Option<(String, ws::provision::transaction::Places)> {
 /// Four merge again and again while a fifth, which takes no lock, takes an enforced value out by
 /// a careful write of its own; a reader finds a whole file every time. The fifth writes in turn
 /// as soon as it sees the value, and when the run that put it there has finished its record.
+///
+/// (What this shows is what is there and what is said in a crowd, not that the four exclude each
+/// other: `two_answers_at_once` and the lock's own tests show that.)
 #[test]
 fn four_writers_leave_a_whole_file() {
     const TIMES: usize = 40;
@@ -1519,8 +1987,10 @@ fn four_writers_leave_a_whole_file() {
         json::read(&text).is_ok_and(|record| record.get("pending").is_none())
     };
     let (mut taken_out, mut read) = (0, 0);
-    // (Until one of the four has failed, too: what it said is below.)
+    let started = std::time::Instant::now();
+    // (Until one of the four has failed, too, or for five minutes: what they said is below.)
     while taken_out < TIMES
+        && started.elapsed().as_secs() < 300
         && children
             .iter_mut()
             .all(|child| child.try_wait().unwrap().is_none())
@@ -1574,10 +2044,14 @@ fn four_writers_leave_a_whole_file() {
     assert!(host.said("theme").contains("ours") && host.copies("").len() <= 50);
 }
 
-/// Two answers at the same moment, in two processes: one is carried out.
+/// Two answers at the same moment, in two processes: one is carried out. Both have begun before
+/// either can have the lock.
 #[test]
 fn two_answers_at_once() {
-    if let Some((about, places)) = part() {
+    if let Some((part, places)) = part() {
+        let (number, about) = part.split_once(' ').unwrap();
+        let about = about.to_owned();
+        std::fs::write(places.state.with_file_name(number), "").unwrap();
         let answer = ws::provision::transaction::Answer {
             decision: Decision::Drop,
             state: about,
@@ -1590,7 +2064,19 @@ fn two_answers_at_once() {
         return;
     }
     let (host, about) = asked();
-    let children = in_processes("two_answers_at_once", &[&about, &about], &host);
+    let lock = Holder::new(&host.places.state);
+    let parts = ["one", "two"].map(|number| format!("{number} {about}"));
+    let parts = [&parts[0][..], &parts[1][..]];
+    let mut children = in_processes("two_answers_at_once", &parts, &host);
+    while !["one", "two"].iter().all(|number| host.at(number).exists()) {
+        let is_running = |child: &mut std::process::Child| child.try_wait().unwrap().is_none();
+        assert!(
+            children.iter_mut().all(is_running),
+            "one ended before the other began"
+        );
+        std::thread::yield_now();
+    }
+    drop(lock);
     let mut applied: Vec<bool> = children
         .into_iter()
         .map(|child| {
