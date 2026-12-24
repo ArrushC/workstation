@@ -136,6 +136,9 @@ fn kept_of_label(label: &[u8]) -> Access {
 ///
 /// An entry for somebody by name is an ordinary one only if the directory passes it on and it
 /// gives nothing: a new file has it again, but 0600 cuts all of them to no rights.
+///
+/// (NFS has lists of another kind, version 4, in an attribute of another name. They are not
+/// looked for: the design, 6.4.)
 pub fn extra(folder: &Folder, open: &File, _: &Access) -> io::Result<Option<Extra>> {
     let own = attribute(open, c"system.posix_acl_access")?;
     let passed_on = attribute(&folder.held.dir, c"system.posix_acl_default")?;
@@ -344,6 +347,40 @@ mod tests {
             (HOME, "", false, false),
             ("", "", false, false),
         ];
+        // Where nothing is, there is no label that the new file could have to have.
+        for private in [false, true] {
+            let scratch = OwnedDir::make("ws-folder-label-").unwrap();
+            let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+            folder.private = private;
+            let mut give = |stage, temporary: &str| {
+                if stage == Stage::Made {
+                    give_label(&scratch.path().join(temporary), HOME);
+                }
+                Ok(())
+            };
+            let answer = folder.replace("file", &Found::Nothing, b"new", 0o600, &mut give);
+            assert!(matches!(answer, Ok(Put::Done(_))), "{answer:?}");
+            // Another mode, and a file made private, are of the file that is there: it keeps its
+            // label.
+            let file = scratch.path().join("file");
+            let wide = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(&file, wide).unwrap();
+            if private {
+                folder.narrow("file").unwrap();
+            } else {
+                let was = folder.look("file", 100).unwrap();
+                let answer = folder.set_mode("file", &was, 0o600, &mut |_, _| Ok(()));
+                assert!(matches!(answer, Ok(Put::Done(_))), "{answer:?}");
+            }
+            let now = folder.look("file", 100).unwrap();
+            let Found::File(now) = now else { panic!() };
+            assert_eq!(
+                (now.mode, now.access.as_deref()),
+                (0o600, Some("user_home_t:s0"))
+            );
+            drop(folder);
+            assert!(scratch.remove().complete());
+        }
         for (has, gets, private, is_refused) in cases {
             let case = format!("{has:?} {gets:?} {private}");
             let scratch = OwnedDir::make("ws-folder-label-").unwrap();

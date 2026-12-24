@@ -188,7 +188,7 @@ impl fmt::Display for Failure {
                 "Put that right, and run `ws claude-settings` again".into(),
             ),
             Why::Changing => (
-                "it kept changing".into(),
+                "it, or the record of whose permission rule is whose, kept changing".into(),
                 "Run `ws claude-settings` again when no other program writes to it".into(),
             ),
             Why::Link => (
@@ -235,8 +235,8 @@ impl fmt::Display for Failure {
                 .to_owned(),
             Fate::Replaced => format!("The new settings were put in their place{kept}"),
             Fate::Gone(Some(new)) => format!(
-                "Nothing has the settings' name now. What was in them, with what the merge added, \
-                 is in {new}: `mv {keeps}'{new}' '{file}'` puts it there",
+                "Nothing has the settings' name now. What they were to become is in {new}: \
+                 `mv {keeps}'{new}' '{file}'` puts it there{kept}",
                 new = new.display(),
                 // (PowerShell's replaces nothing by itself.)
                 keeps = if cfg!(windows) { "" } else { "-n " },
@@ -289,7 +289,11 @@ pub fn run_with(
     run.attempts(answer, is_adoption).map_err(|why| {
         let (settings, copy) = run.became.take();
         Failure {
-            settings,
+            settings: match (&why, settings) {
+                // (They were in the directory that this run has held.)
+                (Why::DirectoryReplaced, Fate::Replaced) => Fate::Unknown,
+                (_, settings) => settings,
+            },
             copy: copy.map(Into::into),
             notes: run.told(),
             ..Failure::of(why, &file)
@@ -330,8 +334,8 @@ struct Basis {
 
 /// What is made of the settings.
 struct Plan {
-    /// Whether a decision was given that is about this state.
-    is_decided: bool,
+    /// The decision that was given, if it is about this state.
+    decided: Option<Decision>,
     state: String,
     lists: [List; 3],
     value: Json,
@@ -348,8 +352,9 @@ enum Need {
 }
 
 impl<'a> Run<'a> {
-    /// The layers read, the lock taken, and `~/.claude` opened: an ordinary run makes it when it
-    /// is not there.
+    /// The layers read, `~/.claude` opened, and the lock taken: an ordinary run makes the
+    /// directory when it is not there. Where that, or the home it would be in, is another
+    /// account's, nothing is made at all, the lock file neither.
     fn begin(
         places: &Places,
         file: &'a Path,
@@ -357,12 +362,19 @@ impl<'a> Run<'a> {
         steps: &'a dyn Steps,
     ) -> Result<Run<'a>, Why> {
         let claude = places.home.join(".claude");
+        let layers = settings::layers(&places.repo)?;
+        let opened = open(&claude)?;
+        #[cfg(unix)]
+        if opened.is_none() {
+            let home = places.home.canonicalize();
+            Folder::open(&home.map_err(|error| said(&places.home, error))?)?;
+        }
         let mut run = Run {
-            layers: settings::layers(&places.repo)?,
+            layers,
             locked: lock::take(&places.state)?,
             file,
             steps,
-            claude: open(&claude)?,
+            claude: opened,
             own: OnceCell::new(),
             became: RefCell::default(),
             notes: RefCell::default(),
@@ -412,12 +424,15 @@ impl<'a> Run<'a> {
         let Some((was, live)) = settings(self.claude.as_ref(), self.steps)? else {
             return Ok(None);
         };
-        self.enter()?;
+        self.enter(is_adoption)?;
         let own = self.own.get();
         #[cfg(windows)]
-        if matches!(was, Found::File(_)) && is_encrypted(self.file)? {
+        if matches!(&was, Found::File(seen) if seen.is_encrypted()) {
+            // (What is made in a directory that is encrypted is too. One that was there before
+            // need not be.)
             let into = own.map_or(self.locked.state(), Folder::path);
-            if !is_encrypted(into)? {
+            let copies = self.locked.state().join(OWN).join(COPIES);
+            if let Some(into) = [into, &copies].into_iter().find(|path| is_plain(path)) {
                 return Err(format!(
                     "it is encrypted on the disk, and what is kept of it in {} would not be. \
                      `cipher /c` shows that of both; what is to change is yours to decide",
@@ -496,9 +511,9 @@ impl<'a> Run<'a> {
             Err(why) if !is_replaced => return Err(why),
             Ok(false) => {
                 self.note(
-                    "the record of whose permission rule is whose is not the one that this merge \
-                     wrote: it is left as it is, and nothing of this merge is in it, a decision \
-                     neither"
+                    "the record of whose permission rule is whose is gone, or not the one that \
+                     this merge wrote. Nothing is done to that: what this merge did may not be in \
+                     it, and then rules that you have decided to keep are asked about again"
                         .into(),
                 );
                 false
@@ -517,7 +532,9 @@ impl<'a> Run<'a> {
         let value = if is_replaced { plan.value } else { live };
         let state = is_recorded.then(|| self.state(basis, &value, &entries));
         let question = self.asked(state.as_deref(), &plan.lists);
-        let is_carried_out = plan.is_decided && is_recorded;
+        // (Rules that were to go are gone, whatever the record says.)
+        let is_dropped = plan.decided == Some(Decision::Drop);
+        let is_carried_out = is_dropped || plan.decided.is_some() && is_recorded;
         self.ends(is_carried_out)?;
         Ok(Some(Merged {
             value,
@@ -544,7 +561,7 @@ impl<'a> Run<'a> {
     ) -> Result<Option<Merged>, Why> {
         let (mut state, mut copy) = (None, None);
         if let (Began::Recorded, Found::File(seen)) = (basis.began, was) {
-            if plan.is_decided {
+            if plan.decided.is_some() {
                 copy = Some(self.keep("adoption-", &seen.bytes)?);
                 if let Found::File(record) = &basis.record {
                     self.keep("adoption-record-", &record.bytes)?;
@@ -597,9 +614,11 @@ impl<'a> Run<'a> {
             Put::Unsure(known, error) => (known, Some(error)),
             Put::Changed | Put::Stopped(_) => return Ok(false),
         };
+        // (`Done` is an answer after a look. What another program does after that look is done to
+        // the settings of a run that has succeeded.)
         let is_there = claude.is_in_place();
         let is_it = |name: &String| claude.still_leads_to(name, &known);
-        let fate = if is_it(&NAME.to_owned()) {
+        let fate = if is_there && (error.is_none() || is_it(&NAME.to_owned())) {
             if let Found::File(Seen { mode, .. }) = was
                 && cfg!(unix)
                 && *mode != MODE
@@ -687,9 +706,10 @@ impl<'a> Run<'a> {
         names.retain(|name| is_copy(name, kind));
         if let Some(newest) = names.last() {
             self.ask(newest)?;
-            let is_private = copies.narrow(newest).is_ok();
+            // (Flushed, because the run that made it may have ended before it had that done.)
+            let is_kept = copies.narrow(newest).and_then(|()| copies.flush()).is_ok();
             let found = look(&copies, newest);
-            if is_private && matches!(found, Ok(Found::File(seen)) if seen.bytes == bytes) {
+            if is_kept && matches!(found, Ok(Found::File(seen)) if seen.bytes == bytes) {
                 return Ok(copies.path().join(newest));
             }
         }
@@ -722,7 +742,7 @@ impl<'a> Run<'a> {
             Some(state) => self.question(state, lists).map_err(Why::text),
             None => Err(
                 "nothing was asked: a decision is about the settings and the record of \
-                         them that a merge leaves, and one of the two is not there"
+                         them that a merge leaves, and there are no such two"
                     .into(),
             ),
         }
@@ -813,12 +833,12 @@ impl<'a> Run<'a> {
         Ok(self.locked.still()?)
     }
 
-    /// The last look of a run, also of one that has written nothing. A decision that is recorded
-    /// by then is said to be.
+    /// The last look of a run, also of one that has written nothing. A decision that is carried
+    /// out by then is said to be.
     fn ends(&self, is_carried_out: bool) -> Result<(), Why> {
         self.holds().inspect_err(|_| {
             if is_carried_out {
-                self.note("what was decided about the permission rules is recorded".into());
+                self.note("what was decided about the permission rules is done".into());
             }
         })
     }
@@ -847,10 +867,10 @@ impl<'a> Run<'a> {
 
     /// The private directory opened, if it is there: the record in it made private, and what
     /// stopped runs left beside a file of ours removed. Without the record one of those may be the
-    /// only one: it is kept, because the next run finds the record of this one and removes it.
-    fn enter(&self) -> Result<(), Why> {
-        let is_there = open(&self.locked.state().join(OWN))?.is_some();
-        if self.own.get().is_some() || !is_there {
+    /// only one, also one that this run could not put in its place: it is kept, because the next
+    /// run finds the record of this one and removes it. (An adoption writes none.)
+    fn enter(&self, is_adoption: bool) -> Result<(), Why> {
+        if self.own.get().is_none() && open(&self.locked.state().join(OWN))?.is_none() {
             return Ok(());
         }
         let own = self.own()?;
@@ -862,7 +882,8 @@ impl<'a> Run<'a> {
             let is_there = names.iter().any(|name| name == file);
             for name in names.iter().filter(|name| is_left(name, file)) {
                 if !is_there {
-                    if let (RECORD, Found::File(seen)) = (file, look(own, name)?) {
+                    let left = (file, is_adoption, look(own, name)?);
+                    if let (RECORD, false, Found::File(seen)) = left {
                         self.keep("record-", &seen.bytes)?;
                     }
                     continue;
@@ -915,8 +936,8 @@ impl<'a> Run<'a> {
 
     /// Everything that was noted.
     fn told(&self) -> Vec<String> {
-        if let Some(claude) = &self.claude {
-            self.note_what_stays(claude);
+        for folder in self.claude.iter().chain(self.own.get()) {
+            self.note_what_stays(folder);
         }
         self.notes.take()
     }
@@ -930,14 +951,16 @@ fn open(path: &Path) -> Result<Option<Folder>, String> {
     }
 }
 
-/// Whether what has the path is encrypted for its user on the disk. (In a directory that is, a new
-/// file is too.)
+/// Whether there is something at the path that is not encrypted for its user on the disk, or
+/// cannot be asked.
 #[cfg(windows)]
-fn is_encrypted(path: &Path) -> Result<bool, String> {
+fn is_plain(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     const ENCRYPTED: u32 = 0x4000;
-    let meta = path.symlink_metadata().map_err(|error| said(path, error))?;
-    Ok(meta.file_attributes() & ENCRYPTED != 0)
+    match path.symlink_metadata() {
+        Ok(meta) => meta.file_attributes() & ENCRYPTED == 0,
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+    }
 }
 
 fn look(folder: &Folder, name: &str) -> Result<Found, String> {
@@ -1121,7 +1144,7 @@ fn plan(layers: &Layers, live: &Json, basis: &Basis, answer: Option<&Answer>) ->
         value.set("permissions", permissions);
     }
     Plan {
-        is_decided: decision.is_some(),
+        decided: decision,
         state,
         lists,
         value,

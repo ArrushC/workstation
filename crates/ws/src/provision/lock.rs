@@ -72,11 +72,10 @@ impl Locked {
 
     /// Whether the lock still protects what is written under it: an error says why not. Once it
     /// did not, it never does again: another `ws` may have been here meanwhile. A look that fails
-    /// counts as one that found something else, and is said in the same words: nothing more is
-    /// written then either.
+    /// counts as one that found something else, which is therefore not said as a fact.
     pub fn still(&self) -> Result<(), String> {
         if let (None, Err(why)) = (self.lost.get(), self.guard.still()) {
-            let _ = self.lost.set(why);
+            let _ = self.lost.set(format!("{why}, or cannot be looked at"));
         }
         self.lost.get().cloned().map_or(Ok(()), Err)
     }
@@ -276,7 +275,9 @@ mod tests {
                 };
                 assert!(
                     why.starts_with("the Claude settings' lock file (")
-                        && why.ends_with(") was removed or replaced while it was held"),
+                        && why.ends_with(
+                            ") was removed or replaced while it was held, or cannot be looked at"
+                        ),
                     "{why}"
                 );
                 assert_eq!(std::fs::read(own.join("record.json")).unwrap(), b"old");

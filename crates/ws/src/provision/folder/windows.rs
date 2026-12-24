@@ -45,7 +45,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::SystemServices::MAXIMUM_ALLOWED;
 
-use super::{Extra, Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
+use super::{Extra, Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, Seen, above, is_absent};
 use crate::core::owned::{self, Held, Identity, windows as file};
 
 /// What an ordinary file has none of.
@@ -130,6 +130,12 @@ pub struct Access {
 impl Access {
     fn each(&self) -> impl Iterator<Item = &str> {
         each(&self.entries)
+    }
+}
+
+impl Seen {
+    pub fn is_encrypted(&self) -> bool {
+        self.access.encrypted
     }
 }
 

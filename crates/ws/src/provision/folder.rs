@@ -523,7 +523,14 @@ impl Folder {
     /// Removes `name` if it is an ordinary file; anything else (`false`) is let be. (By name: a
     /// file, or a link itself, that takes it between the look and the removal goes instead.)
     pub fn remove(&self, name: &str) -> io::Result<bool> {
-        system::remove(self, name.as_ref())
+        let removed = system::remove(self, name.as_ref())?;
+        self.left.borrow_mut().retain(|left| left != name);
+        Ok(removed)
+    }
+
+    /// The names in the directory written to the disk (Unix; on Windows each step does that).
+    pub fn flush(&self) -> io::Result<()> {
+        system::flush(self)
     }
 
     /// Whether the path still leads to the directory held.
