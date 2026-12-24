@@ -106,8 +106,8 @@ pub struct Seen {
     /// (0 on Windows.)
     pub mode: u32,
     pub read_only: bool,
-    /// It has another name, a hard link, which changes with it where it is not replaced.
-    #[cfg(unix)]
+    /// It has another name, a hard link, which changes with it where it is not replaced. (Not
+    /// asked on Windows, where nothing is changed on the file that is there.)
     pub linked: bool,
     /// What a new file in its place would not have. (`replace` does not ask: the caller does.)
     pub extra: Option<Extra>,
@@ -298,6 +298,10 @@ impl Folder {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// What has the name `name`. A file longer than `most` bytes is not read.
     pub fn look(&self, name: &str, most: u64) -> io::Result<Found> {
         let file = match system::open(self, name.as_ref())? {
@@ -314,7 +318,6 @@ impl Folder {
             bytes,
             mode: system::mode(&meta),
             read_only: meta.permissions().readonly(),
-            #[cfg(unix)]
             linked: system::has_other_names(&file)?,
             extra: system::extra(self, &file, &access)?,
             known: Known::of(&file)?,

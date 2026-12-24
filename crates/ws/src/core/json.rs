@@ -63,6 +63,18 @@ pub struct Fault {
     pub what: &'static str,
 }
 
+impl Fault {
+    /// Right behind this part of the text, from its beginning.
+    pub fn after(before: &str, what: &'static str) -> Fault {
+        let line = before.rfind('\n').map_or(0, |end| end + 1);
+        Fault {
+            line: before.matches('\n').count() + 1,
+            column: before[line..].chars().count() + 1,
+            what,
+        }
+    }
+}
+
 impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -106,13 +118,7 @@ pub fn read(text: &str) -> Result<Json, String> {
 pub fn read_private(text: &str) -> Result<Json, Fault> {
     whole(text).map_err(|stop| {
         // (It can stop inside a character: behind a backslash.)
-        let before = &text[..text.floor_char_boundary(stop.at)];
-        let line = before.rfind('\n').map_or(0, |end| end + 1);
-        Fault {
-            line: before.matches('\n').count() + 1,
-            column: before[line..].chars().count() + 1,
-            what: stop.what,
-        }
+        Fault::after(&text[..text.floor_char_boundary(stop.at)], stop.what)
     })
 }
 

@@ -440,6 +440,10 @@ pub fn mode(_: &Metadata) -> u32 {
     0
 }
 
+pub fn has_other_names(_: &File) -> io::Result<bool> {
+    Ok(false)
+}
+
 pub fn access(open: &File) -> io::Result<Access> {
     read(open).map(|(_, access)| access)
 }

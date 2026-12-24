@@ -371,7 +371,7 @@ fn entry_json(entry: &Entry) -> Json {
     ])
 }
 
-fn object(members: impl IntoIterator<Item = (&'static str, Json)>) -> Json {
+pub(super) fn object(members: impl IntoIterator<Item = (&'static str, Json)>) -> Json {
     let members = members.into_iter();
     Json::Object(
         members
@@ -380,7 +380,7 @@ fn object(members: impl IntoIterator<Item = (&'static str, Json)>) -> Json {
     )
 }
 
-fn array<'a>(rules: impl IntoIterator<Item = &'a Rule>) -> Json {
+pub(super) fn array<'a>(rules: impl IntoIterator<Item = &'a Rule>) -> Json {
     Json::Array(
         rules
             .into_iter()

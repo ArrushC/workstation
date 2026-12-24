@@ -283,6 +283,14 @@ mod tests {
     use super::*;
     use crate::core::owned::OwnedDir;
 
+    impl Folder {
+        /// As if the user were another: what is here is then somebody else's.
+        pub fn of_another_user(mut self) -> Folder {
+            self.me = self.me.wrapping_add(1);
+            self
+        }
+    }
+
     /// The user and the role say who made a file; the type and the level, who may use it.
     #[test]
     fn a_label_is_compared_by_type_and_level() {
