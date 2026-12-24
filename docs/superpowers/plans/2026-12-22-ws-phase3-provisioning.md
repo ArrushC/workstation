@@ -22,8 +22,8 @@ GitHub Actions.
 - No new dependency in any `Cargo.toml` but one: `windows-sys` 0.101.0, on Windows only, for `provision::folder` and `core::owned` (the owner's exception of 2026-12-23, design 4.1). A new use of it elsewhere, another feature or another version is a new decision.
 - **Size:** counted as section 12.2 says. The target is about 1,000 lines, and it is a budget for complexity: readability, error handling and
   tests are never cut for it. **The review at 1,300 is mandatory: the count is taken at every commit of 3.1a and 3.2a, and the work stops where it
-  reaches 1,300, however early.** The forecast (about 1,675) is not an approved budget. Besides that, a review is planned after stage 3.1a (R1). Each pull request states the running total. (That review was held on 2026-12-23, before S3. **The next mandatory checkpoint is at 2,300,**
-  unfinished work counted: 12.2.)
+  reaches 1,300, however early.** The forecast (about 1,675) is not an approved budget. Besides that, a review is planned after stage 3.1a (R1). Each pull request states the running total. (That review was held on 2026-12-23, before S3. The next mandatory checkpoint, at 2,300, was passed in S4 by a file written in one piece and counted afterwards.
+  **The present one is at 2,800,** unfinished work counted, and the count is taken before and after each change: 12.2.)
 - A change to a release input (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain,
   `.cargo/config.toml`, `ws-release.yml`) carries a version bump. A change only under `crates/ws/tests` does not.
 - The two-step rule: no file on `main` calls a command that the pinned release does not have.
@@ -431,7 +431,7 @@ impl Record { /** What counts for a settings file with this digest (6.5's table 
 ### Task S4: the file's states, the run, the copies
 
 **Files:** Modify `crates/ws/src/provision/settings.rs` (the layers' check), `folder.rs`, `folder/unix.rs` and `folder/windows.rs` (what a replacement would lose, another account's file told apart), `rules.rs` (adoption); create `crates/ws/src/provision/transaction.rs` (the run, the copies, the comparison). Tests: `provision_settings.rs`, `provision_folder.rs`,
-`provision_transaction.rs` (new), and `provision_histories.rs`, which now also runs on the real transaction.
+`provision_transaction.rs` and `provision_ownership.rs` (new: the file and its states; the record, the decisions and the lock), with `tests/support/settings_host.rs`, and `provision_histories.rs`, which now also runs on the real transaction (`tests/support/beside.rs`).
 
 **Interfaces:**
 
@@ -449,17 +449,17 @@ pub struct Answer { pub decision: Decision, pub state: String }
 pub enum Began { Recorded, First, Recovered(&'static str) }      // the last: "missing", "damaged", "of a later version", "about another file"
 pub struct Merged { value, written, lists: [List; 3], state: Option<String>, applied: Option<bool>, began, copy: Option<PathBuf>, question: Result<PathBuf, String>, behind: bool /* an adoption: a run has something to do */, notes: Vec<String> }
 pub enum Why { Empty, WhiteSpace, Malformed(Fault), Changing, Link, SomeoneElses, Extra(Extra), DirectoryReplaced, Other(String) }
-pub enum Fate { AsTheyWere, Replaced, Gone(Option<PathBuf>), Unknown }   // of the settings: no failure says "as they were" when they were replaced
-pub struct Failure { pub why: Why, pub settings: Fate }          // its `Display` is the message: the file, what became of it, what to do; no value
-pub trait Steps { fn pause(&mut self); fn at(&mut self, name: &str, stage: Stage); }   // where a test looks in: before each thing that a run writes, removes or waits for
+pub enum Fate { AsTheyWere, Replaced, Gone(Option<Box<Path>>), Unknown }   // of the settings: no failure says "as they were" when they were replaced
+pub struct Failure { pub why: Why, pub settings: Fate, pub copy: Option<Box<Path>>, pub notes: Vec<String>, .. }   // its `Display` is the message: the file, what became of it, what to do; no value
+pub trait Steps { fn pause(&self); fn at(&self, name: &str, stage: Option<Stage>); }   // where a test looks in: before each thing that a run writes, removes or waits for; no stage: not a replacement
 pub fn run(places: &Places, answer: Option<&Answer>) -> Result<Merged, Failure>;       // `run_with` takes the `Steps`
-pub fn compare(places: &Places) -> Result<Compared, Failure>;    // opens to read only; makes nothing, not even the lock
+pub fn compare(places: &Places) -> Result<Compared, Failure>;    // opens to read only; makes nothing, not even the lock. `compare_with` takes the `Steps`
 ```
 
 A test stops a run between two steps with a panic in `at`: nothing of the run is written back then, as after a kill. (A temporary file is removed, which a kill would leave: that has a case of its own.) How many values were replaced is the message's to say, and comes with it in S5.
 
 - [ ] **Step 1: failing tests:**
-  - `each_state_of_the_file`: a table with a row for every line of 6.2. For each state that is left: the file's bytes, inode, modification time and mode are the same, nothing else was made but the lock, and the result names the state. `""`, `" \n"` and a byte-order
+  - `each_state_that_is_left` and `what_is_no_file_to_merge_is_left`: a table with a row for every line of 6.2. For each state that is left: the file's bytes, inode, modification time and mode are the same, nothing else was made but the lock, and the result names the state. `""`, `" \n"` and a byte-order
     mark alone are told apart from absent. A directory, an unreadable file (skipped as root), a file of another owner (through a parameter, not `chown`), a read-only file on Windows.
   - **Required since 2026-12-23** (6.2; the owner's decision on F5): `a_file_of_another_account_is_refused`: `Left` has a value of its own for it, apart from the access list's (`folder` says both in words only today: S4 needs them apart). The run ends with 1, the file, its owner and its list are the same bytes and lines
     afterwards, and the message says that the guard hooks were not updated, whose file it is not, and how to look. It holds no command that changes an owner by itself. Windows: the user's, SYSTEM's and the Administrators' file is merged, and the new one is the user's with the same list; one of another account (`icacls /setowner` to a
@@ -470,7 +470,8 @@ A test stops a run between two steps with a panic in `at`: nothing of the run is
     - `what_a_replacement_would_lose_is_refused`: *Unix:* a `user.*` attribute; a named user in the access list; the same entry where the directory passes it on (merged). *Windows:* a named stream, `Zone.Identifier`, a label of the file's own; a label that the directory passes on (merged). Refused: exit 1, content, mode or list, attributes and streams as they were, no copy, no record, no private directory;
       the message names the kind and a command that shows it, and no name or content. With nothing to change in the settings: not refused. A mode that is too wide is corrected beside a `user.*` attribute, which stays, and not beside an access list of the file's own.
     - `what_comes_with_the_file_during_the_run_is_seen`: each of these added after the first look, the content untouched, at the last moment at which a test can: the run starts over and refuses.
-    - `a_selinux_label_is_compared_by_type_and_level`: user and role differ: the same; the type or the level: another. (No host of the tests has SELinux on. The comparison is tested with texts, and the reading with an attribute that stands in for the label.)
+    - `a_label_is_compared_by_type_and_level` and `a_file_with_another_label_is_not_replaced`: user and role differ: the same; the type or the level: another; no label on the new file (SELinux off): not compared. (No host of the tests has SELinux on. The comparison is tested with texts, and the reading with an attribute that stands in for the label. **That the kernel's own attribute is read takes one look on a host that enforces, before the release.**)
+    - `what_is_kept_of_encrypted_settings_is_encrypted` (Windows; found by the review of 2026-12-24): settings encrypted on the disk, a state directory that is not: refused, no copy, and the message names the directory.
     - `the_lock_is_looked_at_after_the_settings`: after the last look at the settings, which stay the same, another `ws` takes a new lock file and changes the record: nothing is replaced. The look at the settings alone would have let it.
     - `an_adoption_changes_the_record_only`: with a record: a missing rule of the repository's, a dropped one of ours, a changed theme, a missing hook, a mode that is too wide, an unclear list and one that is no list: the settings are the same file with the same bytes, times and mode; the record has what 6.5 says; there is a copy of each. With another state: the record is the same too, and there is no copy.
       Without a record, with a damaged one, and without a settings file: nothing is made. The state is another when the file changes between its look and its write.
@@ -504,13 +505,15 @@ A test stops a run between two steps with a panic in `at`: nothing of the run is
   - `the_question_file_says_what_is_asked`: after a conflict and after a first merge `question.json` has its line about itself, the state of the message and, for each list, exactly the unclear rules and the ones there before, told apart from the person's own; a second run does not write it; after a decision it holds what is still open, or nothing. One that cannot be written: said, the merge's status.
   - `the_question_file_decides_nothing`: the same run with the file as it was, missing, empty, damaged, with other rules and another state in it, and with a link or a directory at its name: the settings, the record, the decision carried out or not, and the exit status are the same each time; only the line about the file differs. The link's target is untouched.
   - `what_ws_keeps_is_private`: the directory, the record, the question file and each kind of copy after a first run, a recovery, a conflict, a decision and an adoption, on both systems, looked at as in S2's cases. If the directory cannot be made private: exit 1, and the settings untouched.
-  - `an_unreadable_permissions_loses_ours_and_says_so`: a rule of ours, then `permissions` as a text for one run, then repaired, then dropped by the repository: asked about, not removed.
+  - `permissions_that_are_no_object_lose_what_was_ours`: a rule of ours, then `permissions` as a text for one run, then repaired, then dropped by the repository: asked about, not removed.
   - `compare_writes_nothing`: for each state of the file and of the record: no file or directory made, no time, byte or mode changed, also with a state directory that does not exist, and while another process holds the lock. Its state is the one the next conflict message names.
-  - `a_record_that_cannot_be_written_stops_the_run`: the settings untouched. `one_that_cannot_be_finished_does_not`: merged, a note, the status of the merge; the next run finishes it.
+  - `a_record_that_cannot_be_written_stops_the_run`: the settings untouched. `a_record_that_cannot_be_finished_is_finished_by_the_next_run`: merged, a note, the status of the merge; the next run finishes it. `a_record_that_is_gone_is_not_finished`: the note says that nothing of the merge is in it.
   - `a_conflict_leaves_its_list_and_nothing_else`: the list byte-equal as a value, the hooks merged, the numbers right.
   - `four_writers_leave_a_whole_file` (Linux and Windows): four processes (the test program started again, as `wsstore.rs` does) run the merge 50 times each while a fifth, which takes no lock, takes an enforced
     key out by an atomic write between them; the test counts at least 100 renames. A reader parses the file continuously: every read is a whole object. `Changing` is allowed here. (On Windows a read refused by sharing is retried.)
-  - `no_message_holds_a_value`: every case above runs with marker words in the rules, keys and values; no text in `Merged` or `Left` holds one, nor in the error of a record, copy or question file that cannot be written. (S5 asks the same of the command's output.)
+  - Found by the reviews of 2026-12-24, each a test: `a_home_that_is_put_back_meanwhile_is_told_as_unsure` and `a_directory_that_is_lost_later_is_told_as_unsure` (what is said goes by where the paths lead at the end); `what_came_while_it_waited_for_the_lock_counts` (newer layers, a directory that was not there, another one); `nothing_is_made_in_a_home_of_another_account`;
+    `a_record_that_was_taken_away_is_kept_and_named`; `a_decision_that_is_in_no_record_is_told_by_the_settings`; `what_is_left_of_a_question_file_stops_nothing`; `a_record_that_keeps_changing_is_told`; `what_every_attempt_meets_is_told_once`; `a_home_that_is_a_link_is_followed`; `the_label_that_is_compared_is_the_systems` (where a label can be set).
+  - No message holds a value: every rule and value of `settings_host.rs` has a marker word in it, and its `Host::run_with`, through which every case runs, looks for that word in all the text of a run: its failure, its notes, and why there is no question file. (S5 asks the same of the command's output.)
 - [ ] **Step 2:** `cargo test -p ws --test provision_settings`. Expected: FAIL, `run` is not defined.
 - [ ] **Step 3: implement.** Lock (10 s); open `~/.claude`; look; read the record, or see that there is none and whether there is a trace, and work out what counts, once. The order in an attempt: **the state, if a decision was given: another one, and the decision is dropped**; settle and merge; copy if the settings are to be replaced, or always in the cases of 6.6; the record, if the one on the disk is still the one read (what counts, and the pending step); `Folder::replace`; `still_leads_to`; the record without the step; the question file, if it is another. `Changed` starts the attempt again with a new look and the
   same entries; after the third what counted at the beginning is written back, without a pending step. Every file is written through `Folder::replace`. Seams are parameters of an inner `run_with`; there is no environment variable for them.
@@ -522,6 +525,19 @@ A test stops a run between two steps with a panic in `at`: nothing of the run is
 - [ ] **Step 7: an independent review of S4 and of how it meets S1 to S3,** in an environment in which no bare interpreter and no tool of the host can be started; every finding with its disposition; the last corrections reviewed as well. Then stop. S5 needs the owner's word.
 
 ### Task S5: the guards, the command, its gate contract, the release
+
+**Handed on by S4's reviews** (2026-12-24; each has its finding in the evidence). None of them loses or changes anything of a person's:
+
+- `Why`, `Fate`, `Failure` and their words move to `provision/outcome.rs`, before the command's own are written. The steps of `merge` get the numbers of 6.5.
+- An ordinary run "has something to do" also if only the record would change (`behind`).
+- After a first run or a recovery that failed late, the next run still says that it was one.
+- A temporary file in `~/.claude` that a killed run left is named by later runs also when the settings are there.
+- A drop that was carried out is mentioned also when the flush after the step failed.
+- A comparison that fails does not speak of "the merge".
+- A path with an apostrophe in a command that is printed: quoted for the shell that the command is for.
+- Windows: a file that another program holds at the first look is tried again, as at the step.
+- A failed flush of the record says that it is one, not the system's reason alone.
+- If the owner wants it so (requirement D): `ws`'s private directory is refused where it has an access list of NFS version 4, instead of being documented as not looked at.
 
 **Files:** Modify `crates/ws/src/provision/settings.rs`, `crates/ws/src/cli.rs` (`OWN`, dispatch), `crates/ws/src/checkrepo.rs`, `crates/ws/tests/no_python.rs`,
 `crates/ws/tests/checkrepo.rs`,

@@ -320,3 +320,209 @@ The tests for 1, 3, 4, 7 and 8 came first (`a7207c41`). Run by themselves, six f
 |---|---|
 | `tests/ws/test_shim.py`, `test_the_pointer_starts_with_the_signals_it_would_have_had` | Reads the signals that a shell holds back, which for a moment are more |
 | `records_reference.rs`, `something_beyond_the_group_that_keeps_writing_does_not_hold_ws_past_the_grace` | Looks whether a process is still there that ends itself at its next write, at most 50 ms after `ws` has ended |
+
+
+## Stage 3.1a, S4: the checkpoint that was passed, and the corrective pass (2026-12-23 and 24)
+
+S4 is **not finished and not accepted**. This section is about the program (`crates/ws/src/provision`). What was shown with the model is under "The ownership rule as a model", and is evidence for the design's text alone.
+
+**The checkpoint was passed.** The owner's stop was at 2,300 lines. `transaction.rs` was written in one piece and counted afterwards: 2,627. The work stopped there and was reported. The owner approved a pass of corrections and an independent review, with a stop at 2,800. In that pass the lines were counted before and after each change.
+
+**The 16 tests that failed on Windows** (`b806d55b`). Six files with different permissions were each asked for the same things twice, once with the integrity label in the same `GetSecurityInfo` call and once without (`a_list_is_read_as_if_nothing_else_were_asked_for`; commit `19c968d9`, tests only; Windows' CI: 793 passed, 19 failed, all as foretold).
+
+| | With the label in the same call |
+|---|---|
+| Owner, protection of the list, the descriptor's flags, the label, encryption | the same in all six |
+| Entries that the directory passes on, in a file that another program made | **come back as the file's own** |
+
+So a file made by an editor and the new one that `ws` made beside it had different lists, though they had the same. The comparison was right to refuse, and is as strict as before. The label is asked for by itself now (`6c4eb4ce`), and all 840 tests pass on Windows. The message that a person gets names the property that is missing, and a command that only shows it; it does not suggest `icacls /reset` or
+`/setowner` any more (`035f3697`).
+
+**What an attribute hid** (Unix). A file with a `user.*` attribute and an access list with an entry by name was said to have the attribute only, and an attribute does not stand in the way of a corrected mode. The mode would have taken the other user's rights without a word. The access list is told first now, because it stands in the way of more (`a9dc2f56` red, `ac93141e` green).
+
+**A name that is there for a moment** (Unix). The case the owner described could happen: the run sees one name and keeps no copy, a second name appears after the last look, `set_mode` goes over to a replacement, the name goes again, and the replacement's own look agrees with the first. A test did just that to the pushed code, and the file was replaced without a copy. `set_mode` answers `Changed` now, and the run starts
+over (`a_name_that_is_there_for_a_moment_replaces_nothing_unkept`; the same commits).
+
+**The histories, against the real run.** S3's histories judge an order of a run that the test itself wrote. Now the real one takes every step beside it, on files of its own (`tests/support/beside.rs`): the 33 written-out cases and 400 generated histories in every run of the tests, and 10,000 more once on the final program, with 10,918 replacements in them. After each run the lists, the record's entries, its pending step, whether the record is new, what waits, the state and the kind of end are
+the same, and what is about to be replaced is among the copies.
+
+**Deliberate breakages of the program** (Linux). They were tried at each stage of the pass. These numbers are of the last run, 160 in all: 143 on the code that the third review's readers saw last, and 17 on the final program (nine about what was changed after that, and eight that had been left out of the 143).
+
+| | Found by |
+|---|---|
+| `no-pending` (old and new entries written together before the settings) | 28 tests |
+| `raw-base` (a pending step passed over) | 17 |
+| `unbound` (a decision counts for any state) | 19 |
+| `looked-once` (a decision's state looked at in the first attempt only) | 6 |
+| The last look at the lock and the state directory, left out or put before the look at the settings | `a_lost_lock_ends_the_run`, `the_lock_is_looked_at_after_the_settings` |
+| The others | Each by at least one test, but one |
+
+- *Not found, and it changes nothing:* an error is left out where the private directory is asked for before it is opened. If it cannot be opened, the next call ends the run with the same error.
+- *Found by another suite:* the lock is not looked at before anything is written. The runs' own tests do not see it, because the look before the step refuses as well. The lock's own test does (`nothing_is_written_under_a_lock_that_was_taken_away`).
+- *Found only after a test was added,* ten in the course of the pass. One of them: a record that another program changes between its last look and its first write was written over in such a program, and nothing saw it. `the_record_changed_during_a_run` has that moment now. The others are among the findings of the second review.
+
+Each test of the ownership's and the transaction's suite failed under at least one of the 160, but for three. Two run on Windows only; there `what_is_kept_of_encrypted_settings_is_encrypted` was red before its correction, and `a_file_of_another_account_is_refused` has a counterpart on Unix that did fail. The third is `a_private_directory_that_is_none_ends_the_run`: what it asks for is refused in more than one place,
+so no single breakage shows it.
+
+**What the audit of the tests found.** Six of the first form's tests stopped a step early, or asked for the wrong thing. They were corrected, and every test asserts now that it came to its step, that what it injects happened, and why the run ended. Beside those:
+
+| Test | What was wrong |
+|---|---|
+| `four_writers_leave_a_whole_file` | The fifth writer waited for a time, and under load no merge took place at all. It writes in turn now, and the test counts both |
+| `the_copies_have_their_own_fifty` | It held only where 50 runs take less than a second. Ten old copies have dates of their own now |
+| `a_record_that_cannot_be_written_stops_the_run`, `an_adoption_looks_at_the_settings_again`, `what_ws_keeps_is_private` | They would have passed for another reason than the one they name |
+| `a_run_that_cannot_write_puts_the_record_back` | It was missing |
+
+
+**CI, commit by commit.** `version-rule` is red in all of them, and stays so until S5 gives the program its new version.
+
+| Commit | What it is | Linux | Windows |
+|---|---|---|---|
+| `b806d55b` | Before this pass | 929 / 0 | 795 / 16 |
+| `19c968d9` | A test alone: what differs on Windows | | 793 / 19, as foretold |
+| `035f3697` | The separate correction, before any of the transaction | 931 / 0; then one older test of `tests/ws/test_shim.py` that depends on the machine's load failed, and passed at the second attempt | 840 / 0 |
+| `68cdde6c` | The transaction for the first time | 997 / 0 | 864 / 6: all six were faults of the tests |
+| `80ad101f` | The first review's findings corrected | 1,009 / 0 | 903 / 0 |
+| `6cf4569e` | The second review's tests alone, against the uncorrected program | 984 / 6, as foretold | 876 / 3, as foretold |
+| `51e68206` | The second review's findings corrected, and the third one's tests alone | 990 / 7, as foretold | 878 / 4: three as foretold, and one older test of the workspace registry (below) |
+| `a6e0916c` | The third review's findings corrected: the final program | 1,027 / 0 | 910 / 0 |
+
+**The first review** (three fresh readers on `68cdde6c`: the structure, the correctness, the tests). They were given the owner's requirements, the design and the code, and nobody's conclusions. They could read one directory and start nothing at all; what they wanted tried was tried for them. Their judgement of the 910 lines of `transaction.rs`: justified, no substantial rewrite, 10 to 15 lines could go. One weakness of the
+structure: every error that nobody thought about said "the settings are as they were". That is a type of its own now, given where it is known.
+
+*(A: structure. C: correctness. T: tests. Two readers found the same thing where two are named.)*
+
+| | Severity | Finding | What came of it |
+|---|---|---|---|
+| A1, C1 | High | `~/.claude` replaced during the step: "as they were" was said though a replacement had been made | Corrected: "may have been replaced" |
+| A2, C3 | Medium | The settings are written, then another program's record is found: a decision was told as recorded | Corrected |
+| A3 | Medium | The private directory replaced after the step: a promise that the next merge finishes it, and the path of a copy that is not there | Corrected |
+| A4, C4a | Medium | What a run had to say was lost if it failed afterwards | Corrected: a failure has notes too |
+| A5 | Medium | The weakness of the structure, above | Corrected |
+| A6 | Medium | A run that writes only the record, or nothing, did not ask whether `~/.claude` was still the same | Corrected |
+| A7, C5 | Medium | A temporary file with the whole new settings could stay without a word | Corrected |
+| C2 | Medium | A mode whose flush failed was told as a replacement | Corrected |
+| C7 | Medium | After a first run that did not finish, the version that is replaced got an ordinary copy | Corrected |
+| C8 | Medium | SELinux switched off: every merge would have been refused | Corrected |
+| C9 | Medium | Access lists of NFS version 4 are not looked for, and that was not said | Said: 6.4. Nothing was tried on such a volume |
+| C10 | Medium | Windows: the copy of encrypted settings was not encrypted | Corrected: refused |
+| A8, C12 | Low | The comparison read three times and waited | Corrected |
+| A9, C6 | Low | A step that an earlier run had left was not taken back if this run failed | Corrected |
+| A10, C11 | Low | A record that is in its place, but may not last, was told as not written | Corrected |
+| A11, C17 | Low | Wording: no settings but a record; `mv` without `-n`; both reasons of "it kept changing" | Corrected; the quoting of an apostrophe in a path is S5's |
+| A12 | Low | "An ordinary run has something to do" is not said if only the record would change | S5 |
+| A13, C16 | Low | Copies are ordered by the local time | Corrected: UTC. A clock that is wrong: said in 6.6 |
+| A14 | Low | The temporary files of copies are neither cleared nor named | Named by the run that leaves one. After a killed run: said in 6.6 |
+| A15 | Low | A step whose two sums are the same (a file with two names and a wide mode): a decision is asked for again | Accepted: a question more |
+| A16 | Low | Three answers whose meaning was hidden in an empty text | Corrected |
+| A17 | Low | `set_mode` goes on to a replacement for a file that was *seen* with other names. The run never sends it one: it replaces such a file itself, after its copy | Left. (A name that comes later is `Changed`, above) |
+| C13 | Low | Settings of mode 0400 are made writable | Said in a note. The owner's to confirm |
+| C14 | Low | Windows: a file that is held at the first look is not tried again, and the message named the owner and the access rules only | The message names a program that holds it too. A second try: S5. Nothing is written, exit 1 |
+| C15 | Low | After a lost lock, "in their place" was said without a look, and the copy not named | Corrected |
+| C4c | Low | A temporary file in `~/.claude` that a killed run left is not named by later runs | S5 |
+| T1 to T6 | Medium to low | Branches that no test reached: a failure after the step, a mode under a lost lock, a copy of the record that fails, a copy that cannot be made private, a state directory that is led elsewhere, an adoption that is stopped | Tests |
+| T7 to T17 | Low | Names and comments that said more than was shown, and conditions that were too wide | Corrected. Tests that end early for `root` say so |
+
+**The second review** (two fresh readers on `80ad101f`: the program, the tests). No way was found to replace the settings without a complete copy of the bytes that were seen, and none for a run to write after it has seen its lock or a directory lost.
+
+| | Severity | Finding | What came of it |
+|---|---|---|---|
+| 1 | High, narrow | Windows, encrypted settings: a `copies` directory that was there before is not encrypted because the one above it is | Corrected |
+| 2 | Medium | The step succeeded, and `ws`'s next look found another file: it went on as if all was well, or not, by chance | Corrected: the answer of the step counts |
+| 3 | Medium | `--drop-rules` carried out in the settings, the record another program's: told as not applied | Corrected |
+| 4 | Medium | The only whole record, under its temporary name, could be removed by the next run | Corrected: kept, and named |
+| 5 | Medium | "What was in them" was said of the merged file, and the copy was not named | Corrected |
+| 6 | Medium | `~/.claude` replaced after the step: told as replaced with certainty | Corrected: "may have been" |
+| 7 | Medium | `sudo` with a person's home that has no `~/.claude`: made as root's, with the state directory and the lock | Corrected: refused before anything is made |
+| 8 | Low | An adoption without a record kept a left-over one, though it is to write nothing | Corrected |
+| 9 | Low | After a first run or a recovery that failed late, no later run says that it was one | S5, where the words are written |
+| 10 | Low | After an adoption the next copy is an ordinary one | Accepted: the adoption's own copy stays. Said in 6.6 |
+| 11 | Low | The copies that are always kept have no limit | Accepted, said in 6.6 |
+| 12 | Low | A killed run's temporary file among the copies | Accepted, said in 6.6 |
+| 13 | Low | Encrypted settings are refused also if nothing in them has to change | Stays: the record and the question file hold rules too. Said in 6.4; the owner's to confirm |
+| 14 | Low | A step whose flush failed is not taken back | Stays, with the reason in 6.5 |
+| 15 | Low | A copy that is used again was not flushed; on Unix the names of a new `~/.claude` and state directory are not | The first corrected, the second said in 6.5 |
+| 16 | Low | A corrected mode, then a failure: "as they were", with a note about the mode | Stays: the content is, and the mode is said |
+| 17 | Low | "It kept changing" was said of the settings when it was the record | Corrected |
+| 18 | Low | An apostrophe in a path within a quoted command | S5 |
+| 19 | Low | A comparison that fails speaks of "the merge" | S5 |
+
+The reader of the tests had 29 findings: 16 changes to the program that no test would notice, a label on a new file where nothing was before (it would have been serious if it broke), and twelve about what a test does not show or says too much of. Each has a test now or a corrected sentence, but for one: that the kernel's own attribute is read on a host that *enforces* SELinux takes one look on such a host, before the
+release. Reading and comparing it was shown here on a kernel that has SELinux without a policy (`the_label_that_is_compared_is_the_systems`).
+
+**The third review** (two more fresh readers, on the corrections of the second): the program, 13 findings; the tests, 13, five of them the same. No way was found to replace the settings without a copy.
+
+| | Severity | Finding | What came of it |
+|---|---|---|---|
+| 1 | Medium | "What was decided is done" was said also where the directory that has it was replaced meanwhile | Corrected: it "had been carried out by then: whether it holds goes by what is there now" |
+| 2 | Medium (high for the reader of the tests) | A home that is put back whole after the step: "the new settings were put in their place", and a copy is said to be where it is not | Corrected: what is said of the settings goes by where the path leads at the end, whatever ended the run. The copy is named always, as one that was made, not as one that is there |
+| 3 | Medium | From the second review's correction: where the copies' directory cannot be flushed, every run made one more copy | Corrected: the run ends, and says why |
+| 4 | Medium | Windows: the command that puts the only whole file in its place is `mv`, which in Git Bash and Nushell replaces what is there | Corrected: `Move-Item` |
+| 5 | Medium | The repository's layers were read before the wait for the lock: an older state could be merged over a newer one, and be told as a success | Corrected: read again under the lock |
+| 6 | Low | `~/.claude` opened before the lock: one that another `ws` makes meanwhile was not seen | Corrected in the same way |
+| 7 | Medium | Access lists of NFS version 4: on the settings, an entry goes with the replacement, unsaid; on `ws`'s private files, one that is inherited may let somebody in | Documented (6.4, the module). Not tried, and no home on such a volume is supported. The owner's to confirm |
+| 8 | Low | A record that is there already was relied on without a flush | Corrected: before the settings are touched it is flushed, or the run ends |
+| 9 | Low | What a stopped run left of a question file, if it cannot be read, ended the merge | Corrected: it is not looked at |
+| 10 | Low | Two left-over records and no record: each run that is refused can copy both again; a note was told at every attempt | The note is told once. The copies: accepted, said in 6.6 |
+| 11 | Low | A drop that was carried out was not mentioned where the run failed before its record | Corrected where the lock or a directory is lost. After a failed flush of the step itself the message says only that the new settings are in their place: S5 |
+| 12 | Low | Four inexact sentences | Two corrected. An apostrophe in a path within a command: S5. "Or cannot be looked at" stands also behind a look that did not fail: stays |
+| 13 | Low | Encrypted settings are refused with nothing to do | As in the second review: the owner's to confirm |
+
+*From the reader of the tests, beside those:* one comparison in the histories had been loosened (whether a decision was carried out: it is compared for equality now); a condition for Windows that was always true; six outcomes that no test held (a refused `~/.claude` leaves no state directory; a home that is a link; an adoption in a home of another account; a corrected mode and then another directory, or no file; the words for a record that keeps
+changing; a removed temporary file is not named any more). Each has a test. *Left:* the label's own name is tested only where a label can be set (this machine, not CI); a private directory that is a junction (Windows; one at `~/.claude` is tested, and it is the same code); names in UTC are tested on Unix alone. A question file that was there before its directory was encrypted stays as it was until it changes, as `cipher` leaves it: said in 6.4.
+
+The tests for these failed first, in CI (`51e68206`): seven on Linux and three on Windows, each at the assertion that is about its finding. Then the corrections: `a6e0916c`, all green on both.
+
+**The same two readers on those corrections:**
+
+| | Severity | Finding | What came of it |
+|---|---|---|---|
+| A (both) | Medium | The copy was named only if it could be seen at its path: where the path cannot be read, nothing said that there is one | Corrected: always named, as a copy that was made |
+| B | Low | A record that has the right bytes was flushed also where nothing had to be done, and such a run failed if the flush did | Corrected: a failed flush ends the run only where the settings are to be touched next |
+| C (both) | Low | A drop is not mentioned where the step itself was made and then failed | S5. The message says that the new settings are in their place |
+| D | Low | "The next merge does that" was promised of a record that may not be found | Corrected: "if it finds it" |
+| E (both) | Low | A `~/.claude` that goes away while the run waits for the lock is made again in a home that was not asked about a second time. And a note can outlive its reason | The first accepted, said in 6.3. The second accepted |
+| Tests 1 | Low | Windows: a condition was now too strict for a file that is held at the first look | Corrected |
+| Tests 2 | Low | The stricter comparison in the histories never met a decision | Corrected: the step that puts an older record back has one half of the time, and one case is written out |
+| Tests 4 | Low | No test told a keep from a drop where the lock is lost before the record is finished | A test |
+| Tests 7 | Low | Two names, and an assertion that had gone | Corrected |
+
+**One of them on the last changes** (what came of A, B and D): right, nothing high or medium, and four low points.
+
+| | Finding | What came of it |
+|---|---|---|
+| 1 | A record of which was said "it is written, but may not last" is relied on by the next run without a word, if that has nothing to do and cannot flush it either | Accepted, said in 6.5: a rule can be asked about again after a power cut, none is lost |
+| 2 | No test reaches a failed flush of a record that is there already | Tried once by hand, below |
+| 3 | The comment on a failure's copy did not say that the path may lead nowhere by now | Corrected |
+| 4 | One test looked for a sentence that the program does not have any more, so half of that check could not fail | Corrected: it asks for the sentence that is there |
+
+What it saw beside those: on Windows a short hold on the settings at the first look ends a merge, while a step waits a second (S5, as C14 above); a failed flush of the record gives the system's reason and does not name the flush (S5).
+
+**Flushes, tried once by hand** (Linux; not a test that stays). `fsync` was made to fail for `ws`'s private directory alone, in one test process, by a library loaded before the system's.
+
+| | What the run did |
+|---|---|
+| A step that a stopped run had left, and settings to replace | Exit with an error, the settings as they were, the step taken back |
+| Nothing to do | Success, nothing said |
+| `--keep-rules` where no setting changes | An error: "it is written, but may not last". The next run, with the same failure, has nothing to do and says nothing (point 1) |
+
+And one whole replacement under `strace`. In this order, and nothing else among the calls that flush or rename:
+
+1. The copy: its bytes flushed, then its name given to it, then `copies` flushed.
+2. The record with the pending step: bytes, name, directory.
+3. The settings: bytes, name, `~/.claude`.
+4. The record without the step: bytes, name, directory.
+5. The question file: the same.
+
+**The breakages of the final program** are in the table above. None of the tests can see whether a flush is made: that was read, and tried once as said above.
+
+**An older test that failed once on Windows, and is not explained** (`51e68206`): `registry_lock.rs`, `t7_a_busy_writer_that_locks_starves_no_one_and_no_reader_sees_a_torn_file`, of stage 2.6d. While the workspace registry was replaced 300 times, 17,934 of 40,321 reads found no file. No read found a torn one, all 300 replacements and all 162 `ws open` were recorded. In the 28 other Windows runs since stage 3.0 whose logs were kept it passed, 43 times in all, and in the next one (`a6e0916c`) again.
+
+- *Not from this stage, as far as can be read:* `registry.rs` and `core/fs.rs`, which write and read that file, are as they are on `main` and in the released 0.2.0. The runner's image was the one of the run before.
+- *What would fit, and was not shown:* one replacement whose rename had taken the old name away, came back as refused, and was tried again for up to a second (`core::fs::rename_over`). Other writers wait for the lock meanwhile.
+- *Why it matters:* if such a rename failed for good, `core::fs` would remove the temporary file, which could then be the only registry.
+- *The settings do not go that way:* after each failed step `Folder::replace` looks whether the old file is there still. If it is not, the new one is kept and named, and nothing is tried again.
+
+Nothing was changed for it: the registry is not this stage's. It is the owner's to decide whether it is looked into by itself.
+
+**What the tests cannot show here:** a loss of power; a host that enforces SELinux; a person's own Windows without administrator's rights; a volume of another kind than ext4 and NTFS. Tests that shut a directory check nothing when they run as `root`, and say so.
