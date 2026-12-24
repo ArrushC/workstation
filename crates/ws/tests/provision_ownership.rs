@@ -475,8 +475,9 @@ fn a_step_that_took_the_settings_away_says_where_they_are() {
             .contains(&format!("\"MINE\": \"{PRIVATE}\""))
     );
     let said = failure.to_string();
-    assert!(said.contains(file.to_str().unwrap()), "{said}");
     // (That file is what the merge made of them: what it replaced is in the copy alone.)
+    let is_new = format!("What they were to become is in {}", file.display());
+    assert!(said.contains(&is_new), "{said}");
     let copy = failure.copy.as_deref().unwrap();
     let is_told = format!("A copy of what they were was made: {}", copy.display());
     assert!(said.contains(&is_told), "{said}");
@@ -2546,8 +2547,15 @@ fn four_writers_leave_a_whole_file() {
     const TIMES: usize = 40;
     if let Some((_, places)) = part() {
         let (mut written, stop) = (0, places.state.with_file_name("stop"));
+        let (mut runs, mut longest) = (0, std::time::Duration::ZERO);
         while !stop.exists() {
-            match ws::provision::transaction::run_with(&places, None, &Alone) {
+            // (Longer than the 25 ms between two tries of who waits for the lock. Without it the
+            // one that has let go takes it again, and another can wait for its whole 10 s.)
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let began = std::time::Instant::now();
+            let ended = ws::provision::transaction::run_with(&places, None, &Alone);
+            (runs, longest) = (runs + 1, longest.max(began.elapsed()));
+            match ended {
                 Ok(merged) => written += usize::from(merged.written),
                 Err(failure) => {
                     // The fifth wrote right after our step: what is there is its, and nothing is
@@ -2571,7 +2579,7 @@ fn four_writers_leave_a_whole_file() {
                 }
             }
         }
-        println!("written {written};");
+        println!("written {written}; {runs} runs, the longest {longest:?}");
         return;
     }
     // (Told to stop also where this test fails.)
@@ -2623,14 +2631,13 @@ fn four_writers_leave_a_whole_file() {
     }
     drop(stop);
     let mut written = 0;
-    for child in children {
-        let ended = child.wait_with_output().unwrap();
+    // (All of them first: where one has waited too long, what the others did meanwhile says why.)
+    let ended = children.into_iter().map(|child| child.wait_with_output());
+    let ended: Vec<_> = ended.map(|ended| ended.unwrap()).collect();
+    let is_success = ended.iter().all(|ended| ended.status.success());
+    assert!(is_success, "{taken_out} {read} {ended:#?}");
+    for ended in ended {
         let said = String::from_utf8_lossy(&ended.stdout).into_owned();
-        assert!(
-            ended.status.success(),
-            "{said}{}",
-            String::from_utf8_lossy(&ended.stderr)
-        );
         let number = said
             .split("written ")
             .nth(1)

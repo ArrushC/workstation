@@ -386,6 +386,8 @@ so no single breakage shows it.
 | `6cf4569e` | The second review's tests alone, against the uncorrected program | 984 / 6, as foretold | 876 / 3, as foretold |
 | `51e68206` | The second review's findings corrected, and the third one's tests alone | 990 / 7, as foretold | 878 / 4: three as foretold, and one older test of the workspace registry (below) |
 | `a6e0916c` | The third review's findings corrected: the final program | 1,027 / 0 | 910 / 0 |
+| `230e3bde` | Documents alone | 1,027 / 0 | 882 / 1: `four_writers_leave_a_whole_file`, a fault of the test (below) |
+| The one after it | That test corrected; the program is the same | *in the pull request* | *in the pull request* |
 
 **The first review** (three fresh readers on `68cdde6c`: the structure, the correctness, the tests). They were given the owner's requirements, the design and the code, and nobody's conclusions. They could read one directory and start nothing at all; what they wanted tried was tried for them. Their judgement of the 910 lines of `transaction.rs`: justified, no substantial rewrite, 10 to 15 lines could go. One weakness of the
 structure: every error that nobody thought about said "the settings are as they were". That is a type of its own now, given where it is known.
@@ -524,5 +526,18 @@ And one whole replacement under `strace`. In this order, and nothing else among 
 - *The settings do not go that way:* after each failed step `Folder::replace` looks whether the old file is there still. If it is not, the new one is kept and named, and nothing is tried again.
 
 Nothing was changed for it: the registry is not this stage's. It is the owner's to decide whether it is looked into by itself.
+
+**A fault of a test that showed itself late** (`230e3bde`, Windows; the same code had passed an hour before): in `four_writers_leave_a_whole_file` one of the four waited 10 s for the lock and was refused, as it is meant to be, with the settings as they were. The test does not allow that, and still does not. Its four writers took the lock again as soon as they had let go of it, and who waits for it
+looks only every 25 ms. Measured with four that do nothing else (Linux, 90 s each):
+
+| Held for | No pause: refused after 10 s, longest wait | A pause of 30 ms outside the lock |
+|---|---|---|
+| 20 ms | 0, 5.3 s | 0, 0.2 s |
+| 60 ms | 1, 8.8 s | 0, 1.1 s |
+| 120 ms | 3, 9.8 s | 0, 1.1 s |
+| 250 ms | 0, 7.8 s | 0, 1.5 s |
+
+The writers pause for 30 ms now, as the busy writer of the registry's test does for the same reason. With the pause the test still fails under the two breakages it is there for (what became of the settings told wrongly, in two ways). Among the 160 it had failed under two more whose lines it never comes to; it does not any more, and each has a test of its own that finds it. Why it failed there was not kept: the lock is the likely reason. The refusal on Windows itself does not tell many short runs of the others from one long one, so each of the four says now how many runs it made and how long the longest took, if the test fails.
+One reader of the third review looked at this change and at the last one of `a_step_that_took_the_settings_away_says_where_they_are`: both are right, and a run that held the lock for 10 s would still be seen. The crowd is a little thinner (accepted), and no test asked for the sentence about the new file (one does now). That the lock is not fair is known (stage 2.6d): it takes several `ws` that do nothing but merge for anybody to wait that long.
 
 **What the tests cannot show here:** a loss of power; a host that enforces SELinux; a person's own Windows without administrator's rights; a volume of another kind than ext4 and NTFS. Tests that shut a directory check nothing when they run as `root`, and say so.
