@@ -6,13 +6,15 @@
 //!
 //! **What is `ws` here and what is the test's.** `begin`, `settle`, `state`, `entries_for` and
 //! the reading and writing of the record are the program's. The order in which a run uses them
-//! (`World::run`) is written here from the design, because the run itself is stage S4's: its own
-//! tests stop, race and repeat the real one. The cases are those of the design's model, written
-//! again from the design; the model is evidence for the design, and is run by nothing here.
+//! (`World::ordered`) is written here from the design, and the real transaction takes the same
+//! steps beside it (`beside`): in every written-out case, and in some of the generated ones. The
+//! cases are those of the design's model, written again from the design; the model is evidence
+//! for the design, and is run by nothing here.
 //!
 //! A rule is a letter in these tests, and nobody's.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -21,12 +23,19 @@ use ws::provision::rules::{
     self, Decision, Entries, Entry, LISTS, Lists, Record, Rule, Step, Unclear,
 };
 
+#[path = "support/beside.rs"]
+mod beside;
 #[path = "support/generate.rs"]
 mod generate;
+#[path = "support/settings_host.rs"]
+mod settings_host;
+use beside::{Beside, Content};
 use generate::Generator;
 
 const SEED: u64 = 20_261_222;
 const HISTORIES: u64 = 20_000;
+/// In each of four parts, beside the real transaction.
+const BESIDE: u64 = 100;
 const NAMES: [char; 5] = ['a', 'b', 'c', 'd', 'e'];
 const SETTINGS: &str = "/home/x/.claude/settings.json";
 /// The two lists that the histories use. The third is there, and stays empty.
@@ -99,7 +108,7 @@ enum Edit {
     Other,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct How {
     decision: Option<(Decision, String)>,
     /// The run dies after its first or its second write.
@@ -170,6 +179,10 @@ struct World {
     records: Vec<Vec<u8>>,
     breaches: Vec<&'static str>,
     gaps: BTreeMap<Case, usize>,
+    /// What the file became by each edit during the last run.
+    during: Vec<Content>,
+    /// The real transaction, which takes the same steps.
+    beside: Option<Beside>,
 }
 
 fn rule(letter: char) -> Rule {
@@ -269,7 +282,14 @@ impl World {
             records: Vec::new(),
             breaches: Vec::new(),
             gaps: BTreeMap::new(),
+            during: Vec::new(),
+            beside: None,
         }
+    }
+
+    fn beside(mut self) -> World {
+        self.beside = Some(Beside::new());
+        self
     }
 
     fn saved(&self) -> Saved {
@@ -515,7 +535,13 @@ impl World {
 
     fn compare(&mut self) -> Option<String> {
         let (salt, entries) = (read(self.record.as_deref()?).salt, self.now()?);
-        Some(self.show(&salt, &entries))
+        let state = self.show(&salt, &entries);
+        if let Some(mut beside) = self.beside.take() {
+            beside.sync(self);
+            beside.compares(&state);
+            self.beside = Some(beside);
+        }
+        Some(state)
     }
 
     /// Who put what there, once `lists` are the file's and the decision has taken effect; `real`:
@@ -611,6 +637,7 @@ impl World {
             if let Some(edit) = edits.next() {
                 let before = digest(&self.live, self.other);
                 self.edit(edit);
+                self.during.push((self.live.clone(), self.other));
                 self.judge_now(Event::Edit);
                 if digest(&self.live, self.other) != before {
                     continue;
@@ -636,6 +663,19 @@ impl World {
     }
 
     fn run(&mut self, how: How) -> Outcome {
+        self.during.clear();
+        let Some(mut beside) = self.beside.take() else {
+            return self.ordered(how);
+        };
+        beside.sync(self);
+        let outcome = self.ordered(how.clone());
+        beside.run(&how, &self.during, &outcome);
+        beside.agrees(self);
+        self.beside = Some(beside);
+        outcome
+    }
+
+    fn ordered(&mut self, how: How) -> Outcome {
         self.snap();
         self.dropped.clear();
         if let Some((Decision::Adopt, about)) = &how.decision {
@@ -708,6 +748,7 @@ impl World {
                 }
                 if let Some(edit) = edits.next() {
                     self.edit(edit);
+                    self.during.push((self.live.clone(), self.other));
                     self.judge(Event::Edit, Some(&entries));
                     if digest(&self.live, self.other) != before {
                         continue;
@@ -835,7 +876,7 @@ fn world(repo: &str, live: &str, theirs: &str) -> World {
     ];
     let list = |list: &str| Some(list.chars().collect());
     let (repo, live) = ([list(repo), None, None], [list(live), None, None]);
-    World::new(Generator(0), repo, live, truth)
+    World::new(Generator(0), repo, live, truth).beside()
 }
 
 impl World {
@@ -1577,7 +1618,8 @@ fn any_step(w: &mut World) -> &'static str {
             let decision = any_decision(w).filter(|_| w.g.chance(50));
             w.run(How {
                 decision,
-                swapped: true,
+                // (Windows lets nobody move a directory that a run has open.)
+                swapped: w.beside.is_none() || cfg!(unix),
                 ..How::default()
             });
             "a replaced directory"
@@ -1652,4 +1694,53 @@ fn histories() {
         steps.len() == 20 && steps.values().all(|count| *count > 1_000),
         "{steps:?}"
     );
+}
+
+/// Some of them again, other ones, with the real transaction beside every step.
+fn histories_beside(part: u64) {
+    let (mut ends, mut replaced) = (BTreeMap::<String, usize>::new(), 0);
+    for n in 0..BESIDE {
+        let seed = SEED + HISTORIES + 4 * n + part;
+        let mut g = Generator(seed);
+        let length = 4 + g.below(15);
+        let mut w = any_world(g).beside();
+        for step in 0..length {
+            let what = catch_unwind(AssertUnwindSafe(|| any_step(&mut w)));
+            let what = what.unwrap_or_else(|_| panic!("history {seed}, step {step}"));
+            assert!(
+                w.breaches.is_empty(),
+                "history {seed}, step {step}, {what}: {:?}",
+                w.breaches
+            );
+        }
+        let beside = w.beside.unwrap();
+        for (end, count) in &beside.ends {
+            *ends.entry(end.clone()).or_default() += count;
+        }
+        replaced += beside.replaced;
+    }
+    // (That the real one came to every kind of end, and wrote.)
+    let kinds = if cfg!(unix) { 7 } else { 6 };
+    println!("{BESIDE} histories; {ends:?}; replaced {replaced}");
+    assert!(ends.len() == kinds && replaced > 100, "{ends:?} {replaced}");
+}
+
+#[test]
+fn histories_beside_the_real_run_1() {
+    histories_beside(0);
+}
+
+#[test]
+fn histories_beside_the_real_run_2() {
+    histories_beside(1);
+}
+
+#[test]
+fn histories_beside_the_real_run_3() {
+    histories_beside(2);
+}
+
+#[test]
+fn histories_beside_the_real_run_4() {
+    histories_beside(3);
 }
