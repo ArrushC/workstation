@@ -207,9 +207,11 @@ mod tests {
         assert!(root.remove().complete());
     }
 
-    /// The looks come after everything else that is done before the step, and right before it.
+    /// What the caller does at a stage comes before the look at the lock. (That this look comes
+    /// after the one at the settings: `provision_ownership`'s
+    /// `the_lock_is_looked_at_after_the_settings`.)
     #[test]
-    fn the_last_thing_before_a_write_is_the_look_at_the_lock() {
+    fn the_lock_is_looked_at_after_what_the_caller_does() {
         let (root, state) = scratch();
         let locked = take(&state).unwrap();
         let mut stages = Vec::new();

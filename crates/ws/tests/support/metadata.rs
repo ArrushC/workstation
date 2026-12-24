@@ -1,5 +1,6 @@
 //! What a file can have beside its content, put there and read by the system's own calls and
 //! tools, not by `ws`. All of it is made up.
+#![allow(dead_code)]
 
 use std::path::Path;
 
@@ -28,6 +29,8 @@ mod unix {
     /// A POSIX access list, and the one that a directory passes on.
     pub const LIST: &str = "system.posix_acl_access";
     pub const PASSED_ON: &str = "system.posix_acl_default";
+    /// What `all` says of a file that has what `pass_on` has its directory pass on.
+    pub const PASSED: &str = LIST;
 
     pub fn losses() -> Vec<Loss> {
         vec![
@@ -127,6 +130,13 @@ mod windows {
                     .arg(file)
                     .args(["/setintegritylevel", "L"]));
             }),
+            // (Both are lost; the label is what is told.)
+            ("a label beside a stream", Extra::Label, |file| {
+                std::fs::write(format!("{}:{PRIVATE}", file.display()), PRIVATE).unwrap();
+                run(Command::new("icacls")
+                    .arg(file)
+                    .args(["/setintegritylevel", "L"]));
+            }),
         ]
     }
 
@@ -146,6 +156,9 @@ mod windows {
         let streams = streams.lines().filter(|line| line.contains(name));
         format!("{list}\n{}", streams.collect::<Vec<_>>().join("\n"))
     }
+
+    /// What `all` says of a file that has what `pass_on` has its directory pass on.
+    pub const PASSED: &str = "Low Mandatory Level";
 
     /// Has `directory` pass on a label.
     pub fn pass_on(directory: &Path) {

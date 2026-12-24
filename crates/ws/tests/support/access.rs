@@ -48,6 +48,11 @@ pub fn list(path: &Path) -> String {
     list.unwrap_or_else(|| panic!("no list: {text}")).to_owned()
 }
 
+/// The same list without the marks of what is inherited, and nothing else left out.
+pub fn unmarked(list: &str) -> String {
+    list.replacen("D:AI(", "D:(", 1).replace(";ID;", ";;")
+}
+
 /// The line of `dir` that says whose `file` is.
 pub fn owner(file: &Path) -> String {
     let said = run(Command::new("cmd")

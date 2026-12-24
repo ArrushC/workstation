@@ -2051,7 +2051,7 @@ fn a_file_of_another_account_is_left() {
 #[test]
 fn a_list_without_marks_lets_the_same_accounts_in() {
     let scratch = Scratch::new();
-    let unmarked = |list: &str| list.replacen("D:AI(", "D:(", 1).replace(";ID;", ";;");
+    let unmarked = access::unmarked;
     let user = format!("*{}", access::user().0);
     let cases: [(&str, &[&str]); 5] = [
         ("written", &[]),
