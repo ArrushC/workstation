@@ -1236,12 +1236,28 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
 }
 
 #[cfg(test)]
-#[cfg(unix)]
 mod tests {
     use super::*;
 
+    /// (`mv` replaces what is there, also in Git Bash and Nushell. `Move-Item` does not, and no
+    /// other shell than PowerShell has it.)
+    #[test]
+    fn the_command_that_is_given_replaces_nothing() {
+        let failure = Failure {
+            settings: Fate::Gone(Some(Path::new("new").into())),
+            ..Failure::of(Why::Changing, Path::new("old"))
+        };
+        let said = failure.to_string();
+        let command = match cfg!(windows) {
+            true => "`Move-Item 'new' 'old'`",
+            false => "`mv -n 'new' 'old'`",
+        };
+        assert!(said.contains(command), "{said}");
+    }
+
     /// (No test can make a file on Unix that is another account's, so the folder is told that the
     /// user is somebody else. On Windows CI's tests make one: `provision_transaction`.)
+    #[cfg(unix)]
     #[test]
     fn a_file_of_another_account_is_left() {
         let scratch = owned::OwnedDir::make("ws-merge-owner-").unwrap();

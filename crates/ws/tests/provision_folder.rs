@@ -723,6 +723,7 @@ fn a_temporary_file_that_stays_is_named() {
     assert_eq!(names(&folder), [&*name]);
     assert_eq!(folder.left(), [&*name]);
     assert!(folder.remove(&name).unwrap());
+    assert!(folder.left().is_empty());
     // One that is removed is not.
     let (_, folder) = scratch.folder("another");
     let stop = &mut |_: Stage, _: &str| Err("not now".into());

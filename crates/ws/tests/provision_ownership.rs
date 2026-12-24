@@ -21,7 +21,9 @@ use settings_host::*;
 use ws::core::json::{self, Json};
 use ws::provision::folder::Stage;
 use ws::provision::rules::{Decision, Unclear};
-use ws::provision::transaction::{Began, Fate, Merged, Why, compare, compare_with};
+use ws::provision::transaction::{
+    Answer, Began, Fate, Merged, Why, compare, compare_with, run_with,
+};
 
 /// The state that a decision has to name.
 fn state(merged: &Merged) -> String {
@@ -598,30 +600,51 @@ fn what_became_of_the_settings_is_said() {
     }
 }
 
-/// The same where only the mode was corrected: there is no copy that could be named.
+/// The same where only the mode was corrected: there is no copy that could be named. The file is
+/// another one then, or gone, or the directory that it is in is another one.
 #[cfg(unix)]
 #[test]
 fn what_is_overwritten_after_its_mode_is_not_told_as_it_was() {
-    let host = Host::merged();
-    set_mode(&host.settings(), 0o644);
-    let (record, times) = (std::fs::read(host.own(RECORD)).unwrap(), Cell::new(0));
-    let steps = other(|name, stage| {
-        assert!(times.get() == 0, "{name} {stage:?}");
-        if (name, stage) == (NAME, Some(Stage::Placed)) {
-            assert_eq!(mode(&host.settings()), 0o600);
-            host.person("Z");
-            times.set(1);
+    let cases: [(Does, Fate); 3] = [
+        (|host| host.person("Z"), Fate::Unknown),
+        (
+            |host| std::fs::remove_file(host.settings()).unwrap(),
+            Fate::Gone(None),
+        ),
+        (
+            |host| {
+                std::fs::rename(host.claude(), host.at("away")).unwrap();
+                host.person("Z");
+            },
+            Fate::Unknown,
+        ),
+    ];
+    for (does, fate) in cases {
+        let host = Host::merged();
+        set_mode(&host.settings(), 0o644);
+        let (record, times) = (std::fs::read(host.own(RECORD)).unwrap(), Cell::new(0));
+        let steps = other(|name, stage| {
+            assert!(times.get() == 0, "{name} {stage:?}");
+            if (name, stage) == (NAME, Some(Stage::Placed)) {
+                assert_eq!(mode(&host.settings()), 0o600);
+                does(&host);
+                times.set(1);
+            }
+        });
+        let failure = host.run_with(None, &steps).err().unwrap();
+        assert_eq!((times.get(), &failure.settings), (1, &fate), "{failure}");
+        let is_moved = host.at("away").exists();
+        let is_so = matches!(failure.why, Why::DirectoryReplaced);
+        assert_eq!(is_so, is_moved, "{failure}");
+        assert!(failure.copy.is_none());
+        // (Nor is its mode told, which is not that of what is there.)
+        let said = format!("{failure} {}", failure.notes.join(" "));
+        for claim in ["as they were", "in their place", "not updated", "mode"] {
+            assert!(!said.contains(claim), "{said}");
         }
-    });
-    let failure = host.run_with(None, &steps).err().unwrap();
-    assert_eq!((times.get(), &failure.settings), (1, &Fate::Unknown));
-    assert!(failure.copy.is_none());
-    let said = failure.to_string();
-    for claim in ["as they were", "were put in their place", "not updated"] {
-        assert!(!said.contains(claim), "{said}");
+        assert_eq!(host.settings().exists(), fate == Fate::Unknown);
+        assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), record);
     }
-    assert_eq!(host.allowed(), "Z");
-    assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), record);
 }
 
 /// The next run after that: what the other program put there stays, whatever it went on from,
@@ -1491,7 +1514,7 @@ fn a_lost_lock_ends_the_run() {
                 let failure = ended.err().expect(&shown);
                 let is_new = text.as_ref().is_some_and(|text| text.contains("ours "));
                 let is_replaced = is_new && puts.contains(&NAME) && kind != "a mode";
-                // A decision that is on the disk by then is said to be there.
+                // A decision that is on the disk by then is said to have been carried out.
                 let notes = failure.notes.join("\n");
                 let now = entry(&host);
                 // (Rules that go may leave the record as it was. It has the step in between.)
@@ -1500,8 +1523,12 @@ fn a_lost_lock_ends_the_run() {
                     let record = ws::provision::rules::read_record(record, &host.settings());
                     record.is_ok_and(|record| record.pending.is_none())
                 };
-                let is_there = made_answer && is_written && now.as_ref().is_some_and(is_finished);
-                assert_eq!(notes.contains("decided"), is_there, "{shown}: {notes}");
+                let is_recorded = is_written && now.as_ref().is_some_and(is_finished);
+                // (Rules that went are gone also if the record does not say it yet.)
+                let is_gone = kind == "rules dropped" && is_replaced;
+                let is_there = made_answer && (is_recorded || is_gone);
+                let is_told = notes.contains("had been carried out by then");
+                assert_eq!(is_told, is_there, "{shown}: {notes}");
                 met[2] += usize::from(is_there);
                 // Nothing is promised of a next run, which may not find what this one has left.
                 assert!(!notes.contains("the next merge"), "{shown}: {notes}");
@@ -1629,6 +1656,55 @@ fn the_lock_is_looked_at_after_the_settings() {
     );
 }
 
+/// The record changes at every attempt, and the settings do not: that is what is said.
+#[test]
+fn a_record_that_keeps_changing_is_told() {
+    let host = waiting();
+    let (before, times) = (host.text(), Cell::new(0));
+    let steps = other(|name, stage| {
+        if (name, stage) == (NAME, Some(Stage::Made)) {
+            times.set(times.get() + 1);
+            let bytes = std::fs::read(host.own(RECORD)).unwrap();
+            let aside = host.at("aside");
+            std::fs::write(&aside, bytes).unwrap();
+            std::fs::rename(aside, host.own(RECORD)).unwrap();
+        }
+    });
+    let failure = host.run_with(None, &steps).err().expect("it was merged");
+    assert_eq!((times.get(), &failure.settings), (3, &Fate::AsTheyWere));
+    assert!(matches!(failure.why, Why::Changing), "{failure}");
+    let said = failure.to_string();
+    for part in ["the record of whose", "kept changing", "writes to either"] {
+        assert!(said.contains(part), "{said}");
+    }
+    assert_eq!(host.text(), before);
+}
+
+/// A file that cannot be cleared is met at each of three attempts, and named once.
+#[cfg(unix)]
+#[test]
+fn what_every_attempt_meets_is_told_once() {
+    if is_root() {
+        return;
+    }
+    let host = waiting();
+    let left = ".permissions.json.ws-0123456789abcdef";
+    std::fs::write(host.own(left), "x").unwrap();
+    let met = Cell::new(0);
+    let steps = other(|name, stage| {
+        set_mode(&host.own(""), if name == left { 0o500 } else { 0o700 });
+        met.set(met.get() + usize::from(name == left));
+        if (name, stage) == (NAME, Some(Stage::Written)) {
+            // (The same settings in another file.)
+            host.write(host.text());
+        }
+    });
+    let failure = host.run_with(None, &steps).err().expect("it was merged");
+    assert!(matches!(failure.why, Why::Changing), "{failure}");
+    let notes = failure.notes.iter().filter(|note| note.contains(left));
+    assert_eq!((met.get(), notes.count()), (3, 1), "{:?}", failure.notes);
+}
+
 /// The same with the lock in its place: the record alone tells that somebody else was here.
 #[test]
 fn the_record_is_looked_at_after_the_settings() {
@@ -1695,6 +1771,8 @@ fn the_private_directory_replaced_during_the_run() {
         assert_eq!(failure.settings, fate, "{name} {at:?} {nth}");
         let said = failure.to_string();
         assert!(said.contains("does not lead to the directory"), "{said}");
+        // (The copy went with the directory, and is not at the path that it had.)
+        assert!(!said.contains("What they were"), "{said}");
         let notes = failure.notes.join("\n");
         assert!(!notes.contains("the next merge"), "{notes}");
     }
@@ -1780,6 +1858,90 @@ fn a_directory_that_is_lost_later_is_told_as_unsure() {
         }
         assert_eq!(host.text(), before, "{file}");
     }
+}
+
+/// Both directories are replaced at once, as when a home is put back whole. What is said of the
+/// settings and of a decision goes by neither of the two that this run has held.
+#[cfg(unix)]
+#[test]
+fn a_home_that_is_put_back_meanwhile_is_told_as_unsure() {
+    for is_both in [true, false] {
+        let (host, about) = asked();
+        let before = host.text();
+        let met = Cell::new(false);
+        let steps = other(|name, stage| {
+            if (name, stage) != (QUESTION, None) {
+                return;
+            }
+            met.set(true);
+            assert_eq!(host.allowed(), "AB");
+            std::fs::rename(host.claude(), host.at("away")).unwrap();
+            host.write(&before);
+            if is_both {
+                std::fs::rename(host.own(""), host.at("away as well")).unwrap();
+                std::fs::create_dir(host.own("")).unwrap();
+            }
+        });
+        let ended = host.run_with(Some((Decision::Drop, &about)), &steps);
+        assert!(met.get());
+        let failure = ended.err().expect("it was merged");
+        assert_eq!(matches!(failure.why, Why::DirectoryReplaced), !is_both);
+        assert_eq!(failure.settings, Fate::Unknown, "{failure}");
+        let said = failure.to_string();
+        // (The copy is named where it still is.)
+        assert_eq!(said.contains("What they were is in"), !is_both, "{said}");
+        for claim in ["as they were", "were put in their place", "not updated"] {
+            assert!(!said.contains(claim), "{said}");
+        }
+        let notes = failure.notes.join("\n");
+        assert!(notes.contains("goes by what is there now"), "{notes}");
+        assert_eq!(host.allowed(), "ABX");
+    }
+}
+
+/// What another `ws` did while this one waited for the lock counts: newer layers, a `~/.claude`
+/// that was not there, or another one.
+#[test]
+fn what_came_while_it_waited_for_the_lock_counts() {
+    let waited = |host: &Host, answer: Option<Answer>, does: &dyn Fn()| {
+        let lock = Holder::new(&host.places.state);
+        std::thread::scope(|scope| {
+            let places = &host.places;
+            let run = scope.spawn(move || run_with(places, answer.as_ref(), &Alone));
+            // (Long enough to come to the lock. If it does not, the case shows nothing.)
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert!(!run.is_finished(), "it did not wait");
+            does();
+            drop(lock);
+            run.join().unwrap().unwrap_or_else(|why| panic!("{why}"))
+        })
+    };
+    let host = Host::merged();
+    let merged = waited(&host, None, &|| host.repository("ABC"));
+    assert!(merged.written);
+    assert_eq!(host.allowed(), "ABCX");
+
+    let (host, about) = asked();
+    let away = host.at("away");
+    std::fs::rename(host.claude(), &away).unwrap();
+    let answer = Answer {
+        decision: Decision::Adopt,
+        state: about,
+    };
+    let back = || std::fs::rename(&away, host.claude()).unwrap();
+    let merged = waited(&host, Some(answer), &back);
+    assert_eq!(merged.applied, Some(true));
+
+    let host = Host::merged();
+    let away = host.at("away");
+    host.repository("ABC");
+    let another = || {
+        let text = host.text();
+        std::fs::rename(host.claude(), &away).unwrap();
+        host.write(text);
+    };
+    waited(&host, None, &another);
+    assert_eq!(host.allowed(), "ABCX");
 }
 
 /// The settings are put in their place, and right after that the path leads to another directory,
@@ -1905,7 +2067,8 @@ fn a_decision_that_is_in_no_record_is_told_by_the_settings() {
         assert_eq!(host.allowed(), if is_kept { "ABX" } else { "AB" });
         assert_eq!(merged.applied, Some(!is_kept));
         assert_eq!(merged.state, None);
-        assert!(merged.question.is_err());
+        let why = merged.question.unwrap_err();
+        assert!(why.contains("there are no such two"), "{why}");
         assert!(merged.notes.iter().any(|note| note.contains("record")));
         // What the record on the disk makes of them is what the next run asks.
         let next = host.run();
@@ -1972,6 +2135,25 @@ fn the_question_file_says_what_is_asked() {
     assert_eq!(host.tree(), before);
     host.decide(Decision::Keep, &state(&merged));
     assert_eq!(question(&host, "allow"), ("".into(), "A".into()));
+}
+
+/// No merge depends on it: what a stopped run left of one is not even looked at.
+#[cfg(unix)]
+#[test]
+fn what_is_left_of_a_question_file_stops_nothing() {
+    if is_root() {
+        return;
+    }
+    let host = waiting();
+    std::fs::remove_file(host.own(QUESTION)).unwrap();
+    let left = host.own(".question.json.ws-0123456789abcdef");
+    std::fs::write(&left, "x").unwrap();
+    set_mode(&left, 0);
+    assert!(host.run().written);
+    assert!(left.exists() && host.own(QUESTION).exists());
+    // Once there is a whole one it is cleared.
+    host.run();
+    assert!(!left.exists());
 }
 
 /// Another program changes the question file while it is written, or takes it away right after
@@ -2348,11 +2530,13 @@ fn four_writers_leave_a_whole_file() {
                     let is_unsure = failure.settings == Fate::Unknown;
                     let said = failure.to_string();
                     // (Windows: the reader or the fifth holds the file, for longer than is waited.)
+                    // (The text of the whole failure begins with the settings' path.)
                     let is_held = ["5", "32", "33", "1224"].map(|n| format!("(os error {n})"));
-                    let is_held = is_held.iter().any(|error| said.contains(&error[..]));
+                    let is_held = matches!(&failure.why, Why::Other(why) if why.contains(NAME)
+                        && is_held.iter().any(|error| why.contains(&error[..])));
                     let is_allowed = is_unsure
                         || matches!(failure.why, Why::Changing)
-                        || cfg!(windows) && is_held && said.contains(NAME);
+                        || cfg!(windows) && is_held;
                     let is_told = is_unsure || failure.settings == Fate::AsTheyWere;
                     assert!(is_allowed && is_told, "{said}");
                     assert_eq!(said.contains("may have been replaced"), is_unsure, "{said}");

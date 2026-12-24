@@ -187,7 +187,7 @@ impl Beside {
                 met = true;
             }
             if stage == Some(Stage::Placed)
-                && outcome.end == End::Unfinished
+                && matches!(outcome.end, End::Unfinished(_))
                 && let Some(older) = &how.older
             {
                 std::fs::write(host.own(RECORD), &self.records[older]).unwrap();
@@ -212,12 +212,11 @@ impl Beside {
             (End::Done | End::Waits | End::NotApplied, Ok(merged)) => {
                 self.answered(outcome, &merged, how, is_adoption);
             }
-            (End::Unfinished, Ok(merged)) => {
+            (End::Unfinished(is_done), Ok(merged)) => {
                 assert!(met && merged.written && !merged.notes.is_empty());
-                // (Nothing of it is in the record that is there: rules that were to go are gone.)
-                let decision = how.decision.as_ref().map(|(decision, _)| *decision);
-                let is_done = decision.map(|decision| decision == Decision::Drop);
-                assert!(merged.applied == is_done || merged.applied == Some(false));
+                // (Nothing of it is in the record that is there: only rules that were to go, and
+                // are gone, are a decision that was carried out.)
+                assert_eq!(merged.applied, how.decision.as_ref().map(|_| is_done));
                 assert_eq!(merged.state, None);
             }
             (End::Replaced, Err(failure)) => {

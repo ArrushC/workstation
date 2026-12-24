@@ -128,7 +128,8 @@ enum End {
     NotApplied,
     Stopped,
     Replaced,
-    Unfinished,
+    /// Whether rules were to go, and are gone: by a decision that was about this state.
+    Unfinished(bool),
     Changing,
 }
 
@@ -798,7 +799,7 @@ impl World {
                     self.record = Some(older);
                     self.older = true;
                     self.judge_now(Event::RecordPutBack);
-                    return ends(End::Unfinished);
+                    return ends(End::Unfinished(decision == Some(Decision::Drop)));
                 }
             } else {
                 let lists = self.live.clone();

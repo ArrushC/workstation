@@ -22,7 +22,7 @@ use ws::core::owned;
 use ws::provision::folder::{Extra, Stage};
 use ws::provision::rules::Decision;
 #[cfg(unix)]
-use ws::provision::transaction::Places;
+use ws::provision::transaction::{Answer, Places};
 use ws::provision::transaction::{Began, Fate, Merged, Why, run};
 
 const MARK: &str = "\u{feff}";
@@ -198,6 +198,20 @@ fn a_link_is_refused() {
     assert!(failure.to_string().contains("is a link"), "{failure}");
     assert_eq!(failure.settings, Fate::AsTheyWere);
     assert_eq!(host.tree(), before);
+    // (Nor is there a lock, which the tree leaves out.)
+    assert!(!host.places.state.exists());
+}
+
+/// A home that is reached by a link is how a person has arranged it: `~/.claude` is made in it.
+#[cfg(unix)]
+#[test]
+fn a_home_that_is_a_link_is_followed() {
+    let mut host = Host::new();
+    let link = host.at("link");
+    std::os::unix::fs::symlink(&host.places.home, &link).unwrap();
+    let home = std::mem::replace(&mut host.places.home, link);
+    assert!(host.run().written);
+    assert!(home.join(".claude").join(NAME).is_file());
 }
 
 /// Neither the ownership nor the list is changed, and the two troubles are told apart. (Another
@@ -259,11 +273,17 @@ fn nothing_is_made_in_a_home_of_another_account() {
         home: home.to_owned(),
         state: host.places.state.clone(),
     };
-    let failure = run(&places, None).err().unwrap();
-    let said = failure.to_string();
-    assert!(said.contains("/usr belongs to another"), "{said}");
-    assert_eq!(failure.settings, Fate::AsTheyWere);
-    assert!(!places.state.exists());
+    let adoption = Answer {
+        decision: Decision::Adopt,
+        state: "00000000".to_owned(),
+    };
+    for answer in [None, Some(&adoption)] {
+        let failure = run(&places, answer).err().unwrap();
+        let said = failure.to_string();
+        assert!(said.contains("/usr belongs to another"), "{said}");
+        assert_eq!(failure.settings, Fate::AsTheyWere);
+        assert!(!places.state.exists());
+    }
 }
 
 /// Settings that are encrypted on the disk: nothing of them is kept that is not.
