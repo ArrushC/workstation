@@ -129,11 +129,12 @@ pub enum Fate {
 }
 
 /// A run that failed. What fails in it says only why: what has become of the settings by then is
-/// known from `Run::became`, which `Run::write` alone sets.
+/// known from `Run::became`, which `Run::write` alone sets, and from where the paths lead then.
 pub struct Failure {
     pub why: Why,
     pub settings: Fate,
-    /// The copy of what they were, where they may have been replaced.
+    /// The copy that was made of what they were, where they may have been replaced. (Not that it
+    /// is there: its directory may be another one by now.)
     pub copy: Option<Box<Path>>,
     pub notes: Vec<String>,
     /// The settings' path.
@@ -189,7 +190,7 @@ impl fmt::Display for Failure {
             ),
             Why::Changing => (
                 "it, or the record of whose permission rule is whose, kept changing".into(),
-                "Run `ws claude-settings` again when no other program writes to it".into(),
+                "Run `ws claude-settings` again when no other program writes to either".into(),
             ),
             Why::Link => (
                 "it is a link, which is not followed".into(),
@@ -227,7 +228,8 @@ impl fmt::Display for Failure {
             Why::Other(why) => (format!("the merge stopped: {why}"), String::new()),
         };
         let kept = self.copy.as_ref().map_or(String::new(), |copy| {
-            format!(". What they were is in {}", copy.display())
+            // (Not that it is there: its directory may be another one by now.)
+            format!(". A copy of what they were was made: {}", copy.display())
         });
         let fate = match &self.settings {
             Fate::AsTheyWere => "The settings are as they were: the enforced settings and the \
@@ -236,10 +238,10 @@ impl fmt::Display for Failure {
             Fate::Replaced => format!("The new settings were put in their place{kept}"),
             Fate::Gone(Some(new)) => format!(
                 "Nothing has the settings' name now. What they were to become is in {new}: \
-                 `mv {keeps}'{new}' '{file}'` puts it there{kept}",
+                 `{moves} '{new}' '{file}'` puts it there{kept}",
                 new = new.display(),
-                // (PowerShell's replaces nothing by itself.)
-                keeps = if cfg!(windows) { "" } else { "-n " },
+                // (They replace nothing. A plain `mv` does, but for PowerShell's.)
+                moves = if cfg!(windows) { "Move-Item" } else { "mv -n" },
             ),
             Fate::Gone(None) => format!("Nothing has the settings' name now{kept}"),
             Fate::Unknown => {
@@ -288,11 +290,12 @@ pub fn run_with(
     let run = run.map_err(|why| Failure::of(why, &file))?;
     run.attempts(answer, is_adoption).map_err(|why| {
         let (settings, copy) = run.became.take();
+        // (They were put in the directory that this run has held.)
+        let is_in_place = run.claude.as_ref().is_some_and(Folder::is_in_place);
         Failure {
-            settings: match (&why, settings) {
-                // (They were in the directory that this run has held.)
-                (Why::DirectoryReplaced, Fate::Replaced) => Fate::Unknown,
-                (_, settings) => settings,
+            settings: match settings {
+                Fate::Replaced if !is_in_place => Fate::Unknown,
+                settings => settings,
             },
             copy: copy.map(Into::into),
             notes: run.told(),
@@ -352,9 +355,11 @@ enum Need {
 }
 
 impl<'a> Run<'a> {
-    /// The layers read, `~/.claude` opened, and the lock taken: an ordinary run makes the
-    /// directory when it is not there. Where that, or the home it would be in, is another
-    /// account's, nothing is made at all, the lock file neither.
+    /// The lock taken, the layers read and `~/.claude` opened: an ordinary run makes the directory
+    /// when it is not there. Both are looked at before that too: where a layer is invalid, or the
+    /// directory (or the home it would be in) another account's, nothing is made at all, the lock
+    /// file neither. What counts is what is there under the lock, because another `ws` may have
+    /// merged newer layers while this one waited.
     fn begin(
         places: &Places,
         file: &'a Path,
@@ -362,19 +367,18 @@ impl<'a> Run<'a> {
         steps: &'a dyn Steps,
     ) -> Result<Run<'a>, Why> {
         let claude = places.home.join(".claude");
-        let layers = settings::layers(&places.repo)?;
-        let opened = open(&claude)?;
-        #[cfg(unix)]
-        if opened.is_none() {
+        settings::layers(&places.repo)?;
+        if open(&claude)?.is_none() && cfg!(unix) {
             let home = places.home.canonicalize();
             Folder::open(&home.map_err(|error| said(&places.home, error))?)?;
         }
+        let locked = lock::take(&places.state)?;
         let mut run = Run {
-            layers,
-            locked: lock::take(&places.state)?,
+            layers: settings::layers(&places.repo)?,
+            locked,
             file,
             steps,
-            claude: opened,
+            claude: open(&claude)?,
             own: OnceCell::new(),
             became: RefCell::default(),
             notes: RefCell::default(),
@@ -434,8 +438,9 @@ impl<'a> Run<'a> {
             let copies = self.locked.state().join(OWN).join(COPIES);
             if let Some(into) = [into, &copies].into_iter().find(|path| is_plain(path)) {
                 return Err(format!(
-                    "it is encrypted on the disk, and what is kept of it in {} would not be. \
-                     `cipher /c` shows that of both; what is to change is yours to decide",
+                    "it is encrypted on the disk, and what is kept of it in {} would not be, or \
+                     that cannot be told. `cipher /c` shows it of both; what is to change is \
+                     yours to decide",
                     into.display()
                 )
                 .into());
@@ -505,6 +510,8 @@ impl<'a> Run<'a> {
         // The settings are done. Where they were replaced, what fails from here on leaves the
         // pending step to the next run, which sees by them that it was carried out.
         let is_same = |_| is_replaced || self.are_still(was);
+        // (Rules that were to go are gone by now, whatever the record says.)
+        let is_dropped = plan.decided == Some(Decision::Drop);
         let is_recorded = match self.record(basis, &entries, None, &is_same) {
             Ok(true) => true,
             Ok(false) if !is_replaced => return Ok(None),
@@ -520,10 +527,10 @@ impl<'a> Run<'a> {
             }
             Err(why) => {
                 // (Where the lock or a directory is lost, the next merge does not find the step.)
-                self.holds()?;
+                self.ends(is_dropped)?;
                 self.note(format!(
                     "the record of whose permission rule is whose was not finished ({}): the \
-                     next merge does that",
+                     next merge does that, if it finds it",
                     why.text()
                 ));
                 true
@@ -532,8 +539,6 @@ impl<'a> Run<'a> {
         let value = if is_replaced { plan.value } else { live };
         let state = is_recorded.then(|| self.state(basis, &value, &entries));
         let question = self.asked(state.as_deref(), &plan.lists);
-        // (Rules that were to go are gone, whatever the record says.)
-        let is_dropped = plan.decided == Some(Decision::Drop);
         let is_carried_out = is_dropped || plan.decided.is_some() && is_recorded;
         self.ends(is_carried_out)?;
         Ok(Some(Merged {
@@ -671,12 +676,17 @@ impl<'a> Run<'a> {
             pending,
         };
         let bytes = rules::write_record(&record, self.file);
+        let own = self.own()?;
         if matches!(&basis.record, Found::File(seen) if seen.bytes == bytes) {
-            // (Also a step that a stopped run has left, which is this one's.)
+            // (Also a step that a stopped run has left, which is this one's. That one may have
+            // ended before it was flushed, and the settings are not touched before that is done.)
             basis.is_pending = is_pending;
+            let flushed = own.flush();
+            if is_pending {
+                flushed.map_err(|error| said(&own.path().join(RECORD), error))?;
+            }
             return Ok(true);
         }
-        let own = self.own()?;
         let known = match self.put(own, RECORD, &basis.record, Some(&bytes), last)? {
             Put::Done(known) => known,
             Put::Unsure(known, error) if own.still_leads_to(RECORD, &known) => {
@@ -706,11 +716,14 @@ impl<'a> Run<'a> {
         names.retain(|name| is_copy(name, kind));
         if let Some(newest) = names.last() {
             self.ask(newest)?;
-            // (Flushed, because the run that made it may have ended before it had that done.)
-            let is_kept = copies.narrow(newest).and_then(|()| copies.flush()).is_ok();
+            let is_private = copies.narrow(newest).is_ok();
             let found = look(&copies, newest);
-            if is_kept && matches!(found, Ok(Found::File(seen)) if seen.bytes == bytes) {
-                return Ok(copies.path().join(newest));
+            if is_private && matches!(found, Ok(Found::File(seen)) if seen.bytes == bytes) {
+                // (The run that made it may have ended before it had this done. Where it cannot be
+                // done, it cannot for a new one either.)
+                let path = copies.path().join(newest);
+                copies.flush().map_err(|error| said(&path, error))?;
+                return Ok(path);
             }
         }
         // (In UTC: a clock that is put back an hour would make the newest one the oldest.)
@@ -834,11 +847,15 @@ impl<'a> Run<'a> {
     }
 
     /// The last look of a run, also of one that has written nothing. A decision that is carried
-    /// out by then is said to be.
+    /// out by then is said to be: in the directories that this run has held.
     fn ends(&self, is_carried_out: bool) -> Result<(), Why> {
         self.holds().inspect_err(|_| {
             if is_carried_out {
-                self.note("what was decided about the permission rules is done".into());
+                self.note(
+                    "what was decided about the permission rules had been carried out by then: \
+                     whether it holds goes by what is there now"
+                        .into(),
+                );
             }
         })
     }
@@ -882,8 +899,8 @@ impl<'a> Run<'a> {
             let is_there = names.iter().any(|name| name == file);
             for name in names.iter().filter(|name| is_left(name, file)) {
                 if !is_there {
-                    let left = (file, is_adoption, look(own, name)?);
-                    if let (RECORD, false, Found::File(seen)) = left {
+                    let is_kept = file == RECORD && !is_adoption;
+                    if is_kept && let Found::File(seen) = look(own, name)? {
                         self.keep("record-", &seen.bytes)?;
                     }
                     continue;
@@ -922,14 +939,17 @@ impl<'a> Run<'a> {
         rules::state(&basis.salt, &self.layers.lists, permissions, entries)
     }
 
+    /// (Once, also if every attempt meets the same.)
     fn note(&self, note: String) {
-        self.notes.borrow_mut().push(note);
+        let mut notes = self.notes.borrow_mut();
+        notes.retain(|known| *known != note);
+        notes.push(note);
     }
 
     /// The temporary files that could not be removed, or that may be the only whole one.
     fn note_what_stays(&self, folder: &Folder) {
         for name in folder.left() {
-            let why = "this file has what the merge was to write, and was not removed";
+            let why = "this file may have what the merge was to write, and was not removed";
             self.note(said(&folder.path().join(name), why));
         }
     }
@@ -1242,7 +1262,7 @@ mod tests {
     /// (`mv` replaces what is there, also in Git Bash and Nushell. `Move-Item` does not, and no
     /// other shell than PowerShell has it.)
     #[test]
-    fn the_command_that_is_given_replaces_nothing() {
+    fn the_command_that_is_given_is_one_that_replaces_nothing() {
         let failure = Failure {
             settings: Fate::Gone(Some(Path::new("new").into())),
             ..Failure::of(Why::Changing, Path::new("old"))

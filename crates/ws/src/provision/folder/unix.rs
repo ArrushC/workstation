@@ -4,7 +4,7 @@
 //!
 //! **What is not looked for.** `trusted.*`, which only root is shown, and what else the system
 //! keeps in `security.*`, such as a hash of its own: a file that replaces another has what the
-//! system gives it.
+//! system gives it. Nor the access lists of NFS version 4, on the settings or on what is private.
 
 use std::ffi::{CStr, OsStr, OsString, c_void};
 use std::fs::{File, Metadata};

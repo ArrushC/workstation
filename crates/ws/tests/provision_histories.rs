@@ -1126,6 +1126,23 @@ fn another_setting_does_not_undo_a_decision() {
     w.right();
 }
 
+/// The record from before comes back while the decision is carried out: the rule is gone all the
+/// same, and the real run says so too.
+#[test]
+fn a_decision_is_carried_out_though_its_record_is_lost() {
+    let mut w = world("Z", "ZU", "");
+    let asked = w.runs().state.unwrap();
+    let older = w.record.clone();
+    let then = w.run(How {
+        decision: Some((Decision::Drop, asked)),
+        older,
+        ..How::default()
+    });
+    assert_eq!(then.end, End::Unfinished(true));
+    assert_eq!(w.list(ALLOW), "Z");
+    w.right();
+}
+
 #[test]
 fn a_decision_stopped_before_the_settings_is_asked_for_again() {
     let mut w = world("Z", "ZU", "");
@@ -1646,8 +1663,10 @@ fn any_step(w: &mut World) -> &'static str {
         }
         34 if !w.records.is_empty() => {
             let older = Some(w.g.pick(&w.records).clone());
+            let decision = any_decision(w).filter(|_| w.g.chance(50));
             w.run(How {
                 older,
+                decision,
                 ..How::default()
             });
             "an older record put back during a run"
@@ -1735,7 +1754,9 @@ fn histories_beside(part: u64) {
         }
         let beside = w.beside.unwrap();
         for (end, count) in &beside.ends {
-            *ends.entry(end.clone()).or_default() += count;
+            // (`Unfinished` with and without rules that went is one kind here.)
+            let kind = end.split('(').next().unwrap().to_owned();
+            *ends.entry(kind).or_default() += count;
         }
         replaced += beside.replaced;
     }

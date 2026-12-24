@@ -478,12 +478,11 @@ fn a_step_that_took_the_settings_away_says_where_they_are() {
     assert!(said.contains(file.to_str().unwrap()), "{said}");
     // (That file is what the merge made of them: what it replaced is in the copy alone.)
     let copy = failure.copy.as_deref().unwrap();
-    assert!(said.contains(copy.to_str().unwrap()), "{said}");
+    let is_told = format!("A copy of what they were was made: {}", copy.display());
+    assert!(said.contains(&is_told), "{said}");
     // (Its command replaces nothing that has come to that name since.)
     assert!(said.contains("`mv -n '"), "{said}");
-    for claim in ["as they were", "What was in them"] {
-        assert!(!said.contains(claim), "{said}");
-    }
+    assert!(!said.contains("as they were"), "{said}");
     assert!(std::fs::read_to_string(copy).unwrap().contains("mine "));
     // The next run makes them anew, and names the file too.
     let merged = host.run();
@@ -643,6 +642,7 @@ fn what_is_overwritten_after_its_mode_is_not_told_as_it_was() {
             assert!(!said.contains(claim), "{said}");
         }
         assert_eq!(host.settings().exists(), fate == Fate::Unknown);
+        assert!(fate != Fate::Unknown || host.allowed() == "Z");
         assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), record);
     }
 }
@@ -1383,10 +1383,14 @@ fn busy(kind: &str) -> (Host, Option<(Decision, String)>) {
             _ => Decision::Adopt,
         };
         return (host, Some((decision, about)));
-    } else if kind == "rules dropped" {
+    } else if kind == "rules dropped" || kind == "rules kept, and more" {
         let (host, about) = asked();
         host.edit("ours ", "mine ");
-        return (host, Some((Decision::Drop, about)));
+        let decision = match kind {
+            "rules dropped" => Decision::Drop,
+            _ => Decision::Keep,
+        };
+        return (host, Some((decision, about)));
     }
     let host = waiting();
     for n in 0..50 {
@@ -1449,7 +1453,7 @@ fn a_lost_lock_ends_the_run() {
     let replaced = [Stage::Made, Stage::Written, Stage::Looked, Stage::Placed];
     const LEFT: &str = ".permissions.json.ws-0123456789abcdef";
     type Files = &'static [&'static str];
-    let kinds: [(&str, Files, Files); 6] = [
+    let kinds: [(&str, Files, Files); 7] = [
         // What is replaced, or has its mode changed; and what is done in another way.
         ("all", &[NAME, RECORD], &[RECORD, COPIES, LEFT, QUESTION]),
         (
@@ -1460,6 +1464,11 @@ fn a_lost_lock_ends_the_run() {
         ("a mode", &[NAME], &[RECORD, QUESTION]),
         ("an adoption", &[RECORD], &[RECORD, COPIES, QUESTION]),
         ("rules kept", &[RECORD], &[RECORD, QUESTION]),
+        (
+            "rules kept, and more",
+            &[NAME, RECORD],
+            &[RECORD, COPIES, QUESTION],
+        ),
         (
             "rules dropped",
             &[NAME, RECORD],
@@ -1771,8 +1780,14 @@ fn the_private_directory_replaced_during_the_run() {
         assert_eq!(failure.settings, fate, "{name} {at:?} {nth}");
         let said = failure.to_string();
         assert!(said.contains("does not lead to the directory"), "{said}");
-        // (The copy went with the directory, and is not at the path that it had.)
-        assert!(!said.contains("What they were"), "{said}");
+        // (The copy went with the directory: its name is what a person can find it by.)
+        let copy = std::fs::read_dir(host.at("away").join(COPIES));
+        let copies = copy.into_iter().flatten().map(|entry| entry.unwrap());
+        let copies = copies.map(|copy| copy.file_name().into_string().unwrap());
+        // (Not those of the first run, which have a word before the time.)
+        let newest = copies.filter(|name| name.starts_with("20")).max();
+        let is_told = newest.is_some_and(|name| said.contains(&name));
+        assert_eq!(is_told, is_replaced, "{name} {at:?} {nth}: {said}");
         let notes = failure.notes.join("\n");
         assert!(!notes.contains("the next merge"), "{notes}");
     }
@@ -1888,8 +1903,11 @@ fn a_home_that_is_put_back_meanwhile_is_told_as_unsure() {
         assert_eq!(matches!(failure.why, Why::DirectoryReplaced), !is_both);
         assert_eq!(failure.settings, Fate::Unknown, "{failure}");
         let said = failure.to_string();
-        // (The copy is named where it still is.)
-        assert_eq!(said.contains("What they were is in"), !is_both, "{said}");
+        // (A copy was made in any case. It is not said that it is where it was.)
+        assert!(
+            said.contains("A copy of what they were was made: "),
+            "{said}"
+        );
         for claim in ["as they were", "were put in their place", "not updated"] {
             assert!(!said.contains(claim), "{said}");
         }
@@ -2154,6 +2172,13 @@ fn what_is_left_of_a_question_file_stops_nothing() {
     // Once there is a whole one it is cleared.
     host.run();
     assert!(!left.exists());
+    // Nor does an adoption look at what is left of a record: it would keep none.
+    let (host, about) = asked();
+    let left = host.own(".permissions.json.ws-0123456789abcdef");
+    std::fs::rename(host.own(RECORD), &left).unwrap();
+    set_mode(&left, 0);
+    assert_eq!(host.decide(Decision::Adopt, &about).applied, Some(false));
+    assert!(left.exists());
 }
 
 /// Another program changes the question file while it is written, or takes it away right after
@@ -2530,10 +2555,12 @@ fn four_writers_leave_a_whole_file() {
                     let is_unsure = failure.settings == Fate::Unknown;
                     let said = failure.to_string();
                     // (Windows: the reader or the fifth holds the file, for longer than is waited.)
-                    // (The text of the whole failure begins with the settings' path.)
+                    // (The text of the whole failure begins with the settings' path. The first
+                    // look does not wait, and names no file.)
                     let is_held = ["5", "32", "33", "1224"].map(|n| format!("(os error {n})"));
-                    let is_held = matches!(&failure.why, Why::Other(why) if why.contains(NAME)
-                        && is_held.iter().any(|error| why.contains(&error[..])));
+                    let is_held = matches!(&failure.why, Why::Other(why)
+                        if (why.contains(NAME) || why.starts_with("it cannot be read"))
+                            && is_held.iter().any(|error| why.contains(&error[..])));
                     let is_allowed = is_unsure
                         || matches!(failure.why, Why::Changing)
                         || cfg!(windows) && is_held;
