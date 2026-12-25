@@ -2549,7 +2549,9 @@ fn four_writers_leave_a_whole_file() {
     if let Some((_, places)) = part() {
         let stop = places.state.with_file_name("stop");
         let (mut written, mut runs, mut refused) = (0, 0, 0);
-        let (mut held, mut longest) = (Duration::ZERO, (Duration::ZERO, String::new()));
+        let (mut held, mut longest) = (Duration::ZERO, Duration::ZERO);
+        // Where that time went, by step.
+        let mut each = BTreeMap::new();
         // One byte for each run of the four that has had the lock and has ended.
         let mut turns = std::fs::OpenOptions::new();
         let turns = turns.read(true).append(true).create(true);
@@ -2560,22 +2562,24 @@ fn four_writers_leave_a_whole_file() {
             // one that has let go would mostly take it again.)
             std::thread::sleep(Duration::from_millis(30));
             let (began, before) = (Instant::now(), had());
-            // The steps of this run, all of them under the lock.
+            // The steps of this run, all of them under the lock, which is held from a little
+            // before the first. (A copy's name has its time in it.)
             let mut steps = Vec::new();
-            let see =
-                other(|name, stage| steps.push((Instant::now(), format!("{name} {stage:?}"))));
+            let see = other(|name, stage| {
+                let is_copy = name.starts_with(|first: char| first.is_ascii_digit());
+                let name = if is_copy { "a copy" } else { name };
+                steps.push((began.elapsed(), format!("{name} {stage:?}")));
+            });
             let ended = ws::provision::transaction::run_with(&places, None, &see);
-            steps.push((Instant::now(), "the end".into()));
+            steps.push((began.elapsed(), "the end".into()));
             let its = steps[steps.len() - 1].0 - steps[0].0;
             assert!(its < Duration::from_secs(10), "held for {its:?}: {steps:?}");
-            let slowest = steps
-                .windows(2)
-                .map(|two| (two[1].0 - two[0].0, &two[0].1))
-                .max();
-            if let Some((most, step)) = slowest.filter(|_| its > longest.0) {
-                longest = (its, format!("{most:?} of it after {step}"));
+            // (Added up: who waits for a file that another program has open is at `Written` and
+            // `Looked` again and again.)
+            for two in steps.windows(2) {
+                *each.entry(two[0].1.clone()).or_insert(Duration::ZERO) += two[1].0 - two[0].0;
             }
-            (runs, held) = (runs + 1, held + its);
+            (runs, held, longest) = (runs + 1, held + its, longest.max(its));
             // Who waits for the lock may be refused after 10 s: it has no queue, so others can be
             // the quicker ones each time. That is so only if they had their turns meanwhile: one
             // run that holds it for so long is a fault.
@@ -2589,7 +2593,8 @@ fn four_writers_leave_a_whole_file() {
                     "refused after {waited:?}"
                 );
                 refused += 1;
-                assert!(2 * refused <= runs + 1, "{refused} refused of {runs}");
+                // (Both of its first two can be, by chance.)
+                assert!(2 * refused <= runs + 2, "{refused} refused of {runs}");
             } else {
                 std::io::Write::write_all(&mut &turns, b"x").unwrap();
             }
@@ -2618,9 +2623,11 @@ fn four_writers_leave_a_whole_file() {
                 }
             }
         }
-        let (longest, slowest) = longest;
+        let mut each: Vec<_> = each.into_iter().map(|(step, all)| (all, step)).collect();
+        each.sort_by(|one, other| other.cmp(one));
+        each.truncate(5);
         println!(
-            "written {written}; {runs} runs, {refused} refused; the lock held for {held:?}, at most {longest:?}, {slowest}"
+            "written {written}; {runs} runs, {refused} refused; the lock held for {held:?}, at most {longest:?} at once; most of it after {each:?}"
         );
         return;
     }
