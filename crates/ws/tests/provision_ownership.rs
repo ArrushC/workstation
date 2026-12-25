@@ -16,13 +16,14 @@ use std::cell::Cell;
 #[cfg(unix)]
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use settings_host::*;
 use ws::core::json::{self, Json};
 use ws::provision::folder::Stage;
 use ws::provision::rules::{Decision, Unclear};
 use ws::provision::transaction::{
-    Answer, Began, Fate, Merged, Why, compare, compare_with, run_with,
+    Answer, Began, Failure, Fate, Merged, Why, compare, compare_with, run_with,
 };
 
 /// The state that a decision has to name.
@@ -2546,15 +2547,52 @@ fn part() -> Option<(String, ws::provision::transaction::Places)> {
 fn four_writers_leave_a_whole_file() {
     const TIMES: usize = 40;
     if let Some((_, places)) = part() {
-        let (mut written, stop) = (0, places.state.with_file_name("stop"));
-        let (mut runs, mut longest) = (0, std::time::Duration::ZERO);
+        let stop = places.state.with_file_name("stop");
+        let (mut written, mut runs, mut refused) = (0, 0, 0);
+        let (mut held, mut longest) = (Duration::ZERO, (Duration::ZERO, String::new()));
+        // One byte for each run of the four that has had the lock and has ended.
+        let mut turns = std::fs::OpenOptions::new();
+        let turns = turns.read(true).append(true).create(true);
+        let turns = turns.open(places.state.with_file_name("turns")).unwrap();
+        let had = || turns.metadata().unwrap().len();
         while !stop.exists() {
             // (Longer than the 25 ms between two tries of who waits for the lock. Without it the
-            // one that has let go takes it again, and another can wait for its whole 10 s.)
-            std::thread::sleep(std::time::Duration::from_millis(30));
-            let began = std::time::Instant::now();
-            let ended = ws::provision::transaction::run_with(&places, None, &Alone);
-            (runs, longest) = (runs + 1, longest.max(began.elapsed()));
+            // one that has let go would mostly take it again.)
+            std::thread::sleep(Duration::from_millis(30));
+            let (began, before) = (Instant::now(), had());
+            // The steps of this run, all of them under the lock.
+            let mut steps = Vec::new();
+            let see =
+                other(|name, stage| steps.push((Instant::now(), format!("{name} {stage:?}"))));
+            let ended = ws::provision::transaction::run_with(&places, None, &see);
+            steps.push((Instant::now(), "the end".into()));
+            let its = steps[steps.len() - 1].0 - steps[0].0;
+            assert!(its < Duration::from_secs(10), "held for {its:?}: {steps:?}");
+            let slowest = steps
+                .windows(2)
+                .map(|two| (two[1].0 - two[0].0, &two[0].1))
+                .max();
+            if let Some((most, step)) = slowest.filter(|_| its > longest.0) {
+                longest = (its, format!("{most:?} of it after {step}"));
+            }
+            (runs, held) = (runs + 1, held + its);
+            // Who waits for the lock may be refused after 10 s: it has no queue, so others can be
+            // the quicker ones each time. That is so only if they had their turns meanwhile: one
+            // run that holds it for so long is a fault.
+            let is_refused = matches!(&ended, Err(Failure { why: Why::Other(why), .. })
+                if why.starts_with("another ws has been merging the Claude settings for 10 s"));
+            if is_refused {
+                let (others, waited) = (had() - before, began.elapsed());
+                assert!(others >= 3, "{others} runs in 10 s");
+                assert!(
+                    waited >= Duration::from_secs(10),
+                    "refused after {waited:?}"
+                );
+                refused += 1;
+                assert!(2 * refused <= runs + 1, "{refused} refused of {runs}");
+            } else {
+                std::io::Write::write_all(&mut &turns, b"x").unwrap();
+            }
             match ended {
                 Ok(merged) => written += usize::from(merged.written),
                 Err(failure) => {
@@ -2570,6 +2608,7 @@ fn four_writers_leave_a_whole_file() {
                         if (why.contains(NAME) || why.starts_with("it cannot be read"))
                             && is_held.iter().any(|error| why.contains(&error[..])));
                     let is_allowed = is_unsure
+                        || is_refused
                         || matches!(failure.why, Why::Changing)
                         || cfg!(windows) && is_held;
                     let is_told = is_unsure || failure.settings == Fate::AsTheyWere;
@@ -2579,7 +2618,10 @@ fn four_writers_leave_a_whole_file() {
                 }
             }
         }
-        println!("written {written}; {runs} runs, the longest {longest:?}");
+        let (longest, slowest) = longest;
+        println!(
+            "written {written}; {runs} runs, {refused} refused; the lock held for {held:?}, at most {longest:?}, {slowest}"
+        );
         return;
     }
     // (Told to stop also where this test fails.)
@@ -2630,6 +2672,14 @@ fn four_writers_leave_a_whole_file() {
         }
     }
     drop(stop);
+    // (One that does not end is ended here, so that it is told what the others saw of it.)
+    let until = Instant::now() + Duration::from_secs(60);
+    for child in &mut children {
+        while child.try_wait().unwrap().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let _ = child.kill();
+    }
     let mut written = 0;
     // (All of them first: where one has waited too long, what the others did meanwhile says why.)
     let ended = children.into_iter().map(|child| child.wait_with_output());
@@ -2638,14 +2688,15 @@ fn four_writers_leave_a_whole_file() {
     assert!(is_success, "{taken_out} {read} {ended:#?}");
     for ended in ended {
         let said = String::from_utf8_lossy(&ended.stdout).into_owned();
-        let number = said
-            .split("written ")
-            .nth(1)
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap();
+        let said = said.split("written ").nth(1).unwrap().lines().next();
+        let (number, how) = said.unwrap().split_once(';').unwrap();
         written += number.parse::<usize>().unwrap();
+        // (Past the harness, which keeps what a test that passes prints: a refusal that is
+        // allowed is to be seen.)
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            format!("one of the four writers: {number} written;{how}\n").as_bytes(),
+        );
     }
     assert_eq!(taken_out, TIMES);
     assert!(written >= TIMES / 2 && read > TIMES, "{written} {read}");
@@ -2735,133 +2786,4 @@ fn two_answers_at_once() {
         .collect();
     applied.sort();
     assert_eq!((applied, host.allowed()), (vec![false, true], "AB".into()));
-}
-
-/// FOR ONE RUN OF CI, and taken out again: where the time of a run goes in a crowd on Windows,
-/// and how long the settings' name leads to nothing. It fails in any case, to be read.
-#[test]
-fn where_the_time_goes() {
-    use std::cell::RefCell;
-    use std::time::{Duration, Instant};
-    if let Some((_, places)) = part() {
-        let stop = places.state.with_file_name("stop");
-        let mut took = BTreeMap::<String, (Duration, Duration, usize)>::new();
-        let (mut ends, mut whole) = (BTreeMap::<String, usize>::new(), Vec::new());
-        while !stop.exists() {
-            std::thread::sleep(Duration::from_millis(30));
-            let began = Instant::now();
-            let last = RefCell::new((began, "the start and the lock".to_owned()));
-            let parts = RefCell::new(Vec::new());
-            let ended = ws::provision::transaction::run_with(
-                &places,
-                None,
-                &other(|name, stage| {
-                    // (A copy's name is a time.)
-                    let name = if name.starts_with("20") {
-                        "a copy"
-                    } else {
-                        name
-                    };
-                    let next = (Instant::now(), format!("{name} {stage:?}"));
-                    let (at, what) = last.replace(next);
-                    parts.borrow_mut().push((what, at.elapsed()));
-                }),
-            );
-            let (at, what) = last.into_inner();
-            parts.borrow_mut().push((what, at.elapsed()));
-            for (what, one) in parts.into_inner() {
-                let sum = took.entry(what).or_default();
-                *sum = (sum.0 + one, sum.1.max(one), sum.2 + 1);
-            }
-            whole.push(began.elapsed().as_millis());
-            let how = match ended {
-                Ok(merged) => format!("written {}", merged.written),
-                Err(failure) => match &failure.why {
-                    Why::Changing => "changing".into(),
-                    Why::Other(why) => why.rsplit(": ").next().unwrap().chars().take(60).collect(),
-                    _ => "another".into(),
-                },
-            };
-            *ends.entry(how).or_default() += 1;
-        }
-        whole.sort_unstable();
-        println!("runs {}: {ends:?}; ms {whole:?}", whole.len());
-        for (what, (sum, most, times)) in took {
-            let mean = sum.as_micros() / times as u128;
-            println!(
-                "  {what}: {times} times, mean {mean} us, most {} us",
-                most.as_micros()
-            );
-        }
-        return;
-    }
-    let began = Instant::now();
-    let mut told = String::new();
-    // (How many writers, how long the reader waits between two looks, and when the rest is done.)
-    for (writers, pause, quiet) in [
-        (4, 0, false),
-        (4, 10, false),
-        (1, 0, false),
-        (1, 10, false),
-        (4, 0, true),
-        (4, 10, true),
-        (1, 10, true),
-    ] {
-        while quiet && began.elapsed() < Duration::from_secs(130) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let host = Host::merged();
-        let children = in_processes(
-            "where_the_time_goes",
-            &["1", "2", "3", "4"][..writers],
-            &host,
-        );
-        let (from, mut reads, mut taken_out) = (Instant::now(), 0, 0);
-        let (mut errors, mut none, mut longest) = (BTreeMap::<String, usize>::new(), None, 0);
-        while from.elapsed() < Duration::from_secs(10) {
-            if pause > 0 {
-                std::thread::sleep(Duration::from_millis(pause));
-            }
-            let text = match std::fs::read_to_string(host.settings()) {
-                Ok(text) => text,
-                Err(error) => {
-                    *errors.entry(error.to_string()).or_default() += 1;
-                    if error.kind() == std::io::ErrorKind::NotFound {
-                        let since = *none.get_or_insert_with(Instant::now);
-                        longest = longest.max(since.elapsed().as_micros());
-                    }
-                    continue;
-                }
-            };
-            none = None;
-            reads += 1;
-            let value = json::read(&text).unwrap();
-            let record = std::fs::read_to_string(host.own(RECORD)).unwrap_or_default();
-            let is_finished =
-                json::read(&record).is_ok_and(|record| record.get("pending").is_none());
-            if value.get("theme").is_some() && (taken_out % 2 == 0 || is_finished) {
-                let Json::Object(mut members) = value else {
-                    panic!()
-                };
-                members.retain(|(name, _)| name != "theme");
-                let aside = host.at("aside");
-                std::fs::write(&aside, json::write_kept(&Json::Object(members), 2)).unwrap();
-                taken_out += usize::from(std::fs::rename(aside, host.settings()).is_ok());
-            }
-        }
-        std::fs::write(host.at("stop"), "").unwrap();
-        told += &format!(
-            "\n== {writers} writers, the reader waits {pause} ms, quiet {quiet}: {reads} reads, \
-             taken out {taken_out}, errors {errors:?}, no file for {longest} us at most\n"
-        );
-        for child in children {
-            let ended = child.wait_with_output().unwrap();
-            for line in String::from_utf8_lossy(&ended.stdout).lines() {
-                if line.contains("runs ") || line.starts_with("  ") {
-                    told += &format!("{line}\n");
-                }
-            }
-        }
-    }
-    panic!("{told}");
 }
