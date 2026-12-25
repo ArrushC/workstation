@@ -387,7 +387,11 @@ so no single breakage shows it.
 | `51e68206` | The second review's findings corrected, and the third one's tests alone | 990 / 7, as foretold | 878 / 4: three as foretold, and one older test of the workspace registry (below) |
 | `a6e0916c` | The third review's findings corrected: the final program | 1,027 / 0 | 910 / 0 |
 | `230e3bde` | Documents alone | 1,027 / 0 | 882 / 1: `four_writers_leave_a_whole_file`, a fault of the test (below) |
-| The one after it | That test corrected; the program is the same | *in the pull request* | *in the pull request* |
+| `75a17010` | That test, corrected in part; the program is the same | 1,027 / 0 | 910 / 0; at the second run of the same commit 885 / 1, the same test |
+| `971b417b` | A measurement, which fails in any case, to be read | 998 / 1, as foretold | 883 / 1, as foretold |
+| `ce21483f` | The measurement taken out, that test corrected; the program is the same | ended by the next push: 898 / 0 until then | 399 / 0 until then |
+| `5892d4ff` | That test tells where the time goes | 1,027 / 0 | 910 / 0, and 910 / 0 at the second run of the same commit |
+| The one after it | Documents alone | *in the pull request* | *in the pull request* |
 
 **The first review** (three fresh readers on `68cdde6c`: the structure, the correctness, the tests). They were given the owner's requirements, the design and the code, and nobody's conclusions. They could read one directory and start nothing at all; what they wanted tried was tried for them. Their judgement of the 910 lines of `transaction.rs`: justified, no substantial rewrite, 10 to 15 lines could go. One weakness of the
 structure: every error that nobody thought about said "the settings are as they were". That is a type of its own now, given where it is known.
@@ -527,17 +531,44 @@ And one whole replacement under `strace`. In this order, and nothing else among 
 
 Nothing was changed for it: the registry is not this stage's. It is the owner's to decide whether it is looked into by itself.
 
-**A fault of a test that showed itself late** (`230e3bde`, Windows; the same code had passed an hour before): in `four_writers_leave_a_whole_file` one of the four waited 10 s for the lock and was refused, as it is meant to be, with the settings as they were. The test does not allow that, and still does not. Its four writers took the lock again as soon as they had let go of it, and who waits for it
-looks only every 25 ms. Measured with four that do nothing else (Linux, 90 s each):
+**A fault of a test that showed itself late** (Windows: `230e3bde` and the second run of `75a17010`. The same program passed there in `a6e0916c` and in the first run of `75a17010`). In `four_writers_leave_a_whole_file` one of the four waited 10 s for the lock and was refused, with the settings as they were. The test did not allow that.
 
-| Held for | No pause: refused after 10 s, longest wait | A pause of 30 ms outside the lock |
-|---|---|---|
-| 20 ms | 0, 5.3 s | 0, 0.2 s |
-| 60 ms | 1, 8.8 s | 0, 1.1 s |
-| 120 ms | 3, 9.8 s | 0, 1.1 s |
-| 250 ms | 0, 7.8 s | 0, 1.5 s |
+*The first explanation was half of it.* The writers took the lock again as soon as they had let go of it, and who waits looks only every 25 ms. On Linux four that did nothing else for 90 s were refused four times in all; with a pause of 30 ms outside the lock, never. With that pause it failed on Windows again: the other three had made 31 runs in 25.7 s.
 
-The writers pause for 30 ms now, as the busy writer of the registry's test does for the same reason. With the pause the test still fails under the two breakages it is there for (what became of the settings told wrongly, in two ways). Among the 160 it had failed under two more whose lines it never comes to; it does not any more, and each has a test of its own that finds it. Why it failed there was not kept: the lock is the likely reason. The refusal on Windows itself does not tell many short runs of the others from one long one, so each of the four says now how many runs it made and how long the longest took, if the test fails.
-One reader of the third review looked at this change and at the last one of `a_step_that_took_the_settings_away_says_where_they_are`: both are right, and a run that held the lock for 10 s would still be seen. The crowd is a little thinner (accepted), and no test asked for the sentence about the new file (one does now). That the lock is not fair is known (stage 2.6d): it takes several `ws` that do nothing but merge for anybody to wait that long.
+*So the time was measured there, step by step* (`971b417b`):
+
+| | A merge that replaces the settings takes |
+|---|---|
+| One `ws` alone | 50 ms, no step of it out of line |
+| Four at once, nothing else on the machine | 60 ms |
+| Four at once, beside the 35 other tests of the suite | 150 ms. What grows is the writing of new files, which goes through to the disk: from 8 ms to 35 to 40 ms each |
+
+A reader without a pause changes nothing in that. The settings' name led to a file in every one of 149,451 reads.
+
+*That did not explain the run that failed.* 31 runs in 25.7 s are 0.8 s each on average, five times as much. A few runs that held the lock for long would give the same average, and what was printed had the wait for the lock in it. A reader of the third review saw that. So the test itself measures now how long each run has the lock, from its first step, and at which steps the time goes, and prints it where it passes, too. On Windows, `5892d4ff`:
+
+| | Runs of the four | Refused | A run has the lock for | The longest | Where the time goes |
+|---|---|---|---|---|---|
+| First run | 43 | 0 | 0.30 s on average | 0.48 s | at least 73 % writing new files through to the disk, 17 % renaming them |
+| Second run | 49 | 0 | 0.21 s on average | 0.33 s | at least 69 % writing, 20 % renaming |
+
+All runs are slow then, and none very long. In the run that failed that was not measured. What fits is the same with a slower disk: this suite took 97 s there up to the failure. In three runs that passed it took 64, 74 and 83 s in all, and of the two that were measured the one of 83 s had the longer turns.
+
+The lock has no queue (known since stage 2.6d), so with slow runs one of four can miss it for 10 s. That is what the design has for it: 10 s at most, then exit 1 and nothing changed.
+
+*The test now allows this refusal, and no other.* It must come after the 10 s and not before, at least three other runs must have ended meanwhile, and it may not be what one writer mostly gets. A run that has the lock for 10 s fails the test. One that never ends is ended after 60 s, so that the test says what the others saw. The pause stays. Tried in all these ways, with a change of the program in a scratch tree:
+
+| One of the four | The test |
+|---|---|
+| has the lock for 12 s before its first step | fails: "0 runs in 10 s" |
+| has it for 12 s between two steps | fails: "held for 12.03 s", and "0 runs in 10 s" |
+| never ends | fails after 70 s: "0 runs in 10 s". Without the limit it would have hung |
+| Every run of all four takes 1.1 s more | passes; each writer was refused once, which is printed |
+
+(The first try of these was void: the test's own preparation merges, too, and that merge took the wait that was meant for one of the four.)
+
+With all this it still fails under the two breakages it is there for (what became of the settings told wrongly, in two ways). Among the 160 it had failed under two more, whose lines it never comes to; it does not any more, and each has a test of its own that finds it. Why it failed there was not kept: the lock is the likely reason.
+
+One reader of the third review looked at each of these states of the test, and at the last change of `a_step_that_took_the_settings_away_says_where_they_are`. The pause: right, but not enough if a run took much longer than 0.3 s, which was so. The condition for a refusal: right, with four low points (the wait in the time that was printed; a run that never ends hung the test; the shared file opened anew for each byte; no limit to how often one is refused), all taken. The state after that: right, with one low point more (a wait for a file that another program has open goes in steps of 25 ms and would never have been the longest step), taken as well: the time is added up by step. No test asked for the sentence about the new file; one does now.
 
 **What the tests cannot show here:** a loss of power; a host that enforces SELinux; a person's own Windows without administrator's rights; a volume of another kind than ext4 and NTFS. Tests that shut a directory check nothing when they run as `root`, and say so.
