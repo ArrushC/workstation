@@ -249,12 +249,19 @@ fn above(path: &Path) -> &Path {
     above.unwrap_or(Path::new("."))
 }
 
-/// An error if what `path` leads to, or would be made in, is on a file system where nothing is
-/// read or made (`unix::UNDERSTOOD`). For what is made without a `Folder`.
+/// An error if what `path` leads to, or would be made in, is on a file system that `ws` does not
+/// know (`unix::UNDERSTOOD`), or cannot be asked. For what is made without a `Folder`. Only what
+/// the system says is not there is taken to be absent, and then what it would be in is asked.
 #[cfg(unix)]
 pub fn is_understood(path: &Path) -> Result<(), String> {
-    let there = path.ancestors().find(|path| path.exists()).unwrap_or(path);
-    let is_understood = File::open(there).and_then(|open| system::is_understood(&open));
+    let mut there = path;
+    let open = loop {
+        match system::open_any(there) {
+            Err(error) if is_absent(&error) && there != above(there) => there = above(there),
+            open => break open,
+        }
+    };
+    let is_understood = open.and_then(|open| system::is_understood(&open));
     is_understood.map_err(|error| format!("{}: {error}", there.display()))
 }
 

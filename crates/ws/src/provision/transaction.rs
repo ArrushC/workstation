@@ -359,11 +359,11 @@ enum Need {
 
 impl<'a> Run<'a> {
     /// The lock taken, the layers read and `~/.claude` opened: an ordinary run makes the directory
-    /// when it is not there. Both are looked at before that too: where a layer is invalid, or the
-    /// directory (or the home it would be in) another account's, or that or the state directory on
-    /// a file system that `folder` does not know, nothing is made at all, the lock file neither.
-    /// What counts is what is there under the lock, because another `ws` may have merged newer
-    /// layers while this one waited.
+    /// when it is not there. All of it is looked at before that too: where a layer is invalid, or
+    /// the directory (or the home it would be in) another account's, or that or the state
+    /// directory on a file system that `folder` does not know, nothing is made at all, the lock
+    /// file neither. What counts is what is there under the lock: another `ws` may have merged
+    /// newer layers while this one waited, and what the paths lead to may be something else.
     fn begin(
         places: &Places,
         file: &'a Path,
@@ -371,14 +371,19 @@ impl<'a> Run<'a> {
         steps: &'a dyn Steps,
     ) -> Result<Run<'a>, Why> {
         let claude = places.home.join(".claude");
+        let home = || {
+            let home = places.home.canonicalize();
+            Folder::open(&home.map_err(|error| said(&places.home, error))?)
+        };
         settings::layers(&places.repo)?;
         if open(&claude)?.is_none() && cfg!(unix) {
-            let home = places.home.canonicalize();
-            Folder::open(&home.map_err(|error| said(&places.home, error))?)?;
+            home()?;
         }
         #[cfg(unix)]
         super::folder::is_understood(&places.state)?;
         let locked = lock::take(&places.state)?;
+        #[cfg(unix)]
+        super::folder::is_understood(locked.state())?;
         let mut run = Run {
             layers: settings::layers(&places.repo)?,
             locked,
@@ -392,6 +397,9 @@ impl<'a> Run<'a> {
         };
         if run.claude.is_none() && !is_adoption {
             run.ask(".claude")?;
+            if cfg!(unix) {
+                home()?;
+            }
             match fs::make_private(&claude) {
                 Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
                     return Err(said(&claude, error).into());
@@ -1076,10 +1084,15 @@ fn settings(claude: Option<&Folder>, steps: &dyn Steps) -> Result<Option<(Found,
     let look = || match claude {
         None => Ok(Found::Nothing),
         Some(claude) => claude.look(NAME, MOST).map_err(|error| {
-            format!(
-                "it cannot be read: {error}. Its owner, its access rules or, on Windows, another \
-                 program that holds it can be the reason"
-            )
+            // (What `ws` itself refuses says why.)
+            let reason = match error.raw_os_error() {
+                None => "",
+                Some(_) => {
+                    ". Its owner, its access rules or, on Windows, another program that holds it \
+                     can be the reason"
+                }
+            };
+            format!("it cannot be read: {error}{reason}")
         }),
     };
     let first = look()?;
