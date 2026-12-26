@@ -22,7 +22,7 @@ use ws::core::owned;
 use ws::provision::folder::{Extra, Stage};
 use ws::provision::rules::Decision;
 #[cfg(unix)]
-use ws::provision::transaction::{Answer, Places};
+use ws::provision::transaction::{Answer, Places, compare};
 use ws::provision::transaction::{Began, Fate, Merged, Why, run};
 
 const MARK: &str = "\u{feff}";
@@ -555,6 +555,30 @@ fn nothing_is_asked_in_the_clear_of_settings_that_were_encrypted_meanwhile() {
     }
 }
 
+/// The question file is one of the things that are kept of the settings: it has to be encrypted
+/// itself, where only its directory was when the run looked at that.
+#[cfg(windows)]
+#[test]
+fn a_question_file_in_the_clear_is_not_written() {
+    let host = Host::merged();
+    host.repository("ABX");
+    encrypt_all(&host);
+    let before = std::fs::read(host.own(QUESTION)).unwrap();
+    assert!(!is_encrypted(&host.own(QUESTION)));
+    let met = Cell::new(false);
+    let steps = other(|name, stage| {
+        if (name, stage) == (QUESTION, None) && !met.replace(true) {
+            cipher("/d", &host.places.state.join("claude-settings"));
+        }
+    });
+    let merged = host.run_with(None, &steps);
+    let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+    assert!(met.get(), "it did not come to that");
+    let why = merged.question.expect_err("it was written");
+    assert!(why.contains("is not encrypted"), "{why}");
+    assert!(std::fs::read(host.own(QUESTION)).unwrap() == before);
+}
+
 /// They were replaced, and are encrypted then, while the record in the clear still says that they
 /// are about to be. Nothing more is written about them in the clear; a later run, with everything
 /// encrypted, finds the step that was carried out.
@@ -890,6 +914,38 @@ fn a_file_that_never_rests_is_given_up() {
     assert_eq!(host.entry(), ("B".into(), "AB".into()));
     // And a copy of each version that it was about to replace.
     assert_eq!(host.copies("").len(), 3);
+}
+
+/// A place that is shut is not one where nothing is: nothing is reported as for a first merge, and
+/// nothing is made.
+#[cfg(unix)]
+#[test]
+fn a_place_that_is_shut_is_not_an_empty_one() {
+    if is_root() {
+        return;
+    }
+    let shut: [fn(&Host) -> std::path::PathBuf; 2] = [
+        |host| host.places.home.clone(),
+        |host| host.places.state.clone(),
+    ];
+    for of in shut {
+        let host = Host::merged();
+        let (path, before) = (of(&host), host.tree());
+        set_mode(&path, 0);
+        let compared = compare(&host.places).map(|_| "compared");
+        let merged = host.run_with(None, &Alone).map(|_| "merged");
+        set_mode(&path, 0o700);
+        for ended in [compared, merged] {
+            let said = ended.expect_err("nothing was said").to_string();
+            assert!(said.contains("os error 13"), "{said}");
+        }
+        let kept = |tree: std::collections::BTreeMap<String, String>| {
+            let mut tree = tree;
+            tree.remove(path.to_str().unwrap()); // (Its mode was changed by this test.)
+            tree
+        };
+        assert_eq!(kept(host.tree()), kept(before));
+    }
 }
 
 #[test]
@@ -1384,6 +1440,85 @@ fn only_what_is_still_there_is_copied() {
         assert_eq!(copy, theirs.take(), "{at:?}");
         assert!(merged.notes.is_empty(), "{:?}", merged.notes);
     }
+}
+
+/// Nor is it written beside its place, into the temporary file, which would have it for a moment:
+/// that is asked before the first byte, of the new settings too.
+#[test]
+fn what_is_not_there_any_more_is_not_written_anywhere() {
+    for (at, old) in [
+        ("a copy", "mine "),
+        (RECORD, "mine "),
+        (NAME, "mine "),
+        (QUESTION, "ours "),
+    ] {
+        let host = Host::merged();
+        host.repository("ABX");
+        if old == "mine " {
+            host.edit("ours ", old);
+        }
+        let (came, next) = (Cell::new(false), RefCell::new(None));
+        let steps = other(|name, stage| {
+            if came.get() && next.borrow().is_none() {
+                next.replace(Some((name.to_owned(), stage)));
+            }
+            let is_copy = name.starts_with(|first: char| first.is_ascii_digit());
+            let is_it = name == at || is_copy && at == "a copy";
+            if is_it && stage == Some(Stage::Made) && !came.replace(true) {
+                host.edit(old, "mine at last ");
+            }
+        });
+        let ended = host.run_with(None, &steps);
+        ended.unwrap_or_else(|why| panic!("{at}: {why}"));
+        assert!(came.get(), "{at}: it did not come to that");
+        let next = next.take().map(|(_, stage)| stage);
+        assert_ne!(next, Some(Some(Stage::Written)), "{at}");
+    }
+}
+
+/// The settings are replaced, and cannot be looked at when the record is finished: another program
+/// has shut them. On Unix that is nothing to the record. On Windows it is not known then whether
+/// they are encrypted: the record is left, and why is told as it is.
+#[test]
+fn settings_that_are_shut_once_they_are_replaced() {
+    #[cfg(unix)]
+    if is_root() {
+        return;
+    }
+    let host = Host::merged();
+    host.edit("ours ", "mine ");
+    let (times, held) = (Cell::new(0), RefCell::new(None));
+    let steps = other(|name, stage| {
+        if (name, stage) != (RECORD, Some(Stage::Made)) {
+            return;
+        }
+        times.set(times.get() + 1);
+        if times.get() == 2 {
+            let mut open = std::fs::OpenOptions::new();
+            open.read(true);
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 0);
+            held.replace(Some(open.open(host.settings()).unwrap()));
+            #[cfg(unix)]
+            set_mode(&host.settings(), 0);
+        }
+    });
+    let merged = host.run_with(None, &steps);
+    let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+    assert!(held.take().is_some(), "it did not come to that");
+    #[cfg(unix)]
+    set_mode(&host.settings(), 0o600);
+    assert!(merged.written && host.text().contains("ours "));
+    let notes = merged.notes.join("\n");
+    if cfg!(unix) {
+        assert_eq!(notes, "");
+        assert!(host.record().pending.is_none() && merged.question.is_ok());
+    } else {
+        assert!(notes.contains("cannot be looked at"), "{notes}");
+        assert!(host.record().pending.is_some() && merged.question.is_err());
+    }
+    assert!(!host.run().written);
+    assert!(host.record().pending.is_none());
 }
 
 /// The same of the step in the record, and of the question file: neither is written about settings

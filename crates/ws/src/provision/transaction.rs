@@ -1429,6 +1429,23 @@ mod tests {
         assert!(said.contains(command), "{said}");
     }
 
+    /// Only that nothing has the name says that nothing is there. A place that is shut or in use,
+    /// a file system that fails and a network that is not found (which std calls the same) do not.
+    #[test]
+    fn what_cannot_be_reached_is_not_nowhere() {
+        let is = |code| is_nowhere(&io::Error::from_raw_os_error(code));
+        assert!(is(2));
+        assert_eq!(is(3), cfg!(windows));
+        // (Of Windows: no access, in use, no network path, no network name.)
+        for code in [5, 32, 53, 67] {
+            assert!(!is(code), "{code}");
+        }
+        #[cfg(unix)]
+        for code in [libc::EACCES, libc::ENOTDIR, libc::ELOOP, libc::ESTALE] {
+            assert!(!is(code), "{code}");
+        }
+    }
+
     /// (No test can make a file on Unix that is another account's, so the folder is told that the
     /// user is somebody else. On Windows CI's tests make one: `provision_transaction`.)
     #[cfg(unix)]
