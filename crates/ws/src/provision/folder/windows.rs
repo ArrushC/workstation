@@ -541,8 +541,9 @@ pub fn lacks(folder: &Folder, new: &(String, Access), was: &Found, _: u32) -> Op
         _ => None,
     };
     // (In a directory that is encrypted, the new one is.)
-    if seen.is_some_and(|seen| seen.encrypted) && !now.encrypted {
-        return Some("is not encrypted, and the one there is");
+    let is_asked = folder.encrypted.get() || seen.is_some_and(|seen| seen.encrypted);
+    if is_asked && !now.encrypted {
+        return Some("is not encrypted on the disk, and what is to be in it was");
     }
     if folder.private {
         return (!folder.me.alone(new)).then_some("is not yours alone");

@@ -23,7 +23,7 @@
 //!
 //! No text made here has a value in it, a person's or the repository's: files, kinds, places.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -314,6 +314,9 @@ struct Run<'a> {
     /// `ws`'s private directory, once it is opened. It is made at the first write to it: that it
     /// is there says that `ws` has been here.
     own: OnceCell<Folder>,
+    /// Windows: the settings are encrypted for their user on the disk, and so has to be what is
+    /// kept of them.
+    is_encrypted: Cell<bool>,
     /// What has become of the settings, and the copy of what they were.
     became: RefCell<(Fate, Option<PathBuf>)>,
     notes: RefCell<Vec<String>>,
@@ -329,8 +332,8 @@ struct Basis {
     entries: Entries,
     /// The record on the disk, as this run saw it or wrote it.
     record: Found,
-    /// A record that cannot be used, until it is kept.
-    unusable: Option<Vec<u8>>,
+    /// That one cannot be used, and was not kept yet.
+    is_unusable: bool,
     /// This run has put a pending step on the disk.
     is_pending: bool,
 }
@@ -380,6 +383,7 @@ impl<'a> Run<'a> {
             steps,
             claude: open(&claude)?,
             own: OnceCell::new(),
+            is_encrypted: Cell::new(false),
             became: RefCell::default(),
             notes: RefCell::default(),
         };
@@ -428,24 +432,14 @@ impl<'a> Run<'a> {
         let Some((was, live)) = settings(self.claude.as_ref(), self.steps)? else {
             return Ok(None);
         };
-        self.enter(is_adoption)?;
-        let own = self.own.get();
+        // (Before anything is kept: `enter` copies a record that a stopped run has left.)
         #[cfg(windows)]
         if matches!(&was, Found::File(seen) if seen.is_encrypted()) {
-            // (What is made in a directory that is encrypted is too. One that was there before
-            // need not be.)
-            let into = own.map_or(self.locked.state(), Folder::path);
-            let copies = self.locked.state().join(OWN).join(COPIES);
-            if let Some(into) = [into, &copies].into_iter().find(|path| is_plain(path)) {
-                return Err(format!(
-                    "it is encrypted on the disk, and what is kept of it in {} would not be, or \
-                     that cannot be told. `cipher /c` shows it of both; what is to change is \
-                     yours to decide",
-                    into.display()
-                )
-                .into());
-            }
+            self.is_encrypted.set(true);
+            self.places_are_encrypted()?;
         }
+        self.enter(is_adoption)?;
+        let own = self.own.get();
         if let (Some(basis), Some(own)) = (&known, own)
             && look(own, RECORD)? != basis.record
         {
@@ -461,6 +455,35 @@ impl<'a> Run<'a> {
             true => self.adopt(&was, live, basis, plan),
             false => self.merge(&was, live, basis, plan, answer.is_some()),
         }
+    }
+
+    /// Whether what is made in `ws`'s directories will be encrypted, so that a run that cannot
+    /// keep anything makes nothing. A directory that is encrypted does nothing for one that was in
+    /// it before. (That each file is, is seen of the file itself: `Folder::encrypted`.)
+    #[cfg(windows)]
+    fn places_are_encrypted(&self) -> Result<(), Why> {
+        let state = self.locked.state();
+        let (own, copies) = (state.join(OWN), state.join(OWN).join(COPIES));
+        let into = match own.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => state,
+            _ => &own,
+        };
+        match [into, &copies].into_iter().find(|path| is_plain(path)) {
+            None => Ok(()),
+            Some(into) => Err(format!(
+                "it is encrypted on the disk, and what is kept of it in {} would not be, or that \
+                 cannot be told. `cipher /c` shows it of both; what is to change is yours to \
+                 decide",
+                into.display()
+            )
+            .into()),
+        }
+    }
+
+    /// Whether a file that was kept before can be relied on: one from before the settings were
+    /// encrypted is in the clear, whatever its directory is now.
+    fn will_do(&self, kept: &Seen) -> bool {
+        kept.is_encrypted() || !self.is_encrypted.get()
     }
 
     fn merge(
@@ -481,12 +504,12 @@ impl<'a> Run<'a> {
                 return Err(Why::Extra(extra));
             }
             if is_replaced || !basis.kind.is_empty() {
-                copy = Some(self.keep(basis.kind, &seen.bytes)?);
+                copy = Some(self.keep(basis.kind, seen)?);
             }
         }
-        if let Some(bytes) = &basis.unusable {
-            self.keep("record-", bytes)?;
-            basis.unusable = None;
+        if let (true, Found::File(seen)) = (basis.is_unusable, &basis.record) {
+            self.keep("record-", seen)?;
+            basis.is_unusable = false;
         }
         let entries = plan.lists.each_ref().map(|list| list.entry.clone());
         if is_replaced {
@@ -567,9 +590,9 @@ impl<'a> Run<'a> {
         let (mut state, mut copy) = (None, None);
         if let (Began::Recorded, Found::File(seen)) = (basis.began, was) {
             if plan.decided.is_some() {
-                copy = Some(self.keep("adoption-", &seen.bytes)?);
+                copy = Some(self.keep("adoption-", seen)?);
                 if let Found::File(record) = &basis.record {
-                    self.keep("adoption-record-", &record.bytes)?;
+                    self.keep("adoption-record-", record)?;
                 }
                 let entries = plan.lists.each_ref().map(|list| list.entry.clone());
                 if !self.record(basis, &entries, None, &|_| self.are_still(was))? {
@@ -677,7 +700,7 @@ impl<'a> Run<'a> {
         };
         let bytes = rules::write_record(&record, self.file);
         let own = self.own()?;
-        if matches!(&basis.record, Found::File(seen) if seen.bytes == bytes) {
+        if matches!(&basis.record, Found::File(seen) if seen.bytes == bytes && self.will_do(seen)) {
             // (Also a step that a stopped run has left, which is this one's. That one may have
             // ended before it was flushed, and the settings are not touched before that is done.)
             basis.is_pending = is_pending;
@@ -705,20 +728,25 @@ impl<'a> Run<'a> {
         Ok(is_ours)
     }
 
-    /// A private copy, under a name that begins with `kind`: the newest of its kind, if that is
-    /// one of these very bytes, or a new one. An ordinary one (`""`) is one of `KEPT`: once it is
-    /// there, the oldest beyond that go.
-    fn keep(&self, kind: &str, bytes: &[u8]) -> Result<PathBuf, Why> {
+    /// A private copy of a file, under a name that begins with `kind`: the newest of its kind, if
+    /// that is one of these very bytes, or a new one. It is encrypted if the file is, or the
+    /// settings are. An ordinary one (`""`) is one of `KEPT`: once it is there, the oldest beyond
+    /// that go.
+    fn keep(&self, kind: &str, file: &Seen) -> Result<PathBuf, Why> {
         let own = self.own()?;
         self.ask(COPIES)?;
         let copies = Folder::open_private(&own.path().join(COPIES))?;
+        let is_encrypted = file.is_encrypted() || self.is_encrypted.get();
+        copies.encrypted.set(is_encrypted);
+        let will_do =
+            |kept: &Seen| kept.bytes == file.bytes && (kept.is_encrypted() || !is_encrypted);
         let mut names = names(&copies)?;
         names.retain(|name| is_copy(name, kind));
         if let Some(newest) = names.last() {
             self.ask(newest)?;
             let is_private = copies.narrow(newest).is_ok();
             let found = look(&copies, newest);
-            if is_private && matches!(found, Ok(Found::File(seen)) if seen.bytes == bytes) {
+            if is_private && matches!(found, Ok(Found::File(kept)) if will_do(&kept)) {
                 // (The run that made it may have ended before it had this done. Where it cannot be
                 // done, it cannot for a new one either.)
                 let path = copies.path().join(newest);
@@ -730,7 +758,7 @@ impl<'a> Run<'a> {
         let now = chrono::Utc::now().format("%Y%m%d-%H%M%S");
         let new = format!("{kind}{now}-{:08x}.json", owned::random() as u32);
         let path = copies.path().join(&new);
-        let put = self.put(&copies, &new, &Found::Nothing, Some(bytes), &|_| true);
+        let put = self.put(&copies, &new, &Found::Nothing, Some(&file.bytes), &|_| true);
         self.note_what_stays(&copies);
         match put? {
             Put::Done(_) if copies.is_in_place() => {}
@@ -782,7 +810,7 @@ impl<'a> Run<'a> {
         self.ask(QUESTION)?;
         own.narrow(QUESTION).map_err(|error| said(&path, error))?;
         let was = look(own, QUESTION)?;
-        if matches!(&was, Found::File(seen) if seen.bytes == bytes) {
+        if matches!(&was, Found::File(seen) if seen.bytes == bytes && self.will_do(seen)) {
             return Ok(path);
         }
         match self.put(own, QUESTION, &was, Some(&bytes), &|_| true)? {
@@ -874,12 +902,14 @@ impl<'a> Run<'a> {
 
     /// `ws`'s private directory, which is made when it is not there.
     fn own(&self) -> Result<&Folder, Why> {
-        if let Some(own) = self.own.get() {
-            return Ok(own);
+        if self.own.get().is_none() {
+            self.ask(OWN)?;
+            let own = Folder::open_private(&self.locked.state().join(OWN))?;
+            let _ = self.own.set(own);
         }
-        self.ask(OWN)?;
-        let own = Folder::open_private(&self.locked.state().join(OWN))?;
-        Ok(self.own.get_or_init(|| own))
+        let own = self.own.get().expect("it was opened right above");
+        own.encrypted.set(self.is_encrypted.get());
+        Ok(own)
     }
 
     /// The private directory opened, if it is there: the record in it made private, and what
@@ -901,7 +931,7 @@ impl<'a> Run<'a> {
                 if !is_there {
                     let is_kept = file == RECORD && !is_adoption;
                     if is_kept && let Found::File(seen) = look(own, name)? {
-                        self.keep("record-", &seen.bytes)?;
+                        self.keep("record-", &seen)?;
                     }
                     continue;
                 }
@@ -1095,14 +1125,12 @@ fn basis(
     settings: &Found,
 ) -> Result<Basis, String> {
     let record = own.map_or(Ok(Found::Nothing), |own| look(own, RECORD))?;
-    let mut unusable = None;
     let read = match &record {
         Found::Nothing => Err("missing"),
-        Found::File(seen) => rules::read_record(&seen.bytes, file).inspect_err(|_| {
-            unusable = Some(seen.bytes.clone());
-        }),
+        Found::File(seen) => rules::read_record(&seen.bytes, file),
         _ => Err("damaged"),
     };
+    let is_unusable = read.is_err();
     let (began, kind, salt, entries) = match read {
         Ok(read) => {
             let now = digest(settings);
@@ -1135,7 +1163,7 @@ fn basis(
         salt,
         entries,
         record,
-        unusable,
+        is_unusable,
         is_pending: false,
     })
 }

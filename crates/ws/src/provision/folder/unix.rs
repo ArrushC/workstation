@@ -13,7 +13,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
-use super::{Extra, Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, above, is_absent};
+use super::{Extra, Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, Seen, above, is_absent};
 use crate::core::fs;
 use crate::core::owned::{self, Identity, unix_walk as walk};
 
@@ -21,6 +21,13 @@ use crate::core::owned::{self, Identity, unix_walk as walk};
 pub type Me = libc::uid_t;
 /// The SELinux label, as far as it says who may use the file; `None` where there is none.
 pub type Access = Option<String>;
+
+impl Seen {
+    /// (Encryption is a file system's own affair here, and a new file's as the old one's.)
+    pub fn is_encrypted(&self) -> bool {
+        false
+    }
+}
 
 pub fn me() -> io::Result<Me> {
     // SAFETY: `geteuid` cannot fail.

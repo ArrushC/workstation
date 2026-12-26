@@ -42,7 +42,7 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
@@ -164,6 +164,10 @@ pub struct Folder {
     real: PathBuf,
     me: system::Me,
     private: bool,
+    /// Windows: what is made here has to be encrypted for its user on the disk, which is seen of
+    /// each new file before it has content. (What replaces a file that is encrypted has to be
+    /// anyway.)
+    pub encrypted: Cell<bool>,
     left: RefCell<Vec<String>>,
 }
 
@@ -289,6 +293,7 @@ impl Folder {
             held,
             me,
             private,
+            encrypted: Cell::new(false),
             left: RefCell::default(),
         };
         match system::is_mine(&folder) {
