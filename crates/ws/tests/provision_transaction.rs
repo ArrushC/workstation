@@ -532,6 +532,29 @@ fn settings_that_are_encrypted_meanwhile_are_not_kept_in_the_clear() {
     }
 }
 
+/// The question file comes last, when the record is written: it is not written then, and why is
+/// told.
+#[cfg(windows)]
+#[test]
+fn nothing_is_asked_in_the_clear_of_settings_that_were_encrypted_meanwhile() {
+    for stage in [Stage::Made, Stage::Written, Stage::Looked] {
+        let host = Host::merged();
+        host.repository("ABX");
+        let before = std::fs::read(host.own(QUESTION)).unwrap();
+        let steps = other(|name, now| {
+            if (name, now) == (QUESTION, Some(stage)) {
+                encrypt(&host.settings());
+            }
+        });
+        let merged = host.run_with(None, &steps);
+        let merged = merged.unwrap_or_else(|why| panic!("{stage:?}: {why}"));
+        assert!(is_encrypted(&host.settings()), "it did not come to that");
+        let why = merged.question.expect_err("it was written");
+        assert!(why.contains("or the settings"), "{why}");
+        assert!(std::fs::read(host.own(QUESTION)).unwrap() == before);
+    }
+}
+
 /// A directory that is encrypted now can have a copy in it from before. It has the right bytes,
 /// and is not what is asked for.
 #[cfg(windows)]
@@ -1176,6 +1199,43 @@ fn only_what_is_still_there_is_copied() {
         let copy = std::fs::read_to_string(merged.copy.unwrap()).unwrap();
         assert_eq!(copy, theirs.take(), "{at:?}");
         assert!(merged.notes.is_empty(), "{:?}", merged.notes);
+    }
+}
+
+/// The same of the step in the record, and of the question file: neither is written about settings
+/// that are not there any more.
+#[test]
+fn only_what_is_still_there_is_written_about() {
+    for at in [Stage::Made, Stage::Written, Stage::Looked] {
+        let host = Host::merged();
+        host.edit("ours ", "mine ");
+        let (came, written) = (Cell::new(false), Cell::new(0));
+        let steps = other(|name, stage| {
+            if (name, stage) == (RECORD, Some(at)) && !came.replace(true) {
+                host.edit("mine ", "mine at last ");
+            }
+            let is_written = (name, stage) == (RECORD, Some(Stage::Placed));
+            written.set(written.get() + usize::from(is_written));
+        });
+        let merged = host.run_with(None, &steps);
+        assert!(merged.unwrap_or_else(|why| panic!("{why}")).written);
+        // (The step that was carried out, and that it was.)
+        assert_eq!((came.get(), written.get()), (true, 2), "{at:?}");
+
+        let host = Host::merged();
+        host.repository("ABX");
+        let before = std::fs::read(host.own(QUESTION)).unwrap();
+        let steps = other(|name, stage| {
+            if (name, stage) == (QUESTION, Some(at)) {
+                host.edit("ours ", "mine ");
+            }
+        });
+        let merged = host.run_with(None, &steps);
+        let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+        assert!(host.text().contains("mine ") && !merged.written, "{at:?}");
+        let why = merged.question.expect_err("it was written");
+        assert!(why.contains("or the settings"), "{why}");
+        assert!(std::fs::read(host.own(QUESTION)).unwrap() == before);
     }
 }
 

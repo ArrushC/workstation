@@ -1436,6 +1436,30 @@ fn an_adoption_looks_at_the_settings_again() {
     }
 }
 
+/// The same while its copy of them is made: that copy is not made, and the run starts over with
+/// what is there now, which the decision is not about.
+#[test]
+fn an_adoption_starts_over_when_the_settings_change_under_its_copy() {
+    for at in [Stage::Made, Stage::Written, Stage::Looked] {
+        let (host, about) = asked();
+        let record = std::fs::read(host.own(RECORD)).unwrap();
+        let came = Cell::new(false);
+        let steps = other(|name, stage| {
+            let is_copy = name.starts_with("adoption-");
+            if is_copy && stage == Some(at) && !came.replace(true) {
+                host.allow("ABQ");
+            }
+        });
+        let ended = host.run_with(Some((Decision::Adopt, &about)), &steps);
+        let merged = ended.unwrap_or_else(|why| panic!("{at:?}: {why}"));
+        assert!(came.get(), "{at:?}");
+        assert_eq!(merged.applied, Some(false), "{at:?}");
+        assert_eq!(host.copies("adoption-"), [""; 0], "{at:?}");
+        assert!(std::fs::read(host.own(RECORD)).unwrap() == record, "{at:?}");
+        assert_eq!(host.allowed(), "ABQ");
+    }
+}
+
 /// An adoption that is stopped is made or not made, and the settings are as they were. Before the
 /// record is there the same answer counts again; after that it is about another state.
 #[test]
