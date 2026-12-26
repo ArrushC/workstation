@@ -428,7 +428,17 @@ impl<'a> Run<'a> {
         let was_not = self.became.borrow().0 == Fate::AsTheyWere;
         if let Some(basis) = basis.as_mut().filter(|basis| basis.is_pending && was_not) {
             let entries = basis.entries.clone();
-            let _ = self.record(basis, &entries, None, &|_| true);
+            let failed = match self.record(basis, &entries, None, &|_| true) {
+                Ok(true) => None,
+                Ok(false) => Some("another program changed it".to_owned()),
+                Err(why) => Some(why.text()),
+            };
+            if let Some(why) = failed {
+                self.note(format!(
+                    "the record of whose permission rule is whose says that the settings are about \
+                     to be replaced, and that may not have been taken back ({why})"
+                ));
+            }
         }
         Err(why)
     }
@@ -515,11 +525,14 @@ impl<'a> Run<'a> {
                 return Err(Why::Extra(extra));
             }
             if is_replaced || !basis.kind.is_empty() {
-                copy = Some(self.keep(basis.kind, seen)?);
+                copy = self.keep_settings(basis.kind, was, seen)?;
+                if copy.is_none() {
+                    return Ok(None);
+                }
             }
         }
         if let (true, Found::File(seen)) = (basis.is_unusable, &basis.record) {
-            self.keep("record-", seen)?;
+            self.keep("record-", seen, &|_| true)?;
             basis.is_unusable = false;
         }
         let entries = plan.lists.each_ref().map(|list| list.entry.clone());
@@ -530,7 +543,7 @@ impl<'a> Run<'a> {
                 entries: entries.clone(),
             };
             let counts = basis.entries.clone();
-            if !self.record(basis, &counts, Some(step), &|_| true)? {
+            if !self.record(basis, &counts, Some(step), &|_| self.are_still(was))? {
                 return Ok(None);
             }
         }
@@ -572,7 +585,7 @@ impl<'a> Run<'a> {
         };
         let value = if is_replaced { plan.value } else { live };
         let state = is_recorded.then(|| self.state(basis, &value, &entries));
-        let question = self.asked(state.as_deref(), &plan.lists);
+        let question = self.asked(state.as_deref(), &plan.lists, &is_same);
         let is_carried_out = is_dropped || plan.decided.is_some() && is_recorded;
         self.ends(is_carried_out)?;
         Ok(Some(Merged {
@@ -601,9 +614,12 @@ impl<'a> Run<'a> {
         let (mut state, mut copy) = (None, None);
         if let (Began::Recorded, Found::File(seen)) = (basis.began, was) {
             if plan.decided.is_some() {
-                copy = Some(self.keep("adoption-", seen)?);
+                copy = self.keep_settings("adoption-", was, seen)?;
+                if copy.is_none() {
+                    return Ok(None);
+                }
                 if let Found::File(record) = &basis.record {
-                    self.keep("adoption-record-", record)?;
+                    self.keep("adoption-record-", record, &|_| true)?;
                 }
                 let entries = plan.lists.each_ref().map(|list| list.entry.clone());
                 if !self.record(basis, &entries, None, &|_| self.are_still(was))? {
@@ -613,7 +629,7 @@ impl<'a> Run<'a> {
             }
             state = Some(self.state(basis, &live, &basis.entries));
         }
-        let question = self.asked(state.as_deref(), &plan.lists);
+        let question = self.asked(state.as_deref(), &plan.lists, &|_| self.are_still(was));
         let next = self::plan(&self.layers, &live, basis, None);
         self.ends(copy.is_some())?;
         Ok(Some(Merged {
@@ -683,13 +699,20 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Whether the settings are still that file, with that in it. (Its mode may be another by now.)
+    /// Whether the settings are still that file, with that in it, and in the clear only if they
+    /// were (or still nothing). (Their mode may be another by now.) It is asked before anything
+    /// is written that has something of them in it, so that nothing is kept in the clear from the
+    /// moment that they are not. What is open: that they are encrypted between this look and the
+    /// step behind it, and what was in place by then, which stays as it is until a run writes
+    /// it anew; a copy is not.
     fn are_still(&self, was: &Found) -> bool {
         let now = self.claude.as_ref().map(|claude| claude.look(NAME, MOST));
         match (was, now) {
             (Found::File(was), Some(Ok(Found::File(now)))) => {
-                now.known == was.known && now.bytes == was.bytes
+                let is_same = now.known == was.known && now.bytes == was.bytes;
+                is_same && now.is_encrypted() == was.is_encrypted()
             }
+            (Found::Nothing, None | Some(Ok(Found::Nothing))) => true,
             _ => false,
         }
     }
@@ -739,11 +762,20 @@ impl<'a> Run<'a> {
         Ok(is_ours)
     }
 
+    /// `keep`, of the settings. `None`: they are not what this run saw any more, and there may be
+    /// no copy; start over.
+    fn keep_settings(&self, kind: &str, was: &Found, seen: &Seen) -> Result<Option<PathBuf>, Why> {
+        match self.keep(kind, seen, &|_| self.are_still(was)) {
+            Err(_) if !self.are_still(was) => Ok(None),
+            kept => kept.map(Some),
+        }
+    }
+
     /// A private copy of a file, under a name that begins with `kind`: the newest of its kind, if
     /// that is one of these very bytes, or a new one. It is encrypted if the file is, or the
     /// settings are. An ordinary one (`""`) is one of `KEPT`: once it is there, the oldest beyond
-    /// that go.
-    fn keep(&self, kind: &str, file: &Seen) -> Result<PathBuf, Why> {
+    /// that go. A new one is not made when `last` says no, which is an error.
+    fn keep(&self, kind: &str, file: &Seen, last: &dyn Fn(Stage) -> bool) -> Result<PathBuf, Why> {
         let own = self.own()?;
         self.ask(COPIES)?;
         let copies = Folder::open_private(&own.path().join(COPIES))?;
@@ -769,7 +801,7 @@ impl<'a> Run<'a> {
         let now = chrono::Utc::now().format("%Y%m%d-%H%M%S");
         let new = format!("{kind}{now}-{:08x}.json", owned::random() as u32);
         let path = copies.path().join(&new);
-        let put = self.put(&copies, &new, &Found::Nothing, Some(&file.bytes), &|_| true);
+        let put = self.put(&copies, &new, &Found::Nothing, Some(&file.bytes), last);
         self.note_what_stays(&copies);
         match put? {
             Put::Done(_) if copies.is_in_place() => {}
@@ -789,9 +821,14 @@ impl<'a> Run<'a> {
     }
 
     /// The file with what is asked, or why it is not there. Nothing depends on it.
-    fn asked(&self, state: Option<&str>, lists: &[List; 3]) -> Result<PathBuf, String> {
+    fn asked(
+        &self,
+        state: Option<&str>,
+        lists: &[List; 3],
+        last: &dyn Fn(Stage) -> bool,
+    ) -> Result<PathBuf, String> {
         match state {
-            Some(state) => self.question(state, lists).map_err(Why::text),
+            Some(state) => self.question(state, lists, last).map_err(Why::text),
             None => Err(
                 "nothing was asked: a decision is about the settings and the record of \
                          them that a merge leaves, and there are no such two"
@@ -800,7 +837,12 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn question(&self, state: &str, lists: &[List; 3]) -> Result<PathBuf, Why> {
+    fn question(
+        &self,
+        state: &str,
+        lists: &[List; 3],
+        last: &dyn Fn(Stage) -> bool,
+    ) -> Result<PathBuf, Why> {
         let about = "What ws asks about the permission rules in the Claude settings. This file \
                      informs, and decides nothing: ws does not go by what is in it";
         let mut value = rules::object([("about", Json::text(about)), ("state", Json::text(state))]);
@@ -824,10 +866,10 @@ impl<'a> Run<'a> {
         if matches!(&was, Found::File(seen) if seen.bytes == bytes && self.will_do(seen)) {
             return Ok(path);
         }
-        match self.put(own, QUESTION, &was, Some(&bytes), &|_| true)? {
+        match self.put(own, QUESTION, &was, Some(&bytes), last)? {
             Put::Done(_) => Ok(path),
             Put::Unsure(_, error) => Err(said(&path, error).into()),
-            _ => Err(said(&path, "another program changed it").into()),
+            _ => Err(said(&path, "another program changed it, or the settings").into()),
         }
     }
 
@@ -924,9 +966,10 @@ impl<'a> Run<'a> {
     }
 
     /// The private directory opened, if it is there: the record in it made private, and what
-    /// stopped runs left beside a file of ours removed. Without the record one of those may be the
-    /// only one, also one that this run could not put in its place: it is kept, because the next
-    /// run finds the record of this one and removes it. (An adoption writes none.)
+    /// stopped runs left beside a file of ours removed. Without a record that can be used one of
+    /// those may be the only good one, also one that this run could not put in its place: it is
+    /// kept, because the next run finds the record of this one and removes it. Nothing goes by it.
+    /// (An adoption writes none.)
     fn enter(&self, is_adoption: bool) -> Result<(), Why> {
         if self.own.get().is_none() && open(&self.locked.state().join(OWN))?.is_none() {
             return Ok(());
@@ -936,13 +979,18 @@ impl<'a> Run<'a> {
         let narrowed = own.narrow(RECORD);
         narrowed.map_err(|error| said(&own.path().join(RECORD), error))?;
         let names = names(own)?;
+        let is_usable = matches!(look(own, RECORD)?, Found::File(seen)
+            if rules::read_record(&seen.bytes, self.file).is_ok());
         for file in [RECORD, QUESTION] {
-            let is_there = names.iter().any(|name| name == file);
+            let is_there = match file {
+                RECORD => is_usable,
+                _ => names.iter().any(|name| name == file),
+            };
             for name in names.iter().filter(|name| is_left(name, file)) {
                 if !is_there {
                     let is_kept = file == RECORD && !is_adoption;
                     if is_kept && let Found::File(seen) = look(own, name)? {
-                        self.keep("record-", &seen)?;
+                        self.keep("record-", &seen, &|_| true)?;
                     }
                     continue;
                 }
