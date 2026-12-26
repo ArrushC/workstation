@@ -4,11 +4,13 @@
 //!
 //! That is so on the file systems of `UNDERSTOOD`. **On another,** no file's content is read and
 //! nothing is written, made or removed: every directory and file is asked through its own open
-//! descriptor, before that. This is no promise to leave such a file system alone. To ask it, the
-//! path is resolved, looked at and opened, and the kind and the attributes are read: each of these
-//! can mount what is mounted on demand, and reach a server. What is made by its path (the state
-//! directory and the lock file in it, `~/.claude`) is made after a look at where it would be, and
-//! a file system that is mounted between the two is seen only afterwards.
+//! descriptor, before that. (Not so the repository's two layers, which are read wherever the
+//! checkout is.) This is no promise to leave such a file system alone. To ask it, the path is
+//! resolved, looked at and opened, and the kind and the attributes are read: each of these can
+//! mount what is mounted on demand, and reach a server. What is made by its path (the state
+//! directory, the lock file and `ws`'s two directories in it, `~/.claude`) is made after a look
+//! at where it would be, and a file system that is mounted between the two is seen only
+//! afterwards.
 //!
 //! **What is not looked for.** `trusted.*`, which only root is shown, and what else the system
 //! keeps in `security.*`, such as a hash of its own: a file that replaces another has what the
@@ -33,7 +35,8 @@ pub type Me = libc::uid_t;
 pub type Access = Option<String>;
 
 impl Seen {
-    /// (Encryption is a file system's own affair here, and a new file's as the old one's.)
+    /// (Encryption is a file system's own affair here, and it is not asked. A new file is as its
+    /// directory is: a copy of an encrypted file in another directory may not be encrypted.)
     pub fn is_encrypted(&self) -> bool {
         false
     }
@@ -198,7 +201,9 @@ const LABEL: &CStr = match cfg!(test) {
 /// With a policy loaded the kernel itself answers for every file, on every file system: that
 /// there is no label then, or one that is none, is not the end of the matter but an error.
 pub fn access(open: &File) -> io::Result<Access> {
-    match kept_of_label(&attribute(open, LABEL)?) {
+    // (Without the error's number: it is not the file that cannot be read.)
+    let failed = |error| io::Error::other(format!("its SELinux label cannot be read: {error}"));
+    match kept_of_label(&attribute(open, LABEL).map_err(failed)?) {
         None if goes_by_labels() => Err(io::Error::other(
             "its SELinux label cannot be read, and SELinux is on, or it cannot be told whether",
         )),
@@ -213,8 +218,11 @@ fn goes_by_labels() -> bool {
     if let Some(is_on) = tests::IS_ON.get() {
         return is_on;
     }
-    let systems = std::fs::read_to_string("/proc/filesystems");
-    let own = std::fs::read("/proc/self/attr/current");
+    let proc = Path::new("/proc");
+    #[cfg(test)]
+    let proc = &tests::PROC.with_borrow(|given| given.clone().unwrap_or(proc.into()));
+    let systems = std::fs::read_to_string(proc.join("filesystems"));
+    let own = std::fs::read(proc.join("self/attr/current"));
     has_policy(systems.ok().as_deref(), own.ok().as_deref())
 }
 

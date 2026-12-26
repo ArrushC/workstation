@@ -457,7 +457,7 @@ impl<'a> Run<'a> {
         #[cfg(windows)]
         if was.is_encrypted() {
             self.is_encrypted.set(true);
-            self.places_are_encrypted()?;
+            self.places_are_encrypted("it")?;
         }
         self.enter(is_adoption)?;
         let own = self.own.get();
@@ -482,14 +482,14 @@ impl<'a> Run<'a> {
     /// keep anything makes nothing. A directory that is encrypted does nothing for one that was in
     /// it before. (That each file is, is seen of the file itself: `Folder::encrypted`.)
     #[cfg(windows)]
-    fn places_are_encrypted(&self) -> Result<(), Why> {
+    fn places_are_encrypted(&self, what: &str) -> Result<(), Why> {
         let state = self.locked.state();
         let (own, copies) = (state.join(OWN), state.join(OWN).join(COPIES));
         let into = match own.symlink_metadata() {
             Err(error) if is_absent(&error) => state,
             _ => &own,
         };
-        are_encrypted("it", &[into, &copies])
+        are_encrypted(what, &[into, &copies])
     }
 
     /// The same of the record, which can be encrypted when the settings are not: before anything
@@ -527,8 +527,14 @@ impl<'a> Run<'a> {
         #[cfg(windows)]
         if is_replaced || basis.is_unusable {
             self.record_stays_encrypted(&basis.record, basis.is_unusable)?;
-            if is_replaced && was.is_encrypted() {
-                are_encrypted("it", self.file.parent().as_slice())?;
+            if is_replaced {
+                let will_be = are_encrypted("it", self.file.parent().as_slice());
+                if was.is_encrypted() {
+                    will_be?;
+                } else if will_be.is_ok() {
+                    self.is_encrypted.set(true);
+                    self.places_are_encrypted("its directory")?;
+                }
             }
         }
         let mut copy = None;
@@ -570,7 +576,10 @@ impl<'a> Run<'a> {
         }
         // The settings are done. Where they were replaced, what fails from here on leaves the
         // pending step to the next run, which sees by them that it was carried out.
-        let is_same = |_| is_replaced || self.are_still(was);
+        let is_same = |_| match is_replaced {
+            true => self.are_kept_as_they_are(),
+            false => self.are_still(was),
+        };
         // (Rules that were to go are gone by now, whatever the record says.)
         let is_dropped = plan.decided == Some(Decision::Drop);
         let is_recorded = match self.record(basis, &entries, None, &is_same) {
@@ -580,8 +589,9 @@ impl<'a> Run<'a> {
             Ok(false) => {
                 self.note(
                     "the record of whose permission rule is whose is gone, or not the one that \
-                     this merge wrote. Nothing is done to that: what this merge did may not be in \
-                     it, and then rules that you have decided to keep are asked about again"
+                     this merge wrote, or the settings were encrypted since. Nothing is done to \
+                     that: what this merge did may not be in it, and then rules that you have \
+                     decided to keep are asked about again"
                         .into(),
                 );
                 false
@@ -716,11 +726,11 @@ impl<'a> Run<'a> {
     }
 
     /// Whether the settings are still that file, with that in it, and in the clear only if they
-    /// were (or still nothing). (Their mode may be another by now.) It is asked before anything
-    /// is written that has something of them in it, so that nothing is kept in the clear from the
-    /// moment that they are not. What is open: that they are encrypted between this look and the
-    /// step behind it, and what was in place by then, which stays as it is until a run writes
-    /// it anew; a copy is not.
+    /// were (or still nothing). (Their mode may be another by now.) This, or once they are
+    /// replaced `are_kept_as_they_are`, is asked before anything is written that has something of
+    /// them in it, so that nothing is kept in the clear from the moment that they are not. What
+    /// is open: that they are encrypted between this look and the step behind it, and what was in
+    /// place by then, which stays as it is until a run writes it anew; a copy is not.
     fn are_still(&self, was: &Found) -> bool {
         let now = self.claude.as_ref().map(|claude| claude.look(NAME, MOST));
         match (was, now) {
@@ -731,6 +741,12 @@ impl<'a> Run<'a> {
             (Found::Nothing, None | Some(Ok(Found::Nothing))) => true,
             _ => false,
         }
+    }
+
+    /// Whether what is there now, whoever wrote it, is encrypted only if what this run keeps is.
+    fn are_kept_as_they_are(&self) -> bool {
+        let now = self.claude.as_ref().map(|claude| claude.look(NAME, MOST));
+        self.is_encrypted.get() || matches!(now, Some(Ok(now)) if !now.is_encrypted())
     }
 
     /// The record as it is from now on. `false`: the one on the disk is not the one this run
@@ -1004,9 +1020,18 @@ impl<'a> Run<'a> {
             };
             for name in names.iter().filter(|name| is_left(name, file)) {
                 if !is_there {
-                    let is_kept = file == RECORD && !is_adoption;
-                    if is_kept && let Found::File(seen) = look(own, name)? {
-                        self.keep("record-", &seen, &|_| true)?;
+                    if file == RECORD && !is_adoption {
+                        let left = look(own, name)?;
+                        #[cfg(windows)]
+                        self.record_stays_encrypted(&left, true)?;
+                        if let Found::File(seen) = &left {
+                            let copy = self.keep("record-", seen, &|_| true)?;
+                            self.note(format!(
+                                "a run that was stopped left a record of whose permission rule is \
+                                 whose. ws does not go by it; a copy of it is {}",
+                                copy.display()
+                            ));
+                        }
                     }
                     continue;
                 }
@@ -1071,9 +1096,15 @@ impl<'a> Run<'a> {
 /// The directory, if anything has its name.
 fn open(path: &Path) -> Result<Option<Folder>, String> {
     match path.symlink_metadata() {
-        Err(error) if is_absent(&error) => Ok(None),
+        Err(error) if is_nowhere(&error) => Ok(None),
         _ => Folder::open(path).map(Some),
     }
+}
+
+/// Nothing has the path, or not even the directory that it would be in is there, which Windows
+/// tells apart (3). That a network is not there is another matter.
+fn is_nowhere(error: &io::Error) -> bool {
+    is_absent(error) || cfg!(windows) && error.raw_os_error() == Some(3)
 }
 
 /// An error if one of these directories is there, and what is made of the file `what`, which is
@@ -1099,8 +1130,7 @@ fn is_plain(path: &Path) -> bool {
     const ENCRYPTED: u32 = 0x4000;
     match path.symlink_metadata() {
         Ok(meta) => meta.file_attributes() & ENCRYPTED == 0,
-        // (3: the directory it would be in is not there. That a network is not is another.)
-        Err(error) => !is_absent(&error) && error.raw_os_error() != Some(3),
+        Err(error) => !is_nowhere(&error),
     }
 }
 
