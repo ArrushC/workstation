@@ -555,6 +555,190 @@ fn nothing_is_asked_in_the_clear_of_settings_that_were_encrypted_meanwhile() {
     }
 }
 
+/// They were replaced, and are encrypted then, while the record in the clear still says that they
+/// are about to be. Nothing more is written about them in the clear; a later run, with everything
+/// encrypted, finds the step that was carried out.
+#[cfg(windows)]
+#[test]
+fn nothing_is_written_in_the_clear_of_new_settings_that_were_encrypted() {
+    // Before which file, for which time: the record is written before the settings and after.
+    for (at, nth) in [(RECORD, 2), (QUESTION, 1)] {
+        for stage in [Stage::Made, Stage::Written, Stage::Looked] {
+            let case = format!("{at} {stage:?}");
+            let host = Host::merged();
+            host.repository("ABX");
+            host.edit("ours ", "mine ");
+            let question = std::fs::read(host.own(QUESTION)).unwrap();
+            let met = Cell::new(0);
+            let steps = other(|name, now| {
+                if (name, now) == (at, Some(stage)) {
+                    met.set(met.get() + 1);
+                    if met.get() == nth {
+                        encrypt(&host.settings());
+                    }
+                }
+            });
+            let merged = host.run_with(None, &steps);
+            let merged = merged.unwrap_or_else(|why| panic!("{case}: {why}"));
+            assert!(met.get() >= nth, "{case}: it did not come to that");
+            assert!(merged.written && is_encrypted(&host.settings()), "{case}");
+            assert_eq!(host.record().pending.is_some(), at == RECORD, "{case}");
+            assert_eq!(
+                merged
+                    .notes
+                    .iter()
+                    .any(|note| note.contains("encrypted since")),
+                at == RECORD,
+                "{case}: {:?}",
+                merged.notes
+            );
+            assert!(merged.question.is_err(), "{case}");
+            assert!(std::fs::read(host.own(QUESTION)).unwrap() == question);
+            is_refused_for(&host, &host.places.state.join("claude-settings"));
+            encrypt_all(&host);
+            assert!(!host.run().written, "{case}");
+            assert!(host.record().pending.is_none(), "{case}");
+            for name in [RECORD, QUESTION] {
+                assert!(is_encrypted(&host.own(name)), "{case}: {name}");
+            }
+        }
+    }
+}
+
+/// They are encrypted when the record says that they are about to be replaced. They stay. What the
+/// record says can be taken back only where that is not in the clear, and if not, that is told.
+#[cfg(windows)]
+#[test]
+fn settings_that_are_encrypted_before_their_replacement_stay() {
+    for stage in [Stage::Made, Stage::Written] {
+        for is_ready in [false, true] {
+            let case = format!("{stage:?} {is_ready}");
+            let host = Host::merged();
+            host.edit("ours ", "mine ");
+            if is_ready {
+                for path in [
+                    host.claude(),
+                    host.places.state.join("claude-settings"),
+                    host.own(COPIES),
+                ] {
+                    encrypt(&path);
+                }
+            }
+            let (text, is_done) = (host.text(), Cell::new(false));
+            let steps = other(|name, now| {
+                if (name, now) == (NAME, Some(stage)) && !is_done.replace(true) {
+                    encrypt(&host.settings());
+                }
+            });
+            let ended = host.run_with(None, &steps);
+            assert!(is_done.get(), "{case}: it did not come to that");
+            assert!(is_encrypted(&host.settings()), "{case}");
+            if is_ready {
+                let merged = ended.unwrap_or_else(|why| panic!("{case}: {why}"));
+                assert!(merged.written && host.text() != text, "{case}");
+                assert!(is_encrypted(&host.own(RECORD)), "{case}");
+                assert!(host.record().pending.is_none(), "{case}");
+                continue;
+            }
+            let failure = ended.err().expect(&case);
+            assert_eq!(failure.settings, Fate::AsTheyWere, "{case}");
+            assert!(failure.to_string().contains("is encrypted"), "{failure}");
+            assert!(host.text() == text, "{case}");
+            assert!(host.record().pending.is_some(), "{case}");
+            let is_told = |note: &String| note.contains("may not have been taken back");
+            assert!(failure.notes.iter().any(is_told), "{:?}", failure.notes);
+        }
+    }
+}
+
+/// `~/.claude` is encrypted, and the settings are not, or there are none yet: those that `ws`
+/// writes there will be. What it keeps has to be from the first time on, not from the second.
+#[cfg(windows)]
+#[test]
+fn settings_that_will_be_encrypted_are_not_kept_in_the_clear() {
+    for has_settings in [false, true] {
+        let host = Host::new();
+        if has_settings {
+            host.person("A");
+        } else {
+            std::fs::create_dir(host.claude()).unwrap();
+        }
+        encrypt(&host.claude());
+        is_refused_for(&host, &host.places.state);
+        assert!(!host.own("").exists());
+        encrypt(&host.places.state);
+        let merged = host.run();
+        assert!(merged.written && is_encrypted(&host.settings()));
+        for path in [host.own(RECORD), host.own(QUESTION)] {
+            assert!(is_encrypted(&path), "{}", path.display());
+        }
+        assert_eq!(merged.copy.is_some(), has_settings);
+        assert!(merged.copy.is_none_or(|copy| is_encrypted(&copy)));
+        host.edit("ours ", "mine ");
+        assert!(host.run().written);
+    }
+    // Where nothing is to be replaced, nothing becomes encrypted, and that is no reason.
+    let host = Host::merged();
+    encrypt(&host.claude());
+    assert!(!host.run().written);
+    host.edit("ours ", "mine ");
+    std::fs::write(host.settings(), host.text()).unwrap();
+    is_refused_for(&host, &host.places.state.join("claude-settings"));
+}
+
+/// An adoption keeps a copy of the settings and one of the record. Neither is made in the clear of
+/// what is encrypted, or was meanwhile.
+#[cfg(windows)]
+#[test]
+fn an_adoption_keeps_nothing_in_the_clear() {
+    const KINDS: [&str; 2] = ["adoption-", "adoption-record-"];
+    for what in ["the settings", "the record", "the settings, meanwhile"] {
+        for is_ready in [false, true] {
+            let case = format!("{what} {is_ready}");
+            let host = Host::merged();
+            let about = state(&host.run());
+            let own = host.places.state.join("claude-settings");
+            match what {
+                "the settings" => encrypt(&host.settings()),
+                "the record" => {
+                    encrypt(&own);
+                    encrypt(&host.own(RECORD));
+                }
+                _ => {}
+            }
+            if is_ready {
+                encrypt(&own);
+                encrypt(&host.own(COPIES));
+            }
+            let (text, before) = (host.text(), host.entry());
+            let is_done = Cell::new(what != "the settings, meanwhile");
+            let steps = other(|name, now| {
+                let is_copy = name.starts_with("adoption-") && now == Some(Stage::Made);
+                if is_copy && !is_done.replace(true) {
+                    encrypt(&host.settings());
+                }
+            });
+            let ended = host.run_with(Some((Decision::Adopt, &about)), &steps);
+            assert!(is_done.get() && host.text() == text, "{case}");
+            if is_ready {
+                let merged = ended.unwrap_or_else(|why| panic!("{case}: {why}"));
+                assert_eq!(merged.applied, Some(true), "{case}");
+                assert!(is_encrypted(&host.own(RECORD)), "{case}");
+                for kind in KINDS {
+                    let copies = host.copies(kind);
+                    assert_eq!(copies.len(), 1, "{case}: {kind}");
+                    assert!(is_encrypted(&host.own(COPIES).join(&copies[0])), "{case}");
+                }
+            } else {
+                let failure = ended.err().expect(&case);
+                assert!(failure.to_string().contains("is encrypted"), "{failure}");
+                assert!(KINDS.iter().all(|kind| host.copies(kind).is_empty()));
+                assert_eq!(host.entry(), before, "{case}");
+            }
+        }
+    }
+}
+
 /// A directory that is encrypted now can have a copy in it from before. It has the right bytes,
 /// and is not what is asked for.
 #[cfg(windows)]

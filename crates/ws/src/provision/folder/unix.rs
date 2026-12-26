@@ -406,7 +406,8 @@ pub fn remove(folder: &Folder, name: &OsStr) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
 
     use super::super::{Put, Stage};
     use super::*;
@@ -418,6 +419,8 @@ mod tests {
         /// that only a test gives a file, so what this host has does not count, unless a test
         /// asks for that (`None`).
         pub static IS_ON: Cell<Option<bool>> = const { Cell::new(Some(false)) };
+        /// Where a test has put the kernel's answers, if not in `/proc`.
+        pub static PROC: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
 
     /// `does` with SELinux on or off, or as it is on this host.
@@ -443,6 +446,58 @@ mod tests {
         );
         assert!(!goes_by_labels());
         drop(file);
+        assert!(scratch.remove().complete());
+    }
+
+    /// The same question, to its end, where the kernel answers otherwise: its two files are the
+    /// test's own. A file without a label is an error exactly where labels count.
+    #[test]
+    fn what_the_kernel_says_of_selinux_is_gone_by() {
+        let with = "nodev\tproc\nnodev\tselinuxfs\n\text4\n";
+        let cases = [
+            (Some(with), Some("system_u:system_r:init_t:s0\0"), true),
+            (Some(with), Some("kernel\0"), false),
+            (Some("nodev\tproc\n\text4\n"), None, false),
+            (Some(with), None, true),
+            (None, Some("system_u:system_r:init_t:s0\0"), true),
+            (None, None, true),
+        ];
+        for (systems, own, is_on) in cases {
+            let scratch = OwnedDir::make("ws-folder-proc-").unwrap();
+            let at = |name| scratch.path().join(name);
+            std::fs::create_dir_all(at("self/attr")).unwrap();
+            for (name, text) in [("filesystems", systems), ("self/attr/current", own)] {
+                if let Some(text) = text {
+                    std::fs::write(at(name), text).unwrap();
+                }
+            }
+            let file = File::create(at("file")).unwrap();
+            PROC.set(Some(scratch.path().to_owned()));
+            let answer = with_selinux(None, || access(&file));
+            PROC.set(None);
+            match answer {
+                Ok(label) => assert!(!is_on && label.is_none(), "{systems:?} {own:?}"),
+                Err(why) => assert!(is_on && why.to_string().contains("SELinux label"), "{why}"),
+            }
+            drop(file);
+            assert!(scratch.remove().complete());
+        }
+    }
+
+    /// An error at the label's question is told as one: not as if the file could not be read, for
+    /// which a person would look at its owner and its mode. (A descriptor that is for a path
+    /// alone answers no question about attributes.)
+    #[test]
+    fn a_label_that_cannot_be_asked_for_is_named() {
+        let scratch = OwnedDir::make("ws-folder-path-").unwrap();
+        let path = scratch.path().join("file");
+        std::fs::write(&path, "").unwrap();
+        let mut open = std::fs::OpenOptions::new();
+        let file = open.read(true).custom_flags(libc::O_PATH).open(&path);
+        let why = access(&file.unwrap()).unwrap_err();
+        assert!(why.to_string().contains("SELinux label"), "{why}");
+        // (With a number the message of a merge would guess at the reason: `settings`.)
+        assert_eq!(why.raw_os_error(), None);
         assert!(scratch.remove().complete());
     }
 

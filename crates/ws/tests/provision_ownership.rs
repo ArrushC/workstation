@@ -446,6 +446,11 @@ fn a_record_beside_a_damaged_one_is_kept_and_not_gone_by() {
         assert!(is_kept(&host) && seen.get() > 0, "{damaged}");
         // By the good one B would have gone. Without a record it is asked about.
         assert_eq!(waits(&merged).as_deref(), Some("BX"), "{damaged}");
+        // That there was one, and where the copy of it is, is told once.
+        let copies = host.copies("record-");
+        let good_one = copies.iter().find(|name| host.copy(name) == good).unwrap();
+        let told = merged.notes.iter().filter(|note| note.contains(good_one));
+        assert_eq!(told.count(), 1, "{damaged}: {:?}", merged.notes);
         // The damaged one is kept too, and the next run clears what was left.
         let kept = host.copies("record-");
         assert_eq!(kept.len(), 2, "{damaged}");
