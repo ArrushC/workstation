@@ -71,6 +71,8 @@ def settle(R, L, entry, decision=None):
         ours = (NONE if "adopt-instead" in FAULTS else ours) | (frozenset(rules) & frozenset(live))
     extra = [x for x in live if x not in rules]
     unclear = frozenset(x for x in extra if x not in ours and (x in seen or not settled))
+    if decision == ADOPT:                                   # (since 2026-12-23) about the record alone: no list is changed
+        return L, Entry(ours & frozenset(live), seen | frozenset(rules), settled), unclear
     if unclear and decision not in (KEEP, DROP):
         left = ours if "stale-ours" in FAULTS else ours & frozenset(live)
         return L, Entry(left, seen | frozenset(rules), settled), unclear
@@ -110,7 +112,7 @@ class World:
         self.record, self.trace, self.salts = None, False, 0
         self.ever = {name: set(R[name] or ()) for name in LISTS}
         self.gap = {}                                       # misreadings that a residual case allows
-        self.last = {name: set() for name in LISTS}         # what the file had when a run last finished
+        self.last = {name: set() for name in LISTS}         # what the file had when a run last finished, and what runs wrote since
         self.older = False                                  # an older record was put back, and no run has finished since
         self.declared = {}                                  # what a person has said by a decision
         self.shown = {}                                     # state -> what a person was shown with it
@@ -225,6 +227,8 @@ class World:
         look. swapped: the directory is replaced. older: a record put back between the first and the last write."""
         self.snap()
         had, trace = self.record, self.trace
+        if decision == ADOPT:
+            return self.adopt(about, list(edits))
         if had is None:
             self.salts += 1
             salt, entries = self.salts, begin(self.R, trace)
@@ -277,6 +281,8 @@ class World:
                         self.breaches.append("a rule of the person's is removed")
             self.truth = self.outcome(lists, apply, reach, True)
             self.L = copy.deepcopy(lists)
+            for n in LISTS:
+                self.last[n] |= set(lists[n] or ())
             if stop == 2:
                 self.judge("a stop after the settings", self.now(), why)
                 return Result("stopped", {}, None)
@@ -305,6 +311,37 @@ class World:
         self.last, self.older = {n: set(self.L[n] or ()) for n in LISTS}, False
         shown = self.show(salt, new)
         return Result("not applied" if decision and not valid else "waits" if waits else "done", waits, shown)
+
+    def adopt(self, about, edits):
+        """An adoption (since 2026-12-23): one write, of the record. With another state or no record: nothing."""
+        if self.record is None:
+            return Result("not applied", {}, None)
+        salt = self.record[0]
+        for _ in range(3):
+            entries = counts(self.record, self.digest())    # each time: nothing was written yet
+            if "unbound" not in FAULTS and state(salt, self.R, self.L, entries) != about:
+                return Result("not applied", {}, self.show(salt, entries))
+            reach = self.reach(ADOPT, entries)
+            if reach - set().union(*self.shown.get(about, ((), ()))):
+                self.breaches.append("a decision reaches a rule the person was not shown")
+            left = {n: settle(self.R[n], self.L[n], entries[n], ADOPT) for n in LISTS}
+            if edits:
+                before = self.digest()
+                self.edit(*edits.pop(0))
+                self.judge("an edit during a run", self.now(), self.by_person)
+                if self.digest() != before:
+                    continue
+            new = {n: left[n][1] for n in LISTS}
+            self.truth = self.outcome(self.L, ADOPT, reach, True)
+            self.record = (salt, new, None)
+            self.judge("a finished adoption", new, lambda *_: None)
+            for n in LISTS:
+                if not new[n].ours | new[n].seen <= self.ever[n]:
+                    self.breaches.append("the record holds a rule that is only the person's")
+            self.last, self.older = {n: set(self.L[n] or ()) for n in LISTS}, False
+            waits = {n: set(left[n][2]) for n in LISTS if left[n][2]}
+            return Result("waits" if waits else "done", waits, self.show(salt, new))
+        return Result("changing", {}, None)
 
     def reach(self, decision, entries):
         if decision == ADOPT:
@@ -556,6 +593,20 @@ def residual_1_ours_deleted_and_written_again():
     w.person("allow", "add", "X")
     w.repository("allow", "Y")
     return w.run().end == "done" and w.L["allow"] == ["Y"] and w.gaps[AGAIN] == 1
+
+
+@case()
+def residual_1_after_two_stopped_runs():
+    w = world("Y", "Y")
+    w.run()
+    w.repository("allow", "YX")
+    w.run(stop=2)
+    w.repository("allow", "YXZ")
+    w.run(stop=2)                                           # it found that X is ours
+    w.person("allow", "delete", "X")
+    w.person("allow", "add", "X")                           # and no finished run has seen it gone
+    w.repository("allow", "YZ")
+    return w.run().end == "done" and w.L["allow"] == ["Y", "Z"] and w.gaps[AGAIN] == 1
 
 
 @case()

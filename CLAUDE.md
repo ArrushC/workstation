@@ -85,6 +85,13 @@
   environment, the world's directories) in a way that could start a real host program or
   interpreter. Show an absence with a recorded tripwire or by checking `PATH`, never by running
   without the world.
+- **Searches stay in named local directories** (the owner's rule, 2026-12-23, after an `fd … /` for a
+  crate's source set off a corporate NFS automount; phase 3 evidence, "Incident: a search from the
+  root of the file system reached a network mount"): a search or any walk over files names a local
+  directory that the task needs (a worktree, the scratch directory, a named tool's own directory).
+  Never `/`, a whole home directory, `/mnt`, a network share, or a link into an unknown place.
+  `--exclude` and `--one-file-system` are no substitute. A place that is not known, or access
+  outside these bounds: stop and report. This holds for every delegated agent and reviewer.
 - **Real `$HOME`:** agents never run `mise dot apply`, `wsa` or a bulk `mise bootstrap` against the
   real `$HOME` or host. Render into a scratch `$HOME` (`docs/claude/verification.md`) and hand real
   applies and sudo steps to the user.

@@ -1,0 +1,736 @@
+//! What `folder` asks of a Unix system: everything relative to the held descriptor, no link
+//! followed. Who may read a file is its owner and its mode, the entries for others in its access
+//! list, which count only as far as the mode lets them, and with SELinux its label.
+//!
+//! That is so on the file systems of `UNDERSTOOD`, and nothing is read or made on another.
+//!
+//! **What is not looked for.** `trusted.*`, which only root is shown, and what else the system
+//! keeps in `security.*`, such as a hash of its own: a file that replaces another has what the
+//! system gives it.
+
+use std::ffi::{CStr, OsStr, OsString, c_void};
+use std::fs::{File, Metadata};
+use std::io;
+use std::mem::MaybeUninit;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
+
+use super::{Extra, Folder, Found, LINKED, NOT_ORDINARY, SOMEONE_ELSES, Seen, above, is_absent};
+use crate::core::fs;
+use crate::core::owned::{self, Identity, unix_walk as walk};
+
+/// The user everything here must belong to.
+pub type Me = libc::uid_t;
+/// The SELinux label, as far as it says who may use the file. `None`: it has none, and nothing
+/// goes by one (`goes_by_labels`).
+pub type Access = Option<String>;
+
+impl Seen {
+    /// (Encryption is a file system's own affair here, and a new file's as the old one's.)
+    pub fn is_encrypted(&self) -> bool {
+        false
+    }
+}
+
+pub fn me() -> io::Result<Me> {
+    // SAFETY: `geteuid` cannot fail.
+    Ok(unsafe { libc::geteuid() })
+}
+
+/// The local file systems on which a file's mode, its POSIX access list and its label are all
+/// that says who may use it, by their numbers (`statfs`): ext2 to ext4, XFS, Btrfs, F2FS, tmpfs,
+/// and overlayfs, which has what the ones below it have.
+const UNDERSTOOD: [u32; 6] = [
+    0xEF53,
+    0x5846_5342,
+    0x9123_683E,
+    0xF2F5_2010,
+    0x0102_1994,
+    0x794C_7630,
+];
+
+/// An error unless everything that can say who may use the open file or directory is looked at
+/// here. On NFS it is not: its lists of version 4 are of another kind, and a server can have
+/// rules that it does not show. Nor is it on SMB, or behind a program (FUSE).
+pub fn is_understood(open: &impl AsRawFd) -> io::Result<()> {
+    let (kind, names) = (kind(open)?, names_of_attributes(open)?);
+    #[cfg(test)]
+    let (kind, names) = tests::pretended(open).unwrap_or((kind, names));
+    if UNDERSTOOD.contains(&kind) && !has_another_list(&names) {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "it is on a file system (of the kind {kind:#x}) that can have access rules which ws does \
+         not know, so that nothing is done there"
+    )))
+}
+
+fn kind(open: &impl AsRawFd) -> io::Result<u32> {
+    let mut about = MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: a descriptor held open, and a buffer for the answer.
+    if unsafe { libc::fstatfs(open.as_raw_fd(), about.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call has filled it.
+    Ok(unsafe { about.assume_init() }.f_type as u32)
+}
+
+/// Whether there is a list of the system's beside the two of POSIX (`system.nfs4_acl`, say, which
+/// overlayfs shows of a file that is on NFS below it).
+fn has_another_list(names: &[u8]) -> bool {
+    let posix = [&b"system.posix_acl_access"[..], b"system.posix_acl_default"];
+    let mut names = names.split(|byte| *byte == 0);
+    names.any(|name| name.starts_with(b"system.") && !posix.contains(&name))
+}
+
+pub fn make_private(path: &Path, _: &Me) -> io::Result<()> {
+    // (Its name is in the directory above it.)
+    let above = File::open(above(path))?;
+    is_understood(&above)?;
+    fs::make_private(path)?;
+    above.sync_all()
+}
+
+pub fn is_mine(folder: &Folder) -> io::Result<bool> {
+    Ok(walk::stat(&folder.held.dir)?.st_uid == folder.me)
+}
+
+/// The directory given to the user alone.
+pub fn keep_private(folder: &Folder) -> io::Result<()> {
+    give(folder, &File::from(folder.held.dir.try_clone()?), 0o700)
+}
+
+/// The ordinary file `name` given to the user alone, if it is not.
+pub fn narrow(folder: &Folder, name: &OsStr) -> io::Result<()> {
+    let file = match open(folder, name)? {
+        Ok(file) => file,
+        Err(Found::Other(SOMEONE_ELSES)) => return Err(io::Error::other(SOMEONE_ELSES)),
+        Err(_) => return Ok(()),
+    };
+    if mode(&file.metadata()?) & 0o077 == 0 {
+        return Ok(());
+    }
+    if has_other_names(&file)? {
+        return Err(io::Error::other(LINKED));
+    }
+    give(folder, &file, 0o600)?;
+    file.sync_all()
+}
+
+pub fn has_other_names(open: &File) -> io::Result<bool> {
+    Ok(open.metadata()?.nlink() > 1)
+}
+
+/// The open file given `mode`, if it has another.
+pub fn give(folder: &Folder, open: &File, mode: u32) -> io::Result<()> {
+    let has_it = || {
+        let lacks = lacks(folder, &read(open)?, &Found::Nothing, mode);
+        Ok::<_, io::Error>(lacks.is_none())
+    };
+    if !has_it()? {
+        dress(folder, open, &Found::Nothing, mode)?;
+        if !has_it()? {
+            return Err(io::Error::other("it cannot be given its mode"));
+        }
+    }
+    Ok(())
+}
+
+/// To read, without waiting for a pipe's other end or taking a terminal.
+const READ: libc::c_int = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY;
+
+/// The ordinary file `name`, opened to be read, or what is there instead.
+pub fn open(folder: &Folder, name: &OsStr) -> io::Result<Result<File, Found>> {
+    let dir = &folder.held.dir;
+    let is_someone_elses = || walk::stat_at(dir, name).is_ok_and(|at| at.st_uid != folder.me);
+    let file = match walk::open_at(Some(dir), name, READ) {
+        Ok(file) => File::from(file),
+        Err(error) => {
+            return match error.raw_os_error() {
+                Some(libc::ENOENT) => Ok(Err(Found::Nothing)),
+                Some(libc::ELOOP) => Ok(Err(Found::Link)),
+                // (A socket, or a device that is not there.)
+                Some(libc::ENXIO) => Ok(Err(Found::Other(NOT_ORDINARY))),
+                // (Whose it is can be asked of what cannot be read.)
+                Some(libc::EACCES) if is_someone_elses() => Ok(Err(Found::Other(SOMEONE_ELSES))),
+                _ => Err(error),
+            };
+        }
+    };
+    let meta = file.metadata()?;
+    Ok(if !meta.is_file() {
+        Err(Found::Other(NOT_ORDINARY))
+    } else if meta.uid() != folder.me {
+        Err(Found::Other(SOMEONE_ELSES))
+    } else {
+        // (A file can be mounted from another file system than its directory's.)
+        is_understood(&file)?;
+        Ok(file)
+    })
+}
+
+pub fn mode(meta: &Metadata) -> u32 {
+    meta.mode() & 0o7777
+}
+
+/// Where the label is. (In this crate's own tests an attribute that anybody may write.)
+const LABEL: &CStr = match cfg!(test) {
+    true => c"user.label",
+    false => c"security.selinux",
+};
+
+/// With a policy loaded the kernel itself answers for every file, on every file system: that
+/// there is no label then, or one that is none, is not the end of the matter but an error.
+pub fn access(open: &File) -> io::Result<Access> {
+    match kept_of_label(&attribute(open, LABEL)?) {
+        None if goes_by_labels() => Err(io::Error::other(
+            "its SELinux label cannot be read, and SELinux is on, or it cannot be told whether",
+        )),
+        label => Ok(label),
+    }
+}
+
+/// Whether SELinux has a policy here. Whether that is enforced makes no difference: where it is
+/// not today, it can be tomorrow, with the labels that the files have by then.
+fn goes_by_labels() -> bool {
+    #[cfg(test)]
+    if let Some(is_on) = tests::IS_ON.get() {
+        return is_on;
+    }
+    let systems = std::fs::read_to_string("/proc/filesystems");
+    let own = std::fs::read("/proc/self/attr/current");
+    has_policy(systems.ok().as_deref(), own.ok().as_deref())
+}
+
+/// By the kernel's file systems and this process's own label. There is no policy where the
+/// kernel does not have SELinux's own file system (it was built without it, or that was switched
+/// off), or where that label is `kernel`, which it is only as long as none was loaded. Everything
+/// else counts as one, and so does what cannot be read.
+fn has_policy(systems: Option<&str>, own: Option<&[u8]>) -> bool {
+    let is_listed = |name| {
+        let mut lines = systems.unwrap_or_default().lines();
+        lines.any(|line| line.split_whitespace().last() == Some(name))
+    };
+    // (A list without the very one that it was read from is none.)
+    let is_off = is_listed("proc") && !is_listed("selinuxfs");
+    !is_off && !matches!(own, Some(b"kernel" | b"kernel\0" | b"kernel\n"))
+}
+
+/// Of `user:role:type:level` the type and the level. The first two say who made the file, and
+/// differ between a shell and a service of the same person's.
+fn kept_of_label(label: &[u8]) -> Access {
+    let label = String::from_utf8_lossy(label);
+    let kept = label.trim_end_matches('\0').splitn(3, ':').nth(2);
+    kept.map(str::to_owned)
+}
+
+/// What a new file in the place of this one would not have. The access list comes first: with it
+/// neither a new file nor another mode will do, with an attribute alone a mode will.
+///
+/// An entry for somebody by name is an ordinary one only if the directory passes it on and it
+/// gives nothing: a new file has it again, but 0600 cuts all of them to no rights.
+pub fn extra(folder: &Folder, open: &File, _: &Access) -> io::Result<Option<Extra>> {
+    let own = attribute(open, c"system.posix_acl_access")?;
+    let passed_on = attribute(&folder.held.dir, c"system.posix_acl_default")?;
+    let cut = entries(&own).find(|entry| entry[0] == 0x10);
+    let rights = cut.map_or(7, |entry| entry[2]);
+    let is_ordinary =
+        |entry: &[u8; 8]| entry[2] & rights == 0 && by_name(&passed_on).any(|other| other == entry);
+    if !by_name(&own).all(is_ordinary) {
+        return Ok(Some(Extra::AccessList));
+    }
+    let names = names_of_attributes(open)?;
+    let mut names = names.split(|byte| *byte == 0);
+    let has_one = names.any(|name| name.starts_with(b"user."));
+    Ok(has_one.then_some(Extra::Attributes))
+}
+
+/// The entries of an access list: a version of four bytes, then eight for each, which are its
+/// kind, its rights, and whose it is; little-endian. (The kind 0x10 is what the others are cut to.)
+fn entries(list: &[u8]) -> impl Iterator<Item = &[u8; 8]> {
+    list.get(4..).unwrap_or_default().as_chunks().0.iter()
+}
+
+/// Those for a user (2) or a group (8) by name.
+fn by_name(list: &[u8]) -> impl Iterator<Item = &[u8; 8]> {
+    entries(list).filter(|entry| matches!(entry[0], 2 | 8))
+}
+
+/// The names of all attributes that are shown, each with a NUL behind it.
+fn names_of_attributes(open: &impl AsRawFd) -> io::Result<Vec<u8>> {
+    // SAFETY: a descriptor held open, and a buffer of the length said.
+    answer(|to, length| unsafe { libc::flistxattr(open.as_raw_fd(), to.cast(), length) })
+}
+
+/// An attribute of an open file or directory; empty where it has none of the name.
+fn attribute(open: &impl AsRawFd, name: &CStr) -> io::Result<Vec<u8>> {
+    // SAFETY: a descriptor held open, a NUL-terminated name, and a buffer of the length said.
+    answer(|to, length| unsafe { libc::fgetxattr(open.as_raw_fd(), name.as_ptr(), to, length) })
+}
+
+/// What a call writes that returns the length of it. (Linux has no list or value that is longer.)
+fn answer(call: impl FnOnce(*mut c_void, usize) -> isize) -> io::Result<Vec<u8>> {
+    let mut bytes = vec![0; 1 << 16];
+    let Ok(length) = usize::try_from(call(bytes.as_mut_ptr().cast(), bytes.len())) else {
+        let error = io::Error::last_os_error();
+        // (No such attribute, or a file system that has none.)
+        return match error.raw_os_error() {
+            Some(libc::ENODATA | libc::ENOTSUP) => Ok(Vec::new()),
+            _ => Err(error),
+        };
+    };
+    bytes.truncate(length);
+    Ok(bytes)
+}
+
+/// A new file, to be written and read again: the user's alone, whatever takes its place.
+pub fn create(folder: &Folder, name: &OsStr, _: &Found) -> io::Result<File> {
+    let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
+    walk::open_at(Some(&folder.held.dir), name, flags).map(File::from)
+}
+
+pub fn dress(_: &Folder, file: &File, _: &Found, mode: u32) -> io::Result<()> {
+    file.set_permissions(PermissionsExt::from_mode(mode))
+}
+
+/// How to see what a file has, which changes nothing.
+pub const SHOWN_BY: &str = "`ls -lZ` shows the owner, the mode and the label of a file";
+
+/// Whose an open file is, its mode, and its label.
+pub fn read(open: &File) -> io::Result<(Me, u32, Access)> {
+    let meta = open.metadata()?;
+    Ok((meta.uid(), mode(&meta), access(open)?))
+}
+
+/// What the new file has otherwise than it has to, as the end of a sentence. It is to be the
+/// user's and to have the mode asked for: a file system may keep neither, and say nothing. And it
+/// is to have the label of the one whose place it takes, but for `ws`'s own files in a private
+/// directory, which may have that directory's. (That a new file has none is known to mean that
+/// nothing goes by labels: `access`. One that the old file has from before says nothing then.)
+pub fn lacks(
+    folder: &Folder,
+    new: &(Me, u32, Access),
+    was: &Found,
+    asked: u32,
+) -> Option<&'static str> {
+    let is_labelled = match was {
+        Found::File(seen) => folder.private || new.2.is_none() || seen.access == new.2,
+        _ => true,
+    };
+    if (new.0, new.1) != (folder.me, asked) {
+        return Some("does not keep the owner and the mode it has to have");
+    }
+    (!is_labelled).then_some("has another SELinux label than the one there")
+}
+
+/// The new file put in place in one step: a rename over what is there, or a link, which nothing
+/// that is there gives way to. It is to have that name alone: a link leaves it the temporary one,
+/// and so does a rename over another name of the same file, which does nothing and succeeds.
+pub fn place(folder: &Folder, file: &File, new: &str, name: &str, over: bool) -> io::Result<()> {
+    let at = folder.held.dir.as_raw_fd();
+    let (from, to) = (walk::c(new.as_ref())?, walk::c(name.as_ref())?);
+    // SAFETY: a descriptor held open, and two NUL-terminated names.
+    let failed = unsafe {
+        if over {
+            libc::renameat(at, from.as_ptr(), at, to.as_ptr())
+        } else {
+            libc::linkat(at, from.as_ptr(), at, to.as_ptr(), 0)
+        }
+    };
+    if failed != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    discard(folder, file, new)
+}
+
+/// `file` removed, if `name` is still its name.
+pub fn discard(folder: &Folder, file: &File, name: &str) -> io::Result<()> {
+    if folder.is_there(name, owned::identity_of_open(file)?)? {
+        walk::unlink_at(&folder.held.dir, name.as_ref(), false)?;
+    }
+    Ok(())
+}
+
+pub fn flush(folder: &Folder) -> io::Result<()> {
+    File::from(folder.held.dir.try_clone()?).sync_all()
+}
+
+/// Whether another program's hold on a file is all that is wrong.
+pub fn is_held(_: &io::Error) -> bool {
+    false
+}
+
+pub fn identity(folder: &Folder, name: &OsStr) -> io::Result<Identity> {
+    walk::stat_at(&folder.held.dir, name).map(|at| walk::identity_of(&at))
+}
+
+pub fn names(folder: &Folder) -> io::Result<Vec<OsString>> {
+    walk::names(&folder.held.dir)
+}
+
+pub fn remove(folder: &Folder, name: &OsStr) -> io::Result<bool> {
+    let dir = &folder.held.dir;
+    let at = match walk::stat_at(dir, name) {
+        Err(error) if is_absent(&error) => return Ok(false),
+        at => at?,
+    };
+    let ordinary = at.st_mode & libc::S_IFMT == libc::S_IFREG;
+    if ordinary {
+        walk::unlink_at(dir, name, false)?;
+    }
+    Ok(ordinary)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::super::{Put, Stage};
+    use super::*;
+    use crate::core::owned::OwnedDir;
+    use crate::provision::transaction::{self, Places};
+
+    thread_local! {
+        /// Whether SELinux is to be on for this test; `None`: as it is.
+        pub static IS_ON: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    /// Has the kind of a file system, and the names of attributes, that a test pretends that a
+    /// file or directory has.
+    const PRETENDED: &CStr = c"user.ws-pretended";
+
+    pub fn pretended(open: &impl AsRawFd) -> Option<(u32, Vec<u8>)> {
+        let value = attribute(open, PRETENDED).unwrap();
+        let (kind, names) = value.split_first_chunk()?;
+        Some((u32::from_le_bytes(*kind), names.to_vec()))
+    }
+
+    fn pretend(path: &Path, (kind, names): (u32, &str)) {
+        let value = [&kind.to_le_bytes(), names.as_bytes()].concat();
+        give(path, PRETENDED, &value);
+    }
+
+    /// Gives a file or directory an attribute.
+    fn give(path: &Path, name: &CStr, value: &[u8]) {
+        let file = File::open(path).unwrap();
+        let (at, length) = (value.as_ptr().cast(), value.len());
+        // SAFETY: a descriptor held open, a NUL-terminated name, a value of the length said.
+        let failed = unsafe { libc::fsetxattr(file.as_raw_fd(), name.as_ptr(), at, length, 0) };
+        assert_eq!(failed, 0, "{}", io::Error::last_os_error());
+    }
+
+    const NFS: (u32, &str) = (0x6969, "system.nfs4_acl\0");
+    /// What there is to be told by: the kind alone, as where the lists are not shown; or a list
+    /// alone, as overlayfs has it of a file on NFS.
+    const UNKNOWN: [(u32, &str); 6] = [
+        NFS,
+        (0x6969, ""),
+        (0x794C_7630, "security.selinux\0system.nfs4_acl\0"),
+        (0xEF53, "system.richacl\0"),
+        (0xFE53_4D42, ""),
+        (0x6573_5546, ""),
+    ];
+    const KNOWN: [(u32, &str); 3] = [
+        (
+            0xEF53,
+            "system.posix_acl_access\0system.posix_acl_default\0",
+        ),
+        (0x5846_5342, "security.selinux\0trusted.system.other\0"),
+        (0x0102_1994, ""),
+    ];
+
+    /// Neither a directory nor a file is gone by, and no private directory is made, where not
+    /// everything is known that can say who may use it.
+    #[test]
+    fn on_a_file_system_with_other_rules_nothing_is_read_or_made() {
+        for (pretended, is_known) in UNKNOWN
+            .map(|one| (one, false))
+            .into_iter()
+            .chain(KNOWN.map(|one| (one, true)))
+        {
+            let scratch = OwnedDir::make("ws-folder-kind-").unwrap();
+            let path = scratch.path().join("directory");
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("file"), "privatenote").unwrap();
+            let folder = Folder::open(&path).unwrap_or_else(|why| panic!("{why}"));
+            pretend(&path.join("file"), pretended);
+            let refused = folder.look("file", 100).err().map(|why| why.to_string());
+            pretend(&path, pretended);
+            let refused = [
+                refused,
+                Folder::open(&path).err(),
+                Folder::open_private(&path.join("own")).err(),
+                super::super::is_understood(&path.join("not/there")).err(),
+            ];
+            for why in refused {
+                assert_eq!(why.is_none(), is_known, "{pretended:x?}: {why:?}");
+                assert!(why.is_none_or(|why| why.contains("file system")));
+            }
+            assert_eq!(path.join("own").exists(), is_known, "{pretended:x?}");
+            drop(folder);
+            assert!(scratch.remove().complete());
+        }
+    }
+
+    /// The whole merge: wherever such a file system is, nothing is made, not even the lock file,
+    /// and the settings are as they were. Without it the same merge is carried out.
+    #[test]
+    fn a_merge_makes_nothing_on_a_file_system_with_other_rules() {
+        let there = [".claude/settings.json", ".claude", "home", "state", ""];
+        for unknown in there {
+            for has_settings in [true, false] {
+                let scratch = OwnedDir::make("ws-merge-kind-").unwrap();
+                let root = scratch.path();
+                let places = Places {
+                    repo: root.join("repo"),
+                    home: root.join("home"),
+                    state: root.join("state"),
+                };
+                let layers = places.repo.join("dotfiles/claude");
+                let settings = places.home.join(".claude/settings.json");
+                std::fs::create_dir_all(&layers).unwrap();
+                std::fs::create_dir_all(&places.state).unwrap();
+                std::fs::write(layers.join("settings.seed.json"), "{}").unwrap();
+                std::fs::write(layers.join("settings.enforced.json"), "{\"a\": 1}").unwrap();
+                std::fs::create_dir_all(&places.home).unwrap();
+                if has_settings {
+                    std::fs::create_dir(places.home.join(".claude")).unwrap();
+                    std::fs::write(&settings, "{}").unwrap();
+                }
+                let at = match unknown {
+                    "home" => places.home.clone(),
+                    "state" => places.state.clone(),
+                    other => places.home.join(other),
+                };
+                let is_there = !unknown.is_empty() && at.exists();
+                if is_there {
+                    pretend(&at, NFS);
+                }
+                let answer = transaction::run(&places, None);
+                let said = answer.as_ref().err().map(ToString::to_string);
+                let case = format!("{unknown:?} {has_settings}: {said:?}");
+                // (A home with a `.claude` in it that is known is not asked: nothing is made there.)
+                let is_refused = is_there && !(unknown == "home" && has_settings);
+                assert_eq!(answer.is_err(), is_refused, "{case}");
+                if is_refused {
+                    assert!(
+                        said.is_some_and(|said| said.contains("file system")),
+                        "{case}"
+                    );
+                    let made = std::fs::read_dir(&places.state).unwrap().count();
+                    // (Only what is in the directory is seen after the lock is taken.)
+                    let is_file = unknown == ".claude/settings.json";
+                    assert_eq!(made, usize::from(is_file), "{case}");
+                    assert_eq!(settings.exists(), has_settings, "{case}");
+                }
+                if is_refused && has_settings {
+                    assert_eq!(std::fs::read(&settings).unwrap(), b"{}", "{case}");
+                }
+                drop(answer);
+                assert!(scratch.remove().complete());
+            }
+        }
+    }
+
+    /// What says that SELinux has no policy, and that everything else counts as one.
+    #[test]
+    fn what_cannot_be_told_of_selinux_counts_as_on() {
+        const WITH: Option<&str> = Some("nodev\tsysfs\nnodev\tproc\nnodev\tselinuxfs\n\text4\n");
+        const WITHOUT: Option<&str> = Some("nodev\tsysfs\nnodev\tproc\n\text4\n");
+        const LABEL: Option<&[u8]> = Some(b"unconfined_u:unconfined_r:unconfined_t:s0\0");
+        for (systems, own, is_on) in [
+            // Enforcing or permissive.
+            (WITH, LABEL, true),
+            // In the kernel, but no policy was loaded.
+            (WITH, Some(b"kernel\0"), false),
+            (WITH, Some(b"kernel"), false),
+            (WITH, Some(b"kernel\n"), false),
+            // Not in the kernel, or switched off; with AppArmor, or with nothing.
+            (WITHOUT, Some(b"unconfined\n"), false),
+            (WITHOUT, None, false),
+            // It cannot be told.
+            (WITH, None, true),
+            (WITH, Some(b""), true),
+            (WITH, Some(b"kernel_t"), true),
+            (WITH, Some(b"system_u:system_r:kernel_t:s0\0"), true),
+            (None, None, true),
+            (None, LABEL, true),
+            (Some(""), None, true),
+            (Some("nodev\tsysfs\n"), LABEL, true),
+            (Some("nodev\tnoproc\n"), LABEL, true),
+        ] {
+            assert_eq!(has_policy(systems, own), is_on, "{systems:?} {own:?}");
+        }
+    }
+
+    /// With SELinux on every file has a label. One that has none, or something else in its place,
+    /// is not read as one that needs none, neither the file that is there nor the new one.
+    #[test]
+    fn with_selinux_on_a_file_without_a_label_is_an_error() {
+        const HOME: &str = "unconfined_u:object_r:user_home_t:s0";
+        for (has, gets, is_on, is_refused) in [
+            (HOME, HOME, true, false),
+            (HOME, "", true, true),
+            (HOME, "unlabeled", true, true),
+            ("", HOME, true, true),
+            ("a:b", HOME, true, true),
+            (HOME, "", false, false),
+            (HOME, "unlabeled", false, false),
+            ("a:b", "", false, false),
+        ] {
+            let case = format!("{has:?} {gets:?} {is_on}");
+            let scratch = OwnedDir::make("ws-folder-label-").unwrap();
+            let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+            let path = scratch.path().join("file");
+            std::fs::write(&path, "old").unwrap();
+            give_label(&path, has);
+            IS_ON.set(Some(is_on));
+            let answer = folder.look("file", 100).and_then(|was| {
+                folder.replace("file", &was, b"new", 0o600, &mut |stage, temporary| {
+                    if stage == Stage::Made && !gets.is_empty() {
+                        give_label(&scratch.path().join(temporary), gets);
+                    }
+                    Ok(())
+                })
+            });
+            IS_ON.set(None);
+            match answer {
+                Err(error) => assert!(
+                    is_refused && error.to_string().contains("SELinux"),
+                    "{case}: {error}"
+                ),
+                Ok(put) => assert!(
+                    !is_refused && matches!(put, Put::Done(_)),
+                    "{case}: {put:?}"
+                ),
+            }
+            let text = if is_refused { "old" } else { "new" };
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{case}");
+            assert_eq!(folder.names().unwrap(), ["file"], "{case}");
+            drop(folder);
+            assert!(scratch.remove().complete());
+        }
+    }
+
+    impl Folder {
+        /// As if the user were another: what is here is then somebody else's.
+        pub fn of_another_user(mut self) -> Folder {
+            self.me = self.me.wrapping_add(1);
+            self
+        }
+    }
+
+    /// The user and the role say who made a file; the type and the level, who may use it.
+    #[test]
+    fn a_label_is_compared_by_type_and_level() {
+        let kept = |text: &str| kept_of_label(text.as_bytes());
+        let ordinary = kept("unconfined_u:object_r:user_home_t:s0\0");
+        assert_eq!(ordinary.as_deref(), Some("user_home_t:s0"));
+        assert_eq!(kept("system_u:object_r:user_home_t:s0\0"), ordinary);
+        assert_eq!(kept("unconfined_u:object_r:user_home_t:s0"), ordinary);
+        for other in [
+            "unconfined_u:object_r:user_tmp_t:s0\0",
+            "unconfined_u:object_r:user_home_t:s0:c1,c2\0",
+            "",
+        ] {
+            assert_ne!(kept(other), ordinary, "{other}");
+        }
+    }
+
+    /// Gives a file a label, in the attribute that stands for it here (`LABEL`).
+    fn give_label(file: &Path, label: &str) {
+        give(file, LABEL, label.as_bytes());
+    }
+
+    /// (None of the systems that the tests run on has SELinux on. So the case gives the new file
+    /// its label, as the system does, before that is compared.)
+    #[test]
+    fn a_file_with_another_label_is_not_replaced() {
+        const HOME: &str = "unconfined_u:object_r:user_home_t:s0";
+        const TMP: &str = "unconfined_u:object_r:user_tmp_t:s0";
+        // What the file has, what the new one gets, whether the directory is private; refused.
+        let cases = [
+            (HOME, HOME, false, false),
+            (HOME, "system_u:object_r:user_home_t:s0", false, false),
+            (HOME, TMP, false, true),
+            (HOME, "unconfined_u:object_r:user_home_t:s0:c1", false, true),
+            ("", HOME, false, true),
+            // In a private directory all files are `ws`'s own, and may take the directory's label.
+            (HOME, TMP, true, false),
+            // With SELinux off no new file gets one. The file can have one from when it was on,
+            // by which nothing goes any more.
+            (HOME, "", false, false),
+            ("", "", false, false),
+        ];
+        // Where nothing is, there is no label that the new file could have to have.
+        for private in [false, true] {
+            let scratch = OwnedDir::make("ws-folder-label-").unwrap();
+            let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+            folder.private = private;
+            let mut give = |stage, temporary: &str| {
+                if stage == Stage::Made {
+                    give_label(&scratch.path().join(temporary), HOME);
+                }
+                Ok(())
+            };
+            let answer = folder.replace("file", &Found::Nothing, b"new", 0o600, &mut give);
+            assert!(matches!(answer, Ok(Put::Done(_))), "{answer:?}");
+            // Another mode, and a file made private, are of the file that is there: it keeps its
+            // label.
+            let file = scratch.path().join("file");
+            let wide = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(&file, wide).unwrap();
+            if private {
+                folder.narrow("file").unwrap();
+            } else {
+                let was = folder.look("file", 100).unwrap();
+                let answer = folder.set_mode("file", &was, 0o600, &mut |_, _| Ok(()));
+                assert!(matches!(answer, Ok(Put::Done(_))), "{answer:?}");
+            }
+            let now = folder.look("file", 100).unwrap();
+            let Found::File(now) = now else { panic!() };
+            assert_eq!(
+                (now.mode, now.access.as_deref()),
+                (0o600, Some("user_home_t:s0"))
+            );
+            drop(folder);
+            assert!(scratch.remove().complete());
+        }
+        for (has, gets, private, is_refused) in cases {
+            let case = format!("{has:?} {gets:?} {private}");
+            let scratch = OwnedDir::make("ws-folder-label-").unwrap();
+            let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+            folder.private = private;
+            let path = scratch.path().join("file");
+            std::fs::write(&path, "old").unwrap();
+            if !has.is_empty() {
+                give_label(&path, has);
+            }
+            let was = folder.look("file", 100).unwrap();
+            assert!(matches!(&was, Found::File(seen) if seen.access.is_some() != has.is_empty()));
+            let mut last = None;
+            let answer = folder.replace("file", &was, b"new", 0o600, &mut |stage, temporary| {
+                last = Some(stage);
+                if stage == Stage::Made && !gets.is_empty() {
+                    give_label(&scratch.path().join(temporary), gets);
+                }
+                Ok(())
+            });
+            let (text, stage) = if is_refused {
+                let error = answer.expect_err(&case).to_string();
+                assert!(error.contains("SELinux"), "{case}: {error}");
+                // (Before anything is written.)
+                ("old", Stage::Made)
+            } else {
+                assert!(matches!(answer, Ok(Put::Done(_))), "{case}: {answer:?}");
+                ("new", Stage::Placed)
+            };
+            assert_eq!(last, Some(stage), "{case}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{case}");
+            assert_eq!(folder.names().unwrap(), ["file"], "{case}");
+            drop(folder);
+            assert!(scratch.remove().complete());
+        }
+    }
+}

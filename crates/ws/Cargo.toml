@@ -50,3 +50,16 @@ toml = { version = "0.9", features = ["preserve_order"] }
 # hand (the owner's decision H5, 2026-12-13).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Windows only: access lists, a new file or directory with one, a file's identity, and a rename or a
+# deletion through its handle (`provision::folder`, `core::owned`): the maintained declarations, for
+# the same reason (the owner's exception of 2026-12-23 for these two files). The version is the one
+# that the lock file had already. Its features are the ones that these calls and their constants are
+# in; the third is there for one constant, MAXIMUM_ALLOWED. `core::owned` still declares by hand what
+# has the room for a path behind it (FILE_RENAME_INFO) and that call's two flags.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemServices",
+] }

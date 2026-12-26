@@ -42,4 +42,5 @@
 - [No sd with $ in the replacement](feedback-no-sd-with-dollar-replacements.md) — sd turned `rm -rf "${T:?}/…"` into `rm -rf "/"`; edit shell text with Edit or Python, and read an rm line back before running.
 - [Conditional authorisation: premises changed means stop](feedback-conditional-authorisation-premises.md) — re-ask when a condition can no longer be met as written; never continue on my own reading of its purpose
 - [Destructive mistakes](feedback-destructive-mistakes.md) — stop, preserve, report before correcting; scope fixture searches
+- [Searches stay in named local directories](feedback-scoped-searches.md) — never from `/`, a whole home or across mounts; a search from `/` set off a corporate NFS automount (2026-12-23)
 - [Script generation is inside the isolation boundary](feedback-script-generation-isolation.md) — quoted heredocs, file tools, no interpolation into executable content, checked program identities (2026-12-16 incident)
