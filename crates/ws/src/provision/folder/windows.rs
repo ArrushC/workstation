@@ -543,7 +543,7 @@ pub fn lacks(folder: &Folder, new: &(String, Access), was: &Found, _: u32) -> Op
     // (In a directory that is encrypted, the new one is.)
     let is_asked = folder.encrypted.get() || seen.is_some_and(|seen| seen.encrypted);
     if is_asked && !now.encrypted {
-        return Some("is not encrypted on the disk, and what is to be in it was");
+        return Some(IN_THE_CLEAR);
     }
     if folder.private {
         return (!folder.me.alone(new)).then_some("is not yours alone");
@@ -568,10 +568,23 @@ pub fn lacks(folder: &Folder, new: &(String, Access), was: &Found, _: u32) -> Op
     }
 }
 
+/// Of what is to be encrypted.
+const IN_THE_CLEAR: &str = "is not encrypted on the disk, and what is to be in it was";
+
 /// How to see what a file has, which changes nothing.
-pub const SHOWN_BY: &str = "`icacls` shows the permissions of a file and those that its \
-     directory passes on, and in PowerShell `(Get-Acl <file>).Owner` whose it is; if they are as \
-     they should be, the fault is in ws";
+pub fn shown_by(what: &str) -> &'static str {
+    match what {
+        IN_THE_CLEAR => {
+            "`cipher /c` shows that of a file and of its directory, which a new file goes by; \
+             what is to change is yours to decide"
+        }
+        _ => {
+            "`icacls` shows the permissions of a file and those that its directory passes on, and \
+             in PowerShell `(Get-Acl <file>).Owner` whose it is; if they are as they should be, \
+             the fault is in ws"
+        }
+    }
+}
 
 /// The new file put in place in one step, through its handle.
 pub fn place(folder: &Folder, open: &File, _: &str, name: &str, over: bool) -> io::Result<()> {
@@ -849,8 +862,8 @@ mod tests {
                 .contains("does not inherit its")
         );
         assert!(lacks(true, same(), same()).unwrap().contains("yours alone"));
-        for change in ["/reset", "/setowner", "/grant", "takeown"] {
-            assert!(!SHOWN_BY.contains(change));
+        for change in ["/reset", "/setowner", "/grant", "takeown", "/e", "/d"] {
+            assert!(!shown_by(IN_THE_CLEAR).contains(change) && !shown_by("").contains(change));
         }
         drop(folder);
         assert!(scratch.remove().complete());

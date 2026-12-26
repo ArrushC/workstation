@@ -315,7 +315,9 @@ pub fn dress(_: &Folder, file: &File, _: &Found, mode: u32) -> io::Result<()> {
 }
 
 /// How to see what a file has, which changes nothing.
-pub const SHOWN_BY: &str = "`ls -lZ` shows the owner, the mode and the label of a file";
+pub fn shown_by(_: &str) -> &'static str {
+    "`ls -lZ` shows the owner, the mode and the label of a file"
+}
 
 /// Whose an open file is, its mode, and its label.
 pub fn read(open: &File) -> io::Result<(Me, u32, Access)> {

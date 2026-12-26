@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use super::folder::{Extra, Folder, Found, Put, SOMEONE_ELSES, Seen, Stage};
+use super::folder::{Extra, Folder, Found, Put, SOMEONE_ELSES, Seen, Stage, is_absent};
 use super::lock::{self, Locked};
 use super::rules::{self, Decision, Entries, LISTS, List, Lists, Record, Step, Unclear};
 use super::settings::{self, Layers};
@@ -455,7 +455,7 @@ impl<'a> Run<'a> {
         };
         // (Before anything is kept: `enter` copies a record that a stopped run has left.)
         #[cfg(windows)]
-        if matches!(&was, Found::File(seen) if seen.is_encrypted()) {
+        if was.is_encrypted() {
             self.is_encrypted.set(true);
             self.places_are_encrypted()?;
         }
@@ -486,18 +486,24 @@ impl<'a> Run<'a> {
         let state = self.locked.state();
         let (own, copies) = (state.join(OWN), state.join(OWN).join(COPIES));
         let into = match own.symlink_metadata() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => state,
+            Err(error) if is_absent(&error) => state,
             _ => &own,
         };
-        match [into, &copies].into_iter().find(|path| is_plain(path)) {
-            None => Ok(()),
-            Some(into) => Err(format!(
-                "it is encrypted on the disk, and what is kept of it in {} would not be, or that \
-                 cannot be told. `cipher /c` shows it of both; what is to change is yours to \
-                 decide",
-                into.display()
-            )
-            .into()),
+        are_encrypted("it", &[into, &copies])
+    }
+
+    /// The same of the record, which can be encrypted when the settings are not: before anything
+    /// is kept, of the new one and, where it `is_kept`, of a copy of this one.
+    #[cfg(windows)]
+    fn record_stays_encrypted(&self, record: &Found, is_kept: bool) -> Result<(), Why> {
+        let own = self.locked.state().join(OWN);
+        let places = [&own, &*own.join(COPIES)];
+        match record.is_encrypted() {
+            true => are_encrypted(
+                "the record of whose permission rule is whose",
+                &places[..1 + usize::from(is_kept)],
+            ),
+            false => Ok(()),
         }
     }
 
@@ -517,6 +523,14 @@ impl<'a> Run<'a> {
     ) -> Result<Option<Merged>, Why> {
         let (bytes, need) = needs(was, &live, &plan.value);
         let is_replaced = need == Need::File;
+        // (Before the first copy. A new file is as its directory is, not as the old one was.)
+        #[cfg(windows)]
+        if is_replaced || basis.is_unusable {
+            self.record_stays_encrypted(&basis.record, basis.is_unusable)?;
+            if is_replaced && was.is_encrypted() {
+                are_encrypted("it", self.file.parent().as_slice())?;
+            }
+        }
         let mut copy = None;
         if let Found::File(seen) = was {
             // (A mode takes nothing from an attribute, but from an entry for somebody by name.)
@@ -614,6 +628,8 @@ impl<'a> Run<'a> {
         let (mut state, mut copy) = (None, None);
         if let (Began::Recorded, Found::File(seen)) = (basis.began, was) {
             if plan.decided.is_some() {
+                #[cfg(windows)]
+                self.record_stays_encrypted(&basis.record, true)?;
                 copy = self.keep_settings("adoption-", was, seen)?;
                 if copy.is_none() {
                     return Ok(None);
@@ -1055,8 +1071,23 @@ impl<'a> Run<'a> {
 /// The directory, if anything has its name.
 fn open(path: &Path) -> Result<Option<Folder>, String> {
     match path.symlink_metadata() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) if is_absent(&error) => Ok(None),
         _ => Folder::open(path).map(Some),
+    }
+}
+
+/// An error if one of these directories is there, and what is made of the file `what`, which is
+/// encrypted, would not be encrypted in it.
+#[cfg(windows)]
+fn are_encrypted(what: &str, places: &[&Path]) -> Result<(), Why> {
+    match places.iter().find(|path| is_plain(path)) {
+        None => Ok(()),
+        Some(into) => Err(format!(
+            "{what} is encrypted on the disk, and what is made of it in {} would not be, or that \
+             cannot be told. `cipher /c` shows it of both; what is to change is yours to decide",
+            into.display()
+        )
+        .into()),
     }
 }
 
@@ -1068,7 +1099,8 @@ fn is_plain(path: &Path) -> bool {
     const ENCRYPTED: u32 = 0x4000;
     match path.symlink_metadata() {
         Ok(meta) => meta.file_attributes() & ENCRYPTED == 0,
-        Err(error) => error.kind() != io::ErrorKind::NotFound,
+        // (3: the directory it would be in is not there. That a network is not is another.)
+        Err(error) => !is_absent(&error) && error.raw_os_error() != Some(3),
     }
 }
 

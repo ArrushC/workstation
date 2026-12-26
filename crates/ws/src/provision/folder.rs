@@ -157,6 +157,13 @@ pub enum Put {
     Unsure(Known, io::Error),
 }
 
+impl Found {
+    /// A file that is encrypted for its user on the disk (Windows).
+    pub fn is_encrypted(&self) -> bool {
+        matches!(self, Found::File(seen) if seen.is_encrypted())
+    }
+}
+
 pub struct Folder {
     held: Held,
     path: PathBuf,
@@ -239,7 +246,7 @@ fn undisturbed(is_ours: bool) -> io::Result<()> {
 
 /// No file has the name: not that the path, or a network, is not found, which std calls the
 /// same. (`ENOENT` and `ERROR_FILE_NOT_FOUND` are both 2.)
-fn is_absent(error: &io::Error) -> bool {
+pub fn is_absent(error: &io::Error) -> bool {
     error.raw_os_error() == Some(2)
 }
 
@@ -399,7 +406,7 @@ impl Folder {
             return Err(io::Error::other(format!(
                 "{} was not written: a new file in its place {what} ({})",
                 shown.display(),
-                system::SHOWN_BY
+                system::shown_by(what)
             )));
         }
         new.file.write_all(bytes)?;
