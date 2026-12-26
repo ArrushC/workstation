@@ -2508,9 +2508,43 @@ fn compare_waits_only_where_it_must() {
 
 // --- several at once ----------------------------------------------------------------------
 
+/// Processes of a test's own. Whatever becomes of the test, none of them stays: each is ended,
+/// and waited for.
+struct Parts(Vec<std::process::Child>);
+
+impl Drop for Parts {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Parts {
+    fn are_running(&mut self) -> bool {
+        let is_running = |child: &mut std::process::Child| child.try_wait().unwrap().is_none();
+        self.0.iter_mut().all(is_running)
+    }
+
+    /// What they said, once all have ended. One that takes longer than a minute is ended, so
+    /// that it is told what the others saw of it.
+    fn ended(mut self) -> Vec<std::process::Output> {
+        let until = Instant::now() + Duration::from_secs(60);
+        for child in &mut self.0 {
+            while child.try_wait().unwrap().is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let _ = child.kill();
+        }
+        let ended = self.0.drain(..).map(|child| child.wait_with_output());
+        ended.map(|ended| ended.unwrap()).collect()
+    }
+}
+
 /// Runs this very test in processes of its own, each told its part by a variable. (Unix: where
 /// they are it is nine hours later than in UTC.)
-fn in_processes(case: &str, parts: &[&str], host: &Host) -> Vec<std::process::Child> {
+fn in_processes(case: &str, parts: &[&str], host: &Host) -> Parts {
     let start = |part: &&str| {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", case, "--test-threads", "1", "--nocapture"])
@@ -2522,12 +2556,22 @@ fn in_processes(case: &str, parts: &[&str], host: &Host) -> Vec<std::process::Ch
             .spawn()
             .unwrap()
     };
-    parts.iter().map(start).collect()
+    let mut started = Parts(Vec::new());
+    for part in parts {
+        started.0.push(start(part));
+    }
+    started
 }
 
-/// In such a process: its part, and the host.
+/// In such a process: its part, and the host. It ends by itself after seven minutes, longer than
+/// any test waits: also where whoever started it is gone and cannot end it.
 fn part() -> Option<(String, ws::provision::transaction::Places)> {
     let part = std::env::var("WS_MERGE_TEST_PART").ok()?;
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(420));
+        eprintln!("this part of the test did not come to its end");
+        std::process::exit(101);
+    });
     let root = std::path::PathBuf::from(std::env::var_os("WS_MERGE_TEST_HOST").unwrap());
     let places = ws::provision::transaction::Places {
         repo: root.join("repo"),
@@ -2535,6 +2579,27 @@ fn part() -> Option<(String, ws::provision::transaction::Places)> {
         state: root.join("state"),
     };
     Some((part, places))
+}
+
+/// A part that would never end is gone when the test that started it is left.
+#[test]
+fn a_part_does_not_outlive_its_test() {
+    if let Some((_, places)) = part() {
+        std::fs::write(places.state.with_file_name("started"), "").unwrap();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    let host = Host::new();
+    let mut parts = in_processes("a_part_does_not_outlive_its_test", &["1"], &host);
+    while !host.at("started").exists() {
+        assert!(parts.are_running(), "it did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let left = Instant::now();
+    // (It comes back from this only when the process has ended and was waited for.)
+    drop(parts);
+    assert!(left.elapsed() < Duration::from_secs(30));
 }
 
 /// Four merge again and again while a fifth, which takes no lock, takes an enforced value out by
@@ -2652,12 +2717,7 @@ fn four_writers_leave_a_whole_file() {
     let (mut taken_out, mut read) = (0, 0);
     let started = std::time::Instant::now();
     // (Until one of the four has failed, too, or for five minutes: what they said is below.)
-    while taken_out < TIMES
-        && started.elapsed().as_secs() < 300
-        && children
-            .iter_mut()
-            .all(|child| child.try_wait().unwrap().is_none())
-    {
+    while taken_out < TIMES && started.elapsed().as_secs() < 300 && children.are_running() {
         // (Windows refuses a file for a moment that another program is putting in place.)
         let text = match std::fs::read_to_string(host.settings()) {
             Ok(text) => text,
@@ -2679,18 +2739,9 @@ fn four_writers_leave_a_whole_file() {
         }
     }
     drop(stop);
-    // (One that does not end is ended here, so that it is told what the others saw of it.)
-    let until = Instant::now() + Duration::from_secs(60);
-    for child in &mut children {
-        while child.try_wait().unwrap().is_none() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let _ = child.kill();
-    }
     let mut written = 0;
     // (All of them first: where one has waited too long, what the others did meanwhile says why.)
-    let ended = children.into_iter().map(|child| child.wait_with_output());
-    let ended: Vec<_> = ended.map(|ended| ended.unwrap()).collect();
+    let ended = children.ended();
     let is_success = ended.iter().all(|ended| ended.status.success());
     assert!(is_success, "{taken_out} {read} {ended:#?}");
     for ended in ended {
@@ -2730,8 +2781,8 @@ fn a_copy_is_named_in_utc() {
     }
     let host = waiting();
     let before = chrono::Utc::now().format(form).to_string();
-    let child = in_processes("a_copy_is_named_in_utc", &["1"], &host).remove(0);
-    let ended = child.wait_with_output().unwrap();
+    let ended = in_processes("a_copy_is_named_in_utc", &["1"], &host).ended();
+    let ended = &ended[0];
     assert!(
         ended.status.success(),
         "{}",
@@ -2770,18 +2821,14 @@ fn two_answers_at_once() {
     let parts = [&parts[0][..], &parts[1][..]];
     let mut children = in_processes("two_answers_at_once", &parts, &host);
     while !["one", "two"].iter().all(|number| host.at(number).exists()) {
-        let is_running = |child: &mut std::process::Child| child.try_wait().unwrap().is_none();
-        assert!(
-            children.iter_mut().all(is_running),
-            "one ended before the other began"
-        );
+        assert!(children.are_running(), "one ended before the other began");
         std::thread::yield_now();
     }
     drop(lock);
     let mut applied: Vec<bool> = children
+        .ended()
         .into_iter()
-        .map(|child| {
-            let ended = child.wait_with_output().unwrap();
+        .map(|ended| {
             let said = String::from_utf8_lossy(&ended.stdout).into_owned();
             assert!(
                 ended.status.success(),

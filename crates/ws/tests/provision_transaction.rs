@@ -286,30 +286,154 @@ fn nothing_is_made_in_a_home_of_another_account() {
     }
 }
 
+#[cfg(windows)]
+fn is_encrypted(path: &Path) -> bool {
+    let meta = std::fs::symlink_metadata(path).unwrap();
+    std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x4000 != 0
+}
+
+/// One file, or a directory for what is made in it from then on: what is in it stays as it is.
+#[cfg(windows)]
+fn encrypt(path: &Path) {
+    let mut cipher = std::process::Command::new("cipher");
+    let run = cipher.args(["/e", "/b"]).arg(path).output().unwrap();
+    assert!(run.status.success() && is_encrypted(path), "{run:?}");
+}
+
+/// Refused because of this directory, with nothing made, changed or removed.
+#[cfg(windows)]
+fn is_refused_for(host: &Host, directory: &Path) {
+    let before = host.tree();
+    let failure = host.refused();
+    let said = failure.to_string();
+    let name = directory.file_name().unwrap().to_str().unwrap();
+    for part in ["is encrypted", "not updated", &format!("{name} would")] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert_eq!(failure.settings, Fate::AsTheyWere);
+    assert_eq!(host.tree(), before);
+}
+
+/// The settings' directory and `ws`'s own, for what is made in them, and the settings.
+#[cfg(windows)]
+fn encrypt_all(host: &Host) {
+    for path in [
+        host.claude(),
+        host.settings(),
+        host.places.state.join("claude-settings"),
+        host.own(COPIES),
+    ] {
+        encrypt(&path);
+    }
+}
+
+/// A record that a stopped run left under its temporary name is copied before anything else is
+/// done with it. That copy is one of the things that are kept of the settings.
+#[cfg(windows)]
+#[test]
+fn a_left_over_record_is_not_copied_into_the_clear() {
+    const LEFT: &str = ".permissions.json.ws-0123456789abcdef";
+    let host = Host::merged();
+    std::fs::rename(host.own(RECORD), host.own(LEFT)).unwrap();
+    encrypt(&host.claude());
+    encrypt(&host.settings());
+    for path in [host.places.state.join("claude-settings"), host.own(COPIES)] {
+        is_refused_for(&host, &path);
+        assert_eq!(host.copies("record-"), [""; 0]);
+        encrypt(&path);
+    }
+    let merged = host.run();
+    assert_eq!(merged.began, Began::Recovered("missing"));
+    let kept = host.copies("record-");
+    assert_eq!(kept.len(), 1);
+    assert!(is_encrypted(&host.own(COPIES).join(&kept[0])));
+}
+
+/// The same where the settings are not encrypted, but that record is.
+#[cfg(windows)]
+#[test]
+fn an_encrypted_record_is_not_copied_into_the_clear() {
+    const LEFT: &str = ".permissions.json.ws-0123456789abcdef";
+    for name in [LEFT, RECORD] {
+        let host = Host::merged();
+        // (The second: one that cannot be used, which is kept as well.)
+        std::fs::write(host.own(RECORD), "{").unwrap();
+        if name == LEFT {
+            std::fs::rename(host.own(RECORD), host.own(LEFT)).unwrap();
+        }
+        encrypt(&host.places.state.join("claude-settings"));
+        encrypt(&host.own(name));
+        let settings = host.text();
+        let failure = host.refused();
+        let said = failure.to_string();
+        assert!(said.contains("is not encrypted"), "{name}: {said}");
+        assert_eq!(failure.settings, Fate::AsTheyWere);
+        assert_eq!(host.copies("record-"), [""; 0], "{name}");
+        assert_eq!(
+            (host.text(), is_encrypted(&host.own(name))),
+            (settings, true)
+        );
+        encrypt(&host.own(COPIES));
+        host.run();
+        let kept = host.copies("record-");
+        assert_eq!(kept.len(), 1, "{name}");
+        assert!(is_encrypted(&host.own(COPIES).join(&kept[0])), "{name}");
+    }
+}
+
+/// A directory that is encrypted now can have a copy in it from before. It has the right bytes,
+/// and is not what is asked for.
+#[cfg(windows)]
+#[test]
+fn a_copy_in_the_clear_is_not_relied_on() {
+    const OLD: &str = "20200101-000000-01234567.json";
+    let host = Host::merged();
+    host.edit("ours ", "mine ");
+    std::fs::write(host.own(COPIES).join(OLD), host.text()).unwrap();
+    encrypt_all(&host);
+    assert!(!is_encrypted(&host.own(COPIES).join(OLD)));
+    let copy = host.run().copy.unwrap();
+    assert!(!copy.ends_with(OLD) && is_encrypted(&copy));
+    // (What a person had there is theirs to deal with.)
+    assert_eq!(host.copies("").len(), 2);
+    // One that is encrypted is used again.
+    host.edit("ours ", "mine ");
+    encrypt(&host.settings());
+    let last = host.copies("").pop().unwrap();
+    std::fs::write(host.own(COPIES).join(&last), host.text()).unwrap();
+    assert!(is_encrypted(&host.own(COPIES).join(&last)));
+    let copy = host.run().copy.unwrap();
+    assert!(copy.ends_with(&last));
+    assert_eq!(host.copies("").len(), 2);
+}
+
+/// The record and the question file say what the settings hold. Where they are from before the
+/// encryption, a run writes them anew, also if nothing else is to be done.
+#[cfg(windows)]
+#[test]
+fn what_is_kept_in_the_clear_is_written_anew() {
+    let host = Host::merged();
+    encrypt_all(&host);
+    let files = [RECORD, QUESTION].map(|name| host.own(name));
+    let before = files.each_ref().map(|path| std::fs::read(path).unwrap());
+    assert!(files.iter().all(|path| !is_encrypted(path)));
+    let merged = host.run();
+    assert!(!merged.written && merged.copy.is_none());
+    assert!(files.iter().all(|path| is_encrypted(path)));
+    assert_eq!(
+        files.each_ref().map(|path| std::fs::read(path).unwrap()),
+        before
+    );
+    // Once.
+    let before = host.tree();
+    host.run();
+    assert_eq!(host.tree(), before);
+}
+
 /// Settings that are encrypted on the disk: nothing of them is kept that is not.
 #[cfg(windows)]
 #[test]
 fn what_is_kept_of_encrypted_settings_is_encrypted() {
-    let is_encrypted = |path: &Path| {
-        let meta = std::fs::symlink_metadata(path).unwrap();
-        std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x4000 != 0
-    };
-    let encrypt = |path: &Path| {
-        let mut cipher = std::process::Command::new("cipher");
-        let run = cipher.args(["/e", "/b"]).arg(path).output().unwrap();
-        assert!(run.status.success() && is_encrypted(path), "{run:?}");
-    };
-    let is_refused = |host: &Host, directory: &Path| {
-        let before = host.tree();
-        let failure = host.refused();
-        let said = failure.to_string();
-        let name = directory.file_name().unwrap().to_str().unwrap();
-        for part in ["is encrypted", "not updated", &format!("{name} would")] {
-            assert!(said.contains(part), "{part}: {said}");
-        }
-        assert_eq!(failure.settings, Fate::AsTheyWere);
-        assert_eq!(host.tree(), before);
-    };
     let is_kept = |host: &Host| {
         let merged = host.run();
         assert!(merged.written);
@@ -326,7 +450,7 @@ fn what_is_kept_of_encrypted_settings_is_encrypted() {
         if has_state {
             host.run_with(None, &Alone).err().unwrap();
         }
-        is_refused(&host, &host.places.state);
+        is_refused_for(&host, &host.places.state);
         assert!(!host.own("").exists());
         // With the state directory encrypted, everything that is made is.
         encrypt(&host.places.state);
@@ -341,7 +465,7 @@ fn what_is_kept_of_encrypted_settings_is_encrypted() {
     encrypt(&host.claude());
     encrypt(&host.settings());
     for path in [host.places.state.join("claude-settings"), host.own(COPIES)] {
-        is_refused(&host, &path);
+        is_refused_for(&host, &path);
         encrypt(&path);
     }
     is_kept(&host);
