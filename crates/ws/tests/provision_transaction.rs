@@ -295,9 +295,15 @@ fn is_encrypted(path: &Path) -> bool {
 /// One file, or a directory for what is made in it from then on: what is in it stays as it is.
 #[cfg(windows)]
 fn encrypt(path: &Path) {
+    cipher("/e", path);
+}
+
+#[cfg(windows)]
+fn cipher(does: &str, path: &Path) {
     let mut cipher = std::process::Command::new("cipher");
-    let run = cipher.args(["/e", "/b"]).arg(path).output().unwrap();
-    assert!(run.status.success() && is_encrypted(path), "{run:?}");
+    let run = cipher.args([does, "/b"]).arg(path).output().unwrap();
+    let is_done = run.status.success() && is_encrypted(path) == (does == "/e");
+    assert!(is_done, "{run:?}");
 }
 
 /// Refused because of this directory, with nothing made, changed or removed.
@@ -363,21 +369,166 @@ fn an_encrypted_record_is_not_copied_into_the_clear() {
         }
         encrypt(&host.places.state.join("claude-settings"));
         encrypt(&host.own(name));
-        let settings = host.text();
+        // (Also where the settings are to be replaced: their copy does not come first.)
+        host.edit("ours ", "mine ");
+        let before = host.tree();
         let failure = host.refused();
         let said = failure.to_string();
-        assert!(said.contains("is not encrypted"), "{name}: {said}");
+        let named = ["encrypted", "cipher", "copies"];
+        assert!(named.iter().all(|part| said.contains(part)), "{said}");
         assert_eq!(failure.settings, Fate::AsTheyWere);
-        assert_eq!(host.copies("record-"), [""; 0], "{name}");
-        assert_eq!(
-            (host.text(), is_encrypted(&host.own(name))),
-            (settings, true)
-        );
+        assert_eq!(host.tree(), before, "{name}");
+        assert!(is_encrypted(&host.own(name)));
         encrypt(&host.own(COPIES));
         host.run();
         let kept = host.copies("record-");
         assert_eq!(kept.len(), 1, "{name}");
         assert!(is_encrypted(&host.own(COPIES).join(&kept[0])), "{name}");
+    }
+}
+
+/// Only the file with the settings is encrypted, not the directory it is in: a new one there would
+/// not be. That is seen before anything is kept, and stops nothing where nothing is replaced.
+#[cfg(windows)]
+#[test]
+fn a_directory_in_the_clear_is_seen_before_anything_is_made() {
+    let host = Host::new();
+    host.person("A");
+    encrypt(&host.settings());
+    std::fs::create_dir(&host.places.state).unwrap();
+    encrypt(&host.places.state);
+    is_refused_for(&host, &host.claude());
+    assert!(!host.own("").exists());
+    encrypt(&host.claude());
+    assert_eq!(host.run().began, Began::First);
+    assert!(is_encrypted(&host.settings()));
+
+    let host = Host::merged();
+    encrypt_all(&host);
+    cipher("/d", &host.claude());
+    assert!(!host.run().written);
+    host.repository("ABC");
+    is_refused_for(&host, &host.claude());
+    assert_eq!(host.allowed(), "ABX");
+}
+
+/// The directories are encrypted when they are looked at, and one is not any more when a file is
+/// made in it. Each new file is looked at itself, before anything is written into it.
+#[cfg(windows)]
+#[test]
+fn each_new_file_has_to_be_encrypted() {
+    const OWN: &str = "claude-settings";
+    // The directory that is decrypted; before what, for which time; which file is not made then.
+    for (which, at, nth, kind) in [
+        ("copies", COPIES, 1, "recovery-"),
+        ("copies", COPIES, 2, "record-"),
+        ("own", OWN, 1, RECORD),
+    ] {
+        let host = Host::merged();
+        host.edit("ours ", "mine ");
+        // (One in the clear, that cannot be used: only that the settings are encrypted says that
+        // the new one and the copy of this one have to be.)
+        std::fs::write(host.own(RECORD), "{").unwrap();
+        encrypt_all(&host);
+        let place = match which {
+            "copies" => host.own(COPIES),
+            _ => host.places.state.join(OWN),
+        };
+        let (before, copies) = (host.text(), host.copies("record-"));
+        let times = Cell::new(0);
+        let steps = other(|name, stage| {
+            if (name, stage) == (at, None) {
+                times.set(times.get() + 1);
+                if times.get() == nth {
+                    cipher("/d", &place);
+                }
+            }
+        });
+        let failure = host.run_with(None, &steps).err().expect(which);
+        assert!(times.get() >= nth, "{which} {nth}");
+        // It is said which file, and what shows it: not the words for its permissions.
+        let said = failure.to_string();
+        let named = [kind, "is not encrypted", "cipher"];
+        assert!(named.iter().all(|part| said.contains(part)), "{said}");
+        for other in ["icacls", "Get-Acl", "fault is in ws"] {
+            assert!(!said.contains(other), "{said}");
+        }
+        assert_eq!(
+            (&failure.settings, host.text()),
+            (&Fate::AsTheyWere, before)
+        );
+        if which == "own" {
+            assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), b"{");
+        } else {
+            assert_eq!(host.copies("record-"), copies);
+        }
+        // Nothing that was made is in the clear.
+        for name in host
+            .copies("recovery-")
+            .iter()
+            .chain(&host.copies("record-"))
+        {
+            assert!(is_encrypted(&host.own(COPIES).join(name)), "{name}");
+        }
+    }
+}
+
+/// The settings are encrypted while a run goes on. What it has read of them is not kept in the
+/// clear from then on: it starts over, and by then `ws`'s directories have to be encrypted too.
+#[cfg(windows)]
+#[test]
+fn settings_that_are_encrypted_meanwhile_are_not_kept_in_the_clear() {
+    // Before which file, of a run that replaces the settings or not; whether the places are ready.
+    for (at, is_replaced) in [("a copy", true), (RECORD, true), (RECORD, false)] {
+        for stage in [Stage::Made, Stage::Written, Stage::Looked] {
+            for is_ready in [false, true] {
+                let case = format!("{at} {stage:?} {is_replaced} {is_ready}");
+                let host = Host::merged();
+                host.repository("ABX"); // (X is seen from now on: that is for the record alone.)
+                if is_replaced {
+                    host.edit("ours ", "mine ");
+                }
+                if is_ready {
+                    for path in [
+                        host.claude(),
+                        host.places.state.join("claude-settings"),
+                        host.own(COPIES),
+                    ] {
+                        encrypt(&path);
+                    }
+                }
+                // (Which file it is, too: one that is written and then put back is another.)
+                let seen = |host: &Host| host.tree()[host.own(RECORD).to_str().unwrap()].clone();
+                let record = seen(&host);
+                let (copies, is_done) = (host.copies("").len(), Cell::new(false));
+                let steps = other(|name, now| {
+                    let is_copy = name.starts_with(|first: char| first.is_ascii_digit());
+                    let is_it = name == at || is_copy && at == "a copy";
+                    if is_it && now == Some(stage) && !is_done.replace(true) {
+                        encrypt(&host.settings());
+                    }
+                });
+                let ended = host.run_with(None, &steps);
+                assert!(is_done.get(), "{case}: it did not come to that");
+                assert!(is_encrypted(&host.settings()), "{case}");
+                if is_ready {
+                    ended.unwrap_or_else(|why| panic!("{case}: {why}"));
+                    assert_eq!(host.allowed(), "ABX", "{case}");
+                    assert!(is_encrypted(&host.own(RECORD)), "{case}");
+                    continue;
+                }
+                let failure = ended.err().expect(&case);
+                assert_eq!(failure.settings, Fate::AsTheyWere, "{case}");
+                assert!(
+                    failure.to_string().contains("is encrypted"),
+                    "{case}: {failure}"
+                );
+                // (A copy that was there before the settings were encrypted stays.)
+                let made = usize::from(is_replaced && at == RECORD);
+                assert_eq!(host.copies("").len(), copies + made, "{case}");
+                assert_eq!(seen(&host), record, "{case}");
+            }
+        }
     }
 }
 
@@ -1002,6 +1153,32 @@ fn what_is_replaced_is_kept() {
 }
 
 /// A run that starts over because the settings are other ones has a copy of those too.
+/// What is not there any more when its copy is to be made is not copied: the run starts over, and
+/// keeps what it replaces.
+#[test]
+fn only_what_is_still_there_is_copied() {
+    for at in [Stage::Made, Stage::Written, Stage::Looked] {
+        let host = Host::merged();
+        host.edit("ours ", "mine ");
+        let (before, came) = (host.copies("").len(), Cell::new(false));
+        let theirs = RefCell::new(String::new());
+        let steps = other(|name, stage| {
+            let is_copy = name.starts_with(|first: char| first.is_ascii_digit());
+            if is_copy && stage == Some(at) && !came.replace(true) {
+                host.edit("mine ", "mine at last ");
+                theirs.replace(host.text());
+            }
+        });
+        let merged = host.run_with(None, &steps);
+        let merged = merged.unwrap_or_else(|why| panic!("{at:?}: {why}"));
+        assert!(came.get() && merged.written, "{at:?}");
+        assert_eq!(host.copies("").len(), before + 1, "{at:?}");
+        let copy = std::fs::read_to_string(merged.copy.unwrap()).unwrap();
+        assert_eq!(copy, theirs.take(), "{at:?}");
+        assert!(merged.notes.is_empty(), "{:?}", merged.notes);
+    }
+}
+
 #[test]
 fn each_version_that_is_replaced_is_kept() {
     for at in [Stage::Made, Stage::Written] {

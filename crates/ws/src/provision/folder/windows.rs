@@ -856,6 +856,36 @@ mod tests {
         assert!(scratch.remove().complete());
     }
 
+    /// Where what is made has to be encrypted, that is asked of each new file, also where there was
+    /// none before and where the directory is private. What is said names the file, and what
+    /// shows it.
+    #[test]
+    fn a_new_file_in_the_clear_is_not_written() {
+        let scratch = owned::OwnedDir::make("ws-folder-clear-").unwrap();
+        let mut folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        std::fs::write(scratch.path().join("there"), "old").unwrap();
+        for (name, private) in [("new", false), ("new", true), ("there", false)] {
+            folder.private = private;
+            folder.encrypted.set(true);
+            let was = folder.look(name, 100).unwrap();
+            let answer = folder.replace(name, &was, b"new", 0o600, &mut |stage, _| {
+                assert!(stage == super::super::Stage::Made, "it was written");
+                Ok(())
+            });
+            let why = answer.expect_err(name).to_string();
+            let shown = scratch.path().join(name).display().to_string();
+            for part in [&shown[..], "is not encrypted", "cipher"] {
+                assert!(why.contains(part), "{part}: {why}");
+            }
+            for part in ["icacls", "Get-Acl", "fault is in ws", "cipher /e"] {
+                assert!(!why.contains(part), "{part}: {why}");
+            }
+            assert_eq!(folder.names().unwrap(), ["there"], "{name}");
+        }
+        drop(folder);
+        assert!(scratch.remove().complete());
+    }
+
     /// The file that is there has a list that cannot be given to the new one.
     #[test]
     fn a_list_that_cannot_be_kept_stops_the_replacement() {

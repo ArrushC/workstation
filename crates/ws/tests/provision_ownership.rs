@@ -415,6 +415,61 @@ fn what_a_stopped_run_left_is_cleared() {
     assert_eq!(host.copy(&copies[0]), record);
 }
 
+/// A record that a stopped run left under its temporary name, beside one that cannot be used: it
+/// may be the good one. It is kept before anything goes, and nothing is taken from it: what the
+/// run goes by is that there is no record.
+#[test]
+fn a_record_beside_a_damaged_one_is_kept_and_not_gone_by() {
+    const LEFT: &str = ".permissions.json.ws-0123456789abcdef";
+    const ASKED: &str = ".question.json.ws-0123456789abcdef";
+    for damaged in ["{", "", r#"{"version":2}"#] {
+        let host = waiting();
+        let good = std::fs::read(host.own(RECORD)).unwrap();
+        std::fs::rename(host.own(RECORD), host.own(LEFT)).unwrap();
+        std::fs::write(host.own(RECORD), damaged).unwrap();
+        std::fs::write(host.own(ASKED), "{").unwrap();
+        let is_kept = |host: &Host| {
+            let copies = host.copies("record-");
+            copies.iter().any(|name| host.copy(name) == good)
+        };
+        // Whatever is removed first, and wherever the run is stopped.
+        let seen = Cell::new(0);
+        let steps = other(|name, stage| {
+            if stage.is_none() && [LEFT, ASKED].contains(&name) {
+                seen.set(seen.get() + 1);
+                assert!(is_kept(&host), "{name} goes first");
+            }
+        });
+        let merged = host.run_with(None, &steps);
+        let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+        assert!(matches!(merged.began, Began::Recovered(_)));
+        assert!(is_kept(&host) && seen.get() > 0, "{damaged}");
+        // By the good one B would have gone. Without a record it is asked about.
+        assert_eq!(waits(&merged).as_deref(), Some("BX"), "{damaged}");
+        // The damaged one is kept too, and the next run clears what was left.
+        let kept = host.copies("record-");
+        assert_eq!(kept.len(), 2, "{damaged}");
+        assert!(
+            kept.iter()
+                .any(|name| host.copy(name) == damaged.as_bytes())
+        );
+        assert_eq!(host.run().began, Began::Recorded);
+        assert!(!host.own(LEFT).exists());
+        assert_eq!(host.copies("record-"), kept);
+    }
+    // An adoption writes nothing without a record to go by, and removes nothing either.
+    let host = waiting();
+    std::fs::rename(host.own(RECORD), host.own(LEFT)).unwrap();
+    std::fs::write(host.own(RECORD), "{").unwrap();
+    let before = std::fs::read(host.own(LEFT)).unwrap();
+    let adoption = Some((Decision::Adopt, "00000000"));
+    let merged = host.run_with(adoption, &Alone);
+    let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(merged.applied, Some(false));
+    assert!(std::fs::read(host.own(LEFT)).unwrap() == before);
+    assert_eq!(std::fs::read(host.own(RECORD)).unwrap(), b"{");
+}
+
 /// Something else has the private directory's name: it is not touched or followed, and nothing is
 /// done to the settings.
 #[test]
@@ -751,8 +806,66 @@ fn a_run_that_cannot_write_puts_the_record_back() {
     }
     assert_eq!(left(&host), counted);
     assert!(host.record().pending.is_none());
+    let is_told = |note: &String| note.contains("may not have been taken back");
+    assert!(!failure.notes.iter().any(is_told), "{:?}", failure.notes);
     host.run();
     assert_eq!(host.allowed(), "ACX");
+}
+
+/// The settings cannot be written, and then the record cannot be put back either: it is told that
+/// it still says what was about to be done. The next run sees by the settings that it was not.
+#[cfg(unix)]
+#[test]
+fn a_record_that_cannot_be_put_back_is_told() {
+    type Prevents = fn(&Host);
+    let cases: [(&str, Prevents); 3] = [
+        ("shut", |host| set_mode(&host.own(""), 0o500)),
+        ("lock", |host| std::fs::remove_file(host.lock()).unwrap()),
+        ("theirs", |host| {
+            // (Another file with the same in it, right before it is put back.)
+            let bytes = std::fs::read(host.own(RECORD)).unwrap();
+            std::fs::write(host.at("aside"), bytes).unwrap();
+            std::fs::rename(host.at("aside"), host.own(RECORD)).unwrap();
+        }),
+    ];
+    for (case, prevents) in cases {
+        if is_root() {
+            return;
+        }
+        let host = waiting();
+        let before = host.text();
+        let (is_shut, times) = (Cell::new(false), Cell::new(0));
+        let steps = other(|name, stage| {
+            if (name, stage) == (NAME, Some(Stage::Looked)) && !is_shut.replace(true) {
+                set_mode(&host.claude(), 0o500);
+                if case != "theirs" {
+                    prevents(&host);
+                }
+            }
+            if (name, stage) == (RECORD, Some(Stage::Made)) {
+                times.set(times.get() + 1);
+                if case == "theirs" && times.get() == 2 {
+                    prevents(&host);
+                }
+            }
+        });
+        let failure = host.run_with(None, &steps).err().expect(case);
+        for path in [host.claude(), host.own("")] {
+            set_mode(&path, 0o700);
+        }
+        assert!(is_shut.get(), "{case}: it did not come to the settings");
+        assert_eq!(
+            (&failure.settings, host.text()),
+            (&Fate::AsTheyWere, before),
+            "{case}"
+        );
+        assert!(host.record().pending.is_some(), "{case}");
+        let is_told = |note: &&String| note.contains("may not have been taken back");
+        let told = failure.notes.iter().filter(is_told).count();
+        assert_eq!(told, 1, "{case}: {:?}", failure.notes);
+        host.run();
+        assert_eq!(host.allowed(), "ACX", "{case}");
+    }
 }
 
 /// The settings are replaced, and their file system says that they are not: they are there under
@@ -2584,22 +2697,47 @@ fn part() -> Option<(String, ws::provision::transaction::Places)> {
 /// A part that would never end is gone when the test that started it is left.
 #[test]
 fn a_part_does_not_outlive_its_test() {
+    // The file that it holds locked for as long as it is there.
+    let held = |places: &ws::provision::transaction::Places| {
+        let mut open = std::fs::OpenOptions::new();
+        let open = open.write(true).create(true).truncate(false);
+        open.open(places.state.with_file_name("held")).unwrap()
+    };
     if let Some((_, places)) = part() {
+        let _held = held(&places);
+        _held.try_lock().unwrap();
         std::fs::write(places.state.with_file_name("started"), "").unwrap();
         loop {
             std::thread::sleep(Duration::from_secs(1));
         }
     }
-    let host = Host::new();
-    let mut parts = in_processes("a_part_does_not_outlive_its_test", &["1"], &host);
-    while !host.at("started").exists() {
-        assert!(parts.are_running(), "it did not start");
-        std::thread::sleep(Duration::from_millis(5));
+    for fails in [false, true] {
+        let host = Host::new();
+        let mut parts = in_processes("a_part_does_not_outlive_its_test", &["1"], &host);
+        while !host.at("started").exists() {
+            assert!(parts.are_running(), "it did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let held = held(&host.places);
+        assert!(held.try_lock().is_err(), "it is not there");
+        let left = Instant::now();
+        let test = std::panic::AssertUnwindSafe(move || {
+            let _parts = parts;
+            if fails {
+                std::panic::resume_unwind(Box::new("as a test that fails"));
+            }
+        });
+        assert_eq!(std::panic::catch_unwind(test).is_err(), fails);
+        assert!(left.elapsed() < Duration::from_secs(30));
+        // (Windows may take a moment to let go of what a process had that has ended.)
+        while held.try_lock().is_err() {
+            assert!(
+                left.elapsed() < Duration::from_secs(30),
+                "it is still there"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
-    let left = Instant::now();
-    // (It comes back from this only when the process has ended and was waited for.)
-    drop(parts);
-    assert!(left.elapsed() < Duration::from_secs(30));
 }
 
 /// Four merge again and again while a fifth, which takes no lock, takes an enforced value out by

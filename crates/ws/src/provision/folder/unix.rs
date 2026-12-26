@@ -422,22 +422,28 @@ mod tests {
 
     const NFS: (u32, &str) = (0x6969, "system.nfs4_acl\0");
     /// What there is to be told by: the kind alone, as where the lists are not shown; or a list
-    /// alone, as overlayfs has it of a file on NFS.
-    const UNKNOWN: [(u32, &str); 6] = [
+    /// alone, as overlayfs has it of a file on NFS. (0x187 is an automount point that nothing is
+    /// mounted on.)
+    const UNKNOWN: [(u32, &str); 8] = [
         NFS,
         (0x6969, ""),
         (0x794C_7630, "security.selinux\0system.nfs4_acl\0"),
         (0xEF53, "system.richacl\0"),
         (0xFE53_4D42, ""),
+        (0xFF53_4D42, ""),
         (0x6573_5546, ""),
+        (0x187, ""),
     ];
-    const KNOWN: [(u32, &str); 3] = [
+    const KNOWN: [(u32, &str); 6] = [
         (
             0xEF53,
             "system.posix_acl_access\0system.posix_acl_default\0",
         ),
         (0x5846_5342, "security.selinux\0trusted.system.other\0"),
+        (0x9123_683E, "system.posix_acl_access\0"),
+        (0xF2F5_2010, ""),
         (0x0102_1994, ""),
+        (0x794C_7630, "security.selinux\0"),
     ];
 
     /// Neither a directory nor a file is gone by, and no private directory is made, where not
@@ -473,6 +479,232 @@ mod tests {
         }
     }
 
+    /// A home, a state directory and a checkout below `root`, for a merge that has to add `a`.
+    fn places(root: &Path, has_settings: bool) -> Places {
+        let places = Places {
+            repo: root.join("repo"),
+            home: root.join("home"),
+            state: root.join("state"),
+        };
+        let layers = places.repo.join("dotfiles/claude");
+        for made in [&layers, &places.state, &places.home] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        std::fs::write(layers.join("settings.seed.json"), "{}").unwrap();
+        std::fs::write(layers.join("settings.enforced.json"), "{\"a\": 1}").unwrap();
+        if has_settings {
+            std::fs::create_dir(places.home.join(".claude")).unwrap();
+            std::fs::write(places.home.join(".claude/settings.json"), "{}").unwrap();
+        }
+        places
+    }
+
+    /// What a failed merge says.
+    fn refused(places: &Places) -> String {
+        let answer = transaction::run(places, None);
+        answer.err().expect("it was merged").to_string()
+    }
+
+    /// The names in a directory, in their order.
+    fn names_in(path: &Path) -> Vec<String> {
+        let names = std::fs::read_dir(path).unwrap();
+        let mut names: Vec<_> = names
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// What `ws` keeps can be on such a file system when the settings are not: they stay as they
+    /// were, and nothing more is kept there. (Nothing depends on the question file.)
+    #[test]
+    fn a_merge_keeps_nothing_on_a_file_system_with_other_rules() {
+        for unknown in ["", "copies", "permissions.json", "question.json"] {
+            let scratch = OwnedDir::make("ws-merge-kept-").unwrap();
+            let places = places(scratch.path(), true);
+            transaction::run(&places, None).unwrap_or_else(|why| panic!("{why}"));
+            let own = places.state.join("claude-settings");
+            let settings = places.home.join(".claude/settings.json");
+            std::fs::write(&settings, "{\"a\": 2}").unwrap();
+            pretend(&own.join(unknown), NFS);
+            let kept = || ["", "copies"].map(|at| names_in(&own.join(at)));
+            let record = || std::fs::read(own.join("permissions.json")).unwrap();
+            let before = (kept(), record());
+            if unknown == "question.json" {
+                let merged = transaction::run(&places, None);
+                let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+                let why = merged.question.expect_err("it was written");
+                assert!(merged.written && why.contains("file system"), "{why}");
+            } else {
+                let said = refused(&places);
+                assert!(said.contains("file system"), "{unknown:?}: {said}");
+                assert_eq!(std::fs::read(&settings).unwrap(), b"{\"a\": 2}");
+                assert!((kept(), record()) == before, "{unknown:?}");
+            }
+            assert!(scratch.remove().complete());
+        }
+    }
+
+    /// Something of a merge that waits for the lock.
+    struct Waits<'a>(&'a dyn Fn(&str));
+
+    impl transaction::Steps for Waits<'_> {
+        fn pause(&self) {}
+        fn at(&self, name: &str, _: Option<Stage>) {
+            (self.0)(name);
+        }
+    }
+
+    /// What was looked at before the lock is looked at again under it, before anything is made:
+    /// `~/.claude` can go meanwhile, and another file system can be where the home or the state
+    /// directory was. The same where that happens right before the directory would be made.
+    #[test]
+    fn what_changed_while_it_waited_is_looked_at_again() {
+        let there: [(&str, bool); 3] = [("home", true), ("state", false), ("", true)];
+        for (unknown, has_settings) in there {
+            let scratch = OwnedDir::make("ws-merge-waits-").unwrap();
+            let places = places(scratch.path(), has_settings);
+            let claude = places.home.join(".claude");
+            let lock = crate::provision::lock::take(&places.state).unwrap();
+            let answer = std::thread::scope(|scope| {
+                let run = scope.spawn(|| {
+                    let answer = transaction::run(&places, None);
+                    answer.map(drop).map_err(|why| why.to_string())
+                });
+                // (Long enough to come to the lock. If it does not, the case shows nothing.)
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                assert!(!run.is_finished(), "it did not wait");
+                if has_settings {
+                    std::fs::rename(&claude, places.home.join("away")).unwrap();
+                }
+                if !unknown.is_empty() {
+                    pretend(&scratch.path().join(unknown), NFS);
+                }
+                drop(lock);
+                run.join().unwrap()
+            });
+            // (Without such a file system the directory is made again.)
+            assert_eq!(claude.exists(), unknown.is_empty(), "{unknown}: {answer:?}");
+            assert_eq!(answer.is_ok(), unknown.is_empty(), "{unknown}: {answer:?}");
+            if let Err(why) = answer {
+                assert!(why.contains("file system"), "{unknown}: {why}");
+                assert_eq!(names_in(&places.state), ["claude-settings.lock"]);
+            }
+            assert!(scratch.remove().complete());
+        }
+        let scratch = OwnedDir::make("ws-merge-waits-").unwrap();
+        let places = places(scratch.path(), false);
+        let steps = |name: &str| {
+            if name == ".claude" {
+                pretend(&places.home, NFS);
+            }
+        };
+        let answer = transaction::run_with(&places, None, &Waits(&steps));
+        let why = answer.err().expect("it was merged").to_string();
+        assert!(why.contains("file system"), "{why}");
+        assert_eq!(names_in(&places.home), [""; 0]);
+        assert!(scratch.remove().complete());
+    }
+
+    /// `does` in a thread of its own, which has to come to its end.
+    fn in_time<T: Send + 'static>(does: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, is_done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(does()));
+        let waited = is_done.recv_timeout(std::time::Duration::from_secs(20));
+        waited.expect("it did not come to its end")
+    }
+
+    /// What is in the way of the state directory, or cannot be looked at, is not taken for
+    /// nothing: neither for a place where the directory can be made, nor for a file to wait for.
+    #[test]
+    fn what_cannot_be_told_is_not_taken_for_nothing() {
+        let is_understood = |path: &Path| {
+            let path = path.to_owned();
+            in_time(move || super::super::is_understood(&path))
+        };
+        let scratch = OwnedDir::make("ws-merge-way-").unwrap();
+        let root = scratch.path().to_owned();
+        let pipe = root.join("pipe");
+        let name = walk::c(pipe.as_os_str()).unwrap();
+        // SAFETY: a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
+        std::fs::create_dir(root.join("shut")).unwrap();
+        std::fs::write(root.join("file"), "").unwrap();
+        let shut = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(root.join("shut"), mode).unwrap();
+        };
+        // (It can be read, and nothing in it be looked at.)
+        shut(0o400);
+        for (state, said) in [
+            ("pipe", "not a directory"),
+            ("pipe/state", "Not a directory"),
+            ("file/state", "Not a directory"),
+            ("loop", "symbolic link"),
+            ("loop/state", "symbolic link"),
+            ("shut/state", "denied"),
+            ("shut/a/state", "denied"),
+        ] {
+            // SAFETY: `geteuid` cannot fail.
+            if said == "denied" && unsafe { libc::geteuid() } == 0 {
+                continue;
+            }
+            let mut places = places(&root, true);
+            places.state = root.join(state);
+            // (The pipe itself is on a file system that is known. It is the lock that wants a
+            // directory.)
+            if state != "pipe" {
+                let why = is_understood(&places.state).expect_err(state);
+                assert!(why.contains(said), "{state}: {why}");
+            }
+            let why = in_time(move || refused(&places));
+            assert!(why.contains(said), "{state}: {why}");
+            let settings = root.join("home/.claude/settings.json");
+            assert_eq!(std::fs::read(settings).unwrap(), b"{}", "{state}");
+            std::fs::remove_dir_all(root.join("home")).unwrap();
+        }
+        shut(0o700);
+        assert!(names_in(&root.join("shut")).is_empty());
+        // What is not there is made in what is, by a relative path in the working directory.
+        assert!(is_understood(&root.join("not/there")).is_ok());
+        let here = is_understood(&std::env::current_dir().unwrap());
+        for path in ["ws-not-there", "ws-not/there", "./ws-not-there", "."] {
+            let answer = is_understood(Path::new(path));
+            assert_eq!(answer.is_ok(), here.is_ok(), "{path}: {answer:?}");
+        }
+        assert!(scratch.remove().complete());
+    }
+
+    /// Only of what the system itself refuses is it said that the owner or the access rules can
+    /// be the reason.
+    #[test]
+    fn why_it_cannot_be_read_is_not_guessed_at() {
+        const GUESS: &str = "Its owner, its access rules";
+        for (case, has_guess) in [("kind", false), ("label", false), ("mode", true)] {
+            let scratch = OwnedDir::make("ws-merge-why-").unwrap();
+            let places = places(scratch.path(), true);
+            let settings = places.home.join(".claude/settings.json");
+            match case {
+                "kind" => pretend(&settings, NFS),
+                "label" => IS_ON.set(Some(true)),
+                _ => {
+                    let none = std::fs::Permissions::from_mode(0o000);
+                    std::fs::set_permissions(&settings, none).unwrap();
+                }
+            }
+            // SAFETY: `geteuid` cannot fail.
+            if case != "mode" || unsafe { libc::geteuid() } != 0 {
+                let said = refused(&places);
+                assert_eq!(said.contains(GUESS), has_guess, "{case}: {said}");
+                let named = ["file system", "SELinux", "denied"];
+                assert!(named.iter().any(|name| said.contains(name)), "{said}");
+            }
+            IS_ON.set(None);
+            assert!(scratch.remove().complete());
+        }
+    }
+
     /// The whole merge: wherever such a file system is, nothing is made, not even the lock file,
     /// and the settings are as they were. Without it the same merge is carried out.
     #[test]
@@ -481,23 +713,8 @@ mod tests {
         for unknown in there {
             for has_settings in [true, false] {
                 let scratch = OwnedDir::make("ws-merge-kind-").unwrap();
-                let root = scratch.path();
-                let places = Places {
-                    repo: root.join("repo"),
-                    home: root.join("home"),
-                    state: root.join("state"),
-                };
-                let layers = places.repo.join("dotfiles/claude");
+                let places = places(scratch.path(), has_settings);
                 let settings = places.home.join(".claude/settings.json");
-                std::fs::create_dir_all(&layers).unwrap();
-                std::fs::create_dir_all(&places.state).unwrap();
-                std::fs::write(layers.join("settings.seed.json"), "{}").unwrap();
-                std::fs::write(layers.join("settings.enforced.json"), "{\"a\": 1}").unwrap();
-                std::fs::create_dir_all(&places.home).unwrap();
-                if has_settings {
-                    std::fs::create_dir(places.home.join(".claude")).unwrap();
-                    std::fs::write(&settings, "{}").unwrap();
-                }
                 let at = match unknown {
                     "home" => places.home.clone(),
                     "state" => places.state.clone(),
@@ -564,32 +781,58 @@ mod tests {
         }
     }
 
+    /// What is no label: one of the three parts that every label has is not there, or it is not
+    /// text. (An empty level is none either: a label without one has no colon behind its type.)
+    const MALFORMED: [&[u8]; 14] = [
+        b"",
+        b"\0",
+        b"unlabeled",
+        b"user:role",
+        b"user:role:",
+        b"user:role:\0",
+        b"user::type",
+        b":role:type",
+        b"::",
+        b"user:role::s0",
+        b"::type:s0",
+        b"user:role:type:",
+        b"user:role:\xfftype:s0",
+        b"\xffuser:role:type:s0",
+    ];
+
     /// With SELinux on every file has a label. One that has none, or something else in its place,
     /// is not read as one that needs none, neither the file that is there nor the new one.
     #[test]
     fn with_selinux_on_a_file_without_a_label_is_an_error() {
-        const HOME: &str = "unconfined_u:object_r:user_home_t:s0";
-        for (has, gets, is_on, is_refused) in [
+        const HOME: &[u8] = b"unconfined_u:object_r:user_home_t:s0";
+        const NO_LEVEL: &[u8] = b"unconfined_u:object_r:user_home_t";
+        let mut cases = vec![
             (HOME, HOME, true, false),
-            (HOME, "", true, true),
-            (HOME, "unlabeled", true, true),
-            ("", HOME, true, true),
-            ("a:b", HOME, true, true),
-            (HOME, "", false, false),
-            (HOME, "unlabeled", false, false),
-            ("a:b", "", false, false),
-        ] {
-            let case = format!("{has:?} {gets:?} {is_on}");
+            // (A policy without levels.)
+            (NO_LEVEL, NO_LEVEL, true, false),
+            (HOME, NO_LEVEL, true, true),
+        ];
+        for no_label in MALFORMED {
+            cases.push((HOME, no_label, true, true));
+            cases.push((no_label, HOME, true, true));
+            // (The same on both is not the same label.)
+            cases.push((no_label, no_label, true, true));
+            cases.push((HOME, no_label, false, false));
+            cases.push((no_label, b"", false, false));
+        }
+        for (has, gets, is_on, is_refused) in cases {
+            let shown = |label: &[u8]| label.escape_ascii().to_string();
+            let case = format!("{:?} {:?} {is_on}", shown(has), shown(gets));
             let scratch = OwnedDir::make("ws-folder-label-").unwrap();
             let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
             let path = scratch.path().join("file");
             std::fs::write(&path, "old").unwrap();
-            give_label(&path, has);
+            give(&path, LABEL, has);
             IS_ON.set(Some(is_on));
             let answer = folder.look("file", 100).and_then(|was| {
                 folder.replace("file", &was, b"new", 0o600, &mut |stage, temporary| {
                     if stage == Stage::Made && !gets.is_empty() {
-                        give_label(&scratch.path().join(temporary), gets);
+                        give(&scratch.path().join(temporary), LABEL, gets);
                     }
                     Ok(())
                 })
@@ -635,6 +878,19 @@ mod tests {
             "",
         ] {
             assert_ne!(kept(other), ordinary, "{other}");
+        }
+        // Every form that a policy has: without levels, with one, with a range and categories.
+        for (label, both) in [
+            ("u:r:t", "t"),
+            ("u:r:t\0", "t"),
+            ("u:r:t:s0", "t:s0"),
+            ("u:r:t:s0-s15:c0.c1023", "t:s0-s15:c0.c1023"),
+            ("u:r:t:s0:c1,c2-s1:c1,c2\0", "t:s0:c1,c2-s1:c1,c2"),
+        ] {
+            assert_eq!(kept(label).as_deref(), Some(both), "{label}");
+        }
+        for label in MALFORMED {
+            assert_eq!(kept_of_label(label), None, "{}", label.escape_ascii());
         }
     }
 
