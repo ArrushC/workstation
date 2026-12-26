@@ -52,6 +52,7 @@ use std::time::{Duration, Instant};
 use crate::core::owned::{self, Held, Identity};
 #[cfg(unix)]
 use unix as system;
+
 #[cfg(windows)]
 use windows as system;
 
@@ -248,6 +249,15 @@ fn above(path: &Path) -> &Path {
     above.unwrap_or(Path::new("."))
 }
 
+/// An error if what `path` leads to, or would be made in, is on a file system where nothing is
+/// read or made (`unix::UNDERSTOOD`). For what is made without a `Folder`.
+#[cfg(unix)]
+pub fn is_understood(path: &Path) -> Result<(), String> {
+    let there = path.ancestors().find(|path| path.exists()).unwrap_or(path);
+    let is_understood = File::open(there).and_then(|open| system::is_understood(&open));
+    is_understood.map_err(|error| format!("{}: {error}", there.display()))
+}
+
 /// What is in the open file, or its first `most` bytes and one more.
 fn contents(mut open: &File, most: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -296,6 +306,8 @@ impl Folder {
             encrypted: Cell::new(false),
             left: RefCell::default(),
         };
+        #[cfg(unix)]
+        system::is_understood(&folder.held.dir).map_err(|error| format!("{shown}: {error}"))?;
         match system::is_mine(&folder) {
             Ok(true) => Ok(folder),
             Ok(false) => Err(format!("{shown} {SOMEONE_ELSES}")),

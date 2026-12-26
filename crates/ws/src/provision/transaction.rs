@@ -360,9 +360,10 @@ enum Need {
 impl<'a> Run<'a> {
     /// The lock taken, the layers read and `~/.claude` opened: an ordinary run makes the directory
     /// when it is not there. Both are looked at before that too: where a layer is invalid, or the
-    /// directory (or the home it would be in) another account's, nothing is made at all, the lock
-    /// file neither. What counts is what is there under the lock, because another `ws` may have
-    /// merged newer layers while this one waited.
+    /// directory (or the home it would be in) another account's, or that or the state directory on
+    /// a file system that `folder` does not know, nothing is made at all, the lock file neither.
+    /// What counts is what is there under the lock, because another `ws` may have merged newer
+    /// layers while this one waited.
     fn begin(
         places: &Places,
         file: &'a Path,
@@ -375,6 +376,8 @@ impl<'a> Run<'a> {
             let home = places.home.canonicalize();
             Folder::open(&home.map_err(|error| said(&places.home, error))?)?;
         }
+        #[cfg(unix)]
+        super::folder::is_understood(&places.state)?;
         let locked = lock::take(&places.state)?;
         let mut run = Run {
             layers: settings::layers(&places.repo)?,
