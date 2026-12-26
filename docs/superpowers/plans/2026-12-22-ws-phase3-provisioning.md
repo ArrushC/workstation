@@ -470,8 +470,9 @@ A test stops a run between two steps with a panic in `at`: nothing of the run is
     - `what_a_replacement_would_lose_is_refused`: *Unix:* a `user.*` attribute; a named user in the access list; the same entry where the directory passes it on (merged). *Windows:* a named stream, `Zone.Identifier`, a label of the file's own; a label that the directory passes on (merged). Refused: exit 1, content, mode or list, attributes and streams as they were, no copy, no record, no private directory;
       the message names the kind and a command that shows it, and no name or content. With nothing to change in the settings: not refused. A mode that is too wide is corrected beside a `user.*` attribute, which stays, and not beside an access list of the file's own.
     - `what_comes_with_the_file_during_the_run_is_seen`: each of these added after the first look, the content untouched, at the last moment at which a test can: the run starts over and refuses.
-    - `a_label_is_compared_by_type_and_level` and `a_file_with_another_label_is_not_replaced`: user and role differ: the same; the type or the level: another; no label on the new file (SELinux off): not compared. (No host of the tests has SELinux on. The comparison is tested with texts, and the reading with an attribute that stands in for the label. **That the kernel's own attribute is read takes one look on a host that enforces, before the release.**)
-    - `what_is_kept_of_encrypted_settings_is_encrypted` (Windows; found by the review of 2026-12-24): settings encrypted on the disk, a state directory that is not: refused, no copy, and the message names the directory.
+    - `a_label_is_compared_by_type_and_level` and `a_file_with_another_label_is_not_replaced`: user and role differ: the same; the type or the level: another; no label on the new file: not compared, only where SELinux is known to be off, and an error otherwise (since 2026-12-26: `with_selinux_on_a_file_without_a_label_is_an_error`, `what_cannot_be_told_of_selinux_counts_as_on`). (No host of the tests has SELinux on. The comparison is tested with texts, and the reading with an attribute that stands in for the label. **What a host does that enforces it takes a look at one, before the merge:** S5, step 5a.)
+    - `on_a_file_system_with_other_rules_nothing_is_read_or_made` and `a_merge_makes_nothing_on_a_file_system_with_other_rules` (Unix; the owner's decision of 2026-12-26): the answers of NFS, SMB and FUSE put in, and a list of NFS version 4 on a known file system: refused, and neither the state directory nor the lock file is made.
+    - `what_is_kept_of_encrypted_settings_is_encrypted` (Windows; found by the review of 2026-12-24): settings encrypted on the disk, a state directory that is not: refused, no copy, and the message names the directory. Since 2026-12-26 also: `a_left_over_record_is_not_copied_into_the_clear` and `an_encrypted_record_is_not_copied_into_the_clear` (refused before anything is kept), `a_copy_in_the_clear_is_not_relied_on` and `what_is_kept_in_the_clear_is_written_anew` (what is there from before the encryption).
     - `the_lock_is_looked_at_after_the_settings`: after the last look at the settings, which stay the same, another `ws` takes a new lock file and changes the record: nothing is replaced. The look at the settings alone would have let it.
     - `an_adoption_changes_the_record_only`: with a record: a missing rule of the repository's, a dropped one of ours, a changed theme, a missing hook, a mode that is too wide, an unclear list and one that is no list: the settings are the same file with the same bytes, times and mode; the record has what 6.5 says; there is a copy of each. With another state: the record is the same too, and there is no copy.
       Without a record, with a damaged one, and without a settings file: nothing is made. The state is another when the file changes between its look and its write.
@@ -526,6 +527,9 @@ A test stops a run between two steps with a panic in `at`: nothing of the run is
 
 ### Task S5: the guards, the command, its gate contract, the release
 
+**Stopped on 2026-12-26 at the owner's checkpoint of 3,350 lines, which was passed: 3,441** (design, 12.2). The two corrections that the owner asked for first are done and pushed. Of S5 itself nothing is in the pull request: the move of the words, what S4's reviews handed on (below), the guards, the command and the gate's contract are written, are kept outside it, and have no tests of their own. Not begun: those tests,
+the version, the README, `CLAUDE.md`, the project's memory, the 20,000 histories and the four breakages of the order on the final program, the review of the whole. It goes on only with the owner's word.
+
 **Handed on by S4's reviews** (2026-12-24; each has its finding in the evidence). None of them loses or changes anything of a person's:
 
 - `Why`, `Fate`, `Failure` and their words move to `provision/outcome.rs`, before the command's own are written. The steps of `merge` get the numbers of 6.5.
@@ -537,7 +541,7 @@ A test stops a run between two steps with a panic in `at`: nothing of the run is
 - A path with an apostrophe in a command that is printed: quoted for the shell that the command is for.
 - Windows: a file that another program holds at the first look is tried again, as at the step.
 - A failed flush of the record says that it is one, not the system's reason alone.
-- If the owner wants it so (requirement D): `ws`'s private directory is refused where it has an access list of NFS version 4, instead of being documented as not looked at.
+- *(Done on 2026-12-26, before S5:)* nothing is read or made on NFS or any other file system that `ws` does not know (design, 6.4).
 
 **Files:** Modify `crates/ws/src/provision/settings.rs`, `crates/ws/src/cli.rs` (`OWN`, dispatch), `crates/ws/src/checkrepo.rs`, `crates/ws/tests/no_python.rs`,
 `crates/ws/tests/checkrepo.rs`,
@@ -574,6 +578,7 @@ A test stops a run between two steps with a panic in `at`: nothing of the run is
 - [ ] **Step 4:** `cargo test --workspace --locked --no-fail-fast`, `cargo clippy --workspace --all-targets --locked -- -D
   warnings`, `cargo fmt --all --check`, and the lint. Expected: all pass.
 - [ ] **Step 5: commit** `ws 0.3.0: ws claude-settings`; open the pull request with the line count.
+- [ ] **Step 5a, before the merge:** a look at a host that enforces SELinux, by `docs/superpowers/acceptance/stage3.1a-selinux-host.md`, with the program built from the commit that is to be merged. The merge publishes 0.3.0, and a release cannot be changed. Access to the host is approved by itself.
 - [ ] **Step 6, after the approved merge:** `ws-release.yml` publishes 0.3.0 and opens the pin's pull request. Verify the release
   as in phase 2 (checksums, attestation for both archives, and a wrong-digest control), and time the command 100 times in a
   scratch home on each host with the released binary, against section 9.2's objectives. Report; the pin's merge is a

@@ -624,7 +624,7 @@ A move by name (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`) was in an earlier d
 `ReplaceFileW`, Windows' own call for this, was considered: Microsoft documents a failure in which the original no longer has its name.
 
 **Who can read it.** On Unix the file is 0600, whatever it was, also when nothing else changed; the mode is set through the open file, not by
-name. A file with a POSIX access list of its own, or with extended attributes, is refused (*What a replacement would lose*, below). On Windows a new file has the access rules it
+name. That holds for a mode of 0400 too, which the owner cannot write with (approved on 2026-12-26). Every run that changes the mode says which one it was. A file with a POSIX access list of its own, or with extended attributes, is refused (*What a replacement would lose*, below). On Windows a new file has the access rules it
 inherits from `.claude`, which are the profile's own: on the host the file has exactly those and none of its own. If a person has given the
 live file rules of its own, or cut it off from its directory's, the temporary file gets the same (`GetSecurityInfo` and `SetSecurityInfo`,
 by handle), and if that fails nothing is written. `ws` never widens or tightens the access list of the settings file. (Its own private directory is another matter: 6.5.)
@@ -644,8 +644,33 @@ Every new file is the user's, also in an elevated prompt, where Windows would ma
 - **Told by kind, in fixed words,** with a command that shows it (`Get-Item … -Stream *`, `icacls`, `getfattr`, `getfacl`, `ls -Z`). No name of a stream or an attribute is printed, and no content. `ws` removes and resets nothing.
 - **An ordinary labelled file on RHEL stays usable.** Under SELinux every file has a label. A new file in `~/.claude` gets the type of that directory, as the one before it did. The user and role of a label say who made the file, differ between a shell and a service, and are not compared.
   *With SELinux switched off* a file keeps the label that it had, and a new one gets none. Nothing goes by a label then, and none can be had, so a new file without any is not refused (found by the review on 2026-12-24; until then every merge on such a host would have been). When SELinux is switched on again, everything that was made meanwhile has to be labelled anew, this file too.
-- **An access list of NFS** (version 4) is another kind than the POSIX one, under a name of its own. It is not looked for, and the mode is all that `ws` compares there: an entry for somebody by name goes with the replacement, and nothing says so. The same holds for `ws`'s private files (6.5). A directory there can pass on such an entry to what is made in it, and whether 0600 takes its rights away is the server's to
-  decide. No home on such a volume is supported (section 15), and none has been tried.
+- **That SELinux is off has to be known** (the owner, 2026-12-26). Until then it was taken from the new file having no label. That does not show it: a label that was malformed counted as none as well. Now a missing or malformed label of *any* file that is looked at is an error, before anything is written, unless one of two things is so:
+
+  | What is asked | Off, if | Why that shows it |
+  |---|---|---|
+  | `/proc/filesystems` | It can be read (it lists `proc` itself), and does not list `selinuxfs` | The kernel registers that file system when SELinux starts, and not where it was switched off at boot or was not built in. A kernel that can still switch it off while running (RHEL 8's) takes it out of the list again |
+  | `/proc/self/attr/current` | It is `kernel`, and nothing else | Every process has that label until a policy is loaded, and none has it alone afterwards. That is a kernel with SELinux and no policy, WSL's for one |
+
+  | State | A label that is there | A label that is missing, malformed or cannot be read |
+  |---|---|---|
+  | Enforcing | Compared | **Refused** |
+  | Permissive | Compared, as if it were enforced: it can be tomorrow, with the labels that files have by then | **Refused** |
+  | Off (at boot, while running, not built in, no policy) | Compared, if both files have one | Not compared |
+  | It cannot be told (`/proc` shut or not there) | Compared | **Refused** |
+
+  With a policy the kernel itself answers for the label of every file on every file system, from what it holds in memory (read in its sources: 4.18, 5.14, 6.6 and 6.12). So an ordinary file on RHEL never gets there. No host of the tests has a policy: the answers are put in, and a look at a host that enforces it comes before the merge of 0.3.0 (plan, S5).
+- **Only file systems whose rules `ws` knows** (Unix; the owner's decision of 2026-12-26: fail closed). NFS has access lists of another kind, and its server can have rules that it does not show at all. Until then an entry of such a list went with the replacement, and nothing said so. Now an open file or directory is asked for the number of its file system (`fstatfs`), and for the names of its attributes.
+
+  | | |
+  |---|---|
+  | **Known** | ext2 to ext4, XFS, Btrfs, F2FS, tmpfs, overlayfs |
+  | **Refused:** exit 1, nothing read or made there | Every other: NFS, SMB, AFS, everything behind FUSE (sshfs, NTFS under Linux), and local ones that nobody has looked at for this (ZFS, bcachefs, eCryptfs) |
+  | **Refused too** | A file or directory on a known one that has a `system.*` attribute beside the two lists of POSIX. Overlayfs shows `system.nfs4_acl` like that, of a file that is on NFS below it |
+
+  *What is asked:* `~/.claude`, the settings, the state directory, `ws`'s private directory and its `copies`, and each file in them before it is read. The state directory is asked before the lock file is made in it, or, where it is not there yet, the nearest directory above it that is.
+  *What this does not do.* It is a list of what is known, and no proof that such a file system behaves. What a security module other than SELinux decides is not seen. **Overlayfs gives its own number, whatever is below it:** a list of NFS version 4 is seen through it, the rules of another server (NFS version 3, SMB, FUSE) are not. It stays in the list, because every container has it.
+  A home of an unknown kind in which `.claude` is a mount of a known one is not noticed. Nothing is made in that home, unless `.claude` goes away while the run waits for the lock (6.3): then an empty one is made there, before the refusal. Where the settings alone are on another file system (a file can be mounted), the
+  state directory and the lock file have been made by the time they are refused; where `copies` alone is, the private directory too. `--compare` refuses in the same places. On Windows nothing is asked for: a new file's access list, label and encryption are read back from it there, and it is not used if they are not what they have to be.
 
 *What can be seen without more rights than the file's owner has:* the names of its streams and their sizes; its owner, its access list and its integrity label; the names and values of `user.*`, the access list, and the SELinux label. *What cannot, or is not looked for:* on Windows the audit entries (they take `SeSecurityPrivilege`, and `ws` does not ask for it), resource
 attributes and central policies of a domain, and NTFS's own *extended attributes*, which WSL and Windows' code integrity use; on Unix `trusted.*`, which only root sees, and what else is in `security.*`, such as a hash that the kernel keeps itself. A replacement drops those, as the merge of today does.
@@ -654,7 +679,10 @@ An access list may come back in another spelling. Some lists do not say which of
 **It does not do so in a call that asks for the integrity label as well** (measured on Windows CI on 2026-12-23, documented nowhere that we found): the inherited entries of such a file then come back as its own. So the label is asked for by itself (`a_list_is_read_as_if_nothing_else_were_asked_for`).
 
 Encryption is looked at too (Windows): a file that would not be encrypted as the old one is, is not written. **Nor is a copy.** Settings that are encrypted for their user on the disk are refused, exit 1, where `ws`'s private directory (or, before there is one, the state directory) is not: what is kept of them would lie there in the clear. The message names that directory and a command that shows both.
-What is to change is the person's to decide (found by the review on 2026-12-24). A `copies` directory that was there before counts by itself: only what is made in an encrypted directory is encrypted too. They are refused also when nothing in them has to change: the record and the question file hold rules of theirs, and would lie in the clear as well. (What was in such a directory before it was encrypted stays as it was until it is written anew, as `cipher` leaves it.)
+What is to change is the person's to decide (found by the review on 2026-12-24). A `copies` directory that was there before counts by itself: only what is made in an encrypted directory is encrypted too. They are refused also when nothing in them has to change: the record and the question file hold rules of theirs, and would lie in the clear as well (confirmed by the owner on 2026-12-26).
+**The directories are asked before anything is kept.** Until 2026-12-26 that came after `ws` had set aside what a stopped run had left of its record, so that a run that was then refused had copied rules into the clear first (found by the owner). **And a directory's answer is not enough.** A file that was there before its directory was encrypted stays in the clear, as `cipher` leaves it. So each file is asked itself:
+a new one before it has content, and a copy, a record or a question file that is there already before it is relied on for having the right bytes. One that is in the clear is written anew. `ws` does not remove or encrypt an old copy: it stays, beside the new one. It changes no encryption anywhere.
+*Settings that are encrypted while a run goes on:* a copy that it had made by then is in the clear, and stays. *On Linux* encryption is a matter of the file system (`fscrypt`), and nothing is asked: copies go into the state directory as that is.
 
 **The result is written only when it differs** as a value from what is there. Then the live file's order is kept, seed keys are added
 at the end, and the text is two-space JSON in UTF-8, numbers spelled as they were.
@@ -1223,6 +1251,31 @@ are listed in S5's task in the plan.
 
 **The forecast at the end of S4:** S5 350 to 550 lines, so 3,150 to 3,350 for 3.1a. S4 was forecast at 530 to 720 and has cost 1,262. The estimates for this stage have been too low each time, S5's may be too. It is a forecast, and no approved budget.
 
+**2026-12-26: the owner accepted S4 provisionally, asked for two corrections and approved S5, with a stop at 3,350. That checkpoint was passed too.** The corrections took 91 lines (27 for the encryption, 64 for SELinux and the file systems), each counted before and after: 2,885. Moving the words of a failure and what S4's reviews had handed on: 2,962. Then the guards, the command and the gate's contract
+were written in one pass, and counted afterwards: **3,441, which is 91 over.** They had been estimated at 265 and are 479. It is the same fault as with `transaction.rs`: the owner had asked for a count before and after each change, and three parts were written as one. The work stopped there. Nothing was shortened to get under the number. What was unfinished is kept as it was and is in no commit of the pull request.
+
+| | Production lines |
+|---|---|
+| In the pull request: S1 to S4 and the two corrections | 2,885 |
+| Not committed: the move of the words, and what was handed on | 77 |
+| Not committed: guards 142, command 269 (with 4 in `cli.rs`), the gate 62, one module line each | 479 |
+| **The unfinished tree** | **3,441** |
+
+**The new forecast for 3.1a: 3,550 to 3,700 lines.** The review of the two corrections has findings for about 46 lines more (evidence). What is there of S5 covers its scope, but it has no tests yet, and no review has seen it: S4 needed 167 lines more between its first form and its last. It is a forecast, and no approved budget.
+
+**The owner's decisions of 2026-12-26** that are not about size:
+
+| Subject | Decision | Carried out in |
+|---|---|---|
+| Settings of mode 0400 | May become 0600, and it is said | 6.4 |
+| Encrypted settings, and private storage that is not | Refused, also with nothing to change | 6.4 |
+| An inherited entry of an access list that gives somebody rights which 0600 would take | Refused. One that gives nothing is ordinary | 6.4 |
+| Labels with SELinux off | Not compared, only where it is known to be off | 6.4 |
+| Another account's home | Refused before `~/.claude`, the state directory or the lock is made | 6.3 |
+| Access lists of NFS version 4 | Fail closed | 6.4 |
+| A host that enforces SELinux | One is looked at before 0.3.0 is merged, because the merge publishes. Each access to a host is approved by itself | Plan, S5 |
+| The workspace registry that was missing for a while on Windows | An investigation of its own, and its disposition before 0.3.0 is merged. No change to the registry in this stage | Evidence |
+
 ### 12.3 The owner's final points
 
 Given on 2026-12-22 with the approval of the direction, of 12.1 and of 12.2.
@@ -1320,7 +1373,8 @@ generator, with 7.1 and 7.2 as its contract.
 - Whether a network file system does anything of 6.4 as described. What such a one is known for, that it takes the name of an open file away before the new one has it, is tested as a fault that is put in, not on one.
 - What an old sync does on Windows when a new one holds the lock: that it stops is expected, not yet seen (5.3).
 - Behaviour with a home on a network file system. All three hosts use local ones, and nothing here is
-  offered for others.
+  offered for others: the settings merge refuses there (6.4). That refusal is tested with the answers of such a file system put in, not on one.
+- What a host that enforces SELinux does (6.4). It is to be looked at before 0.3.0 is merged.
 - The private directory and `Folder` on Windows were only read when this text was written. Stage 3.1a's tests run them in CI, on one version of Windows Server, as an administrator with an elevated token. A person's own Windows, not elevated, comes with the acceptance (plan, S7).
 - **A finding outside this phase:** on Windows `core::fs::private_dir` and `PRIVATE` set nothing. What phases 1 and 2 keep there (baselines, backups, notes) has the access the profile gives to `%LOCALAPPDATA%`, normally the user, SYSTEM and Administrators. Whether they should get a directory like 6.5's is the owner's to order separately.
 - **Another:** `core::fs`'s temporary files (6.4) have foreseeable names and are opened without exclusive creation. Their present

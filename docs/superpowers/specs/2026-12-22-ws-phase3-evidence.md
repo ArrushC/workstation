@@ -522,7 +522,7 @@ And one whole replacement under `strace`. In this order, and nothing else among 
 
 **The breakages of the final program** are in the table above. None of the tests can see whether a flush is made: that was read, and tried once as said above.
 
-**An older test that failed once on Windows, and is not explained** (`51e68206`): `registry_lock.rs`, `t7_a_busy_writer_that_locks_starves_no_one_and_no_reader_sees_a_torn_file`, of stage 2.6d. While the workspace registry was replaced 300 times, 17,934 of 40,321 reads found no file. No read found a torn one, all 300 replacements and all 162 `ws open` were recorded. In the 28 other Windows runs since stage 3.0 whose logs were kept it passed, 43 times in all, and in the next one (`a6e0916c`) again.
+**An older test that failed once on Windows, and is not explained** (`51e68206`): `registry_lock.rs`, `t7_a_busy_writer_that_locks_starves_no_one_and_no_reader_sees_a_torn_file`, of stage 2.6d. While the workspace registry was replaced 300 times, 17,934 of 40,321 reads found no file. No read found a torn one, and all 300 replacements and all 162 `ws open` reported success (which entries were there at the end was not printed: corrected on 2026-12-26). In the 28 other Windows runs since stage 3.0 whose logs were kept it passed, 43 times in all, and in the next one (`a6e0916c`) again.
 
 - *Not from this stage, as far as can be read:* `registry.rs` and `core/fs.rs`, which write and read that file, are as they are on `main` and in the released 0.2.0. The runner's image was the one of the run before.
 - *What would fit, and was not shown:* one replacement whose rename had taken the old name away, came back as refused, and was tried again for up to a second (`core::fs::rename_over`). Other writers wait for the lock meanwhile.
@@ -572,3 +572,98 @@ With all this it still fails under the two breakages it is there for (what becam
 One reader of the third review looked at each of these states of the test, and at the last change of `a_step_that_took_the_settings_away_says_where_they_are`. The pause: right, but not enough if a run took much longer than 0.3 s, which was so. The condition for a refusal: right, with four low points (the wait in the time that was printed; a run that never ends hung the test; the shared file opened anew for each byte; no limit to how often one is refused), all taken. The state after that: right, with one low point more (a wait for a file that another program has open goes in steps of 25 ms and would never have been the longest step), taken as well: the time is added up by step. No test asked for the sentence about the new file; one does now.
 
 **What the tests cannot show here:** a loss of power; a host that enforces SELinux; a person's own Windows without administrator's rights; a volume of another kind than ext4 and NTFS. Tests that shut a directory check nothing when they run as `root`, and say so.
+
+## Stage 3.1a, after S4: two corrections, and the stop in S5 (2026-12-26)
+
+The owner accepted S4 provisionally at `90a695c0`, asked for two checks of its correctness, decided what had been left open (design, 12.2), and approved S5 up to 3,350 production lines. **The corrections are done. S5 is not: the checkpoint was passed on the way, at 3,441 lines,** and the work stopped.
+This section is about the program. Nothing in it is evidence from the model of the ownership rule.
+
+### Encrypted settings (Windows)
+
+The owner asked whether a run could copy rules into the clear before it refuses, and whether a copy in the clear could be relied on. **Both were so.**
+
+| | What happened | Test, red on the earlier program |
+|---|---|---|
+| 1 | A stopped run had left its record under a temporary name. The next one set it aside as a copy, and only then asked whether the directory is encrypted, and refused | `a_left_over_record_is_not_copied_into_the_clear`: a copy was there |
+| 2 | The settings are plain, the record is encrypted, and `copies` is not: the record was copied as it is | `an_encrypted_record_is_not_copied_into_the_clear`: the run succeeded |
+| 3 | A copy with the right bytes from before the encryption, in a directory that was encrypted later: it was taken for the copy that a replacement needs | `a_copy_in_the_clear_is_not_relied_on`: no new copy |
+| 4 | The record and the question file from before the encryption stayed in the clear as long as their content did not change | `what_is_kept_in_the_clear_is_written_anew`: not encrypted |
+
+*What is so now:* the directories are asked before anything is kept. A file that is there is relied on only if it is encrypted itself, where that is needed. A new one is asked before it has content. `ws` encrypts nothing and changes no attribute: Windows encrypts what is made in an encrypted directory, and `ws` looks whether it did. The files in these tests are made up, and encrypted by the tests in their own directories.
+
+*How it was shown:* the four tests alone were pushed first (`48fcceaa`): on Windows exactly these four failed, each at the assertion that is about its row. Then the correction (`3bacb68d`). No single part of the correction was taken out again to see which test finds it: that would take a Windows run for each.
+
+### SELinux: what a missing label shows
+
+*The owner's question:* why does it show that SELinux is off if the new file has no label? **It did not.** The program made "no label" of an answer that was there but malformed, too, and it asked nothing about SELinux itself. On an ordinary host with a policy the kernel always answers, from what it holds in memory, so no way is known by which a comparison was left out there. But nothing held it.
+
+Now it is asked whether SELinux has a policy (design, 6.4: the two questions, why each shows it, and what is done in each state), and everything that cannot be told counts as "it has". A label that is missing or malformed is an error then, for the old file and for the new one, before anything is written. An ordinary labelled file is compared as before.
+
+*Read, not measured:* the kernel's sources of 4.18, 5.14, 6.6 and 6.12. *Measured:* this machine only, whose kernel has SELinux without a policy (`selinuxfs` is listed, the process's own label is `kernel`, files have no label). *Not shown:* a host that enforces. The procedure for one is `docs/superpowers/acceptance/stage3.1a-selinux-host.md`. It has not been run.
+
+### File systems whose rules `ws` does not know (Unix)
+
+Nothing is read or made on them now (design, 6.4: which are known, what is asked, and what this does not do). The tests put in the answers: NFS, SMB and FUSE by their numbers, and `system.nfs4_acl` on a known file system. The refusal comes before the state directory and the lock file. **No network file system was touched, looked for or asked.** A file on a real one has not been tried.
+
+### The breakages
+
+14 on Linux, about SELinux and the file systems, each a change to one condition. 13 were found at once. One was not: `selinuxfs` looked for anywhere in a line of the list instead of as the name. A row was added to the table of `what_cannot_be_told_of_selinux_counts_as_on`, and that breakage is found now. The 160 of S4 were not repeated.
+
+### No process of a test's stays
+
+What was left alive for a day on the 24th was a case that I had provoked by hand: a writer that never ends, whose test waited for it without a limit. There are three limits now:
+
+- The tests' own processes are held by one type. When a test is left, in whatever way, each is ended and waited for. (Tried with one that never ends, looking whether it is still there: gone, also after a panic. The test that is in the tree, `a_part_does_not_outlive_its_test`, does not show it by itself: row 14 below.)
+- Each of them ends itself after seven minutes, also if whoever started it is gone.
+- A run of the tests by hand has a time limit from outside.
+
+### CI
+
+| Commit | What it is | Linux | Windows |
+|---|---|---|---|
+| `48fcceaa` | The four tests alone | 1,028 / 0 | 884 / 4, as foretold |
+| `3bacb68d` | The correction for encrypted settings | *pushed together with the next* | |
+| `9f76ab79` | SELinux, file systems | 1,032 / 0 | 915 / 0 |
+
+*(Passed / failed. After a target that failed the later steps of a job are not run, so the first Windows number is lower.)* Lint is green for both. `version-rule` is red in all of them, as before: the program is changed and its version is not, which is S5's.
+
+### The review of the corrections
+
+Two fresh readers on `9f76ab79`: one on the encryption and the order of the run, one on SELinux and the file systems. They had the owner's requirements, the design as it was before, the code, the kernel's sources, and nobody's conclusions. They could read named directories and start nothing.
+**Nothing high. No way was found to lose or change a label on a host that enforces SELinux, and none, without a change of the encryption during the run, to write anything of encrypted settings in the clear.** What they found is **not corrected**: the work had stopped at the checkpoint. *Tried* means: by me, in a scratch tree, on the pushed program.
+
+| | Severity | Finding | From | Recommended | Lines: program / tests |
+|---|---|---|---|---|---|
+| 1 | Medium | Windows: a new file that would not be encrypted is refused with the words for access lists: `icacls`, and "the fault is in ws" if that shows nothing. Both are wrong there, and the encrypted record or `cipher` is not named. An ordinary run is refused every time, and the person is not told why (read) | Older; the record and its copies came with the correction | Now | 8 / 3 |
+| 2 | Medium | Windows: only the settings *file* is encrypted, `~/.claude` is not. A copy and a record with a pending step are made, and then the new settings are refused. Nothing is in the clear, the settings stay as they were, but a first run leaves its traces and the next is no first run. The same with a damaged record that is encrypted: the copy of the settings comes first (read) | Older; the second half came with the correction | Now: refuse before the first copy | 10 / 25 |
+| 3 | Medium | Tests: that `ws` asks of each *file* whether it is encrypted, for the record, the question file and the copies of encrypted settings, is held by no test. In all of them the directory gives the answer first (read) | The correction | Now | 0 / 35 |
+| 4 | Medium | Tests: on a host with a SELinux policy 12 of the library's own tests fail, because they read a stand-in for the label that real files do not have. The program is right there (tried, with the answer put in) | The correction | Now | 0 / 3 |
+| 5 | Medium, rare | Overlayfs says of itself that it is overlayfs, whatever is below it. A list of NFS version 4 is seen through it, the rules of an NFSv3, SMB or FUSE server are not | The correction's limit | Accept, said in 6.4: refusing overlayfs would refuse every container | 0 / 0 |
+| 6 | Low | The settings are encrypted during a run that does not have to replace them: the question file is written in the clear once more. During a replacement the change is seen, but the copy made before it stays, and taking the step back fails without a word (read) | Older; the last part came with the correction | The first now, the second said in 6.4 | 2 / 20 |
+| 7 | Low | A named pipe where the state directory should be: the run waits for ever. Before, it was refused (tried) | The correction | Now | 4 / 8 |
+| 8 | Low | A relative state directory (`WS_STATE_DIR=a/b`) that is not there yet is refused, "no such file". Before, it was made (tried) | The correction | Now | 2 / 5 |
+| 9 | Low | A refusal for the file system or the label is followed by "its owner, its access rules or another program can be the reason", which is not so then | The correction | Now | 6 / 4 |
+| 10 | Low | `~/.claude` goes away while the run waits for the lock: it is made again in a home whose file system was not asked. An empty directory stays there | An accepted case of S4 (6.3), with one more consequence | Now | 4 / 10 |
+| 11 | Low | The record is damaged, and a good one lies beside it under a temporary name: the good one is removed without a copy and without a word. The run is a recovery then, so no rule goes, but rules are asked about again (tried) | Older | Now | 4 / 15 |
+| 12 | Low | After a corrected mode a later failure says "as they were", with a note about the mode | Older, left in S4's second review | S5, with the other words | 6 / 5 |
+| 13 | Low | Tests: a wrong number for Btrfs, F2FS or overlayfs is noticed by none, and an unknown file system at `ws`'s private directory, `copies` or the record is not among the cases (the numbers tried) | The correction | Now | 0 / 15 |
+| 14 | Low | Tests: `a_part_does_not_outlive_its_test` passes without the clean-up it is about (tried). **The clean-up itself works:** a stricter form, which looks whether the process is there, passes with it, also when the test is left by a panic, and fails without it (tried) | The correction | Now | 0 / 8 |
+| 15 | Low | Tests: that the program's own question to a real system can be answered with "on" is shown by none: a program that always says "off" passes (tried) | The correction | On the host that enforces: case 8 of the procedure | 0 / 0 |
+| 16 | Low | Tests: `an_encrypted_record_is_not_copied_into_the_clear` does not ask whether the refusal changed anything else | The correction | With 2 | 0 / 5 |
+| 17 | Low | A refused first run leaves the state directory and an empty lock file (encryption; or the settings alone on an unknown file system). Is `copies` alone on one, the private directory is left too | Older | Accept, said in 6.4 | 0 / 0 |
+| 18 | Low | `--compare` refuses on an unknown file system though it writes nothing | The correction | Accept: no merge is possible there | 0 / 0 |
+| 19 | Low | Linux: settings that `fscrypt` encrypts have copies in the clear if the state directory is not encrypted | Older | Accept, said in 6.4: the owner's decision is about Windows | 0 / 0 |
+| 20 | The owner's | ZFS, bcachefs, eCryptfs and virtiofs are refused, and homes on ZFS are not rare on Debian and Ubuntu. WSL's is ext4. What the RHEL host's is on is the first thing that the procedure asks | The correction | Leave: the list grows when somebody has looked at one | 0 / 0 |
+
+*Together:* about 46 lines of the program and 160 of tests. Of the reader's worry that today's script might have left files labelled for `/tmp`: it makes its temporary file in `~/.claude`, so it has not.
+
+### S5, as far as it came
+
+Not in the pull request, and reviewed by nobody. 556 lines: the words of a failure in a module of their own and what S4's reviews had handed on (77), then the guards, the command and the gate's contract (479). They compile, after one word that was missing. Of the tests that were there, three fail against them, all three because of what was handed on: two now find a left-over file named in a
+note that they expect to be empty, and one finds a first run told as unfinished. That is what was asked for, and the tests have to follow. No test is there for the guards, the command or the gate's contract, so nothing is claimed of them.
+
+**Not done, because there is no final program yet:** the 20,000 histories against the real run, the four breakages of the order, the version, the README, and the review of S1 to S5 as a whole.
+
+### The workspace registry on Windows
+
+An investigation of its own has been proposed to the owner: nothing here changes the registry, and the test stands as it is. One sentence above is corrected: that all 162 `ws open` "were recorded" says too much. They said that they had been. The registry was there and whole at the end. Which entries it had was not printed.
