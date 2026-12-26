@@ -560,9 +560,9 @@ mod tests {
     ];
 
     /// Neither a directory nor a file is gone by, and no private directory is made, where not
-    /// everything is known that can say who may use it.
+    /// everything is known that can say who may use it. (To find that out, both are opened.)
     #[test]
-    fn on_a_file_system_with_other_rules_nothing_is_read_or_made() {
+    fn on_a_file_system_with_other_rules_no_content_is_read_and_nothing_is_made() {
         for (pretended, is_known) in UNKNOWN
             .map(|one| (one, false))
             .into_iter()

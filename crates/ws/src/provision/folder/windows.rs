@@ -354,7 +354,8 @@ pub fn real(path: &Path, held: &Held) -> io::Result<PathBuf> {
 }
 
 /// (Whose a directory is says nothing here of who may write into it; a private one is checked
-/// by `keep_private`.)
+/// by `keep_private`. An ordinary profile belongs to the system as often as to its user: the home
+/// of another account is not told by that, and is not refused.)
 pub fn is_mine(_: &Folder) -> io::Result<bool> {
     Ok(true)
 }

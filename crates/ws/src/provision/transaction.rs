@@ -430,13 +430,13 @@ impl<'a> Run<'a> {
             let entries = basis.entries.clone();
             let failed = match self.record(basis, &entries, None, &|_| true) {
                 Ok(true) => None,
-                Ok(false) => Some("another program changed it".to_owned()),
+                Ok(false) => Some("it is not the one that this merge knows".to_owned()),
                 Err(why) => Some(why.text()),
             };
             if let Some(why) = failed {
                 self.note(format!(
-                    "the record of whose permission rule is whose says that the settings are about \
-                     to be replaced, and that may not have been taken back ({why})"
+                    "the record of whose permission rule is whose may still say that the settings \
+                     are about to be replaced: that may not have been taken back ({why})"
                 ));
             }
         }
@@ -589,9 +589,9 @@ impl<'a> Run<'a> {
             Ok(false) => {
                 self.note(
                     "the record of whose permission rule is whose is gone, or not the one that \
-                     this merge wrote, or the settings were encrypted since. Nothing is done to \
-                     that: what this merge did may not be in it, and then rules that you have \
-                     decided to keep are asked about again"
+                     this merge wrote, or the settings were encrypted since or cannot be looked \
+                     at. Nothing is done to that: what this merge did may not be in it, and then \
+                     rules that you have decided to keep are asked about again"
                         .into(),
                 );
                 false
@@ -684,6 +684,8 @@ impl<'a> Run<'a> {
         let claude = self.claude.as_ref();
         let claude = claude.expect("a run that writes has opened it");
         let is_known = |stage| match (&basis.record, self.own.get()) {
+            // (Before the first byte: what is there now may be encrypted, and that be in the clear.)
+            _ if stage == Stage::Made && !self.are_still(was) => false,
             (Found::File(seen), Some(own)) if stage == Stage::Looked => {
                 own.still_leads_to(RECORD, &seen.known)
             }
@@ -727,9 +729,10 @@ impl<'a> Run<'a> {
 
     /// Whether the settings are still that file, with that in it, and in the clear only if they
     /// were (or still nothing). (Their mode may be another by now.) This, or once they are
-    /// replaced `are_kept_as_they_are`, is asked before anything is written that has something of
-    /// them in it, so that nothing is kept in the clear from the moment that they are not. What
-    /// is open: that they are encrypted between this look and the step behind it, and what was in
+    /// replaced `are_kept_as_they_are`, is asked before anything new of them is written, so that
+    /// nothing is kept in the clear from the moment that they are not. It is not asked for a copy
+    /// of the record, nor when that is put back: they have what is in the clear already. What is
+    /// open: that they are encrypted between this look and the step behind it, and what was in
     /// place by then, which stays as it is until a run writes it anew; a copy is not.
     fn are_still(&self, was: &Found) -> bool {
         let now = self.claude.as_ref().map(|claude| claude.look(NAME, MOST));
@@ -744,9 +747,11 @@ impl<'a> Run<'a> {
     }
 
     /// Whether what is there now, whoever wrote it, is encrypted only if what this run keeps is.
+    /// (Windows. One that cannot be looked at may be. Unix has nothing to ask.)
     fn are_kept_as_they_are(&self) -> bool {
         let now = self.claude.as_ref().map(|claude| claude.look(NAME, MOST));
-        self.is_encrypted.get() || matches!(now, Some(Ok(now)) if !now.is_encrypted())
+        let is_plain = matches!(now, Some(Ok(now)) if !now.is_encrypted());
+        cfg!(unix) || self.is_encrypted.get() || is_plain
     }
 
     /// The record as it is from now on. `false`: the one on the disk is not the one this run
@@ -776,22 +781,26 @@ impl<'a> Run<'a> {
             }
             return Ok(true);
         }
-        let known = match self.put(own, RECORD, &basis.record, Some(&bytes), last)? {
-            Put::Done(known) => known,
-            Put::Unsure(known, error) if own.still_leads_to(RECORD, &known) => {
-                let why = format!("it is written, but may not last: {error}");
-                return Err(said(&own.path().join(RECORD), why).into());
-            }
+        let (known, error) = match self.put(own, RECORD, &basis.record, Some(&bytes), last)? {
+            Put::Done(known) => (known, None),
+            Put::Unsure(known, error) if own.still_leads_to(RECORD, &known) => (known, Some(error)),
             Put::Unsure(..) | Put::Changed | Put::Stopped(_) => return Ok(false),
         };
+        // (It is there: a step in it is to be taken back, also when one of these fails. Until it
+        // is seen, the one from before is not what this run goes by.)
+        basis.is_pending = is_pending;
+        basis.record = Found::Other("is not one that this merge knows");
         let now = look(own, RECORD).map_err(|why| format!("the record is written, but {why}"))?;
         let is_ours =
             matches!(&now, Found::File(seen) if seen.known == known && seen.bytes == bytes);
         if is_ours {
             basis.record = now;
-            basis.is_pending = is_pending;
         }
-        Ok(is_ours)
+        let Some(error) = error else {
+            return Ok(is_ours);
+        };
+        let why = format!("it is written, but may not last: {error}");
+        Err(said(&own.path().join(RECORD), why).into())
     }
 
     /// `keep`, of the settings. `None`: they are not what this run saw any more, and there may be
