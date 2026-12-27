@@ -2,6 +2,9 @@
 //! run itself and not of the command, so that each case can be held against the program from
 //! before S5 and fails there for its own reason.
 
+#[cfg(windows)]
+#[path = "support/access.rs"]
+mod access;
 #[path = "support/metadata.rs"]
 mod metadata;
 #[path = "support/settings_host.rs"]
@@ -222,23 +225,80 @@ fn a_path_with_an_apostrophe_is_quoted() {
 }
 
 /// Settings that another program holds for a moment are waited for at the first look, as they
-/// are at the step.
+/// are at the step. So is the record.
 #[cfg(windows)]
 #[test]
 fn settings_that_are_held_at_the_first_look_are_waited_for() {
     use std::os::windows::fs::OpenOptionsExt;
     let host = Host::merged();
-    host.edit("ours ", "mine ");
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(host.settings())
-        .unwrap();
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        drop(held);
+    for path in [host.settings(), host.own(RECORD)] {
+        host.edit("ours ", "mine ");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        let merged = host.run_with(None, &Alone);
+        release.join().unwrap();
+        let merged = merged.unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        assert!(merged.written, "{}", path.display());
+    }
+}
+
+// --- What the pass before S5 handed on ----------------------------------------------------
+//
+// (These were written before the corrections that they are about, and seen to fail.)
+
+/// The mode of the settings is corrected, and what comes after that fails. They are not told as
+/// untouched: what is in them is as it was, and their mode is told.
+#[cfg(unix)]
+#[test]
+fn a_corrected_mode_is_not_told_as_nothing() {
+    let host = Host::merged();
+    // (The record has something to say as well: C is the repository's from now on.)
+    host.allow("ABC");
+    host.repository("ABC");
+    set_mode(&host.settings(), 0o644);
+    let (before, aside) = (host.text(), host.at("aside"));
+    let steps = other(|name, stage| {
+        if (name, stage) == (RECORD, Some(Stage::Made)) {
+            std::fs::rename(host.own(""), &aside).unwrap();
+        }
     });
-    let merged = host.run_with(None, &Alone);
-    release.join().unwrap();
-    assert!(merged.unwrap_or_else(|why| panic!("{why}")).written);
+    let failure = host.run_with(None, &steps).err().expect("it was merged");
+    assert_eq!((mode(&host.settings()), host.text()), (0o600, before));
+    let said = failure.to_string();
+    assert!(said.contains("contents of the settings are as"), "{said}");
+    let notes = failure.notes.join("\n");
+    assert!(notes.contains("its mode was 0644, and is 0600"), "{notes}");
+}
+
+/// A merge looks for what a stopped one has left beside the settings. Where it cannot, it says so.
+/// (On Unix the directory is held open for that, and only a fault of the disk stops it.)
+#[cfg(windows)]
+#[test]
+fn a_directory_that_cannot_be_listed_is_told() {
+    let host = Host::merged();
+    let left = ".settings.json.ws-0123456789abcdef";
+    std::fs::write(host.claude().join(left), "x").unwrap();
+    host.edit("ours ", "mine ");
+    let user = format!("*{}", access::user().0);
+    let steps = other(|name, stage| {
+        if (name, stage) == (NAME, Some(Stage::Placed)) {
+            access::icacls(&host.claude(), &["/deny", &format!("{user}:(RD)")]);
+        }
+    });
+    let ended = host.run_with(None, &steps);
+    access::icacls(&host.claude(), &["/remove:d", &user]);
+    let merged = ended.unwrap_or_else(|why| panic!("{why}"));
+    let is_told = |note: &String| note.contains(".claude") && note.contains("os error 5");
+    assert!(
+        merged.written && merged.notes.iter().any(is_told),
+        "{:?}",
+        merged.notes
+    );
 }

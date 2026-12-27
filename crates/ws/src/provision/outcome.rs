@@ -177,6 +177,19 @@ impl fmt::Display for Failure {
 mod tests {
     use super::*;
 
+    /// (PowerShell takes the four typographic ones for an apostrophe, and `sh` does not.)
+    #[test]
+    fn a_path_in_a_command_is_one_word() {
+        let path = "a'b\u{2018}c\u{2019}d\u{201a}e\u{201b}f \u{201c}g";
+        let expected = match cfg!(windows) {
+            true => {
+                "'a''b\u{2018}\u{2018}c\u{2019}\u{2019}d\u{201a}\u{201a}e\u{201b}\u{201b}f \u{201c}g'"
+            }
+            false => "'a'\\''b\u{2018}c\u{2019}d\u{201a}e\u{201b}f \u{201c}g'",
+        };
+        assert_eq!(quoted(Path::new(path)), expected);
+    }
+
     /// (`mv` replaces what is there, also in Git Bash and Nushell. `Move-Item` does not, and no
     /// other shell than PowerShell has it.)
     #[test]

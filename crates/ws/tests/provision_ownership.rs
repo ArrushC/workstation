@@ -1127,6 +1127,83 @@ fn a_record_that_may_not_last_is_told() {
     }
 }
 
+/// The settings are replaced and the finished record is in its place, and then that cannot be
+/// looked at, or its whole directory cannot. It may be finished, and is; so it is not said that it
+/// was not. What each of the two looks met is said.
+#[cfg(unix)]
+#[test]
+fn a_finished_record_that_nobody_can_see_may_not_be_finished() {
+    if is_root() {
+        return;
+    }
+    let undisturbed = waiting();
+    undisturbed.run();
+    for (name, mode, looks) in [(RECORD, 0o600, 1), ("", 0o700, 2)] {
+        let (host, times) = (waiting(), Cell::new(0));
+        let steps = other(|file, stage| {
+            if (file, stage) == (RECORD, Some(Stage::Placed)) {
+                times.set(times.get() + 1);
+                if times.get() == 2 {
+                    set_mode(&host.own(name), 0);
+                }
+            }
+        });
+        let ended = host.run_with(None, &steps);
+        set_mode(&host.own(name), mode);
+        let merged = ended.unwrap_or_else(|why| panic!("{name:?}: {why}"));
+        assert_eq!((times.get(), merged.written), (2, true), "{name:?}");
+        let told: Vec<_> = merged
+            .notes
+            .iter()
+            .filter(|note| note.contains("finished ("))
+            .collect();
+        let [note] = told[..] else {
+            panic!("{name:?}: {:?}", merged.notes);
+        };
+        assert!(note.contains("may not be finished"), "{name:?}: {note}");
+        let denied = format!("os error {}", libc::EACCES);
+        assert_eq!(note.matches(&denied).count(), looks, "{name:?}: {note}");
+        assert_eq!(note.contains("may have been written"), looks == 2, "{note}");
+        assert!(host.record().pending.is_none(), "{name:?}");
+        assert!(!host.run().written);
+        assert_eq!(left(&host), left(&undisturbed), "{name:?}");
+    }
+}
+
+/// The finished record gives way at once to the one from before, which has this merge's step in
+/// it. It is told as what it is, and not as another program's record: the next run finishes it.
+#[cfg(unix)]
+#[test]
+fn a_record_that_still_has_the_step_is_told_as_that() {
+    let undisturbed = waiting();
+    undisturbed.run();
+    let (host, times) = (waiting(), Cell::new(0));
+    let aside = host.at("aside");
+    let steps = other(|file, stage| match (file, stage) {
+        (RECORD, Some(Stage::Looked)) => {
+            times.set(times.get() + 1);
+            if times.get() == 2 {
+                std::fs::hard_link(host.own(RECORD), &aside).unwrap();
+            }
+        }
+        (RECORD, Some(Stage::Placed)) if times.get() == 2 => {
+            std::fs::rename(&aside, host.own(RECORD)).unwrap();
+        }
+        _ => {}
+    });
+    let ended = host.run_with(None, &steps);
+    let merged = ended.unwrap_or_else(|why| panic!("{why}"));
+    assert!(merged.written && host.record().pending.is_some());
+    let notes = merged.notes.join("\n");
+    assert!(
+        notes.contains("was not finished (") && notes.contains("the one from before"),
+        "{notes}"
+    );
+    assert!(!notes.contains("not the one that this merge"), "{notes}");
+    assert!(!host.run().written);
+    assert_eq!(left(&host), left(&undisturbed));
+}
+
 /// The step is in the record, and after that nobody can see what the record's name leads to: its
 /// directory is shut altogether. The settings are not replaced, and it is told that the record may
 /// say so.

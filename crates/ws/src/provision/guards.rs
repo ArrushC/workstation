@@ -170,3 +170,19 @@ fn files(home: &Path, enforced: &Json) -> Vec<String> {
     });
     lacking.collect()
 }
+
+#[cfg(test)]
+mod tests {
+    /// (Every other test says where it is, so that none depends on the machine. This is where
+    /// Claude Code's page on its settings says.)
+    #[test]
+    fn the_administrators_directory() {
+        if std::env::var_os("WS_DEBUG_MANAGED_SETTINGS").is_none() {
+            let place = match cfg!(windows) {
+                true => r"C:\Program Files\ClaudeCode",
+                false => "/etc/claude-code",
+            };
+            assert_eq!(super::managed_directory().to_str(), Some(place));
+        }
+    }
+}

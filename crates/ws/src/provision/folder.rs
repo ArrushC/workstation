@@ -679,6 +679,23 @@ mod tests {
         }
     }
 
+    /// A new file that is not as it has to be, where there was none: it takes no place. (The
+    /// folder is told that the user is somebody else, so that no new file is theirs.)
+    #[cfg(unix)]
+    #[test]
+    fn a_first_file_is_in_nobodys_place() {
+        let scratch = OwnedDir::make("ws-folder-first-").unwrap();
+        let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let folder = folder.of_another_user();
+        let put = folder.replace("x", &Found::Nothing, b"x", 0o600, &mut |_, _| Ok(()));
+        let said = put.expect_err("it was written").to_string();
+        assert!(said.contains("was not written"), "{said}");
+        assert!(!said.contains("in its place"), "{said}");
+        assert!(!scratch.path().join("x").exists());
+        drop(folder);
+        assert!(scratch.remove().complete());
+    }
+
     /// What stands at the temporary file's name, a link to a victim too, is never opened.
     #[test]
     fn the_temporary_file_is_made_exclusively() {
