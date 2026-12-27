@@ -719,7 +719,10 @@ impl World {
             // (Worked out again for every attempt.)
             let asked = how.decision.as_ref();
             let about = asked.filter(|(_, about)| self.state(&salt, &entries) == *about);
-            let decision = about.map(|(decision, _)| *decision);
+            // (Where no rule waits there is none to keep or to drop: nothing is decided then.)
+            let decision = about
+                .map(|(decision, _)| *decision)
+                .filter(|decision| !self.reach(Some(*decision), &entries).is_empty());
             let left: [_; 3] = std::array::from_fn(|n| {
                 settled(&self.repo[n], &self.live[n], &entries[n], decision)
             });

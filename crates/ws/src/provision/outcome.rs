@@ -219,7 +219,7 @@ mod tests {
         };
         let said = failure.to_string();
         let command = match cfg!(windows) {
-            true => "`Move-Item 'new' 'old'`",
+            true => "`Move-Item -LiteralPath 'new' 'old'`",
             false => "`mv -n 'new' 'old'`",
         };
         assert!(said.contains(command), "{said}");

@@ -14,6 +14,7 @@ use std::path::Path;
 
 use settings_host::*;
 use ws::provision::folder::Stage;
+use ws::provision::outcome::Why;
 use ws::provision::transaction::{Began, compare};
 
 /// What a comparison says that fails, without the path of the test's own directory.
@@ -272,7 +273,10 @@ fn a_corrected_mode_is_not_told_as_nothing() {
     let failure = host.run_with(None, &steps).err().expect("it was merged");
     assert_eq!((mode(&host.settings()), host.text()), (0o600, before));
     let said = failure.to_string();
-    assert!(said.contains("contents of the settings are as"), "{said}");
+    assert!(
+        said.contains("left the contents of the settings as they"),
+        "{said}"
+    );
     let notes = failure.notes.join("\n");
     assert!(notes.contains("its mode was 0644, and is 0600"), "{notes}");
 }
@@ -301,4 +305,223 @@ fn a_directory_that_cannot_be_listed_is_told() {
         "{:?}",
         merged.notes
     );
+}
+
+// --- What the review of the whole found ----------------------------------------------------
+//
+// (These were written before the corrections that they are about, and seen to fail.)
+
+/// A comparison says that a merge would refuse the settings for what they have beside their
+/// content, and only where it would: where nothing is to be replaced, nothing would be lost.
+#[test]
+fn a_comparison_tells_what_would_be_lost() {
+    for (what, extra, add) in metadata::losses() {
+        let host = Host::merged();
+        add(&host.settings());
+        assert!(compare(&host.places).is_ok(), "{what}");
+        host.edit("ours ", "mine ");
+        add(&host.settings());
+        let before = host.tree();
+        match compare(&host.places) {
+            Err(failure) => {
+                assert!(
+                    matches!(failure.why, Why::Extra(found) if found == extra),
+                    "{what}: {failure}"
+                );
+                let said = fails(&host);
+                assert!(!said.contains("merge"), "{what}: {said}");
+            }
+            Ok(_) => panic!("{what}: it does not tell"),
+        }
+        assert_eq!(host.tree(), before);
+        let refused = host.refused();
+        assert!(matches!(refused.why, Why::Extra(found) if found == extra));
+    }
+}
+
+/// Only the mode of the settings would be corrected, and an entry in their access list stops
+/// that. No new file is spoken of: none would be made.
+#[cfg(unix)]
+#[test]
+fn a_mode_that_is_not_corrected_is_told_as_that() {
+    let host = Host::merged();
+    metadata::set(
+        &host.settings(),
+        metadata::LIST,
+        &metadata::list(&[(2, 4, 12_345)], 4),
+    );
+    assert_ne!(mode(&host.settings()), 0o600);
+    let said = host.refused().to_string();
+    assert!(
+        said.contains("getfacl") && !said.contains("new file"),
+        "{said}"
+    );
+}
+
+/// The clock is put back behind every copy that is there. The next copies are the last ones all
+/// the same, and the one of a run is not what the run after it removes.
+#[test]
+fn a_clock_that_is_put_back_costs_no_copy() {
+    let host = Host::merged();
+    for n in 0..50 {
+        let name = format!("20990101-0000{n:02}-01234567.json");
+        std::fs::write(host.own(COPIES).join(name), "x").unwrap();
+    }
+    let mut made = Vec::new();
+    for n in 0..3 {
+        host.edit("ours ", &format!("mine {n} "));
+        let copy = host.run().copy.unwrap();
+        let name = copy.file_name().unwrap().to_str().unwrap().to_owned();
+        assert_eq!(
+            host.copies("").last(),
+            Some(&name),
+            "it is not the last one"
+        );
+        made.push(copy);
+    }
+    assert_eq!(host.copies("").len(), 50);
+    for (n, copy) in made.iter().enumerate() {
+        let text = std::fs::read_to_string(copy).unwrap_or_default();
+        assert!(text.contains(&format!("mine {n} ")), "copy {n} is gone");
+    }
+}
+
+/// A run that has nothing to put in the settings fails, and what is in them is not told as
+/// lacking: that they have the guard hooks can be so.
+#[cfg(unix)]
+#[test]
+fn settings_that_lack_nothing_are_not_told_as_lacking() {
+    if is_root() {
+        return;
+    }
+    let host = Host::merged();
+    host.allow("ABCX");
+    host.repository("ABC");
+    let steps = other(|name, stage| {
+        if (name, stage) == (RECORD, Some(Stage::Made)) {
+            set_mode(&host.own(""), 0o500);
+        }
+    });
+    let ended = host.run_with(None, &steps);
+    set_mode(&host.own(""), 0o700);
+    let said = ended.err().expect("it was merged").to_string();
+    assert!(host.is_guarded());
+    assert!(said.contains("only if they were before"), "{said}");
+}
+
+/// The record with a decision in it is written, and cannot be looked at then: the run fails, and
+/// says that the decision can count all the same. A run without one does not speak of any.
+#[cfg(unix)]
+#[test]
+fn a_decision_that_may_be_recorded_is_told() {
+    use ws::provision::rules::Decision;
+    if is_root() {
+        return;
+    }
+    for decision in [None, Some(Decision::Keep), Some(Decision::Adopt)] {
+        // X waits. To keep it, or to adopt A, changes the record and nothing else.
+        let host = Host::merged();
+        host.repository("ABX");
+        host.run();
+        host.repository("AB");
+        let about = host.run().state.unwrap();
+        if decision.is_none() {
+            // (So that an ordinary run has something to record as well.)
+            host.allow("ABCX");
+            host.repository("ABC");
+        }
+        let steps = other(|name, stage| {
+            if (name, stage) == (RECORD, Some(Stage::Placed)) {
+                set_mode(&host.own(""), 0);
+            }
+        });
+        let answer = decision.map(|decision| (decision, &about[..]));
+        let ended = host.run_with(answer, &steps);
+        set_mode(&host.own(""), 0o700);
+        let failure = ended.err().expect("it was merged");
+        let is_told = |note: &String| note.contains("what was decided about the permission rules");
+        assert_eq!(
+            failure.notes.iter().any(is_told),
+            decision.is_some(),
+            "{failure}: {:?}",
+            failure.notes
+        );
+    }
+}
+
+/// The record is not finished after the settings were replaced. The next run finishes it only if
+/// it finds the settings as this one left them, and that is said.
+#[cfg(unix)]
+#[test]
+fn what_the_next_run_can_do_is_not_promised() {
+    if is_root() {
+        return;
+    }
+    let host = Host::merged();
+    host.edit("ours ", "mine ");
+    let times = std::cell::Cell::new(0);
+    let steps = other(|name, stage| {
+        if (name, stage) == (NAME, Some(Stage::Placed)) {
+            times.set(times.get() + 1);
+            set_mode(&host.own(""), 0o500);
+        }
+    });
+    let ended = host.run_with(None, &steps);
+    set_mode(&host.own(""), 0o700);
+    let merged = ended.unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(times.get(), 1);
+    let note = merged.notes.iter().find(|note| note.contains("finished ("));
+    let note = note.unwrap_or_else(|| panic!("{:?}", merged.notes));
+    assert!(note.contains("asked about again"), "{note}");
+}
+
+/// A home of another account's is refused with a way to see whose it is.
+#[cfg(unix)]
+#[test]
+fn whose_a_home_is_can_be_seen() {
+    let mut host = Host::new();
+    if is_root() {
+        return;
+    }
+    host.places.home = "/usr".into();
+    let said = host.refused().to_string();
+    assert!(said.contains("/usr belongs to another"), "{said}");
+    assert!(said.contains("`ls -ld"), "{said}");
+    assert!(!host.places.state.exists());
+}
+
+/// A scanner has the new settings for a moment, right after they were put in their place. The
+/// run waits for that, as it does everywhere else, and finishes its record and its question.
+#[cfg(windows)]
+#[test]
+fn settings_that_are_held_once_they_are_replaced_are_waited_for() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let host = Host::merged();
+    host.edit("ours ", "mine ");
+    let (mut met, mut release) = (0, None);
+    let steps = other(|name, stage| {
+        met += usize::from((name, stage) == (RECORD, Some(Stage::Made)));
+        if met == 2 && release.is_none() {
+            // (It is held from here on, before the look that comes next in this thread.)
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(host.settings())
+                .unwrap();
+            release = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                drop(held);
+            }));
+        }
+    });
+    let ended = host.run_with(None, &steps);
+    release.expect("it did not come to that").join().unwrap();
+    let merged = ended.unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        merged.written && merged.notes.is_empty(),
+        "{:?}",
+        merged.notes
+    );
+    assert!(merged.state.is_some() && merged.question.is_ok());
+    assert!(host.record().pending.is_none());
 }

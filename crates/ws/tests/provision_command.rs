@@ -1287,3 +1287,227 @@ fn both_are_said_and_three_is_the_status() {
     state_in(&said);
     assert!(said.contains("disableAllHooks"), "{said}");
 }
+
+// --- What the review of the whole found ----------------------------------------------------
+//
+// (These were written before the corrections that they are about, and seen to fail.)
+
+impl Here {
+    /// The program with this as its output: how it ended, and what is on its error stream.
+    fn start_into(&self, words: &[&str], out: impl Into<std::process::Stdio>) -> (i32, String) {
+        let trap = self.world.stand_in("python-trap");
+        self.write("fake/python-trap.exit", "97\n");
+        let words: Vec<_> = std::iter::once("claude-settings")
+            .chain(words.iter().copied())
+            .map(std::ffi::OsString::from)
+            .collect();
+        let program = std::path::Path::new(worlds::WS);
+        let mut command = self.world.released_command(program, &trap, "zsh", &words);
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(out)
+            .stderr(std::process::Stdio::piped());
+        let ended = command.spawn().unwrap().wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&ended.stderr).into_owned();
+        assert!(!said.contains(PRIVATE), "a value is told: {said}");
+        (ended.status.code().unwrap(), said)
+    }
+}
+
+/// A list that the repository does not name stays as it is, and a comparison says that: how many
+/// rules it has, and not that none of them is kept.
+#[test]
+fn compare_says_that_a_list_of_the_persons_stays() {
+    let here = Here::new("unnamed");
+    let lists = format!(r#"{{"allow":{},"deny":{}}}"#, list("A"), list("XYZ"));
+    here.settle(&format!(r#"{{"permissions":{lists}}}"#));
+    // Before the first merge, and after it.
+    for _ in 0..2 {
+        let said = here.is(0, &["--compare"]);
+        let deny = line(&said, &["permissions.deny"]);
+        assert_eq!(numbers(deny), [3], "{deny}");
+        here.is(0, &[]);
+        let deny = json::read(&list("XYZ")).unwrap();
+        let there = here.value();
+        let there = there.get("permissions").and_then(|lists| lists.get("deny"));
+        assert!(there.unwrap().same(&deny));
+    }
+}
+
+/// A rule that is there twice makes no other order, and one that the repository lists twice no
+/// rule more.
+#[test]
+fn compare_counts_a_rule_once() {
+    let here = Here::merged("twice");
+    let compared = || {
+        let said = here.is(0, &["--compare"]);
+        line(&said, &["permissions.allow"]).to_owned()
+    };
+    let once = compared();
+    here.repository("ABB");
+    assert_eq!(compared(), once);
+    here.repository("AB");
+    here.allow("ABA");
+    let order = |line: &str| line.contains("the same order");
+    assert!(order(&once) && order(&compared()), "{}", compared());
+}
+
+/// What is no list of texts has no rules that could be counted.
+#[test]
+fn compare_counts_nothing_in_what_is_no_list() {
+    let here = Here::merged("uncounted");
+    here.set("permissions", &format!(r#"{{"allow":"{PRIVATE}"}}"#));
+    let said = here.is(4, &["--compare"]);
+    let allow = line(&said, &["permissions.allow", "not a list"]);
+    assert_eq!(numbers(allow), [0; 0], "{allow}");
+}
+
+/// A decision about this very state, where no rule waits for one: nothing was decided, and it is
+/// not said that it was carried out. Nor, where a list waits because it is none, that the
+/// decision was about other rules.
+#[test]
+fn where_no_rule_waits_nothing_is_decided() {
+    let here = Here::merged("nothing");
+    for is_a_list in [true, false] {
+        if !is_a_list {
+            here.set("permissions", &format!(r#"{{"allow":"{PRIVATE}"}}"#));
+            here.is(4, &[]);
+        }
+        let before = here.text();
+        let state = digits(&here.start(&["--compare"], &[]).out).unwrap();
+        for option in ["--keep-rules", "--drop-rules"] {
+            let said = here.is(4, &[option, &state]);
+            assert!(!said.contains("is done"), "{option}: {said}");
+            assert!(said.contains("othing waits"), "{option}: {said}");
+            assert!(!said.contains("was not done"), "{option}: {said}");
+            assert_eq!(here.text(), before);
+        }
+    }
+}
+
+/// An adoption that comes again was carried out the first time: the second does not deny that.
+#[test]
+fn an_adoption_that_comes_again_is_not_denied() {
+    let here = Here::merged("adopt-again");
+    let state = here.compared();
+    here.is(0, &["--adopt-rules", &state]);
+    assert_eq!(here.ours(), "AB");
+    let said = here.is(4, &["--adopt-rules", &state]);
+    assert!(
+        line(&said, &["not done"]).contains("a run before this one"),
+        "{said}"
+    );
+    assert_eq!(here.ours(), "AB");
+}
+
+/// Whoever reads the output has gone (`ws claude-settings | head -1`). What was done is done, and
+/// what a person has to know and the status are the same.
+#[test]
+fn a_closed_output_changes_nothing() {
+    let here = Here::new("closed");
+    here.person("AX");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let (code, said) = here.start_into(&[], writer);
+    assert_eq!(code, 4, "{said}");
+    state_in(&said);
+    assert!(here.text().contains("guard.sh"));
+    // The same of a comparison.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    assert_eq!(here.start_into(&["--compare"], writer), (4, "".into()));
+}
+
+/// The output cannot be written for another reason, as on a full disk: what it was to say goes to
+/// the error stream.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_cannot_be_put_out_is_told() {
+    let here = Here::merged("full");
+    let full = || {
+        let full = std::fs::OpenOptions::new().write(true).open("/dev/full");
+        full.unwrap()
+    };
+    let (code, said) = here.start_into(&["--compare"], full());
+    assert_eq!(code, 0, "{said}");
+    line(&said, &["permissions.allow"]);
+    here.set("theme", "\"dark\"");
+    let (code, said) = here.start_into(&[], full());
+    assert_eq!(code, 0, "{said}");
+    line(&said, &["merged"]);
+}
+
+/// `permissions` itself is something else than an object: that is said once, and of it, also where
+/// the repository names no list and there would be nothing else to say. All that the repository
+/// has for it is not in the file then.
+#[test]
+fn permissions_that_are_no_object_are_told_as_that() {
+    for permissions in [
+        format!(r#"{{"allow":{}}}"#, list("AB")),
+        r#"{"defaultMode":"plan"}"#.to_owned(),
+    ] {
+        let here = Here::new("no-object");
+        here.enforced(&permissions);
+        here.person("A");
+        here.is(0, &[]);
+        here.set("permissions", &format!("\"{PRIVATE}\""));
+        for _ in 0..2 {
+            let said = here.is(4, &[]);
+            line(&said, &["`permissions`"]);
+            assert!(!said.contains("permissions.allow"), "{said}");
+        }
+        here.set("permissions", "{}");
+        here.is(0, &[]);
+    }
+}
+
+/// Claude Code passes over a hidden file among the administrator's.
+#[test]
+fn a_hidden_file_of_the_administrators_is_none() {
+    let here = Here::merged("hidden");
+    here.is(0, &[]);
+    let policy = r#"{"disableAllHooks":true}"#;
+    here.write("managed/managed-settings.d/.50-more.json", policy);
+    here.check("hidden", &[], &[]);
+    here.write("managed/managed-settings.d/50-more.json", policy);
+    here.check("beside it", &["disableAllHooks", "50-more.json"], &[]);
+}
+
+/// In its restricted mode Claude Code takes no settings of the user's, and so no hooks. It goes by
+/// the variable in its own environment, and not by one in the settings.
+#[test]
+fn the_restricted_mode_is_told() {
+    const NAME: &str = "CLAUDE_CODE_RESTRICTED";
+    let here = Here::merged("restricted");
+    here.is(0, &[]);
+    here.check("on", &[NAME], &[(NAME, "1")]);
+    here.check("off", &[], &[(NAME, "0")]);
+    here.set("env", &in_env(NAME, "1"));
+    here.check("in the settings", &[], &[]);
+}
+
+/// The command that puts a copy back is one of PowerShell's on Windows, which is said: Nushell and
+/// cmd have none of that name.
+#[cfg(windows)]
+#[test]
+fn whose_command_it_is_is_said() {
+    let here = Here::merged("whose");
+    here.set("theme", "\"dark\"");
+    let said = here.is(0, &[]);
+    assert!(line(&said, &["Copy-Item"]).contains("PowerShell"), "{said}");
+}
+
+/// A question file that cannot be written: that is said, and not that there is none, because what
+/// has its name can be one about something else.
+#[test]
+fn it_is_not_said_that_there_is_no_question_file() {
+    let (here, _) = Here::asked("anotherquestion");
+    std::fs::remove_file(here.own("question.json")).unwrap();
+    std::fs::create_dir(here.own("question.json")).unwrap();
+    let said = here.is(4, &[]);
+    assert!(
+        line(&said, &["question.json"]).contains("not written"),
+        "{said}"
+    );
+    assert!(!said.contains("there is no file"), "{said}");
+}

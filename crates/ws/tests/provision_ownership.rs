@@ -2336,15 +2336,25 @@ fn a_home_that_is_put_back_meanwhile_is_told_as_unsure() {
 /// that was not there, or another one.
 #[test]
 fn what_came_while_it_waited_for_the_lock_counts() {
+    use std::sync::mpsc::{Sender, channel};
+    /// Says that the run has looked at everything that comes before the lock.
+    struct Comes(Sender<()>);
+    impl ws::provision::transaction::Steps for Comes {
+        fn pause(&self) {}
+        fn at(&self, _: &str, _: Option<Stage>) {}
+        fn comes_to_the_lock(&self) {
+            self.0.send(()).unwrap();
+        }
+    }
     let waited = |host: &Host, answer: Option<Answer>, does: &dyn Fn()| {
         let lock = Holder::new(&host.places.state);
         std::thread::scope(|scope| {
             let places = &host.places;
-            let run = scope.spawn(move || run_with(places, answer.as_ref(), &Alone));
-            // (Long enough to come to the lock. If it does not, the case shows nothing.)
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            assert!(!run.is_finished(), "it did not wait");
+            let (comes, has_come) = channel();
+            let run = scope.spawn(move || run_with(places, answer.as_ref(), &Comes(comes)));
+            has_come.recv().expect("it did not come to the lock");
             does();
+            assert!(!run.is_finished(), "it did not wait");
             drop(lock);
             run.join().unwrap().unwrap_or_else(|why| panic!("{why}"))
         })

@@ -858,6 +858,33 @@ mod tests {
         assert!(scratch.remove().complete());
     }
 
+    /// The step failed, and another program has given the new file another name by then. What is
+    /// in it can be a person's: it is removed all the same, by its handle.
+    #[cfg(windows)]
+    #[test]
+    fn a_renamed_new_file_is_removed_after_a_failed_step() {
+        let scratch = OwnedDir::make("ws-folder-renamed-").unwrap();
+        let folder = Folder::open(scratch.path()).unwrap_or_else(|why| panic!("{why}"));
+        let at = |name| scratch.path().join(name);
+        std::fs::write(at("file"), "old").unwrap();
+        let was = folder.look("file", 100).unwrap();
+        let mut new = Temporary {
+            folder: &folder,
+            name: "new",
+            file: system::create(&folder, "new".as_ref(), &was).unwrap(),
+            placed: false,
+        };
+        let ours = Known::of(&new.file).unwrap().identity;
+        std::fs::rename(at("new"), at("another")).unwrap();
+        let after = new.after_a_failed_step("file", ours);
+        assert_eq!(after.temporary, Some(false));
+        drop(new);
+        assert_eq!(folder.names().unwrap(), ["file"]);
+        assert_eq!(std::fs::read(at("file")).unwrap(), b"old");
+        drop((folder, was));
+        assert!(scratch.remove().complete());
+    }
+
     /// The step failed, and the file that was seen is gone, or nobody can say where it is: the
     /// new one may be the only whole file there is. It stays, and is named. (Here the directory
     /// that the old one is in is taken away, or shut; a file system can take the name away in the

@@ -32,7 +32,6 @@ fn text(value: &Json) -> String {
 }
 
 /// `value` without the member `name`.
-#[cfg(unix)]
 fn without(value: &Json, name: &str) -> Json {
     match value {
         Json::Object(members) => Json::Object(
@@ -445,6 +444,11 @@ fn layers_that_are_refused() {
     refused(Some(b), Some(c), "seed", "`a`");
     refused(Some(c), Some(b), "seed", "`a`");
     refused(Some(r#"{"a":{}}"#), Some(r#"{"a":{}}"#), "seed", "`a`");
+    // The merge takes no permission list from the seed: one there would be passed over in silence.
+    for list in LISTS {
+        let seed = format!(r#"{{"permissions":{{"{list}":["a"]}}}}"#);
+        refused(Some(&seed), Some("{}"), "seed", "permission");
+    }
     let tool = r#"{"command":"tool"}"#;
     for enforced in [
         group(&format!("[{tool}]")),
@@ -513,7 +517,14 @@ fn accepted_layers_are_merged_once() {
     for [seed, live, enforced] in generated() {
         // What was generated, with the shapes put right that would be refused nearly always.
         let enforced = sound(&mut g, enforced, &seed);
-        let Ok(layers) = Layers::new(sound(&mut g, seed, &Json::Null), enforced) else {
+        let mut seed = sound(&mut g, seed, &Json::Null);
+        if let Some(held) = seed.get("permissions") {
+            let held = LISTS
+                .iter()
+                .fold(held.clone(), |held, name| without(&held, name));
+            seed.set("permissions", held);
+        }
+        let Ok(layers) = Layers::new(seed, enforced) else {
             continue;
         };
         accepted += 1;
