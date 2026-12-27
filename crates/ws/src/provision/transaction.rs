@@ -589,9 +589,10 @@ impl<'a> Run<'a> {
             Ok(false) => {
                 self.note(
                     "the record of whose permission rule is whose is gone, or not the one that \
-                     this merge wrote, or the settings were encrypted since or cannot be looked \
-                     at. Nothing is done to that: what this merge did may not be in it, and then \
-                     rules that you have decided to keep are asked about again"
+                     this merge wrote, or the settings were encrypted since, cannot be looked at \
+                     or are no ordinary file. Nothing is done to that: what this merge did may \
+                     not be in it, and then rules that you have decided to keep are asked about \
+                     again"
                         .into(),
                 );
                 false
@@ -788,20 +789,18 @@ impl<'a> Run<'a> {
             Put::Unsure(known, error) => (known, Some(error)),
             Put::Changed | Put::Stopped(_) => return Ok(false),
         };
-        // (It is there, or may be: that a step in it was not taken back is told, also when one of
-        // these fails. Until it is seen, the one from before is not what this run goes by.)
+        // (It is there, or may be: a step in it is to be taken back, also when this look fails.
+        // Until it is seen, the one from before is not what this run goes by.)
         basis.is_pending = is_pending;
         basis.record = Found::Other("is not one that this merge knows");
-        if error.is_some() && !own.still_leads_to(RECORD, &known) {
-            return Ok(false);
-        }
         let now = look(own, RECORD).map_err(|why| format!("the record is written, but {why}"))?;
         let is_ours =
             matches!(&now, Found::File(seen) if seen.known == known && seen.bytes == bytes);
         if is_ours {
             basis.record = now;
         }
-        let Some(error) = error else {
+        // (Where it is another program's, or gone, nothing of this run's is there to last.)
+        let Some(error) = error.filter(|_| is_ours) else {
             return Ok(is_ours);
         };
         let why = format!("it is written, but may not last: {error}");
