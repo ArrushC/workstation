@@ -1046,6 +1046,36 @@ fn a_record_that_may_not_last_is_told() {
     }
 }
 
+/// The step is in the record, and after that nobody can see what the record's name leads to: its
+/// directory is shut altogether. The settings are not replaced, and it is told that the record may
+/// say so.
+#[cfg(unix)]
+#[test]
+fn a_step_that_may_have_been_written_is_told() {
+    if is_root() {
+        return;
+    }
+    let host = waiting();
+    let (before, is_shut) = (host.text(), Cell::new(false));
+    let steps = other(|name, stage| {
+        if (name, stage) == (RECORD, Some(Stage::Placed)) && !is_shut.replace(true) {
+            set_mode(&host.own(""), 0);
+        }
+    });
+    let failure = host.run_with(None, &steps).err().expect("it was merged");
+    set_mode(&host.own(""), 0o700);
+    assert!(is_shut.get(), "it did not come to that");
+    assert_eq!(
+        (&failure.settings, host.text()),
+        (&Fate::AsTheyWere, before)
+    );
+    assert!(host.record().pending.is_some());
+    let is_told = |note: &String| note.contains("may still say");
+    assert!(failure.notes.iter().any(is_told), "{:?}", failure.notes);
+    host.run();
+    assert_eq!(host.allowed(), "ACX");
+}
+
 /// The step is in the record, and the record cannot be read right after that. The settings are not
 /// replaced, and it is told that the record may still say so.
 #[cfg(unix)]

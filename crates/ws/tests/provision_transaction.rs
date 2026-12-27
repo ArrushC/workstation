@@ -629,6 +629,39 @@ fn nothing_is_written_in_the_clear_of_new_settings_that_were_encrypted() {
     }
 }
 
+/// The same with something there that is no file to merge: it is not asked whether that is
+/// encrypted, so it counts as if it were.
+#[cfg(windows)]
+#[test]
+fn nothing_is_written_in_the_clear_beside_what_is_no_settings_file() {
+    let host = Host::merged();
+    host.edit("ours ", "mine ");
+    let (times, new) = (Cell::new(0), host.at("the new settings"));
+    let steps = other(|name, stage| {
+        if (name, stage) == (RECORD, Some(Stage::Made)) {
+            times.set(times.get() + 1);
+            if times.get() == 2 {
+                std::fs::rename(host.settings(), &new).unwrap();
+                let large = std::fs::File::create(host.settings()).unwrap();
+                large.set_len(17 << 20).unwrap();
+                drop(large);
+                encrypt(&host.settings());
+            }
+        }
+    });
+    let merged = host.run_with(None, &steps);
+    let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(times.get(), 2, "it did not come to that");
+    assert!(merged.written && merged.question.is_err());
+    assert!(host.record().pending.is_some());
+    let notes = merged.notes.join("\n");
+    assert!(notes.contains("cannot be looked at"), "{notes}");
+    std::fs::remove_file(host.settings()).unwrap();
+    std::fs::rename(&new, host.settings()).unwrap();
+    assert!(!host.run().written);
+    assert!(host.record().pending.is_none());
+}
+
 /// They are encrypted when the record says that they are about to be replaced. They stay. What the
 /// record says can be taken back only where that is not in the clear, and if not, that is told.
 #[cfg(windows)]
@@ -1515,7 +1548,9 @@ fn settings_that_are_shut_once_they_are_replaced() {
         assert!(host.record().pending.is_none() && merged.question.is_ok());
     } else {
         assert!(notes.contains("cannot be looked at"), "{notes}");
-        assert!(host.record().pending.is_some() && merged.question.is_err());
+        assert!(host.record().pending.is_some());
+        let why = merged.question.unwrap_err();
+        assert!(why.contains("shut it, or the settings"), "{why}");
     }
     assert!(!host.run().written);
     assert!(host.record().pending.is_none());
