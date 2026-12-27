@@ -40,7 +40,7 @@ pub const NATIVE: &[&str] = &[
 pub const ROUTES: &[&str] = &["palette", "_preview", "usage"];
 
 /// Commands that exist only here; the Python never had them.
-pub const OWN: &[&str] = &["--version", "check-repo", "activate"];
+pub const OWN: &[&str] = &["--version", "check-repo", "activate", "claude-settings"];
 
 /// `ws -h`, `ws --help`: the Python's text, word for word.
 const USAGE: &str = "\
@@ -75,6 +75,12 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         }
         "check-repo" => check_repo(&args[1..]),
         "activate" => crate::pointer::main(&args[1..]),
+        // Hidden, as the two above: a task runs it, and a person who answers what it asks. Its
+        // words are looked at first; the rest works on this checkout's layers: held to the pin.
+        "claude-settings" => match crate::provision::command::asked(&args[1..]) {
+            Err(misuse) => misuse,
+            Ok(asked) => guarded(None, || crate::provision::command::main(&asked)),
+        },
         "edit" | "diff" | "status" | "record" | "update" => commands::delegated(first, &args[1..]),
         "baseline" => baseline(&args[1..]),
         "apply" => crate::dotfiles::apply::main(&args[1..], pin_refusal()),
