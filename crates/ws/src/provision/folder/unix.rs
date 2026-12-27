@@ -109,7 +109,7 @@ pub fn is_mine(folder: &Folder) -> io::Result<bool> {
 }
 
 /// Whose the open directory is.
-fn owner(open: &OwnedFd) -> io::Result<Me> {
+pub fn owner(open: &OwnedFd) -> io::Result<Me> {
     #[cfg(test)]
     if let Some(owner) = tests::pretended_owner(open) {
         return Ok(owner);

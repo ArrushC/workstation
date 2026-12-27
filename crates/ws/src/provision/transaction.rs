@@ -362,7 +362,8 @@ enum Need {
 impl<'a> Run<'a> {
     /// The lock taken, the layers read and `~/.claude` opened: an ordinary run makes the directory
     /// when it is not there. All of it is looked at before that too: where a layer is invalid, or
-    /// the directory (or the home it would be in) another account's, or that or the state
+    /// the home or the directory another account's (Unix: whoever owns the home can put another
+    /// directory in its place), or the directory (or the home it would be in) or the state
     /// directory on a file system that `folder` does not know, nothing is made at all, the lock
     /// file neither. What counts is what is there under the lock: another `ws` may have merged
     /// newer layers while this one waited, and what the paths lead to may be something else.
@@ -378,6 +379,8 @@ impl<'a> Run<'a> {
             Folder::open(&home.map_err(|error| said(&places.home, error))?)
         };
         settings::layers(&places.repo)?;
+        #[cfg(unix)]
+        super::folder::is_the_users(&places.home)?;
         if open(&claude)?.is_none() && cfg!(unix) {
             home()?;
         }
@@ -385,6 +388,8 @@ impl<'a> Run<'a> {
         super::folder::is_understood(&places.state)?;
         steps.comes_to_the_lock();
         let locked = lock::take(&places.state)?;
+        #[cfg(unix)]
+        super::folder::is_the_users(&places.home)?;
         #[cfg(unix)]
         super::folder::is_understood(locked.state())?;
         let mut run = Run {
@@ -1395,6 +1400,8 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
     let file = places.home.join(".claude").join(NAME);
     let compared = || {
         let layers = settings::layers(&places.repo)?;
+        #[cfg(unix)]
+        super::folder::is_the_users(&places.home)?;
         let claude = open(&places.home.join(".claude"))?;
         let mut found = None;
         for _ in 0..3 {

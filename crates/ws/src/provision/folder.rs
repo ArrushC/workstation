@@ -272,6 +272,19 @@ pub fn is_understood(path: &Path) -> Result<(), String> {
     is_understood.map_err(|error| format!("{}: {error}", there.display()))
 }
 
+/// An error if the directory that `path` leads to, links followed, is another account's, or
+/// cannot be asked.
+#[cfg(unix)]
+pub fn is_the_users(path: &Path) -> Result<(), String> {
+    let said = |error: io::Error| format!("{}: {error}", path.display());
+    let real = path.canonicalize().map_err(said)?;
+    let owner = system::open_any(&real).and_then(|open| system::owner(&open.into()));
+    match owner.map_err(said)? == system::me().map_err(said)? {
+        true => Ok(()),
+        false => Err(format!("{} {SOMEONE_ELSES}", real.display())),
+    }
+}
+
 /// What is in the open file, or its first `most` bytes and one more.
 fn contents(mut open: &File, most: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
