@@ -603,7 +603,7 @@ Now it is asked whether SELinux has a policy (design, 6.4: the two questions, wh
 
 ### File systems whose rules `ws` does not know (Unix)
 
-Nothing is read or made on them now (design, 6.4: which are known, what is asked, and what this does not do). The tests put in the answers: NFS, SMB and FUSE by their numbers, and `system.nfs4_acl` on a known file system. The refusal comes before the state directory and the lock file. **No network file system was touched, looked for or asked.** A file on a real one has not been tried.
+No settings are read and nothing with content is written on them now (design, 6.4: which are known, what is asked, and what this does not do). *(Corrected in the evening of the same day: this said "nothing is read or made". To find out which file system it is, a path has to be resolved and opened, and that can mount something or reach a server.)* The tests put in the answers: NFS, SMB and FUSE by their numbers, and `system.nfs4_acl` on a known file system. The refusal comes before the state directory and the lock file. **No network file system was touched, looked for or asked.** A file on a real one has not been tried.
 
 ### The breakages
 
@@ -630,7 +630,7 @@ What was left alive for a day on the 24th was a case that I had provoked by hand
 ### The review of the corrections
 
 Two fresh readers on `9f76ab79`: one on the encryption and the order of the run, one on SELinux and the file systems. They had the owner's requirements, the design as it was before, the code, the kernel's sources, and nobody's conclusions. They could read named directories and start nothing.
-**Nothing high. No way was found to lose or change a label on a host that enforces SELinux, and none, without a change of the encryption during the run, to write anything of encrypted settings in the clear.** What they found is **not corrected**: the work had stopped at the checkpoint. *Tried* means: by me, in a scratch tree, on the pushed program.
+**Nothing high. No way was found to lose or change a label on a host that enforces SELinux, and none, without a change of the encryption during the run, to write anything of encrypted settings in the clear.** What they found was **not corrected** when this was written: the work had stopped at the checkpoint. What became of each is in the next section. *Tried* means: by me, in a scratch tree, on the pushed program.
 
 | | Severity | Finding | From | Recommended | Lines: program / tests |
 |---|---|---|---|---|---|
@@ -667,3 +667,166 @@ note that they expect to be empty, and one finds a first run told as unfinished.
 ### The workspace registry on Windows
 
 An investigation of its own has been proposed to the owner: nothing here changes the registry, and the test stands as it is. One sentence above is corrected: that all 162 `ws open` "were recorded" says too much. They said that they had been. The registry was there and whole at the end. Which entries it had was not printed.
+
+## Stage 3.1a, after the stop in S5: a corrective pass (2026-12-26 and 27)
+
+The owner withheld the approval to finish S5 and approved a pass of corrections, with a stop at 3,700 production lines in all, the unfinished S5 counted in. **Nothing of the unfinished S5 is in the pull request, and its tree is unchanged** (compared with its backup, file by file).
+
+### The count is held by a program now
+
+Two checkpoints had been passed because parts were written first and counted afterwards. Since this pass a change to the program goes through one script. It is kept outside the repository, and no workflow knows of it. It takes the tree as its files are on the disk, committed or not, known to git or not; makes the change in a scratch copy; counts that by the design's rule (12.2); adds the 556 lines of S5 that are kept apart; and writes to the tree only if the sum is not over the stop. Both counts are written down for each change.
+
+*Tried on the implementation's own worktree, before the first correction:*
+
+| | Answer |
+|---|---|
+| A new file, unknown to git, with 300 lines | Refused: 3,441 -> 3,741 |
+| 260 lines; 259 lines | Refused: 3,701. Would fit: 3,700 (only tried) |
+| 300 lines in a `#[cfg(test)]` module | Would fit: no production line |
+| In a scratch clone: 100 lines committed, 50 not, 100 in a file that git does not know; then 10 more | All 250 counted: 3,691. Refused: 3,701 |
+
+The worktree was the same before and after: its commit, its tree and the bytes of every file.
+
+*A gap in it, closed before the last correction:* `cargo fmt` ran after the count and can join or split lines. Once that made 5 fewer, and in a scratch tree a change that was counted as 3 lines became 8. The count was taken again each time. Now the script formats what a change touches, in its scratch copy, and counts that. Tried on the implementation's worktree with 117 lines left: 117 would fit; 118 are refused; 117 of which the formatter splits one are refused (3,704), and the script as it was would have let them through. The worktree was the same afterwards, by its commit, its tree and the bytes of every file. *Not held by it:* one who does not use the script is not stopped by it.
+
+### What each correction cost
+
+| Change, in the order of the count | Lines: before -> after |
+|---|---|
+| How a path's file system is asked (7, 8, and what cannot be told) | 2,885 -> 2,895 |
+| What may have changed before the lock was had (10) | 2,895 -> 2,903 |
+| Malformed labels (the owner's point 4) | 2,903 -> 2,906 |
+| The reason is not guessed at (9) | 2,906 -> 2,910 |
+| A record beside a damaged one (11) | 2,910 -> 2,915 |
+| Settings encrypted during a run; a step that is not taken back is told (6) | 2,915 -> 2,945, and 2,940 after `cargo fmt` |
+| Words of its own for what is not encrypted (1) | 2,940 -> 2,953 |
+| Seen before the first copy (2) | 2,953 -> 2,982 |
+| An adoption starts over too (6) | 2,982 -> 2,991 |
+| `--compare` without a state directory on Windows (A1) | 2,991 -> 2,994 |
+| A left-over record: its encryption, and that it is told (A2, A5) | 2,994 -> 3,003 |
+| Encrypted after the replacement, or only the directory is (A3, A4) | 3,003 -> 3,017 |
+| A label that cannot be asked for; where the kernel's answers are read (15, B1, B9) | 3,017 -> 3,019 |
+| The last look before the first byte; shut settings; a step that stays (D1, D2, D4, D5) | 3,019 -> 3,022 |
+| What is known of a record that was not seen (found with D5) | 3,022 -> 3,023 |
+| A write that nobody can confirm; what is no settings file (E3, E5, E7) | 3,023 -> 3,027 |
+| The same, simpler: one look decides (F2, F3) | 3,027 -> 3,025 |
+| **Together** | **140** |
+
+### The 20 findings
+
+| | Disposition | Lines of the program | Shown by |
+|---|---|---|---|
+| 1 | **Corrected.** What would not be encrypted has words of its own: which file, and `cipher /c` | 13 | `each_new_file_has_to_be_encrypted`, `a_new_file_in_the_clear_is_not_written` |
+| 2 | **Corrected.** `~/.claude`, and the places of an encrypted record, are asked before the first copy. *Since the second review* also the other way round: an encrypted `~/.claude` with settings that are not | 29, and part of the 14 below | `a_directory_in_the_clear_is_seen_before_anything_is_made`, `settings_that_will_be_encrypted_are_not_kept_in_the_clear` |
+| 3 | **Corrected** (tests) | 0 | `each_new_file_has_to_be_encrypted`: the directory is encrypted when it is asked and not any more when the file is made; since the last review `a_question_file_in_the_clear_is_not_written` |
+| 4 | **Corrected** (tests). The library's tests say themselves what SELinux is taken to be. One asks the real system | 0 | The library's tests, with the answer of a host with a policy put in |
+| 5 | **Accepted by the owner,** written down (design, 6.4) | 0 | |
+| 6 | **Corrected** as far as `ws` can. That the settings are still those, their encryption included, is asked before the first byte of what is written about them and right before that gets its name. What remains is in the design (6.4), three things. A step that cannot be taken back is said | 25 + 9 + 14 + 6 | `settings_that_are_encrypted_meanwhile_…`, `nothing_is_asked_in_the_clear_…`, `nothing_is_written_in_the_clear_…`, `settings_that_are_encrypted_before_their_replacement_stay`, `an_adoption_…` (two), `what_is_not_there_any_more_is_not_written_anywhere`, `a_record_that_cannot_be_put_back_is_told`, `a_step_that_cannot_be_looked_at_is_told`, `a_step_that_may_have_been_written_is_told`, `a_step_of_an_attempt_before_is_told` |
+| 7 | **Corrected.** A pipe is refused and not waited for | 10, with 8 | `what_cannot_be_told_is_not_taken_for_nothing` |
+| 8 | **Corrected.** A relative state directory is made again | with 7 | The same |
+| 9 | **Corrected.** Its owner and its access rules are named only where the system gave an error | 4 | `why_it_cannot_be_read_is_not_guessed_at` |
+| 10 | **Corrected.** The state directory is asked again once the lock is held, and the home before `~/.claude` is made in it | 8 | `what_changed_while_it_waited_is_looked_at_again` |
+| 11 | **Corrected.** What lies beside a damaged record is copied before anything is removed. It is not restored, and nothing goes by it. That there was one, and where its copy is, is said | 5 + 9 | `a_record_beside_a_damaged_one_is_kept_and_not_gone_by`, `a_left_over_record_is_not_copied_into_the_clear` |
+| 12 | S5, with the other words | - | |
+| 13 | **Corrected** (tests) | 0 | The numbers of every known file system, and an unknown one at each place |
+| 14 | **Corrected** (test) | 0 | `a_part_does_not_outlive_its_test` holds a lock that only an ended process gives back |
+| 15 | **Before the merge, on a host that enforces.** Since the second review a program that always answers "off" fails a test too, with the kernel's answers read from files of the test's own | 2 (one of them for a label that cannot be asked for) | `what_the_kernel_says_of_selinux_is_gone_by`; the procedure, cases 8 and 9 |
+| 16 | **Corrected** (test) | 0 | `an_encrypted_record_is_not_copied_into_the_clear` compares the whole host |
+| 17, 18, 20 | **Accepted by the owner,** written down (design, 6.4) | 0 | |
+| 19 | **Written down,** with what a refusal would cost: 25 to 35 lines and about 120 of tests (design, 6.4). Not refused | 0 | |
+
+*Also asked for by the owner:* a label with an empty part (`user:role:`, `user:role:type:`) or one that is not text is none, 3 lines (`with_selinux_on_a_file_without_a_label_is_an_error`); one without a level is a whole one. Only the system's "there is no such file" is taken for "it is not there" (with 7 and 10).
+
+### What the reviews of this pass found
+
+Three readers on the first corrections, each on a part (the order of a run and encryption; SELinux, file systems and the host's procedure; the tests for S5), and one more, who had seen none of it, on all of them together (D), and then three times on what came of that (E, F, G). They read named directories, started nothing, and were given nobody's conclusions about the corrections. **None found a way in which a run loses or changes settings that it should not, or takes a rule for ours that is not.**
+
+| | Severity | Finding | Disposition | Lines |
+|---|---|---|---|---|
+| A1 | High for Windows | **A fault of this pass:** without a state directory `--compare` ended with an error. Windows says 3 there (no such path), and only 2 was taken for "not there" | Corrected; red on Windows first | 3 |
+| A2, A5 | Medium | A left-over record that is encrypted was copied into a place that does not encrypt; and nothing said that there was one | Corrected | 9 |
+| A3, A4 | Medium | Encrypted between the replacement and what is written after it; an encrypted `~/.claude` around settings that are not: the first run succeeded, and each later one was refused | Corrected | 14 |
+| A6 | Low | No test for an adoption, and for settings encrypted right before their replacement | Tests added | 0 |
+| A7 | Low | "A new file in its place" is said where there was none | S5, with the words | - |
+| A8 | Very unlikely | The record is exchanged for another file with the same bytes between two attempts | Accepted: the same rules count | 0 |
+| B1 | Medium | A program that always answers "SELinux is off" passes all tests (15) | A test; the host stays necessary | 1 |
+| B2 to B5 | Medium | The procedure for the host: an error could be put in where it reached nothing and the case still passed; a link could lead past the look at the file system; a missing tool; two words | Corrected, and tried with a program that is broken on purpose | - |
+| B6 | - | That the old script leaves files labelled for `/tmp` | Not so: it makes its file in `~/.claude` | - |
+| B7 | **For the owner** | A home of another account in which `~/.claude` is the user's own is not refused. The decision names no exception, the design has one (6.3) | **Open** | 0 to -2 |
+| B8 | Low | `fscrypt`: the words | Corrected, and in the design | 0 |
+| B9, B10 | Low | A label that cannot be asked for was told as a file that cannot be read; two comments that claimed too much | Corrected | 1 |
+| B11 | Low | Four places of the design | Corrected | - |
+| B12 | Low | A directory that cannot be listed after a first merge is not said | S5, with the words | - |
+| D1 | Medium | **A fault of this pass:** the settings are shut by another program right after their replacement: on Unix the record was not finished, and the note gave three reasons that were none | Corrected | 1 |
+| D2 | Medium | Settings that are encrypted when the new ones are about to be written: those were in the clear in the temporary file until the next look | Corrected. The question comes before the first byte now | 1 |
+| D3 | Low | A copy of the record, and the record when its step is taken back, are not asked about; the comment said that everything is. A copy that a refused run made before the encryption is not told of | The comment and the design corrected. That such copies stay goes into the README (S5) | 0 |
+| D4, D5 | Low | A step that was written, but could not be flushed or read back, stayed without a word; and the note said for certain what is only possible | Corrected | 2 |
+| D6 | Medium | No test for "a place that is shut is not an empty one" in a whole run | Tests added; the program was right | 0 |
+| D7 | Low | Windows: a drive that is gone counts as "nothing is there" for `--compare`; an unreachable network path ends in "could not be made" at the lock | Accepted and written down (6.4): nothing is written in either | 0 |
+| D8 | Low | `what_changed_while_it_waited_…` waits half a second for another thread; on a machine slower than that it would pass without its correction | Accepted: it failed on the program before, here and in CI, and it cannot fail wrongly | 0 |
+| D9 | Low | The question file's own encryption is held only through a line that it shares | A test added | 0 |
+| D10 | Low | Windows: the home of another account is not told | Written down (6.3, and in the program): an ordinary profile often belongs to the system | 0 |
+| D11 | Low | Section 6 of the design | Corrected | - |
+| E1, E2 | Low | A look that fails after the *last* write of the record is told as "was not finished", though it may be; and where a flush fails too, only one of the two is said | S5, with the other words, about 10 lines | - |
+| E3 | Low | A write of the step that could not be confirmed, and could not be looked at either, was neither taken back nor told | Corrected; red on Linux first | 3 |
+| E4 | Low | After a look that failed, taking back cannot succeed in that run, also when the disturbance is over | Accepted: it is told, truthfully, and the next run settles it. S5 looks patiently there | 0 |
+| E5 | Low | The question file is not written because the settings are shut, and the message blamed a change by another program | Corrected. Its test is F1's | 0 |
+| E6 | - | Whether the test for the question file's encryption can take a held directory's encryption away on Windows | It can: it passes there | - |
+| E7 | Low | Windows: something encrypted in the settings' place that is no settings file counted as "not encrypted" | Corrected; red on Windows first | 1 |
+| F1 | - | **A fault of mine in a test:** on Windows `settings_that_are_shut_once_they_are_replaced` asked for a message that this run never comes to. It was red in the CI of `0e1a86c7` for that reason, and showed nothing | The line is gone; `nothing_is_asked_about_settings_that_are_shut` is about that message, on both systems | 0 |
+| F2 | Low | The first correction of E3 started the run over. If the trouble was gone by then, and that attempt failed before it wrote a record, the step still stayed without a word | Corrected in a simpler way: the look that follows decides, and the run ends if it cannot; red on Linux first | -2 |
+| F3 | Low | The note about an unfinished record did not name settings that are no ordinary file | Corrected; red on Windows first | 0 |
+| G1, G2 | Low | Two comments and a test's description that said more than is so | Corrected | 0 |
+| G3 | Low | A step that fails and leaves the old record is told, at the end of a merge, as if the record were another program's | S5, with the other words, about 8 lines. It was so before this pass | - |
+| G4 | Low | "The record is written, but ..." is said where it only may have been | S5, with E2, about 5 lines | - |
+| G5 | Very low | One way is left for a step to stay without a word: another program changes the record's mode or access list, and no byte of it, between two attempts, and the second fails before it writes one | Accepted: the step does nothing unless the settings are later made exactly what it says. It was so before this pass; about 10 lines and a test | 0 |
+
+One more came up while D5 was corrected: marking the step as pending was not enough, because the record from before was still compared with, had the same bytes, and taking back did nothing. `a_step_that_cannot_be_looked_at_is_told` found it.
+
+### CI
+
+| Commit | What it is | Linux | Windows |
+|---|---|---|---|
+| `1cb577d1` | Tests alone, for the 20 findings | 1,002 / 8, as foretold | 887 / 7, as foretold |
+| `87a86fb5` | Two tests more, alone | 1,002 / 10, as foretold | 887 / 10, as foretold |
+| `1f28e360`, `6bf5668d`, `57de896e` | The first corrections | *pushed together with the next* | |
+| `9565673e` | Tests alone, for what three readers found | 1,012 / 3, as foretold | 895 / 6, as foretold |
+| `2959c395`, `7d12d109` | What those three found, corrected; then tests alone, for what the fourth found | 1,016 / 4, as foretold | 903 / 2, as foretold |
+| `dd8e3bb0`, `0e1a86c7` | That corrected; then tests alone, for E | 1,020 / 1, as foretold | 904 / 2, as foretold, but one not for its reason (F1) |
+| `b4e1fa63`, `02791bf4` | That corrected; then tests alone, for F | 1,023 / 1, as foretold | 907 / 1, as foretold |
+| `42eacc1c`, `3e74561d`, and the commit of this text | F and G corrected | *In the checks of the pull request: this text cannot have its own run in it* | |
+
+*(Passed / failed. After a target that failed the later steps of a job are not run, so those numbers are lower.)* In each run of tests alone exactly the foretold ones failed. `version-rule` is red in all of them: the version is S5's.
+
+### The breakages
+
+51 on Linux, each one condition of a correction taken back or turned round: all found. (27 about the first corrections, 7 about the second, 17 about the last ones.) On Windows a breakage would take a run of twenty minutes each: there it is the tests alone, pushed first and red, that show it. The 160 of S4 were not repeated.
+
+### Tests for S5
+
+**They were written after the implementation that is kept apart, and by somebody who had read it.** They are not what the plan calls failing tests first, and nothing here says so. What can be shown is this: they were written from the plan and the design, an independent reader compared them with those, and they were started on the corrected program *without* S5, which is what S5 will begin from.
+
+| | On the corrected program without S5 | On a scratch merge of it with the unfinished S5 |
+|---|---|---|
+| `provision_command.rs` (30) and `provision_handed_on.rs` (7), new | 35 fail. The two that pass are `an_older_binary_refuses` (nothing knows the command, so it is refused either way) and `the_first_rules_of_a_repository_are_no_sign_of_a_stopped_run` (there to hold what is so) | 28 pass, 9 fail |
+| Additions to `checkrepo.rs` (20 tests in all) and `no_python.rs` (3) | 2 and 3 fail | All pass |
+| The older suites of the settings, and the library's tests | All pass | 3 fail: the three below |
+
+*The nine that fail against the unfinished S5 are faults or gaps of that S5,* about 35 lines: five messages that leave something out, a stopped first run that is told as a new one and an ordinary one that is told as stopped, and an administrator's file with a byte order mark (two tests). They are in the plan, S5. The scratch merge exists to be counted and tried, and was made by a script that settles three clashes in `transaction.rs`. It is no integration, and no part of it is in the pull request.
+
+**The three older tests that fail against the unfinished S5.** Each was assessed by a reader who had the requirements and not my view. In all three the program does what the plan's list for S5 asks, and the test states what was so before. Each needs about three lines, and nothing that it holds goes:
+
+| Test | What fails | What was approved |
+|---|---|---|
+| `settings_with_two_names_are_gone_on_from`, `what_a_stopped_run_left_is_cleared` | They expect no note. There is one, which names `.settings.json.ws-0123456789abcdef` | "A temporary file in `~/.claude` that a killed run left is named by later runs also when the settings are there" |
+| `what_an_unfinished_first_run_leaves_is_kept_apart` | It expects that the run after an unfinished first one is an ordinary one | "After a first run or a recovery that failed late, the next run still says that it was one" |
+
+They are to be changed with S5, not before: on the program as it is they are right.
+
+### The procedure for the host with SELinux
+
+Revised (`docs/superpowers/acceptance/stage3.1a-selinux-host.md`, and its script beside it): the error is put into the one question that is meant, and the case is void if it reached another or none; the made-up world is one in which 0 is the right answer; no file system is asked before the kernel's own list has said that it is local. Tried on this machine, which has no policy, with the scratch program that has S5 in it, with one that is broken on purpose, and with an error that reaches nothing. **Not run on a host.**
+
+### Not shown
+
+As above: a host that enforces SELinux, a real network file system, a loss of power. Also: Windows with a drive that is gone, and an encrypted directory on Linux.
