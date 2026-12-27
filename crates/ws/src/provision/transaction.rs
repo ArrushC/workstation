@@ -26,6 +26,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::fmt;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -496,9 +497,14 @@ impl<'a> Run<'a> {
             Err(why) => {
                 // (Where the lock or a directory is lost, the next merge does not find the step.)
                 self.ends(is_dropped)?;
+                let how = if basis.is_pending {
+                    "was not"
+                } else {
+                    "may not be"
+                };
                 self.note(format!(
-                    "the record of whose permission rule is whose was not finished ({}): the \
-                     next merge does that, if it finds it",
+                    "the record of whose permission rule is whose {how} finished ({}): the next \
+                     merge does that, if it finds it",
                     why.text()
                 ));
                 true
@@ -696,13 +702,22 @@ impl<'a> Run<'a> {
         // (It is there, or may be: that a step in it may stay is told, also when this look fails.
         // What was not seen is not replaced, so such a step is not taken back. And the one from
         // before is not what this run goes by any more.)
-        basis.is_pending = is_pending;
-        basis.record = Found::Other("is not one that this merge knows");
-        let now = look(own, RECORD).map_err(|why| format!("the record is written, but {why}"))?;
+        let had_a_step = mem::replace(&mut basis.is_pending, is_pending);
+        let unknown = Found::Other("is not one that this merge knows");
+        let before = mem::replace(&mut basis.record, unknown);
+        let now = look(own, RECORD).map_err(|why| match &error {
+            None => format!("the record is written, but {why}"),
+            Some(error) => format!("the record may have been written ({error}), but {why}"),
+        })?;
         let is_ours =
             matches!(&now, Found::File(seen) if seen.known == known && seen.bytes == bytes);
         if is_ours {
             basis.record = now;
+        } else if had_a_step && !is_pending && now == before {
+            // (That step is not another program's, and it is still to be taken out.)
+            (basis.record, basis.is_pending) = (now, true);
+            let why = "the one from before is still in its place";
+            return Err(said(&own.path().join(RECORD), why).into());
         }
         // (Where it is not the new one, that did not get there, or did not stay: it is another
         // program's, the one from before, or none.)
@@ -974,8 +989,13 @@ impl<'a> Run<'a> {
                 "{file} was gone, and is made anew: it has only what the repository gives it"
             ));
         }
-        let names = self.claude.as_ref().map(names);
-        for name in names.and_then(Result::ok).unwrap_or_default() {
+        let names = self.claude.as_ref().map_or(Ok(Vec::new()), names);
+        let names = names.unwrap_or_else(|why| {
+            let what = "whether a stopped merge has left a file there is not known";
+            self.note(format!("{why}: {what}"));
+            Vec::new()
+        });
+        for name in names {
             if is_left(&name, NAME) {
                 let left = self.file.with_file_name(name);
                 let what = "a merge that was stopped left this file: your settings may be in it. \
