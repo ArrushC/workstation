@@ -224,7 +224,10 @@ impl Temporary<'_> {
             name: now(name),
             temporary: now(self.name).map(|now| now == Some(ours)),
         };
-        self.placed = after.temporary == Some(false);
+        // (Windows: one that another program has renamed is removed all the same, by its handle,
+        // but not where nothing has the name: it can be the only whole file then.)
+        let is_astray = cfg!(windows) && after.name.flatten().is_some_and(|now| now != ours);
+        self.placed = after.temporary == Some(false) && !is_astray;
         if after.temporary.is_none() {
             self.stays();
         }

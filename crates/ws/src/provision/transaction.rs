@@ -432,11 +432,7 @@ impl<'a> Run<'a> {
         }
         let mut copy = None;
         if let Found::File(seen) = was {
-            // (A mode takes nothing from an attribute, but from an entry for somebody by name.)
-            let is_lost = |extra| is_replaced || need == Need::Mode && extra == Extra::AccessList;
-            if let Some(extra) = seen.extra.filter(|extra| is_lost(*extra)) {
-                return Err(Why::Extra(extra));
-            }
+            would_keep(seen, need)?;
             if is_replaced || !basis.kind.is_empty() {
                 copy = self.keep_settings(basis.kind, was, seen)?;
                 if copy.is_none() {
@@ -658,7 +654,9 @@ impl<'a> Run<'a> {
     /// (Windows. One that cannot be looked at may be, and so may what is no file to merge: that is
     /// not asked. Unix has nothing to ask.)
     fn are_kept_as_they_are(&self) -> bool {
-        let now = self.claude.as_ref().map(|claude| claude.look(NAME, MOST));
+        // (A scanner can have a file that was just put there.)
+        let claude = self.claude.as_ref();
+        let now = claude.map(|claude| claude.look_patiently(NAME, MOST));
         let is_plain =
             matches!(now, Some(Ok(now @ (Found::Nothing | Found::File(_)))) if !now.is_encrypted());
         cfg!(unix) || self.is_encrypted.get() || is_plain
@@ -762,7 +760,17 @@ impl<'a> Run<'a> {
         }
         // (In UTC: a clock that is put back an hour would make the newest one the oldest.)
         let now = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-        let new = format!("{kind}{now}-{:08x}.json", owned::random() as u32);
+        let mut new = format!("{kind}{now}-{:08x}.json", owned::random() as u32);
+        // (The newest is the last by its name, also in one second, and where the clock was put
+        // back: this one then comes right behind the one that was the last.)
+        if let Some(last) = names.last().filter(|last| **last > new) {
+            let (first, end) = last
+                .trim_end_matches(".json")
+                .rsplit_once('-')
+                .unwrap_or_default();
+            let end = u32::from_str_radix(end, 16).unwrap_or_default();
+            new = format!("{first}-{:08x}.json", end.wrapping_add(1));
+        }
         let path = copies.path().join(&new);
         let put = self.put(&copies, &new, &Found::Nothing, Some(&file.bytes), last);
         self.note_what_stays(&copies);
@@ -1324,6 +1332,18 @@ fn needs(was: &Found, live: &Json, value: &Json) -> (Vec<u8>, Need) {
     (bytes, need)
 }
 
+/// An error if the file has something beside its content that would be lost by that.
+fn would_keep(seen: &Seen, need: Need) -> Result<(), Why> {
+    // (A mode takes nothing from an attribute, but from an entry for somebody by name.)
+    let is_lost = |extra: &Extra| match need {
+        Need::Nothing => false,
+        Need::Mode => *extra == Extra::AccessList,
+        Need::File => true,
+    };
+    let lost = seen.extra.filter(is_lost);
+    lost.map_or(Ok(()), |extra| Err(Why::Extra(extra)))
+}
+
 /// What is there, and what an ordinary run would make of it.
 pub struct Compared {
     pub began: Began,
@@ -1362,6 +1382,9 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
         let own = open(&path)?;
         let basis = basis(own.as_ref(), &layers.lists, &file, &was)?;
         let plan = plan(&layers, &live, &basis, None);
+        if let Found::File(seen) = &was {
+            would_keep(seen, needs(&was, &live, &plan.value).1)?;
+        }
         let asked = own.and_then(|own| own.look(QUESTION, MOST).ok());
         let asked = match &asked {
             Some(Found::File(seen)) => value(&seen.bytes).ok(),
