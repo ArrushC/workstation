@@ -200,6 +200,9 @@ struct Basis {
     is_unusable: bool,
     /// This run has put a pending step on the disk.
     is_pending: bool,
+    /// It has a decision to carry out, and has put a record without a step on the disk.
+    is_decided: bool,
+    is_recorded: bool,
 }
 
 /// What is made of the settings.
@@ -297,6 +300,9 @@ impl<'a> Run<'a> {
         // What was about to be done was not: the record says again what counted. (Where that
         // fails too, or a directory is another one, the next run sees it by the settings.)
         if self.became.borrow().0 == Fate::AsTheyWere {
+            // (Of a run that had nothing to put in the settings.)
+            let last = basis.as_ref();
+            self.note_a_decision(last.is_some_and(|last| last.is_decided && last.is_recorded));
             let failed = match basis.as_mut().filter(|basis| basis.is_pending) {
                 Some(basis) => {
                     let entries = basis.entries.clone();
@@ -362,6 +368,7 @@ impl<'a> Run<'a> {
             _ => known.insert(basis(own, &self.layers.lists, self.file, &was)?),
         };
         let plan = plan(&self.layers, &live, basis, answer);
+        basis.is_decided = plan.decided.is_some();
         match is_adoption {
             true => self.adopt(&was, live, basis, plan),
             false => self.merge(&was, live, basis, plan, answer.is_some()),
@@ -500,7 +507,8 @@ impl<'a> Run<'a> {
                 };
                 self.note(format!(
                     "the record of whose permission rule is whose {how} finished ({}): the next \
-                     merge does that, if it finds it",
+                     merge does that, if it finds it and the settings as they are now. If not, \
+                     rules that you have decided to keep are asked about again",
                     why.text()
                 ));
                 true
@@ -701,6 +709,7 @@ impl<'a> Run<'a> {
         // What was not seen is not replaced, so such a step is not taken back. And the one from
         // before is not what this run goes by any more.)
         let had_a_step = mem::replace(&mut basis.is_pending, is_pending);
+        basis.is_recorded = !is_pending;
         let unknown = Found::Other("is not one that this merge knows");
         let before = mem::replace(&mut basis.record, unknown);
         let now = look(own, RECORD).map_err(|why| match &error {
@@ -1251,6 +1260,8 @@ fn basis(
         record,
         is_unusable,
         is_pending: false,
+        is_decided: false,
+        is_recorded: false,
     })
 }
 
@@ -1262,10 +1273,17 @@ fn plan(layers: &Layers, live: &Json, basis: &Basis, answer: Option<&Answer>) ->
         .filter(|answer| answer.state == state)
         .map(|answer| answer.decision);
     let there = rules::lists(permissions);
-    let lists = std::array::from_fn(|n| {
-        let named = layers.lists[n].as_deref();
-        rules::settle(named, there[n], &basis.entries[n], decision)
-    });
+    let settled = |decision| -> [List; 3] {
+        std::array::from_fn(|n| {
+            let named = layers.lists[n].as_deref();
+            rules::settle(named, there[n], &basis.entries[n], decision)
+        })
+    };
+    // (Where no rule waits there is none to keep or to drop: nothing is decided then.)
+    let is_open = |list: &List| matches!(list.waits, Some(Unclear::Rules(_)));
+    let decision = decision
+        .filter(|decision| *decision == Decision::Adopt || settled(None).iter().any(is_open));
+    let lists = settled(decision);
     let mut value = settings::merge(&layers.seed, live, &layers.enforced);
     let mut permissions = value.get("permissions").cloned();
     for (name, list) in LISTS.iter().zip::<&[List; 3]>(&lists) {
