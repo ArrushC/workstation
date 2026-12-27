@@ -1,0 +1,244 @@
+//! Phase 3, stage 3.1a (S5): what the reviews of S4 handed on (the plan, task S5), asked of the
+//! run itself and not of the command, so that each case can be held against the program from
+//! before S5 and fails there for its own reason.
+
+#[path = "support/metadata.rs"]
+mod metadata;
+#[path = "support/settings_host.rs"]
+mod settings_host;
+
+use std::path::Path;
+
+use settings_host::*;
+use ws::provision::folder::Stage;
+use ws::provision::transaction::{Began, compare};
+
+/// What a comparison says that fails, without the path of the test's own directory.
+#[track_caller]
+fn fails(host: &Host) -> String {
+    match compare(&host.places) {
+        Err(failure) => failure
+            .to_string()
+            .replace(host.at("").to_str().unwrap(), "/"),
+        Ok(_) => panic!("the comparison did not fail"),
+    }
+}
+
+/// A path as it has to stand in a command: for `sh` on Unix, for PowerShell on Windows.
+fn quoted(path: &Path) -> String {
+    let within = if cfg!(windows) { "''" } else { "'\\''" };
+    format!("'{}'", path.to_str().unwrap().replace('\'', within))
+}
+
+/// The settings have everything, and only the record would change: that is something to do too.
+#[test]
+fn a_record_that_is_behind_is_something_to_do() {
+    let host = Host::merged();
+    host.allow("ABCX");
+    host.repository("ABC");
+    let compared = compare(&host.places).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        compared.behind,
+        "an ordinary run is said to have nothing to do"
+    );
+    let before = host.text();
+    // (`run` asks a comparison afterwards, which has to say that nothing is left to do.)
+    let merged = host.run();
+    assert!(!merged.written);
+    assert_eq!(host.text(), before);
+    assert_eq!(host.entry(), ("B".into(), "ABC".into()));
+}
+
+/// A first run, or a recovery, that was stopped after its record was written: the run that goes
+/// on from there says that none had come to its end. One that did come to its end is not told
+/// again; nor is it where the repository lists no rule, and none can have been seen.
+#[test]
+fn a_first_run_that_did_not_end_is_told_by_the_next() {
+    // Before the settings are replaced, and after that, before the record says so.
+    let ends = [(NAME, Stage::Looked, 1), (RECORD, Stage::Made, 2)];
+    for (is_recovery, (name, stage, nth)) in [
+        (false, ends[0]),
+        (false, ends[1]),
+        (true, ends[0]),
+        (true, ends[1]),
+    ] {
+        let host = Host::new();
+        host.person("A");
+        if is_recovery {
+            host.run();
+            std::fs::remove_file(host.own(RECORD)).unwrap();
+            host.edit("ours ", "mine ");
+        }
+        host.stops(None, (name, Some(stage), nth));
+        assert!(host.own(RECORD).exists(), "it was stopped too early");
+        let compared = compare(&host.places).unwrap_or_else(|why| panic!("{why}"));
+        assert_ne!(
+            compared.began,
+            Began::Recorded,
+            "recovery {is_recovery}, {name}: a comparison does not tell"
+        );
+        let merged = host.run();
+        assert_eq!(merged.written, name == NAME);
+        let case = format!("recovery {is_recovery}, {name}");
+        assert_ne!(merged.began, Began::Recorded, "{case}");
+        assert_eq!(host.run().began, Began::Recorded);
+    }
+    let host = Host::new();
+    host.enforced("{}");
+    host.person("A");
+    host.run();
+    assert_eq!(host.run().began, Began::Recorded);
+}
+
+/// The repository lists its first rules. No rule had been seen before, and yet the first run had
+/// come to its end.
+#[test]
+fn the_first_rules_of_a_repository_are_no_sign_of_a_stopped_run() {
+    let host = Host::new();
+    host.enforced("{}");
+    host.person("A");
+    host.run();
+    host.repository("AB");
+    let compared = compare(&host.places).unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(compared.began, Began::Recorded);
+    assert_eq!(host.run().began, Began::Recorded);
+}
+
+/// A new file that a killed run has left beside the settings is named by each later run, also
+/// where the settings are there and nothing is to be done; and it stays.
+#[test]
+fn what_a_killed_run_left_beside_the_settings_is_named() {
+    let host = Host::merged();
+    let name = ".settings.json.ws-0123456789abcdef";
+    let left = host.claude().join(name);
+    std::fs::write(&left, PRIVATE).unwrap();
+    // Names of another form are not `ws`'s.
+    let others = [
+        ".settings.json.ws-0123456789abcdeg",
+        "settings.json.ws-aaaaaaaaaaaaaaaa",
+    ];
+    for other in others {
+        std::fs::write(host.claude().join(other), PRIVATE).unwrap();
+    }
+    for is_written in [false, true] {
+        if is_written {
+            host.edit("ours ", "mine ");
+        }
+        let merged = host.run();
+        assert_eq!(merged.written, is_written);
+        let told = merged.notes.iter().filter(|note| note.contains(name));
+        assert_eq!(told.count(), 1, "{:?}", merged.notes);
+        for other in others {
+            assert!(!merged.notes.iter().any(|note| note.contains(other)));
+        }
+        assert_eq!(std::fs::read_to_string(&left).unwrap(), PRIVATE);
+    }
+    std::fs::remove_file(left).unwrap();
+    assert!(host.run().notes.is_empty());
+}
+
+/// The settings are replaced by a run that was to drop the rules, and their file system says that
+/// they are not. That the decision was carried out is said, and only where it was.
+#[cfg(unix)]
+#[test]
+fn a_drop_is_told_where_its_step_may_not_last() {
+    use ws::provision::rules::Decision;
+    if is_root() {
+        return;
+    }
+    for decision in [None, Some(Decision::Drop)] {
+        let host = Host::merged();
+        host.repository("ABX");
+        host.run();
+        host.repository("AB");
+        let about = host.run().state.unwrap();
+        // (So that an ordinary run has something to replace as well.)
+        host.edit("ours ", "mine ");
+        let steps = other(|name, stage| {
+            if (name, stage) == (NAME, Some(Stage::Looked)) {
+                let names = std::fs::read_dir(host.claude()).unwrap();
+                let mut paths = names.map(|entry| entry.unwrap().path());
+                let is_new = |path: &std::path::PathBuf| {
+                    let name = path.file_name().unwrap().to_str().unwrap();
+                    name.starts_with(".settings.json.ws-")
+                };
+                let new = paths.find(is_new).unwrap();
+                std::fs::remove_file(host.settings()).unwrap();
+                std::fs::hard_link(new, host.settings()).unwrap();
+                set_mode(&host.claude(), 0o500);
+            }
+        });
+        let answer = decision.map(|decision| (decision, &about[..]));
+        let failure = host.run_with(answer, &steps).err().expect("it was merged");
+        set_mode(&host.claude(), 0o700);
+        let said = failure.to_string();
+        assert!(said.contains("were put in their place"), "{said}");
+        let is_told = |note: &String| note.contains("what was decided about the permission rules");
+        assert_eq!(
+            failure.notes.iter().any(is_told),
+            decision.is_some(),
+            "{:?}",
+            failure.notes
+        );
+        let expected = if decision.is_some() { "AB" } else { "ABX" };
+        assert_eq!(host.allowed(), expected);
+    }
+}
+
+/// A comparison merges nothing, and one that fails is not told as a merge that did.
+#[test]
+fn a_comparison_that_fails_speaks_of_no_merge() {
+    let host = Host::merged();
+    let whole = host.text();
+    for text in ["", " \n", "{", "[]", "{\"a\":1,\"a\":2}"] {
+        host.write(text);
+        let said = fails(&host);
+        assert!(!said.contains("merge"), "{text:?}: {said}");
+    }
+    // Settings that cannot be read at all.
+    std::fs::remove_file(host.settings()).unwrap();
+    std::fs::create_dir(host.settings()).unwrap();
+    let said = fails(&host);
+    assert!(!said.contains("merge"), "{said}");
+    std::fs::remove_dir(host.settings()).unwrap();
+    host.write(whole);
+    host.run();
+}
+
+/// A command that is printed has the path as its shell reads it, also one with an apostrophe.
+#[test]
+fn a_path_with_an_apostrophe_is_quoted() {
+    let mut host = Host::new();
+    let home = host.at("the person's home");
+    std::fs::rename(&host.places.home, &home).unwrap();
+    host.places.home = home;
+    host.person("A");
+    let (what, _, add) = metadata::losses().remove(0);
+    add(&host.settings());
+    let said = host.refused().to_string();
+    // (Resolved, as `ws` names it. A path of Windows's own form is not one that it prints.)
+    let named = quoted(&host.settings());
+    assert!(said.contains(&named), "{what}: not {named} in {said}");
+}
+
+/// Settings that another program holds for a moment are waited for at the first look, as they
+/// are at the step.
+#[cfg(windows)]
+#[test]
+fn settings_that_are_held_at_the_first_look_are_waited_for() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let host = Host::merged();
+    host.edit("ours ", "mine ");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(host.settings())
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    let merged = host.run_with(None, &Alone);
+    release.join().unwrap();
+    assert!(merged.unwrap_or_else(|why| panic!("{why}")).written);
+}
