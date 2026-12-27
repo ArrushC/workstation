@@ -33,6 +33,7 @@ use sha2::{Digest, Sha256};
 
 use super::folder::{Extra, Folder, Found, Put, SOMEONE_ELSES, Seen, Stage, is_absent};
 use super::lock::{self, Locked};
+pub use super::outcome::{Failure, Fate, Why};
 use super::rules::{self, Decision, Entries, LISTS, List, Lists, Record, Step, Unclear};
 use super::settings::{self, Layers};
 use crate::core::json::{self, Fault, Json};
@@ -98,162 +99,6 @@ pub struct Merged {
     /// After an adoption: an ordinary run has something to do.
     pub behind: bool,
     pub notes: Vec<String>,
-}
-
-/// Why the settings were not merged.
-pub enum Why {
-    Empty,
-    WhiteSpace,
-    Malformed(Fault),
-    Changing,
-    Link,
-    SomeoneElses,
-    /// A new file in its place would not have this.
-    Extra(Extra),
-    /// `~/.claude` leads to another directory now.
-    DirectoryReplaced,
-    Other(String),
-}
-
-/// What has become of the settings by then.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub enum Fate {
-    #[default]
-    AsTheyWere,
-    /// They are what this run was to write.
-    Replaced,
-    /// Nothing has their name; this file, if there is one, has what they were to become.
-    Gone(Option<Box<Path>>),
-    /// Something else is there, or it cannot be looked at.
-    Unknown,
-}
-
-/// A run that failed. What fails in it says only why: what has become of the settings by then is
-/// known from `Run::became`, which `Run::write` alone sets, and from where the paths lead then.
-pub struct Failure {
-    pub why: Why,
-    pub settings: Fate,
-    /// The copy that was made of what they were, where they may have been replaced. (Not that it
-    /// is there: its directory may be another one by now.)
-    pub copy: Option<Box<Path>>,
-    pub notes: Vec<String>,
-    /// The settings' path.
-    file: Box<Path>,
-}
-
-impl From<String> for Why {
-    fn from(why: String) -> Why {
-        Why::Other(why)
-    }
-}
-
-impl Why {
-    /// For a sentence about something else than the settings.
-    fn text(self) -> String {
-        match self {
-            Why::Other(why) => why,
-            _ => "the settings are in another directory now".to_owned(),
-        }
-    }
-}
-
-impl Failure {
-    /// Of a run that has done nothing to the settings.
-    fn of(why: Why, file: &Path) -> Failure {
-        Failure {
-            why,
-            settings: Fate::AsTheyWere,
-            copy: None,
-            notes: Vec::new(),
-            file: file.into(),
-        }
-    }
-}
-
-impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let file = self.file.display();
-        let recover = "Close Claude Code and look at it again: if it has content now, run `ws \
-                       claude-settings`. If not, put a copy of your settings in its place, or \
-                       delete it, and then run that";
-        let lost = |what: &str, look: &str| {
-            let what = format!("it has {what}, which a new file in its place would not have");
-            let look = format!("`{look}` shows it. What is to become of it is yours to decide");
-            (what, look)
-        };
-        let (why, then) = match &self.why {
-            Why::Empty => ("it is empty".to_owned(), recover.to_owned()),
-            Why::WhiteSpace => ("there is only white space in it".into(), recover.into()),
-            Why::Malformed(fault) => (
-                fault.to_string(),
-                "Put that right, and run `ws claude-settings` again".into(),
-            ),
-            Why::Changing => (
-                "it, or the record of whose permission rule is whose, kept changing".into(),
-                "Run `ws claude-settings` again when no other program writes to either".into(),
-            ),
-            Why::Link => (
-                "it is a link, which is not followed".into(),
-                "What it leads to has the repository's settings only if you put them there".into(),
-            ),
-            Why::SomeoneElses => (
-                "it belongs to another account".into(),
-                format!(
-                    "Look whose it is, and at what is in it, before anything else: `{}`",
-                    match cfg!(windows) {
-                        true => format!("(Get-Acl \"{file}\").Owner"),
-                        false => format!("ls -l '{file}'"),
-                    }
-                ),
-            ),
-            Why::Extra(Extra::Streams) => lost(
-                "a named data stream (a download has one, Zone.Identifier)",
-                &format!("Get-Item \"{file}\" -Stream *"),
-            ),
-            Why::Extra(Extra::Label) => lost(
-                "an integrity label of its own",
-                &format!("icacls \"{file}\""),
-            ),
-            Why::Extra(Extra::Attributes) => {
-                lost("an extended attribute", &format!("getfattr '{file}'"))
-            }
-            Why::Extra(Extra::AccessList) => lost(
-                "an access list with an entry for somebody by name",
-                &format!("getfacl '{file}'"),
-            ),
-            Why::DirectoryReplaced => (
-                "its path did not lead to the same directory during the whole merge".into(),
-                "Run `ws claude-settings` again".into(),
-            ),
-            Why::Other(why) => (format!("the merge stopped: {why}"), String::new()),
-        };
-        let kept = self.copy.as_ref().map_or(String::new(), |copy| {
-            // (Not that it is there: its directory may be another one by now.)
-            format!(". A copy of what they were was made: {}", copy.display())
-        });
-        let fate = match &self.settings {
-            Fate::AsTheyWere => "The settings are as they were: the enforced settings and the \
-                                 guard hooks were not updated"
-                .to_owned(),
-            Fate::Replaced => format!("The new settings were put in their place{kept}"),
-            Fate::Gone(Some(new)) => format!(
-                "Nothing has the settings' name now. What they were to become is in {new}: \
-                 `{moves} '{new}' '{file}'` puts it there{kept}",
-                new = new.display(),
-                // (They replace nothing. A plain `mv` does, but for PowerShell's.)
-                moves = if cfg!(windows) { "Move-Item" } else { "mv -n" },
-            ),
-            Fate::Gone(None) => format!("Nothing has the settings' name now{kept}"),
-            Fate::Unknown => {
-                format!("They may have been replaced: look at what is there{kept}")
-            }
-        };
-        write!(f, "{file}: {why}. {fate}.")?;
-        match then.is_empty() {
-            true => Ok(()),
-            false => write!(f, " {then}."),
-        }
-    }
 }
 
 /// Where a test looks into a run: when it waits, and before each thing that it writes, makes,
@@ -1459,22 +1304,6 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// (`mv` replaces what is there, also in Git Bash and Nushell. `Move-Item` does not, and no
-    /// other shell than PowerShell has it.)
-    #[test]
-    fn the_command_that_is_given_is_one_that_replaces_nothing() {
-        let failure = Failure {
-            settings: Fate::Gone(Some(Path::new("new").into())),
-            ..Failure::of(Why::Changing, Path::new("old"))
-        };
-        let said = failure.to_string();
-        let command = match cfg!(windows) {
-            true => "`Move-Item 'new' 'old'`",
-            false => "`mv -n 'new' 'old'`",
-        };
-        assert!(said.contains(command), "{said}");
-    }
 
     /// Only that nothing has the name says that nothing is there. A place that is shut or in use,
     /// a file system that fails and a network that is not found (which std calls the same) do not.
