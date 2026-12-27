@@ -468,8 +468,8 @@ impl<'a> Run<'a> {
         let new = is_replaced.then_some(&bytes[..]);
         if need != Need::Nothing {
             let is_written = self.write(was, new, basis, &copy).inspect_err(|_| {
-                let is_there = self.became.borrow().0 == Fate::Replaced;
-                self.note_a_decision(is_dropped && is_there);
+                let may_be_there = self.became.borrow().0 != Fate::AsTheyWere;
+                self.note_a_decision(is_dropped && may_be_there);
             });
             if !is_written? {
                 return Ok(None);
@@ -769,7 +769,8 @@ impl<'a> Run<'a> {
         }
         // (In UTC: a clock that is put back an hour would make the newest one the oldest.)
         let now = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-        let mut new = format!("{kind}{now}-{:08x}.json", owned::random() as u32);
+        // (Half of the numbers are left to those that come behind this one.)
+        let mut new = format!("{kind}{now}-{:08x}.json", owned::random() as u32 / 2);
         // (The newest is the last by its name, also in one second, and where the clock was put
         // back: this one then comes right behind the one that was the last.)
         if let Some(last) = names.last().filter(|last| **last >= new) {
@@ -1409,6 +1410,9 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
         let path = places.state.join(OWN);
         let own = open(&path)?;
         let basis = basis(own.as_ref(), &layers.lists, &file, &was)?;
+        if let Found::Link | Found::Other(_) = basis.record {
+            return Err(said(&path.join(RECORD), "no merge can use or replace it").into());
+        }
         let plan = plan(&layers, &live, &basis, None);
         let refused = match &was {
             Found::File(seen) => would_keep(seen, needs(&was, &live, &plan.value).1).err(),

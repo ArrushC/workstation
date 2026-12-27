@@ -290,6 +290,9 @@ fn once(rules: &[Rule]) -> Vec<&Rule> {
 fn say_compared(compared: &Compared) -> u8 {
     let live = rules::lists(compared.live.get("permissions"));
     let is_object = can_have_lists(&compared.live);
+    if compared.refused.is_some() {
+        say("A merge refuses as things are. What follows is what it would do otherwise");
+    }
     if !is_object {
         say("permissions: what the settings have is not an object, and waits");
     }
