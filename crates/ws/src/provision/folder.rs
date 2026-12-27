@@ -369,6 +369,19 @@ impl Folder {
         }))
     }
 
+    /// `look`, again for a while where another program holds the file.
+    pub fn look_patiently(&self, name: &str, most: u64) -> io::Result<Found> {
+        let started = Instant::now();
+        loop {
+            match self.look(name, most) {
+                Err(error) if system::is_held(&error) && started.elapsed() < PATIENCE => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                found => return found,
+            }
+        }
+    }
+
     /// `bytes` put in the place of `was` (an ordinary file, or nothing), if that is still what
     /// is there. On Unix the new file has `mode`; on Windows it has the access list of `was`,
     /// but in a private directory the directory's. (There a `mode` that lets anybody else in is

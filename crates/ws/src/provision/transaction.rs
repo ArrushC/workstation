@@ -72,18 +72,32 @@ pub struct Answer {
 pub enum Began {
     /// The record.
     Recorded,
+    /// One in which no rule of the repository's was seen yet: a first run, or a recovery, that did
+    /// not come to its end.
+    Unfinished,
     /// Nothing shows that `ws` was here before.
     First,
     /// Something does, but there is no record that can be used, for this reason.
     Recovered(&'static str),
 }
 
+impl Began {
+    /// Whether there is a record that a decision can be about.
+    pub fn has_record(self) -> bool {
+        matches!(self, Began::Recorded | Began::Unfinished)
+    }
+}
+
 /// A run that came to its end.
 pub struct Merged {
     /// The settings as they are now.
     pub value: Json,
+    /// The repository's layer that wins.
+    pub enforced: Json,
     /// They were replaced. (A mode that was corrected in its place is none.)
     pub written: bool,
+    /// How many of the values that were there are others now, or gone (`settings::changed`).
+    pub changed: usize,
     /// What was done to each list, and which wait. (After an adoption that was not carried out:
     /// what an ordinary run would do.)
     pub lists: [List; 3],
@@ -398,6 +412,9 @@ impl<'a> Run<'a> {
     ) -> Result<Option<Merged>, Why> {
         let (bytes, need) = needs(was, &live, &plan.value);
         let is_replaced = need == Need::File;
+        // (Rules that were to go are gone once the settings are replaced, whatever the record
+        // says.)
+        let is_dropped = plan.decided == Some(Decision::Drop);
         // (Before the first copy. A new file is as its directory is, not as the old one was.)
         #[cfg(windows)]
         if is_replaced || basis.is_unusable {
@@ -430,7 +447,8 @@ impl<'a> Run<'a> {
             self.keep("record-", seen, &|_| true)?;
             basis.is_unusable = false;
         }
-        let entries = plan.lists.each_ref().map(|list| list.entry.clone());
+        let entries = plan.entries();
+        // 1. What counts, with the step that is about to be made.
         if is_replaced {
             let step = Step {
                 before: digest(was),
@@ -442,21 +460,24 @@ impl<'a> Run<'a> {
                 return Ok(None);
             }
         }
+        // 2. The settings.
         let new = is_replaced.then_some(&bytes[..]);
-        if need != Need::Nothing && !self.write(was, new, basis, &copy)? {
-            return Ok(None);
+        if need != Need::Nothing {
+            let is_written = self.write(was, new, basis, &copy).inspect_err(|_| {
+                let is_there = self.became.borrow().0 == Fate::Replaced;
+                self.note_a_decision(is_dropped && is_there);
+            });
+            if !is_written? {
+                return Ok(None);
+            }
         }
-        if matches!(was, Found::Nothing) {
-            self.say_what_is_gone(&basis.entries);
-        }
-        // The settings are done. Where they were replaced, what fails from here on leaves the
-        // pending step to the next run, which sees by them that it was carried out.
+        self.note_what_is_gone(was, &basis.entries);
+        // 3. The record without the step. Where the settings were replaced, what fails from here
+        // on leaves the step to the next run, which sees by them that it was carried out.
         let is_same = |_| match is_replaced {
             true => self.are_kept_as_they_are(),
             false => self.are_still(was),
         };
-        // (Rules that were to go are gone by now, whatever the record says.)
-        let is_dropped = plan.decided == Some(Decision::Drop);
         let is_recorded = match self.record(basis, &entries, None, &is_same) {
             Ok(true) => true,
             Ok(false) if !is_replaced => return Ok(None),
@@ -483,6 +504,7 @@ impl<'a> Run<'a> {
                 true
             }
         };
+        let changed = settings::changed(&live, Some(&plan.value));
         let value = if is_replaced { plan.value } else { live };
         let state = is_recorded.then(|| self.state(basis, &value, &entries));
         let question = self.asked(state.as_deref(), &plan.lists, &is_same);
@@ -490,7 +512,9 @@ impl<'a> Run<'a> {
         self.ends(is_carried_out)?;
         Ok(Some(Merged {
             value,
+            enforced: self.layers.enforced.clone(),
             written: is_replaced,
+            changed,
             lists: plan.lists,
             state,
             applied: is_asked.then_some(is_carried_out),
@@ -512,7 +536,7 @@ impl<'a> Run<'a> {
         plan: Plan,
     ) -> Result<Option<Merged>, Why> {
         let (mut state, mut copy) = (None, None);
-        if let (Began::Recorded, Found::File(seen)) = (basis.began, was) {
+        if let (true, Found::File(seen)) = (basis.began.has_record(), was) {
             if plan.decided.is_some() {
                 #[cfg(windows)]
                 self.record_stays_encrypted(&basis.record, true)?;
@@ -523,7 +547,7 @@ impl<'a> Run<'a> {
                 if let Found::File(record) = &basis.record {
                     self.keep("adoption-record-", record, &|_| true)?;
                 }
-                let entries = plan.lists.each_ref().map(|list| list.entry.clone());
+                let entries = plan.entries();
                 if !self.record(basis, &entries, None, &|_| self.are_still(was))? {
                     return Ok(None);
                 }
@@ -535,9 +559,11 @@ impl<'a> Run<'a> {
         let next = self::plan(&self.layers, &live, basis, None);
         self.ends(copy.is_some())?;
         Ok(Some(Merged {
-            behind: needs(was, &live, &next.value).1 != Need::Nothing,
+            behind: is_behind(was, &live, basis, &next, self.file),
             value: live,
+            enforced: self.layers.enforced.clone(),
             written: false,
+            changed: 0,
             applied: Some(copy.is_some()),
             lists: plan.lists,
             state,
@@ -649,15 +675,18 @@ impl<'a> Run<'a> {
         };
         let bytes = rules::write_record(&record, self.file);
         let own = self.own()?;
+        let may_not_last = |error| {
+            let why = format!("it is written, but may not last: {error}");
+            Why::Other(said(&own.path().join(RECORD), why))
+        };
         if matches!(&basis.record, Found::File(seen) if seen.bytes == bytes && self.will_do(seen)) {
             // (Also a step that a stopped run has left, which is this one's. That one may have
             // ended before it was flushed, and the settings are not touched before that is done.)
             basis.is_pending = is_pending;
-            let flushed = own.flush();
-            if is_pending {
-                flushed.map_err(|error| said(&own.path().join(RECORD), error))?;
-            }
-            return Ok(true);
+            return match own.flush() {
+                Err(error) if is_pending => Err(may_not_last(error)),
+                _ => Ok(true),
+            };
         }
         let (known, error) = match self.put(own, RECORD, &basis.record, Some(&bytes), last)? {
             Put::Done(known) => (known, None),
@@ -677,11 +706,8 @@ impl<'a> Run<'a> {
         }
         // (Where it is not the new one, that did not get there, or did not stay: it is another
         // program's, the one from before, or none.)
-        let Some(error) = error.filter(|_| is_ours) else {
-            return Ok(is_ours);
-        };
-        let why = format!("it is written, but may not last: {error}");
-        Err(said(&own.path().join(RECORD), why).into())
+        let error = error.filter(|_| is_ours);
+        error.map_or(Ok(is_ours), |error| Err(may_not_last(error)))
     }
 
     /// `keep`, of the settings. `None`: they are not what this run saw any more, and there may be
@@ -852,15 +878,19 @@ impl<'a> Run<'a> {
     /// The last look of a run, also of one that has written nothing. A decision that is carried
     /// out by then is said to be: in the directories that this run has held.
     fn ends(&self, is_carried_out: bool) -> Result<(), Why> {
-        self.holds().inspect_err(|_| {
-            if is_carried_out {
-                self.note(
-                    "what was decided about the permission rules had been carried out by then: \
-                     whether it holds goes by what is there now"
-                        .into(),
-                );
-            }
-        })
+        let held = self.holds();
+        held.inspect_err(|_| self.note_a_decision(is_carried_out))
+    }
+
+    /// Of a run that fails: that it has done what was decided, if it has.
+    fn note_a_decision(&self, is_carried_out: bool) {
+        if is_carried_out {
+            self.note(
+                "what was decided about the permission rules had been carried out by then: \
+                 whether it holds goes by what is there now"
+                    .into(),
+            );
+        }
     }
 
     /// Whether the settings' directory and the private one are where this run has opened them.
@@ -934,11 +964,12 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// The settings were made where there were none. If some had been merged before, or there is a
-    /// file that may have been to become them, that is said.
-    fn say_what_is_gone(&self, entries: &Entries) {
+    /// That the settings were gone, if they were and some had been merged before; and each file
+    /// that was to become them and never did.
+    fn note_what_is_gone(&self, was: &Found, entries: &Entries) {
         let file = self.file.display();
-        if entries.iter().any(|entry| !entry.seen.is_empty()) {
+        let is_known = entries.iter().any(|entry| !entry.seen.is_empty());
+        if *was == Found::Nothing && is_known {
             self.note(format!(
                 "{file} was gone, and is made anew: it has only what the repository gives it"
             ));
@@ -947,7 +978,8 @@ impl<'a> Run<'a> {
         for name in names.and_then(Result::ok).unwrap_or_default() {
             if is_left(&name, NAME) {
                 let left = self.file.with_file_name(name);
-                let what = "a merge that was stopped left this file: your settings may be in it";
+                let what = "a merge that was stopped left this file: your settings may be in it. \
+                            Nothing reads it, and it can go once they are complete without it";
                 self.note(said(&left, what));
             }
         }
@@ -1025,7 +1057,7 @@ fn is_plain(path: &Path) -> bool {
 }
 
 fn look(folder: &Folder, name: &str) -> Result<Found, String> {
-    let found = folder.look(name, MOST);
+    let found = folder.look_patiently(name, MOST);
     found.map_err(|error| said(&folder.path().join(name), error))
 }
 
@@ -1083,7 +1115,7 @@ fn digest(found: &Found) -> Option<[u8; 32]> {
 fn settings(claude: Option<&Folder>, steps: &dyn Steps) -> Result<Option<(Found, Json)>, Why> {
     let look = || match claude {
         None => Ok(Found::Nothing),
-        Some(claude) => claude.look(NAME, MOST).map_err(|error| {
+        Some(claude) => claude.look_patiently(NAME, MOST).map_err(|error| {
             // (What `ws` itself refuses says why.)
             let reason = match error.raw_os_error() {
                 None => "",
@@ -1151,14 +1183,20 @@ fn basis(
         Ok(read) => {
             let now = digest(settings);
             let entries = read.entries_for(now);
-            // (A run that comes to its end has seen what the repository lists. Without that these
-            // are still settings that no run has replaced.)
+            // (A run that comes to its end has seen what the repository lists.)
+            let is_unseen = |entries: &Entries| {
+                entries.iter().all(|entry| entry.seen.is_empty())
+                    && repo.iter().flatten().any(|rules| !rules.is_empty())
+            };
+            let began = match is_unseen(&read.entries) {
+                true => Began::Unfinished,
+                false => Began::Recorded,
+            };
+            // (Without that these are still settings that no run has replaced.)
             let done = read.pending.filter(|step| now == Some(step.after));
             let done = done.map_or(read.entries, |step| step.entries);
-            let is_new = done.iter().all(|entry| entry.seen.is_empty())
-                && repo.iter().flatten().any(|rules| !rules.is_empty());
-            let kind = if is_new { "first-" } else { "" };
-            (Began::Recorded, kind, read.salt, entries)
+            let kind = if is_unseen(&done) { "first-" } else { "" };
+            (began, kind, read.salt, entries)
         }
         Err(why) => {
             let is_trace = own.is_some();
@@ -1213,6 +1251,25 @@ fn plan(layers: &Layers, live: &Json, basis: &Basis, answer: Option<&Answer>) ->
         lists,
         value,
     }
+}
+
+impl Plan {
+    /// What the record is to say of the lists.
+    fn entries(&self) -> Entries {
+        self.lists.each_ref().map(|list| list.entry.clone())
+    }
+}
+
+/// Whether an ordinary run has something to do: to the settings, or to the record alone.
+fn is_behind(was: &Found, live: &Json, basis: &Basis, plan: &Plan, file: &Path) -> bool {
+    let record = Record {
+        salt: basis.salt,
+        entries: plan.entries(),
+        pending: None,
+    };
+    let record = rules::write_record(&record, file);
+    let is_recorded = matches!(&basis.record, Found::File(seen) if seen.bytes == record);
+    needs(was, live, &plan.value).1 != Need::Nothing || !is_recorded
 }
 
 /// The bytes that the settings are to be, and what that takes. Where the value is the same they
@@ -1289,9 +1346,9 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
         let asked = asked.as_ref().and_then(|asked| asked.get("state"));
         Ok(Compared {
             is_current: asked.and_then(Json::as_str) == Some(&plan.state),
-            state: (basis.began == Began::Recorded).then_some(plan.state),
+            behind: is_behind(&was, &live, &basis, &plan, &file),
+            state: basis.began.has_record().then_some(plan.state),
             began: basis.began,
-            behind: needs(&was, &live, &plan.value).1 != Need::Nothing,
             repo: layers.lists,
             live,
             lists: plan.lists,

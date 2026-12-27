@@ -300,8 +300,10 @@ fn settings_with_two_names_are_gone_on_from() {
     std::fs::hard_link(host.settings(), &first).unwrap();
     let text = host.text();
     let merged = host.run();
+    // (The first name is told, and nothing else.)
     assert!(
-        !merged.written && merged.notes.is_empty(),
+        !merged.written
+            && matches!(&merged.notes[..], [note] if note.contains(".settings.json.ws-0123456789abcdef")),
         "{:?}",
         merged.notes
     );
@@ -375,7 +377,12 @@ fn what_a_stopped_run_left_is_cleared() {
     let merged = host
         .run_with(None, &steps)
         .unwrap_or_else(|why| panic!("{why}"));
-    assert!(merged.notes.is_empty(), "{:?}", merged.notes);
+    // (What stays beside the settings is told, and nothing else.)
+    assert!(
+        matches!(&merged.notes[..], [note] if note.contains(".settings.json.ws-0123456789abcdef")),
+        "{:?}",
+        merged.notes
+    );
     assert_eq!(seen.get(), 2);
     for name in gone {
         assert!(!host.own(name).exists(), "{name}");

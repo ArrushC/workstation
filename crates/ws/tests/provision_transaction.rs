@@ -2071,7 +2071,7 @@ fn what_an_unfinished_first_run_leaves_is_kept_apart() {
         let theirs = host.text();
         let merged = host.run();
         assert!(merged.written);
-        assert_eq!(merged.began, Began::Recorded);
+        assert_eq!(merged.began, Began::Unfinished);
         let first = host.copies("first-");
         assert_eq!((first.len(), host.copies("").len()), (kept + 1, 0));
         let copy = std::fs::read_to_string(merged.copy.unwrap()).unwrap();

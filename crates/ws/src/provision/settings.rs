@@ -127,6 +127,18 @@ pub fn merge(seed: &Json, live: &Json, enforced: &Json) -> Json {
     result
 }
 
+/// How many of the values in `was` are others in `now`, or not there: of an object each member by
+/// itself, of anything else the whole.
+pub fn changed(was: &Json, now: Option<&Json>) -> usize {
+    match (was, now) {
+        (Json::Object(members), Some(now @ Json::Object(_))) => {
+            let changed = |(name, value): &(String, Json)| changed(value, now.get(name));
+            members.iter().map(changed).sum()
+        }
+        (was, now) => usize::from(!now.is_some_and(|now| now.same(was))),
+    }
+}
+
 /// `layer`'s members put into `into`: where both have one, objects are gone into, and of
 /// anything else the layer's is taken if it `wins`.
 fn lay(into: &mut Json, layer: &Json, wins: bool) {
