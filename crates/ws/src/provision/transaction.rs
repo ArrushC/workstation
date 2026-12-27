@@ -789,8 +789,9 @@ impl<'a> Run<'a> {
             Put::Unsure(known, error) => (known, Some(error)),
             Put::Changed | Put::Stopped(_) => return Ok(false),
         };
-        // (It is there, or may be: a step in it is to be taken back, also when this look fails.
-        // Until it is seen, the one from before is not what this run goes by.)
+        // (It is there, or may be: that a step in it may stay is told, also when this look fails.
+        // What was not seen is not replaced, so such a step is not taken back. And the one from
+        // before is not what this run goes by any more.)
         basis.is_pending = is_pending;
         basis.record = Found::Other("is not one that this merge knows");
         let now = look(own, RECORD).map_err(|why| format!("the record is written, but {why}"))?;
@@ -799,7 +800,8 @@ impl<'a> Run<'a> {
         if is_ours {
             basis.record = now;
         }
-        // (Where it is another program's, or gone, nothing of this run's is there to last.)
+        // (Where it is not the new one, that did not get there, or did not stay: it is another
+        // program's, the one from before, or none.)
         let Some(error) = error.filter(|_| is_ours) else {
             return Ok(is_ours);
         };

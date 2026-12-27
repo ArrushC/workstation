@@ -1076,8 +1076,9 @@ fn a_step_that_may_have_been_written_is_told() {
     assert_eq!(host.allowed(), "ACX");
 }
 
-/// The same, and the directory is open again when the run starts over; but then it fails before it
-/// writes a record. The step of the first time is still in there, and that is told as well.
+/// The same, however the run goes on from there. It ends today. If it starts over, as it once did,
+/// it finds the directory open again, and fails before it writes a record: then the step of the
+/// first time is still in there, and is to be told as well. (Those are the second and third arm.)
 #[cfg(unix)]
 #[test]
 fn a_step_of_an_attempt_before_is_told() {
