@@ -9,6 +9,8 @@
 //! is said has a rule or a value of the settings in it, no program is started, and a status of 0
 //! promises nothing of the hooks.
 
+#[path = "support/metadata.rs"]
+mod metadata;
 #[path = "support/settings_host.rs"]
 mod settings_host;
 #[path = "support/worlds.rs"]
@@ -491,7 +493,7 @@ fn a_failure_is_one_and_says_how_to_recover() {
         // To look is no merge, and is not told as one.
         let seen = here.start(&["--compare"], &[]);
         assert_eq!((seen.code, &seen.out[..]), (1, ""), "{text:?}: {seen:?}");
-        for of_a_merge in ["merge", "were not updated"] {
+        for of_a_merge in ["merge", "not updated"] {
             assert!(!seen.err.contains(of_a_merge), "{of_a_merge}: {}", seen.err);
         }
     }
@@ -1026,10 +1028,18 @@ fn compare_takes_no_lock() {
     let here = Here::merged("nolock");
     let holder = settings_host::Holder::new(&here.places().state);
     let started = std::time::Instant::now();
-    here.is(0, &["--compare"]);
+    // (Not by `start`: that reads every file of the world, and Windows lets nobody read a
+    // locked one.)
+    let mut command = here.world.command("zsh", &["claude-settings", "--compare"]);
+    let ran = command.output().unwrap();
     let took = started.elapsed();
-    assert!(took.as_secs() < 8, "it waited: {took:?}");
     drop(holder);
+    let said = String::from_utf8_lossy(&[ran.stdout, ran.stderr].concat()).into_owned();
+    assert_eq!(ran.status.code(), Some(0), "{said}");
+    assert!(took.as_secs() < 8, "it waited: {took:?}");
+    // (What `start` holds of the others.)
+    assert!(!said.contains(PRIVATE), "a value is told: {said}");
+    assert!(!said.to_ascii_lowercase().contains("guard"), "{said}");
 }
 
 // --- whether the hooks run ----------------------------------------------------------------
@@ -1360,6 +1370,65 @@ fn compare_counts_nothing_in_what_is_no_list() {
     let said = here.is(4, &["--compare"]);
     let allow = line(&said, &["permissions.allow", "not a list"]);
     assert_eq!(numbers(allow), [0; 0], "{allow}");
+    // (That is why it is 4.)
+    assert!(allow.contains("waits"), "{allow}");
+    // One that the repository does not name waits for nothing.
+    let lists = format!(r#"{{"allow":{},"deny":"{PRIVATE}"}}"#, list("AB"));
+    here.set("permissions", &lists);
+    let said = here.is(0, &["--compare"]);
+    let deny = line(&said, &["permissions.deny", "not a list"]);
+    assert!(deny.contains("stays"), "{deny}");
+}
+
+/// `permissions` that is no object waits, also where the repository names no list. A comparison
+/// says that as the merge does, and speaks of no list in it.
+#[test]
+fn compare_tells_of_permissions_that_are_no_object() {
+    let here = Here::new("compare-no-object");
+    here.enforced(r#"{"defaultMode":"plan"}"#);
+    here.person("A");
+    here.is(0, &[]);
+    here.set("permissions", &format!("\"{PRIVATE}\""));
+    for words in [&["--compare"][..], &[]] {
+        let said = here.is(4, words);
+        line(&said, &["permissions", "waits", "not an object"]);
+        assert!(!said.contains("permissions.allow"), "{said}");
+    }
+}
+
+/// A comparison tells what a merge would refuse to lose, with the merge's own reason, and what
+/// else there is to tell all the same: the lists, and the state. An adoption needs that one. It
+/// loses nothing, so it is not refused.
+#[test]
+fn a_comparison_that_refuses_names_the_state_all_the_same() {
+    for (what, _, add) in metadata::losses() {
+        let here = Here::merged("refuses");
+        here.repository("ABC");
+        add(&here.places().home.join(".claude").join("settings.json"));
+        let why = |said: &str| {
+            let why = line(said, &["would not keep"]).split(". ").next();
+            why.unwrap().to_owned()
+        };
+        let before = here.tree();
+        let said = here.is(1, &["--compare"]);
+        assert_eq!(here.tree(), before, "{what}");
+        line(&said, &["permissions.allow"]);
+        assert_eq!(why(&said), why(&here.is(1, &[])), "{what}");
+        assert_eq!(here.ours(), "B", "{what}");
+        here.is(0, &["--adopt-rules", &digits(&said).unwrap()]);
+        assert_eq!(here.ours(), "AB", "{what}");
+    }
+}
+
+/// Other words than its own are 2, whether anybody reads what is said of them or not.
+#[test]
+fn misuse_is_told_to_nobody_without_a_panic() {
+    let here = Here::new("misuse");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut command = here.world.command("zsh", &["claude-settings", "all"]);
+    command.stdin(std::process::Stdio::null()).stderr(writer);
+    assert_eq!(command.status().unwrap().code(), Some(2));
 }
 
 /// A decision about this very state, where no rule waits for one: nothing was decided, and it is
@@ -1394,7 +1463,7 @@ fn an_adoption_that_comes_again_is_not_denied() {
     assert_eq!(here.ours(), "AB");
     let said = here.is(4, &["--adopt-rules", &state]);
     assert!(
-        line(&said, &["not done"]).contains("a run before this one"),
+        line(&said, &["not done"]).contains("have been done before"),
         "{said}"
     );
     assert_eq!(here.ours(), "AB");
@@ -1506,7 +1575,7 @@ fn it_is_not_said_that_there_is_no_question_file() {
     std::fs::create_dir(here.own("question.json")).unwrap();
     let said = here.is(4, &[]);
     assert!(
-        line(&said, &["question.json"]).contains("not written"),
+        line(&said, &["question.json"]).contains("can be missing"),
         "{said}"
     );
     assert!(!said.contains("there is no file"), "{said}");

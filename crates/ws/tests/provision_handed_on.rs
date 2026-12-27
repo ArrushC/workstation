@@ -358,6 +358,21 @@ fn a_mode_that_is_not_corrected_is_told_as_that() {
     );
 }
 
+/// The newest copy has the highest number that a name has room for. The next ones are made all
+/// the same, each under a name of its own.
+#[test]
+fn the_highest_number_is_in_no_copys_way() {
+    let host = Host::merged();
+    let last = "20990101-000000-ffffffff.json";
+    std::fs::write(host.own(COPIES).join(last), "x").unwrap();
+    let before = host.copies("").len();
+    for n in 0..3 {
+        host.edit("ours ", &format!("mine {n} "));
+        assert!(host.run().copy.is_some());
+    }
+    assert_eq!(host.copies("").len(), before + 3);
+}
+
 /// The clock is put back behind every copy that is there. The next copies are the last ones all
 /// the same, and the one of a run is not what the run after it removes.
 #[test]
@@ -406,7 +421,7 @@ fn settings_that_lack_nothing_are_not_told_as_lacking() {
     set_mode(&host.own(""), 0o700);
     let said = ended.err().expect("it was merged").to_string();
     assert!(host.is_guarded());
-    assert!(said.contains("only if they were before"), "{said}");
+    assert!(said.contains("has not updated"), "{said}");
 }
 
 /// The record with a decision in it is written, and cannot be looked at then: the run fails, and
@@ -439,7 +454,12 @@ fn a_decision_that_may_be_recorded_is_told() {
         let ended = host.run_with(answer, &steps);
         set_mode(&host.own(""), 0o700);
         let failure = ended.err().expect("it was merged");
-        let is_told = |note: &String| note.contains("what was decided about the permission rules");
+        // (It was written, or may have been. What came of it can be looked at.)
+        let is_told = |note: &String| {
+            note.contains("what was decided about the permission rules")
+                && note.contains("may have been")
+                && note.contains("--compare")
+        };
         assert_eq!(
             failure.notes.iter().any(is_told),
             decision.is_some(),
@@ -447,6 +467,39 @@ fn a_decision_that_may_be_recorded_is_told() {
             failure.notes
         );
     }
+}
+
+/// The same where the settings were replaced as well: the record with the decision in it is
+/// written and cannot be looked at, and its directory is another one by then.
+#[cfg(unix)]
+#[test]
+fn a_decision_of_a_run_that_ends_without_its_directory_is_told() {
+    use ws::provision::outcome::Fate;
+    use ws::provision::rules::Decision;
+    if is_root() {
+        return;
+    }
+    let host = Host::merged();
+    host.repository("ABX");
+    host.run();
+    host.repository("AB");
+    let about = host.run().state.unwrap();
+    host.edit("ours ", "mine ");
+    // (Beside it: a directory that is shut cannot be put in another one.)
+    let (aside, mut met) = (host.places.state.join("aside"), 0);
+    let steps = other(|name, stage| {
+        met += usize::from((name, stage) == (RECORD, Some(Stage::Placed)));
+        if met == 2 && !aside.exists() {
+            set_mode(&host.own(""), 0);
+            std::fs::rename(host.own(""), &aside).unwrap();
+        }
+    });
+    let ended = host.run_with(Some((Decision::Keep, &about)), &steps);
+    set_mode(&aside, 0o700);
+    let failure = ended.err().expect("it was merged");
+    assert_eq!(failure.settings, Fate::Replaced);
+    let is_told = |note: &String| note.contains("what was decided about the permission rules");
+    assert!(failure.notes.iter().any(is_told), "{:?}", failure.notes);
 }
 
 /// The record is not finished after the settings were replaced. The next run finishes it only if
@@ -486,7 +539,7 @@ fn whose_a_home_is_can_be_seen() {
     host.places.home = "/usr".into();
     let said = host.refused().to_string();
     assert!(said.contains("/usr belongs to another"), "{said}");
-    assert!(said.contains("`ls -ld"), "{said}");
+    assert!(said.contains("`ls -ld` with that path"), "{said}");
     assert!(!host.places.state.exists());
 }
 
