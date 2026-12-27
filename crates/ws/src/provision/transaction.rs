@@ -747,10 +747,12 @@ impl<'a> Run<'a> {
     }
 
     /// Whether what is there now, whoever wrote it, is encrypted only if what this run keeps is.
-    /// (Windows. One that cannot be looked at may be. Unix has nothing to ask.)
+    /// (Windows. One that cannot be looked at may be, and so may what is no file to merge: that is
+    /// not asked. Unix has nothing to ask.)
     fn are_kept_as_they_are(&self) -> bool {
         let now = self.claude.as_ref().map(|claude| claude.look(NAME, MOST));
-        let is_plain = matches!(now, Some(Ok(now)) if !now.is_encrypted());
+        let is_plain =
+            matches!(now, Some(Ok(now @ (Found::Nothing | Found::File(_)))) if !now.is_encrypted());
         cfg!(unix) || self.is_encrypted.get() || is_plain
     }
 
@@ -783,13 +785,16 @@ impl<'a> Run<'a> {
         }
         let (known, error) = match self.put(own, RECORD, &basis.record, Some(&bytes), last)? {
             Put::Done(known) => (known, None),
-            Put::Unsure(known, error) if own.still_leads_to(RECORD, &known) => (known, Some(error)),
-            Put::Unsure(..) | Put::Changed | Put::Stopped(_) => return Ok(false),
+            Put::Unsure(known, error) => (known, Some(error)),
+            Put::Changed | Put::Stopped(_) => return Ok(false),
         };
-        // (It is there: a step in it is to be taken back, also when one of these fails. Until it
-        // is seen, the one from before is not what this run goes by.)
+        // (It is there, or may be: that a step in it was not taken back is told, also when one of
+        // these fails. Until it is seen, the one from before is not what this run goes by.)
         basis.is_pending = is_pending;
         basis.record = Found::Other("is not one that this merge knows");
+        if error.is_some() && !own.still_leads_to(RECORD, &known) {
+            return Ok(false);
+        }
         let now = look(own, RECORD).map_err(|why| format!("the record is written, but {why}"))?;
         let is_ours =
             matches!(&now, Found::File(seen) if seen.known == known && seen.bytes == bytes);
@@ -910,7 +915,7 @@ impl<'a> Run<'a> {
         match self.put(own, QUESTION, &was, Some(&bytes), last)? {
             Put::Done(_) => Ok(path),
             Put::Unsure(_, error) => Err(said(&path, error).into()),
-            _ => Err(said(&path, "another program changed it, or the settings").into()),
+            _ => Err(said(&path, "another program changed or shut it, or the settings").into()),
         }
     }
 
