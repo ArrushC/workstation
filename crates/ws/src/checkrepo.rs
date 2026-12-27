@@ -25,12 +25,15 @@
 //! The list of contracts lives here, beside the code each one protects. A later phase that
 //! ports something adds its contract in the same change.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::json;
 
 use crate::cli;
 use crate::dotfiles::{apply, store};
+use crate::provision::rules::{LISTS, Rule};
+use crate::provision::{guards, settings};
 use crate::shell::{self, Simple};
 use crate::version;
 
@@ -369,6 +372,7 @@ pub fn run(dir: &Path) -> Vec<Finding> {
     update_entry(&mut tree);
     dotfile_entries(&mut tree);
     state_format(&mut tree);
+    settings_layers(&mut tree, &invocations);
     tree.findings
 }
 
@@ -1342,6 +1346,64 @@ fn hook_surroundings(tree: &Tree) -> Vec<Finding> {
         }
     }
     found
+}
+
+// --- claude settings ---------------------------------------------------------------------
+
+/// Where the tree runs `ws claude-settings`: that it answers nothing for a person, and that the
+/// two layers are ones that the merge takes (`provision::settings::layers`) and that
+/// `provision::guards` can follow.
+fn settings_layers(tree: &mut Tree, invocations: &[Invocation]) {
+    const CONTRACT: &str = "claude settings";
+    const LAYER: &str = "dotfiles/claude/settings.enforced.json";
+    let is_merge = |call: &Call| {
+        call.args
+            .first()
+            .is_some_and(|word| word == "claude-settings")
+    };
+    let merges = invocations.iter().filter(|one| is_merge(&one.call));
+    let merges: Vec<_> = merges.collect();
+    for merge in &merges {
+        if merge.call.args.len() > 1 || merge.call.open_ended {
+            tree.findings.push(finding(
+                CONTRACT,
+                merge.path.as_str(),
+                "gives `ws claude-settings` a word: what becomes of a permission rule is for a \
+                 person to say, and a task only merges",
+            ));
+        }
+    }
+    if merges.is_empty() {
+        return;
+    }
+    let layers = match settings::layers(tree.dir) {
+        Ok(layers) => layers,
+        Err(why) => {
+            let found = finding(CONTRACT, "dotfiles/claude", why);
+            return tree.findings.push(found);
+        }
+    };
+    if guards::hooks(&layers.enforced).any(|hook| guards::file_of(hook).is_none()) {
+        tree.findings.push(finding(
+            CONTRACT,
+            LAYER,
+            "has a hook whose command does not begin with \"$HOME/.claude/…\", quotes included",
+        ));
+    }
+    let mut known = BTreeSet::new();
+    for (name, rules) in LISTS.iter().zip(&layers.lists) {
+        let again = |rule: &&Rule| !known.insert((*rule).clone());
+        let again = rules.iter().flatten().filter(again).count();
+        if again > 0 {
+            tree.findings.push(finding(
+                CONTRACT,
+                LAYER,
+                format!(
+                    "`permissions.{name}` has {again} rule(s) that it, or another list, has already"
+                ),
+            ));
+        }
+    }
 }
 
 // --- the update entry --------------------------------------------------------------------
