@@ -430,7 +430,7 @@ impl Folder {
         let dressed = system::read(&new.file)?;
         if let Some(what) = system::lacks(self, &dressed, was, mode) {
             return Err(io::Error::other(format!(
-                "{} was not written: a new file in its place {what} ({})",
+                "{} was not written: the new file for it {what} ({})",
                 shown.display(),
                 system::shown_by(what)
             )));

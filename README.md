@@ -911,6 +911,31 @@ Nothing in this depends on `~/.local/bin/ws`: the hook finds the binary through 
 - **Blocked by endpoint protection on Windows** (the copy can't be written, or is quarantined): `ws activate` reports it and does not retry or work around it; its message says whether the previous copy is still in place. Provisioning still works, because the hooks don't use the pointer. Have `%LOCALAPPDATA%\workstation\bin\ws.exe` allowed the way the mise-installed `ws.exe` is, then run the activation again.
 - **"is not the version this checkout pins"**: the binary you started isn't the pinned release. `mise -C ~ run update` installs the pinned one and activates it.
 
+### `ws claude-settings` refuses, or asks about permission rules
+
+From 0.3.0 `ws` can merge `~/.claude/settings.json` itself. **Nothing runs it yet:** `ws update` and the bootstraps still use the jq merge, and until a later release switches them over the command does something only where you type it. It says numbers, files and the names of the three lists (`allow`, `ask`, `deny`), never a rule or a value of yours. `ws claude-settings --compare` shows what a merge would do and changes nothing.
+
+It ends with 0 (merged, or nothing to do), 1 (not merged; the settings are as they were unless it says otherwise), 2 (other words than its own), 3 (merged, but something stops the guard hooks, or may) or 4 (merged, but some permission rules wait for you, or your decision was not carried out).
+
+- **"it is empty"** or **"there is only white space in it"**: a program may be about to fill the file, or a save was cut off, so `ws` leaves it. Close Claude Code on this host and wherever else it uses this home, and look again. If the file has content now, run `ws claude-settings`. If not, put a copy of your settings in its place (your own, or one of those below) or delete it, and run that then. After a copy, do "After restoring settings" below.
+- **Rules that wait (status 4)**: `ws` can't tell whether they are yours or ones the repository has dropped. They are listed in `question.json`, which the message names. The two commands it prints keep them all or remove them all. To keep only some, delete the others from the file yourself and run `ws claude-settings` again.
+- **"belongs to another account"**, of the file or, on Linux, of your home directory: somebody else can have written what is in it, and hooks run programs, so `ws` changes nothing, also when `~/.claude` in that home is yours. Look who it is first (`ls -ld`, or `(Get-Acl <path>).Owner` in PowerShell); don't take over what you don't know. The usual reason on Linux is `sudo`: run it as yourself. A link to a home of your own is followed. On Windows the home isn't asked, because a profile often belongs to the system or the administrators; the settings file is.
+- **"it is encrypted on the disk, and what is made of it in … would not be"** (Windows): `ws` keeps no copy in the clear of settings you have encrypted. `cipher /c <path>` shows the encryption of a file and of its directory; what to change is yours to decide.
+- **Status 3**: each line names what stops the hooks that guard Claude Code. `ws` can't see everything that does: a value that makes Claude Code skip the whole file (`claude doctor` shows that), a project's settings, options on its command line, a policy from the Windows registry or a server.
+
+**Encryption covers the settings' directory and nothing else.** That `~/.claude` is encrypted, with EFS or with `fscrypt`, doesn't mean that what `ws` keeps elsewhere is. The copies, the record of whose rule is whose and `question.json` are in the state directory (below). On Windows `ws` checks each of them while the settings are encrypted. On Linux it doesn't know about `fscrypt`: encrypt the state directory too if you need that. Either way, a copy made before you encrypted the settings stays in the clear; `ws` neither lists nor removes it, so look through the copies' directory yourself.
+
+### After restoring settings
+
+`ws claude-settings` keeps a private copy of `~/.claude/settings.json` before it replaces it, in `~/.local/state/workstation/claude-settings/copies` (Windows `%LOCALAPPDATA%\workstation\claude-settings\copies`; the time in the names is UTC). The newest 50 ordinary ones stay. Those of a first merge, a recovery and an adoption (`first-…`, `recovery-…`, `record-…`, `adoption-…`) are never removed. To go back to one, close Claude Code, run the command that the merge printed (`cp <copy> ~/.claude/settings.json`; PowerShell: `Copy-Item -LiteralPath`) and start Claude Code again.
+
+**Then review the permission rules.** An old settings file, one from another host, or a lost record can bring back a rule that the repository has dropped, without a word, and an old `allow` rule goes on allowing. `ws` can't tell such a rule from one of yours, and keeps it. The same goes for the first merge on a host.
+
+1. Run `ws claude-settings`, then `ws claude-settings --compare`: for each list it says how many rules the file has and how many of those the repository names too.
+2. Open `permissions` in `~/.claude/settings.json` beside `permissions` in the checkout's `dotfiles/claude/settings.enforced.json`, the current policy. A rule in the first that isn't in the second is yours or an old one. Look at all three lists, `allow` first.
+3. Delete what you don't want. `git log -p -- dotfiles/claude/settings.enforced.json` in the checkout shows where a rule came from.
+4. Run `ws claude-settings` again.
+
 ### Pull fails with "Authentication failed"
 
 The bootstrap scripts clone and pull anonymously. A checkout made while the repo was private may still hold that era's token in `.git/config`, and once it expires GitHub rejects it instead of falling back to anonymous access. Remove it: `git -C ~/.config/mise config --unset http.https://github.com/.extraheader` (on Windows, `-C $env:USERPROFILE\.config\mise`).

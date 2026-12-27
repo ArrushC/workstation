@@ -8,6 +8,9 @@ use std::path::Path;
 use super::folder::Extra;
 use crate::core::json::Fault;
 
+/// Where a person reads what to look at once an old file may have come back.
+pub(super) const REVIEW: &str = "see \"After restoring settings\" in the README";
+
 /// Why the settings were not merged.
 pub enum Why {
     Empty,
@@ -44,15 +47,25 @@ pub struct Failure {
     /// The copy that was made of what they were, where they may have been replaced. (Not that it
     /// is there: its directory may be another one by now.)
     pub copy: Option<Box<Path>>,
-    pub notes: Vec<String>,
+    pub notes: Box<[String]>,
+    /// Nothing was to be merged.
+    pub(super) is_comparison: bool,
     /// The settings' path.
     pub(super) file: Box<Path>,
 }
 
 /// A path as a command that is printed has it: for `sh`, or on Windows for PowerShell.
 pub fn quoted(path: &Path) -> String {
-    let inside = if cfg!(windows) { "''" } else { r"'\''" };
-    format!("'{}'", path.display().to_string().replace('\'', inside))
+    let path = path.display().to_string();
+    let inside = if cfg!(windows) {
+        // (Each of these ends a text for PowerShell, and is one in it where it stands twice.)
+        let ends = ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'];
+        ends.iter()
+            .fold(path, |path, end| path.replace(*end, &format!("{end}{end}")))
+    } else {
+        path.replace('\'', r"'\''")
+    };
+    format!("'{inside}'")
 }
 
 impl From<String> for Why {
@@ -78,7 +91,8 @@ impl Failure {
             why,
             settings: Fate::AsTheyWere,
             copy: None,
-            notes: Vec::new(),
+            notes: Box::default(),
+            is_comparison: false,
             file: file.into(),
         }
     }
@@ -87,17 +101,20 @@ impl Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (file, named) = (self.file.display(), quoted(&self.file));
-        let recover = "Close Claude Code and look at it again: if it has content now, run `ws \
-                       claude-settings`. If not, put a copy of your settings in its place, or \
-                       delete it, and then run that";
+        let recover = format!(
+            "Close Claude Code and look at it again: if it has content now, run `ws \
+             claude-settings`. If not, put a copy of your settings in its place, or delete it, and \
+             then run that. Permission rules that the repository has dropped can come back with an \
+             old file: {REVIEW}"
+        );
         let lost = |what: &str, look: &str| {
             let what = format!("it has {what}, which a new file in its place would not have");
             let look = format!("`{look}` shows it. What is to become of it is yours to decide");
             (what, look)
         };
         let (why, then) = match &self.why {
-            Why::Empty => ("it is empty".to_owned(), recover.to_owned()),
-            Why::WhiteSpace => ("there is only white space in it".into(), recover.into()),
+            Why::Empty => ("it is empty".to_owned(), recover),
+            Why::WhiteSpace => ("there is only white space in it".into(), recover),
             Why::Malformed(fault) => (
                 fault.to_string(),
                 "Put that right, and run `ws claude-settings` again".into(),
@@ -148,8 +165,10 @@ impl fmt::Display for Failure {
             format!(". A copy of what they were was made: {}", copy.display())
         });
         let fate = match &self.settings {
-            Fate::AsTheyWere => "The settings are as they were: the enforced settings and the \
-                                 guard hooks were not updated"
+            _ if self.is_comparison => "Nothing was changed".to_owned(),
+            // (Their mode can have been corrected by then, which is a note of its own.)
+            Fate::AsTheyWere => "The contents of the settings are as they were: the enforced \
+                                 settings and the guard hooks were not updated"
                 .to_owned(),
             Fate::Replaced => format!("The new settings were put in their place{kept}"),
             Fate::Gone(Some(new)) => format!(

@@ -17,7 +17,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::guards::guards;
-use super::outcome::quoted;
+use super::outcome::{REVIEW, quoted};
 use super::rules::{self, Decision, LISTS, List, Unclear};
 use super::transaction::{Answer, Began, Compared, Merged, Places, compare, run};
 use crate::core::paths;
@@ -103,19 +103,23 @@ fn say_merged(places: &Places, merged: &Merged, answer: &Option<Answer>) -> u8 {
     let was_there: usize = merged.lists.iter().map(|list| list.there.len()).sum();
     let begun = match merged.began {
         Began::Recorded => None,
-        Began::First => Some("ws has kept no record here of whose permission rule is whose".into()),
-        Began::Unfinished => {
-            Some("the first merge with this record had not come to its end".into())
-        }
+        Began::First => Some(
+            "This is the first merge here: a record of whose permission rule is whose is begun"
+                .into(),
+        ),
+        Began::Unfinished => Some(
+            "The first merge with this record had not come to its end: this one goes on from there"
+                .into(),
+        ),
         Began::Recovered(why) => Some(format!(
-            "the record of whose permission rule is whose was {why}"
+            "The record of whose permission rule is whose was {why}: a new one is begun"
         )),
     };
     let is_adoption = matches!(answer, Some(answer) if answer.decision == Decision::Adopt);
     if let Some(begun) = begun.as_ref().filter(|_| !is_adoption) {
         println!(
-            "{begun}: a new one is begun. {was_there} of the repository's rules were in the \
-             settings before it, and count as nobody's"
+            "{begun}. {was_there} of the repository's rules were in the settings before it, and \
+             count as nobody's"
         );
     }
     if let Some(copy) = merged.copy.as_ref().filter(|_| merged.written) {
@@ -128,7 +132,7 @@ fn say_merged(places: &Places, merged: &Merged, answer: &Option<Answer>) -> u8 {
     if !is_adoption && (begun.is_some() || merged.written && merged.copy.is_some()) {
         println!(
             "Permission rules that the repository has dropped can have stayed, or come back with \
-             an old file, and ws does not know them: see \"After restoring settings\" in the README"
+             an old file, and ws does not know them: {REVIEW}"
         );
     }
     match (merged.applied, is_adoption) {
@@ -145,15 +149,19 @@ fn say_merged(places: &Places, merged: &Merged, answer: &Option<Answer>) -> u8 {
     merged.notes.iter().for_each(|note| tell(note));
     let waits = merged.lists.iter().any(|list| list.waits.is_some());
     if merged.applied == Some(false) {
-        let now = match (&merged.state, waits) {
-            (None, _) => String::new(),
-            (Some(_), true) => ". What waits now is below".to_owned(),
-            (Some(state), false) => format!(". Nothing waits now; the state is {state}"),
-        };
-        tell(&format!(
-            "what you decided was not done: the rules, or what ws knows of them, are not those \
-             that it was about{now}"
-        ));
+        tell(&match &merged.state {
+            None => "what you decided was not done, or is not recorded: there is no record that \
+                     it could be about"
+                .to_owned(),
+            Some(state) if !waits && !is_adoption => format!(
+                "nothing waits for a decision now. What you decided was about other rules, or a \
+                 run before this one has carried it out. The state is {state}"
+            ),
+            Some(state) => format!(
+                "what you decided was not done: the rules, or what ws knows of them, are not \
+                 those that it was about. The state is {state} now"
+            ),
+        });
     }
     if let Err(why) = &merged.question {
         tell(&format!("there is no file with what is asked: {why}"));
@@ -213,19 +221,22 @@ fn ask(merged: &Merged, file: &Path) {
             }
             Some(Unclear::NotAList) => tell(&format!(
                 "`permissions.{name}` waits as it is: it is not a list of texts. Put that right \
-                 in {}",
+                 in {}. What is in it then can be asked about, also rules that ws has put there",
                 file.display()
             )),
             None => {}
         }
     }
-    if let (Some(state), Ok(question), true) = (&merged.state, &merged.question, unclear > 0) {
+    if let (Some(state), true) = (&merged.state, unclear > 0) {
+        // (Where that file could not be written, that is said already.)
+        let place = merged.question.as_ref().map_or(String::new(), |question| {
+            format!("those rules are in {}. ", question.display())
+        });
         tell(&format!(
-            "those rules are in {}. `ws claude-settings --keep-rules {state}` keeps them all as \
-             yours, `ws claude-settings --drop-rules {state}` removes them all. To keep only \
-             some, delete the others from {} yourself, run `ws claude-settings`, and keep the rest \
-             by the state that it names then",
-            question.display(),
+            "{place}`ws claude-settings --keep-rules {state}` keeps them all as yours, `ws \
+             claude-settings --drop-rules {state}` removes them all. To keep only some, delete \
+             the others from {} yourself, run `ws claude-settings`, and keep the rest by the \
+             state that it names then",
             file.display()
         ));
     }

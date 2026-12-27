@@ -101,7 +101,9 @@ fn managed(directory: &Path, claude: &Path) -> Vec<String> {
     files.sort();
     for file in files {
         let text = std::fs::read_to_string(&file);
-        let policy = match text.map(|text| json::read_private(&text)) {
+        // (Windows PowerShell puts a mark before what it writes.)
+        let read = |text: String| json::read_private(text.trim_start_matches('\u{feff}'));
+        let policy = match text.map(read) {
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Ok(Ok(policy @ Json::Object(_))) => policy,
             _ => {

@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use super::folder::{Extra, Folder, Found, Put, SOMEONE_ELSES, Seen, Stage, is_absent};
 use super::lock::{self, Locked};
 pub use super::outcome::{Failure, Fate, Why};
-use super::rules::{self, Decision, Entries, LISTS, List, Lists, Record, Step, Unclear};
+use super::rules::{self, Decision, Entries, Entry, LISTS, List, Lists, Record, Step, Unclear};
 use super::settings::{self, Layers};
 use crate::core::json::{self, Fault, Json};
 use crate::core::{fs, owned};
@@ -159,7 +159,7 @@ pub fn run_with(
                 settings => settings,
             },
             copy: copy.map(Into::into),
-            notes: run.told(),
+            notes: run.told().into(),
             ..Failure::of(why, &file)
         }
     })
@@ -1183,10 +1183,14 @@ fn basis(
         Ok(read) => {
             let now = digest(settings);
             let entries = read.entries_for(now);
-            // (A run that comes to its end has seen what the repository lists.)
+            // (A run that comes to its end has seen what the repository lists, or where that is
+            // nothing has settled each list.)
             let is_unseen = |entries: &Entries| {
+                let is_open = |(rules, entry): (&Option<Vec<_>>, &Entry)| {
+                    !entry.settled && rules.as_ref().is_some_and(|rules| !rules.is_empty())
+                };
                 entries.iter().all(|entry| entry.seen.is_empty())
-                    && repo.iter().flatten().any(|rules| !rules.is_empty())
+                    && repo.iter().zip(entries).any(is_open)
             };
             let began = match is_unseen(&read.entries) {
                 true => Began::Unfinished,
@@ -1355,7 +1359,10 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
             question: path.join(QUESTION),
         })
     };
-    compared().map_err(|why| Failure::of(why, &file))
+    compared().map_err(|why| Failure {
+        is_comparison: true,
+        ..Failure::of(why, &file)
+    })
 }
 
 #[cfg(test)]
