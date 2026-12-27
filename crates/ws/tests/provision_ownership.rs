@@ -1076,6 +1076,52 @@ fn a_step_that_may_have_been_written_is_told() {
     assert_eq!(host.allowed(), "ACX");
 }
 
+/// The same, and the directory is open again when the run starts over; but then it fails before it
+/// writes a record. The step of the first time is still in there, and that is told as well.
+#[cfg(unix)]
+#[test]
+fn a_step_of_an_attempt_before_is_told() {
+    if is_root() {
+        return;
+    }
+    let host = waiting();
+    let (came, aside) = (Cell::new(0), host.at("aside"));
+    let steps = other(|name, stage| {
+        let is_copy = name.starts_with(|first: char| first.is_ascii_digit());
+        match came.get() {
+            0 if (name, stage) == (RECORD, Some(Stage::Placed)) => {
+                came.set(1);
+                set_mode(&host.own(""), 0);
+                std::fs::rename(host.settings(), &aside).unwrap();
+            }
+            1 if name == PAUSE => {
+                came.set(2);
+                set_mode(&host.own(""), 0o700);
+                std::fs::rename(&aside, host.settings()).unwrap();
+                host.edit("mine ", "mine at last ");
+            }
+            2 if is_copy => {
+                came.set(3);
+                set_mode(&host.own("copies"), 0);
+            }
+            _ => {}
+        }
+    });
+    let failure = host.run_with(None, &steps).err().expect("it was merged");
+    set_mode(&host.own(""), 0o700);
+    set_mode(&host.own("copies"), 0o700);
+    assert!(came.get() > 0, "it did not come to that");
+    if came.get() == 1 {
+        std::fs::rename(&aside, host.settings()).unwrap();
+    }
+    assert_eq!(failure.settings, Fate::AsTheyWere);
+    assert!(host.record().pending.is_some());
+    let is_told = |note: &String| note.contains("may still say");
+    assert!(failure.notes.iter().any(is_told), "{:?}", failure.notes);
+    host.run();
+    assert_eq!(host.allowed(), "ACX");
+}
+
 /// The step is in the record, and the record cannot be read right after that. The settings are not
 /// replaced, and it is told that the record may still say so.
 #[cfg(unix)]

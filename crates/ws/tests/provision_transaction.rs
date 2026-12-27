@@ -655,7 +655,7 @@ fn nothing_is_written_in_the_clear_beside_what_is_no_settings_file() {
     assert!(merged.written && merged.question.is_err());
     assert!(host.record().pending.is_some());
     let notes = merged.notes.join("\n");
-    assert!(notes.contains("cannot be looked at"), "{notes}");
+    assert!(notes.contains("no ordinary file"), "{notes}");
     std::fs::remove_file(host.settings()).unwrap();
     std::fs::rename(&new, host.settings()).unwrap();
     assert!(!host.run().written);
@@ -1509,6 +1509,66 @@ fn what_is_not_there_any_more_is_not_written_anywhere() {
     }
 }
 
+/// Another program shuts the settings, for as long as what this gives is held.
+fn shut(host: &Host) -> std::fs::File {
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 0);
+    let held = open.open(host.settings()).unwrap();
+    #[cfg(unix)]
+    set_mode(&host.settings(), 0);
+    held
+}
+
+/// They are shut when the question file is about to be written: whether they are still what it is
+/// about cannot be seen. It is not written, and that this can be the reason is told.
+#[test]
+fn nothing_is_asked_about_settings_that_are_shut() {
+    #[cfg(unix)]
+    if is_root() {
+        return;
+    }
+    let host = Host::merged();
+    host.repository("ABX");
+    let (before, held) = (std::fs::read(host.own(QUESTION)).unwrap(), Cell::new(None));
+    let steps = other(|name, stage| {
+        if (name, stage) == (QUESTION, Some(Stage::Made)) {
+            held.set(Some(shut(&host)));
+        }
+    });
+    let merged = host.run_with(None, &steps);
+    let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+    assert!(held.take().is_some(), "it did not come to that");
+    #[cfg(unix)]
+    set_mode(&host.settings(), 0o600);
+    let why = merged.question.expect_err("it was written");
+    assert!(why.contains("shut it, or the settings"), "{why}");
+    assert!(std::fs::read(host.own(QUESTION)).unwrap() == before);
+}
+
+/// The settings are replaced, and are gone when the record is finished. Nothing is there that
+/// could be encrypted, so the record and the question file are written as ever.
+#[test]
+fn settings_that_are_gone_once_they_are_replaced() {
+    let host = Host::merged();
+    host.edit("ours ", "mine ");
+    let times = Cell::new(0);
+    let steps = other(|name, stage| {
+        if (name, stage) == (RECORD, Some(Stage::Made)) {
+            times.set(times.get() + 1);
+            if times.get() == 2 {
+                std::fs::remove_file(host.settings()).unwrap();
+            }
+        }
+    });
+    let merged = host.run_with(None, &steps);
+    let merged = merged.unwrap_or_else(|why| panic!("{why}"));
+    assert!(times.get() == 2 && !host.settings().exists());
+    assert_eq!((merged.written, merged.notes.join("\n")), (true, "".into()));
+    assert!(host.record().pending.is_none() && merged.question.is_ok());
+}
+
 /// The settings are replaced, and cannot be looked at when the record is finished: another program
 /// has shut them. On Unix that is nothing to the record. On Windows it is not known then whether
 /// they are encrypted: the record is left, and why is told as it is.
@@ -1527,13 +1587,7 @@ fn settings_that_are_shut_once_they_are_replaced() {
         }
         times.set(times.get() + 1);
         if times.get() == 2 {
-            let mut open = std::fs::OpenOptions::new();
-            open.read(true);
-            #[cfg(windows)]
-            std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 0);
-            held.replace(Some(open.open(host.settings()).unwrap()));
-            #[cfg(unix)]
-            set_mode(&host.settings(), 0);
+            held.replace(Some(shut(&host)));
         }
     });
     let merged = host.run_with(None, &steps);
@@ -1548,9 +1602,7 @@ fn settings_that_are_shut_once_they_are_replaced() {
         assert!(host.record().pending.is_none() && merged.question.is_ok());
     } else {
         assert!(notes.contains("cannot be looked at"), "{notes}");
-        assert!(host.record().pending.is_some());
-        let why = merged.question.unwrap_err();
-        assert!(why.contains("shut it, or the settings"), "{why}");
+        assert!(host.record().pending.is_some() && merged.question.is_err());
     }
     assert!(!host.run().written);
     assert!(host.record().pending.is_none());
