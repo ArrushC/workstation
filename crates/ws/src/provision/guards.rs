@@ -15,10 +15,13 @@ use std::path::{Path, PathBuf};
 use super::settings::members;
 use crate::core::json::{self, Json};
 
-const VARIABLES: [&str; 3] = [
+/// Claude Code goes by this one in its own environment alone, and not where a file sets it.
+const RESTRICTED: &str = "CLAUDE_CODE_RESTRICTED";
+const VARIABLES: [&str; 4] = [
     "CLAUDE_CONFIG_DIR",
     "CLAUDE_CODE_SIMPLE",
     "CLAUDE_CODE_SAFE_MODE",
+    RESTRICTED,
 ];
 
 /// A line for each thing that stops the guard hooks, or may.
@@ -47,6 +50,7 @@ fn is_set(settings: &Json, name: &str) -> bool {
 /// A variable that the settings give to Claude Code.
 fn in_env(settings: &Json, name: &str) -> Option<String> {
     match settings.get("env")?.get(name)? {
+        _ if name == RESTRICTED => None,
         Json::String(text) => Some(text.clone()),
         other => json::write_compact(other).ok(),
     }
@@ -92,8 +96,13 @@ fn managed(directory: &Path, claude: &Path) -> Vec<String> {
     let more = directory.join("managed-settings.d");
     match more.read_dir() {
         Ok(entries) => {
-            let paths = entries.flatten().map(|entry| entry.path());
-            files.extend(paths.filter(|path| path.extension().is_some_and(|end| end == "json")));
+            // (Claude Code passes over the hidden ones, and those of another kind.)
+            let names = entries.flatten().map(|entry| entry.file_name());
+            let names = names.filter(|name| {
+                let name = name.to_string_lossy();
+                name.ends_with(".json") && !name.starts_with('.')
+            });
+            files.extend(names.map(|name| more.join(name)));
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => found.push(unknown(&more, "cannot be read")),

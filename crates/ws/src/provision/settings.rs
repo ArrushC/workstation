@@ -63,6 +63,11 @@ impl Layers {
                 ));
             }
         }
+        let listed = rules::lists(seed.get("permissions"));
+        if listed.iter().any(Option::is_some) {
+            // (`merge` takes none from there, and would say nothing of it.)
+            return Err(format!("{SEED}: a permission list belongs in {ENFORCED}"));
+        }
         let mut lists = Lists::default();
         let named = rules::lists(enforced.get("permissions"));
         for ((list, named), name) in lists.iter_mut().zip(named).zip(LISTS) {
