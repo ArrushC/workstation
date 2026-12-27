@@ -321,6 +321,8 @@ struct Run<'a> {
     is_encrypted: Cell<bool>,
     /// What has become of the settings, and the copy of what they were.
     became: RefCell<(Fate, Option<PathBuf>)>,
+    /// This run has put a pending step in a record which another program has changed since.
+    is_left: Cell<bool>,
     notes: RefCell<Vec<String>>,
 }
 
@@ -401,6 +403,7 @@ impl<'a> Run<'a> {
             own: OnceCell::new(),
             is_encrypted: Cell::new(false),
             became: RefCell::default(),
+            is_left: Cell::default(),
             notes: RefCell::default(),
         };
         if run.claude.is_none() && !is_adoption {
@@ -433,13 +436,20 @@ impl<'a> Run<'a> {
         }
         // What was about to be done was not: the record says again what counted. (Where that
         // fails too, or a directory is another one, the next run sees it by the settings.)
-        let was_not = self.became.borrow().0 == Fate::AsTheyWere;
-        if let Some(basis) = basis.as_mut().filter(|basis| basis.is_pending && was_not) {
-            let entries = basis.entries.clone();
-            let failed = match self.record(basis, &entries, None, &|_| true) {
-                Ok(true) => None,
-                Ok(false) => Some("it is not the one that this merge knows".to_owned()),
-                Err(why) => Some(why.text()),
+        if self.became.borrow().0 == Fate::AsTheyWere {
+            let failed = match basis.as_mut().filter(|basis| basis.is_pending) {
+                Some(basis) => {
+                    let entries = basis.entries.clone();
+                    match self.record(basis, &entries, None, &|_| true) {
+                        Ok(true) => None,
+                        Ok(false) => Some("it is not the one that this merge knows".to_owned()),
+                        Err(why) => Some(why.text()),
+                    }
+                }
+                // (It stays as that program has left it.)
+                None => self
+                    .has_a_step_left()
+                    .then(|| "another program has changed it since".to_owned()),
             };
             if let Some(why) = failed {
                 self.note(format!(
@@ -449,6 +459,17 @@ impl<'a> Run<'a> {
             }
         }
         Err(why)
+    }
+
+    /// Whether a step of this run's can still be in the record that another program has changed.
+    fn has_a_step_left(&self) -> bool {
+        let own = self.own.get().filter(|_| self.is_left.get());
+        match own.map(|own| look(own, RECORD)) {
+            Some(Ok(Found::File(seen))) => rules::read_record(&seen.bytes, self.file)
+                .is_ok_and(|record| record.pending.is_some()),
+            Some(Err(_)) => true,
+            _ => false,
+        }
     }
 
     /// `None`: something was not what it had been; start over.
@@ -472,6 +493,7 @@ impl<'a> Run<'a> {
         if let (Some(basis), Some(own)) = (&known, own)
             && look(own, RECORD)? != basis.record
         {
+            self.is_left.set(self.is_left.get() || basis.is_pending);
             *known = None;
         }
         // (An adoption has written nothing yet, so it can work out what counts again.)
