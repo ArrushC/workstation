@@ -685,6 +685,8 @@ fn the_command_in_the_message_puts_the_copy_back() {
             }
             quoted + "'"
         };
+        // (The test's own path has a `/` in it.)
+        let copy = copy.components().collect();
         let (copy, file) = (quoted(copy), quoted(here.settings()));
         assert!(command.starts_with("Copy-Item "), "{command}");
         assert!(command.ends_with(&format!("{copy} {file}")), "{command}");
@@ -1049,23 +1051,31 @@ fn compare_takes_no_lock() {
     assert_eq!(call, None, "it is started");
 }
 
-/// A record that is no file, or a link to one, is replaced by no merge. A comparison refuses it
-/// too, and does not say that the next merge begins a new one.
+/// A record that is no file, a link to one or one that is too large is replaced by no merge. A
+/// comparison refuses it too, for the reason that the merge gives, and does not say that the next
+/// merge begins a new one.
 #[test]
 fn a_record_that_is_no_file_is_refused_by_a_comparison_too() {
-    for is_link in [false, cfg!(unix)] {
+    for why in ["is not an ordinary file", "is too large", "is a link"] {
         let here = Here::merged("norecord");
         let (record, aside) = (here.own("permissions.json"), here.world.root.join("aside"));
         std::fs::rename(&record, &aside).unwrap();
-        if is_link {
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(&aside, &record).unwrap();
-        } else {
-            std::fs::create_dir(&record).unwrap();
+        match why {
+            "is a link" => {
+                #[cfg(windows)]
+                continue;
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&aside, &record).unwrap();
+            }
+            "is too large" => {
+                let file = std::fs::File::create(&record).unwrap();
+                file.set_len((16 << 20) + 1).unwrap();
+            }
+            _ => std::fs::create_dir(&record).unwrap(),
         }
         for words in [&["--compare"][..], &[]] {
             let said = here.is(1, words);
-            line(&said, &["permissions.json", "is"]);
+            line(&said, &["permissions.json", why]);
             assert!(!said.contains("next merge"), "{words:?}: {said}");
         }
     }
@@ -1447,6 +1457,9 @@ fn a_comparison_that_refuses_names_the_state_all_the_same() {
             first.contains("refuses") && first.contains("otherwise"),
             "{said}"
         );
+        // (Nor is that a run writes the question file, which this one would not.)
+        line(&said, &["question.json", "is not about that"]);
+        assert!(!said.contains("claude-settings` writes"), "{what}: {said}");
         line(&said, &["permissions.allow"]);
         assert_eq!(why(&said), why(&here.is(1, &[])), "{what}");
         assert_eq!(here.ours(), "B", "{what}");
