@@ -83,7 +83,7 @@ fn is_object(value: &Json) -> bool {
     matches!(value, Json::Object(_))
 }
 
-fn members(value: &Json) -> &[(String, Json)] {
+pub(super) fn members(value: &Json) -> &[(String, Json)] {
     match value {
         Json::Object(members) => members,
         _ => &[],
