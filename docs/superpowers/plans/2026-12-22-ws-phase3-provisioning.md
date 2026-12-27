@@ -528,14 +528,10 @@ A test stops a run between two steps with a panic in `at`: nothing of the run is
 
 ### Task S5: the guards, the command, its gate contract, the release
 
-**Stopped on 2026-12-26 at the owner's checkpoint of 3,350 lines, which was passed: 3,441** (design, 12.2). The two corrections that the owner asked for first are done and pushed. Of S5 itself nothing is in the pull request: the move of the words, what S4's reviews handed on (below), the guards, the command and the gate's contract are written, are kept outside it, and have no tests of their own. Not begun: those tests,
-the version, the README, `CLAUDE.md`, the project's memory, the 20,000 histories and the four breakages of the order on the final program, the review of the whole. It goes on only with the owner's word.
+**Done on 2026-12-27, in the pull request, which stays a draft.** Approved by the owner that day with a stop at 3,800 lines, on the existing branch only. It had been stopped on 2026-12-26 at the checkpoint of 3,350, which was passed (3,441), and a corrective pass came first (design, 12.2). The parts that had been kept apart went in one at a time, each counted before; then what their tests and the readers had found,
+each with its test first. How it went, what was seen to fail, the reviews and what is not shown: the evidence, "Stage 3.1a, S5". **Its first tests were written after its implementation** (evidence); those of every correction before it.
 
-**The corrective pass of the evening of 2026-12-26 is done** (design, 12.2; evidence), with a stop at 3,700 lines, S5's counted in. It changed `transaction.rs` in places where the unfinished S5 has changed it too. A scratch merge of the two compiles and is the measure of the combined count. It is no integration, and is not kept as one.
-
-**Tests for S5 are written, and kept outside the pull request, too:** `provision_command.rs`, `provision_handed_on.rs`, and additions to `checkrepo.rs` and `no_python.rs`. They were written after the unfinished implementation, not before it. On the program without S5 they fail as they should; what they find in the unfinished S5 is the list below (numbers in the evidence).
-
-**When S5 goes on, in this order:** (1) the tests into the tree, seen to fail; (2) the parts of the unfinished S5, one at a time, each through the count; (3) what these tests and the readers found in it:
+**The order it was done in:** (1) the tests into the tree, seen to fail; (2) the parts of the unfinished S5, one at a time, each through the count; (3) what these tests and the readers found in it:
 
 - a list that is no list, put right by hand: the message says that what comes back is asked about;
 - the message for an empty file also says that obsolete rules may have stayed, and where the README says what to do;
@@ -576,7 +572,7 @@ the version, the README, `CLAUDE.md`, the project's memory, the 20,000 histories
   `guarded(None, …)`. No argument, `--compare`, or one of `--keep-rules`, `--drop-rules` and `--adopt-rules` with a state (8 hex digits); anything else, a decision without a state included, is 2 with one usage line, before anything is read. Statuses as in 4.2, 4 also for a decision that was not applied; with both 3 and 4 to say, both lines and 3.
 - `checkrepo::settings_layers(tree: &mut Tree, invocations: &[Invocation])`, contract name `claude settings`; it calls `layers`.
 
-- [ ] **Step 1: failing tests:**
+- [x] **Step 1: tests** (written after the implementation that was kept apart, and seen to fail without it)**:**
   - `each_thing_that_stops_the_guards`: `disableAllHooks` `true`, `"true"` and `false`; each of the three managed keys, in the file and in `managed-settings.d/`; `strictPluginOnlyCustomization` as `true`, as a list with and without `hooks`, and as a number; a managed file
     that is not JSON, and one with a `policyHelper`; `CLAUDE_CONFIG_DIR` elsewhere and at `~/.claude`, `CLAUDE_CODE_SIMPLE` and `CLAUDE_CODE_SAFE_MODE`, each in the merged file's `env`, in a managed file's and in `ws`'s own environment; a hook file missing and
     not executable. Each gives its line and exit 3, also in a run that writes nothing; the harmless values of the same keys give none.
@@ -594,12 +590,12 @@ the version, the README, `CLAUDE.md`, the project's memory, the 20,000 histories
     `the_real_checkout_with_a_pin_passes` copies a fixed list of parts: `dotfiles/claude` joins it here, or the switch would
     fail this test.
     (The paths are in `ws-ci.yml` since 3.0. Not all of `dotfiles/claude`: the weekly bump changes `CLAUDE.md` there.)
-- [ ] **Step 2:** run the test files. Expected: FAIL, "no case runs `ws claude-settings`" among them.
-- [ ] **Step 3: implement**; set the version to 0.3.0; add the command to `CLAUDE.md`'s `ws` section with the rules that only
+- [x] **Step 2:** run the test files. Expected: FAIL, "no case runs `ws claude-settings`" among them.
+- [x] **Step 3: implement**; set the version to 0.3.0; add the command to `CLAUDE.md`'s `ws` section with the rules that only
   `provision::settings` knows the merge, that nothing prints a rule, and that no reading of an empty or damaged file leads to a write.
-- [ ] **Step 4:** `cargo test --workspace --locked --no-fail-fast`, `cargo clippy --workspace --all-targets --locked -- -D
+- [x] **Step 4:** `cargo test --workspace --locked --no-fail-fast`, `cargo clippy --workspace --all-targets --locked -- -D
   warnings`, `cargo fmt --all --check`, and the lint. Expected: all pass.
-- [ ] **Step 5: commit** `ws 0.3.0: ws claude-settings`; open the pull request with the line count.
+- [x] **Step 5: commit**, in parts that can be read one after the other; the pull request has the line count.
 - [ ] **Step 5a, before the merge:** a look at a host that enforces SELinux, by `docs/superpowers/acceptance/stage3.1a-selinux-host.md`, with its script and with the program built from the commit that is to be merged. It is mandatory (the owner, 2026-12-26; finding 15). The merge publishes 0.3.0, and a release cannot be changed. Access to the host is approved by itself.
 - [ ] **Step 6, after the approved merge:** `ws-release.yml` publishes 0.3.0 and opens the pin's pull request. Verify the release
   as in phase 2 (checksums, attestation for both archives, and a wrong-digest control), and time the command 100 times in a
@@ -621,6 +617,12 @@ the version, the README, `CLAUDE.md`, the project's memory, the 20,000 histories
 Create `scripts/test-claude-settings-callers.ps1` and list it in `scripts/check-ps.ps1` and `lint.yml`'s `windows-http` job.
 
 This pull request does not change `settings.enforced.json`'s permission list (section 11).
+
+**Handed on by the review of S1 to S5** (2026-12-27; each has its finding in the evidence):
+
+- C6, D16: the gate reads the tasks, the hooks and the actions, and nothing else. The lint of step 1 is what looks at `bootstrap.ps1`, the scripts and the workflows, so it comes with the callers and not after them. It also refuses a call whose whole path is in a variable where the gate reads (`"$dir/ws" claude-settings`, as step 3 has it for `tasks/claude`, has to be a form that the gate knows, or be written in another way: decide that first).
+- C24: the gate asks whether the file that an enforced hook names is in the checkout.
+- C4: with the switch the README's sentence goes that the jq merge does not keep what was decided.
 
 - [ ] **Step 1: failing tests:**
   - `ws-install-check.sh` and `.ps1`, a new case `settings` **after `hooks`** (which writes `miserc.toml`; without it Windows does

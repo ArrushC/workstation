@@ -4,7 +4,7 @@ Proposed on 2026-12-26, revised the same day after the owner's remarks and an in
 
 **Why before the merge:** `ws-release.yml` publishes a version as soon as its commit is on `main`, and a release is immutable. **What no test shows so far:** that a new file really gets the label that the program expects, and that the kernel answers as its source says, on a host where SELinux has a policy. This machine has SELinux in its kernel without a policy, and CI's runners have none either.
 
-**What it needs first:** a finished S5. The command `ws claude-settings` is not in the pushed program yet.
+**What it needs first:** a finished S5. It is in the pull request since 2026-12-27, so what is missing now is the owner's approval for a host, and that the home there is on a local disk (1).
 
 ## What is used, and what is not touched
 
@@ -101,6 +101,8 @@ On this machine, in scratch directories on ext4. The program was a debug build o
 | A path through a link; with `..`; on `/proc`; a relative one; a directory that is not there; a program from elsewhere, with another sum, or a `run` that is there already; a misspelt fourth word; no fourth word on this machine, which has no policy | Each ended before anything was made |
 
 *One fault of the script was found by that:* the corrected program looks at the settings once more after their replacement, and case 10 took that question for the one before it. It counts only what comes before the step now.
+
+**Again on 2026-12-27, with the program of the finished S5** (a debug build of the pull request's head, version 0.3.0): 13 cases `ok`, 5 not tried because they need a policy, as before.
 
 *Not shown by all of this:* anything about a host with a policy.
 

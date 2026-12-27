@@ -783,6 +783,8 @@ Three readers on the first corrections, each on a part (the order of a run and e
 
 One more came up while D5 was corrected: marking the step as pending was not enough, because the record from before was still compared with, had the same bytes, and taking back did nothing. `a_step_that_cannot_be_looked_at_is_told` found it.
 
+**What came of the open ones, on 2026-12-27** (the last section): B7, D8 and G5 are corrected, by the owner's decision. A7, B12, E1, E2, E4, G3 and G4 came with S5. What is said of G5 above, that such a step does nothing, was wrong.
+
 ### CI
 
 | Commit | What it is | Linux | Windows |
@@ -830,3 +832,308 @@ Revised (`docs/superpowers/acceptance/stage3.1a-selinux-host.md`, and its script
 ### Not shown
 
 As above: a host that enforces SELinux, a real network file system, a loss of power. Also: Windows with a drive that is gone, and an encrypted directory on Linux.
+
+## Stage 3.1a, S5: the command, the guards and the gate's contract (2026-12-27)
+
+The owner accepted the corrective pass, decided about the home (B7), did not accept two limits (D8, G5), and approved S5 with a stop at 3,800 production lines in all. What follows is on the branch of the pull request, commit by commit.
+
+### Which tests came first, and which did not
+
+| Tests | When they were written | What was seen |
+|---|---|---|
+| B7, D8, G5, and what the pass before had handed on to S5 (12, A7, B12, E1, E2, E4, G3, G4, the apostrophes) | **Before** their corrections, and pushed alone | Red here and in CI for the reason that was foretold, green after the correction |
+| Corrections after the review of the whole (below) | **Before** their corrections | The same |
+| `provision_command.rs`, `provision_handed_on.rs` (its first 7), the additions to `checkrepo.rs` and `no_python.rs` | **After** the implementation of S5 that had been kept apart, by somebody who had read it | They were committed before the parts of S5, so they are red without them. **That is no test-first development:** the implementation was there and known. What it shows is that they notice its absence. What they are worth is shown by the breakages |
+
+### The count
+
+The gate of the pass before (kept outside the repository) had to count a tree in which *some* of S5 is. It knows the five parts of the preserved S5 now, looks which of them the tree has (committed, changed or in a file that git does not know), and adds what is still to come by merging it into a scratch copy and counting that whole tree. So nothing is added up from two places. Tried on a clone, with the numbers beside those of a second count, made in another way (`git` for what is committed, `scc` over each file):
+
+| State of the tree | Counted in it | With what is still to come |
+|---|---|---|
+| Nothing of S5 | 3,025 | 3,579 |
+| Part 1, committed | 3,038 | 3,579 |
+| Part 2 too, not committed | 3,100 (62 in changed files) | 3,579 |
+| Part 3 too, in a new file that git does not know | 3,243 (63 changed, 142 new) | 3,579 |
+| Part 3 with 40 lines taken out by hand; part 5 without part 4 | *Not exact:* it says so and does not count (exit 4) | |
+| A correction of a line of S5's, and one line more | 3,244 | 3,580 |
+| 220 lines more; 221; the 221 written in one line | 3,464; refused; refused (it formats before it counts) | 3,800; 3,801; 3,801 |
+| **The implementation's own worktree, 222 lines more, asked for and not only tried** | **Refused, exit 3** | **3,801** |
+
+After the refusals the implementation's worktree was the same: its commit, its status, and of 1,734 files the mode, the time, the inode, the size and the SHA-256.
+
+**3,579 or 3,581.** The pass before had added 3,025 and 556, 3,581, and had counted 3,579 in a scratch merge. The two lines are in `record()` in `transaction.rs`: the corrective pass and the unfinished S5 had both split the same message off there, with the same two lines. In a merged tree they are there once. 3,579 is right; the sum counted them twice.
+
+| Change, in the order of the commits | Lines: before -> after, with what was still to come |
+|---|---|
+| The tests of B7, D8, G5, with a hook for the moment before the lock is asked for | 3,579 -> 3,584 |
+| B7: whose the home is, always and again | 3,584 -> 3,600 |
+| G5: a step in a record that another program changed | 3,600 -> 3,618 |
+| S5 in five parts: the words of a failure (13), what S4 handed on (62), the guards (143), the command (274), the gate's contract (62) | 3,618, five times: they were counted before |
+| The tests of what the pass before handed on | 3,618 -> 3,619 |
+| The nine gaps, and the words | 3,619 -> 3,650 |
+| What is said of a record that may not be finished | 3,650 -> 3,669 |
+| The review of S1 to S5: the lists of the seed layer, a restricted mode, hidden files of the administrator's | 3,669 -> 3,680 |
+| The same: the run, its copies and its record | 3,680 -> 3,699 |
+| The same: what the command says | 3,699 -> 3,760 |
+| The same: when a decision is told as done | 3,760 -> 3,775 |
+| What the fifth reader found | 3,775 -> 3,791 |
+| What the sixth reader found | 3,791 -> 3,797 |
+| What the seventh reader found | 3,797 -> 3,797 |
+
+**A second count of the final program,** by a script of a few lines that knows neither `scc` nor the gate: every line of `crates/ws/src` that is neither blank nor a comment, outside the test modules, less the same on `main`. It gives **3,781**. The 16 lines between the two are all in three files, `checkrepo.rs` (6), `core/json.rs` (8) and `guards.rs` (2): after a `'"'` in the code `scc` takes some blank lines and comments behind it for code. The definition is as it was, with `scc`, so 3,797 is the number that counts. It is too high by 16, not too low.
+
+### The owner's points
+
+**B7, the home.** Asked on every run, before anything is made or read, and again under the lock (design, 6.3). `a_home_of_another_account_is_refused_with_the_users_settings_in_it` runs a merge, an adoption and `--compare` with a `~/.claude` of the user's in a home of another account's, straight and through a link, and compares the whole host afterwards. Another account is put in by the test's own answer to "who runs this": no other account's files are touched. `what_changed_while_it_waited_is_looked_at_again` has the home changed while the run waits. A link to a home of the user's is followed as before (`a_home_that_is_a_link_is_followed`).
+
+**D8, the time.** The test waited half a second for another thread. Now the run itself says when it comes to the lock: a hook, which only this crate can set, is called right before the lock is asked for. The lock is held by the test at that moment, the change is made in the hook, and only then the lock is given back. So the order is not probable but given. *Shown:* with the second look taken out of the program and a run that needs 0.7 s to come to the lock, the old test passes and the new one fails. With the program as it is both pass, however slow the run is.
+
+**G5, a step that may stay.** If another program changed the record while its bytes stayed, and the step of this run is still in it, that is said, with the reason. The record is not written: it is the other program's now. `a_step_in_a_record_that_another_program_changed_is_told` compares it byte for byte, with its mode, and shows what the step does to the next run. *The table above said that such a step does nothing. That was wrong:* the next run cannot tell with it whose a dropped rule is, and asks. It loses nothing.
+
+**fscrypt.** Accepted as a limit. The README says that encrypting the settings' directory (EFS or fscrypt) does not cover the copies and records elsewhere, and that copies from before stay in the clear.
+
+### The nine gaps, and what was handed on
+
+Nine tests failed against the preserved S5 (the table of the pass before). Each is corrected, about 31 lines, in one commit after the parts:
+
+| Gap | Now | Test |
+|---|---|---|
+| A list that is none, put right by hand | The message says that what is in it then can be asked about, also what `ws` has put there | `a_list_that_is_none_is_put_right_by_hand` |
+| An empty file | It says that an old copy can bring dropped rules back, and names the README's part about that | `a_failure_is_one_and_says_how_to_recover` |
+| A decision that comes again after a kill | "Nothing waits for a decision now", and why; not "was not done" | `the_same_decision_after_a_kill` |
+| No question file | The ways out are named all the same | `without_a_question_file_the_ways_out_are_told` |
+| The first rules of a repository that had none | No sign of a stopped first run | `the_first_rules_of_a_repository_are_no_sign_of_a_stopped_run` |
+| A stopped first run | "Had not come to its end: this one goes on from there"; not told as a new record | `a_first_merge_that_was_stopped_is_told_by_the_next` |
+| The administrator's settings with a byte order mark (two tests) | Read | `what_the_administrator_has_set_is_told`, `what_is_set_in_the_administrators_directory_is_told` |
+| The advice to review | Named with each way in which an old rule can come back | `the_advice_to_review_is_given` |
+
+What the reviews had handed on, each with a test written first:
+
+| | Now | Test |
+|---|---|---|
+| 12 | After a corrected mode a later failure says that this run has left the *contents* of the settings as they were, and the mode is told | `a_corrected_mode_is_not_told_as_nothing` |
+| A7 | "The new file for it", where there was none to take the place of | `a_first_file_is_in_nobodys_place` |
+| B12 | That `~/.claude` cannot be listed for what a stopped run left is said. It can come about on Windows only: on Unix the directory is held open from before | `a_directory_that_cannot_be_listed_is_told` (Windows) |
+| E1, E2, G4 | "May not be finished" where the last write was made and cannot be looked at; "may have been written" where that could not be confirmed; both reasons where a flush failed too | `a_finished_record_that_nobody_can_see_may_not_be_finished` |
+| G3 | This run's own record with its step is told as that, not as another program's | `a_record_that_still_has_the_step_is_told_as_that` |
+| E4 | The record is looked at as patiently as the settings are. It was so already: a test holds it now | `settings_that_are_held_at_the_first_look_are_waited_for` (Windows) |
+| Apostrophes | PowerShell takes four typographic ones for quotes: doubled as the plain one is | `a_path_in_a_command_is_one_word` |
+| The administrator's directory | A test for each system; it was right | `the_administrators_directory` |
+| A comparison that fails | "Nothing was changed", and nothing of guard hooks | `a_comparison_that_fails_speaks_of_no_merge` |
+
+### The three older tests
+
+Changed as approved, with the part of S5 that changes what they are about, and nothing else in them:
+
+| Test | Before | Now |
+|---|---|---|
+| `settings_with_two_names_are_gone_on_from`, `what_a_stopped_run_left_is_cleared` | No note | Exactly one, and it names the file that was left |
+| `what_an_unfinished_first_run_leaves_is_kept_apart` | `Began::Recorded` | `Began::Unfinished` |
+
+**Older tests that the review of S1 to S5 changed,** each in the commit of the tests, before the correction it is about. These were not in the list that was approved, because the review came after it:
+
+| Test | What is another now | Why |
+|---|---|---|
+| The model of the histories (`provision_histories.rs`) | A decision to keep or to drop is carried out only where a rule waits | C1: "done" was said where there was nothing to decide. What the model says of rules and records is the same |
+| The generator of layers (`provision_settings.rs`) | The seed gets no permission list | A11: such a layer is refused now, and has a case of its own |
+| `what_came_while_it_waited_for_the_lock_counts` | A signal of the run itself, where it slept for half a second | D17 |
+| `a_failure_is_one_and_says_how_to_recover`, `a_corrected_mode_is_not_told_as_nothing` | One word each of the sentence about what a failed run has left | A1, F10 |
+| `the_command_that_is_given_is_one_that_replaces_nothing` (Windows) | `-LiteralPath` | D9 |
+| `compare_takes_no_lock` | Started without the listing of its world, which read the locked file on Windows | A fault of the test, seen in CI |
+
+No assertion about what happens to settings, rules, records or copies was taken out or made weaker. That was looked at in the diff from `72765f74`, in which these are the only lines of older tests that went.
+
+### The interpreter
+
+Three times in this stage a program was started by the bare name `python3` where only the approved one may be:
+
+1. On 2026-12-26 a check of mine, `python3 -c ""`, outside a world.
+2. On the same day a runner of mine did not set the variable that names the interpreter (`WS_TEST_PYTHON`). Five tests that start the old Python found another `python3` on the `PATH`, a wrapper of a debugger, which ended with 127. The tests counted that as "not run" in their own output, and `cargo` as passed.
+3. On 2026-12-27, while showing that the new runner stops such a thing: my first form of the demonstration took the variable away and left the `PATH` as it was. The same wrapper was started five times more, inside closed worlds, and ended with 127. Nothing else ran.
+
+*The remedy* is in the runner, not in a rule: it takes the approved interpreter's absolute path as its first word and stops with 64 before it starts anything if it is missing or another; it asks each test program for the variable before the first test; every directory of its `PATH` that could answer to `python`, `python3`, `py` or `uv` comes after one with tripwires of those names, which write down their start and end with 127; and one line there makes the whole run "no result" (65), whatever passed. A test that says it was skipped is counted as not run.
+
+| Shown | Status | Started by name |
+|---|---|---|
+| No interpreter named; another one | 64, before anything | 0 |
+| The variable lost on the way to the tests | 64: 11 tests are not started | 0 |
+| That question lost as well, the `PATH` alone | 65: 5 not run, no result | 10, all tripwires |
+| As it is to be | 0: 11 passed | 0 |
+
+*No success was one of the wrapper:* the whole suite again with this runner, on `e2d75b67`, where the slip had been: 970 passed, none failed, none not run, no interpreter started by name. The reviewers start nothing, and their instructions say so.
+
+### CI
+
+| Commit | What it is | Linux | Windows |
+|---|---|---|---|
+| `8b4e5148` | Tests alone, for B7, D8 and G5 | 1,023 / 3, as foretold | 908 / 1, as foretold |
+| `3fb7ca77` | B7, D8 and G5 corrected | 1,055 / 0 | 936 / 0 |
+| `dc4a838a` | Tests alone, for what the pass before handed on | 1,058 / 13, as foretold | 937 / 13: 11 as foretold, two with a fault of the test |
+| `5ae85928` | Tests alone, for the review of S1 to S5 | 1,065 / 24, as foretold | 942 / 23: 21 as foretold, the same two |
+| `88976ac9` | The review's corrections, and the fifth reader's | 1,123 / 0 | 968 / 1: one of the two |
+| `3e3cdb5a` | **The final program,** version 0.3.0; `version-rule` green | **1,126 / 0** | **998 / 0** |
+
+*(Passed / failed. After a target that failed the later steps of a job are not run.)*
+
+*Two tests with a fault of their own, which only Windows shows:* `compare_takes_no_lock` listed its world while a file in it was locked. `the_command_in_the_message_puts_the_copy_back` compared the printed command as text with a path of its own that had a `/` in it. That one was red on Windows from the day it came. I took it for one that was foretold, because its command did have a fault at first (an apostrophe), and saw the other reason only when it was the last one red. The command that `ws` prints was right by then.
+
+`version-rule` was red until the version was 0.3.0, as it has to be.
+
+### The breakages
+
+Each is one condition of the program taken back or turned round, in a scratch tree, with the tests that have to see it. A case counts as found only if a test that is named failed; a tree that does not compile, or a run without an interpreter, is no result. Before the cases the same tests pass on the tree as it is.
+
+| About | Cases | Found |
+|---|---|---|
+| The corrections of B7, G5 and of what was handed on; S5's own rules: the words, the statuses, the guards, the gate's contract | 46 | 46. One did not compile at first, was written again, and is found |
+| The corrections of the review of S1 to S5, and of the three looks at those | 39 | 39 |
+| The four orders that the plan names, in `transaction.rs` itself | 4 | 4, by histories and by written-out cases |
+
+They were made on Linux. What only Windows shows was pushed as a test first, and was red there.
+
+### The histories and the order, on the final program
+
+Both on the program of `3e3cdb5a`, after its last change.
+
+**The 20,000 histories, with the real transaction beside every step:** no difference. 40 parts of 500, each history with a seed of its own, on Linux, in 1,011 s. In them the real command ran 122,120 times and replaced settings 22,087 times. It came to each of the seven ends: done (58,435), rules that wait (28,147), a decision that was not carried out (26,462), stopped (6,387), replaced with something open (1,363), a first run that was unfinished (729), and settings that kept changing (597). *What that is evidence for:* the Rust does what the model of the tests says, for what the generator makes. The model in Python is evidence for the design's text and is something else. Every ordinary run of the tests has 400 of these on both systems.
+
+**The four orders,** each changed in `transaction.rs` itself: `no-pending` (old and new entries written together, before the settings), `raw-base` (a pending step passed over), `unbound` (a decision counts for any state, not only for the one it was given for) and `looked-once` (whether a decision is about what is there, asked in the first attempt only). Each is found, by the histories and by written-out cases.
+
+**The whole suite** on the same program: 1,043 of 1,043 on Linux here; both systems in CI above.
+
+### The review of S1 to S5 as a whole
+
+Four readers who had not seen this code, each with the requirements, the design and the program as it was at `72765f74`, and without my conclusions. They could read and start nothing. One read the merge and its record, one the platforms and the shared code, one everything that a person meets, one the whole for its complexity and its tests.
+
+**What they found no way to:** lose the settings; let a decision reach a rule that it was not about; print a rule or a value. The commands that share code with this one behave as before. The `unsafe` parts are right, and D8's test proves the order it is about. The findings are about what is *said*, about two rare cases of files, and about limits that were not written down. 67 in all, some of them found twice.
+
+*Cost:* lines of the program / of tests. For what was corrected, all together: **106 / 420**, counted; the split below is rounded. For the rest: the readers' estimates.
+
+**Corrected before 0.3.0**, each with a test that failed first:
+
+| | Mechanism | Severity | Cost |
+|---|---|---|---|
+| D1, D4, C2, A12 | `--compare` on a list that the repository does not name said "keeps 0 of your own", though a merge leaves it whole; on one that is no list, "the settings have 0 in the same order"; a rule that is there twice was counted twice and called "another order" | High (misleading) | 20 |
+| C1, A5, C10, D5 | A decision that a run before had carried out was told as "not done" beside a list that waits for another reason; a decision where no rule waited was told as "done" | High and medium (misleading success) | 14 |
+| A1 | After a failure in a run that had nothing to put in the settings: "the guard hooks were not updated", though they can be in the file; and where the record had been written with a decision and only its flush failed, nothing said that the decision may stand | Medium | 12 |
+| C3, D12 | A closed output (`| head -1`) was a panic after the merge: status 101, and the warnings were lost | Medium (silent failure) | 12 |
+| D2 | Windows: the look right after the replacement did not wait for a file that a scanner holds for a moment. The step stayed in the record, and a decision was told as not done | Medium | 2 |
+| D3, C18, C19 | "The contents are as they were", where another program kept changing them; a refused correction of the mode spoke of a new file | Medium and low | 3 |
+| D6 | `--compare` said that a merge had something to do where it would refuse (an attribute, an access list, a stream, a label, encryption) | Medium | 9 |
+| A11, C5 | A permission list in the seed layer was dropped without a word, by the merge and by the gate | Medium | 4 |
+| C7 | "Belongs to another user" without a way to look whose it is | Medium | 4 |
+| C11 | A hidden file in `managed-settings.d` counted. Claude Code passes over those (its documentation) | Medium | 4 |
+| C12 | `CLAUDE_CODE_RESTRICTED` in the environment was not told: that mode loads none of the person's settings (documented; it does nothing in a settings file) | Medium | 3 |
+| A6 | A clock that is put back past the oldest copy: the run after the next one removed the next one's copy | Low (loss of a copy) | 6 |
+| B1 | Windows: a new file that another program renamed before the step, and that a failed step left, stayed with its content and was not named | Low (privacy) | 1 |
+| A3, A4, C13 | "There is no record that it could be about", with one there; and "the next merge does that", which holds only while the settings stay as they are | Low | 5 |
+| A8, A9, C14 | A question file that could not be read was told as none, and one that could not be written as missing, though an older one can be there | Low | 3 |
+| A10, D7 | `permissions` that is no object was told as three bad lists, and nothing said that the repository's other permission settings were not applied | Low | 4 |
+| D9, C15, C16 | The commands that are printed are PowerShell's, which was not said, and took `[` in a path for a pattern | Low | 1 |
+| D13 | Three comments promised more than the code does ("does not compile", "nothing here can write") | Low | 0 |
+| D17 | A test waited half a second and hoped | Low (test) | 0 |
+
+**Written down, in the README or the design:**
+
+| | Mechanism | Severity | Why not in the program; its cost |
+|---|---|---|---|
+| A2 | A person's own hook goes if it is in an event of ours and its command has `/.claude/hooks/` or `/.claude/notify.sh` in it. No message names it | Medium (unintended change) | So decided for the merge (design, 6.1), and so in the jq merge. The copy has it. Naming them: 6 / 15 |
+| C4 | The present `ws update` still runs the jq merge, which replaces the three lists: what `--keep-rules` keeps lasts until then | Medium | Nothing calls the command before 3.1b, which ends it |
+| C8 | What `ws` cannot see was in the design and not whole in the README (a hook's `jq` or `python3`, Git Bash, a session that is open, the Windows policy in WSL) | Medium | Text |
+| C9, C21, C26, D8, D11 | The three decisions by name; a way out of a link; other places of the state directory; the names of all copies; a record that is a link, a directory or too large | Low to medium | Text |
+| A7, D14 | A first run that failed late makes the next one a recovery. It asks more and removes nothing | Low | To tell the two apart needs a mark that could be lost in the same way: about 8 / 20 |
+| A14, D10 | The record holds for `HOME` as it is spelled. Through a link it is begun anew. It asks more and removes nothing | Low, not sure | 4 / 10; the resolved path would tie the record to where a link leads today |
+| B2 | Windows: somebody opens the private directory to others by hand. Copies made while it was open keep that access after `ws` has narrowed the directory | Low to medium (privacy) | `ws` narrows what it uses again, not the old copies: 8 / 20. In 6.5 now |
+
+**Accepted as they are:**
+
+| | Mechanism | Severity | Reason; cost |
+|---|---|---|---|
+| A13 | "N of the values in it are others now" counts an array as one | Low | A number for orientation; 5 |
+| A15 | A record that needs no change is not looked at again at the end | Very low | Another program that writes there without the lock is no `ws`; 3 |
+| A16 | A pending step whose two digests are the same reads as "not made" | Very low | It takes a file with a second name and a wrong mode, whose content is right already, and a stop between the two writes. The next run starts from the same file and the entries of before, and comes to the same record; 2 |
+| B3 | Unix: a run is stopped between making its private directory and flushing the directory above. No later run flushes that one | Low | It takes a power cut soon after the kill, and then the record is lost, which is a recovery. There is no way to test it here; 4 / 0 |
+| B4 | Unix: a new file can get entries from the directory's default access list that the old one had not | Low | They are masked to nothing by 0600; 10 / 20 |
+| B5 | One Windows number (`0x4000`) stands in `transaction.rs`, not in `folder/windows.rs` | Low | It goes with a safe function of std's, and is no declaration of the system's; 3 |
+| C17 | A path that is no UTF-8 is printed with replacement signs | Low | So does all of `ws`; about 15 |
+| C20 | The count of rules that were there before is 0 for a list that is none | Low | The line about that list stands beside it; 3 |
+| C22 | A failure after the replacement names the copy, not the command that puts it back, and says nothing of the hooks | Low | It is exit 1, and the README has the command; 8 / 10 |
+| C23 | `CLAUDE_CONFIG_DIR` is compared as text: another spelling of `~/.claude` is a warning | Low | It warns too often, never too seldom; 4 |
+| C25 | `ws claude-settings --compare` in a task is refused like a decision | Low | As designed: a task gives the command no word (4.4) |
+| D15 | A lost record is told only where the repository names rules | Low | Ours does, in each list that counts; 2 |
+| D18, D19 | Tests with bounds of 8 to 10 s, with a file that is held for 0.3 to 3 s, that end early for root, or that need a debug build | Low (tests) | Each says so, or fails where it does not hold. None decides by a time what the program did |
+| B6 | The version was still 0.2.0 | | It is 0.3.0 since `eec10bf2` |
+
+**For 3.1b** (in the plan, S6), because it matters once something calls the command:
+
+| | Mechanism | Severity | Cost |
+|---|---|---|---|
+| C6, D16 | The gate reads tasks, hooks and actions. It does not read `bootstrap.ps1`, the scripts or the workflows, and does not follow a call whose whole path is in a variable. The design said more than that, and is corrected | Medium | The lint, about 15 lines of bash and its cases; in the gate 0 to 10 |
+| C24 | The gate does not ask whether the file that an enforced hook names is in the checkout. On a host the command says so (status 3) | Low | 6 / 10 |
+
+**Complexity.** "Not much bloated": the reader names 30 to 40 lines that could go without a safeguard: a parameter for the mode and its check (12), a loop in `compare_with` (4), counting twice for `--compare` (10), a hook for the tests that is used in two places now (4), and a name that is a text and could be a type of its own. They are left for R1: taking them out now would change reviewed code for no behaviour. The reader's warning is worth more: `record()` is the function that an edit breaks most easily, and five rules of `transaction.rs` are held by its comments and by tests, not by types.
+
+**The corrections were read by a fifth reader,** who had seen nothing before: the diff from `72765f74` to the tree at 3,775 lines, with the whole functions and the callers. No way was found to lose or expose the settings, and no decision that is dropped or carried out where it was not before. Twelve findings; every one is corrected (16 lines of the program), with a test that failed first unless the table says otherwise:
+
+| | Mechanism | Severity | Correction; its cost (program / tests) |
+|---|---|---|---|
+| F1 | After a run that failed, a decision "had been carried out by then", where the record had perhaps been written and could not be looked at. And nothing was said where the settings were replaced, the record with the decision was written, and its directory was gone right after | Medium (a claim that is not known) | "Had been, or may have been", and what shows it; 1 / 30 |
+| F2 | `--compare` ended before the state where a merge would refuse for something beside the content. An adoption loses nothing and needs that state, and nothing else named it. *A correction of the review before had done that* | Medium | The lists and the state first, then the refusal, status 1; 8 / 35 |
+| F3 | `permissions` that is no object: `--compare` told of three lists that are not there, "nothing to do", and ended with 0, where the merge says "waits" and ends with 4. A list that is none: "stays", and yet 4 | Medium | The merge's own question, asked once for both; 5 / 25 |
+| F4 | README: every first merge that failed makes the next one a recovery | Low | Only one that had made the private directory |
+| F5 | Behind a copy with the number `ffffffff` the next number was 0, which is before it. The run after that was refused, with another program as the reason | Low (hard to reach) | Such a copy gets the clock's name; 2 / 14. The same name twice in one second (`>` for `>=`) is corrected without a test: it takes two equal random numbers |
+| F6 | README: the state for an adoption before there is a record; and that no decision lasts until 3.1b, where only a person's own rules do not | Low | Text |
+| F7 | Design: "a rule that is in a file twice counts once" is so for what is in both, not for how many the settings have | Low | Text |
+| F8 | "`ls -ld` shows it": of the directory one is in | Low | "With that path"; 0 / 1 |
+| F9 | Design, 4.2: status 1 is "the settings are as they were" | Low | Text |
+| F10 | "The hooks are in them only if they were before": another program can have put them there meanwhile. And an adoption without a record said that "what is asked was not written" | Low | Sentences that are so in every state; 0 / 2 |
+| F11 | `compare_takes_no_lock`, changed for Windows, no longer looked for a value in the output | Low (test) | It does again; 0 / 3 |
+| F12 | Other words than its own end with a panic where nobody reads that | Low | 0 / 10 |
+
+One line has no test: a record of this run that was taken for written and is found to be the one from before, with this run's step (`record()`): no way to come there is known.
+
+**That correction was read by a sixth reader,** new again: the diff from 3,775 to 3,791 lines, with the whole functions. Again no way to lose or expose anything, and no decision dropped or carried out wrongly. Nine findings:
+
+| | Mechanism | Severity | What became of it; cost (program / tests) |
+|---|---|---|---|
+| H1 | README: "the last copy by its name is the newest". So among names that begin in the same way. A listing of the directory ends with `first-…` or `record-…`, the oldest: somebody would put that back. *My sentence, an hour old* | Medium | Text. It says also that the command which puts a copy back keeps none of what is there |
+| H2 | Where a merge refuses, `--compare` said "a merge adds 1" and "`ws claude-settings` writes it", and the refusal last. It does neither | Medium (misleading) | It begins with the refusal, and the rest is what a merge would do otherwise; 3 / 3 |
+| H3 | Behind the highest number, later runs look at the wrong "newest" copy: the same bytes are copied again, and with more than fifty such a copy can go early | Low (needs a name made by hand, or a number near the end) | `ws` takes its numbers from the lower half, so counting on never comes there; 0 / 6. What a name made by hand does is in the design |
+| H4 | "A first merge that failed makes the next a recovery": only if it had made the directory and no record yet | Low | README and design |
+| H5 | The design on a list that is none ("stays" where the repository never named it), and on 4 where 1 or 3 comes first | Low | Design, one comment |
+| H6 | README: `--compare` gives the state "once there was a merge": not after a lost record | Low | README. *Left:* with a record and no settings file it gives a state that no decision can use; a decision with it says so and changes nothing (1 / 3) |
+| H7 | A failed run that was to remove rules, and cannot tell whether the settings were replaced, said nothing of the decision. (It did say that they may have been) | Low | It is told there too; 0 / 25 |
+| H8 | Three tests held less than before, or than their correction | Low (tests) | They hold it again; 0 / 25 |
+| H9 | `--compare` ends with 0 where a merge would refuse for something else: *a)* a record that is a link or no file, told as "damaged"; *b)* Windows, encrypted settings and a private directory that is not; *c)* a state directory on an unknown file system | Low to medium (misleading) | *a)* refused as the design has it; 3 / 20. *b), c)* **Left, and written in the README:** a comparison makes nothing, so it does not ask where things would be made. To ask as a merge does: about 10 / 15 |
+
+**That one was read by a seventh reader,** new again: the diff from 3,791 to 3,797 lines, with the functions around it. No way to lose, change or expose the settings, and no decision carried out differently. Eight findings:
+
+| | Mechanism | Severity | What became of it; cost (program / tests) |
+|---|---|---|---|
+| J1 | README: `record-…` and `adoption-record-…` were named among the copies of the settings. They are copies of `ws`'s record. Somebody who chooses a copy by its time could put one in the place of `settings.json`, and the command for that keeps nothing of what was there | Medium (the README can lead to a loss) | Text: they are not settings, and must not be put there. (The command that a merge prints always names a copy of the settings) |
+| J2 | README and design on what `--compare` does not look at: it does look at the file system of its own directory; not at that of the state directory or of `copies`. A question file it cannot read counts as another one | Low | Text |
+| J3 | Where a merge refuses, `--compare` still said "`ws claude-settings` writes it" of the question file | Low | "A merge writes it where it can" (the eighth reader's words: my first ones were not so where the file is a directory, say); 0 / 3. "The next merge begins one" of a record stays: a run that is refused is no merge |
+| J4 | The refusal for a record that is a link or no file gave no reason, and did not say so where the record is another account's | Low | The merge's own words, from the same function; 0 / 6. The other account's record itself is not in a test: no test can make one without another account (the advice that such a reason gets has one) |
+| J5 | `--compare` can end with 0 where every run refuses: a record with a mode wider than 0600 *and* a second name (a hard link), or a `copies` that is a link or no directory | Low (contrived; nothing changes, and the merge says why) | **Left;** README and design name both. To ask as a merge does: about 6 / 10 |
+| J6 | An adoption over a record that is a link or no file ends with 4 and "was not done", and names an ordinary run as what is next. That run refuses, with the reason | Low | **Left:** nothing changes, and the next command says it. About 4 / 5 |
+| J7 | A state is told where there is no settings file, and no decision can use it (the same as in H6) | Low | README. The rest **left,** 1 / 3 |
+| J8 | Design: "the repository has never named it" of a list; the program goes by what is known of that (`seen`), which can be empty again after a decision | Low | Text |
+
+**And that one by an eighth reader:** three statements of the program, two tests, and the sentences. Nothing that loses, exposes or wrongly refuses anything. Eight sentences that are not so in some state, one of them in the program, all low, all corrected without a line of the program:
+
+| | What was not so | Correction |
+|---|---|---|
+| K1 | `--compare` on a question file that is a directory or a link: "a merge writes it" | "Where it can" |
+| K2 | Design: every merge refuses a `copies` that is a link: only one that has to keep a copy | Text |
+| K3, K4 | Design on lists that the repository does not name: two conditions were missing | Text |
+| K5 | README: to keep only some rules, delete the others and run it again. The rest waits again, and has to be kept by the new state. (The command's own message says so) | Text |
+| K6 | README: the statuses, as if `--compare` and an adoption merged something | A sentence for each |
+| K7 | README: what `--compare` does not see was given as if it were all | It is all that is known now |
+| K8 | README and design: "for each list it says how many": not for one that is no list or that only one side has | Text |
+
+**Here I stopped having it read.** What came after the eighth reader is seven words of one message, a path in a test, and these sentences. I looked at them myself, and nobody else did.
+
+### Not shown
+
+A host that enforces SELinux (before the merge, with approval of its own). A real network file system. A loss of power. An encrypted directory on Linux. Windows with a drive that is gone. How long the command takes on each host: that is asked of the released program.

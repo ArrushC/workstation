@@ -128,10 +128,10 @@ there is no person to ask and no choice to validate here.
 |---|---|---|
 | `ws tool-env [all\|python\|lsp] [--rebuild] [--clean]` | Sync, and on request clean up | 0, also when another tool's file holds a launcher's place: that is said, and `status` reports it (5.5); 1 when a sync or a deletion failed; 2 for misuse; 130 after Ctrl-C |
 | `ws tool-env status` | One line for health | 0 fine, 1 something not published or another tool's file at a launcher's place, 2 something to reclaim |
-| `ws claude-settings` | Merge the three layers | 0 merged or nothing to do, and nothing `ws` can see keeps the guards from running; 1 not merged, the settings are as they were; 2 misuse; 3 merged, but something `ws` can see keeps the guards from running, or may; 4 merged but for the permission rules. When 3 and 4 both hold: both are said, and 3 |
-| `ws claude-settings --keep-rules <state>`, `--drop-rules <state>` | The same, with a person's decision about the permission rules as they were in that state (6.5) | The same; also 4 when the decision was not applied, because the state is another |
+| `ws claude-settings` | Merge the three layers | 0 merged or nothing to do, and nothing `ws` can see keeps the guards from running; 1 not merged, or the merge failed once the settings were replaced or may have been, which is said; 2 misuse; 3 merged, but something `ws` can see keeps the guards from running, or may; 4 merged but for the permission rules. When 3 and 4 both hold: both are said, and 3 |
+| `ws claude-settings --keep-rules <state>`, `--drop-rules <state>` | The same, with a person's decision about the permission rules as they were in that state (6.5) | The same; also 4 when the decision was not applied, because the state is another or nothing waits |
 | `ws claude-settings --adopt-rules <state>` | **No merge.** It changes who owns the repository's rules that are in the file, in `ws`'s record, and nothing in the settings (6.5) | 0 adopted; 1 it could not be recorded; 3 as above; 4 adopted, and a list still waits, or not adopted, because the state is another or there is no record yet |
-| `ws claude-settings --compare` | Reads and writes nothing, takes no lock: what the lists hold in numbers, what the record knows, the state, and where the question file is (6.5) | 0 nothing waits; 1 the file cannot be merged; 4 a list waits, or would |
+| `ws claude-settings --compare` | Reads and writes nothing, takes no lock: what the lists hold in numbers, what the record knows, the state, and where the question file is (6.5) | 0 nothing waits; 1 the file cannot be merged. Where that is for something beside its content that a merge would refuse to lose (6.4), the numbers and the state are given all the same, because an adoption loses nothing and needs the state (since 2026-12-27). The first line says then that a merge refuses, and that the rest is what it would do otherwise; 4 a list waits, or would |
 
 The words of `ws tool-env` are the Python's, on purpose: tasks, tests and the documentation carry over.
 Both are hidden like `check-repo` and `activate`: not in the usage text, completion or palette. They join
@@ -190,9 +190,9 @@ command that reads it (so the gate accepts a tree that does not call it yet):
   direct dependency in `package-lock.json` (format 3) has its entry; every launcher name and path passes the
   rules of 5.5, across both environments.
 - **`ws claude-settings`:** no task, hook or action gives it a word, or arguments that are only known at run time (`"$@"`), so that
-  a decision stays a person's own act (the lint looks for `--keep-rules`, `--drop-rules` and `--adopt-rules` in `bootstrap.ps1`, the scripts and the workflows); both layers are JSON objects by the strict reader; each enforced hook event is a list of objects, and
+  a decision stays a person's own act. (The gate reads the tasks, the hooks and the actions. It does not read `bootstrap.ps1`, the scripts and the workflows, and does not follow a call whose whole path is in a variable: the lint looks there for `--keep-rules`, `--drop-rules` and `--adopt-rules`, and comes with the first callers, in 3.1b.) Both layers are JSON objects by the strict reader; each enforced hook event is a list of objects, and
   each command in it begins with `"$HOME/.claude/…"`, the form 6.7 reads the file's name from; each permission list
-  of the enforced layer holds texts, none twice, and none is in two lists. **And the shapes below are refused.**
+  of the enforced layer holds texts, none twice, and none is in two lists; the seed layer has no permission list, because a merge takes none from there and would say nothing of it (since 2026-12-27; the merge refuses it too). **And the shapes below are refused.**
 
 **Layers that must never reach the merge.** Found by the review of 2026-12-23. No checkout has had one; a mistake in an edit could make one. An invalid layer must never erase
 a personal setting, so `layers` (stage S4) refuses each of these before anything is written, with exit 1 and the name of the place, and the gate has a finding for each. The table is an acceptance requirement of S4 and of the gate, and
@@ -564,9 +564,12 @@ person's way of arranging a home and are followed. A missing `~/.claude` is crea
 - **Before every write, and at the end,** the path is looked up once more. If it does not lead to the held directory, nothing more is written, and the result is exit 1 and "its path did not lead to the same directory during the whole merge". What is said of the settings goes by when that is seen. Before
   the step they are as they were. After it, or during it, they "may have been replaced": the new file is in the directory that was held, and what is at the path now is not known. In both cases the pending step stays in the record (6.5), and the next run sees which file it has.
 
-On Unix the directory and the file must belong to the user who runs the command. A run under `sudo` with the person's
-home would otherwise leave a file they cannot read. Where there is no `~/.claude` yet, the home is asked in its place. All of this is looked at before anything is made, the lock file included, so such a run leaves nothing behind (found by the review on 2026-12-24: until then
-it made a `~/.claude`, a state directory and a lock that were root's). A home that belongs to another account on purpose, with a `~/.claude` that is the user's, is not affected. If that `~/.claude` is removed while the run waits for the lock, the home is asked again right before one is made (Unix; since 2026-12-26), and such a home is refused then. The state directory and the lock file are there by that time. *Open, for the owner:* the decision (12.2) names no exception, and this paragraph has one. A `.claude` that root left in a person's home under `sudo` belongs to root, so that a later run under `sudo` goes on and makes a state directory and a lock file there that are root's. To refuse that too, the home would be asked every time, and then also refuses a home that is another account's on purpose. *Windows:* nothing is refused for whose the home is. An ordinary profile belongs to the system or to the administrators as often as to its user, so its owner does not tell; the settings file itself is asked (6.4).
+On Unix the directory and the file must belong to the user who runs the command, **and so must the home** (the owner's decision of 2026-12-27; a link to a home of the user's is followed). A run under `sudo` with the person's home would otherwise leave a file they cannot read. And whoever owns the home can put another directory in `~/.claude`'s place, whatever is in there and whoever it belongs to. So the directory that the home leads to is asked whose it is, by a
+merge, by an adoption and by `--compare`, before anything is made or read, the lock file included: such a run leaves nothing behind. It is asked again once the lock is held, because what a path leads to can be another thing after a wait of ten seconds; the state directory and the lock file are there by that time, and nothing else is. Only its owner is asked there. What file system it is on is asked where something is made in it (6.4).
+
+*Before that:* until 2026-12-24 such a run made a `~/.claude`, a state directory and a lock that were root's. Until 2026-12-27 the home was asked only where there was no `~/.claude` yet. So a home of another account's with a `~/.claude` of the user's passed, and so did a run under `sudo` where root had left a `.claude` in a person's home before.
+
+*Windows:* nothing is refused for whose the home is. An ordinary profile belongs to the system or to the administrators as often as to its user, so its owner does not tell; the settings file itself is asked (6.4).
 
 **Hard links** are not refused. The rename gives the name `settings.json` a new file, and another name of the old one keeps the
 old content. The hosts have none.
@@ -668,7 +671,7 @@ Every new file is the user's, also in an elevated prompt, where Windows would ma
   | **Refused too** | A file or directory on a known one that has a `system.*` attribute beside the two lists of POSIX. Overlayfs shows `system.nfs4_acl` like that, of a file that is on NFS below it |
 
   *What is asked:* `~/.claude` (or the home, before one is made), the settings, the state directory, `ws`'s private directory and its `copies`, and each file in them before it is read. The state directory is asked before the lock file is made in it, or, where it is not there yet, the nearest directory above it that is.
-  It is asked again once the lock is held, and so is the home right before a `~/.claude` is made in it: what a path leads to can be another thing after a wait of ten seconds. *Only the system's "there is no such file" counts as "it is not there".* A path that may not be looked at, a loop of links, a server that does not answer: each is an error and ends the run, before anything is made.
+  It is asked again once the lock is held, and so is the home right before a `~/.claude` is made in it (whose the home is, each time: 6.3): what a path leads to can be another thing after a wait of ten seconds. *Only the system's "there is no such file" counts as "it is not there".* A path that may not be looked at, a loop of links, a server that does not answer: each is an error and ends the run, before anything is made.
   What is asked is opened so that a named pipe or a terminal at that path is not waited for.
 
   **Three promises that are not the same** (the owner, 2026-12-26; until then this text said that nothing was read or touched there, which was wrong):
@@ -682,7 +685,7 @@ Every new file is the user's, also in an elevated prompt, where Windows would ma
   *What this does not do.* It is a list of what is known, and no proof that such a file system behaves. What a security module other than SELinux decides is not seen. **Overlayfs gives its own number, whatever is below it:** a list of NFS version 4 is seen through it, the rules of another server (NFS version 3, SMB, FUSE) are not. It stays in the list, because every container has it (provisionally accepted by the owner on 2026-12-26).
   *The local ones that are refused* are refused because nobody has looked, and not because something is known against them: ZFS (homes on it are not rare on Debian and Ubuntu), bcachefs, eCryptfs, virtiofs. None of the three hosts has one, as far as it is known; what the RHEL host's home is on is the first thing that the procedure asks. The list grows when somebody has looked at one. Until then a person there has no merge, and is told why.
   A home of an unknown kind in which `.claude` is a mount of a known one is not noticed, and nothing is made in that home: if `.claude` goes away while the run waits for the lock, the home is asked and refused. Where the settings alone are on another file system (a file can be mounted), the
-  state directory and the lock file have been made by the time they are refused; where `copies` alone is, the private directory too. `--compare` refuses where it would read: at `~/.claude`, the settings, the private directory and the files in it. It does not ask about the home or the state directory, in which it makes nothing: with an unknown one and no private directory in it, it reports a first run, which a merge would refuse. (So it does on Windows with a state directory on a drive that is gone: the system says there that the path is not found, as of a directory that was never made. That a network path cannot be reached is an error.) On Windows nothing is asked for: a new file's access list, label and encryption are read back from it there, and it is not used if they are not what they have to be.
+  state directory and the lock file have been made by the time they are refused; where `copies` alone is, the private directory too. `--compare` refuses where it would read: at `~/.claude`, the settings, the private directory and the record in it (one that is a link or no file too, since 2026-12-27, with the reason that a merge gives: until then it was told as damaged, with a merge to do that would refuse). A question file that it cannot read counts as one that is about something else. It does not see that a record with too wide a mode has a second name (a hard link), which every merge refuses, or that `copies` is a link or no directory, which a merge refuses that has to keep a copy. It asks whose the home is (6.3), and not what file system the home or the state directory is on, because it makes nothing in them: with an unknown one and no private directory in it, it reports a first run, which a merge would refuse. (So it does on Windows with a state directory on a drive that is gone: the system says there that the path is not found, as of a directory that was never made. That a network path cannot be reached is an error.) On Windows nothing is asked for: a new file's access list, label and encryption are read back from it there, and it is not used if they are not what they have to be.
 
 *What can be seen without more rights than the file's owner has:* the names of its streams and their sizes; its owner, its access list and its integrity label; the names and values of `user.*`, the access list, and the SELinux label. *What cannot, or is not looked for:* on Windows the audit entries (they take `SeSecurityPrivilege`, and `ws` does not ask for it), resource
 attributes and central policies of a domain, and NTFS's own *extended attributes*, which WSL and Windows' code integrity use; on Unix `trusted.*`, which only root sees, and what else is in `security.*`, such as a hash that the kernel keeps itself. A replacement drops those, as the merge of today does.
@@ -702,7 +705,7 @@ a new one before it has content, and a copy, a record or a question file that is
 - the record's pending step cannot be taken back, because the private directory does not encrypt: the step stays, the next run settles it (6.5), and the run says that it may not have been taken back (since 2026-12-26; before, that failed without a word).
 
 *On Linux* nothing is asked. **A directory that `fscrypt` encrypts does not carry that over to another directory:** a file made in the state directory is encrypted if *that* directory has a policy, whatever the settings have. So settings in an encrypted `~/.claude` have copies in the clear, a record and a question file too, where `~/.local/state` is not encrypted. Where the whole home is encrypted, which is how it is mostly used, both are. Encryption below the file system (LUKS) covers everything on the volume and is no such case.
-`ws` neither refuses nor says it. *What a refusal would cost* (looked at on 2026-12-26, not written): the kernel says of an open file whether it is encrypted (`statx`, `STATX_ATTR_ENCRYPTED`, since 4.11), so the settings, the private directory and `copies` could be asked where Windows is, with the same message and the same places: some 25 to 35 lines of the program and as many tests again as for Windows (about 120), all of them with answers put in, because making an encrypted directory takes a file system with that feature and, for the most part, root.
+`ws` neither refuses nor says it (accepted by the owner on 2026-12-27; the README says that encrypting the settings' directory does not cover the copies and records elsewhere). *What a refusal would cost* (looked at on 2026-12-26, not written): the kernel says of an open file whether it is encrypted (`statx`, `STATX_ATTR_ENCRYPTED`, since 4.11), so the settings, the private directory and `copies` could be asked where Windows is, with the same message and the same places: some 25 to 35 lines of the program and as many tests again as for Windows (about 120), all of them with answers put in, because making an encrypted directory takes a file system with that feature and, for the most part, root.
 It would answer "encrypted or not" and no more: two directories with two different keys would pass. It is no subsystem, and could come with S5 if the owner wants it.
 
 **The result is written only when it differs** as a value from what is there. Then the live file's order is kept, seed keys are added
@@ -843,10 +846,12 @@ are unclear and the ones that were there before the record. The message and `--c
   - *Checked, not assumed.* Through the open file and before anything is written into it: on Unix the owner and the mode, on Windows that the list grants nothing to anyone but those three. If that is not so, or the file system has no access lists, the file is not written. For the question file that is a line in the message; a copy or a record that cannot be private
     counts as one that cannot be made, and stops the merge (6.6, and step 1 below).
   - An administrator can read it, as root can on Unix.
-- **Its contents go nowhere else:** not to the output, an error, a log, a panic's text, `ws health`, a test's output on a host, or evidence. In the program a rule is a type of its own that cannot be formatted, so that a message with one in it does not compile. The settings as they were read are JSON values, which can be formatted: that no message has one is held by tests (S4's `Host::run_with`, S5's `no_output_holds_a_value`), not by the compiler. What an error says about this file is its path and the system's reason.
+- **Its contents go nowhere else:** not to the output, an error, a log, a panic's text, `ws health`, a test's output on a host, or evidence. In the program a rule is a type of its own that cannot be formatted, so no message gets one by formatting what holds it. Its text can be asked for, for the record and this file, and the settings as they were read are JSON values, which can be formatted: that no message has either is held by tests (S4's `Host::run_with`, S5's `no_output_holds_a_value`), not by the compiler. What an error says about this file is its path and the system's reason.
 
 **A decision is about a state, and holds for no other.** The state is eight hex digits: the beginning of a SHA-256 over the salt, the three lists of the repository, and the three lists of the file and what the record says of them, both as an ordinary merge would leave them. (The salt keeps a rule from being guessed from a log.) An answer without one is misuse, exit 2. `ws` works the state out again, under its lock, for every attempt to write. If it is not the one named, **nothing of the decision is
-carried out**: the run goes on as an ordinary merge (after `--adopt-rules` it ends there, above), says that the decision was not applied because the rules or the record are not what it was about, asks again with the new state, and exits 4, also when nothing waits any more.
+carried out**: the run goes on as an ordinary merge (after `--adopt-rules` it ends there, above), says that the decision was not applied because the rules or the record are not what it was about, asks again with the new state, and exits 4, also when nothing waits any more. A `--keep-rules` or `--drop-rules` for the right state where no rule waits is not "done" either: there was nothing to decide, or a run before this one has done it, which cannot be told, and both are said (since 2026-12-27).
+
+**A decision and a failure.** A run that fails after a record with a decision and without a step was written, or may have been, and one that fails once the rules that were to go are gone, or may be, says that the decision was carried out by then or may have been, and that `--compare` shows what holds now. It does not say that the next run carries it out: that goes by the settings as they are then (6.5's second table), and Claude Code can have written them.
 
 | Between the question and the answer | The state | So |
 |---|---|---|
@@ -878,8 +883,8 @@ When the settings need no change there is only the third. A run that finds a pen
 
 What counts is worked out once, at the beginning of a run, and everything the run records goes on from that: its own pending step, and the entry of a list that waits. Going back to the raw old entries there would forget what the
 interrupted run had shown. One that starts over because the settings changed does not work it out again either. A run that itself finds that it cannot write (the file kept changing, Windows refused the rename) writes back what counted when it began. If the directory was replaced, the
-pending step stays: the next run sees by the file which of the two it has. The record is then what it was, unless that write fails too: the run says that the record may still say that the settings are about to be replaced, and why (since 2026-12-26; before, that failed without a word). If step 1 fails, the settings are not written, and a step that is in the record by then is taken back in the same way. If only
-step 3 fails, the settings are right and the pending step says so to the next run: a line on the error stream, and the exit status is the merge's.
+pending step stays: the next run sees by the file which of the two it has. The record is then what it was, unless that write fails too: the run says that the record may still say that the settings are about to be replaced, and why (since 2026-12-26; before, that failed without a word). **It says the same where another program has changed the record meanwhile,** if only its mode, and the step of this run is still in it: that record is as the other program left it, and is not written again to take the step out (since 2026-12-27). Such a step is not idle: with it the next run cannot tell whose a rule is that the repository has dropped, and asks. If step 1 fails, the settings are not written, and a step that is in the record by then is taken back in the same way. If only
+step 3 fails, the settings are right and the pending step says so to the next run: a line on the error stream, and the exit status is the merge's. The line says "was not finished" where the step is known to be still there, also if the record from before is back, and "may not be finished" where the last write was made or may have been, and could not be looked at or may not last.
 
 So a stop of the program at any point, with or without an edit after it, neither makes `ws` forget a rule it added nor lets it claim one that a person wrote.
 
@@ -915,6 +920,10 @@ None of this was tried: a power cut cannot be made here. The histories of S3 hav
 answer, decisions that are current or stale, stops after each write, lost and restored files and records, a replaced directory. Every misreading fell under case 1, 3 or 4. Ten wrong forms of the rule, eight of which were in a draft of this text, are each found by the
 same model when they are put back. The evidence (`2026-12-22-ws-phase3-evidence.md`) has them, and stage 3.1a's tests repeat them.
 
+**What `--compare` says of a list** (since 2026-12-27) is what a merge would do to it: of one that the repository does not name and in which nothing of `ws`'s is known, that the settings' stays, and how many rules it has; of one that is no list of texts, that it waits, or stays if it is settled, the repository does not name it, and nothing that it once named is known (`seen` and `ours` are empty), with no numbers. How many rules the settings have, and how many of a person's own a merge keeps, are counted as they stand there; what is in both, and in which order, counts a rule that is in a file twice once. `permissions` that is no object is told as that, once, by the merge and by `--compare`, and is 4 for both, where nothing comes before 4 (1, or 3 for a merge).
+
+**An output that is closed** (`ws claude-settings | head -1`) stops nothing: what was done is done by then, the exit status is the same, and the warnings go to the error stream as always. Any other error of the output is told there, with the line that it was to be.
+
 **What is said.** Numbers, the names of the lists and the path of the question file: "3 added, 1 removed, 5 of your own kept". No rule is printed, in a message, a log or an error, and
 the evidence of this phase records numbers only. A rule can hold a path, a host or a customer's name.
 
@@ -929,7 +938,7 @@ dotfiles.)
 - **If the copy cannot be made, or not be made private, nothing is replaced.**
 - **It is a copy of the very bytes that are replaced.** A run that starts over because the settings changed makes one of what it finds then.
 - **The newest 50 are kept,** counted by the name; the one just made is never among those that go. Only an ordinary file whose name has exactly this form is removed, after the new copy is complete. If one cannot be removed, that is said, and the run goes on. The time in the name is UTC: a clock that is put back an hour in autumn would otherwise make the newest copy
-  the oldest. A clock that is wrong still does so, and then an older copy than the oldest may stay.
+  the oldest. Where the clock was put back further, the new copy takes the time of the newest one that is there and a number behind that one's, so the newest is always the last by its name (since 2026-12-27: until then the copy after the next pushed out the next one). The time in such a name is not the copy's own. (Behind the highest number there is none. A run takes a number from the lower half, so only a name that somebody made by hand comes there. The copies after it have the clock's names and are not the last: the same bytes are then copied again, and such a copy can be among those that go when there are more than fifty.)
 - **A temporary file of a copy** that could not be removed is named in the message, and stays. No later run removes it, because it may be the only one with these bytes. It is as private as the copy. One that a run left which was killed is not named by a later run either. It counts for nothing, and can be deleted by hand.
 - **A run that replaces nothing makes none.** That is a run with nothing to do, one that changes only the record, and on Unix one that only corrects the mode: it changes the file that is there. A file with another name (a hard link) is not changed in place, because its other name would change with it. It is replaced, and so it is copied. Right before the mode is changed that is asked again. If another name has come since the file was seen, nothing is changed and the run starts over, so that
   the copy is made first. (Until 2026-12-23 the step went on to a replacement by itself. If the other name was gone again by then, the settings were replaced without a copy: `a_name_that_is_there_for_a_moment_replaces_nothing_unkept`.)
@@ -938,6 +947,8 @@ Two kinds of run keep a copy always, also when the settings stay as they are, an
 a merge without a usable record (`first-…` or `recovery-…`, and `record-…` for a record that could not be used), and an adoption (`adoption-…` of the settings, `adoption-record-…` of the record).
 
 What an unfinished first run or recovery left is kept in the same way: a record that was made and never got its name (it is still under a temporary one, 6.4) is copied to `record-…` before the run goes on, where there is no record, and also where there is one that cannot be used (since 2026-12-26: until then the damaged one stood for "there is one", and what lay beside it was removed without a copy). **It is kept, and nothing goes by it:** the run is a recovery all the same, its rules are asked about, and no rule counts as ours because that file says so. It may be the older of the two, or belong to a step that was never made. That there was one, and where its copy is, is said. The temporary one is removed by the next run that finds a record it can use; the copy stays. An adoption writes nothing there: without a record it ends before that.
+
+A first run that failed when its private directory was made and the record was not leaves a directory without a record. The next run cannot tell that from a record that was lost, and is a recovery: it asks more and removes nothing.
 
 *After an adoption* the repository's rules count as seen, so the next run is an ordinary one and what it replaces gets an ordinary copy, one of the fifty. The `adoption-…` copy stays outside of them, with the settings as they were when the person decided.
 
@@ -957,7 +968,7 @@ the copy is reported as a conflict, if the repository listed it since the record
 
 `ws` cannot tell such a rule from a personal one, keeps it, and counts it among "your own". So the person looks, once, with the repository's present list as the measure:
 
-1. Run `ws claude-settings`, then `ws claude-settings --compare`. For each list it says how many rules the file has, and how many of them are in the repository's list too.
+1. Run `ws claude-settings`, then `ws claude-settings --compare`. For each list that both have it says how many rules the file has, and how many of them are in the repository's list too.
 2. Open `permissions` in `~/.claude/settings.json` beside `permissions` in the checkout's `dotfiles/claude/settings.enforced.json`, which is the current policy. Every rule in the first that is not in the second is a personal one or an obsolete one, whatever `ws` says about it. Look at all three lists, and at `allow` first.
 3. Delete what is not wanted. If it is unclear where a rule comes from, the history of `settings.enforced.json` can be looked through by hand; `ws` does not do it.
 4. Run `ws claude-settings` again.
@@ -973,8 +984,8 @@ nothing had to be written, `ws` looks at what it can see without starting anythi
 |---|---|
 | The merged `settings.json` | `disableAllHooks` is anything but `false` or absent. It also turns off the status line |
 | The same file's `env` | It sets `CLAUDE_CONFIG_DIR` to another directory, or `CLAUDE_CODE_SIMPLE` or `CLAUDE_CODE_SAFE_MODE` to anything but `0`, `false`, `no`, `off` in any case, or nothing (Claude Code's documentation of its variables names these as "off") |
-| `ws`'s own environment | The same three. (`ws` sees its own, not that of a later session) |
-| The machine's managed settings (`managed-settings.json` and `managed-settings.d/*.json`, in `/etc/claude-code` or `C:\Program Files\ClaudeCode`) | One of them sets `disableAllHooks` or `allowManagedHooksOnly`, locks hooks with `strictPluginOnlyCustomization`, or has one of the three in its `env`. One that cannot be read or parsed, or that names a `policyHelper` (a program that computes the policy), is reported as "cannot tell" |
+| `ws`'s own environment | The same three, and `CLAUDE_CODE_RESTRICTED`, which Claude Code goes by only there and not in a file's `env`. (`ws` sees its own, not that of a later session) |
+| The machine's managed settings (`managed-settings.json` and `managed-settings.d/*.json` but for hidden files, which Claude Code passes over, in `/etc/claude-code` or `C:\Program Files\ClaudeCode`) | One of them sets `disableAllHooks` or `allowManagedHooksOnly`, locks hooks with `strictPluginOnlyCustomization`, or has one of the three in its `env`. One that cannot be read or parsed, or that names a `policyHelper` (a program that computes the policy), is reported as "cannot tell" |
 | The file each enforced hook names, under `~/.claude` | It is missing, or on Linux not executable |
 
 Any of these is exit 3, with one line for each. It is not proof: Claude Code takes only the first managed source that sets a policy, so a file named here may not count. The words of success are "merged" and never "guards active".
@@ -1300,7 +1311,20 @@ In a scratch merge of the two, made only to be counted and tried, it is 3,579: o
 
 **The forecast for 3.1a: 3,650 to 3,750 lines.** The tests that are written for S5, and the readers, have found about 65 lines that the unfinished S5 still needs (plan). What a review of S5 will find is not in that; S4's added about a seventh to what it was made on. So the stop at 3,700 can be reached before S5 is finished. It is a forecast, and no approved budget.
 
-**The owner's decisions of 2026-12-26** that are not about size:
+**2026-12-27: S5 is approved, with a stop at 3,800 in all.** The sum above is two too many: one message was in both, and a sum counts it twice. 3,579 was right (evidence). The gate knows the five parts of S5 since then: it counts those that are in the tree, committed or not, and merges the rest into its scratch copy, so that nothing is added up.
+
+| | Production lines |
+|---|---|
+| In the pull request when S5 was approved | 3,025 |
+| B7 and G5 corrected, with the hook that D8's test needs | 39 |
+| The five parts of S5 | 554 |
+| The nine gaps, and what the pass before had handed on | 51 |
+| What the review of S1 to S5 found, and four looks at the corrections | 128 |
+| **In the pull request at the end of S5** | **3,797** |
+
+3 lines were left to the stop. This is four times what was forecast for 3.1a in the table at the top (945), and the forecasts in between were too low as well. R1 has that number to go by.
+
+**The owner's decisions of 2026-12-26 and 27** that are not about size:
 
 | Subject | Decision | Carried out in |
 |---|---|---|
@@ -1308,11 +1332,14 @@ In a scratch merge of the two, made only to be counted and tried, it is 3,579: o
 | Encrypted settings, and private storage that is not | Refused, also with nothing to change | 6.4 |
 | An inherited entry of an access list that gives somebody rights which 0600 would take | Refused. One that gives nothing is ordinary | 6.4 |
 | Labels with SELinux off | Not compared, only where it is known to be off | 6.4 |
-| Another account's home | Refused before `~/.claude`, the state directory or the lock is made | 6.3 |
+| Another account's home | Refused before `~/.claude`, the state directory or the lock is made. *2026-12-27:* also where `~/.claude` is there and is the user's; asked again after a wait; for a merge, an adoption and `--compare`. Windows stays as it is | 6.3 |
 | Access lists of NFS version 4 | Fail closed | 6.4 |
 | What is promised on a file system that is not known | Three promises told apart, and only what is kept is claimed | 6.4 |
 | The list of known file systems | Stays as it is, with its limits written down (overlayfs, the local ones that are refused) | 6.4 |
-| Settings that `fscrypt` encrypts, and copies elsewhere | Said, with what a refusal would cost; not refused | 6.4 |
+| Settings that `fscrypt` encrypts, and copies elsewhere | Said, with what a refusal would cost; not refused. *2026-12-27:* accepted as a limit, and the README says so | 6.4 |
+| A step of this run in a record that another program changed | *2026-12-27:* told, and that record is not written | 6.5 |
+| A test that waits for a time | *2026-12-27:* not accepted where the order of events is what it is about: the run itself says where it is | Evidence, D8 |
+| The interpreter of tests and reviews | *2026-12-27:* its approved path is asked for by the runner, which starts nothing without it | Evidence |
 | A record beside a damaged one | Kept before anything is removed; never restored, never gone by | 6.6 |
 | A host that enforces SELinux | One is looked at before 0.3.0 is merged, because the merge publishes. Each access to a host is approved by itself | Plan, S5 |
 | The workspace registry that was missing for a while on Windows | An investigation of its own, and its disposition before 0.3.0 is merged. No change to the registry in this stage | Evidence |
