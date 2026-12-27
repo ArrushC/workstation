@@ -873,6 +873,80 @@ fn a_record_that_cannot_be_put_back_is_told() {
     }
 }
 
+/// The step is in the record, and the settings are others by then, so the run begins again. The
+/// record is another program's work by that time, and what the run does next fails before it
+/// writes a record again. A step that is still in there is told, once. The record stays as that
+/// program has left it: it is not replaced to take the step back.
+#[test]
+fn a_step_in_a_record_that_another_program_changed_is_told() {
+    for (case, is_told) in [("read-only", true), ("put back", false), ("gone", false)] {
+        let host = waiting();
+        let first = std::fs::read(host.own(RECORD)).unwrap();
+        let shut = |is_shut| {
+            let mut permissions = std::fs::metadata(host.own(RECORD)).unwrap().permissions();
+            permissions.set_readonly(is_shut);
+            std::fs::set_permissions(host.own(RECORD), permissions).unwrap();
+        };
+        let there = || {
+            let meta = std::fs::metadata(host.own(RECORD)).ok()?;
+            let bytes = std::fs::read(host.own(RECORD)).unwrap();
+            Some((
+                bytes,
+                meta.modified().unwrap(),
+                meta.permissions().readonly(),
+            ))
+        };
+        let (left, times) = (Cell::new(None), Cell::new(0));
+        let steps = other(|name, stage| {
+            if (name, stage) != (NAME, Some(Stage::Made)) {
+                return;
+            }
+            times.set(times.get() + 1);
+            assert!(host.record().pending.is_some(), "{case}");
+            match case {
+                "read-only" => shut(true),
+                "gone" => std::fs::remove_file(host.own(RECORD)).unwrap(),
+                _ => {
+                    std::fs::write(host.at("aside"), &first).unwrap();
+                    std::fs::rename(host.at("aside"), host.own(RECORD)).unwrap();
+                }
+            }
+            left.set(Some(there()));
+            // The settings are others, and no copy can be made of those.
+            host.edit("mine ", "another ");
+            std::fs::rename(host.own(COPIES), host.at("away")).unwrap();
+            std::fs::write(host.own(COPIES), "").unwrap();
+        });
+        let failure = host.run_with(None, &steps).err().expect(case);
+        assert_eq!(times.get(), 1, "{case}");
+        assert!(failure.to_string().contains(COPIES), "{case}: {failure}");
+        assert_eq!(failure.settings, Fate::AsTheyWere, "{case}");
+        assert!(host.text().contains("another "), "{case}");
+        assert!(Some(there()) == left.take(), "{case}: the record is not");
+        let tells = |note: &&String| note.contains("may still say");
+        let told: Vec<_> = failure.notes.iter().filter(tells).collect();
+        assert_eq!(told.len(), usize::from(is_told), "{case}: {told:?}");
+        for note in told {
+            assert!(note.contains("another program has changed it"), "{note}");
+        }
+        // What was in the way is gone: the next run comes to its end, and does what this did not.
+        std::fs::remove_file(host.own(COPIES)).unwrap();
+        std::fs::rename(host.at("away"), host.own(COPIES)).unwrap();
+        if case == "read-only" {
+            shut(false);
+        }
+        let next = host.run();
+        assert!(host.record().pending.is_none(), "{case}");
+        assert!(host.text().contains("ours "), "{case}");
+        // (With the step, or without the record, it cannot be told whose B is: that is asked, and
+        // no rule goes. It is why the step is told of.)
+        let asks = case != "put back";
+        assert_eq!(waits(&next).is_some(), asks, "{case}");
+        let expected = if asks { "ABX" } else { "ACX" };
+        assert_eq!(host.allowed(), expected, "{case}");
+    }
+}
+
 /// The settings are replaced, and their file system says that they are not: they are there under
 /// both names (as after a replacement that an NFS server made and did not answer for).
 #[cfg(unix)]

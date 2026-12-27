@@ -20,7 +20,7 @@ use std::ffi::{CStr, OsStr, OsString, c_void};
 use std::fs::{File, Metadata};
 use std::io;
 use std::mem::MaybeUninit;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
@@ -105,7 +105,16 @@ pub fn make_private(path: &Path, _: &Me) -> io::Result<()> {
 }
 
 pub fn is_mine(folder: &Folder) -> io::Result<bool> {
-    Ok(walk::stat(&folder.held.dir)?.st_uid == folder.me)
+    Ok(owner(&folder.held.dir)? == folder.me)
+}
+
+/// Whose the open directory is.
+fn owner(open: &OwnedFd) -> io::Result<Me> {
+    #[cfg(test)]
+    if let Some(owner) = tests::pretended_owner(open) {
+        return Ok(owner);
+    }
+    Ok(walk::stat(open)?.st_uid)
 }
 
 /// The directory given to the user alone.
@@ -420,7 +429,8 @@ mod tests {
     use super::super::{Put, Stage};
     use super::*;
     use crate::core::owned::OwnedDir;
-    use crate::provision::transaction::{self, Places};
+    use crate::provision::rules::Decision;
+    use crate::provision::transaction::{self, Answer, Places};
 
     thread_local! {
         /// Whether SELinux is on for this test. What stands for the label here is an attribute
@@ -522,6 +532,18 @@ mod tests {
     fn pretend(path: &Path, (kind, names): (u32, &str)) {
         let value = [&kind.to_le_bytes(), names.as_bytes()].concat();
         give(path, PRETENDED, &value);
+    }
+
+    /// Has the user that a test pretends a directory belongs to. (No test can give one away.)
+    const OWNER: &CStr = c"user.ws-owner";
+
+    pub fn pretended_owner(open: &impl AsRawFd) -> Option<Me> {
+        let value = attribute(open, OWNER).unwrap();
+        value.try_into().ok().map(Me::from_ne_bytes)
+    }
+
+    fn give_away(path: &Path) {
+        give(path, OWNER, &(me().unwrap() + 1).to_ne_bytes());
     }
 
     /// Gives a file or directory an attribute.
@@ -666,41 +688,111 @@ mod tests {
         fn at(&self, name: &str, _: Option<Stage>) {
             (self.0)(name);
         }
+        fn comes_to_the_lock(&self) {
+            (self.0)("(the lock)");
+        }
+    }
+
+    /// A home that is another account's is gone by neither for a merge, an adoption nor a
+    /// comparison, also where the user's own settings are in it: nothing is made or changed, in
+    /// the state directory neither. A link is asked by where it leads, and to a home of the
+    /// user's it is followed.
+    #[test]
+    fn a_home_of_another_account_is_refused_with_the_users_settings_in_it() {
+        let adoption = Answer {
+            decision: Decision::Adopt,
+            state: "00000000".to_owned(),
+        };
+        let cases = [true, false].map(|a| [true, false].map(|b| [true, false].map(|c| (a, b, c))));
+        for (is_theirs, is_link, has_settings) in cases.into_iter().flatten().flatten() {
+            let case = format!("theirs: {is_theirs}, link: {is_link}, settings: {has_settings}");
+            let scratch = OwnedDir::make("ws-merge-home-").unwrap();
+            let mut places = places(scratch.path(), has_settings);
+            let home = places.home.clone();
+            if is_link {
+                places.home = scratch.path().join("link");
+                std::os::unix::fs::symlink(&home, &places.home).unwrap();
+            }
+            std::fs::remove_dir(&places.state).unwrap();
+            if is_theirs {
+                give_away(&home);
+            }
+            let there = |path: &Path| {
+                let text = std::fs::read_to_string(home.join(".claude/settings.json"));
+                (names_in(path), names_in(&home), text.ok())
+            };
+            let before = there(scratch.path());
+            for asked in ["--compare", "an adoption", "a merge"] {
+                let answer = match asked {
+                    "--compare" => transaction::compare(&places).map(drop),
+                    "an adoption" => transaction::run(&places, Some(&adoption)).map(drop),
+                    _ => transaction::run(&places, None).map(drop),
+                };
+                let said = answer.err().map(|failure| failure.to_string());
+                assert_eq!(said.is_some(), is_theirs, "{case}, {asked}: {said:?}");
+                if let Some(said) = said {
+                    let why = format!("{} belongs to another user", home.display());
+                    assert!(said.contains(&why), "{case}, {asked}: {said}");
+                    assert!(there(scratch.path()) == before, "{case}, {asked}");
+                }
+            }
+            // (Of the user's own home all three came to their end, the merge with what it adds.)
+            assert_eq!(there(scratch.path()) == before, is_theirs, "{case}");
+            assert!(scratch.remove().complete());
+        }
     }
 
     /// What was looked at before the lock is looked at again under it, before anything is made:
-    /// `~/.claude` can go meanwhile, and another file system can be where the home or the state
-    /// directory was. The same where that happens right before the directory would be made.
+    /// `~/.claude` can go meanwhile, another file system can be where the home or the state
+    /// directory was, and the home can be another account's by then, with the settings still in
+    /// it. The same where that happens right before the directory would be made.
+    ///
+    /// (Not by the clock: the run says that it has come to the lock, after its first looks. That
+    /// is held here until all is changed, so what is changed is so between those looks and the
+    /// second ones, however slow the machine is.)
     #[test]
     fn what_changed_while_it_waited_is_looked_at_again() {
-        let there: [(&str, bool); 3] = [("home", true), ("state", false), ("", true)];
-        for (unknown, has_settings) in there {
+        type Changes = fn(&Places);
+        let cases: [(&str, bool, bool, Changes); 5] = [
+            ("file system", true, true, |at| pretend(&at.home, NFS)),
+            ("file system", false, false, |at| pretend(&at.state, NFS)),
+            ("", true, true, |_| {}),
+            ("another user", true, true, |at| give_away(&at.home)),
+            ("another user", true, false, |at| give_away(&at.home)),
+        ];
+        for (n, (reason, has_settings, goes, changes)) in cases.into_iter().enumerate() {
             let scratch = OwnedDir::make("ws-merge-waits-").unwrap();
             let places = places(scratch.path(), has_settings);
             let claude = places.home.join(".claude");
             let lock = crate::provision::lock::take(&places.state).unwrap();
+            let (comes, has_come) = std::sync::mpsc::channel();
             let answer = std::thread::scope(|scope| {
                 let run = scope.spawn(|| {
-                    let answer = transaction::run(&places, None);
+                    let tells = move |name: &str| {
+                        if name == "(the lock)" {
+                            comes.send(()).unwrap();
+                        }
+                    };
+                    let answer = transaction::run_with(&places, None, &Waits(&tells));
                     answer.map(drop).map_err(|why| why.to_string())
                 });
-                // (Long enough to come to the lock. If it does not, the case shows nothing.)
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                assert!(!run.is_finished(), "it did not wait");
-                if has_settings {
+                let came = has_come.recv_timeout(std::time::Duration::from_secs(20));
+                came.unwrap_or_else(|_| panic!("{n}: it did not come to the lock"));
+                if goes {
                     std::fs::rename(&claude, places.home.join("away")).unwrap();
                 }
-                if !unknown.is_empty() {
-                    pretend(&scratch.path().join(unknown), NFS);
-                }
+                changes(&places);
+                assert!(!run.is_finished(), "{n}: it did not wait");
                 drop(lock);
                 run.join().unwrap()
             });
-            // (Without such a file system the directory is made again.)
-            assert_eq!(claude.exists(), unknown.is_empty(), "{unknown}: {answer:?}");
-            assert_eq!(answer.is_ok(), unknown.is_empty(), "{unknown}: {answer:?}");
+            assert!(has_come.try_recv().is_err(), "{n}: it came twice");
+            // (Without a reason the directory is made again.)
+            assert_eq!(answer.is_ok(), reason.is_empty(), "{n}: {answer:?}");
+            let is_there = reason.is_empty() || has_settings && !goes;
+            assert_eq!(claude.exists(), is_there, "{n}: {answer:?}");
             if let Err(why) = answer {
-                assert!(why.contains("file system"), "{unknown}: {why}");
+                assert!(why.contains(reason), "{n}: {why}");
                 assert_eq!(names_in(&places.state), ["claude-settings.lock"]);
             }
             assert!(scratch.remove().complete());

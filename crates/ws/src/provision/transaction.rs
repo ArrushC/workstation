@@ -262,6 +262,8 @@ impl fmt::Display for Failure {
 pub trait Steps {
     fn pause(&self);
     fn at(&self, name: &str, stage: Option<Stage>);
+    /// It has looked at everything that is asked before the lock, and takes that next.
+    fn comes_to_the_lock(&self) {}
 }
 
 struct Nobody;
@@ -381,6 +383,7 @@ impl<'a> Run<'a> {
         }
         #[cfg(unix)]
         super::folder::is_understood(&places.state)?;
+        steps.comes_to_the_lock();
         let locked = lock::take(&places.state)?;
         #[cfg(unix)]
         super::folder::is_understood(locked.state())?;
