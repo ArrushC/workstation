@@ -1,0 +1,402 @@
+name: investigate-registry-gap
+# Never merged: this file and investigate/registry-gap/ exist on the branch
+# investigate/registry-gap alone. What is run here, how it is compared and what each result means
+# was fixed beforehand: investigate/registry-gap/design.md.
+#
+# build: the four programs, by one compiler, and their manifest. pilot: every control, every
+# injected case and one row of runs, on one runner. repeated: the matrix, forty runners. injected:
+# the injected cases, twice for each version. The last two wait for the word `full` in
+# investigate/registry-gap/stage, and for the pilot.
+#
+# A program knows the path it was built at, so every job has the four trees at the same paths, made
+# ready by the same script, and compares each program with the manifest before it starts one.
+on:
+  push:
+    branches:
+      - investigate/registry-gap
+
+permissions:
+  contents: read
+
+concurrency:
+  group: investigate-registry-gap
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_NET_RETRY: '5'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      stage: ${{ steps.stage.outputs.stage }}
+    steps:
+      # The patch, the scripts and the sources byte for byte as they were committed (Git for
+      # Windows would write CRLF, and its bash does not run such a script).
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: kit
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: e2d75b67895f964b0c58ce52ab12a7d099749102
+          path: trees/now
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: e2d75b67895f964b0c58ce52ab12a7d099749102
+          path: trees/now-raw
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: d9348ab144532484695a46a911ee9ff29d48eb6d
+          path: trees/old
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: d9348ab144532484695a46a911ee9ff29d48eb6d
+          path: trees/old-raw
+          persist-credentials: false
+      - name: The stage
+        id: stage
+        shell: bash
+        run: |
+          stage="$(tr -d '[:space:]' <kit/investigate/registry-gap/stage)"
+          case "$stage" in
+          pilot | full) ;;
+          *)
+            echo "::error::investigate/registry-gap/stage says neither pilot nor full"
+            exit 1
+            ;;
+          esac
+          echo "stage=$stage" | tee -a "$GITHUB_OUTPUT"
+      - name: The interpreter, by its absolute path
+        shell: bash
+        run: |
+          python="$(python -c 'import sys; print(sys.executable)' | tr -d '\r')"
+          python="$(cygpath -m "$python")"
+          case "$python" in
+          [A-Za-z]:/*) ;;
+          *)
+            echo "::error::no absolute path: $python"
+            exit 1
+            ;;
+          esac
+          "$python" -I -B -c 'import sys; print(sys.version)'
+          {
+            echo "GAP_PYTHON=$python"
+            echo "GAP_ROOT=$(cygpath -m "$GITHUB_WORKSPACE")"
+          } | tee -a "$GITHUB_ENV"
+      - name: Both versions made ready, by the same steps
+        shell: bash
+        run: |
+          bash kit/investigate/registry-gap/prepare.sh "$GAP_ROOT/trees/now" "$GAP_ROOT/trees/now-raw" \
+            "$GAP_ROOT/trees/old" "$GAP_ROOT/trees/old-raw" "$GAP_ROOT/prepared.tsv"
+      # rust-toolchain.toml is the pin, and is the same in both versions.
+      - name: The pinned Rust toolchain
+        shell: bash
+        run: |
+          mkdir built
+          cmp trees/now/rust-toolchain.toml trees/old/rust-toolchain.toml
+          for version in now now-raw old old-raw; do
+            (cd "trees/$version" && rustup toolchain install && rustc -vV >"$GAP_ROOT/built/rustc-$version.txt")
+            cmp built/rustc-now.txt "built/rustc-$version.txt"
+          done
+          cat built/rustc-now.txt
+      - name: The four programs
+        shell: bash
+        run: |
+          for version in now now-raw old old-raw; do
+            case "$version" in
+            *-raw) test=registry_lock ;;
+            *) test=registry_gap ;;
+            esac
+            echo "== $version: $test"
+            (cd "trees/$version" &&
+              cargo test -p ws --test "$test" --locked --no-run --message-format=json) >"built/$version.json"
+          done
+      - name: The manifest
+        shell: bash
+        run: |
+          kit="$GAP_ROOT/kit/investigate/registry-gap"
+          "$GAP_PYTHON" -I -B "$kit/manifest.py" write "$GAP_ROOT/built/manifest.json" \
+            --prepared "$GAP_ROOT/prepared.tsv" --rustc "$GAP_ROOT/built/rustc-now.txt" \
+            --patch "$kit/recording.patch" \
+            --built "now=$GAP_ROOT/built/now.json" --built "now-raw=$GAP_ROOT/built/now-raw.json" \
+            --built "old=$GAP_ROOT/built/old.json" --built "old-raw=$GAP_ROOT/built/old-raw.json"
+          "$GAP_PYTHON" -I -B "$kit/manifest.py" check "$GAP_ROOT/built/manifest.json" \
+            --prepared "$GAP_ROOT/prepared.tsv" --patch "$kit/recording.patch" \
+            --table "$GAP_ROOT/built/programs.tsv"
+      # Each program under bundle/ at the path that it has under the workspace.
+      - name: The programs, packed by their paths
+        shell: bash
+        run: |
+          mkdir bundle
+          cp built/manifest.json bundle/manifest.json
+          while IFS=$'\t' read -r version role path cwd; do
+            path="$(cygpath -m "$path")"
+            relative="${path#"$GAP_ROOT/"}"
+            if [ "$relative" = "$path" ]; then
+              echo "::error::$version's $role is not in the workspace: $path (of $cwd)"
+              exit 1
+            fi
+            mkdir -p "bundle/$(dirname "$relative")"
+            cp "$path" "bundle/$relative"
+          done <built/programs.tsv
+          find bundle -type f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: gap-programs
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: gap-build
+          path: |
+            built/
+            prepared.tsv
+          if-no-files-found: warn
+          retention-days: 7
+
+  pilot:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: kit
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: e2d75b67895f964b0c58ce52ab12a7d099749102
+          path: trees/now
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: e2d75b67895f964b0c58ce52ab12a7d099749102
+          path: trees/now-raw
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: d9348ab144532484695a46a911ee9ff29d48eb6d
+          path: trees/old
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: d9348ab144532484695a46a911ee9ff29d48eb6d
+          path: trees/old-raw
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gap-programs
+          path: bundle
+      - name: The interpreter, by its absolute path
+        shell: bash
+        run: |
+          python="$(python -c 'import sys; print(sys.executable)' | tr -d '\r')"
+          python="$(cygpath -m "$python")"
+          case "$python" in
+          [A-Za-z]:/*) ;;
+          *)
+            echo "::error::no absolute path: $python"
+            exit 1
+            ;;
+          esac
+          "$python" -I -B -c 'import sys; print(sys.version)'
+          {
+            echo "GAP_PYTHON=$python"
+            echo "GAP_ROOT=$(cygpath -m "$GITHUB_WORKSPACE")"
+          } | tee -a "$GITHUB_ENV"
+      - name: The trees and the programs, as they were built
+        shell: bash
+        run: |
+          bash kit/investigate/registry-gap/prepare.sh "$GAP_ROOT/trees/now" "$GAP_ROOT/trees/now-raw" \
+            "$GAP_ROOT/trees/old" "$GAP_ROOT/trees/old-raw" "$GAP_ROOT/prepared.tsv"
+          cp -r bundle/trees/. trees/
+      - name: Every control, every injected case, and one row
+        shell: bash
+        run: |
+          GAP_MANIFEST="$GAP_ROOT/bundle/manifest.json" GAP_PREPARED="$GAP_ROOT/prepared.tsv" \
+            GAP_OUT="$GAP_ROOT/out" bash kit/investigate/registry-gap/run.sh pilot
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: gap-pilot
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Experiments A and B: forty runners, six runs on each, in the order of design.md's table.
+  repeated:
+    needs: [build, pilot]
+    if: ${{ needs.build.outputs.stage == 'full' }}
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+    steps:
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: kit
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: e2d75b67895f964b0c58ce52ab12a7d099749102
+          path: trees/now
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: e2d75b67895f964b0c58ce52ab12a7d099749102
+          path: trees/now-raw
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: d9348ab144532484695a46a911ee9ff29d48eb6d
+          path: trees/old
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: d9348ab144532484695a46a911ee9ff29d48eb6d
+          path: trees/old-raw
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gap-programs
+          path: bundle
+      - name: The interpreter, by its absolute path
+        shell: bash
+        run: |
+          python="$(python -c 'import sys; print(sys.executable)' | tr -d '\r')"
+          python="$(cygpath -m "$python")"
+          case "$python" in
+          [A-Za-z]:/*) ;;
+          *)
+            echo "::error::no absolute path: $python"
+            exit 1
+            ;;
+          esac
+          "$python" -I -B -c 'import sys; print(sys.version)'
+          {
+            echo "GAP_PYTHON=$python"
+            echo "GAP_ROOT=$(cygpath -m "$GITHUB_WORKSPACE")"
+          } | tee -a "$GITHUB_ENV"
+      - name: The trees and the programs, as they were built
+        shell: bash
+        run: |
+          bash kit/investigate/registry-gap/prepare.sh "$GAP_ROOT/trees/now" "$GAP_ROOT/trees/now-raw" \
+            "$GAP_ROOT/trees/old" "$GAP_ROOT/trees/old-raw" "$GAP_ROOT/prepared.tsv"
+          cp -r bundle/trees/. trees/
+      - name: One runner's row
+        shell: bash
+        env:
+          RUNNER_NUMBER: ${{ matrix.runner }}
+        run: |
+          GAP_MANIFEST="$GAP_ROOT/bundle/manifest.json" GAP_PREPARED="$GAP_ROOT/prepared.tsv" \
+            GAP_OUT="$GAP_ROOT/out" bash kit/investigate/registry-gap/run.sh repeated "$RUNNER_NUMBER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: gap-repeated-${{ matrix.runner }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Experiment E: every case twice for each version. Nothing natural is in here.
+  injected:
+    needs: [build, pilot]
+    if: ${{ needs.build.outputs.stage == 'full' }}
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: kit
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: e2d75b67895f964b0c58ce52ab12a7d099749102
+          path: trees/now
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: e2d75b67895f964b0c58ce52ab12a7d099749102
+          path: trees/now-raw
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: d9348ab144532484695a46a911ee9ff29d48eb6d
+          path: trees/old
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: d9348ab144532484695a46a911ee9ff29d48eb6d
+          path: trees/old-raw
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gap-programs
+          path: bundle
+      - name: The interpreter, by its absolute path
+        shell: bash
+        run: |
+          python="$(python -c 'import sys; print(sys.executable)' | tr -d '\r')"
+          python="$(cygpath -m "$python")"
+          case "$python" in
+          [A-Za-z]:/*) ;;
+          *)
+            echo "::error::no absolute path: $python"
+            exit 1
+            ;;
+          esac
+          "$python" -I -B -c 'import sys; print(sys.version)'
+          {
+            echo "GAP_PYTHON=$python"
+            echo "GAP_ROOT=$(cygpath -m "$GITHUB_WORKSPACE")"
+          } | tee -a "$GITHUB_ENV"
+      - name: The trees and the programs, as they were built
+        shell: bash
+        run: |
+          bash kit/investigate/registry-gap/prepare.sh "$GAP_ROOT/trees/now" "$GAP_ROOT/trees/now-raw" \
+            "$GAP_ROOT/trees/old" "$GAP_ROOT/trees/old-raw" "$GAP_ROOT/prepared.tsv"
+          cp -r bundle/trees/. trees/
+      - name: The injected cases, twice
+        shell: bash
+        run: |
+          GAP_MANIFEST="$GAP_ROOT/bundle/manifest.json" GAP_PREPARED="$GAP_ROOT/prepared.tsv" \
+            GAP_OUT="$GAP_ROOT/out" bash kit/investigate/registry-gap/run.sh injected
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: gap-injected
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7

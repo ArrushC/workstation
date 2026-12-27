@@ -1,0 +1,384 @@
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -164,8 +164,13 @@
+         }
+     });
+     if !matches!(result, Ok(true)) {
+-        let _ = std::fs::remove_file(&tmp);
++        let removed = std::fs::remove_file(&tmp);
++        #[cfg(debug_assertions)]
++        recording::removed(&tmp, path, result.is_err(), &removed);
++        let _ = removed;
+     }
++    #[cfg(debug_assertions)]
++    recording::append();
+     result
+ }
+ 
+@@ -204,12 +209,19 @@
+ /// "access denied" or "sharing violation": those two, and only those, are retried for at
+ /// most a second.
+ fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
++    // (investigate/registry-gap: in a debug build each attempt goes through the recorder.)
++    #[cfg(not(debug_assertions))]
++    use std::fs::rename;
++    #[cfg(debug_assertions)]
++    let mut watch = recording::Watch::new();
++    #[cfg(debug_assertions)]
++    let mut rename = |from: &Path, to: &Path| watch.attempt(from, to);
+     #[cfg(windows)]
+     {
+         let started = std::time::Instant::now();
+         let mut wait = std::time::Duration::from_millis(10);
+         loop {
+-            match std::fs::rename(from, to) {
++            match rename(from, to) {
+                 Ok(()) => return Ok(()),
+                 Err(error) => {
+                     let held = matches!(error.raw_os_error(), Some(5) | Some(32));
+@@ -222,8 +234,344 @@
+             }
+         }
+     }
++    #[cfg(all(debug_assertions, not(windows)))]
++    if recording::asked_for(to) {
++        return recording::as_on_windows(&mut rename, from, to);
++    }
++    #[cfg(not(windows))]
++    rename(from, to)
++}
++
++/// investigate/registry-gap, never merged: a recorder of what `rename_over` and
++/// `atomic_write_if` do, and attempts that are made to fail when that is asked for. Debug
++/// builds only.
++///
++/// **The recorder.** The start and the end of each attempt; of one that failed its raw error
++/// and, right after it, whether each of the two names is there; and that a temporary file was
++/// removed. It is kept in memory. A process with `WS_GAP_RECORD` (a directory) appends it, at
++/// the end of each `atomic_write_if`, to a file of its own there; any other asks for it
++/// (`taken`). One JSON object a line. Times are the system's clock, in nanoseconds since 1970.
++///
++/// **The injection** is asked for by `WS_GAP_INJECT` in one process's environment
++/// (`Injection`). It does nothing unless the target of the rename is exactly the path named
++/// there. Every line of a process that was asked for one begins with `INJECTED`.
++#[cfg(debug_assertions)]
++pub mod recording {
++    use std::io::{self, Write};
++    use std::path::{Path, PathBuf};
++    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
++    use std::sync::{Mutex, OnceLock, PoisonError};
++    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++    use serde_json::{Value, json};
++
++    /// In the bytes of every program that has this recorder, and of no other.
++    pub const MARKER: &str = "ws-registry-gap: this program has the recorder";
++    /// The directory that a process appends its record in.
++    pub const RECORD: &str = "WS_GAP_RECORD";
++    /// What is to fail, in this one process: `<attempts>|<takes>|<answer>|<target>`.
++    pub const INJECT: &str = "WS_GAP_INJECT";
++    /// What an attempt that is made to fail returns: "access denied" on Windows.
++    pub const ERROR: i32 = 5;
++
++    /// How long an injection waits for the reader's answer, at most.
++    const ANSWER: Duration = Duration::from_secs(20);
++    /// How long a name that is to be taken away is tried for (something can hold the file).
++    const TAKING: Duration = Duration::from_millis(500);
++
++    static KEPT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
++    /// How many renames this process has begun: each has a number, and attempts of its own.
++    static RENAMES: AtomicU64 = AtomicU64::new(0);
++    static SAID_WHO: AtomicBool = AtomicBool::new(false);
++
++    /// The system's clock, in nanoseconds since 1970.
++    pub fn now() -> u64 {
++        SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .map_or(0, |since| since.as_nanos() as u64)
++    }
++
++    /// What `WS_GAP_INJECT` asks for.
++    struct Injection {
++        /// So many attempts fail (`every`: all of them), in this process.
++        fails: u32,
++        /// Whether the first of them takes the target's name away (`yes` or `no`).
++        takes: bool,
++        /// A file: once the name was taken away, the first attempt that is not to fail waits
++        /// until it is there. Empty: nothing is waited for.
++        answer: Option<PathBuf>,
++        /// The one target that this is for, exactly.
++        target: PathBuf,
++        failed: AtomicU32,
++        waited: AtomicBool,
++    }
++
++    impl Injection {
++        /// Something that cannot be read ends the process: it is never taken for "nothing".
++        fn read(text: &str) -> Injection {
++            let parts: Vec<&str> = text.splitn(4, '|').collect();
++            let [fails, takes, answer, target] = parts[..] else {
++                panic!("{INJECT} has not four parts: {text}");
++            };
++            let target = PathBuf::from(target);
++            assert!(target.is_absolute(), "{INJECT}: no absolute path: {text}");
++            Injection {
++                fails: match fails {
++                    "every" => u32::MAX,
++                    number => number
++                        .parse()
++                        .unwrap_or_else(|_| panic!("{INJECT}: no number: {text}")),
++                },
++                takes: match takes {
++                    "yes" => true,
++                    "no" => false,
++                    _ => panic!("{INJECT}: neither yes nor no: {text}"),
++                },
++                answer: (!answer.is_empty()).then(|| PathBuf::from(answer)),
++                target,
++                failed: AtomicU32::new(0),
++                waited: AtomicBool::new(false),
++            }
++        }
++
++        /// Whether this is for `to`: the same text, not only the same place.
++        fn is_for(&self, to: &Path) -> bool {
++            self.target.as_os_str() == to.as_os_str()
++        }
++
++        /// The number of the failure that is due now, from 1.
++        fn next(&self) -> Option<u32> {
++            let number = self.failed.load(Ordering::SeqCst) + 1;
++            if number > self.fails {
++                return None;
++            }
++            self.failed.store(number, Ordering::SeqCst);
++            Some(number)
++        }
++
++        /// Wait once for the reader's answer, if there is one to wait for.
++        fn wait(&self) -> Option<Value> {
++            let answer = self.answer.as_deref().filter(|_| self.takes)?;
++            if self.waited.swap(true, Ordering::SeqCst) {
++                return None;
++            }
++            let (start, began) = (now(), Instant::now());
++            while !answer.exists() && began.elapsed() < ANSWER {
++                std::thread::sleep(Duration::from_millis(1));
++            }
++            Some(json!({"start": start, "end": now(), "answered": answer.exists()}))
++        }
++    }
++
++    /// The injection that this process was asked for, read once.
++    fn injection() -> Option<&'static Injection> {
++        static ASKED: OnceLock<Option<Injection>> = OnceLock::new();
++        ASKED
++            .get_or_init(|| {
++                let text = std::env::var_os(INJECT)?;
++                let text = text.to_str().unwrap_or_else(|| panic!("{INJECT}: no text"));
++                Some(Injection::read(text))
++            })
++            .as_ref()
++    }
++
++    /// Whether an injection is asked for that is for exactly `to` (elsewhere than on Windows, where
++    /// the loop is there anyway).
+     #[cfg(not(windows))]
+-    std::fs::rename(from, to)
++    pub(super) fn asked_for(to: &Path) -> bool {
++        injection().is_some_and(|asked| asked.is_for(to))
++    }
++
++    fn keep(entry: Value) {
++        KEPT.lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .push(entry);
++    }
++
++    /// Whether a name is there, or the raw error of the look.
++    fn look(path: &Path) -> Value {
++        match std::fs::symlink_metadata(path) {
++            Ok(_) => json!(true),
++            Err(error) if error.kind() == io::ErrorKind::NotFound => json!(false),
++            Err(error) => json!({"error": error.raw_os_error()}),
++        }
++    }
++
++    /// Take the name `to` away, as a replacing rename would that got no further. Something can
++    /// hold the file for a moment: it is tried again for a short time, and each error is kept.
++    fn take_away(to: &Path) -> Value {
++        let (began, mut errors) = (Instant::now(), Vec::new());
++        loop {
++            match std::fs::remove_file(to) {
++                Ok(()) => return json!({"removed": true, "errors": errors}),
++                Err(error) => {
++                    errors.push(error.raw_os_error());
++                    if began.elapsed() >= TAKING {
++                        return json!({"removed": false, "errors": errors});
++                    }
++                    std::thread::sleep(Duration::from_millis(10));
++                }
++            }
++        }
++    }
++
++    /// One rename's attempts.
++    pub(super) struct Watch {
++        rename: u64,
++        attempt: u32,
++    }
++
++    impl Watch {
++        pub(super) fn new() -> Watch {
++            // (Read before the rename's own time begins to run.)
++            let _ = injection();
++            Watch {
++                rename: RENAMES.fetch_add(1, Ordering::SeqCst) + 1,
++                attempt: 0,
++            }
++        }
++
++        /// `std::fs::rename`, with its start and its end; or a failure, when one is due.
++        pub(super) fn attempt(&mut self, from: &Path, to: &Path) -> io::Result<()> {
++            self.attempt += 1;
++            let asked = injection().filter(|asked| asked.is_for(to));
++            let due = asked.and_then(Injection::next);
++            let waited = asked.filter(|_| due.is_none()).and_then(Injection::wait);
++            let mut taken = None;
++            let start = now();
++            let result = match due {
++                None => std::fs::rename(from, to),
++                Some(number) => {
++                    if number == 1 && asked.is_some_and(|asked| asked.takes) {
++                        taken = Some(take_away(to));
++                    }
++                    Err(io::Error::from_raw_os_error(ERROR))
++                }
++            };
++            let end = now();
++            // Right after it, before anything else: where the two names are now.
++            let left = result.is_err().then(|| (look(from), look(to), now()));
++            let mut entry = json!({
++                "what": "attempt",
++                "rename": self.rename,
++                "attempt": self.attempt,
++                "from": from.file_name().unwrap_or_default().to_string_lossy(),
++                "to": to.to_string_lossy(),
++                "start": start,
++                "end": end,
++                "ok": result.is_ok(),
++            });
++            if let Err(error) = &result {
++                entry["error"] = json!(error.raw_os_error());
++                entry["said"] = json!(error.to_string());
++            }
++            if let Some((from_there, to_there, looked)) = left {
++                entry["from_there"] = from_there;
++                entry["to_there"] = to_there;
++                entry["looked"] = json!(looked);
++            }
++            if let Some(number) = due {
++                entry["injected"] = json!(number);
++            }
++            if let Some(taken) = taken {
++                entry["taken_away"] = taken;
++            }
++            if let Some(waited) = waited {
++                entry["waited_for_the_reader"] = waited;
++            }
++            keep(entry);
++            result
++        }
++    }
++
++    /// The loop that `rename_over` has on Windows, for a system on which it is one rename:
++    /// only for a rename that an injection is asked for.
++    #[cfg(not(windows))]
++    pub(super) fn as_on_windows(
++        rename: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
++        from: &Path,
++        to: &Path,
++    ) -> io::Result<()> {
++        let started = Instant::now();
++        let mut wait = Duration::from_millis(10);
++        loop {
++            match rename(from, to) {
++                Ok(()) => return Ok(()),
++                Err(error) => {
++                    let held = matches!(error.raw_os_error(), Some(5) | Some(32));
++                    if !held || started.elapsed() >= Duration::from_secs(1) {
++                        return Err(error);
++                    }
++                    std::thread::sleep(wait);
++                    wait = (wait * 2).min(Duration::from_millis(100));
++                }
++            }
++        }
++    }
++
++    /// The temporary file `tmp` of a write to `path` was removed: after an error, or because
++    /// the file had changed and was not replaced.
++    pub(super) fn removed(tmp: &Path, path: &Path, failed: bool, result: &io::Result<()>) {
++        keep(json!({
++            "what": "removed",
++            "temporary": tmp.file_name().unwrap_or_default().to_string_lossy(),
++            "of": path.to_string_lossy(),
++            "after_an_error": failed,
++            "removed": result.is_ok(),
++            "error": result.as_ref().err().map(io::Error::raw_os_error),
++            "at": now(),
++        }));
++    }
++
++    /// What this process has recorded since it was last asked, a line each. The first time a
++    /// line that says who this is comes before it, and whether something was made to fail.
++    pub fn taken() -> Vec<String> {
++        let kept = std::mem::take(&mut *KEPT.lock().unwrap_or_else(PoisonError::into_inner));
++        let mut lines = Vec::with_capacity(kept.len() + 1);
++        let asked = injection();
++        if !SAID_WHO.swap(true, Ordering::SeqCst) {
++            lines.push(json!({
++                "what": "writer",
++                "recorder": MARKER,
++                "injection": asked.map(|asked| json!({
++                    "fails": if asked.fails == u32::MAX { json!("every") } else { json!(asked.fails) },
++                    "takes": asked.takes,
++                    "answer": asked.answer.as_ref().map(|answer| answer.to_string_lossy()),
++                    "target": asked.target.to_string_lossy(),
++                })),
++            }));
++        }
++        lines.extend(kept);
++        lines
++            .into_iter()
++            .map(|mut line| {
++                line["pid"] = json!(std::process::id());
++                let begins = if asked.is_some() { "INJECTED " } else { "" };
++                format!("{begins}{line}")
++            })
++            .collect()
++    }
++
++    /// Append what was recorded to this process's own file, where it has one. (A record that
++    /// cannot be written is missed by the test, which counts them.)
++    pub(super) fn append() {
++        let Some(dir) = std::env::var_os(RECORD).filter(|dir| !dir.is_empty()) else {
++            return;
++        };
++        let file = PathBuf::from(dir).join(format!("ws-{}.txt", std::process::id()));
++        let lines = taken();
++        if lines.is_empty() {
++            return;
++        }
++        let text = lines.join("\n") + "\n";
++        if let Ok(mut file) = std::fs::OpenOptions::new()
++            .create(true)
++            .append(true)
++            .open(file)
++        {
++            let _ = file.write_all(text.as_bytes());
++        }
++    }
+ }
+ 
+ /// `path` as a directory only its owner can enter (0700): created so, or tightened. Missing
