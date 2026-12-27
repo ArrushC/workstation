@@ -5,7 +5,7 @@
 //! | Status | |
 //! |---|---|
 //! | 0 | Merged, or there was nothing to do, and nothing that `ws` sees stops the guard hooks |
-//! | 1 | Not merged |
+//! | 1 | Not merged; or the merge failed once the settings were replaced, or may have been, which is said |
 //! | 2 | Other words than these |
 //! | 3 | Merged, but something stops the guard hooks, or may (also where 4 is said too) |
 //! | 4 | Merged but for the permission rules, or the decision was not carried out |
@@ -13,13 +13,15 @@
 //! That a merge worked is never said to mean that the hooks run: `guards` says why.
 
 use std::ffi::OsString;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use super::guards::guards;
-use super::outcome::{REVIEW, quoted};
-use super::rules::{self, Decision, LISTS, List, Unclear};
+use super::outcome::{IN_SHELL, REVIEW, quoted};
+use super::rules::{self, Decision, LISTS, List, Rule, Unclear};
 use super::transaction::{Answer, Began, Compared, Merged, Places, compare, run};
+use crate::core::json::Json;
 use crate::core::paths;
 
 const USAGE: &str = "usage: ws claude-settings [--compare | --keep-rules <state> | \
@@ -83,7 +85,18 @@ pub fn main(asked: &Asked) -> ExitCode {
 }
 
 fn tell(line: &str) {
-    eprintln!("ws: {line}");
+    let _ = writeln!(io::stderr(), "ws: {line}");
+}
+
+/// What was done is done, whoever reads of it: that the output is closed (`head`) is no failure.
+/// What cannot be written for another reason is told.
+fn say(line: &str) {
+    match writeln!(io::stdout(), "{line}") {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
+            tell(&format!("the output cannot be written ({error}): {line}"));
+        }
+        _ => {}
+    }
 }
 
 /// What a merge or a decision came to, and the exit status.
@@ -98,7 +111,10 @@ fn say_merged(places: &Places, merged: &Merged, answer: &Option<Answer>) -> u8 {
                 format!("merged. {changed} of the values in it are others now, or gone")
             }
         };
-        println!("{shown}: {changed}{}", said_of_lists(&merged.lists));
+        say(&format!(
+            "{shown}: {changed}{}",
+            said_of_lists(&merged.lists)
+        ));
     }
     let was_there: usize = merged.lists.iter().map(|list| list.there.len()).sum();
     let begun = match merged.began {
@@ -117,57 +133,67 @@ fn say_merged(places: &Places, merged: &Merged, answer: &Option<Answer>) -> u8 {
     };
     let is_adoption = matches!(answer, Some(answer) if answer.decision == Decision::Adopt);
     if let Some(begun) = begun.as_ref().filter(|_| !is_adoption) {
-        println!(
+        say(&format!(
             "{begun}. {was_there} of the repository's rules were in the settings before it, and \
              count as nobody's"
-        );
+        ));
     }
     if let Some(copy) = merged.copy.as_ref().filter(|_| merged.written) {
-        println!(
-            "What it was is in {}. To go back to that, close Claude Code and run `{}`",
+        say(&format!(
+            "What it was is in {}. To go back to that, close Claude Code and run{IN_SHELL} `{}`",
             copy.display(),
             put_back(copy, &file)
-        );
+        ));
     }
     if !is_adoption && (begun.is_some() || merged.written && merged.copy.is_some()) {
-        println!(
+        say(&format!(
             "Permission rules that the repository has dropped can have stayed, or come back with \
              an old file, and ws does not know them: {REVIEW}"
-        );
+        ));
     }
     match (merged.applied, is_adoption) {
-        (Some(true), true) => println!(
+        (Some(true), true) => say(&format!(
             "Recorded: the repository's rules that are in {shown} count as ws's from now on. \
              Nothing in the settings was changed"
-        ),
-        (Some(true), false) => println!("What you decided about the permission rules is done"),
+        )),
+        (Some(true), false) => say("What you decided about the permission rules is done"),
         _ => {}
     }
     if merged.behind {
-        println!("An ordinary `ws claude-settings` has something to do");
+        say("An ordinary `ws claude-settings` has something to do");
     }
     merged.notes.iter().for_each(|note| tell(note));
-    let waits = merged.lists.iter().any(|list| list.waits.is_some());
+    let is_object = matches!(
+        merged.value.get("permissions"),
+        None | Some(Json::Object(_))
+    );
+    let waits = !is_object || merged.lists.iter().any(|list| list.waits.is_some());
+    let is_open = |list: &List| matches!(list.waits, Some(Unclear::Rules(_)));
+    let is_open = merged.lists.iter().any(is_open);
     if merged.applied == Some(false) {
         tell(&match &merged.state {
-            None => "what you decided was not done, or is not recorded: there is no record that \
-                     it could be about"
+            None => "what you decided was not done, or may not be recorded: a decision is about \
+                     the settings and the record of them that a merge leaves, and ws does not \
+                     have those two now"
                 .to_owned(),
-            Some(state) if !waits && !is_adoption => format!(
-                "nothing waits for a decision now. What you decided was about other rules, or a \
-                 run before this one has carried it out. The state is {state}"
+            Some(state) if !is_open && !is_adoption => format!(
+                "nothing waits for a decision now: there was no rule to keep or to remove, or a \
+                 run before this one has done it. The state is {state}"
             ),
             Some(state) => format!(
-                "what you decided was not done: the rules, or what ws knows of them, are not \
-                 those that it was about. The state is {state} now"
+                "what you decided was not done by this run: the rules, or what ws knows of them, \
+                 are not those that it was about (or not any more: a run before this one can have \
+                 done it). The state is {state} now"
             ),
         });
     }
     if let Err(why) = &merged.question {
-        tell(&format!("there is no file with what is asked: {why}"));
+        tell(&format!(
+            "what is asked was not written to its file, and one that is there can be older: {why}"
+        ));
     }
     if waits {
-        ask(merged, &file);
+        ask(merged, &file, is_object);
     }
     let stopped = guards(&places.home, &merged.value, &merged.enforced);
     for why in &stopped {
@@ -207,7 +233,18 @@ fn said_of_lists(lists: &[List; 3]) -> String {
 }
 
 /// Which lists wait, for what, and the ways out.
-fn ask(merged: &Merged, file: &Path) {
+fn ask(merged: &Merged, file: &Path, is_object: bool) {
+    let misshapen = |what: &str, why: &str| {
+        tell(&format!(
+            "`{what}` waits as it is: it is not {why}. Put that right in {}. What is in it then \
+             can be asked about, also rules that ws has put there",
+            file.display()
+        ));
+    };
+    if !is_object {
+        let why = "an object, and nothing that the repository has for it was put in";
+        misshapen("permissions", why);
+    }
     let mut unclear = 0;
     for (name, list) in LISTS.iter().zip(&merged.lists) {
         match &list.waits {
@@ -219,12 +256,10 @@ fn ask(merged: &Merged, file: &Path) {
                     rules.len()
                 ));
             }
-            Some(Unclear::NotAList) => tell(&format!(
-                "`permissions.{name}` waits as it is: it is not a list of texts. Put that right \
-                 in {}. What is in it then can be asked about, also rules that ws has put there",
-                file.display()
-            )),
-            None => {}
+            Some(Unclear::NotAList) if is_object => {
+                misshapen(&format!("permissions.{name}"), "a list of texts");
+            }
+            _ => {}
         }
     }
     if let (Some(state), true) = (&merged.state, unclear > 0) {
@@ -242,18 +277,39 @@ fn ask(merged: &Merged, file: &Path) {
     }
 }
 
+/// Each rule at its first place.
+fn once(rules: &[Rule]) -> Vec<&Rule> {
+    let is_first = |(n, rule): &(usize, &Rule)| !rules[..*n].contains(rule);
+    let first = rules.iter().enumerate().filter(is_first);
+    first.map(|(_, rule)| rule).collect()
+}
+
 /// What `--compare` says, and its status. (The guards are no part of it.)
 fn say_compared(compared: &Compared) -> u8 {
     let live = rules::lists(compared.live.get("permissions"));
     for (n, list) in compared.lists.iter().enumerate() {
-        let (named, there) = (compared.repo[n].as_deref(), rules::texts(live[n]));
+        let (name, named) = (LISTS[n], compared.repo[n].as_deref());
         if named.is_none() && live[n].is_none() {
             continue;
         }
-        let (name, named) = (LISTS[n], named.unwrap_or_default());
-        let has = there.as_deref().unwrap_or_default();
+        let Some(has) = rules::texts(live[n]) else {
+            say(&format!(
+                "permissions.{name}: what the settings have is not a list of texts, and stays"
+            ));
+            continue;
+        };
+        if list.rules.is_none() && list.waits.is_none() {
+            say(&format!(
+                "permissions.{name}: the repository names none, and a merge leaves the {} that \
+                 the settings have",
+                has.len()
+            ));
+            continue;
+        }
+        let named = once(named.unwrap_or_default());
         let ours: Vec<_> = named.iter().filter(|rule| has.contains(rule)).collect();
-        let theirs: Vec<_> = has.iter().filter(|rule| named.contains(rule)).collect();
+        let theirs = once(&has);
+        let theirs: Vec<_> = theirs.iter().filter(|rule| named.contains(rule)).collect();
         let (both, before) = (ours.len(), list.there.len());
         let order = if ours == theirs {
             "the same"
@@ -261,51 +317,48 @@ fn say_compared(compared: &Compared) -> u8 {
             "another"
         };
         let then = match &list.waits {
-            Some(Unclear::NotAList) => "it is not a list of texts, and waits".to_owned(),
             Some(Unclear::Rules(rules)) => format!(
                 "{} can be yours or ones that the repository has dropped, and the list waits",
                 rules.len()
             ),
-            None => format!(
+            _ => format!(
                 "a merge adds {}, removes {}, and keeps {} of your own",
                 list.added, list.removed, list.kept
             ),
         };
-        println!(
+        say(&format!(
             "permissions.{name}: the repository names {}, the settings have {}. {both} are in \
              both, in {order} order: {} known to be from ws, {before} that were there before. \
              Then: {then}",
             named.len(),
             has.len(),
             both - before
-        );
+        ));
     }
-    println!(
-        "{}",
-        match compared.began {
-            Began::Recorded => "ws has a record of whose rule is whose".to_owned(),
-            Began::Unfinished => "The first merge with the record did not come to its end".into(),
-            Began::First => "There was no merge here yet: the next one is the first".into(),
-            Began::Recovered(why) => {
-                format!("The record of whose rule is whose is {why}: the next merge begins one")
-            }
+    say(&match compared.began {
+        Began::Recorded => "ws has a record of whose rule is whose".to_owned(),
+        Began::Unfinished => "The first merge with the record did not come to its end".into(),
+        Began::First => "There was no merge here yet: the next one is the first".into(),
+        Began::Recovered(why) => {
+            format!("The record of whose rule is whose is {why}: the next merge begins one")
         }
-    );
+    });
     if let Some(state) = &compared.state {
         let question = compared.question.display();
-        match compared.is_current {
-            true => println!("The state is {state}. What is asked is in {question}"),
-            false => println!(
-                "The state is {state}. {question} is not about that: `ws claude-settings` writes it"
+        say(&match compared.is_current {
+            true => format!("The state is {state}. What is asked is in {question}"),
+            false => format!(
+                "The state is {state}. {question} is not about that, or cannot be read: `ws \
+                 claude-settings` writes it"
             ),
-        }
+        });
     }
     let has = if compared.behind {
         "something"
     } else {
         "nothing"
     };
-    println!("`ws claude-settings` has {has} to do");
+    say(&format!("`ws claude-settings` has {has} to do"));
     match compared.lists.iter().any(|list| list.waits.is_some()) {
         true => 4,
         false => 0,

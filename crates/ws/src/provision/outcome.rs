@@ -5,11 +5,14 @@
 use std::fmt;
 use std::path::Path;
 
-use super::folder::Extra;
+use super::folder::{Extra, SOMEONE_ELSES};
 use crate::core::json::Fault;
 
 /// Where a person reads what to look at once an old file may have come back.
 pub(super) const REVIEW: &str = "see \"After restoring settings\" in the README";
+
+/// Whose command one is that is printed: Nushell and cmd do not have those of PowerShell.
+pub(super) const IN_SHELL: &str = if cfg!(windows) { " in PowerShell" } else { "" };
 
 /// Why the settings were not merged.
 pub enum Why {
@@ -108,8 +111,9 @@ impl fmt::Display for Failure {
              old file: {REVIEW}"
         );
         let lost = |what: &str, look: &str| {
-            let what = format!("it has {what}, which a new file in its place would not have");
-            let look = format!("`{look}` shows it. What is to become of it is yours to decide");
+            let what = format!("it has {what}, which it would not keep");
+            let look =
+                format!("`{look}`{IN_SHELL} shows it. What is to become of it is yours to decide");
             (what, look)
         };
         let (why, then) = match &self.why {
@@ -130,16 +134,16 @@ impl fmt::Display for Failure {
             Why::SomeoneElses => (
                 "it belongs to another account".into(),
                 format!(
-                    "Look whose it is, and at what is in it, before anything else: `{}`",
+                    "Look whose it is, and at what is in it, before anything else: `{}`{IN_SHELL}",
                     match cfg!(windows) {
-                        true => format!("(Get-Acl {named}).Owner"),
+                        true => format!("(Get-Acl -LiteralPath {named}).Owner"),
                         false => format!("ls -l {named}"),
                     }
                 ),
             ),
             Why::Extra(Extra::Streams) => lost(
                 "a named data stream (a download has one, Zone.Identifier)",
-                &format!("Get-Item {named} -Stream *"),
+                &format!("Get-Item -LiteralPath {named} -Stream *"),
             ),
             Why::Extra(Extra::Label) => {
                 lost("an integrity label of its own", &format!("icacls {named}"))
@@ -157,7 +161,14 @@ impl fmt::Display for Failure {
             ),
             Why::Other(why) => (
                 format!("`ws claude-settings` stopped: {why}"),
-                String::new(),
+                match (why.ends_with(SOMEONE_ELSES), cfg!(windows)) {
+                    (false, _) => String::new(),
+                    (_, true) => {
+                        "Look whose it is before anything else: `Get-Acl` in PowerShell shows it"
+                            .into()
+                    }
+                    (_, false) => "Look whose it is before anything else: `ls -ld` shows it".into(),
+                },
             ),
         };
         let kept = self.copy.as_ref().map_or(String::new(), |copy| {
@@ -167,17 +178,21 @@ impl fmt::Display for Failure {
         let fate = match &self.settings {
             _ if self.is_comparison => "Nothing was changed".to_owned(),
             // (Their mode can have been corrected by then, which is a note of its own.)
-            Fate::AsTheyWere => "The contents of the settings are as they were: the enforced \
-                                 settings and the guard hooks were not updated"
+            Fate::AsTheyWere => "This run has left the contents of the settings as they were: \
+                                 the enforced settings and the guard hooks were not updated, and \
+                                 are in them only if they were before"
                 .to_owned(),
             Fate::Replaced => format!("The new settings were put in their place{kept}"),
             Fate::Gone(Some(new)) => format!(
                 "Nothing has the settings' name now. What they were to become is in {new}: \
-                 `{moves} {from} {named}` puts it there{kept}",
+                 `{moves} {from} {named}`{IN_SHELL} puts it there{kept}",
                 new = new.display(),
                 from = quoted(new),
                 // (They replace nothing. A plain `mv` does, but for PowerShell's.)
-                moves = if cfg!(windows) { "Move-Item" } else { "mv -n" },
+                moves = match cfg!(windows) {
+                    true => "Move-Item -LiteralPath",
+                    false => "mv -n",
+                },
             ),
             Fate::Gone(None) => format!("Nothing has the settings' name now{kept}"),
             Fate::Unknown => {

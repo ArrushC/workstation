@@ -528,8 +528,8 @@ impl<'a> Run<'a> {
         }))
     }
 
-    /// The record alone, and only if the decision is about what is there. Nothing here can write
-    /// to the settings.
+    /// The record alone, and only if the decision is about what is there. Nothing here writes to
+    /// the settings.
     fn adopt(
         &self,
         was: &Found,

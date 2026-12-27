@@ -18,8 +18,8 @@ use crate::core::json::{self, Json};
 pub const LISTS: [&str; 3] = ["allow", "ask", "deny"];
 
 /// One permission rule. It can hold a path, a host or a customer's name, so it has no `Debug` and
-/// no `Display`: a message with one in it does not compile. `text` is for the record and the
-/// question file.
+/// no `Display`: no message gets one by formatting what holds it. `text` is for the record and the
+/// question file, and nothing keeps its caller from putting it elsewhere.
 ///
 /// ```
 /// let _ = format!("{:?}", ws::provision::rules::Rule::new("x").text().len());
