@@ -7,7 +7,8 @@
 //!
 //! Every start goes through `Here::start`, which holds three things of all of them: nothing that
 //! is said has a rule or a value of the settings in it, no program is started, and a status of 0
-//! promises nothing of the hooks.
+//! promises nothing of the hooks. (Three do not: one beside a file that nobody may read, which
+//! asks for the same itself, and those with an output or an error stream of their own.)
 
 #[path = "support/metadata.rs"]
 mod metadata;
@@ -1039,7 +1040,35 @@ fn compare_takes_no_lock() {
     assert!(took.as_secs() < 8, "it waited: {took:?}");
     // (What `start` holds of the others.)
     assert!(!said.contains(PRIVATE), "a value is told: {said}");
-    assert!(!said.to_ascii_lowercase().contains("guard"), "{said}");
+    for promise in ["guard", "active", "protect"] {
+        assert!(!said.to_ascii_lowercase().contains(promise), "{said}");
+    }
+    let records = std::fs::read_dir(here.world.root.join("fake")).unwrap();
+    let mut names = records.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let call = names.find(|name| name.ends_with(".calls"));
+    assert_eq!(call, None, "it is started");
+}
+
+/// A record that is no file, or a link to one, is replaced by no merge. A comparison refuses it
+/// too, and does not say that the next merge begins a new one.
+#[test]
+fn a_record_that_is_no_file_is_refused_by_a_comparison_too() {
+    for is_link in [false, cfg!(unix)] {
+        let here = Here::merged("norecord");
+        let (record, aside) = (here.own("permissions.json"), here.world.root.join("aside"));
+        std::fs::rename(&record, &aside).unwrap();
+        if is_link {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&aside, &record).unwrap();
+        } else {
+            std::fs::create_dir(&record).unwrap();
+        }
+        for words in [&["--compare"][..], &[]] {
+            let said = here.is(1, words);
+            line(&said, &["permissions.json", "is"]);
+            assert!(!said.contains("next merge"), "{words:?}: {said}");
+        }
+    }
 }
 
 // --- whether the hooks run ----------------------------------------------------------------
@@ -1372,7 +1401,7 @@ fn compare_counts_nothing_in_what_is_no_list() {
     assert_eq!(numbers(allow), [0; 0], "{allow}");
     // (That is why it is 4.)
     assert!(allow.contains("waits"), "{allow}");
-    // One that the repository does not name waits for nothing.
+    // One that the repository has never named waits for nothing.
     let lists = format!(r#"{{"allow":{},"deny":"{PRIVATE}"}}"#, list("AB"));
     here.set("permissions", &lists);
     let said = here.is(0, &["--compare"]);
@@ -1412,6 +1441,12 @@ fn a_comparison_that_refuses_names_the_state_all_the_same() {
         let before = here.tree();
         let said = here.is(1, &["--compare"]);
         assert_eq!(here.tree(), before, "{what}");
+        // (What a merge would do is not told as what it does.)
+        let first = said.lines().next().unwrap();
+        assert!(
+            first.contains("refuses") && first.contains("otherwise"),
+            "{said}"
+        );
         line(&said, &["permissions.allow"]);
         assert_eq!(why(&said), why(&here.is(1, &[])), "{what}");
         assert_eq!(here.ours(), "B", "{what}");

@@ -370,11 +370,16 @@ fn the_highest_number_is_in_no_copys_way() {
     let last = "20990101-000000-ffffffff.json";
     std::fs::write(host.own(COPIES).join(last), "x").unwrap();
     let before = host.copies("").len();
-    for n in 0..3 {
+    for n in 0..12 {
         host.edit("ours ", &format!("mine {n} "));
         assert!(host.run().copy.is_some());
     }
-    assert_eq!(host.copies("").len(), before + 3);
+    let mut copies = host.copies("");
+    assert_eq!(copies.len(), before + 12);
+    // (No number that a run takes by itself is near that one, so none comes there by counting.)
+    copies.retain(|name| name != last);
+    let is_low = |name: &String| name.trim_end_matches(".json").rsplit('-').next() < Some("8");
+    assert!(copies.iter().all(is_low), "{copies:?}");
 }
 
 /// The clock is put back behind every copy that is there. The next copies are the last ones all
@@ -425,7 +430,8 @@ fn settings_that_lack_nothing_are_not_told_as_lacking() {
     set_mode(&host.own(""), 0o700);
     let said = ended.err().expect("it was merged").to_string();
     assert!(host.is_guarded());
-    assert!(said.contains("has not updated"), "{said}");
+    let left = "it has not updated the enforced settings and the guard hooks in them. ";
+    assert!(format!("{said} ").contains(left), "{said}");
 }
 
 /// The record with a decision in it is written, and cannot be looked at then: the run fails, and
@@ -471,6 +477,31 @@ fn a_decision_that_may_be_recorded_is_told() {
             failure.notes
         );
     }
+}
+
+/// Rules that were to go, in a run that cannot tell whether the settings were replaced: that is
+/// said, and that the decision may have been carried out with it.
+#[cfg(unix)]
+#[test]
+fn a_decision_is_told_where_the_settings_may_have_been_replaced() {
+    use ws::provision::outcome::Fate;
+    use ws::provision::rules::Decision;
+    let host = Host::merged();
+    host.repository("ABX");
+    host.run();
+    host.repository("AB");
+    let about = host.run().state.unwrap();
+    let steps = other(|name, stage| {
+        if (name, stage) == (NAME, Some(Stage::Placed)) {
+            std::fs::rename(host.claude(), host.at("away")).unwrap();
+            std::fs::create_dir(host.claude()).unwrap();
+        }
+    });
+    let ended = host.run_with(Some((Decision::Drop, &about)), &steps);
+    let failure = ended.err().expect("it was merged");
+    assert_eq!(failure.settings, Fate::Unknown, "{failure}");
+    let is_told = |note: &String| note.contains("or may have been");
+    assert!(failure.notes.iter().any(is_told), "{:?}", failure.notes);
 }
 
 /// The same where the settings were replaced as well: the record with the decision in it is

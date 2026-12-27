@@ -239,4 +239,16 @@ mod tests {
         };
         assert!(said.contains(command), "{said}");
     }
+
+    /// (The path stands before it. Without one both commands show the directory one is in.)
+    #[test]
+    fn whose_a_directory_is_is_asked_of_its_path() {
+        let why = Why::Other(format!("there {SOMEONE_ELSES}"));
+        let said = Failure::of(why, Path::new("old")).to_string();
+        let command = match cfg!(windows) {
+            true => "`Get-Acl -LiteralPath` with that path, in PowerShell",
+            false => "`ls -ld` with that path",
+        };
+        assert!(said.contains(command), "{said}");
+    }
 }
