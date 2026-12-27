@@ -46,7 +46,7 @@ pub fn asked(words: &[OsString]) -> Result<Asked, ExitCode> {
     };
     let is_digit = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     if state.len() != 8 || !state.bytes().all(is_digit) {
-        eprintln!("{USAGE}");
+        let _ = writeln!(io::stderr(), "{USAGE}");
         return Err(ExitCode::from(2));
     }
     let state = state.to_owned();
@@ -163,10 +163,7 @@ fn say_merged(places: &Places, merged: &Merged, answer: &Option<Answer>) -> u8 {
         say("An ordinary `ws claude-settings` has something to do");
     }
     merged.notes.iter().for_each(|note| tell(note));
-    let is_object = matches!(
-        merged.value.get("permissions"),
-        None | Some(Json::Object(_))
-    );
+    let is_object = can_have_lists(&merged.value);
     let waits = !is_object || merged.lists.iter().any(|list| list.waits.is_some());
     let is_open = |list: &List| matches!(list.waits, Some(Unclear::Rules(_)));
     let is_open = merged.lists.iter().any(is_open);
@@ -177,19 +174,19 @@ fn say_merged(places: &Places, merged: &Merged, answer: &Option<Answer>) -> u8 {
                      have those two now"
                 .to_owned(),
             Some(state) if !is_open && !is_adoption => format!(
-                "nothing waits for a decision now: there was no rule to keep or to remove, or a \
-                 run before this one has done it. The state is {state}"
+                "nothing waits for a decision now: there was no rule to keep or to remove, or \
+                 that was done before. The state is {state}"
             ),
             Some(state) => format!(
-                "what you decided was not done by this run: the rules, or what ws knows of them, \
-                 are not those that it was about (or not any more: a run before this one can have \
-                 done it). The state is {state} now"
+                "what you decided was not done now: the rules, or what ws knows of them, are not \
+                 those that it was about (or not any more: it can have been done before). The \
+                 state is {state}"
             ),
         });
     }
     if let Err(why) = &merged.question {
         tell(&format!(
-            "what is asked was not written to its file, and one that is there can be older: {why}"
+            "the file with what is asked can be missing, or be from before this run: {why}"
         ));
     }
     if waits {
@@ -206,6 +203,11 @@ fn say_merged(places: &Places, merged: &Merged, answer: &Option<Answer>) -> u8 {
         (true, true) => 4,
         (true, false) => 0,
     }
+}
+
+/// Whether the permissions of these settings are an object, or are still to be made.
+fn can_have_lists(settings: &Json) -> bool {
+    matches!(settings.get("permissions"), None | Some(Json::Object(_)))
 }
 
 /// The command that puts a copy in the settings' place.
@@ -287,14 +289,19 @@ fn once(rules: &[Rule]) -> Vec<&Rule> {
 /// What `--compare` says, and its status. (The guards are no part of it.)
 fn say_compared(compared: &Compared) -> u8 {
     let live = rules::lists(compared.live.get("permissions"));
+    let is_object = can_have_lists(&compared.live);
+    if !is_object {
+        say("permissions: what the settings have is not an object, and waits");
+    }
     for (n, list) in compared.lists.iter().enumerate() {
         let (name, named) = (LISTS[n], compared.repo[n].as_deref());
-        if named.is_none() && live[n].is_none() {
+        if !is_object || named.is_none() && live[n].is_none() {
             continue;
         }
         let Some(has) = rules::texts(live[n]) else {
+            let then = list.waits.as_ref().map_or("stays", |_| "waits");
             say(&format!(
-                "permissions.{name}: what the settings have is not a list of texts, and stays"
+                "permissions.{name}: what the settings have is not a list of texts, and {then}"
             ));
             continue;
         };
@@ -359,7 +366,11 @@ fn say_compared(compared: &Compared) -> u8 {
         "nothing"
     };
     say(&format!("`ws claude-settings` has {has} to do"));
-    match compared.lists.iter().any(|list| list.waits.is_some()) {
+    if let Some(refused) = &compared.refused {
+        tell(&refused.to_string());
+        return 1;
+    }
+    match !is_object || compared.lists.iter().any(|list| list.waits.is_some()) {
         true => 4,
         false => 0,
     }

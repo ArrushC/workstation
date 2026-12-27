@@ -163,11 +163,12 @@ impl fmt::Display for Failure {
                 format!("`ws claude-settings` stopped: {why}"),
                 match (why.ends_with(SOMEONE_ELSES), cfg!(windows)) {
                     (false, _) => String::new(),
-                    (_, true) => {
-                        "Look whose it is before anything else: `Get-Acl` in PowerShell shows it"
-                            .into()
-                    }
-                    (_, false) => "Look whose it is before anything else: `ls -ld` shows it".into(),
+                    (_, true) => "Look whose it is before anything else: `Get-Acl -LiteralPath` \
+                                  with that path, in PowerShell, shows it"
+                        .into(),
+                    (_, false) => "Look whose it is before anything else: `ls -ld` with that path \
+                                   shows it"
+                        .into(),
                 },
             ),
         };
@@ -178,9 +179,8 @@ impl fmt::Display for Failure {
         let fate = match &self.settings {
             _ if self.is_comparison => "Nothing was changed".to_owned(),
             // (Their mode can have been corrected by then, which is a note of its own.)
-            Fate::AsTheyWere => "This run has left the contents of the settings as they were: \
-                                 the enforced settings and the guard hooks were not updated, and \
-                                 are in them only if they were before"
+            Fate::AsTheyWere => "This run has left the contents of the settings as they were: it \
+                                 has not updated the enforced settings and the guard hooks in them"
                 .to_owned(),
             Fate::Replaced => format!("The new settings were put in their place{kept}"),
             Fate::Gone(Some(new)) => format!(

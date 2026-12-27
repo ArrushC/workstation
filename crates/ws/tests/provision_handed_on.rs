@@ -318,21 +318,25 @@ fn a_comparison_tells_what_would_be_lost() {
     for (what, extra, add) in metadata::losses() {
         let host = Host::merged();
         add(&host.settings());
-        assert!(compare(&host.places).is_ok(), "{what}");
+        let compared = || {
+            let compared = compare(&host.places);
+            compared.unwrap_or_else(|why| panic!("{what}: {why}"))
+        };
+        assert!(compared().refused.is_none(), "{what}");
         host.edit("ours ", "mine ");
         add(&host.settings());
         let before = host.tree();
-        match compare(&host.places) {
-            Err(failure) => {
-                assert!(
-                    matches!(failure.why, Why::Extra(found) if found == extra),
-                    "{what}: {failure}"
-                );
-                let said = fails(&host);
-                assert!(!said.contains("merge"), "{what}: {said}");
-            }
-            Ok(_) => panic!("{what}: it does not tell"),
-        }
+        let compared = compared();
+        let failure = compared.refused.expect(what);
+        assert!(
+            matches!(failure.why, Why::Extra(found) if found == extra),
+            "{what}: {failure}"
+        );
+        let said = failure
+            .to_string()
+            .replace(host.at("").to_str().unwrap(), "");
+        assert!(!said.contains("merge"), "{what}: {said}");
+        assert!(compared.behind && compared.state.is_some(), "{what}");
         assert_eq!(host.tree(), before);
         let refused = host.refused();
         assert!(matches!(refused.why, Why::Extra(found) if found == extra));

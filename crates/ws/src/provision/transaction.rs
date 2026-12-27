@@ -499,7 +499,7 @@ impl<'a> Run<'a> {
             }
             Err(why) => {
                 // (Where the lock or a directory is lost, the next merge does not find the step.)
-                self.ends(is_dropped)?;
+                self.ends(is_dropped || basis.is_decided && basis.is_recorded)?;
                 let how = if basis.is_pending {
                     "was not"
                 } else {
@@ -722,7 +722,7 @@ impl<'a> Run<'a> {
             basis.record = now;
         } else if had_a_step && !is_pending && now == before {
             // (That step is not another program's, and it is still to be taken out.)
-            (basis.record, basis.is_pending) = (now, true);
+            (basis.record, basis.is_pending, basis.is_recorded) = (now, true, false);
             let why = "the one from before is still in its place";
             return Err(said(&own.path().join(RECORD), why).into());
         }
@@ -772,13 +772,16 @@ impl<'a> Run<'a> {
         let mut new = format!("{kind}{now}-{:08x}.json", owned::random() as u32);
         // (The newest is the last by its name, also in one second, and where the clock was put
         // back: this one then comes right behind the one that was the last.)
-        if let Some(last) = names.last().filter(|last| **last > new) {
+        if let Some(last) = names.last().filter(|last| **last >= new) {
             let (first, end) = last
                 .trim_end_matches(".json")
                 .rsplit_once('-')
                 .unwrap_or_default();
-            let end = u32::from_str_radix(end, 16).unwrap_or_default();
-            new = format!("{first}-{:08x}.json", end.wrapping_add(1));
+            // (Behind the last number there is none. This one is then not the last by its name.)
+            let end = u32::from_str_radix(end, 16).map(|end| end.checked_add(1));
+            if let Ok(Some(end)) = end {
+                new = format!("{first}-{end:08x}.json");
+            }
         }
         let path = copies.path().join(&new);
         let put = self.put(&copies, &new, &Found::Nothing, Some(&file.bytes), last);
@@ -908,18 +911,19 @@ impl<'a> Run<'a> {
     }
 
     /// The last look of a run, also of one that has written nothing. A decision that is carried
-    /// out by then is said to be: in the directories that this run has held.
+    /// out by then, or may be, is said to be: in the directories that this run has held.
     fn ends(&self, is_carried_out: bool) -> Result<(), Why> {
         let held = self.holds();
         held.inspect_err(|_| self.note_a_decision(is_carried_out))
     }
 
-    /// Of a run that fails: that it has done what was decided, if it has.
+    /// Of a run that fails: that it has done what was decided, or may have, if that is so.
     fn note_a_decision(&self, is_carried_out: bool) {
         if is_carried_out {
             self.note(
-                "what was decided about the permission rules had been carried out by then: \
-                 whether it holds goes by what is there now"
+                "what was decided about the permission rules had been carried out by then, or may \
+                 have been: whether it holds goes by what is there now, which `ws claude-settings \
+                 --compare` shows"
                     .into(),
             );
         }
@@ -1372,6 +1376,8 @@ pub struct Compared {
     pub lists: [List; 3],
     /// An ordinary run has something to do.
     pub behind: bool,
+    /// Why it would refuse to do that. (An adoption loses nothing, and needs the state.)
+    pub refused: Option<Failure>,
     /// The file with what is asked, and whether it is there and about this state.
     pub question: PathBuf,
     pub is_current: bool,
@@ -1384,6 +1390,10 @@ pub fn compare(places: &Places) -> Result<Compared, Failure> {
 
 pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Failure> {
     let file = places.home.join(".claude").join(NAME);
+    let failed = |why| Failure {
+        is_comparison: true,
+        ..Failure::of(why, &file)
+    };
     let compared = || {
         let layers = settings::layers(&places.repo)?;
         #[cfg(unix)]
@@ -1400,9 +1410,10 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
         let own = open(&path)?;
         let basis = basis(own.as_ref(), &layers.lists, &file, &was)?;
         let plan = plan(&layers, &live, &basis, None);
-        if let Found::File(seen) = &was {
-            would_keep(seen, needs(&was, &live, &plan.value).1)?;
-        }
+        let refused = match &was {
+            Found::File(seen) => would_keep(seen, needs(&was, &live, &plan.value).1).err(),
+            _ => None,
+        };
         let asked = own.and_then(|own| own.look(QUESTION, MOST).ok());
         let asked = match &asked {
             Some(Found::File(seen)) => value(&seen.bytes).ok(),
@@ -1412,6 +1423,7 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
         Ok(Compared {
             is_current: asked.and_then(Json::as_str) == Some(&plan.state),
             behind: is_behind(&was, &live, &basis, &plan, &file),
+            refused: refused.map(failed),
             state: basis.began.has_record().then_some(plan.state),
             began: basis.began,
             repo: layers.lists,
@@ -1420,10 +1432,7 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
             question: path.join(QUESTION),
         })
     };
-    compared().map_err(|why| Failure {
-        is_comparison: true,
-        ..Failure::of(why, &file)
-    })
+    compared().map_err(failed)
 }
 
 #[cfg(test)]
