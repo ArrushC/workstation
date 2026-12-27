@@ -618,7 +618,7 @@ impl Folder {
         Ok(())
     }
 
-    fn not_ordinary(&self, name: &str, was: &Found) -> io::Error {
+    pub fn not_ordinary(&self, name: &str, was: &Found) -> io::Error {
         let what = match was {
             Found::Link => "is a link",
             Found::Other(what) => what,

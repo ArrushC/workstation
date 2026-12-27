@@ -358,8 +358,8 @@ fn say_compared(compared: &Compared) -> u8 {
         say(&match compared.is_current {
             true => format!("The state is {state}. What is asked is in {question}"),
             false => format!(
-                "The state is {state}. {question} is not about that, or cannot be read: `ws \
-                 claude-settings` writes it"
+                "The state is {state}. {question} is not about that, or cannot be read: a merge \
+                 writes it where it can"
             ),
         });
     }

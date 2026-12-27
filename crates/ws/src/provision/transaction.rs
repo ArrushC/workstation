@@ -1410,8 +1410,9 @@ pub fn compare_with(places: &Places, steps: &dyn Steps) -> Result<Compared, Fail
         let path = places.state.join(OWN);
         let own = open(&path)?;
         let basis = basis(own.as_ref(), &layers.lists, &file, &was)?;
-        if let Found::Link | Found::Other(_) = basis.record {
-            return Err(said(&path.join(RECORD), "no merge can use or replace it").into());
+        // (No merge can use or replace such a record.)
+        if let (Some(own), Found::Link | Found::Other(_)) = (&own, &basis.record) {
+            return Err(own.not_ordinary(RECORD, &basis.record).to_string().into());
         }
         let plan = plan(&layers, &live, &basis, None);
         let refused = match &was {
