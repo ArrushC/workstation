@@ -1238,7 +1238,7 @@ The stand-in alone, without the notice and without Python, 3,000 starts each (De
 
 *Corrected the same day, by the test's own correction (below, "The test that raced"):* that count looked only for "all blocked". `bash` blocks `SIGINT`, `SIGTERM` and `SIGCHLD` while it starts a program, and with one processor the whole test fails there too, 230 times in 1,000. So "never seen" is true, and "cannot happen with `bash`" would not be.
 
-So it says nothing about the notice, and it can come again in any run on Ubuntu, on `main` too. **Not changed here,** because it is another stage's test. *Proposed, and to be decided by the owner:* the stand-in reads its own mask with the shell's `read`, without starting a program. That is about three lines of the test. It asserts the same, and there is nothing left that could be quicker.
+So it says nothing about the notice, and it can come again in any run on Ubuntu, on `main` too. **Not changed here,** because it is another stage's test. *Proposed, and to be decided by the owner:* the stand-in reads its own mask with the shell's `read`, without starting a program. That is about three lines of the test. It asserts the same, and there is nothing left that could be quicker. (Decided, and merged the same day as #271: "The test that raced", below.)
 
 ### Whether that is what was asked for before a merge
 
@@ -1300,11 +1300,11 @@ The release opened #270 by itself: three files, 0.2.0 to 0.3.0, the checksums an
 | 0.2.0, `ws help` | answers | refuses, 1 |
 | 0.3.0, `ws help` | answers | answers |
 
-It says nothing against 0.3.0 or the notice. It would come with every later pin too, until the job follows it. **Not changed:** it is a workflow, and nobody has approved that yet.
+It says nothing against 0.3.0 or the notice. It would come with every later pin too, until the job follows it. **The owner approved a repair the same day, as a pull request of its own:** the job is to run the release that its checkout pins, verified, and not another number written there. Until that is merged, and #270's checks have run again with it, #270 stays red. **Its merge is a separate approval, and the pin is neither accepted nor installed anywhere.**
 
 ### The test that raced
 
-By the owner's approval, a pull request of its own that changes only `tests/ws/test_shim.py`. The stand-in reads its own status with the shell's built-ins, and both fields must have been read on each side before they are compared. The whole test, 1,000 runs each, in a closed world:
+By the owner's approval, a pull request of its own that changes only `tests/ws/test_shim.py`: #271, merged on 2026-12-28 as `482765b1`, an ordinary merge with the tree of the reviewed `4eb46b1e`. A test is no release input, so no release was started. The stand-in reads its own status with the shell's built-ins, and both fields must have been read on each side before they are compared. The whole test, 1,000 runs each, in a closed world:
 
 | `/bin/sh` | Processors | Failed before | Failed after |
 |---|---|---|---|
@@ -1313,6 +1313,6 @@ By the owner's approval, a pull request of its own that changes only `tests/ws/t
 | `bash` | any | 0 | 0 |
 | `bash` | one | 230 | 0 |
 
-**What is left, under `bash` only** (the independent reader's finding, low, and then tried): `bash` goes back in the file after each line, and the kernel writes the text anew for that. If the number of queued signals (`SigQ`, above the two fields) changes its width in that moment, a line is cut, and the new check refuses the output. It cannot pass wrongly: with that number forced between 9 and 10 all the time, 1,625 of 3,000 reads were refused and the other 1,375 were correct. `dash` never goes back, and none of its 3,000 was refused. So a rare false alarm is possible on a host whose `sh` is `bash`, and it says what it did not get.
+**What is left, under `bash` only** (the independent reader's finding, low, and then tried): `bash` goes back in the file after each line, and the kernel writes the text anew for that. If the number of queued signals (`SigQ`, above the two fields) changes its width in that moment, a line is cut, and the new check refuses the output. It cannot pass wrongly: with that number forced between 9 and 10 all the time, 1,625 of 3,000 reads were refused and the other 1,375 were correct. `dash` never goes back, and none of its 3,000 was refused. So a rare false alarm is possible on a host whose `sh` is `bash`, about 1 run in 150,000 by estimate, and it says what it did not get. The owner accepted that, and that `bash` cannot show a difference in `SIGQUIT`, which it ignores itself (so before the change too).
 
 It still fails when the notice leaves `SIGPIPE` or an interrupt ignored or a signal blocked, and when the stand-in tells nothing or only one of the two (the test as it was passed that last one).
