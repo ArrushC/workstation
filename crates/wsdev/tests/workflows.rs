@@ -136,8 +136,7 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
     for read in [
         "config*.toml",
         "tasks/**",
-        // The pin that the notice's job follows, and what reads it there.
-        "mise.lock",
+        // It reads the pin for the notice's job, out of the files in the test after this one.
         "scripts/ws-pinned-release.py",
         "scripts/ws/**",
         "tests/ws/**",
@@ -167,6 +166,64 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
         );
     }
 }
+
+/// The notice's job refuses a checkout with a second pin in any config or lock that its script
+/// reads, so a change to any of those runs it, on a pull request and on main. The patterns are the
+/// script's own (READ_BY_MISE): one added there has to come here too. Its globs and GitHub's
+/// filters say the same with them (a `*` stops at a `/`).
+#[test]
+fn the_notice_job_runs_for_every_file_it_takes_the_pin_from() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws-pinned-release.py");
+    let script = std::fs::read_to_string(script).unwrap();
+    let (_, rest) = script
+        .split_once("\nREAD_BY_MISE = (")
+        .expect("READ_BY_MISE");
+    let (list, _) = rest.split_once(")\n").expect("its end");
+    let read: Vec<&str> = list.split(", ").map(|p| p.trim_matches('"')).collect();
+
+    let ci = workflow("ws-ci.yml");
+    let mut missing = Vec::new();
+    for event in ["pull_request", "push"] {
+        let filter = paths(&ci, event);
+        for pattern in &read {
+            if !filter.iter().any(|p| p == pattern) {
+                missing.push(format!("{event}: the pattern {pattern}"));
+            }
+        }
+        for path in PINNED_IN {
+            if !filter.iter().any(|p| covers(p, path)) {
+                missing.push(format!("{event}: {path}"));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "ws-ci.yml does not run for {missing:#?}"
+    );
+
+    let release = paths(&workflow("ws-release.yml"), "push");
+    for path in PINNED_IN {
+        assert!(read.iter().any(|p| covers(p, path)), "{path} is not read");
+        assert!(
+            !release.iter().any(|p| covers(p, path)),
+            "{path} would start a release"
+        );
+    }
+}
+
+/// One of each kind of file that a pin, or a second one, can be in.
+const PINNED_IN: [&str; 10] = [
+    "config.toml",
+    "config.linux.toml",
+    "conf.d/config.toml",
+    "conf.d/another.toml",
+    "mise.toml",
+    "mise.local.toml",
+    ".mise.toml",
+    ".mise.local.toml",
+    "mise.linux.lock",
+    "mise.lock",
+];
 
 /// The notice's job runs the release that the checkout pins (scripts/ws-pinned-release.py): a ws
 /// refuses a checkout that pins a newer one, so one named here stops answering at the next pin,
@@ -278,28 +335,33 @@ fn ci_runs_for_a_test_only_change() {
 #[test]
 fn ci_workflow_covers_every_release_input() {
     let doc = workflow("ws-ci.yml");
-    let filter: Vec<String> = doc["on"]["pull_request"]["paths"]
-        .as_sequence()
-        .expect("on.pull_request.paths is a list")
-        .iter()
-        .map(|p| p.as_str().unwrap().to_string())
-        .collect();
+    let filter = paths(&doc, "pull_request");
     for input in RELEASE_INPUTS {
-        let covered = filter.iter().any(|pattern| {
-            pattern == input
-                || pattern
-                    .strip_suffix("/**")
-                    .is_some_and(|dir| input.starts_with(dir))
-                || (pattern.contains('*') && glob_prefix_suffix(pattern, input))
-        });
+        let covered = filter.iter().any(|pattern| covers(pattern, input));
         assert!(covered, "ws-ci.yml's paths do not cover {input}");
     }
 }
 
-/// `prefix*suffix` against a path: enough for the one-star patterns the workflow uses.
-fn glob_prefix_suffix(pattern: &str, path: &str) -> bool {
+fn paths(doc: &serde_yaml_ng::Value, event: &str) -> Vec<String> {
+    doc["on"][event]["paths"]
+        .as_sequence()
+        .unwrap_or_else(|| panic!("on.{event}.paths is a list"))
+        .iter()
+        .map(|p| p.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A path filter of GitHub's against a path: enough for the three kinds that the workflows use, a
+/// path, `dir/**` and `prefix*suffix`, whose `*` stops at a `/`.
+fn covers(pattern: &str, path: &str) -> bool {
+    if let Some(dir) = pattern.strip_suffix("**") {
+        return dir.ends_with('/') && path.starts_with(dir);
+    }
     match pattern.split_once('*') {
-        Some((prefix, suffix)) => path.starts_with(prefix) && path.ends_with(suffix),
-        None => false,
+        Some((prefix, suffix)) => path
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(|star| !star.contains('/')),
+        None => pattern == path,
     }
 }

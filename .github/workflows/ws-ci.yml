@@ -22,8 +22,12 @@ on:
       # to what they test. (The first pin merged without this list and broke a test unseen.)
       - 'config*.toml'
       - 'tasks/**'
-      # With config.toml, the pin that notice-on-python-3-6 follows, and what follows it.
-      - 'mise.lock'
+      # With config*.toml, every file that notice-on-python-3-6 takes the pin from, or refuses a
+      # second one in, and the script that does (its READ_BY_MISE: crates/wsdev/tests/workflows.rs).
+      - 'mise*.lock'
+      - 'mise*.toml'
+      - '.mise*.toml'
+      - 'conf.d/*.toml'
       - 'scripts/ws-pinned-release.py'
       # tests/catalog.rs holds every `doc = "file#heading"` of the catalogue to a heading there.
       - 'README.md'
@@ -61,8 +65,12 @@ on:
       # to what they test. (The first pin merged without this list and broke a test unseen.)
       - 'config*.toml'
       - 'tasks/**'
-      # With config.toml, the pin that notice-on-python-3-6 follows, and what follows it.
-      - 'mise.lock'
+      # With config*.toml, every file that notice-on-python-3-6 takes the pin from, or refuses a
+      # second one in, and the script that does (its READ_BY_MISE: crates/wsdev/tests/workflows.rs).
+      - 'mise*.lock'
+      - 'mise*.toml'
+      - '.mise*.toml'
+      - 'conf.d/*.toml'
       - 'scripts/ws-pinned-release.py'
       # tests/catalog.rs holds every `doc = "file#heading"` of the catalogue to a heading there.
       - 'README.md'
