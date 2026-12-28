@@ -1,0 +1,12 @@
+== ordinary, case 5
+ws: /home/check/ws-label-check-g2yDi4K1/run/5/home/.claude/settings.json: `ws claude-settings` stopped: /home/check/ws-label-check-g2yDi4K1/run/5/home/.claude/settings.json was not written: the new file for it has another SELinux label than the one there (`ls -lZ` shows the owner, the mode and the label of a file). This run has left the contents of the settings as they were: it has not updated the enforced settings and the guard hooks in them.
+== no-comparison, case 5
+/home/check/ws-label-check-pgOZYwYk/run/5/home/.claude/settings.json: merged. 1 of the values in it are others now, or gone. Permission rules (allow): 1 added, 0 removed, 1 of your own kept
+What it was is in /home/check/ws-label-check-pgOZYwYk/run/5/state/claude-settings/copies/20261228-161720-50064da0.json. To go back to that, close Claude Code and run `cp '/home/check/ws-label-check-pgOZYwYk/run/5/state/claude-settings/copies/20261228-161720-50064da0.json' '/home/check/ws-label-check-pgOZYwYk/run/5/home/.claude/settings.json'`
+Permission rules that the repository has dropped can have stayed, or come back with an old file, and ws does not know them: see "After restoring settings" in the README
+== ordinary, case 6
+ws: /home/check/ws-label-check-g2yDi4K1/run/6/home/.claude/settings.json: `ws claude-settings` stopped: /home/check/ws-label-check-g2yDi4K1/run/6/home/.claude/settings.json was not written: the new file for it has another SELinux label than the one there (`ls -lZ` shows the owner, the mode and the label of a file). This run has left the contents of the settings as they were: it has not updated the enforced settings and the guard hooks in them.
+== no-comparison, case 6
+/home/check/ws-label-check-pgOZYwYk/run/6/home/.claude/settings.json: merged. 1 of the values in it are others now, or gone. Permission rules (allow): 1 added, 0 removed, 1 of your own kept
+What it was is in /home/check/ws-label-check-pgOZYwYk/run/6/state/claude-settings/copies/20261228-161720-49c8b93a.json. To go back to that, close Claude Code and run `cp '/home/check/ws-label-check-pgOZYwYk/run/6/state/claude-settings/copies/20261228-161720-49c8b93a.json' '/home/check/ws-label-check-pgOZYwYk/run/6/home/.claude/settings.json'`
+Permission rules that the repository has dropped can have stayed, or come back with an old file, and ws does not know them: see "After restoring settings" in the README

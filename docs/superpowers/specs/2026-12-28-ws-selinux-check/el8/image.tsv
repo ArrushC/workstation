@@ -1,0 +1,8 @@
+image	https://repo.almalinux.org/almalinux/8/cloud/x86_64/images/AlmaLinux-8-GenericCloud-8.10-20261123.x86_64.qcow2
+image sha256	5c3f62b9649fd5649faaaa204c763d0ce671ba7a3012168f73a20df7a219d9c2
+image bytes	1807941632
+manifest	https://repo.almalinux.org/almalinux/8/cloud/x86_64/images/CHECKSUM	42f13f0b5c19cd4922cc989863f38e5a6783700b514d7b0604d7236f4592f362
+signature	https://repo.almalinux.org/almalinux/8/cloud/x86_64/images/CHECKSUM.asc	81c6fd02caa0e21faa86151f3c5fab9df453a5ca9500620f6d226f88f1741bb3
+key file	https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-8	2cbe597b108cefbf571d8d430d238d0a7a6575eebf6c80649be5e10c323e7023
+signed by	BC5EDDCADF502C077F1582882AE81E8ACED7258B
+signed on	2026-11-23

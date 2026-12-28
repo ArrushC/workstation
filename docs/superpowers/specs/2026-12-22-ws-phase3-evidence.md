@@ -1165,3 +1165,67 @@ Corrected: a label counts only if it was read whole; the precondition of 4, 5, 6
 
 1. The look at a host that enforces, with an approval that names the target. The proposal is in section 9 of the acceptance text.
 2. The owner's word for the merge itself, which publishes 0.3.0.
+
+## Stage 3.1a: the look at machines that enforce SELinux (2026-12-28)
+
+**It came out as it had to, on el8 and on el9.** The owner accepted the corrected script of `e657dd7f` the same day, approved two disposable machines, and asked for one more correction first.
+
+### What was corrected first
+
+Case 4 took a `chcon` that failed, with the label as before, for a refusal by the policy. A broken tool does the same. Now it counts as a refusal only if one single call for this file and this whole label was answered by the kernel with `EACCES`, and the policy, asked by itself, allows the old label and not the new one. Else 4 is `VOID`, and the script ends there. That it can tell the two apart is tried on the machine itself, before the first case and after the last one (15, new). The conditions and the controls are in the acceptance text, sections 4 and 5. **The script that was run is `506ca1c20c74e17e0595ef1d090c979d4e4ebb19f06c620b520609af770e6151`, of `a3cfe758`.** No production line was changed.
+
+### What was run
+
+| | |
+|---|---|
+| Source | `e657dd7f4221a5bbc277533aadeb1e7de4c2e0ac`; its `crates/` is the tree `fd9d81e8`, the same as at `c8f40477`, and the same that a merge into `main` (`96637061`) would have |
+| Acceptance program | `9532d1dd1999287934e08524a63ad399682c4875c03353b848390092fed39179`, 3,625,928 bytes: rustc 1.100.1, `x86_64-unknown-linux-musl`, `--release --locked`, **with debug assertions**, without `WS_RELEASE`; says `0.3.0-dev (e657dd7f4221)`. Built once in each run of the workflow, and both times the same bytes |
+| Program that is broken on purpose | `08493ee5b763dd81f0316df96d1468a7f7b60b7d8641a1d78b0aaa234789c464`: the same with one condition undone, so that a label is no reason not to replace; says `broken-no-comparison` |
+| Machines | AlmaLinux 8.10 (kernel 4.18.0-553.187.1, `selinux-policy` 3.14.3-139) and 9.9 (5.14.0-741.27.1, 38.1.86-1), from the publisher's images. Manifest, signature, key and image were checked against the pinned fingerprints and sums |
+| Policy | `targeted`, as it is shipped, enforcing. The process: `unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023`. The home: XFS, `user_home_dir_t` |
+| Where | GitHub-hosted `ubuntu-24.04`. QEMU 8.2.2 with KVM, as an account of its own without capabilities, reached through a port on `127.0.0.1` |
+
+### What came out
+
+| | el8 | el9 |
+|---|---|---|
+| **Acceptance program** | 19 of 19 `ok`, status 0, `result: passed, with SELinux enforcing` | the same |
+| Case 4 | `ok`: the policy allows this account that user. The exception was not needed | the same |
+| **Broken program**, in a directory of its own, after that | 5 and 6 `FAILED`, 17 `ok`, status 1, `result: NOT passed`. It replaced the settings and said nothing of a label | the same |
+| Enforcing, before and after each of the two | By `getenforce`, by `/sys/fs/selinux/enforce`, and by a relabelling that the kernel refused this process (`EACCES`) | the same |
+| Anything else of the machine that changed (policy, file contexts, booleans, packages …) | Nothing | Nothing |
+
+What `ls -Z` shows afterwards says the same without the script: after the acceptance program the settings of case 5 still have `user_tmp_t`, and those of 6 `s0:c1`; after the broken one both have the directory's label, and other contents.
+
+**The runs.** The first ([52332897967](https://github.com/ArrushC/workstation/actions/runs/52332897967), `d5e5c0cd`) had el8 as above. Its el9 machine ended in the setup, before anything was copied into it: `cloud-init` 24.4 writes its dots and `status: done` on one line, and my waiting took only a line with nothing before it. That was corrected, and nothing else (`fcfd30aa`). The second ([52334450996](https://github.com/ArrushC/workstation/actions/runs/52334450996)) had both, el8 for the second time and word for word the same. After each run nothing was left of a machine.
+
+**The records:** `2026-12-28-ws-selinux-check/` has the results, facts, sums and the kernel's own answers. Everything (the made-up worlds with their traces too, of both runs) is kept on the development machine, outside its temporary directory; the artifacts on GitHub go after 14 days. The machinery is on `investigate/selinux-check`, which is never merged.
+
+### Which evidence is which
+
+| | What it shows |
+|---|---|
+| **A real policy that enforces** (the acceptance program in the two machines) | That a new file gets its directory's label; that the program reads, compares and refuses as designed; that the kernels of el8 and el9 answer as their sources say |
+| **The broken program there** | That the check can fail on a real policy, by the two cases that are about it, and by no other |
+| **The closed world with a made-up policy** (603 broken tools, 19 trials of case 4, six broken programs) | That the script notices what goes wrong with itself. Nothing about a policy |
+| **The rehearsal without a policy** | That the script and the acceptance program work together. Nothing about labels |
+
+**The program that was run is the acceptance program, and not the one that will be published.** That one is built by CI from the merged commit, without debug assertions and with `WS_RELEASE`. It gets its own check after the release (the plan, S5, step 6).
+
+### What it does not show
+
+- **It is AlmaLinux, and not RHEL,** and it says nothing about any host of the owner's. None was contacted.
+- One kind of account (`unconfined_t`) and the targeted policy as shipped. No confined account, no other policy, no home that a site has labelled in its own way.
+- A new file here always gets its directory's label. That it has another one was made with `chcon` on the old file, not by a rule of a policy.
+- In 8a, 8b, 9a, 9b and 9c the error is put in by `strace`. No policy was made to give it.
+- "Not tried" for 4 did not come up. That a real refusal is told from a failure was shown by the trial at the start and at the end, which uses the same function on a file of its own.
+- XFS only: not ext4, not btrfs. x86-64 only. Neither permissive nor switched off.
+- One machine of el9, two of el8, each new.
+
+### Whether that is what was asked for before a merge
+
+I think so. The condition was a look at a host that enforces, with the program of the commit that is to be merged, on el8 and el9, with nothing that was not seen counted as a pass. **Whether it is enough, with these limits, is the owner's to say.**
+
+### Still open before a merge
+
+The owner's word for the merge itself, which publishes 0.3.0. The release's pin is approved by itself, after that.

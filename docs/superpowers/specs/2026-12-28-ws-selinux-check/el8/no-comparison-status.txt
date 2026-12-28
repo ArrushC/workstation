@@ -1,0 +1,2 @@
+status 1
+no-comparison: as it has to be (status 1, "result: NOT passed")

@@ -1,0 +1,2 @@
+status 0
+ordinary: as it has to be (status 0, "result: passed, with SELinux enforcing")

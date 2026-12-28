@@ -661,7 +661,7 @@ Every new file is the user's, also in an elevated prompt, where Windows would ma
   | Off (at boot, while running, not built in, no policy) | Compared, if both files have one | Not compared |
   | It cannot be told (`/proc` shut or not there) | Compared | **Refused** |
 
-  With a policy the kernel itself answers for the label of every file on every file system, from what it holds in memory (read in its sources: 4.18, 5.14, 6.6 and 6.12). So an ordinary file on RHEL never gets there. No host of the tests has a policy: the answers are put in, and a look at a host that enforces it comes before the merge of 0.3.0 (plan, S5).
+  With a policy the kernel itself answers for the label of every file on every file system, from what it holds in memory (read in its sources: 4.18, 5.14, 6.6 and 6.12). So an ordinary file on RHEL never gets there. No host of the tests has a policy: the answers are put in. With a real policy it was looked at on 2026-12-28, in machines with AlmaLinux 8.10 and 9.9 (evidence).
 - **Only file systems whose rules `ws` knows** (Unix; the owner's decision of 2026-12-26: fail closed). NFS has access lists of another kind, and its server can have rules that it does not show at all. Until then an entry of such a list went with the replacement, and nothing said so. Now each directory and file is asked, through its own open descriptor, for the number of its file system (`fstatfs`) and for the names of its attributes, before a byte of it is read or anything is made in it.
 
   | | |
@@ -1341,7 +1341,7 @@ In a scratch merge of the two, made only to be counted and tried, it is 3,579: o
 | A test that waits for a time | *2026-12-27:* not accepted where the order of events is what it is about: the run itself says where it is | Evidence, D8 |
 | The interpreter of tests and reviews | *2026-12-27:* its approved path is asked for by the runner, which starts nothing without it | Evidence |
 | A record beside a damaged one | Kept before anything is removed; never restored, never gone by | 6.6 |
-| A host that enforces SELinux | One is looked at before 0.3.0 is merged, because the merge publishes. Each access to a host is approved by itself. *2026-12-28:* a label that could not be read, and a tool that said nothing, may not come out as a pass | Plan, S5; the acceptance text |
+| A host that enforces SELinux | One is looked at before 0.3.0 is merged, because the merge publishes. Each access to a host is approved by itself. *2026-12-28:* a label that could not be read, a tool that said nothing, and a `chcon` that failed for another reason than the policy may not come out as a pass. Done on AlmaLinux 8.10 and 9.9, and passed; that is not RHEL | Plan, S5; the acceptance text; evidence |
 | The workspace registry that was missing for a while on Windows | An investigation of its own, and its disposition before 0.3.0 is merged. No change to the registry in this stage. *2026-12-28:* accepted; its cause stays unknown. The weakness that was found by it is corrected in a release of its own, after 0.3.0 and before 3.1b is activated | `2026-12-27-ws-registry-gap.md`; `../plans/2026-12-28-ws-registry-correction.md` |
 
 ### 12.3 The owner's final points
@@ -1442,7 +1442,7 @@ generator, with 7.1 and 7.2 as its contract.
 - What an old sync does on Windows when a new one holds the lock: that it stops is expected, not yet seen (5.3).
 - Behaviour with a home on a network file system. All three hosts use local ones, and nothing here is
   offered for others: the settings merge refuses there (6.4), after questions that can themselves mount something or reach a server. That refusal is tested with the answers of such a file system put in, not on one.
-- What a host that enforces SELinux does (6.4). It is to be looked at before 0.3.0 is merged.
+- What a host that enforces SELinux does (6.4), beyond what was looked at on 2026-12-28: AlmaLinux 8.10 and 9.9, the targeted policy as shipped, an unconfined account, XFS. RHEL itself was not.
 - The private directory and `Folder` on Windows were only read when this text was written. Stage 3.1a's tests run them in CI, on one version of Windows Server, as an administrator with an elevated token. A person's own Windows, not elevated, comes with the acceptance (plan, S7).
 - **A finding outside this phase:** on Windows `core::fs::private_dir` and `PRIVATE` set nothing. What phases 1 and 2 keep there (baselines, backups, notes) has the access the profile gives to `%LOCALAPPDATA%`, normally the user, SYSTEM and Administrators. Whether they should get a directory like 6.5's is the owner's to order separately.
 - **Another:** `core::fs`'s temporary files (6.4) have foreseeable names and are opened without exclusive creation. Their present

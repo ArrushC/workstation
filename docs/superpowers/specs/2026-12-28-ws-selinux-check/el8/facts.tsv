@@ -1,0 +1,45 @@
+when	2026-12-28T16:17:50Z
+release	AlmaLinux release 8.10 (Cerulean Leopard)
+kernel	4.18.0-553.187.1.el8_10.x86_64
+machine	kvm
+getenforce	Enforcing
+/sys/fs/selinux/enforce	1
+/sys/fs/selinux/policyvers	33
+/sys/fs/selinux/deny_unknown	0
+sestatus	SELinux status:                 enabled
+sestatus	SELinuxfs mount:                /sys/fs/selinux
+sestatus	SELinux root directory:         /etc/selinux
+sestatus	Loaded policy name:             targeted
+sestatus	Current mode:                   enforcing
+sestatus	Mode from config file:          enforcing
+sestatus	Policy MLS status:              enabled
+sestatus	Policy deny_unknown status:     allowed
+sestatus	Memory protection checking:     actual (secure)
+sestatus	Max kernel policy version:      33
+configured	SELINUX=enforcing SELINUXTYPE=targeted 
+sha256 of /etc/selinux/targeted/policy/policy.31	9d6e13a6279c2c917bb0abb953055751e465550947f3e83e28b6c7502a3d4f7d
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts	0b4b42dbdb790be4c9b0765128c0ad2d37c6abc74962f79ea8ab0cad179ca2b5
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.homedirs	3e5364c67737aa18d37aa321765df8c02df87be67b593ab11e92e38e8136b22e
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.local	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.subs	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.subs_dist	8f207adf1e635face28f33487992e084a45367149c1e001542a194e7202991de
+booleans, sha256	5a13885951ec50a2d07fbc9fa80c4a84c095f3f57778dd74ac7d03b7e7767f4f
+booleans that are on	55
+process	unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
+account	uid=1000(check) gid=1000(check) groups=1000(check) context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
+home	/home/check check 700 unconfined_u:object_r:user_home_dir_t:s0
+home is on	/dev/vda4 xfs    rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota
+package	kernel-core-4.18.0-553.187.1.el8_10.x86_64 RSA/SHA256, Thu Nov 19 23:44:46 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Thu Nov 19 23:44:46 2026, Key ID 2ae81e8aced7258b
+package	selinux-policy-3.14.3-139.el8_10.2.noarch RSA/SHA256, Tue Mar  3 11:54:10 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Tue Mar  3 11:54:10 2026, Key ID 2ae81e8aced7258b
+package	selinux-policy-targeted-3.14.3-139.el8_10.2.noarch RSA/SHA256, Tue Mar  3 11:54:11 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Tue Mar  3 11:54:11 2026, Key ID 2ae81e8aced7258b
+package	libselinux-2.9-11.el8_10.x86_64 RSA/SHA256, Wed Feb 11 07:06:40 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Wed Feb 11 07:06:40 2026, Key ID 2ae81e8aced7258b
+package	libsepol-2.9-3.el8.x86_64 RSA/SHA256, Sat Oct  9 07:33:04 2021, Key ID 51d6647ec21ad6eaRSA/SHA256, Sat Oct  9 07:33:04 2021, Key ID 51d6647ec21ad6ea
+package	coreutils-8.30-21.el8_10.x86_64 RSA/SHA256, Tue Sep 22 11:14:42 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Tue Sep 22 11:14:42 2026, Key ID 2ae81e8aced7258b
+package	bash-4.4.20-6.el8_10.x86_64 RSA/SHA256, Tue Aug 26 09:54:46 2025, Key ID 2ae81e8aced7258bRSA/SHA256, Tue Aug 26 09:54:46 2025, Key ID 2ae81e8aced7258b
+package	gawk-4.2.1-5.el8_10.x86_64 RSA/SHA256, Wed Sep 30 07:22:06 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Wed Sep 30 07:22:06 2026, Key ID 2ae81e8aced7258b
+package	grep-3.1-6.el8.x86_64 RSA/SHA256, Thu Jan 14 09:19:14 2021, Key ID 51d6647ec21ad6eaRSA/SHA256, Thu Jan 14 09:19:14 2021, Key ID 51d6647ec21ad6ea
+package	sed-4.5-5.el8_10.x86_64 RSA/SHA256, Wed Apr 15 05:05:53 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Wed Apr 15 05:05:53 2026, Key ID 2ae81e8aced7258b
+package	findutils-4.6.0-24.el8_10.x86_64 RSA/SHA256, Thu Dec 18 20:57:19 2025, Key ID 2ae81e8aced7258bRSA/SHA256, Thu Dec 18 20:57:19 2025, Key ID 2ae81e8aced7258b
+package	strace-5.18-2.1.el8_10.x86_64 RSA/SHA256, Tue Jan 28 07:34:16 2025, Key ID 2ae81e8aced7258bRSA/SHA256, Tue Jan 28 07:34:15 2025, Key ID 2ae81e8aced7258b
+package	openssh-server-8.0p1-34.el8_10.x86_64 RSA/SHA256, Thu Oct 22 19:23:16 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Thu Oct 22 19:23:15 2026, Key ID 2ae81e8aced7258b
+package	cloud-init-23.4-7.el8_10.11.alma.2.noarch RSA/SHA256, Thu May 28 17:59:53 2026, Key ID 2ae81e8aced7258bRSA/SHA256, Thu May 28 17:59:53 2026, Key ID 2ae81e8aced7258b

@@ -1,0 +1,12 @@
+accelerator asked for	kvm
+qemu	QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
+qemu runs as	vmguest 999 qemu-system-x86
+its capabilities	0000000000000000
+listens on	127.0.0.1:2222 
+words	/usr/bin/qemu-system-x86_64 -name check-vm -machine q35 -accel kvm -cpu max -smp 2 -m 3072 -nodefaults -no-user-config -display none -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny -serial file:/srv/check-vm/own/console.log -drive file=/srv/check-vm/own/disk.qcow2,if=virtio,format=qcow2 -drive file=/srv/check-vm/own/seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=n,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n,romfile= -device virtio-rng-pci
+answered after	15 s, 1 tries before
+runner	ubuntu24 20261129.29.1
+kernel	7.0.0-1020-azure
+processors	4
+commit	fcfd30aa6fd24c5a52e54ba31fae79b4232152de
+run	52334450996, try 1

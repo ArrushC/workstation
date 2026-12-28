@@ -2,7 +2,9 @@
 
 Proposed on 2026-12-26, revised the same day after the owner's remarks and an independent reader's, and twice on 2026-12-28 by the owner's instructions (what is read has to have been read, and a failed `chcon` is no refusal by the policy: 4, 5). **The target is approved:** the two disposable machines of section 9, el8 and el9, and no other host. Each other access needs an approval of its own, which this text is not.
 
-**Why before the merge:** `ws-release.yml` publishes a version as soon as its commit is on `main`, and a release is immutable. **What no test shows so far:** that a new file really gets the label that the program expects, and that the kernel answers as its source says, on a host where SELinux has a policy. This machine has SELinux in its kernel without a policy, and CI's runners have none either.
+**Done on both on 2026-12-28, and passed** (section 10). The merge has an approval of its own.
+
+**Why before the merge:** `ws-release.yml` publishes a version as soon as its commit is on `main`, and a release is immutable. **What no test showed before:** that a new file really gets the label that the program expects, and that the kernel answers as its source says, on a host where SELinux has a policy. This machine has SELinux in its kernel without a policy, and CI's runners have none either.
 
 ## What is used, and what is not touched
 
@@ -182,9 +184,9 @@ Before (2026-12-26 and 27, with the script of then): the rehearsal; case 9c by i
 | SHA-256, from the publisher's signed `CHECKSUM` | `5c3f62b9649fd5649faaaa204c763d0ce671ba7a3012168f73a20df7a219d9c2` | `8d1aefbea25472d141055c2aa0a9da383fae2a948d676de8a689b47f74c1ee5b` |
 | The key that signs it (fingerprint by `almalinux.org/security`, which is another place than the images') | `BC5EDDCADF502C077F1582882AE81E8ACED7258B` | `BF18AC2876178908D6E71267D36CB86CB86B3716` |
 | The home is local | Yes: the machine has one disk, its image, and no network file system. The script checks it again | the same |
-| An enforcing policy | Expected (these images come with the targeted policy, enforcing). The script ends if not | the same |
+| An enforcing policy | Yes, as it was shipped (section 10). The script ends if not | the same |
 
-**Where they run:** each on a GitHub-hosted `ubuntu-24.04` runner, those that are free for a public repository, from a branch `investigate/selinux-check` that is never merged, as with the registry. Nothing is installed or started on a machine of the owner's, no network of theirs is near it, and the log is there for everybody. The conditions of that investigation hold: `contents: read`, no secret, actions by their commit, a start by a push to that branch alone. *Not certain:* GitHub promises hardware virtualisation on these runners only for Android. Without it `qemu` works in software: slower, with the same result.
+**Where they run:** each on a GitHub-hosted `ubuntu-24.04` runner, those that are free for a public repository, from a branch `investigate/selinux-check` that is never merged, as with the registry. Nothing is installed or started on a machine of the owner's, no network of theirs is near it, and the log is there for everybody. The conditions of that investigation hold: `contents: read`, no secret, actions by their commit, a start by a push to that branch alone. GitHub promises hardware virtualisation on these runners only for Android. It was there each time. Without it `qemu` works in software: slower, with the same result.
 
 **What it is not:** RHEL itself. The kernel, the policy and the tools are built from the same sources, by somebody else. If it has to be RHEL, its image needs a Red Hat account and must not be put on a public runner. A machine on this development host instead would need an approval of its own.
 
@@ -239,3 +241,12 @@ printf '%s\n' "$?" >$dir/status        # its own status, which ssh's trouble (25
 ### 9.5. On a host that lasts
 
 If the owner names one instead: section 1 first, then the steps of 9.4 with that host's own `ssh` words, without the machine and without the program that is broken on purpose. `strace` has to be there already, because nothing is installed. The three files are compared by their sums on both sides. `labels` and `mountinfo` name things of the host and stay out of the repository.
+
+## 10. What came out (2026-12-28)
+
+| | el8 (AlmaLinux 8.10) | el9 (AlmaLinux 9.9) |
+|---|---|---|
+| The acceptance program | 19 of 19 `ok`, 0, `result: passed, with SELinux enforcing` | the same |
+| The program that does not compare | 5 and 6 `FAILED`, the others `ok`, 1, `result: NOT passed` | the same |
+
+The script was `506ca1c2…`, the acceptance program `9532d1dd…`, built from `e657dd7f`. The exception for case 4 was not needed. The numbers, the limits and the one correction of the machinery are in the evidence ("the look at machines that enforce SELinux"), and the records in `../specs/2026-12-28-ws-selinux-check/`.
