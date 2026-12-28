@@ -1,0 +1,228 @@
+name: investigate-selinux-check
+# Never merged: this file and investigate/selinux-check/ exist on the branch
+# investigate/selinux-check alone. What is run here, and what has to come out, was fixed
+# beforehand: investigate/selinux-check/README.md.
+#
+# build: the acceptance program from the accepted commit, and the one that is broken on purpose,
+# once each. check: a disposable machine with an enforcing policy for each release, and in it the
+# acceptance script with the one program and then with the other.
+on:
+  push:
+    branches:
+      - investigate/selinux-check
+
+permissions:
+  contents: read
+
+concurrency:
+  group: investigate-selinux-check
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_NET_RETRY: '5'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      acceptance: ${{ steps.sums.outputs.acceptance }}
+      broken: ${{ steps.sums.outputs.broken }}
+      script: ${{ steps.sums.outputs.script }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: kit
+          persist-credentials: false
+      - name: The pins
+        id: pins
+        run: |
+          . kit/investigate/selinux-check/pins.env
+          {
+            echo "source=$SOURCE_COMMIT"
+            echo "script=$SCRIPT_COMMIT"
+          } | tee -a "$GITHUB_OUTPUT"
+      # The accepted source, by its commit, and the script, by its own.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ steps.pins.outputs.source }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ steps.pins.outputs.source }}
+          path: broken
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ steps.pins.outputs.script }}
+          path: procedure
+          persist-credentials: false
+      - name: They are what they have to be
+        run: |
+          . kit/investigate/selinux-check/pins.env
+          [ "$(git -C source rev-parse HEAD)" = "$SOURCE_COMMIT" ]
+          [ "$(git -C source rev-parse HEAD:crates)" = "$SOURCE_CRATES_TREE" ]
+          [ -z "$(git -C source status --porcelain)" ]
+          [ "$(git -C procedure rev-parse HEAD)" = "$SCRIPT_COMMIT" ]
+          # (What came after the accepted commit is no part of the program.)
+          [ "$(git -C procedure rev-parse HEAD:crates)" = "$SOURCE_CRATES_TREE" ]
+          printf '%s  %s\n' "$SCRIPT_SHA256" "procedure/$SCRIPT_PATH" | sha256sum --check --strict -
+          mkdir programs
+          cp "procedure/$SCRIPT_PATH" programs/stage3.1a-selinux-host.sh
+      - name: The pinned Rust toolchain
+        run: |
+          cd source
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+          rustc -vV | tee ../programs/rustc.txt
+          cargo -V | tee -a ../programs/rustc.txt
+      # The release's own command (ws-release.yml), with debug assertions, and without WS_RELEASE:
+      # the program calls itself -dev, and is not the one that will be released.
+      - name: The acceptance program
+        run: |
+          . kit/investigate/selinux-check/pins.env
+          cd source
+          export CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true WS_BUILD_COMMIT="${SOURCE_COMMIT::12}"
+          cargo build --release --locked -p ws --bin ws --target "$TARGET"
+          [ -z "$(git status --porcelain)" ]
+          cp "crates/target/$TARGET/release/ws" ../programs/ws-acceptance
+      # The same with one condition of the program undone, and with a version that says so.
+      - name: The program that is broken on purpose
+        run: |
+          . kit/investigate/selinux-check/pins.env
+          cd broken
+          [ "$(git rev-parse HEAD)" = "$SOURCE_COMMIT" ]
+          git apply ../kit/investigate/selinux-check/no-comparison.patch
+          [ "$(git diff --numstat)" = "$(printf '1\t1\tcrates/ws/src/provision/folder/unix.rs')" ]
+          git diff
+          export CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true WS_BUILD_COMMIT=broken-no-comparison
+          cargo build --release --locked -p ws --bin ws --target "$TARGET"
+          cp "crates/target/$TARGET/release/ws" ../programs/ws-no-comparison
+      - name: Their sums
+        id: sums
+        run: |
+          cd programs
+          file ws-acceptance ws-no-comparison
+          ./ws-acceptance --version
+          ./ws-no-comparison --version
+          sha256sum ws-acceptance ws-no-comparison stage3.1a-selinux-host.sh | tee sums.txt
+          stat -c '%s %n' ws-acceptance ws-no-comparison | tee -a sums.txt
+          {
+            echo "acceptance=$(sha256sum <ws-acceptance | cut -d' ' -f1)"
+            echo "broken=$(sha256sum <ws-no-comparison | cut -d' ' -f1)"
+            echo "script=$(sha256sum <stage3.1a-selinux-host.sh | cut -d' ' -f1)"
+          } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: selinux-programs
+          path: programs/
+          if-no-files-found: error
+          retention-days: 14
+
+  check:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [el8, el9]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RELEASE: ${{ matrix.release }}
+      ACCEPTANCE: ${{ needs.build.outputs.acceptance }}
+      BROKEN: ${{ needs.build.outputs.broken }}
+      SCRIPT: ${{ needs.build.outputs.script }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: kit
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: selinux-programs
+          path: programs
+      - name: The programs and the script are the ones that were built and pinned
+        run: |
+          . kit/investigate/selinux-check/pins.env
+          mkdir record
+          [ "$SCRIPT" = "$SCRIPT_SHA256" ]
+          [ "$ACCEPTANCE" != "$BROKEN" ]
+          printf '%s  programs/%s\n' "$ACCEPTANCE" ws-acceptance "$BROKEN" ws-no-comparison \
+            "$SCRIPT" stage3.1a-selinux-host.sh | sha256sum --check --strict -
+          cp programs/sums.txt programs/rustc.txt record/
+          printf '%s\t%s\n' runner "${ImageOS:-} ${ImageVersion:-}" kernel "$(uname -r)" processors "$(nproc)" \
+            commit "$GITHUB_SHA" run "$GITHUB_RUN_ID, try $GITHUB_RUN_ATTEMPT" | tee record/runner.tsv
+          chmod 755 programs/ws-acceptance programs/ws-no-comparison
+      - name: The runner's packages
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+      - name: The image, by the publisher's signature and the pinned sum
+        timeout-minutes: 25
+        run: bash kit/investigate/selinux-check/image.sh "$RELEASE" "$RUNNER_TEMP/images" record/image
+      - name: The machine
+        timeout-minutes: 5
+        run: bash kit/investigate/selinux-check/vm.sh start "$RUNNER_TEMP/images" "$RUNNER_TEMP/keys" record
+      - name: Its first setup
+        timeout-minutes: 30
+        run: bash kit/investigate/selinux-check/vm.sh wait "$RUNNER_TEMP/keys" record
+      - name: The acceptance program
+        timeout-minutes: 15
+        run: |
+          bash kit/investigate/selinux-check/check.sh "$RUNNER_TEMP/keys" programs record \
+            ordinary ws-acceptance "$ACCEPTANCE" "$SCRIPT"
+      - name: Whether that is as it has to be
+        run: |
+          . kit/investigate/selinux-check/pins.env
+          release="${RELEASE}_RELEASE"
+          bash kit/investigate/selinux-check/judge.sh record/ordinary ordinary "${!release}"
+      # (Only after the ordinary one has passed.)
+      - name: The program that is broken on purpose
+        timeout-minutes: 15
+        run: |
+          bash kit/investigate/selinux-check/check.sh "$RUNNER_TEMP/keys" programs record \
+            no-comparison ws-no-comparison "$BROKEN" "$SCRIPT"
+      - name: Whether that fails as it has to
+        run: |
+          . kit/investigate/selinux-check/pins.env
+          release="${RELEASE}_RELEASE"
+          bash kit/investigate/selinux-check/judge.sh record/no-comparison no-comparison "${!release}"
+          # Nothing of the machine is another than before the first of the two.
+          diff <(grep '^keep' record/ordinary/facts-before.tsv) <(grep '^keep' record/no-comparison/facts-after.tsv)
+      - name: What the machine said, if it did not come so far
+        if: failure()
+        run: |
+          log=/srv/check-vm/own/console.log
+          if sudo test -f "$log" && ! sudo grep -aq 'PRIVATE KEY' "$log"; then
+            sudo tail -c 6000 "$log" | tr -cd '\11\12\40-\176'
+          fi
+          sudo journalctl --no-pager -u check-vm | tail -20
+      - name: Nothing is left
+        if: always()
+        timeout-minutes: 5
+        run: |
+          mkdir -p record
+          status=0
+          bash kit/investigate/selinux-check/vm.sh stop record || status=$?
+          for made in keys images; do
+            if [ -d "$RUNNER_TEMP/$made" ]; then rm -r -- "${RUNNER_TEMP:?}/$made"; fi
+          done
+          exit "$status"
+      - name: The record has nothing that is not to be shown
+        if: always()
+        id: looked
+        run: bash kit/investigate/selinux-check/look.sh record
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.looked.outcome == 'success'
+        with:
+          name: selinux-${{ matrix.release }}
+          path: record/
+          if-no-files-found: warn
+          retention-days: 14

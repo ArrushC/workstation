@@ -77,6 +77,8 @@ classify() {
   # The benchmark's report (a development tool; scripts/test-ws-bench.sh runs it).
   scripts/ws-bench-report.py) ;;
   docs/* | .claude/* | .gitignore | .gitleaks.toml) ;;
+  # The experiments of this branch alone, which is never merged: no job of lint.yml reads them.
+  investigate/*) ;;
   mise.lock | mise.*.lock | locks/* | configs/*) ;;
   .github/workflows/*) ;;
   # The Rust workspace: .github/workflows/ws-ci.yml builds and tests it on its own paths.
