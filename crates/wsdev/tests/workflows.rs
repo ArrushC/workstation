@@ -204,6 +204,13 @@ fn the_notice_job_follows_the_pin() {
     at(r#"-v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-pinned:/rel:ro""#);
     at("almalinux:8@sha256:974135fa35c47f8406ae9f81e8479fe0c372bdd64244a48770848466ceb694ce");
     assert!(at(r#"[ "$says" = "${SAYS:?}" ]"#) < at("notice-smoke.sh"));
+    // A step that may fail, or that may be left out, would leave the job green.
+    for key in ["continue-on-error", "if"] {
+        assert!(
+            job[key].is_null() && steps.iter().all(|step| step[key].is_null()),
+            "{key}"
+        );
+    }
     for step in steps {
         let text = serde_yaml_ng::to_string(step).unwrap();
         for never in [

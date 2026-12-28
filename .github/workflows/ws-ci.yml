@@ -222,8 +222,9 @@ jobs:
   # that this checkout pins, whichever that is: a ws refuses a checkout that pins a newer one, so
   # one named here would stop answering at the next pin. scripts/ws-pinned-release.py reads the
   # pin, and gives the program only if its archive is the one in mise.lock and was built and
-  # attested by ws-release.yml from the commit of the release's tag. The first to start it is the
-  # container, which holds its --version to that version and commit before anything else.
+  # attested, under that version's name, by ws-release.yml from the commit of the release's tag.
+  # The first to start it is the container, which holds its --version to that version and commit
+  # before anything else.
   # The Python suite above runs the notice on 3.13; this runs tests/ws/notice-smoke.sh, which
   # needs only bash and that Python. The checkout and the release are mounted read-only: the
   # container writes nothing of the runner's.
@@ -236,6 +237,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false # the container sees the checkout, .git with it
       - name: The released ws that this checkout pins, verified
         id: pinned
         env:

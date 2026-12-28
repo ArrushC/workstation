@@ -15,8 +15,8 @@ for p in wpy python3; do
   fi
 done
 [ -n "$PY" ] || {
-  echo "no python with tomllib (3.11+): skipped (CI runs it)"
-  exit 0
+  echo "no python with tomllib (3.11+): skipped (CI fails without one)"
+  exit "${CI:+1}"
 }
 T="$(mktemp -d)" || exit 1
 trap 'rm -rf "$T"' EXIT
@@ -41,31 +41,39 @@ cat >"$T/bin/gh" <<'SH'
 echo "gh $*" >>"$T/asked"
 case "$1" in
 api) [ -f "$T/tag" ] && echo "$(<"$T/tag")" ;;
-attestation) [ -f "$T/attested" ] ;;
+attestation) [ -f "$T/attested" ] && echo "$(<"$T/attested")" ;;
 esac
 SH
 chmod +x "$T/bin/curl" "$T/bin/gh"
 
+sum() { sha256sum "$T/archive" | cut -d' ' -f1; }
+# attest <asset>: an attestation of the archive under that name, beside another one.
+attest() {
+  echo "[{\"verificationResult\":{\"statement\":{\"subject\":[{\"name\":\"other.zip\",\"digest\":{\"sha256\":\"0\"}},{\"name\":\"$1\",\"digest\":{\"sha256\":\"$(sum)\"}}]}}}]" >"$T/attested"
+}
 # fresh <version>: a checkout that pins it as ws-pin.sh writes it, and a release to match.
 fresh() {
   rm -rf "$T/tree" "$T/out" "$T/asked" "$T/started" "$T/tmp"
   mkdir "$T/tree" "$T/tmp"
   tar -C "$T/in" -czf "$T/archive" ws
-  local asset="ws-$1-x86_64-unknown-linux-musl.tar.gz" sum
-  sum="$(sha256sum "$T/archive" | cut -d' ' -f1)"
+  local asset="ws-$1-x86_64-unknown-linux-musl.tar.gz"
   cat >"$T/tree/config.toml" <<TOML
 [tools]
 $TOOL = { version = "$1", version_prefix = "ws-v", platforms = { linux-x64 = { asset_pattern = "ws-{{version}}-x86_64-unknown-linux-musl.tar.gz" }, windows-x64 = { asset_pattern = "ws-{{version}}-x86_64-pc-windows-msvc.zip" } } }
 fzf = "0.75.0"
 TOML
-  echo '[tools]' >"$T/tree/config.linux.toml"
   cat >"$T/tree/mise.lock" <<TOML
 [[tools.$TOOL]]
 version = "$1"
 backend = "github:ArrushC/workstation"
+specifiers = ["$1"]
+
+[tools.$TOOL.options]
+asset_pattern = "ws-{{ version }}-x86_64-unknown-linux-musl.tar.gz"
+version_prefix = "ws-v"
 
 [tools.$TOOL."platforms.linux-x64"]
-checksum = "sha256:$sum"
+checksum = "sha256:$(sum)"
 url = "https://github.com/ArrushC/workstation/releases/download/ws-v$1/$asset"
 url_api = "https://api.github.com/repos/ArrushC/workstation/releases/assets/12345"
 provenance = "github-attestations"
@@ -75,10 +83,10 @@ version = "$1"
 backend = "github:ArrushC/workstation"
 
 [tools.$TOOL."platforms.windows-x64"]
-checksum = "sha256:$sum"
+checksum = "sha256:$(sum)"
 TOML
   echo "{\"ref\":\"refs/tags/ws-v$1\",\"object\":{\"type\":\"commit\",\"sha\":\"$COMMIT\"}}" >"$T/tag"
-  touch "$T/attested"
+  attest "$asset"
 }
 run() {
   : >"$T/output"
@@ -96,20 +104,26 @@ check() { # check <name> <condition...>
   fi
 }
 is() { [ "$1" = "$2" ]; }
-# refused <name> <words of the reason> [asked]: exit 1 for that reason, nothing handed over, nothing
-# started; without `asked`, curl and gh were not even asked.
-refused() {
+# bad <name> <words of the reason> <command>...: a good checkout and release of 1.2.3, with that done
+# to it, are refused for that reason: exit 1, nothing handed over, nothing started, and (but for
+# what is asked of GitHub, below) neither curl nor gh so much as asked. A command that did nothing
+# leaves them good, and shows.
+asked=no
+bad() {
+  fresh 1.2.3
+  "${@:3}"
   run
   check "$1: refused" is "$RC" 1
-  check "$1: says why" grep -qF -- "refused: $2" <<<"$OUT"
+  check "$1: says why" grep -q "^ws-pinned-release: refused: .*$2" <<<"$OUT"
   check "$1: hands nothing over" test ! -e "$T/out" -a ! -s "$T/output"
   check "$1: starts nothing" test ! -e "$T/started"
-  [ "${3:-}" = asked ] || check "$1: asks nobody" test ! -e "$T/asked"
+  [ "$asked" = yes ] || check "$1: asks nobody" test ! -e "$T/asked"
 }
 config() { sed -i "$1" "$T/tree/config.toml"; }
 lock() { sed -i "$1" "$T/tree/mise.lock"; }
+add() { mkdir -p "$T/tree/conf.d" && printf '%b\n' "$2" >>"$T/tree/$1"; }
 
-# What is pinned is what comes: a version of today's, and one that nobody has made.
+# What is pinned is what comes: a version of today's, the next, and one that nobody has made.
 for v in 0.2.0 0.3.0 12.34.56; do
   fresh "$v"
   run
@@ -121,71 +135,100 @@ for v in 0.2.0 0.3.0 12.34.56; do
   check "$v: asked for that version, of this repository, by its own workflow, from the tag's commit" is \
     "$(sed "s|$T/tmp/[^/]*/||" "$T/asked")" "gh api repos/ArrushC/workstation/git/ref/tags/ws-v$v
 curl -fsSL --proto =https --max-time 300 -o $a https://github.com/ArrushC/workstation/releases/download/ws-v$v/$a
-gh attestation verify $a --repo ArrushC/workstation --signer-workflow ArrushC/workstation/.github/workflows/ws-release.yml --source-ref refs/heads/main --source-digest $COMMIT --deny-self-hosted-runners"
+gh attestation verify $a --repo ArrushC/workstation --cert-identity https://github.com/ArrushC/workstation/.github/workflows/ws-release.yml@refs/heads/main --source-ref refs/heads/main --source-digest $COMMIT --deny-self-hosted-runners --format json"
 done
-# This checkout's own pin is one it reads: only the made-up archive is wrong for it.
-fresh 0.2.0
-cp "$ROOT"/config*.toml "$ROOT"/mise*.lock "$T/tree/"
-v="$(sed -n "s|^$TOOL = { version = \"\\([^\"]*\\)\".*|\\1|p" "$ROOT/config.toml")"
-echo "{\"ref\":\"refs/tags/ws-v$v\",\"object\":{\"type\":\"commit\",\"sha\":\"$COMMIT\"}}" >"$T/tag"
-refused "this checkout's pin, and another archive" "the archive is sha256:" asked
 
 # The pin: missing, malformed, ambiguous.
-fresh 1.2.3 && config "/^$(sed 's|/|\\/|' <<<"$TOOL")/d" && refused "no pin" "the pin has to be"
-fresh 1.2.3 && rm "$T/tree/mise.lock" && refused "no lock" "the pin has to be"
-fresh 1.2.3 && echo "$TOOL = \"1.2.4\"" >>"$T/tree/config.linux.toml" && refused "a second pin" "the pin has to be"
-fresh 1.2.3 && echo '"ubi:arrushc/Workstation" = "1.2.3"' >>"$T/tree/config.toml" && refused "another spelling" "the pin has to be"
-fresh 1.2.3 && echo "$TOOL = \"1.2.3\"" >>"$T/tree/config.toml" && refused "pinned twice" "config.toml is not TOML"
-fresh 1.2.3 && echo '[[' >>"$T/tree/mise.lock" && refused "a broken lock" "mise.lock is not TOML"
-for bad in latest 1.2 1.2.3-rc1 v1.2.3 1.2.03 '1.2.3\\n' '../1.2.3' '１.2.3' ''; do
-  fresh 1.2.3 && config "s|version = \"1.2.3\"|version = \"$bad\"|" && refused "version '$bad'" "config.toml: no plain version"
+other="names ArrushC/workstation in another place"
+bad "no pin" "config.toml: no pin" config '/workstation/d'
+bad "no config" "config.toml: no pin" rm "$T/tree/config.toml"
+bad "no lock" "mise.lock: no entries" rm "$T/tree/mise.lock"
+for f in config.linux.toml mise.toml .mise.toml conf.d/x.toml mise.linux.lock; do
+  bad "a second pin in $f" "$other" add "$f" "[tools]\n$TOOL = \"1.2.4\""
 done
-fresh 1.2.3 && config 's|= { version = "1.2.3".*|= ["1.2.3", "1.2.2"]|' && refused "two versions" "config.toml: no plain version"
-fresh 1.2.3 && config 's|version_prefix = "ws-v"|version_prefix = "v"|' && refused "another tag" "config.toml: another"
-fresh 1.2.3 && config 's|-unknown-linux-musl|-unknown-linux-gnu|' && refused "another asset" "config.toml: another"
+bad "another spelling" "$other" add config.toml '"ubi:arrushc/Workstation" = "1.2.3"'
+bad "an alias" "$other" add config.toml "ws = \"1.2.4\"\n[tool_alias]\nws = $TOOL"
+bad "pinned twice" TOMLDecodeError add config.toml "$TOOL = \"1.2.3\""
+bad "a broken lock" TOMLDecodeError add mise.lock '[['
+bad "a link to nothing" FileNotFoundError ln -s nowhere "$T/tree/config.local.toml"
+for v in latest 1.2 1.2.3-rc1 v1.2.3 1.2.03 '1.2.3\\n' ../1.2.3 '１.2.3' ''; do
+  bad "version '$v'" "config.toml: no plain version" config "s|version = \"1.2.3\"|version = \"$v\"|"
+done
+bad "two versions" "config.toml: no pin" config 's|= { version = "1.2.3".*|= ["1.2.3", "1.2.2"]|'
+for s in 's|"ws-v"|"v"|' 's|-linux-musl|-linux-gnu|' 's|windows-x64|linux-arm64|' 's|musl.tar.gz"|&, url = "https://example.org/ws"|' \
+  's|version_prefix|url = "https://example.org/ws", &|'; do
+  bad "the config: $s" "config.toml: the pin is not as" config "$s"
+done
 
 # The lock: not this version, not one Linux entry, not this release.
-fresh 1.2.3 && config 's|version = "1.2.3"|version = "1.2.4"|' && refused "the config moved on alone" "mise.lock: another version"
-fresh 1.2.3 && lock '1,/^version/s|1.2.3|1.2.2|' && refused "the lock's Linux entry is older" "mise.lock: another version"
-fresh 1.2.3 && lock '/^\[\[/,$s|^backend = .*|backend = "github:someone/else"|' && refused "another backend" "mise.lock: another version"
-fresh 1.2.3 && lock 's|"platforms.linux-x64"|"platforms.linux-arm64"|' && refused "no Linux entry" "mise.lock: 0 entries"
-fresh 1.2.3 && sed -n '1,/^provenance/p' "$T/tree/mise.lock" >"$T/twice" && cat "$T/twice" >>"$T/tree/mise.lock" && refused "two Linux entries" "mise.lock: 2 entries"
-fresh 1.2.3 && lock 's|"platforms.windows-x64"|"platforms.linux-x64-musl"|' && refused "a second kind of Linux" "mise.lock: 2 entries"
-for bad in 's|github.com/ArrushC/workstation/releases/download|github.com/someone/else/releases/download|' 's|^url = "https:|url = "http:|' \
-  's|/ws-v1.2.3/|/ws-v1.2.2/|' 's|^url = .*|url = "https://example.org/ws"|' '/^url = /d' 's|musl.tar.gz"|musl.tar.gz?x"|'; do
-  fresh 1.2.3 && lock "$bad" && refused "the URL: $bad" "mise.lock: the URL"
+bad "the config moved on alone" "mise.lock: another version" config 's|"1.2.3"|"1.2.4"|'
+bad "the lock's Linux entry is older" "mise.lock: another version" lock '1,/^version/s|1.2.3|1.2.2|'
+bad "the lock's Windows entry is older" "mise.lock: another version" lock "/^provenance/,\$s|1.2.3|1.2.2|"
+bad "locked for another wish" "mise.lock: another version" lock 's|^specifiers = .*|specifiers = ["latest"]|'
+bad "another backend" "mise.lock: another version" lock '1,/^backend/s|^backend = .*|backend = "github:someone/else"|'
+bad "another asset" "mise.lock: another tag or asset" lock 's|^asset_pattern = .*|asset_pattern = "other"|'
+bad "another tag" "mise.lock: another tag or asset" lock 's|^version_prefix = .*|version_prefix = "v"|'
+bad "no Linux entry" "mise.lock: 0 entries" lock 's|"platforms.linux-x64"|"platforms.linux-arm64"|'
+bad "two Linux entries" "mise.lock: 2 entries" lock 's|platforms.windows-x64|platforms.linux-x64|'
+bad "a second kind of Linux" "mise.lock: 2 entries" lock 's|platforms.windows-x64|platforms.linux-x64-musl|'
+for s in 's|com/ArrushC|com/someone|' 's|"https:|"http:|' 's|/ws-v1.2.3/|/ws-v1.2.2/|' 's|"https.*"|"https://example.org/ws"|' 's|gz"|gz?x"|' d; do
+  bad "the URL: $s" "mise.lock: the URL is not" lock "/^url = /$s"
 done
-fresh 1.2.3 && lock 's|repos/ArrushC|repos/someone|' && refused "the asset is elsewhere" "mise.lock: the URL"
-fresh 1.2.3 && lock '/^provenance/d' && refused "no provenance" "mise.lock: no attestation"
-fresh 1.2.3 && lock 's|github-attestations|slsa|' && refused "another provenance" "mise.lock: no attestation"
-for bad in '/^checksum/d' 's|sha256:|sha512:|' 's|^checksum = "sha256:..|checksum = "sha256:|'; do
-  fresh 1.2.3 && lock "$bad" && refused "the checksum: $bad" "mise.lock: no SHA-256"
+bad "another repository's asset" "mise.lock: the asset is not" lock 's|repos/ArrushC|repos/someone|'
+bad "an asset that is no number" "mise.lock: the asset is not" lock 's|assets/12345|assets/12345/../1|'
+bad "no provenance" "mise.lock: no attestation" lock '/^provenance/d'
+bad "another provenance" "mise.lock: no attestation" lock 's|github-attestations|slsa|'
+for s in d 's|sha256:|sha512:|' 's|"sha256:..|"sha256:|'; do
+  bad "the checksum: $s" "mise.lock: no SHA-256" lock "/^checksum/$s"
 done
 
-# What GitHub gives: no such tag, a tag of another kind, no archive, another one, not attested.
-fresh 1.2.3 && rm "$T/tag" && refused "no such tag" "gh api failed" asked
-fresh 1.2.3 && sed -i 's|"commit"|"tag"|' "$T/tag" && refused "a tag that names no commit" "the tag" asked
-fresh 1.2.3 && sed -i 's|ws-v1.2.3|ws-v1.2.3-rc1|' "$T/tag" && refused "another tag's answer" "the tag" asked
-fresh 1.2.3 && rm "$T/archive" && refused "no archive" "curl -fsSL failed" asked
-fresh 1.2.3 && lock 's|^checksum = "sha256:....|checksum = "sha256:0000|' && refused "a wrong checksum" "the archive is sha256:" asked
-fresh 1.2.3 && echo x >>"$T/archive" && refused "an altered archive" "the archive is sha256:" asked
-fresh 1.2.3 && rm "$T/attested" && refused "no attestation" "gh attestation failed" asked
-# An archive that is locked and attested, and holds something else.
-packed() { # packed <name> <tar argument>...
-  fresh 1.2.3
-  tar -C "$T/in" -czf "$T/archive" "${@:2}"
-  lock "s|^checksum = .*|checksum = \"sha256:$(sha256sum "$T/archive" | cut -d' ' -f1)\"|"
-  refused "$1" "the archive holds" asked
+# What GitHub gives: no such tag, one that names no commit, no archive, another one, not attested.
+asked=yes
+linux=ws-1.2.3-x86_64-unknown-linux-musl.tar.gz
+bad "no such tag" "gh api failed" rm "$T/tag"
+bad "a tag of another kind" "the tag ws-v1.2.3 names no commit" sed -i 's|"commit"|"tag"|' "$T/tag"
+bad "a tag's commit that is none" "the tag ws-v1.2.3 names no commit" sed -i "s|$COMMIT|main|" "$T/tag"
+bad "another tag's answer" "the tag ws-v1.2.3 names no commit" sed -i 's|ws-v1.2.3|ws-v1.2.3-rc1|' "$T/tag"
+bad "no answer that is one" JSONDecodeError sed -i 's|^|<|' "$T/tag"
+bad "no archive" "curl -fsSL failed" rm "$T/archive"
+bad "a wrong checksum" "the archive is sha256:" lock "s|\"sha256:.*|\"sha256:$(printf '%064d' 0)\"|"
+bad "an altered archive" "the archive is sha256:" cp "$T/bin/curl" "$T/archive"
+bad "not attested" "gh attestation failed" rm "$T/attested"
+bad "attested under another version's name" "the attestation is not for" attest ws-1.2.2-x86_64-unknown-linux-musl.tar.gz
+bad "attested by name alone" "the attestation is not for" sed -i 's|"sha256":"|&0|g' "$T/attested"
+bad "attested, for nothing" "the attestation is not for" sed -i 's|.*|[]|' "$T/attested"
+# This checkout's own pin is one that it reads: only the made-up archive is wrong for it.
+own() {
+  cp "$ROOT"/config*.toml "$ROOT"/mise*.lock "$T/tree/"
+  v="$(sed -n "s|^$TOOL = { version = \"\\([^\"]*\\)\".*|\\1|p" "$ROOT/config.toml")"
+  sed -i "s|ws-v1.2.3|ws-v$v|" "$T/tag"
+}
+bad "this checkout's pin, and another archive" "the archive is sha256:" own
+# Locked and attested, and it holds something else than one file, ws.
+holds() {
+  tar -C "$T/in" -czf "$T/archive" "$@"
+  agreed
+}
+agreed() {
+  lock "s|^checksum = .*|checksum = \"sha256:$(sum)\"|"
+  attest "$linux"
+}
+torn() {
+  echo torn >"$T/archive"
+  agreed
 }
 echo more >"$T/in/more"
 ln -s ws "$T/in/link"
-packed "a second file in it" ws more
-packed "ws twice in it" ws ws
-packed "a link in it" --transform 's|link|ws|' link
-packed "a path out of it" -P --transform 's|^ws|../ws|' ws
+bad "a second file in it" "the archive holds" holds ws more
+bad "ws twice in it" "the archive holds" holds ws ws
+bad "a link in it" "the archive holds" holds --transform 's|link|ws|' link
+bad "a path out of it" "the archive holds" holds -P --transform 's|^ws|../ws|' ws
+bad "no archive at all" ReadError torn
 
 # A directory that is there already is never added to.
-fresh 1.2.3 && mkdir "$T/out" && run
+fresh 1.2.3
+mkdir "$T/out"
+run
 check "the directory is there: stops, and leaves it empty" is "$RC|$(ls "$T/out")|$(cat "$T/output")" "1||"
 
 echo "test-ws-pinned-release: $pass passed, $fail failed"
