@@ -175,10 +175,10 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
 fn the_notice_job_runs_for_every_file_it_takes_the_pin_from() {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws-pinned-release.py");
     let script = std::fs::read_to_string(script).unwrap();
-    let (_, rest) = script
-        .split_once("\nREAD_BY_MISE = (")
-        .expect("READ_BY_MISE");
-    let (list, _) = rest.split_once(")\n").expect("its end");
+    let list = script
+        .lines()
+        .find_map(|line| line.strip_prefix("READ_BY_MISE = (")?.strip_suffix(')'))
+        .expect("READ_BY_MISE, one list on one line");
     let read: Vec<&str> = list.split(", ").map(|p| p.trim_matches('"')).collect();
 
     let ci = workflow("ws-ci.yml");
@@ -189,6 +189,10 @@ fn the_notice_job_runs_for_every_file_it_takes_the_pin_from() {
             if !filter.iter().any(|p| p == pattern) {
                 missing.push(format!("{event}: the pattern {pattern}"));
             }
+            assert!(
+                PINNED_IN.iter().any(|path| covers(pattern, path)),
+                "no file of {pattern} is tried"
+            );
         }
         for path in PINNED_IN {
             if !filter.iter().any(|p| covers(p, path)) {
@@ -211,7 +215,7 @@ fn the_notice_job_runs_for_every_file_it_takes_the_pin_from() {
     }
 }
 
-/// One of each kind of file that a pin, or a second one, can be in.
+/// Files that the script reads: of each of its patterns, at least one.
 const PINNED_IN: [&str; 10] = [
     "config.toml",
     "config.linux.toml",
@@ -342,12 +346,15 @@ fn ci_workflow_covers_every_release_input() {
     }
 }
 
+/// The path filter of a workflow for an event. An exclusion would take away again what an entry
+/// before it covers, which `covers` does not see: there is none.
 fn paths(doc: &serde_yaml_ng::Value, event: &str) -> Vec<String> {
     doc["on"][event]["paths"]
         .as_sequence()
         .unwrap_or_else(|| panic!("on.{event}.paths is a list"))
         .iter()
         .map(|p| p.as_str().unwrap().to_string())
+        .inspect(|p| assert!(!p.starts_with('!'), "on.{event}.paths excludes {p}"))
         .collect()
 }
 
