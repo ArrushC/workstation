@@ -83,7 +83,9 @@ wait_for() {
   local said
   said=$(guest "$keys" '/usr/bin/cloud-init status --wait --long') || true
   printf '%s\n' "$said" | tee "$record/cloud-init.txt"
-  grep -qx 'status: done' "$record/cloud-init.txt"
+  # (While it waits it writes dots. Version 24.4 ends that line with the status, 23.4 begins a new one.)
+  grep -qxE '\.*status: done' "$record/cloud-init.txt"
+  grep -qxF 'errors: []' "$record/cloud-init.txt"
   guest "$keys" 'exec /usr/bin/rpm -q strace'
 }
 

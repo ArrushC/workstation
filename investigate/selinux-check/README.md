@@ -33,4 +33,8 @@ What this branch has that `main` has not: this directory, its workflow, and two 
 
 ## Runs and corrections
 
-None yet.
+| | Run | What came out |
+|---|---|---|
+| 1 | [52332897967](https://github.com/ArrushC/workstation/actions/runs/52332897967), at `d5e5c0cd` | **el8: as it has to be, both programs.** el9: ended in the machine's first setup, before anything was copied into it, so it says nothing about the program or the script |
+
+**Correction 1, of the waiting (`vm.sh`, `wait_for`).** The machine with el9 had done its setup, without an error, and `strace` was there. `cloud-init status --wait` writes dots while it waits. Version 23.4 (el8) then begins a new line; version 24.4 (el9) ends the same one: `....status: done`. Only a line with nothing before it was accepted. Now dots may stand before it, and `errors: []` has to be there too. Nothing that is run in the machine, compared or judged is changed by it.
