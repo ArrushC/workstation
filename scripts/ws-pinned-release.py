@@ -50,7 +50,7 @@ def pin(tree):
     pinned = {}
     for path in sorted(p for pattern in READ_BY_MISE for p in tree.glob(pattern)):
         document = tomllib.loads(path.read_text(encoding="utf-8"))
-        if path.name in ("config.toml", "mise.lock"):
+        if path in (tree / "config.toml", tree / "mise.lock"):  # conf.d may have a config.toml too
             pinned[path.name] = document.get("tools", {}).pop(TOOL, None)
         # An alias, a second entry, another spelling or backend: mise might follow it.
         must(REPO.lower() not in json.dumps(document, default=str).lower(),
@@ -79,7 +79,7 @@ def pin(tree):
     must(release.get("url") == url, f"mise.lock: the URL is not {url}")
     api = release.get("url_api")
     must(api is None or re.fullmatch(rf"https://api\.github\.com/repos/{REPO}/releases/assets/[0-9]+", api),
-         f"mise.lock: the asset is not this repository's: {api}")
+         f"mise.lock: the asset is not this repository's: {api!r}")
     must(release.get("provenance") == "github-attestations", "mise.lock: no attestation is recorded")
     checksum = re.fullmatch(r"sha256:([0-9a-f]{64})", release.get("checksum", ""))
     must(checksum, "mise.lock: no SHA-256")
@@ -131,5 +131,5 @@ def main(tree, directory):
 if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, tarfile.TarError) as error:
+    except Exception as error:  # one line says what it was, whatever it was
         sys.exit(f"ws-pinned-release: refused: {type(error).__name__}: {error}")

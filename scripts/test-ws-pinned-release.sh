@@ -16,7 +16,8 @@ for p in wpy python3; do
 done
 [ -n "$PY" ] || {
   echo "no python with tomllib (3.11+): skipped (CI fails without one)"
-  exit "${CI:+1}"
+  [ -z "${CI:-}" ]
+  exit
 }
 T="$(mktemp -d)" || exit 1
 trap 'rm -rf "$T"' EXIT
@@ -105,9 +106,10 @@ check() { # check <name> <condition...>
 }
 is() { [ "$1" = "$2" ]; }
 # bad <name> <words of the reason> <command>...: a good checkout and release of 1.2.3, with that done
-# to it, are refused for that reason: exit 1, nothing handed over, nothing started, and (but for
-# what is asked of GitHub, below) neither curl nor gh so much as asked. A command that did nothing
-# leaves them good, and shows.
+# to it, are refused for that reason: exit 1 and one line (a second one, out of a pull request's own
+# lock, could be a command to the runner), nothing handed over, nothing started, and (but for what is
+# asked of GitHub, below) neither curl nor gh so much as asked. A command that did nothing leaves
+# them good, and shows.
 asked=no
 bad() {
   fresh 1.2.3
@@ -115,6 +117,7 @@ bad() {
   run
   check "$1: refused" is "$RC" 1
   check "$1: says why" grep -q "^ws-pinned-release: refused: .*$2" <<<"$OUT"
+  check "$1: in one line" is "$(wc -l <<<"$OUT")" 1
   check "$1: hands nothing over" test ! -e "$T/out" -a ! -s "$T/output"
   check "$1: starts nothing" test ! -e "$T/started"
   [ "$asked" = yes ] || check "$1: asks nobody" test ! -e "$T/asked"
@@ -137,15 +140,23 @@ for v in 0.2.0 0.3.0 12.34.56; do
 curl -fsSL --proto =https --max-time 300 -o $a https://github.com/ArrushC/workstation/releases/download/ws-v$v/$a
 gh attestation verify $a --repo ArrushC/workstation --cert-identity https://github.com/ArrushC/workstation/.github/workflows/ws-release.yml@refs/heads/main --source-ref refs/heads/main --source-digest $COMMIT --deny-self-hosted-runners --format json"
 done
+# A lock without the fields that not every mise writes: they are held to the pin where they stand.
+fresh 1.2.3
+lock '/^specifiers/d; /^url_api/d; /options\]$/,/^version_prefix/d'
+run
+check "a lock with less in it: taken" is "$RC|$(cat "$T/output")|$(grep -c 'options\|url_api\|specifiers' "$T/tree/mise.lock")" \
+  "0|says=ws 1.2.3 (${COMMIT:0:12})|0"
 
 # The pin: missing, malformed, ambiguous.
 other="names ArrushC/workstation in another place"
 bad "no pin" "config.toml: no pin" config '/workstation/d'
 bad "no config" "config.toml: no pin" rm "$T/tree/config.toml"
 bad "no lock" "mise.lock: no entries" rm "$T/tree/mise.lock"
-for f in config.linux.toml mise.toml .mise.toml conf.d/x.toml mise.linux.lock; do
+for f in config.linux.toml mise.toml .mise.toml conf.d/x.toml conf.d/config.toml mise.linux.lock; do
   bad "a second pin in $f" "$other" add "$f" "[tools]\n$TOOL = \"1.2.4\""
 done
+moved() { mkdir "$T/tree/conf.d" && mv "$T/tree/config.toml" "$T/tree/conf.d/"; }
+bad "the pin in conf.d alone" "$other" moved
 bad "another spelling" "$other" add config.toml '"ubi:arrushc/Workstation" = "1.2.3"'
 bad "an alias" "$other" add config.toml "ws = \"1.2.4\"\n[tool_alias]\nws = $TOOL"
 bad "pinned twice" TOMLDecodeError add config.toml "$TOOL = \"1.2.3\""
@@ -176,6 +187,7 @@ for s in 's|com/ArrushC|com/someone|' 's|"https:|"http:|' 's|/ws-v1.2.3/|/ws-v1.
 done
 bad "another repository's asset" "mise.lock: the asset is not" lock 's|repos/ArrushC|repos/someone|'
 bad "an asset that is no number" "mise.lock: the asset is not" lock 's|assets/12345|assets/12345/../1|'
+bad "an asset with a command to the runner" "mise.lock: the asset is not" lock 's|assets/12345|&\\n::error::x|'
 bad "no provenance" "mise.lock: no attestation" lock '/^provenance/d'
 bad "another provenance" "mise.lock: no attestation" lock 's|github-attestations|slsa|'
 for s in d 's|sha256:|sha512:|' 's|"sha256:..|"sha256:|'; do
@@ -214,7 +226,7 @@ agreed() {
   attest "$linux"
 }
 torn() {
-  echo torn >"$T/archive"
+  "$@"
   agreed
 }
 echo more >"$T/in/more"
@@ -223,7 +235,8 @@ bad "a second file in it" "the archive holds" holds ws more
 bad "ws twice in it" "the archive holds" holds ws ws
 bad "a link in it" "the archive holds" holds --transform 's|link|ws|' link
 bad "a path out of it" "the archive holds" holds -P --transform 's|^ws|../ws|' ws
-bad "no archive at all" ReadError torn
+bad "no archive at all" ReadError torn cp "$T/in/more" "$T/archive"
+bad "half an archive" EOFError torn truncate -s 60 "$T/archive"
 
 # A directory that is there already is never added to.
 fresh 1.2.3

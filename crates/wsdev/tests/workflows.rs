@@ -194,6 +194,8 @@ fn the_notice_job_follows_the_pin() {
         runs[0],
         r#"python3 -I scripts/ws-pinned-release.py . "$RUNNER_TEMP/ws-pinned""#
     );
+    // The container sees the checkout, and so would see a token left in its .git.
+    assert_eq!(steps[0]["with"]["persist-credentials"], false);
     let says = "${{ steps.pinned.outputs.says }}";
     assert_eq!(steps[1]["id"].as_str(), Some("pinned"));
     assert_eq!(steps[2]["env"]["SAYS"].as_str(), Some(says));
