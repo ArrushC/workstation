@@ -362,9 +362,13 @@ class Shim(Scratch):
         # What is ignored and blocked when the pointer starts is what it would be if the shell
         # had started it: Python ignores SIGPIPE and SIGXFSZ for itself, and those are put back
         # first (as subprocess does for a child); an interrupt ignored by whoever started this
-        # stays ignored, and one that was not is not.
+        # stays ignored, and one that was not is not. The stand-in reads its own status with
+        # built-ins alone: a shell blocks signals while it starts a program (bash some, dash
+        # all), and the program can be reading before they are unblocked.
         told = self.root / "signals"
-        self.write(self.pointer, f"#!/bin/sh\ngrep -E '^Sig(Ign|Blk):' /proc/$$/status >\"{told}\"\n", 0o755)
+        self.write(self.pointer, "#!/bin/sh\nwhile read -r name value; do\n"
+                                 "  case $name in SigBlk: | SigIgn:) echo \"$name $value\" ;; esac\n"
+                                 f"done <\"/proc/$$/status\" >\"{told}\"\n", 0o755)
         for interrupt in (signal.SIG_DFL, signal.SIG_IGN):
             masks = {}
             for side, command in (("shim", [sys.executable, str(SHIM), "status"]), ("direct", [str(self.pointer), "status"])):
@@ -372,6 +376,7 @@ class Shim(Scratch):
                 done = self.run_it(command, preexec_fn=lambda: default_signals(ignored=(signal.SIGINT,) if interrupt == signal.SIG_IGN else ()))
                 self.assertEqual(done.returncode, 0, done.stderr)
                 masks[side] = told.read_text()
+                self.assertRegex(masks[side], r"\ASigBlk: [0-9a-f]{16}\nSigIgn: [0-9a-f]{16}\n\Z", side)   # both were read
             self.assertEqual(masks["shim"], masks["direct"], interrupt)
             found = re.search(r"SigIgn:\s*([0-9a-f]+)", masks["shim"])
             assert found, masks
