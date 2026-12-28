@@ -1,6 +1,6 @@
 # A failed replacement must not lose the last complete copy: scope and acceptance criteria (provisionally `ws` 0.3.1)
 
-**Status: proposed on 2026-12-28. Nothing of it is implemented, and nothing of it is approved but its place:** a corrective release of its own after 0.3.0, before stage 3.1b is activated (the owner, 2026-12-28).
+**Status: planned, and not begun.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, a ceiling of 220 lines, and the answers in section 6; and added the requirements that are marked *(owner)*. **To implement it needs an approval of its own, after 0.3.0.**
 
 **Why.** `../specs/2026-12-27-ws-registry-gap.md`: if a replacement fails for good after the old name is gone, `ws` deletes the last complete copy, and the next `ws open` begins a registry with one entry and reports success. It is in 0.2.0 and unchanged in 0.3.0. Whether Windows ever leaves that state is not known, and this correction does not claim to explain the gap of 2026-12-24.
 
@@ -41,20 +41,25 @@ So the first two points of the correction belong together: a copy may only be ke
 
 ## 3. What the correction does
 
-1. **Keep.** If the last attempt has failed, `ws` looks whether the target's name is there. Only if it certainly is, the new file is removed as today. If it is gone, or that look fails, **the new file stays where it is**, and the error carries its path. No further rename and no copy: each could fail as well.
+1. **Keep.** The new file is removed after a failed replacement only if it is *known* that the previous complete file is still the one that is there. **That something has the target's name is no evidence of that** *(owner)*: it can be another program's new file, half a one, a link or a directory. What can be known, and is asked:
+   - before the first attempt: the target is opened without following a link, and its identity (volume and file number), size and bytes are kept (they are small, and the registry and the index were just read anyway), or that there was none;
+   - after the last failure: it is opened again in the same way. The same identity *and* the same bytes: the old one has survived, and the new file goes, as today. If there was none before and is none now, only the new content is at stake, and that is kept too.
+   - **Everything else is "uncertain":** gone, another file, other bytes, not to be opened or read. Then the new file stays where it is, and the error carries its path and says which of these it was. No further rename and no copy: each could fail as well.
 2. **A name nobody takes again.** The temporary file is made exclusively, with a random part, and tried again under another name if that one is taken. Only a file that this very call has made is ever removed. That closes T1 to T5.
-3. **Refuse.** If the registry (or the baseline index) is not there, but beside it lies a file with the name of one that was to replace it, that is a state of its own, *interrupted*, and not "none yet". A writer refuses in it: nothing is recorded, opened or started. Files under the old name pattern count too, because an older `ws` or a killed process may have left one. Beside a registry that *is* there such files mean nothing, as today.
-4. **Say.** Whoever meets that state is told:
+3. **Look at what lies there with care** *(owner)*. A file that was to replace it is something that anybody may have put there. It is opened without following a link, a junction or any other reparse point, and without waiting (a pipe or a device must not hold `ws` up); what is open is then asked what it is, and only an ordinary file is read, and only up to a limit (proposed: 1 MiB for the registry, 16 MiB for the index, 32 candidates). What is over a limit or no ordinary file is named, and not read. That the directory cannot be listed is no "there are none": it is said, and counts as interrupted for a writer.
+4. **Refuse.** If the registry (or the baseline index) is not there, but beside it lies a file with the name of one that was to replace it, that is a state of its own, *interrupted*, and not "none yet". A writer refuses in it: nothing is recorded, opened or started. **Every command that would change an interrupted state refuses** *(owner)*. Files under the old name pattern count too, because an older `ws` or a killed process may have left one. Beside a registry that *is* there such files mean nothing, as today.
+5. **Say.** Whoever meets that state is told:
    - that the registry is missing, and that a replacement or a first write was interrupted (`ws` cannot tell which);
    - each file that is there, by its path, with its time and size, and whether it reads as a whole registry, and with how many entries;
    - the command to put one back, for this system, without overwriting anything, and what to do to begin anew instead.
-5. **Never restore by itself.** The file is not trusted: it can be old, from another writer, or put there. `ws` reads it only to say whether it is whole. It never renames, changes or removes it, prints nothing of its content, and chooses none if there are several.
+6. **Keep every stored content of the baselines** *(owner)*. While the index is interrupted, `ws` removes none of them, whatever it does. The same where that cannot be told. *Found in the source for this:* `clean_blobs` asks `damaged_kept` whether a damaged index is kept, and that answers "no" also where the directory cannot be listed, or an entry of it cannot be read. Then it goes on and removes. In 0.3.1 it removes only after it has listed the directory whole, and an entry that cannot be read ends the clean-up.
+7. **Never restore by itself.** The file is not trusted: it can be old, from another writer, or put there. `ws` reads it only to say whether it is whole. It never renames, changes or removes it, prints nothing of its content, and chooses none if there are several.
 
 ### Do readers need to try again?
 
 **Not in general. The evidence does not support it.** In 8,442,905 reads over 240 runs no file was ever missing. In the run of 2026-12-24 it was missing in 44% of the reads: no short retry would have bridged that, and a long one would make `ws` wait on every host that has no registry yet.
 
-**In one state, yes, and the correction itself is the reason.** While a writer is still trying (a second on Windows), a reader can see the name gone and the new file there: that is E3, and it ends well. Without another look the new message would be a false alarm. So: *only* where the registry is missing **and** such a file lies there, look again for as long as a writer can be trying (a little over a second in all), then say it. A writer needs none, because it holds the lock.
+**In one state, yes, and the correction itself is the reason.** While a writer is still trying (a second on Windows), a reader can see the name gone and the new file there: that is E3, and it ends well. Without another look the new message would be a false alarm. So *(approved, as the only one)*: only where the registry is missing **and** such a file lies there, look again for as long as a writer can be trying (a little over a second in all), then say it. A writer needs none, because it holds the lock.
 
 ## 4. What it does not do
 
@@ -73,35 +78,49 @@ So the first two points of the correction belong together: a copy may only be ke
 | E0 to E3 | As today: all entries are there, and with E2 the old file is untouched and **no** new file is left |
 | E4 | Exit 1, nothing opened. A whole registry with every old entry and the new one is there, and the message names exactly that path |
 | E5 | Exit 1. The second writer records and starts nothing, and the kept file is byte for byte as it was. **After the command in the message was run by the test,** a third open succeeds and every entry is there |
-| E6 | `ws resume --json`, `ws resume` and `ws open --list` say that the registry is missing, and name the file. The JSON on standard output stays valid |
+| E6 | `ws resume`, `ws resume --list` and `ws open --list` end with 0, and say on standard error that the list is **incomplete**, why, and the file. `ws resume --json` ends with 1, with the same words there, and with the rows that it has as valid JSON on standard output (section 6) |
 | E4k to E6k | The same with a process that was *killed* right after the name was gone, so that nobody could say or remove anything |
 
 **Beside those:**
 
 1. *A new host:* no registry and no such file. The first open works as today, and no reader waits.
 2. *A leftover beside a registry that is there:* no message, no delay, not touched.
-3. *An untrusted file:* damaged, empty, a link, a directory, very large, not readable, several at once. Never restored, opened for writing or removed; nothing of its content is printed; none is chosen.
-4. *Names:* a file that is already there under any name this call could take keeps its bytes, mode and time, also under the old pattern with this process's own id (T1), and also if it cannot be opened (T2). A link there is not followed (T4).
-5. *The baseline index:* E4 to E6 in its terms. While it is interrupted, no stored content is removed and nothing is recorded; `ws status` and `ws reconcile` say so.
-6. *Notes and run records:* the message is true in both cases (the old one is there; it is gone), and names what was kept.
-7. *Another look:* a reader that meets E3 in the middle says nothing and shows all entries. One that meets E4 says it after the limit, and not later.
-8. *Formats and versions:* what 0.3.1 writes, 0.2.0 reads, and the other way round. The registry's bytes are the same as before.
-9. **Each new test is shown to fail** without the part of the correction that it is about.
-10. The whole suite and T7 on both systems; T7 itself unchanged.
+3. *An untrusted file:* damaged, empty, a link, a junction, a directory, a pipe without a writer, over the limit, not readable, and more of them than the limit. Never restored, opened for writing, followed, waited for or removed; nothing of its content is printed; none is chosen.
+4. *What survived:* the old file untouched (the new one goes); gone; replaced by another file of the same name; the same file with other bytes; cut short; a link in its place; not to be opened. In every case but the first the new file is there afterwards, whole, and the message says what is so.
+5. *Names:* a file that is already there under any name this call could take keeps its bytes, mode and time, also under the old pattern with this process's own id (T1), and also if it cannot be opened (T2). A link there is not followed (T4).
+6. *The baseline index:* E4 to E6 in its terms. While it is interrupted, no stored content is removed and nothing is recorded; `ws status` and `ws reconcile` say so. The same with a state directory that cannot be listed, and with an entry in it that cannot be read. After the recovery every content that the recovered index names is there.
+7. *Notes and run records:* the message is true in both cases (the old one is there; it is gone), and names what was kept.
+8. *Recovery* (the command in the message, run by the test): with one candidate; with several, where the message leaves the choice to the person and each choice works; with old and new names beside each other; with one that was left by a process whose number a living one has now; and after a clean-up that was itself interrupted (the new file half removed from view: there in the list, and gone when it is opened).
+9. *Another look:* a reader that meets E3 in the middle says nothing and shows all entries. One that meets E4 says it after the limit, and not later.
+10. *Formats and versions:* what 0.3.1 writes, 0.2.0 reads, and the other way round. The registry's bytes are the same as before.
+11. **Each new test is shown to fail** without the part of the correction that it is about.
+12. The whole suite and T7 on both systems; T7 itself unchanged.
 
 ## 6. What it touches, and what has to be decided
 
 **Existing tests and records:**
 
-- **Four frozen records hold the present name pattern in a message** (`records_reference/start-the-final-save-fails.snap` and `…-after-a-failure.snap`, `tools_reference/backup-config-closed.snap`, `resume_reference/note-registry-cannot-be-written.snap`). They stay as they are. The name therefore keeps its beginning, `.<name>.ws-tmp-<process id>`, and gets the random part behind it. The tests that put a placeholder for the number have to accept that part, which is a change to three test files.
+- **Four frozen records hold the present name pattern in a message** (`records_reference/start-the-final-save-fails.snap` and `…-after-a-failure.snap`, `tools_reference/backup-config-closed.snap`, `resume_reference/note-registry-cannot-be-written.snap`). They stay as they are. The name therefore keeps its beginning, `.<name>.ws-tmp-<process id>`, and gets the random part behind it. The tests that put a placeholder for the number have to accept that part, which is a change to three test files. **It is made as narrow as it can be** *(owner)*: the exact form of the random part (its length and its letters), only behind `.ws-tmp-<number>` and only in these four records. A test shows that another change of the same messages, one word or one other path, is still a difference.
 - Two unit tests use the fixed name (`core/fs.rs`, `dotfiles/store.rs`).
 
-**Size, as an estimate:** 120 to 170 lines of the program and 350 to 500 of tests. For the registry alone I had said 35 to 50: the audit has added the baseline index, the names and the messages. My estimates have been too low so far, so I propose a ceiling of 220, counted by the same rule and held by the same program as stage 3.1a. It is a count of its own and does not touch stage 3.1a's 3,800.
+**Size:** at most **220 lines of the program, absolutely** (the owner), counted by the rule of stage 3.1a and by the same program, before each change is applied, in a scratch copy. It is a count of its own and does not touch stage 3.1a's 3,800. My estimate was 120 to 170, and 350 to 500 of tests. The requirements that came after it (the look at what survived, the care with candidates, the clean-up) add about 40 to 60 lines to it by my reckoning: 160 to 230. **So the ceiling can be reached.** Then the work stops, and it is not made shorter by leaving a safeguard out.
 
-**For the owner:**
+**Decided by the owner on 2026-12-28:**
 
-1. **Is the baseline index part of it?** Recommended: yes. It is the same weakness, it is as silent, and the next save removes the contents that a recovery would need.
-2. **The exit status of the lists in the interrupted state.** Recommended: 0 with a clear message on standard error, as for a registry that is refused today. `ws open` itself ends with 1.
-3. **The ceiling.**
+1. The baseline index is part of it.
+2. Lists for a person (`ws resume`, `--list`, `ws open --list`) end with 0 in the interrupted state, with a clear warning on standard error that the result is incomplete.
+3. Commands that would change an interrupted state refuse.
+4. Only the bounded second look, no general one.
+
+**`ws resume --json` in the interrupted state: what there is to be compatible with** (the owner's wish: not 0, with valid JSON. Looked at in the source on 2026-12-28; to be looked at again before the implementation):
+
+| | |
+|---|---|
+| Who reads it | Nobody in this repository: no profile, hook, task, mod or workflow. What a person's own scripts do is not known |
+| What is documented | README, "Resume": `--json` "returns the rows", and a registry that cannot be used "is said on stderr". It names no status |
+| What is frozen | 14 cases of a registry that is absent, damaged, of another version or not readable (`resume_reference/registry-*`): `ws` ends with 0 and valid JSON in all of them. (In seven the Python's record has a traceback and 1, and the decision was against that: L9.) **None has a file beside a missing registry,** so no record speaks against another status there. `registry-absent` stays as it is |
+| What the output looks like | An array of rows. A member that says "incomplete" would have to go into every row or change the outermost form. Either breaks a reader; a status does not |
+
+*Proposed:* status 1, the array as it is, the reason on standard error. `jq` and the like go on reading the array, and `set -e` or a look at the status notices it. **What does not fit together then:** a *damaged* registry ends with 0 there, by an accepted decision (phase 2, L9 and M3) that the frozen records hold. A script would still take that list for complete. To change this too would be a departure from accepted records, so it is not in this scope, and is named here for a decision.
 
 **Then, each with an approval of its own:** the change as a pull request with tests first, an independent reader, the release, the pin. Stage 3.2a's release becomes 0.3.2.

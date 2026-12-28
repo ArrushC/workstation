@@ -6,7 +6,8 @@
 #
 # The program lies in the directory that the new one is made in. Nothing is started but the program
 # and tools in /usr/bin and /usr/sbin by their whole paths. Nothing is asked of a file system but
-# of that directory, those above it, and the new one; and nothing of the real settings.
+# of that directory, those above it, the new one, and the kernel's own (/proc, /sys/fs/selinux); and
+# nothing of the real settings.
 # <no-policy>: a rehearsal on a machine whose SELinux has no policy. What needs one is "not tried",
 # no label is read, and it says nothing about labels.
 #
@@ -147,6 +148,60 @@ lines_of() {
   mapfile -t all <"$1" && [ "${#all[@]}" -gt 0 ] && printf '%s\n' "${#all[@]}"
 }
 
+# lets <permission> <label>: whether the policy lets this process do that to a file with that label.
+# It is what the kernel asks itself before a label is changed, asked through the file that it has
+# for this. Nothing changes by it. 0: yes. 1: no. 2: that is not known, or the policy refuses this
+# process nothing (a "permissive" type: the lowest bit of the last number).
+lets() {
+  local of=/sys/fs/selinux/class/file class bit answer=''
+  local form='^([0-9a-f]{1,8})( [0-9a-f]{1,8}){3} [0-9]+ ([0-9a-f]{1,8})$'
+  class=$(/usr/bin/cat "$of/index") && bit=$(/usr/bin/cat "$of/perms/$1") || return 2
+  [[ $class =~ ^[0-9]{1,5}$ ]] && [[ $bit =~ ^([1-9]|[12][0-9]|3[0-2])$ ]] || return 2
+  {
+    printf '%s %s %s' "$process_label" "$2" "$class" >&3 && { IFS= read -r answer <&3 || :; }
+  } 3<>/sys/fs/selinux/access || return 2
+  [[ $answer =~ $form ]] || return 2
+  ((0x${BASH_REMATCH[3]} & 1)) && return 2
+  ((0x${BASH_REMATCH[1]} >> (bit - 1) & 1))
+}
+
+# refusal <path> <its label> <the label that `chcon` did not give it> <new file> <chcon's word>:
+# whether it is the policy that does not let this account do that. That `chcon` failed shows
+# nothing: it can be broken, or be stopped by something else. So it is started again, and followed.
+# 0: it came to one call, for this file and this whole label; the kernel refused that one with
+# EACCES; the label has stayed; and the policy, asked by itself, lets this process take the old
+# label away and give it, and does not let it give the new one.
+# 1: anything else. Why is in `why`.
+other='the call was another one, or it was not refused with EACCES: '
+refusal() {
+  local path=$1 was=$2 want=$3 trace=$4 word=$5 all=() ended now call line
+  local denied='^(\\0)?", [0-9]+, 0\) += -1 EACCES \(Permission denied\)$'
+  /usr/bin/strace -qq -s 4096 -o "$trace" -e trace=setxattr,lsetxattr,fsetxattr \
+    /usr/bin/chcon "$word" -- "$path" 2>"$trace.said"
+  ended=$?
+  why="chcon, started again, ended with $ended"
+  [ "$ended" = 1 ] || return 1
+  now=$(label_of "$path") && [ "$now" = "$was" ] || {
+    why="after chcon was started again the label is ${now:-not to be read}"
+    return 1
+  }
+  mapfile -t all <"$trace"
+  why="chcon came to ${#all[@]} calls that set a label, and not to one"
+  [ "${#all[@]}" = 1 ] || return 1
+  call="setxattr(\"$path\", \"security.selinux\", \"$want" line=${all[0]#l}
+  why="$other${all[0]}"
+  [[ $line == "$call"* ]] && [[ ${line#"$call"} =~ $denied ]] || return 1
+  why="the policy, asked by itself, does not answer, or does not let this process relabel the file at all"
+  lets relabelfrom "$was" && lets relabelto "$was" || return 1
+  lets relabelto "$want"
+  case $? in
+  0) why="the kernel refused it with EACCES, but the policy lets this process do it: it is something else" ;;
+  1) return 0 ;;
+  *) why="the policy, asked by itself, does not say whether it is allowed" ;;
+  esac
+  return 1
+}
+
 process_label=$(/usr/bin/tr -d '\0' 2>/dev/null </proc/self/attr/current)
 if [ "$trial" = no-policy ]; then
   case $process_label in *:*:*) stop "this machine has a policy: a rehearsal shows nothing here" ;; esac
@@ -166,6 +221,37 @@ if [ "$trial" != no-policy ]; then
   # (So that a host without labels at this place ends here, and not as a row of VOID.)
   label=$(label_of "$root") || stop "the label of a new directory here cannot be read, or is none"
   printf 'a new directory here is %s\n' "$label"
+fi
+
+# told_apart: on a file of its own, that a refusal by the policy is told from a `chcon` that fails,
+# and that the policy really refuses this process something. (`getenforce` speaks for the host, and
+# not for the type that this runs as.) Three relabellings: one that is allowed; one to a type that
+# no policy has, where `chcon` fails and the label stays, as after a refusal; and one to the type of
+# this very process, which is none for a file. Nothing but that file is changed. Why not: in `why`.
+told_apart() {
+  local file=$1 was allowed own user role type level
+  why="a file cannot be made, or its label cannot be read"
+  printf '' >"$file" && was=$(label_of "$file") || return 1
+  IFS=: read -r user role own level <<<"$process_label"
+  IFS=: read -r user role type level <<<"$was"
+  why="no relabelling is possible here, so a refusal would say nothing"
+  /usr/bin/chcon --type=user_tmp_t -- "$file" && allowed=$(label_of "$file") &&
+    [ "$allowed" = "$user:$role:user_tmp_t:$level" ] && lets relabelto "$allowed" || return 1
+  refusal "$file" "$allowed" "$user:$role:made_up_type_t:$level" "$file.unknown" --type=made_up_type_t && {
+    why="a type that does not exist was taken for a refusal by the policy"
+    return 1
+  }
+  # (For this reason, and no other: it was followed, and the kernel does not know that type.)
+  [[ $why == "$other"*' = -1 EINVAL (Invalid argument)' ]] || {
+    why="a type that does not exist: $why"
+    return 1
+  }
+  refusal "$file" "$allowed" "$user:$role:$own:$level" "$file.refused" "--type=$own"
+}
+if [ "$trial" != no-policy ]; then
+  /usr/bin/mkdir -- "$root/before" && told_apart "$root/before/file" ||
+    stop "a refusal by the policy cannot be told from a failure here, or it refuses this process nothing: $why"
+  printf 'before    the policy refuses this process a relabelling, and that is told from a failure\n'
 fi
 
 # --- the program and its made-up world ----------------------------------------------------
@@ -252,8 +338,8 @@ beside() {
 # relabel <the case> <user|type|level> <value> <path>...: gives each path that part of the label.
 # What `chcon` says of itself counts for nothing: the whole label is read before and after, and
 # after it has to be the one before with that part, and only that part, changed.
-# 0: so it is, for each. 2: `chcon` was refused, and the label is the one before. 1: anything else,
-# and VOID is said. With 1 and 2 the program must not be started.
+# 0: so it is, for each. 2: `chcon` failed, and the label is the one before. (Whether it was refused
+# is another question.) 1: anything else, and VOID is said. With 1 and 2 the program must not be started.
 relabel() {
   local name=$1 part=$2 value=$3 path was is want user role type level ended
   shift 3
@@ -435,7 +521,18 @@ else
       fi
     fi
     ;;
-  2) skip 4 "the policy does not let this account set that user, and the label is as it was" ;;
+  2)
+    was=$(label_of "$file") || was=
+    if [ -n "$was" ] && refusal "$file" "$was" "system_u:${was#*:}" "$at/refused" --user=system_u; then
+      skip 4 "the policy does not let this account give a file the user system_u: $was stays"
+      /usr/bin/cat "$at/refused"
+    else
+      void 4 "chcon failed, and that is no refusal by the policy: ${why:-the label cannot be read}"
+      printf 'stopped: nothing is tried after this. The directory stays: %s\n' "$root"
+      printf 'result: NOT passed\n'
+      exit 1
+    fi
+    ;;
   esac
 
   # refused <the case> <type|level> <value> <what>
@@ -446,7 +543,7 @@ else
     relabel "$1" "$2" "$3" "$(settings "$at")"
     case $? in
     0) compared_to_directory "$1" other "$at" && untouched "$1" "$at" 1 'has another SELinux label' "$4" ;;
-    2) void "$1" "chcon was refused, and the label is as it was" ;;
+    2) void "$1" "chcon failed, and the label is as it was" ;;
     esac
   }
   refused 5 type user_tmp_t "another type: refused, nothing touched"
@@ -457,7 +554,7 @@ else
   relabel 7 type user_tmp_t "$(settings "$at")"
   case $? in
   0) compared_to_directory 7 other "$at" && untouched 7 "$at" 0 '' "another type and nothing to change: nothing touched" ;;
-  2) void 7 "chcon was refused, and the label is as it was" ;;
+  2) void 7 "chcon failed, and the label is as it was" ;;
   esac
 
   at=$root/12
@@ -478,7 +575,7 @@ else
       fi
     fi
     ;;
-  2) void 12 "chcon was refused, and the label is as it was" ;;
+  2) void 12 "chcon failed, and the label is as it was" ;;
   esac
 fi
 
@@ -672,10 +769,20 @@ fi
 
 # --- the end ----------------------------------------------------------------------------------
 
-for n in 1 2 3 3b 10 11 4 5 6 7 12 8a 8b 9a 9b 9c 13 14; do
+# (So that nobody switched it off while the cases ran.)
+if [ "$trial" = no-policy ]; then
+  skip 15 "it needs a policy"
+elif mode=$(/usr/sbin/getenforce) && [ "$mode" = Enforcing ] &&
+  /usr/bin/mkdir -- "$root/after" && told_apart "$root/after/file"; then
+  say 15 0 "after the cases SELinux enforces, and the policy refuses this process what it refused before"
+else
+  void 15 "after the cases: getenforce says ${mode:-nothing}, or the policy does not refuse as before: ${why:-}"
+fi
+
+for n in 1 2 3 3b 10 11 4 5 6 7 12 8a 8b 9a 9b 9c 13 14 15; do
   case $n:${trial:-policy}:${came[$n]-nothing} in
   *:ok | *:FAILED | *:VOID | 4:policy:'not tried') ;;
-  [4567]:no-policy:'not tried' | 12:no-policy:'not tried') ;;
+  [4567]:no-policy:'not tried' | 1[25]:no-policy:'not tried') ;;
   *) void "$n" "this case did not come to a result (${came[$n]-nothing})" ;;
   esac
 done

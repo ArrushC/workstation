@@ -1,15 +1,13 @@
 # Check on a host that enforces SELinux, before 0.3.0 is merged
 
-Proposed on 2026-12-26, revised the same day after the owner's remarks and an independent reader's, and on 2026-12-28 by the owner's instruction (what is read has to have been read: 4, 5). **Nothing of it has been run on a host.** Each access to a host needs the owner's approval, which this text is not. The proposed target is in section 9.
+Proposed on 2026-12-26, revised the same day after the owner's remarks and an independent reader's, and twice on 2026-12-28 by the owner's instructions (what is read has to have been read, and a failed `chcon` is no refusal by the policy: 4, 5). **The target is approved:** the two disposable machines of section 9, el8 and el9, and no other host. Each other access needs an approval of its own, which this text is not.
 
 **Why before the merge:** `ws-release.yml` publishes a version as soon as its commit is on `main`, and a release is immutable. **What no test shows so far:** that a new file really gets the label that the program expects, and that the kernel answers as its source says, on a host where SELinux has a policy. This machine has SELinux in its kernel without a policy, and CI's runners have none either.
-
-**What it needs first:** the owner's approval of a named target (9).
 
 ## What is used, and what is not touched
 
 - **A host that enforces, for el8 and for el9.** One of each: the kernels that answer for a label differ (4.18, 5.14), and so do the policies, bash (4.4, 5.1) and the tools.
-- **One script**, `stage3.1a-selinux-host.sh` beside this text, as it was tried here. It starts nothing but the program and tools in `/usr/bin` and `/usr/sbin`, each by its whole path. No tool of it lists or asks the mounted file systems (no `df`, `findmnt`, `mount`, `lsof`, no search outside its own directory).
+- **One script**, `stage3.1a-selinux-host.sh` beside this text, as it was tried here. It starts nothing but the program and tools in `/usr/bin` and `/usr/sbin`, each by its whole path. No tool of it lists or asks the mounted file systems (no `df`, `findmnt`, `mount`, `lsof`, no search outside its own directory). It reads `/sys/fs/selinux`, which is the kernel's own.
 - **The program:** built from the exact commit that is to be merged, by the release's own command **with debug assertions** (9.2). It calls itself `0.3.0-dev`, so that nobody takes it for the released one. Only with them can it be told another place for the administrator's settings (`WS_DEBUG_MANAGED_SETTINGS`). The released program would read the host's real `/etc/claude-code`. That is not approved, and what is there would decide the exit status. The check for labels is the same source in both. **It is the acceptance binary, and not the file that will be released** (7). The script starts only a program with the SHA-256 it was given.
 - **A new directory in the home**, `~/ws-label-check-<random>`, mode 700, made exclusively. It has to be in the home, and not in `/tmp`, because labels go by the place. Everything is in it: the program, the script, and `run`, which the script makes and which must not be there before. In that is for each case a home, a state, a configuration, a temporary and a working directory and a small checkout with made-up layers.
 - Every start: `env -i`, with `HOME`, `WS_REPO`, `WS_STATE_DIR`, `WS_CONFIG_DIR`, `TMPDIR` and `XDG_*` inside that directory, `PATH=/usr/bin`, input closed, at most 60 s.
@@ -44,6 +42,7 @@ The rule: no network file system is looked at, mounted or asked. What cannot be 
 | `getenforce` | It answers, and says `Enforcing` |
 | `/proc/self/attr/current` | A whole label, with a level. (`kernel`, nothing, or a part of one: there is no policy) |
 | The label of the new directory | It can be read, and is a whole one that is not `unlabeled_t` |
+| **The policy refuses this very process something,** and the script can tell that from a `chcon` that fails | Three relabellings of a file made for it (4, "A refusal"). `getenforce` speaks for the host only, and not for the type that the account runs as |
 | `strace`, `awk`, `stat` … in `/usr/bin` | There. The script lets `strace` follow `cat` once. Where the host forbids tracing it ends there, before the first case, and that is reported |
 | `sha256sum` of the program | The one of the build |
 
@@ -66,7 +65,7 @@ Compared before and after, where it says "nothing touched": inode, owner, mode, 
 | 1 | No settings yet | 0. The new file is 0600 and has the type of `.claude` |
 | 2 | The same again | 0, nothing touched |
 | 3, 3b | A rule more in the enforced layer | 0. Another inode, **type and level as before**, the person's rule still there. One copy with the bytes that were replaced |
-| 4 | As 3, another *user* in the label (`chcon -u system_u`) | 0: who made it is not compared. If the policy does not allow this `chcon`: "not tried" |
+| 4 | As 3, another *user* in the label (`chcon -u system_u`) | 0: who made it is not compared. If it is shown that the policy does not let this account do that: "not tried" (below). If `chcon` fails and that is not shown: `VOID`, and the script **ends there** |
 | 5 | As 3, another **type** (`chcon -t user_tmp_t`) | **1**, nothing touched. The message says "another SELinux label" |
 | 6 | As 3, another **level** (`chcon -l s0:c1`) | **1**, the same |
 | 7 | Another type, and nothing to change | 0, nothing touched |
@@ -78,6 +77,7 @@ Compared before and after, where it says "nothing touched": inode, owner, mode, 
 | 12 | Directory and file both with another type | 0: the new file gets the directory's, which is the old one's |
 | 13 | Every path that the program names, and every network call | Nothing outside the scratch directory but the directories above it, `/proc/filesystems`, its own `/proc/self`, `/dev/null`. No network. **The real `~/.claude` is not among them** |
 | 14 | Everything that it said, in at least ten starts | None of the made-up rules or values, of the settings and of the layers |
+| 15 | After all of them: `getenforce`, and the three relabellings of the start again | It enforces still, and the policy refuses this process what it refused before |
 
 **What a line can say:**
 
@@ -86,9 +86,9 @@ Compared before and after, where it says "nothing touched": inode, owner, mode, 
 | `ok` | It was seen, and is as it has to be |
 | `FAILED` | It was seen, and is not |
 | `VOID` | **It has shown nothing:** something that it goes by could not be read, was not as it had to be before the start, or was not reached |
-| `not tried` | Only 4, if the policy refuses that `chcon` and the label is as it was. (In a rehearsal also 5, 6, 7 and 12) |
+| `not tried` | Only 4, if it is shown that the policy refuses that relabelling. (In a rehearsal also 5, 6, 7, 12 and 15) |
 
-**It has passed only if the last line is `result: passed, with SELinux enforcing` and the exit status is 0.** For that each of the 18 cases must have come out as `ok` (or 4 as not tried, which the line then says). A `FAILED`, a `VOID` or a case that was never reached is `result: NOT passed`. Anything else than a pass stops the merge, and nothing is tried a second time in another way before it has been reported.
+**It has passed only if the last line is `result: passed, with SELinux enforcing` and the exit status is 0.** For that each of the 19 cases must have come out as `ok` (or 4 as not tried, which the line then says). A `FAILED`, a `VOID` or a case that was never reached is `result: NOT passed`. Anything else than a pass stops the merge, and nothing is tried a second time in another way before it has been reported.
 
 ### That what is read was read
 
@@ -97,6 +97,19 @@ The owner's points of 2026-12-28. The script before that piped `stat` into `sed`
 1. **A label counts only if it was read.** `stat` has to end with 0 and to say a whole label with user, role, type and level. A `?`, nothing, a part of one, or `unlabeled_t` is none. A label that was not read makes the case `VOID`. Two that were not read are never equal.
 2. **What `chcon` says of itself counts for nothing** (4, 5, 6, 7, 12). The *whole* label is read before and after. The part that was meant (the user for 4, the level for 6, the type for the others) has to be the new one, and **every other part the one before**. Then the settings' label is compared with their directory's, as the case needs it. Only after that is `ws` started. Else: `VOID`, and `ws` is not started. The lines `label` show both labels.
 3. **Nothing that a tool did not say is taken for "nothing".** Each tool's own status is looked at, and no pipe stands between them. A trace counts only if `awk` says how many lines it has read, if the shell counts the same number, and if the program's end is among them. Case 13 tries its reading on made-up lines first, with a foreign path, a `..`, a second path and a network call. Case 14 wants as many files as there were starts, and has to find the word where it is known to be.
+
+### A refusal by the policy, and a `chcon` that fails (4, and 15)
+
+The owner's point of 2026-12-28, the second: until then a `chcon` that failed and left the label as it was counted as a refusal. A broken tool does the same. **Now it counts as one only if all of this is so,** and the kernel's own line is printed with it:
+
+1. `chcon` is started again under `strace`, and comes to exactly one system call that sets a label: for this file, with the whole label that was wanted.
+2. The kernel answers that one with `EACCES`. (Not `EPERM`, `EINVAL`, `EOPNOTSUPP` or a word of the tool's.)
+3. The label is still the one before.
+4. The policy, asked by itself through `/sys/fs/selinux/access`, lets this process take the old label away and give it, **and does not let it give the new one.** That is the question the kernel asks itself, and asking changes nothing.
+
+Else 4 is `VOID`, with the reason, and nothing is tried after it.
+
+*That this can tell the two apart is shown on the host itself,* before the first case and after the last, on a file of its own: a relabelling that is allowed works; one to a type that no policy has fails with `EINVAL`, the label stays, and it is **not** taken for a refusal; one to the type of this very process, which no file may have, **is** refused by the policy. If one of the three is otherwise, the script ends before the first case, or 15 is `VOID`.
 
 ### That an error reaches the right question (8 and 9)
 
@@ -110,22 +123,27 @@ The program asks for several attributes of each file, through the same system ca
 
 ## 5. What was tried here (2026-12-28)
 
-**The script's enforcing path has run here, against the real program.** Until then it never had: this machine has no policy. The trial is a closed namespace (`bwrap`: no network, `/usr` read-only, everything else its own) on a file system in memory. There labels are real attributes, set by the real `chcon`, read by the real `stat` and by `ws`, and compared by the kernel's own bytes. Four things are made up: that a new file gets its directory's label (a small library does that, as a policy would), the label of a process, `getenforce`, and the line that says the place is on XFS.
+**The script's enforcing path has run here, against the real program.** Until then it never had: this machine has no policy. The trial is a closed namespace (`bwrap`: no network, `/usr` read-only, everything else its own) on a file system in memory. There labels are real attributes, set by the real `chcon`, read by the real `stat` and by `ws`, and compared by the kernel's own bytes. Five things are made up: that a new file gets its directory's label (a small library does that, as a policy would), the label of a process, `getenforce`, the line that says the place is on XFS, and a policy of a few rules: the kernel really returns the error, by a filter for that one system call, and the question to the policy is answered from the same rules.
 
 **It shows that the script and the program work together, and that the script notices what goes wrong. It does not show what a policy does.** That is what the host is for.
 
+The numbers are those of the script as it is now (SHA-256 `506ca1c20c74e17e0595ef1d090c979d4e4ebb19f06c620b520609af770e6151`). It was run through all of it again after the correction for case 4.
+
 | What was started | What came out |
 |---|---|
-| **The control:** nothing broken, a debug build of the accepted program | 18 of 18 `ok`, 2.5 s |
-| **Every reading of a label broken,** in nine ways: `stat` fails with or without words, says `?`, nothing, one word, a label without a level, `unlabeled_t`, the right label with a failure, always the same label | Never passed. Eight end before the first case; with "always the same" 4 to 7 and 12 are `VOID`. **The script before passed all nine, with 18 of 18 `ok`** |
-| **`chcon` broken** in five ways: does nothing and says 0; does nothing and says 1; does it and says 1; changes another part; changes one part more | Never passed; 4, 5, 6, 7 and 12 `VOID`, and `ws` not started (does nothing and says 1: 4 "not tried", the others `VOID`). The script before noticed something each time, but said `ok` for three or four cases that had no other label than before, or the wrong one |
-| `awk`, `grep`, `find`, `sha256sum`, `ls`, `sed` and `strace` broken in 20 ways: failing, silent with 0, half of the file, the first line only, a trace cut in the middle, an empty one | Never passed |
-| **The same, one call at a time:** 431 runs, in each of which a single call goes wrong, for every call that the script makes of these tools | 422 not passed. **9 passed, and each was looked at:** in 6 a trace was cut behind the line that was looked for, and the number found in it is checked by the error put in there afterwards; in 2 the call was the first trial of `strace`, which writes nowhere; in 1 `chcon` was refused for 4 |
+| **The control:** nothing broken, a debug build of the accepted program | 19 of 19 `ok` |
+| **Every reading of a label broken,** in nine ways: `stat` fails with or without words, says `?`, nothing, one word, a label without a level, `unlabeled_t`, the right label with a failure, always the same label | Each ends before the first case, with no `ok` at all. **The script before 2026-12-28 passed all nine, with every case `ok`** |
+| **`chcon` broken** in five ways: does nothing and says 0; does nothing and says 1; does it and says 1; changes another part; changes one part more | Each ends before the first case: a refusal could not be told from a failure |
+| **Case 4 alone** (19 runs). The account may not change the user: the policy says so and the kernel answers `EACCES` | "not tried", with the kernel's line, and passed. *The one run of the 19, beside the control, that may pass* |
+| **Case 4, no refusal by the policy:** `EACCES` although the policy allows it; `EPERM`; `chcon` fails silently; it only *says* "Permission denied"; it ends with 126; it fails once and works the next time; it changes another part; the refusal leaves no trace, or an empty one | `VOID` for 4, nothing after it, NOT passed, each |
+| **A policy that refuses nothing** (the account's type is permissive), that cannot be asked, that answers with rubbish, or always no, or always yes | Ends before the first case. Refuses nothing, or is switched off, only *after* the start: 15 `VOID` |
+| `awk`, `cat`, `grep`, `find`, `sha256sum`, `ls`, `sed` and `strace` broken in 22 ways: failing, silent with 0, half of the file, the first line only, a trace cut in the middle, an empty one | Never passed |
+| **The same, one call at a time:** 567 runs, in each of which a single call goes wrong, for every call that the script makes of these ten tools | 556 not passed. **11 passed, and each was looked at:** in 6 a trace was cut behind the line that was looked for, and the number found in it is checked by the error put in there afterwards; in 3 the call was the first trial of `strace` or `cat`, whose words nobody uses; in 2 a file of case 13's first world was not written, which is written again before it is used. None of `stat`, `chcon`, `grep`, `find`, `ls`, `sed` or `sha256sum` |
 | `getenforce` fails, is silent, or says `Permissive`; the process has no label; a rehearsal where there is a policy | Each ends before anything is made |
 | **Six programs broken on purpose** (built from the accepted source with one change each) | No comparison: 5, 6. A missing label counts as none: 8a, 8b. The user is compared too: 4. The level is not: 6. It prints a value: 14. It looks at another path: 13. Each time these `FAILED`, and nothing else |
-| **The rehearsal without a policy,** with the acceptance binary itself (9.2) and with a debug build | 13 `ok`, 5 "not tried", each. The first time 8a and 8b failed with the acceptance binary: it is linked with musl, which opens files by another system call, and the rehearsal looked for one only. Corrected; it does not concern a host with a policy |
+| **The rehearsal without a policy,** with the acceptance binary itself (9.2) | 13 `ok`, 6 "not tried". With the script before, the first time, 8a and 8b failed with this binary: it is linked with musl, which opens files by another system call, and the rehearsal looked for one only. Corrected; it does not concern a host with a policy |
 
-*Two gaps of the new version were found by these controls and closed:* 10 took silence for an answer, and 9c a failing `grep` for another question.
+*Three gaps of the new versions were found by these controls and closed:* 10 took silence for an answer; 9c a failing `grep` for another question; and the trial with a type that no policy has was content with any failure, where it has to be `EINVAL` and nothing else (seen in a first pass through the 605 calls of that version, 12 more of which passed).
 
 *Not shown by all of this:* anything about a real policy, the kernels of el8 and el9, bash 4.4, and the acceptance binary where labels count: the library of the trial cannot get into a program that is linked statically.
 
@@ -148,28 +166,29 @@ Before (2026-12-26 and 27, with the script of then): the rehearsal; case 9c by i
 - `ws claude-settings --compare` with the real home. It writes nothing, but it opens and reads the real settings. I'd leave that to S7, where the plan has it anyway.
 - One start of the released program without debug assertions, which would read `/etc/claude-code`.
 
-## 9. The proposed target, and the exact commands
+## 9. The target, and how it is done there
 
 ### 9.1. Which host
 
 **The RHEL 8.10 host that `ws` is used on is not suitable, as far as it is recorded.** Its home is local, on an XFS volume of its own, by the preflights of stages 2.6d and 2.8a. But nothing that is on record says that it enforces, and what there is speaks against it (the owner has the particulars). Nobody has asked the host for this. No el9 host is known that is not WSL, and WSL has no policy.
 
-**Proposed instead: two disposable virtual machines,** one el8 and one el9, each started for this check alone and thrown away.
+**Approved instead (the owner, 2026-12-28): two disposable virtual machines,** one el8 and one el9, each started for this check alone and thrown away.
 
 | | el8 | el9 |
 |---|---|---|
 | Release | AlmaLinux 8.10, a rebuild of RHEL 8.10 | AlmaLinux 9.9, a rebuild of RHEL 9.9 |
 | Kernel | 4.18.0, el8_10 | 5.14.0, el9 |
 | Image, from `https://repo.almalinux.org/almalinux/<8 or 9>/cloud/x86_64/images/` | `AlmaLinux-8-GenericCloud-8.10-20261123.x86_64.qcow2` | `AlmaLinux-9-GenericCloud-9.9-20261130.x86_64.qcow2` |
-| SHA-256, from the publisher's `CHECKSUM` | `5c3f62b9649fd5649faaaa204c763d0ce671ba7a3012168f73a20df7a219d9c2` | `8d1aefbea25472d141055c2aa0a9da383fae2a948d676de8a689b47f74c1ee5b` |
+| SHA-256, from the publisher's signed `CHECKSUM` | `5c3f62b9649fd5649faaaa204c763d0ce671ba7a3012168f73a20df7a219d9c2` | `8d1aefbea25472d141055c2aa0a9da383fae2a948d676de8a689b47f74c1ee5b` |
+| The key that signs it (fingerprint by `almalinux.org/security`, which is another place than the images') | `BC5EDDCADF502C077F1582882AE81E8ACED7258B` | `BF18AC2876178908D6E71267D36CB86CB86B3716` |
 | The home is local | Yes: the machine has one disk, its image, and no network file system. The script checks it again | the same |
 | An enforcing policy | Expected (these images come with the targeted policy, enforcing). The script ends if not | the same |
 
 **Where they run:** each on a GitHub-hosted `ubuntu-24.04` runner, those that are free for a public repository, from a branch `investigate/selinux-check` that is never merged, as with the registry. Nothing is installed or started on a machine of the owner's, no network of theirs is near it, and the log is there for everybody. The conditions of that investigation hold: `contents: read`, no secret, actions by their commit, a start by a push to that branch alone. *Not certain:* GitHub promises hardware virtualisation on these runners only for Android. Without it `qemu` works in software: slower, with the same result.
 
-**What it is not:** RHEL itself. The kernel, the policy and the tools are built from the same sources, by somebody else. If it has to be RHEL, its image needs a Red Hat account and must not be put on a public runner. Then the same commands run on this development machine: `/dev/kvm` is there, and `qemu` can be unpacked in a scratch directory without being installed.
+**What it is not:** RHEL itself. The kernel, the policy and the tools are built from the same sources, by somebody else. If it has to be RHEL, its image needs a Red Hat account and must not be put on a public runner. A machine on this development host instead would need an approval of its own.
 
-**Is one of them enough?** Both are proposed. el8 is the one that must not be left out: its kernel, its bash and its `coreutils` are the oldest that `ws` meets, and the one lasting host has them. el9 costs the same few minutes, and is the release of the other Linux host.
+**Both, and not one:** el8 is the one that must not be left out: its kernel, its bash and its `coreutils` are the oldest that `ws` meets, and the one lasting host has them. el9 costs the same few minutes, and is the release of the other Linux host.
 
 ### 9.2. The program
 
@@ -187,56 +206,36 @@ Rust 1.100.1, as `rust-toolchain.toml` pins it. **Tried here** with `c8f40477`: 
 
 ### 9.3. The machine
 
-On the runner, in a new directory `$W`. (`$IMAGE` and `$SUM` are from the table.)
+The scripts are on the branch `investigate/selinux-check`, in `investigate/selinux-check/`, with a `README.md` that has the criteria from before the first run. In short:
+
+| | |
+|---|---|
+| `image.sh` | Fetches the manifest, its signature and the key. The signature has to be the pinned key's and no other's, the manifest has to have the pinned sum for the pinned name, and the image has to have that sum. No redirection is followed. *Tried here:* a changed manifest, another key, a signature by the other release's key or by one that was put into the key file, none at all, other bytes: each refused |
+| `vm.sh start` | QEMU as an **account of its own**, without a password, shell, home or `sudo`, in a unit of systemd's that sees no home, writes to one directory, has no capability and ends after an hour. KVM if that account can open it, else software. One way in: a port on the runner's `127.0.0.1`. The keys of both sides are made for this machine, so the first login already knows whom it talks to |
+| in the machine | The image as it is, an account `check` without `sudo`, and the package `strace` from the distribution's own repository. Nothing about SELinux is set |
+| `vm.sh stop` | On success, failure and after a step that took too long: the unit, the disk, the keys and the account go, and it says what is left |
+| `look.sh` | The record is uploaded only if every file in it is known by name, and none has a key or a token |
+
+### 9.4. In it, for each of the two programs
+
+A new directory `~/ws-label-check-<random>`, made exclusively. The program, the script and two small ones (`run.sh`, `facts.sh`) are copied into it, and the sums of program and script are taken **there** and compared with the build's and the commit's. Then `facts.sh`, the script, and `facts.sh` again:
 
 ```bash
-sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
-curl -fsSL -o "$W/image.qcow2" "$IMAGE" && printf '%s  %s\n' "$SUM" "$W/image.qcow2" | sha256sum -c -
-ssh-keygen -q -t ed25519 -N '' -C check -f "$W/key"
-printf '#cloud-config\nusers:\n  - name: check\n    ssh_authorized_keys: ["%s"]\npackages: [strace]\n' "$(cat "$W/key.pub")" >"$W/user-data"
-printf 'instance-id: check\nlocal-hostname: check\n' >"$W/meta-data"
-cloud-localds "$W/seed.iso" "$W/user-data" "$W/meta-data"
-qemu-img create -q -f qcow2 -b "$W/image.qcow2" -F qcow2 "$W/disk.qcow2"
-sudo qemu-system-x86_64 -accel kvm -accel tcg -cpu max -smp 2 -m 2048 -display none -daemonize \
-  -pidfile "$W/pid" -serial "file:$W/console.log" \
-  -drive "file=$W/disk.qcow2,if=virtio" -drive "file=$W/seed.iso,if=virtio,format=raw,readonly=on" \
-  -netdev user,id=n,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n
+/usr/bin/bash --noprofile --norc $dir/stage3.1a-selinux-host.sh $dir/run $dir/ws $sha256 >$dir/result 2>&1 </dev/null
+printf '%s\n' "$?" >$dir/status        # its own status, which ssh's trouble (255) cannot be taken for
 ```
 
-`strace` is the one package that is added in the machine, from its own repository. The account `check` has no `sudo`. The first login is tried again for at most ten minutes, until the machine answers. The file with the process number belongs to root and is read with `sudo`.
+`facts.sh` reads: release, kernel, `getenforce`, the kernel's own `enforce` and `policyvers`, `sestatus`, the sums of the policy and of the file contexts, all booleans, the process's label, the account, the home and its file system, the packages. Whatever of this is another afterwards is a fault.
 
-*Of 9.3 and 9.4 nothing has run yet, because no machine was to be started before the approval. If a line has to be changed there for the machine to start, that is no change of the script or of a case, and it is reported.*
+1. **The acceptance program.** It has to come out as in section 4.
+2. **After that, and only if that is so, the program that does not compare labels** (the first of the six in section 5). It has to end with 1 and `NOT passed`, with 5 and 6 `FAILED` *because* it replaced the settings, and every other case as in 1. That shows on a real policy that the check can fail, and for the right reason.
 
-### 9.4. The commands on it, in this order
+`judge.sh` decides that, and not a reader. It was tried on results of the closed world: other broken programs, a stopped script, a `VOID`, another status, a cut result, another release, a policy that was switched off meanwhile. Each was told as what it is.
 
-`$H` is `ssh -i "$W/key" -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$W/known" check@127.0.0.1`. Every command's own status is looked at, and none stands before a pipe. Each step has to end with 0, or nothing more is done and that is reported.
+**What is made on it:** two directories, mode 0700, each with the program (3.6 MB), the scripts and `run` (about 230 small files, 1.4 MB, all made up). Beside that only what any login writes. All of it goes with the machine.
 
-```bash
-$H 'exec /usr/bin/cloud-init status --wait'                         # ready, strace is there
-$H 'exec /usr/bin/cat /proc/self/mountinfo' >"$W/mountinfo"         # section 1: looked at before the next step
-$H 'exec /usr/bin/readlink /proc/self/cwd' >"$W/home"
-$H 'exec /usr/bin/cat /etc/redhat-release /proc/sys/kernel/osrelease /sys/fs/selinux/enforce' >"$W/system"
-$H 'exec /usr/bin/rpm -q selinux-policy-targeted coreutils bash strace' >>"$W/system"
-$H "exec /usr/bin/mktemp -d $(cat "$W/home")/ws-label-check-XXXXXXXX" >"$W/dir"; dir=$(cat "$W/dir")
-scp -i "$W/key" -P 2222 -o BatchMode=yes -o "UserKnownHostsFile=$W/known" ws stage3.1a-selinux-host.sh "check@127.0.0.1:$dir/"
-$H "exec /usr/bin/chmod 700 $dir/ws"
-$H "exec /usr/bin/sha256sum $dir/ws $dir/stage3.1a-selinux-host.sh" >"$W/sums"   # equal to the build's and the commit's
-$H "exec /usr/bin/bash --noprofile --norc $dir/stage3.1a-selinux-host.sh $dir/run $dir/ws $sha256" >"$W/result" 2>&1 </dev/null
-echo $? >"$W/status"
-$H "exec /usr/bin/ls -lZRa $dir" >"$W/labels"
-$H "exec /usr/bin/tar -C $dir -cf - run" >"$W/run.tar"
-```
-
-**Expected:** `status` is 0, and the last line of `result` is `result: passed, with SELinux enforcing`. If the policy refuses the `chcon` of 4, the line says so, and that is reported to the owner as an open point.
-
-**Recommended beside it, in the same machine:** the script once more, in a second directory, with a program that does not compare labels (the first of the six in section 5). It has to say `NOT passed`, with 5 and 6 `FAILED`. That shows on the real policy that the check can fail.
-
-**What is made on it:** the one directory, mode 0700, with the program (3.6 MB), the script and `run` (about 230 small files, 1.4 MB: made-up settings, what `ws` keeps of them, and the traces). Beside that only what any login writes.
-
-**What is kept:** `result`, `status`, `system`, `sums`, `mountinfo`, `labels`, `run.tar` and `console.log`, with their SHA-256, as an artifact, and a copy outside the temporary directory on the development machine. Into the repository's evidence go the result, the release, the kernel, the policy's version and the sums. All of it is made-up data.
-
-**Cleaning up:** the machine is ended by its number in `$W/pid`, after a look that this number is that `qemu`. Its disk is a file on the runner, and goes with it.
+**What is kept:** results, statuses, facts, sums, `ls -Z` of everything, the made-up worlds with their traces, the publisher's manifest and signature, the machine's words and its cleanup. As an artifact, in a copy outside the temporary directory on the development machine, and what is small also in the repository.
 
 ### 9.5. On a host that lasts
 
-If the owner names one instead: section 1 first, then from `mktemp` on the same commands with that host's own `ssh` words, without the machine and without the program that is broken on purpose. `strace` has to be there already, because nothing is installed. The three files are compared by their sums on both sides. `labels` and `mountinfo` name things of the host and stay out of the repository.
+If the owner names one instead: section 1 first, then the steps of 9.4 with that host's own `ssh` words, without the machine and without the program that is broken on purpose. `strace` has to be there already, because nothing is installed. The three files are compared by their sums on both sides. `labels` and `mountinfo` name things of the host and stay out of the repository.
