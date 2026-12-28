@@ -1,0 +1,88 @@
+== What there is ==
+runners: 40 of 40; with every control: 40
+  image win25-vs2026 20261213.340.1: 40 runners
+runs without a result: 0
+
+== Four counts, never mixed: (a) reads, (b) gaps, (c) runs, (d) runners ==
+                      (a) reads without a file  (b) gaps   (c) affected runs  (d) affected runners
+now, recorded                     0 of 2760699         0             0 of 80               0 of 40
+old, recorded                     0 of 2918832         0             0 of 80               0 of 40
+now, raw                          0 of 1329128  not seen             0 of 40               0 of 40
+old, raw                          0 of 1434246  not seen             0 of 40               0 of 40
+Reads in one gap, and gaps on one runner, hang together: they are described here, and never counted as independent.
+
+== The comparison: the runner is the unit ==
+recorded: 40 runners compared; affected with both 0 [], with `now` alone 0 [], with `old` alone 0 [], with neither 40
+  exact test on the 0 discordant runners (0 to 0): one-sided (`now` more than `old`) p = 1.0000; two-sided p = 1.0000
+raw: 40 runners compared; affected with both 0 [], with `now` alone 0 [], with `old` alone 0 [], with neither 40
+  exact test on the 0 discordant runners (0 to 0): one-sided (`now` more than `old`) p = 1.0000; two-sided p = 1.0000
+
+== Gaps, and the attempts that overlap them in time ==
+no gap in any recorded run
+
+== The entries at the end ==
+every entry there at the end: 240 runs (160 recorded)
+
+== The recorder's own effect ==
+reads of a recorded run to a raw one, now: median 1.026, from 0.610 to 2.118, 40 runners
+reads of a recorded run to a raw one, old: median 1.041, from 0.531 to 1.530, 40 runners
+reads of a recorded run to a raw one, both: median 1.034, from 0.710 to 1.648, 40 runners
+affected runs: 0 of 160 recorded, 0 of 80 raw
+Neither kind is affected: nothing to compare.
+
+== The criteria, fixed beforehand ==
+CRITERION 5 HOLDS: not reproduced; the cause is unknown.
+  (No affected runner of 40. If the runners were independent and alike, which is not known, that would put the 95% upper bound of a runner's chance at 7.2%.)
+
+== Apart: the pilot's natural runs, not among those above ==
+gap-pilot: place-1 now-raw raw: 0 of 47256 reads without a file
+gap-pilot: place-2 old-raw raw: 0 of 32757 reads without a file
+gap-pilot: place-3 now recorded: 0 of 33727 reads without a file
+gap-pilot: place-4 old recorded: 0 of 27433 reads without a file
+gap-pilot: place-5 old recorded: 0 of 49665 reads without a file
+gap-pilot: place-6 now recorded: 0 of 52070 reads without a file
+
+== Apart: INJECTED, what `ws` does after a failure that this kit made ==
+gap-injected: e-1 now: E0: HOLDS
+gap-injected: e-1 old: E0: HOLDS
+gap-injected: e-1 now: E1: HOLDS
+gap-injected: e-1 old: E1: HOLDS
+gap-injected: e-1 now: E2: HOLDS
+gap-injected: e-1 old: E2: HOLDS
+gap-injected: e-1 now: E3: HOLDS
+gap-injected: e-1 old: E3: HOLDS
+gap-injected: e-1 now: E4: DOES NOT HOLD: no whole registry is left, neither the old one nor the new one
+gap-injected: e-1 old: E4: DOES NOT HOLD: no whole registry is left, neither the old one nor the new one
+gap-injected: e-1 now: E5: DOES NOT HOLD: the second writer succeeded; 1 entries are there of 4 expected; missing: seed-000000, wa-000000, wb-000000
+gap-injected: e-1 old: E5: DOES NOT HOLD: the second writer succeeded; 1 entries are there of 4 expected; missing: seed-000000, wa-000000, wb-000000
+gap-injected: e-1 now: E6: DOES NOT HOLD: `ws resume --json` shows something else than before and does not say that the registry is missing (exit Some(0)); `ws open --list` shows something else than before and does not say that the registry is missing (exit Some(0))
+gap-injected: e-1 old: E6: DOES NOT HOLD: `ws resume --json` shows something else than before and does not say that the registry is missing (exit Some(0)); `ws open --list` shows something else than before and does not say that the registry is missing (exit Some(0))
+gap-injected: e-2 old: E0: HOLDS
+gap-injected: e-2 now: E0: HOLDS
+gap-injected: e-2 old: E1: HOLDS
+gap-injected: e-2 now: E1: HOLDS
+gap-injected: e-2 old: E2: HOLDS
+gap-injected: e-2 now: E2: HOLDS
+gap-injected: e-2 old: E3: HOLDS
+gap-injected: e-2 now: E3: HOLDS
+gap-injected: e-2 old: E4: DOES NOT HOLD: no whole registry is left, neither the old one nor the new one
+gap-injected: e-2 now: E4: DOES NOT HOLD: no whole registry is left, neither the old one nor the new one
+gap-injected: e-2 old: E5: DOES NOT HOLD: the second writer succeeded; 1 entries are there of 4 expected; missing: seed-000000, wa-000000, wb-000000
+gap-injected: e-2 now: E5: DOES NOT HOLD: the second writer succeeded; 1 entries are there of 4 expected; missing: seed-000000, wa-000000, wb-000000
+gap-injected: e-2 old: E6: DOES NOT HOLD: `ws resume --json` shows something else than before and does not say that the registry is missing (exit Some(0)); `ws open --list` shows something else than before and does not say that the registry is missing (exit Some(0))
+gap-injected: e-2 now: E6: DOES NOT HOLD: `ws resume --json` shows something else than before and does not say that the registry is missing (exit Some(0)); `ws open --list` shows something else than before and does not say that the registry is missing (exit Some(0))
+gap-pilot: e-1 now: E0: HOLDS
+gap-pilot: e-1 old: E0: HOLDS
+gap-pilot: e-1 now: E1: HOLDS
+gap-pilot: e-1 old: E1: HOLDS
+gap-pilot: e-1 now: E2: HOLDS
+gap-pilot: e-1 old: E2: HOLDS
+gap-pilot: e-1 now: E3: HOLDS
+gap-pilot: e-1 old: E3: HOLDS
+gap-pilot: e-1 now: E4: DOES NOT HOLD: no whole registry is left, neither the old one nor the new one
+gap-pilot: e-1 old: E4: DOES NOT HOLD: no whole registry is left, neither the old one nor the new one
+gap-pilot: e-1 now: E5: DOES NOT HOLD: the second writer succeeded; 1 entries are there of 4 expected; missing: seed-000000, wa-000000, wb-000000
+gap-pilot: e-1 old: E5: DOES NOT HOLD: the second writer succeeded; 1 entries are there of 4 expected; missing: seed-000000, wa-000000, wb-000000
+gap-pilot: e-1 now: E6: DOES NOT HOLD: `ws resume --json` shows something else than before and does not say that the registry is missing (exit Some(0)); `ws open --list` shows something else than before and does not say that the registry is missing (exit Some(0))
+gap-pilot: e-1 old: E6: DOES NOT HOLD: `ws resume --json` shows something else than before and does not say that the registry is missing (exit Some(0)); `ws open --list` shows something else than before and does not say that the registry is missing (exit Some(0))
+No injected result says anything about what Windows does.

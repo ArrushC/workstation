@@ -154,17 +154,53 @@ pub(crate) fn followed_directory(path: &Path) -> io::Result<(std::fs::File, Iden
     Ok((file, identity, directory))
 }
 
-/// A directory made by this invocation, with its identity when made and a descriptor
-/// (Unix) or handle (Windows) on it opened then and held until it is removed: never
-/// inherited by a program this process starts (opened close-on-exec, and not inheritable).
+/// A directory opened as itself, never through a link at its own name, and held: a descriptor
+/// (Unix), or a handle that lets nobody rename or delete it (Windows), and its identity, taken
+/// through that. Never inherited by a program this process starts (opened close-on-exec, and
+/// not inheritable).
+#[derive(Debug)]
+pub(crate) struct Held {
+    #[cfg(unix)]
+    pub(crate) dir: std::os::fd::OwnedFd,
+    #[cfg(windows)]
+    pub(crate) dir: std::fs::File,
+    pub(crate) identity: Identity,
+}
+
+impl Held {
+    /// (Windows: what is not a directory, or a reparse point, is `NotADirectory`, without a
+    /// code of the system's; on Unix the system refuses both.)
+    pub(crate) fn open(path: &Path) -> io::Result<Held> {
+        #[cfg(unix)]
+        {
+            let dir = unix_walk::open_dir(None, path.as_os_str())?;
+            let identity = unix_walk::identity_of(&unix_walk::stat(&dir)?);
+            Ok(Held { dir, identity })
+        }
+        #[cfg(windows)]
+        {
+            let dir = windows::hold(path)?;
+            let info = windows::information(&dir)?;
+            if info.attributes & windows::REPARSE_POINT != 0
+                || info.attributes & windows::DIRECTORY == 0
+            {
+                return Err(io::ErrorKind::NotADirectory.into());
+            }
+            let identity = windows::identity_of(&dir, &info);
+            Ok(Held { dir, identity })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            identity(path).map(|identity| Held { identity })
+        }
+    }
+}
+
+/// A directory made by this invocation, opened then and held until it is removed.
 #[derive(Debug)]
 pub struct OwnedDir {
     path: PathBuf,
-    identity: Identity,
-    #[cfg(unix)]
-    held: std::os::fd::OwnedFd,
-    #[cfg(windows)]
-    held: std::fs::File,
+    held: Held,
 }
 
 /// What a removal left: each path kept, and why.
@@ -212,9 +248,9 @@ impl OwnedDir {
     pub fn remove(self) -> Cleanup {
         let mut cleanup = Cleanup::default();
         #[cfg(unix)]
-        unix_walk::remove(&self.path, &self.held, self.identity, &mut cleanup);
+        unix_walk::remove(&self.path, &self.held.dir, self.held.identity, &mut cleanup);
         #[cfg(windows)]
-        windows_walk::remove(&self.path, self.held, self.identity, &mut cleanup);
+        windows_walk::remove(&self.path, self.held.dir, self.held.identity, &mut cleanup);
         #[cfg(not(any(unix, windows)))]
         cleanup.keep(&self.path, "no removal on this system");
         cleanup
@@ -224,39 +260,14 @@ impl OwnedDir {
 /// The directory just made at `path`, opened as itself and held, its identity taken through
 /// that descriptor or handle (what is at the path now, never through a link).
 fn held_from_the_start(path: PathBuf) -> io::Result<OwnedDir> {
-    #[cfg(unix)]
-    {
-        let held = unix_walk::open_dir(None, path.as_os_str())?;
-        let identity = unix_walk::identity_of(&unix_walk::stat(&held)?);
-        Ok(OwnedDir {
-            path,
-            identity,
-            held,
-        })
-    }
-    #[cfg(windows)]
-    {
-        let held = windows::hold(&path)?;
-        let info = windows::information(&held)?;
-        if info.attributes & windows::REPARSE_POINT != 0
-            || info.attributes & windows::DIRECTORY == 0
-        {
-            return Err(io::Error::other(format!(
-                "{} is not the directory just made",
-                path.display()
-            )));
-        }
-        let identity = windows::identity_of(&held, &info);
-        Ok(OwnedDir {
-            path,
-            identity,
-            held,
-        })
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let identity = identity(&path)?;
-        Ok(OwnedDir { path, identity })
+    match Held::open(&path) {
+        Ok(held) => Ok(OwnedDir { path, held }),
+        #[cfg(windows)]
+        Err(error) if error.raw_os_error().is_none() => Err(io::Error::other(format!(
+            "{} is not the directory just made",
+            path.display()
+        ))),
+        Err(error) => Err(error),
     }
 }
 
@@ -279,7 +290,7 @@ fn absolute(dir: PathBuf) -> io::Result<PathBuf> {
 
 /// A number another user cannot foresee: from the keys the standard library draws from the
 /// system's random source for each thread's hash maps.
-fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     std::collections::hash_map::RandomState::new()
         .build_hasher()
@@ -333,7 +344,7 @@ fn moved_with_some_kept(root: &Path, before: usize, cleanup: &mut Cleanup) {
 }
 
 #[cfg(unix)]
-mod unix_walk {
+pub(crate) mod unix_walk {
     use std::ffi::{CStr, CString, OsStr, OsString};
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -512,26 +523,37 @@ mod unix_walk {
     }
 
     #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
-    pub(super) fn identity_of(st: &libc::stat) -> Identity {
+    pub(crate) fn identity_of(st: &libc::stat) -> Identity {
         Identity {
             device: st.st_dev as u64,
             file: u128::from(st.st_ino as u64),
         }
     }
 
-    fn c(name: &OsStr) -> io::Result<CString> {
+    pub(crate) fn c(name: &OsStr) -> io::Result<CString> {
         CString::new(name.as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a name with a NUL byte"))
     }
 
     pub(super) fn open_dir(at: Option<&OwnedFd>, name: &OsStr) -> io::Result<OwnedFd> {
+        open_at(at, name, libc::O_RDONLY | libc::O_DIRECTORY)
+    }
+
+    /// `name` (in `at`, or a path) opened as itself, never through a link; one that `flags`
+    /// makes is its owner's alone.
+    pub(crate) fn open_at(
+        at: Option<&OwnedFd>,
+        name: &OsStr,
+        flags: libc::c_int,
+    ) -> io::Result<OwnedFd> {
         let name = c(name)?;
         // SAFETY: `openat` with a valid descriptor (or AT_FDCWD) and a NUL-terminated name.
         let raw = unsafe {
             libc::openat(
                 at.map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd),
                 name.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600,
             )
         };
         if raw < 0 {
@@ -541,7 +563,7 @@ mod unix_walk {
         Ok(unsafe { OwnedFd::from_raw_fd(raw) })
     }
 
-    pub(super) fn stat(fd: &OwnedFd) -> io::Result<libc::stat> {
+    pub(crate) fn stat(fd: &OwnedFd) -> io::Result<libc::stat> {
         // SAFETY: `fstat` on a valid descriptor into a zeroed struct it fills.
         unsafe {
             let mut st: libc::stat = std::mem::zeroed();
@@ -552,7 +574,7 @@ mod unix_walk {
         }
     }
 
-    fn stat_at(at: &OwnedFd, name: &OsStr) -> io::Result<libc::stat> {
+    pub(crate) fn stat_at(at: &OwnedFd, name: &OsStr) -> io::Result<libc::stat> {
         let name = c(name)?;
         // SAFETY: `fstatat` on a valid descriptor, a NUL-terminated name, a zeroed struct.
         unsafe {
@@ -570,7 +592,7 @@ mod unix_walk {
         }
     }
 
-    fn chmod(fd: &OwnedFd, mode: libc::mode_t) -> io::Result<()> {
+    pub(crate) fn chmod(fd: &OwnedFd, mode: libc::mode_t) -> io::Result<()> {
         // SAFETY: `fchmod` on a valid descriptor.
         if unsafe { libc::fchmod(fd.as_raw_fd(), mode) } != 0 {
             return Err(io::Error::last_os_error());
@@ -578,7 +600,7 @@ mod unix_walk {
         Ok(())
     }
 
-    fn unlink_at(at: &OwnedFd, name: &OsStr, dir: bool) -> io::Result<()> {
+    pub(crate) fn unlink_at(at: &OwnedFd, name: &OsStr, dir: bool) -> io::Result<()> {
         let name = c(name)?;
         let flags = if dir { libc::AT_REMOVEDIR } else { 0 };
         // SAFETY: `unlinkat` on a valid descriptor and a NUL-terminated name.
@@ -589,7 +611,7 @@ mod unix_walk {
     }
 
     /// The names in the directory open as `dir` (not `.` or `..`).
-    fn names(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
+    pub(crate) fn names(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
         // SAFETY: a duplicate of a valid descriptor is handed to `fdopendir`, which owns it
         // from then on (`closedir` closes it); entries are read while the stream is open.
         unsafe {
@@ -705,7 +727,7 @@ mod windows_walk {
 }
 
 #[cfg(windows)]
-mod windows {
+pub(crate) mod windows {
     use std::io;
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
@@ -713,97 +735,116 @@ mod windows {
 
     use super::Identity;
 
-    pub const DIRECTORY: u32 = 0x10;
-    pub const REPARSE_POINT: u32 = 0x400;
-    const FILE_LIST_DIRECTORY: u32 = 0x1;
-    const FILE_READ_ATTRIBUTES: u32 = 0x80;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-
-    /// `BY_HANDLE_FILE_INFORMATION`.
-    #[repr(C)]
-    #[derive(Default)]
-    struct ByHandle {
-        attributes: u32,
-        creation: [u32; 2],
-        access: [u32; 2],
-        write: [u32; 2],
-        volume: u32,
-        size_high: u32,
-        size_low: u32,
-        links: u32,
-        index_high: u32,
-        index_low: u32,
-    }
-
-    /// `FILE_ID_INFO`.
-    #[repr(C)]
-    #[derive(Default)]
-    struct FileIdInfo {
-        volume: u64,
-        id: [u8; 16],
-    }
-    /// `FileIdInfo` of `FILE_INFO_BY_HANDLE_CLASS`.
-    const FILE_ID_INFO: i32 = 18;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetFileInformationByHandle(file: *mut std::ffi::c_void, info: *mut ByHandle) -> i32;
-        fn GetFileInformationByHandleEx(
-            file: *mut std::ffi::c_void,
-            class: i32,
-            info: *mut std::ffi::c_void,
-            size: u32,
-        ) -> i32;
-    }
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FILE_LIST_DIRECTORY, FileDispositionInfo,
+        FileDispositionInfoEx, FileIdInfo, FileRenameInfo, FileRenameInfoEx,
+        GetFileInformationByHandle, GetFileInformationByHandleEx, SetFileInformationByHandle,
+    };
+    pub use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_ATTRIBUTE_DIRECTORY as DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT as REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES,
+    };
 
     /// What a file is, through the handle on it: the volume and the 128-bit file id
     /// (unique on ReFS too), or where the file system gives none, the 32-bit volume serial
     /// and 64-bit index of `information`.
     pub fn identity_of(file: &std::fs::File, info: &Information) -> Identity {
-        let mut id = FileIdInfo::default();
+        let mut id = FILE_ID_INFO::default();
         // SAFETY: a handle the caller holds open, and a struct of the size passed, which
         // the call fills.
         let got = unsafe {
             GetFileInformationByHandleEx(
                 file.as_raw_handle().cast(),
-                FILE_ID_INFO,
+                FileIdInfo,
                 (&raw mut id).cast(),
-                std::mem::size_of::<FileIdInfo>() as u32,
+                std::mem::size_of::<FILE_ID_INFO>() as u32,
             )
         };
-        if got != 0 && id.id != [0; 16] {
+        if got != 0 && id.FileId.Identifier != [0; 16] {
             return Identity {
-                device: id.volume,
-                file: u128::from_le_bytes(id.id),
+                device: id.VolumeSerialNumber,
+                file: u128::from_le_bytes(id.FileId.Identifier),
             };
         }
         info.identity()
     }
 
-    /// `FILE_DISPOSITION_INFO_EX`, and `FILE_DISPOSITION_INFO`.
+    /// `FILE_RENAME_INFO`, with room for the longest path. (For the older class the first byte
+    /// of the flags is its `ReplaceIfExists`.)
     #[repr(C)]
-    struct DispositionEx {
+    struct Rename {
         flags: u32,
+        root: *mut std::ffi::c_void,
+        length: u32,
+        name: [u16; 1 << 15],
     }
-    #[repr(C)]
-    struct Disposition {
-        delete_file: u8,
-    }
-    const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
-    const FILE_DISPOSITION_INFO_EX_CLASS: i32 = 21;
-    const FILE_DISPOSITION_FLAG_DELETE: u32 = 0x1;
-    const FILE_DISPOSITION_FLAG_POSIX_SEMANTICS: u32 = 0x2;
-    const DELETE: u32 = 0x0001_0000;
+    const FILE_RENAME_FLAG_REPLACE_IF_EXISTS: u32 = 0x1;
+    const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x2;
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetFileInformationByHandle(
-            file: *mut std::ffi::c_void,
-            class: i32,
-            info: *const std::ffi::c_void,
-            size: u32,
-        ) -> i32;
+    fn set<T>(file: &std::fs::File, class: i32, info: &T) -> io::Result<()> {
+        // SAFETY: a handle held open here, and a struct of the size passed.
+        let done = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle().cast(),
+                class,
+                (&raw const *info).cast(),
+                std::mem::size_of::<T>() as u32,
+            )
+        };
+        if done == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION: no POSIX
+    /// semantics on this file system; the ordinary form is asked for, through the same handle.
+    fn is_unknown(error: &io::Error) -> bool {
+        matches!(error.raw_os_error(), Some(87 | 50 | 1))
+    }
+
+    /// Deletes the open file or empty directory, whatever its name now is (POSIX semantics
+    /// where the file system has them, else the ordinary disposition).
+    pub fn delete(file: &std::fs::File) -> io::Result<()> {
+        let ex = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        };
+        match set(file, FileDispositionInfoEx, &ex) {
+            Err(error) if is_unknown(&error) => {
+                let plain = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+                set(file, FileDispositionInfo, &plain)
+            }
+            done => done,
+        }
+    }
+
+    /// Gives the open file the path `to` in one step, whatever its name now is. What is there is
+    /// replaced if `over` says so, and otherwise in the way (`AlreadyExists`).
+    pub fn rename(file: &std::fs::File, to: &Path, over: bool) -> io::Result<()> {
+        let replace = u32::from(over) * FILE_RENAME_FLAG_REPLACE_IF_EXISTS;
+        let posix = replace | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+        match rename_as(file, FileRenameInfoEx, posix, to) {
+            Err(error) if is_unknown(&error) => rename_as(file, FileRenameInfo, replace, to),
+            done => done,
+        }
+    }
+
+    fn rename_as(file: &std::fs::File, class: i32, flags: u32, to: &Path) -> io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        let path: Vec<u16> = to.as_os_str().encode_wide().collect();
+        let mut info = Box::new(Rename {
+            flags,
+            root: std::ptr::null_mut(),
+            length: std::mem::size_of_val(&path[..]) as u32,
+            name: [0; 1 << 15],
+        });
+        let name = info.name.get_mut(..path.len());
+        name.ok_or(io::ErrorKind::InvalidInput)?
+            .copy_from_slice(&path);
+        set(file, class, &*info)
     }
 
     /// Delete the directory at `path` if, through the handle that deletes it, it is still
@@ -824,42 +865,7 @@ mod windows {
         {
             return Err(super::REPLACED.into());
         }
-        let handle = file.as_raw_handle().cast();
-        let ex = DispositionEx {
-            flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-        };
-        // SAFETY: a handle held open here, and structs of the sizes passed.
-        let done = unsafe {
-            SetFileInformationByHandle(
-                handle,
-                FILE_DISPOSITION_INFO_EX_CLASS,
-                (&raw const ex).cast(),
-                std::mem::size_of::<DispositionEx>() as u32,
-            )
-        } != 0;
-        if done {
-            return Ok(());
-        }
-        let ex_error = io::Error::last_os_error();
-        // ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION: no POSIX
-        // deletion on this file system; the ordinary one, through the same handle.
-        if !matches!(ex_error.raw_os_error(), Some(87) | Some(50) | Some(1)) {
-            return Err(ex_error.to_string());
-        }
-        let plain = Disposition { delete_file: 1 };
-        // SAFETY: as above.
-        if unsafe {
-            SetFileInformationByHandle(
-                handle,
-                FILE_DISPOSITION_INFO_CLASS,
-                (&raw const plain).cast(),
-                std::mem::size_of::<Disposition>() as u32,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error().to_string());
-        }
-        Ok(())
+        delete(&file).map_err(|error| error.to_string())
     }
 
     /// A directory held so that no one can rename or delete it while the handle is open:
@@ -877,8 +883,6 @@ mod windows {
         pub attributes: u32,
         pub volume: u32,
         pub index: u128,
-        /// (Read by the tests: an outside file has its one link again.)
-        #[cfg_attr(not(test), allow(dead_code))]
         pub links: u32,
     }
 
@@ -895,8 +899,13 @@ mod windows {
     /// not followed; a directory can be opened. Every sharing mode is allowed, so others'
     /// use of it is not disturbed.
     pub fn open(path: &Path) -> io::Result<std::fs::File> {
+        open_for(path, FILE_READ_ATTRIBUTES)
+    }
+
+    /// `open`, for the access asked for.
+    pub fn open_for(path: &Path, access: u32) -> io::Result<std::fs::File> {
         std::fs::OpenOptions::new()
-            .access_mode(FILE_READ_ATTRIBUTES)
+            .access_mode(access)
             .share_mode(0x7)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)
@@ -913,25 +922,60 @@ mod windows {
     }
 
     pub fn information(file: &std::fs::File) -> io::Result<Information> {
-        let mut info = ByHandle::default();
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // SAFETY: a handle the caller holds open, and a struct of the layout the call fills.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &mut info) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(Information {
-            attributes: info.attributes,
-            volume: info.volume,
-            index: (u128::from(info.index_high) << 32) | u128::from(info.index_low),
-            links: info.links,
+            attributes: info.dwFileAttributes,
+            volume: info.dwVolumeSerialNumber,
+            index: (u128::from(info.nFileIndexHigh) << 32) | u128::from(info.nFileIndexLow),
+            links: info.nNumberOfLinks,
         })
     }
 
     #[cfg(test)]
     mod tests {
+        use super::*;
+
+        /// The forms asked for where a file system has no POSIX semantics (this one has them,
+        /// so they are asked for here).
+        #[test]
+        fn the_older_forms_rename_and_delete_too() {
+            let scratch = super::super::OwnedDir::make("ws-owned-older-").unwrap();
+            let at = |name: &str| scratch.path().join(name);
+            std::fs::write(at("there"), "there").unwrap();
+            let file = std::fs::OpenOptions::new()
+                .access_mode(DELETE)
+                .create_new(true)
+                .write(true)
+                .open(at("new"))
+                .unwrap();
+            let rename = |flags, to: &Path| rename_as(&file, FileRenameInfo, flags, to);
+            let error = rename(0, &at("there")).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(at("there")).unwrap(), b"there");
+            let error = rename(0, &at(&"x".repeat(1 << 15))).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            rename(0, &at("free")).unwrap();
+            rename(FILE_RENAME_FLAG_REPLACE_IF_EXISTS, &at("there")).unwrap();
+            assert_eq!(std::fs::read(at("there")).unwrap(), b"");
+            assert!(!at("new").exists() && !at("free").exists());
+            let plain = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+            set(&file, FileDispositionInfo, &plain).unwrap();
+            drop(file);
+            assert!(!at("there").exists());
+            assert!(scratch.remove().complete());
+        }
+
         #[test]
         fn the_information_structs_are_the_sizes_the_system_expects() {
-            assert_eq!(std::mem::size_of::<super::ByHandle>(), 52);
-            assert_eq!(std::mem::size_of::<super::FileIdInfo>(), 24);
+            assert_eq!(std::mem::size_of::<BY_HANDLE_FILE_INFORMATION>(), 52);
+            assert_eq!(std::mem::size_of::<FILE_ID_INFO>(), 24);
+            // (64-bit Windows: the directory's handle is aligned to 8.)
+            assert_eq!(std::mem::offset_of!(super::Rename, length), 16);
+            assert_eq!(std::mem::offset_of!(super::Rename, name), 20);
         }
     }
 }
@@ -1040,7 +1084,7 @@ mod tests {
         std::fs::write(root.join("kept"), "x").unwrap();
         assert_ne!(
             identity(&root).unwrap(),
-            owned.identity,
+            owned.held.identity,
             "the inode was given again"
         );
         let cleanup = owned.remove();

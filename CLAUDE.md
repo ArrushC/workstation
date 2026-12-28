@@ -85,6 +85,13 @@
   environment, the world's directories) in a way that could start a real host program or
   interpreter. Show an absence with a recorded tripwire or by checking `PATH`, never by running
   without the world.
+- **Searches stay in named local directories** (the owner's rule, 2026-12-23, after an `fd … /` for a
+  crate's source set off a corporate NFS automount; phase 3 evidence, "Incident: a search from the
+  root of the file system reached a network mount"): a search or any walk over files names a local
+  directory that the task needs (a worktree, the scratch directory, a named tool's own directory).
+  Never `/`, a whole home directory, `/mnt`, a network share, or a link into an unknown place.
+  `--exclude` and `--one-file-system` are no substitute. A place that is not known, or access
+  outside these bounds: stop and report. This holds for every delegated agent and reviewer.
 - **Real `$HOME`:** agents never run `mise dot apply`, `wsa` or a bulk `mise bootstrap` against the
   real `$HOME` or host. Render into a scratch `$HOME` (`docs/claude/verification.md`) and hand real
   applies and sudo steps to the user.
@@ -557,6 +564,30 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   only under `crates/ws/tests` needs none. A `#[cfg(test)]` module in `src` counts as `src`. What
   the program embeds lives in `src` (`src/hooks`); nothing in `src` or `build.rs` may reach outside
   it (`wsdev::boundary`, a safeguard, not a proof).
+- `ws claude-settings [--compare | --keep-rules <state> | --drop-rules <state> | --adopt-rules <state>]`
+  (0.3.0, stage 3.1a; `crates/ws/src/provision/`; hidden: in `OWN`, not in usage, completion or
+  catalogue) merges our two layers into `~/.claude/settings.json`. **Nothing calls it before stage
+  3.1b:** `claude-settings-merge.{sh,ps1}` above is what runs. Design:
+  `docs/superpowers/specs/2026-12-22-ws-phase3-design.md`, section 6. Held by its tests:
+  - Only `provision` knows the merge. Nothing it prints (message, note, panic) holds a rule or a
+    value of the settings: numbers, files, names of lists and the state only. The rules that are
+    asked about stand in the private `question.json`, which decides nothing.
+  - No reading of an empty, damaged, shut or half-written file leads to a write; only the system's
+    "there is no such file" is absence. The file that was seen is the one that is replaced
+    (`Folder::replace`), after a private byte-for-byte copy.
+  - A rule is ours only by the record of what `ws` put there, never because it reads like the
+    repository's. A decision counts for the state it names and is a person's: no script, task or
+    workflow may pass one (`check-repo`, contract `claude settings`, which also holds a tree that
+    calls the command to both layers in shapes the merge takes).
+  - Refused before anything is made: a home or `~/.claude` of another account's (Unix; asked again
+    under the lock), a file system whose rules `ws` does not know, encrypted settings whose copies
+    would not be. `--compare` makes nothing, not even the lock. `disableAllHooks` is told, never reset.
+  - Statuses: 0; 1 not merged (or failed once the settings were replaced, which is said; also
+    `--compare` where a merge would refuse, after it has given the state); 2 other words; 3 merged,
+    but the guard hooks may not run (before 4);
+    4 a decision waits or was not carried out. "Merged" never says that the guards are active.
+  - Its `unsafe` is in `folder/unix.rs` and `folder/windows.rs` alone, each with its reason;
+    `windows-sys` only there and in `core/owned.rs`.
 - One catalogue: `actions.toml` feeds the palette and `wsh` (`ws help`) in all four shells; never
   put a cheatsheet back in an rc file (`check_ws`). ASCII only (PowerShell 5.1 consoles).
 - Completion in every shell is `ws complete <the words up to the cursor>`; no shell keeps a list of

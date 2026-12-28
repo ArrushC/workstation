@@ -1,0 +1,8 @@
+ordinary, before the cases, unknown: setxattr("/home/check/ws-label-check-MBG8Sddt/run/before/file", "security.selinux", "unconfined_u:object_r:made_up_type_t:s0", 40, 0) = -1 EINVAL (Invalid argument)
+ordinary, before the cases, refused: setxattr("/home/check/ws-label-check-MBG8Sddt/run/before/file", "security.selinux", "unconfined_u:object_r:unconfined_t:s0", 38, 0) = -1 EACCES (Permission denied)
+ordinary, after the cases, unknown: setxattr("/home/check/ws-label-check-MBG8Sddt/run/after/file", "security.selinux", "unconfined_u:object_r:made_up_type_t:s0", 40, 0) = -1 EINVAL (Invalid argument)
+ordinary, after the cases, refused: setxattr("/home/check/ws-label-check-MBG8Sddt/run/after/file", "security.selinux", "unconfined_u:object_r:unconfined_t:s0", 38, 0) = -1 EACCES (Permission denied)
+no-comparison, before the cases, unknown: setxattr("/home/check/ws-label-check-BNnxaiuz/run/before/file", "security.selinux", "unconfined_u:object_r:made_up_type_t:s0", 40, 0) = -1 EINVAL (Invalid argument)
+no-comparison, before the cases, refused: setxattr("/home/check/ws-label-check-BNnxaiuz/run/before/file", "security.selinux", "unconfined_u:object_r:unconfined_t:s0", 38, 0) = -1 EACCES (Permission denied)
+no-comparison, after the cases, unknown: setxattr("/home/check/ws-label-check-BNnxaiuz/run/after/file", "security.selinux", "unconfined_u:object_r:made_up_type_t:s0", 40, 0) = -1 EINVAL (Invalid argument)
+no-comparison, after the cases, refused: setxattr("/home/check/ws-label-check-BNnxaiuz/run/after/file", "security.selinux", "unconfined_u:object_r:unconfined_t:s0", 38, 0) = -1 EACCES (Permission denied)

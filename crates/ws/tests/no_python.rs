@@ -229,6 +229,25 @@ fn debug(world: &World) {
     world.stand_in("rr");
 }
 
+/// The files that the repository's hooks run, where they are deployed to, so that nothing that
+/// can be seen stops the hooks. (No `base`: a provisioning world has its own answers for mise.)
+fn hooks(world: &World) {
+    let from = world.checkout().join("dotfiles/claude");
+    let names = std::fs::read_dir(from.join("hooks")).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let files = names.map(|name| format!("hooks/{name}"));
+    for file in files.chain(["notify.sh".to_owned()]) {
+        let to = format!("home/.claude/{file}");
+        world.write(&to, &std::fs::read_to_string(from.join(&file)).unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(world.root.join(to), mode).unwrap();
+        }
+    }
+}
+
 /// rr is Linux's: on Windows `ws debug` says so, exits 2 and starts nothing.
 const DEBUG: Case = if cfg!(windows) {
     case("debug", &["debug", "check"], debug, 2).err("rr requires Linux")
@@ -308,6 +327,8 @@ const CASES: &[Case] = &[
     )
     .err("cannot operate"),
     case("activate", &["activate"], base, 1).err("a development build is never activated"),
+    // (A provisioning command: `world_of`. It starts nothing at all, git included.)
+    case("claudes", &["claude-settings"], hooks, 0).out("settings.json"),
     // `ws backup`'s internal step, run by itself: refused, nothing started.
     case("guard", &["_restic"], base, 2).err("is ws backup's own step"),
 ];
@@ -356,11 +377,23 @@ fn no_python_on_path(world: &World, command: &Command) {
     }
 }
 
+/// Whether the case is a provisioning command: its world is made for those, and it starts nothing.
+fn is_provisioning(case: &Case) -> bool {
+    case.args.first() == Some(&"claude-settings")
+}
+
+fn world_of(case: &Case, side: &str) -> World {
+    if is_provisioning(case) {
+        return World::provisioning(case.name, side, &case.setup);
+    }
+    World::build(case.name, side, &case.setup)
+}
+
 /// Run `case` in a world of its own; with `inherited`, the hand-off's three variables set (the
 /// count as the bridge sets it, the other two as a stale value would be). Every stand-in
 /// records whether each of the three reached it.
 fn run(case: &Case, inherited: bool) -> Seen {
-    let world = World::build(case.name, if inherited { "lg" } else { "np" }, &case.setup);
+    let world = world_of(case, if inherited { "lg" } else { "np" });
     let trap = tripwire(&world);
     let root = world.root.display().to_string();
     let args: Vec<String> = case
@@ -419,6 +452,9 @@ fn as_documented(case: &Case, seen: &Seen) -> Vec<String> {
         if !seen.calls.contains_key(*name) {
             wrong.push(format!("{name} was not started"));
         }
+    }
+    if is_provisioning(case) && !seen.calls.is_empty() {
+        wrong.push(format!("it started something: {:?}", seen.calls));
     }
     wrong
 }
@@ -624,7 +660,7 @@ fn first_on_path(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
 /// is still on record. `WS_PYTHON` is not set, and mise's stand-in answers `which <name>`
 /// with that tripwire's path, so a lookup through mise also ends at a tripwire.
 fn run_with_tripwires(case: &Case) -> Seen {
-    let world = World::build(case.name, "tw", &case.setup);
+    let world = world_of(case, "tw");
     assert_eq!(
         world.at_a_terminal(),
         case.person,
@@ -643,8 +679,12 @@ fn run_with_tripwires(case: &Case) -> Seen {
         rules.push_str(&format!("which {name}\tpath-{name}\t0\n"));
         tripwires.push((name, tripwire));
     }
-    let others = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap();
-    world.write("fake/mise.rules", &(rules + &others));
+    // (A provisioning world lets mise name no program that is a link. It must not be asked there
+    // for anything: `as_documented`.)
+    if !is_provisioning(case) {
+        let others = std::fs::read_to_string(world.root.join("fake/mise.rules")).unwrap();
+        world.write("fake/mise.rules", &(rules + &others));
+    }
     let root = world.root.display().to_string();
     let args: Vec<String> = case
         .args

@@ -1,0 +1,16 @@
+runners 40 orders {'noNOON': 5, 'onONNO': 5, 'NOONon': 5, 'ONNOno': 5, 'noONNO': 5, 'onNOON': 5, 'NOONno': 5, 'ONNOon': 5}
+('now', 'raw') {'runs': 40, 'reads': 1329128, 'whole': 1329128, 'absent': 0, 'refused': 0, 'opens': 8229, 'opens failed': 0, 'written': 12000} {}
+('now', 'recorded') {'runs': 80, 'gaps': 0, 'attempts': 40463, 'reads': 2760699, 'whole': 2760699, 'absent': 0, 'refused': 0, 'opens': 16463, 'opens failed': 0, 'written': 24000} {}
+('old', 'raw') {'runs': 40, 'reads': 1434246, 'whole': 1434246, 'absent': 0, 'refused': 0, 'opens': 8320, 'opens failed': 0, 'written': 12000} {}
+('old', 'recorded') {'runs': 80, 'gaps': 0, 'attempts': 40614, 'reads': 2918832, 'whole': 2918832, 'absent': 0, 'refused': 0, 'opens': 16614, 'opens failed': 0, 'written': 24000} {}
+bad: []
+raw seconds: now/old per runner: median 1.000, from 0.366 to 1.375; above 1 on 19 of 40
+raw opens: now/old per runner: median 1.000, from 0.686 to 1.563; above 1 on 20 of 40
+raw reads: now/old per runner: median 1.008, from 0.342 to 1.470; above 1 on 20 of 40
+  raw now: seconds median 7.55, 5.80 to 12.50
+  raw old: seconds median 7.50, 5.80 to 19.40
+recorded seconds: now/old per runner: median 0.979, from 0.535 to 1.585; above 1 on 15 of 40
+recorded opens: now/old per runner: median 0.983, from 0.651 to 1.270; above 1 on 19 of 40
+recorded reads: now/old per runner: median 0.971, from 0.498 to 1.576; above 1 on 14 of 40
+  recorded now: seconds median 7.74, 5.19 to 29.99
+  recorded old: seconds median 7.79, 5.65 to 23.52

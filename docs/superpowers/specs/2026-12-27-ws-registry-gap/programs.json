@@ -1,0 +1,135 @@
+{
+ "format": 1,
+ "marker": "ws-registry-gap: this program has the recorder",
+ "prepared": {
+  "commit.now": "e2d75b67895f964b0c58ce52ab12a7d099749102",
+  "commit.now-raw": "e2d75b67895f964b0c58ce52ab12a7d099749102",
+  "commit.old": "d9348ab144532484695a46a911ee9ff29d48eb6d",
+  "commit.old-raw": "d9348ab144532484695a46a911ee9ff29d48eb6d",
+  "sha256.fs.rs.patched": "1c74bed9c1aef16c079d7019c41b975837408e2dcd239e8fdc715ba40fba2fa0",
+  "sha256.fs.rs.raw": "de08de6d16df50e99f1936e69d356a9a3d24a1787e06ba60fae8299e92647169",
+  "sha256.recording.patch": "d1111add66a8704377ee17a007e24b0d394d2de15d63ef58c4c91139c4ac8d95",
+  "sha256.registry.rs": "0e462a2831ec1098812bc571c12a0182c5347907653f0633613450504ed4d6cb",
+  "sha256.registry_gap.rs": "7c035e4f745f33534f548d699a3a68d0e8922e2ca9ae2ef0bfa52e23da4c858f",
+  "sha256.registry_lock.rs": "81aeef290c09f94a35c4a88941cce9ce3f45e581f1556213508b2975dbec7215"
+ },
+ "rustc": [
+  "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "binary: rustc",
+  "commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+  "commit-date: 2026-11-25",
+  "host: x86_64-pc-windows-msvc",
+  "release: 1.100.1",
+  "LLVM version: 23.1.5"
+ ]
+}
+[
+ {
+  "bytes": 2674688,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\now\\crates\\ws",
+  "marker": true,
+  "path": "D:\\a\\workstation\\workstation\\trees\\now\\crates/target\\debug\\build\\ws/e5e3daf7a59467e3\\out\\registry_gap-e5e3daf7a59467e3.exe",
+  "role": "test",
+  "sha256": "1223f05b4c94d822ed9194b6e97e8ca8e2c4e6803131e27df9cd6fb2a166c12b",
+  "version": "now"
+ },
+ {
+  "bytes": 6075904,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\now\\crates\\ws",
+  "marker": true,
+  "path": "D:\\a\\workstation\\workstation\\trees\\now\\crates/target\\debug\\ws.exe",
+  "role": "ws",
+  "sha256": "372361cb4f7b91829024ea16a62bec55e23541ca7da08e64a05b770040b13ed4",
+  "version": "now"
+ },
+ {
+  "bytes": 721408,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\now\\crates\\ws",
+  "marker": false,
+  "path": "D:\\a\\workstation\\workstation\\trees\\now\\crates/target\\debug\\wsfake.exe",
+  "role": "wsfake",
+  "sha256": "73302a0a5703a44768c78bd252f997fe78b1b33282f795623845d95e4549e7c9",
+  "version": "now"
+ },
+ {
+  "bytes": 3048960,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\now-raw\\crates\\ws",
+  "marker": false,
+  "path": "D:\\a\\workstation\\workstation\\trees\\now-raw\\crates/target\\debug\\build\\ws/fa7eb55028af0c93\\out\\registry_lock-fa7eb55028af0c93.exe",
+  "role": "test",
+  "sha256": "afa9b4d5ead42f42c60d612f893533a11fb2f8e0b276503a89fe9887567a47b8",
+  "version": "now-raw"
+ },
+ {
+  "bytes": 6014464,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\now-raw\\crates\\ws",
+  "marker": false,
+  "path": "D:\\a\\workstation\\workstation\\trees\\now-raw\\crates/target\\debug\\ws.exe",
+  "role": "ws",
+  "sha256": "7cd29723df2ffe01a1fb54d038b43d460400372f08e15814f5ae45708eaa9eda",
+  "version": "now-raw"
+ },
+ {
+  "bytes": 721408,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\now-raw\\crates\\ws",
+  "marker": false,
+  "path": "D:\\a\\workstation\\workstation\\trees\\now-raw\\crates/target\\debug\\wsfake.exe",
+  "role": "wsfake",
+  "sha256": "93fba6fc2e607a546a4716af780a9bb6deddff4d52a5503eb23cfec344cf4209",
+  "version": "now-raw"
+ },
+ {
+  "bytes": 2567680,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\old\\crates\\ws",
+  "marker": true,
+  "path": "D:\\a\\workstation\\workstation\\trees\\old\\crates/target\\debug\\build\\ws/6d4c15047d5df427\\out\\registry_gap-6d4c15047d5df427.exe",
+  "role": "test",
+  "sha256": "358aec10cf644ab212be985852cc2c8c52e8ae324426c8515c072124a3c211d4",
+  "version": "old"
+ },
+ {
+  "bytes": 6069248,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\old\\crates\\ws",
+  "marker": true,
+  "path": "D:\\a\\workstation\\workstation\\trees\\old\\crates/target\\debug\\ws.exe",
+  "role": "ws",
+  "sha256": "c378502a374ede3d896d61df09037dafab0c9ee376b255ffd81b2d2188769813",
+  "version": "old"
+ },
+ {
+  "bytes": 650752,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\old\\crates\\ws",
+  "marker": false,
+  "path": "D:\\a\\workstation\\workstation\\trees\\old\\crates/target\\debug\\wsfake.exe",
+  "role": "wsfake",
+  "sha256": "19495a96ad6e3446524d30cdd0900e11db41bff2280b0e589587fb88e5735e1d",
+  "version": "old"
+ },
+ {
+  "bytes": 2937344,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\old-raw\\crates\\ws",
+  "marker": false,
+  "path": "D:\\a\\workstation\\workstation\\trees\\old-raw\\crates/target\\debug\\build\\ws/44bdbf8203c6ae03\\out\\registry_lock-44bdbf8203c6ae03.exe",
+  "role": "test",
+  "sha256": "c07a5338913f5aca457c26fd6046786dc6c3e0c375aa341f439bd23257f69bdd",
+  "version": "old-raw"
+ },
+ {
+  "bytes": 6008832,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\old-raw\\crates\\ws",
+  "marker": false,
+  "path": "D:\\a\\workstation\\workstation\\trees\\old-raw\\crates/target\\debug\\ws.exe",
+  "role": "ws",
+  "sha256": "7d6aedc8777c8e870641b193248548b6d6a81c43b9ba61277e433c178ab7768b",
+  "version": "old-raw"
+ },
+ {
+  "bytes": 650752,
+  "cwd": "D:\\a\\workstation\\workstation\\trees\\old-raw\\crates\\ws",
+  "marker": false,
+  "path": "D:\\a\\workstation\\workstation\\trees\\old-raw\\crates/target\\debug\\wsfake.exe",
+  "role": "wsfake",
+  "sha256": "c743f87ebc68c018d62a3c41c62ebcc306841880900f8db55cc37e50cf52ad93",
+  "version": "old-raw"
+ }
+]

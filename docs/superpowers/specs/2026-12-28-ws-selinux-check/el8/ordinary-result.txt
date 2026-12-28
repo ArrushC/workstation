@@ -1,0 +1,30 @@
+SELinux enforces, and this runs as unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
+a new directory here is unconfined_u:object_r:user_home_t:s0
+before    the policy refuses this process a relabelling, and that is told from a failure
+ok        1    no settings yet: made, 0600, with the directory's type and level (status 0)
+ok        2    the same again: nothing changed (status 0)
+ok        3    an ordinary replacement, type and level are the old ones (status 0)
+ok        3b   one copy of the bytes that were replaced
+ok        10   both labels were asked for, and answered, before the step (lines 52, 51 and 55 of 92)
+ok        11   what ws keeps (7) is 0700 and 0600, with its directory's type and level: no other mode, no other label
+label     4    4/home/.claude/settings.json: unconfined_u:object_r:user_home_t:s0 -> system_u:object_r:user_home_t:s0
+ok        4    another user in the label is no reason, type and level are the old ones (status 0)
+label     5    5/home/.claude/settings.json: unconfined_u:object_r:user_home_t:s0 -> unconfined_u:object_r:user_tmp_t:s0
+ok        5    another type: refused, nothing touched (status 1)
+label     6    6/home/.claude/settings.json: unconfined_u:object_r:user_home_t:s0 -> unconfined_u:object_r:user_home_t:s0:c1
+ok        6    another level: refused, nothing touched (status 1)
+label     7    7/home/.claude/settings.json: unconfined_u:object_r:user_home_t:s0 -> unconfined_u:object_r:user_tmp_t:s0
+ok        7    another type and nothing to change: nothing touched (status 0)
+label     12   12/home/.claude: unconfined_u:object_r:user_home_t:s0 -> unconfined_u:object_r:user_tmp_t:s0
+label     12   12/home/.claude/settings.json: unconfined_u:object_r:user_home_t:s0 -> unconfined_u:object_r:user_tmp_t:s0
+ok        12   directory and file with the same other type: replaced, and so is the new one (status 0)
+ok        8a   the settings have no label, it says: refused, nothing touched (status 1)
+ok        8b   the new file has no label, it says: refused, nothing touched (status 1)
+ok        9a   the settings' label cannot be read: refused, nothing touched (status 1)
+ok        9b   the new file's label cannot be read: refused, nothing touched (status 1)
+ok        9c   the check itself: an error at the next question is noticed as another (status 1, answered: system.posix_acl_access of settings.json)
+ok        13   it looked at nothing outside this directory, and used no network, in 199 calls: none (status 0)
+ok        14   none of its words (36 starts) has a rule or a value of the settings or the layers: none
+ok        15   after the cases SELinux enforces, and the policy refuses this process what it refused before
+the directory stays: /home/check/ws-label-check-MBG8Sddt/run
+result: passed, with SELinux enforcing

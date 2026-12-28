@@ -1963,6 +1963,170 @@ fn each_broken_contract_is_named() {
     }
 }
 
+/// The seed and the enforced layer of a tree that runs the merge, with nothing wrong in them.
+const SEED: &str = r#"{"model":"a model"}"#;
+const RULE: &str = "privatenote";
+const ENFORCED: &str = r#"{"theme":"dark","hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"\"$HOME/.claude/hooks/guard.sh\""}]}]},"permissions":{"allow":["one","two"],"deny":["three"]}}"#;
+
+/// A tree with these layers and a task that runs `ws` with `words`, in the form that the tasks
+/// of the switch have.
+fn merging(name: &str, words: &str, seed: Option<&str>, enforced: Option<&str>) -> Tree {
+    let tree = Tree::native(name);
+    let windows = tree.read("config.windows.toml");
+    let task = format!(
+        "\n[tasks.claude-settings-win]\nrun_windows = '\"{{{{ tools[\"github:ArrushC/workstation\"].path }}}}\\ws.exe\" {words} || exit /b 0'\nrun = \"true\"\n"
+    );
+    // (Before the hooks, whose table is the last.)
+    let hooks = "\n[bootstrap.hooks]";
+    assert_eq!(windows.matches(hooks).count(), 1);
+    tree.write(
+        "config.windows.toml",
+        &windows.replace(hooks, &format!("{task}{hooks}")),
+    );
+    for (which, text) in [("seed", seed), ("enforced", enforced)] {
+        if let Some(text) = text {
+            tree.write(&format!("dotfiles/claude/settings.{which}.json"), text);
+        }
+    }
+    tree
+}
+
+/// Where a task runs the merge, layers that the merge would refuse, or that the look at the hook
+/// files could not follow, are one finding each, with the name of the contract. The same layers
+/// in a tree that does not run it are none of the gate's concern.
+#[test]
+fn a_tree_that_calls_the_merge_must_have_its_layers() {
+    let good = merging("merge", "claude-settings", Some(SEED), Some(ENFORCED));
+    assert_eq!(findings(&good), []);
+
+    let hook = |command: &str| {
+        format!(r#"{{"hooks":{{"Stop":[{{"hooks":[{{"command":"{command}"}}]}}]}}}}"#)
+    };
+    let quoted = hook(r#"\"$HOME/.claude/hooks/a.sh\""#);
+    let tool = hook("tool");
+    // Ours by its place, and in a form whose file cannot be read out of it.
+    let unquoted = hook("$HOME/.claude/hooks/a.sh");
+    // Beginning as it should, and in no place that the merge knows as ours.
+    let elsewhere = hook(r#"\"$HOME/.claude/other/a.sh\""#);
+    let cases = [
+        // (No file, or no settings.)
+        ("no-seed", None, Some(ENFORCED)),
+        ("no-enforced", Some(SEED), None),
+        ("a-list", Some("[]"), Some(ENFORCED)),
+        ("a-list-2", Some(SEED), Some("[]")),
+        ("not-json", Some(SEED), Some("{")),
+        ("twice", Some(SEED), Some(r#"{"a":1,"a":2}"#)),
+        // (The design's table of shapes that must never reach the merge, 4.4.)
+        ("null-rules", Some("{}"), Some(r#"{"permissions":null}"#)),
+        ("null-hooks", Some("{}"), Some(r#"{"hooks":null}"#)),
+        ("null-env", Some("{}"), Some(r#"{"env":null}"#)),
+        ("both", Some(r#"{"a":{"b":1}}"#), Some(r#"{"a":{"c":2}}"#)),
+        ("not-ours", Some("{}"), Some(&tool[..])),
+        // (Hooks.)
+        ("event", Some("{}"), Some(r#"{"hooks":{"Stop":{}}}"#)),
+        (
+            "no-hooks",
+            Some("{}"),
+            Some(r#"{"hooks":{"Stop":[{"hooks":[]}]}}"#),
+        ),
+        ("unquoted", Some("{}"), Some(&unquoted[..])),
+        ("elsewhere", Some("{}"), Some(&elsewhere[..])),
+        // (Permission rules.)
+        (
+            "no-list",
+            Some("{}"),
+            Some(r#"{"permissions":{"allow":"privatenote"}}"#),
+        ),
+        (
+            "no-text",
+            Some("{}"),
+            Some(r#"{"permissions":{"ask":[1]}}"#),
+        ),
+        (
+            "again",
+            Some("{}"),
+            Some(r#"{"permissions":{"allow":["privatenote","privatenote"]}}"#),
+        ),
+        (
+            "two-lists",
+            Some("{}"),
+            Some(r#"{"permissions":{"allow":["privatenote"],"deny":["privatenote"]}}"#),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, seed, enforced) in cases {
+        let tree = merging(name, "claude-settings", seed, enforced);
+        let found = findings(&tree);
+        let is_named = |(contract, path, _): &(String, String, String)| {
+            contract == "claude settings" && path.starts_with("dotfiles/claude")
+        };
+        if found.len() != 1 || !is_named(&found[0]) {
+            wrong.push(format!("{name}: {found:?}"));
+        }
+        // (No rule is printed.)
+        if found.iter().any(|(_, _, message)| message.contains(RULE)) {
+            wrong.push(format!("{name}: a rule is told: {found:?}"));
+        }
+        let tree = merging(name, "health", seed, enforced);
+        let found = findings(&tree);
+        if !found.is_empty() {
+            wrong.push(format!("{name}, where nothing runs it: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let tree = merging("sound", "claude-settings", Some("{}"), Some(&quoted));
+    assert_eq!(findings(&tree), []);
+}
+
+/// What becomes of a permission rule is a person's to say: a task that gives the merge any word,
+/// or words that are only known when it runs, is a finding, and it names the task.
+#[test]
+fn a_task_never_answers_for_a_person() {
+    for words in [
+        "--compare",
+        "--keep-rules 12345678",
+        "--drop-rules 12345678",
+        "--adopt-rules 12345678",
+    ] {
+        let words = format!("claude-settings {words}");
+        let tree = merging("answers", &words, Some(SEED), Some(ENFORCED));
+        let found = findings(&tree);
+        assert!(
+            matches!(&found[..], [(contract, path, _)]
+                if contract == "claude settings" && path.contains("claude-settings-win")),
+            "{words}: {found:?}"
+        );
+    }
+    // An action of the palette's, which a person starts, but not with an answer of the catalogue's.
+    let tree = merging("action", "claude-settings", Some(SEED), Some(ENFORCED));
+    let actions = tree.read("scripts/ws/actions.toml");
+    let with = |words: &str| {
+        let action = format!(
+            "\n[[action]]\nid = \"merge\"\ntitle = \"Merge\"\ndesc = \"Merge the settings\"\ngroup = \"config\"\nkind = \"change\"\nws = [\"claude-settings\"{words}]\n"
+        );
+        tree.write("scripts/ws/actions.toml", &format!("{actions}{action}"));
+        findings(&tree)
+    };
+    assert_eq!(with(""), []);
+    let found = with(", \"--keep-rules\", \"12345678\"");
+    assert!(
+        matches!(&found[..], [(contract, path, _)]
+            if contract == "claude settings" && path.contains("actions.toml")),
+        "{found:?}"
+    );
+    let tree = merging("rest", "claude-settings", Some(SEED), Some(ENFORCED));
+    tree.write(
+        "tasks/claude",
+        "#!/usr/bin/env bash\n\"$HOME/.local/bin/ws\" claude-settings \"$@\"\n",
+    );
+    let found = findings(&tree);
+    assert!(
+        matches!(&found[..], [(contract, path, _)]
+            if contract == "claude settings" && path.contains("tasks/claude")),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn what_is_not_a_call_is_not_checked() {
     // Comments and prose that mention ws, and `ws` given its arguments at run time.
@@ -2050,6 +2214,7 @@ fn the_real_checkout_with_a_pin_passes() {
         "dotfiles/windows/Documents",
         "dotfiles/windows/AppData/Roaming/nushell",
         "dotfiles/local/bin",
+        "dotfiles/claude",
         "crates/ws/src/dotfiles/store.rs",
     ] {
         let to = tree.dir.join(part);

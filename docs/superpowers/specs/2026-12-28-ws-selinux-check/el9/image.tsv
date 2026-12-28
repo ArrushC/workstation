@@ -1,0 +1,8 @@
+image	https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-9.9-20261130.x86_64.qcow2
+image sha256	8d1aefbea25472d141055c2aa0a9da383fae2a948d676de8a689b47f74c1ee5b
+image bytes	584974336
+manifest	https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/CHECKSUM	1aec634ed6e2c2d81678e09a4a9a5f769d411a203c2e012f5daaecf9171a837e
+signature	https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/CHECKSUM.asc	811b538364cf4c551bf58e93328cbe6466ad86e5c40f27e8dc6e9727f0f7d23d
+key file	https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-9	387a8be6b70ecff4949d28778bf8abd06231654283b6e9515afc9305a1391458
+signed by	BF18AC2876178908D6E71267D36CB86CB86B3716
+signed on	2026-12-01

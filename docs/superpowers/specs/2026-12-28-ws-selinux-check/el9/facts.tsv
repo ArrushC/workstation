@@ -1,0 +1,47 @@
+when	2026-12-28T16:17:15Z
+release	AlmaLinux release 9.9 (Chartreuse Bobcat)
+kernel	5.14.0-741.27.1.el9_9.x86_64
+machine	kvm
+getenforce	Enforcing
+/sys/fs/selinux/enforce	1
+/sys/fs/selinux/policyvers	33
+/sys/fs/selinux/deny_unknown	0
+sestatus	SELinux status:                 enabled
+sestatus	SELinuxfs mount:                /sys/fs/selinux
+sestatus	SELinux root directory:         /etc/selinux
+sestatus	Loaded policy name:             targeted
+sestatus	Current mode:                   enforcing
+sestatus	Mode from config file:          enforcing
+sestatus	Policy MLS status:              enabled
+sestatus	Policy deny_unknown status:     allowed
+sestatus	Memory protection checking:     actual (secure)
+sestatus	Max kernel policy version:      33
+configured	SELINUX=enforcing SELINUXTYPE=targeted 
+sha256 of /etc/selinux/targeted/policy/policy.33	398dc1a4c694254670a01b666be963aec5ff35edaf8b498bcd471e7a64bc0fbe
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts	00cbd2462a9c5a5bf213328343b05b518f2657e9ae8e68389dd36483c17cfd9b
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.bin	208272ce93682acf3178bbb03eda4f5ec6bbc21d9a1aa32998828806799a7022
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.homedirs	3b66d82925b544fdea7d5c8c2f76f1c2d3b97cd61f9ddc8668130aea062674c4
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.homedirs.bin	2597fd8f22bf6abcd1e209bc8ce5da45577adb5c1952d3057c441b2a1dfdf389
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.local	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.subs	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+sha256 of /etc/selinux/targeted/contexts/files/file_contexts.subs_dist	4626cf23e6886de797c22bb1e6c0faf3b85ccf784fad7f87fe0e79e14256da88
+booleans, sha256	2405987b9e3f9355346d810e7001d4a26da6a73a4edf812f8fc4dd37a5615994
+booleans that are on	57
+process	unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
+account	uid=1000(check) gid=1000(check) groups=1000(check) context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
+home	/home/check check 700 unconfined_u:object_r:user_home_dir_t:s0
+home is on	/dev/vda4 xfs    rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota
+package	kernel-core-5.14.0-741.27.1.el9_9.x86_64 RSA/SHA256, Tue Nov 24 14:54:55 2026, Key ID d36cb86cb86b3716RSA/SHA256, Tue Nov 24 14:54:55 2026, Key ID d36cb86cb86b3716
+package	selinux-policy-38.1.86-1.el9.noarch RSA/SHA256, Sun Sep  6 09:32:44 2026, Key ID d36cb86cb86b3716RSA/SHA256, Sun Sep  6 09:32:44 2026, Key ID d36cb86cb86b3716
+package	selinux-policy-targeted-38.1.86-1.el9.noarch RSA/SHA256, Sun Sep  6 09:32:43 2026, Key ID d36cb86cb86b3716RSA/SHA256, Sun Sep  6 09:32:43 2026, Key ID d36cb86cb86b3716
+package	libselinux-3.6-4.el9.x86_64 RSA/SHA256, Mon Aug 31 08:42:41 2026, Key ID d36cb86cb86b3716RSA/SHA256, Mon Aug 31 08:42:41 2026, Key ID d36cb86cb86b3716
+package	libsepol-3.6-3.el9.x86_64 RSA/SHA256, Mon Sep 22 02:01:54 2025, Key ID d36cb86cb86b3716RSA/SHA256, Mon Sep 22 02:01:54 2025, Key ID d36cb86cb86b3716
+package	coreutils-8.32-43.el9.x86_64 RSA/SHA256, Mon Sep  7 07:25:50 2026, Key ID d36cb86cb86b3716RSA/SHA256, Mon Sep  7 07:25:50 2026, Key ID d36cb86cb86b3716
+package	bash-5.1.8-9.el9.x86_64 RSA/SHA256, Tue Apr 30 18:01:28 2024, Key ID d36cb86cb86b3716RSA/SHA256, Tue Apr 30 18:01:28 2024, Key ID d36cb86cb86b3716
+package	gawk-5.1.0-7.el9.x86_64 RSA/SHA256, Tue Oct  6 23:58:16 2026, Key ID d36cb86cb86b3716RSA/SHA256, Tue Oct  6 23:58:15 2026, Key ID d36cb86cb86b3716
+package	grep-3.6-5.el9.x86_64 RSA/SHA256, Fri Feb 25 13:34:55 2022, Key ID d36cb86cb86b3716RSA/SHA256, Fri Feb 25 13:34:55 2022, Key ID d36cb86cb86b3716
+package	sed-4.8-10.el9.x86_64 RSA/SHA256, Mon Apr  6 08:30:44 2026, Key ID d36cb86cb86b3716RSA/SHA256, Mon Apr  6 08:30:44 2026, Key ID d36cb86cb86b3716
+package	findutils-4.8.0-7.el9.x86_64 RSA/SHA256, Thu Oct  3 08:06:22 2024, Key ID d36cb86cb86b3716RSA/SHA256, Thu Oct  3 08:06:21 2024, Key ID d36cb86cb86b3716
+package	strace-6.12-1.el9.x86_64 RSA/SHA256, Thu Mar 13 21:34:29 2025, Key ID d36cb86cb86b3716RSA/SHA256, Thu Mar 13 21:34:29 2025, Key ID d36cb86cb86b3716
+package	openssh-server-9.9p1-17.el9_9.alma.1.x86_64 RSA/SHA256, Mon Nov 23 05:54:08 2026, Key ID d36cb86cb86b3716RSA/SHA256, Mon Nov 23 05:54:08 2026, Key ID d36cb86cb86b3716
+package	cloud-init-24.4-8.el9_8.1.alma.1.noarch RSA/SHA256, Fri Jun 26 08:37:54 2026, Key ID d36cb86cb86b3716RSA/SHA256, Fri Jun 26 08:37:54 2026, Key ID d36cb86cb86b3716
