@@ -1222,6 +1222,22 @@ What `ls -Z` shows afterwards says the same without the script: after the accept
 - XFS only: not ext4, not btrfs. x86-64 only. Neither permissive nor switched off.
 - One machine of el9, two of el8, each new.
 
+### A red job in CI, and what it was
+
+CI on `a3cfe758` (documents and the acceptance script only): Windows 998 and Linux 1,126 Rust tests passed, but the Linux job failed on one test of the older Python suite, `test_the_pointer_starts_with_the_signals_it_would_have_had`. The test, the notice that it is about and what runs them are `main`'s, unchanged here since stage 2.8a.
+
+**It is a race in the test, and it is shown, not supposed.** Its stand-in for the pointer is a shell script whose `grep` reads the signal mask of the very shell that started it. On the runner that shell is `dash`. `dash` blocks every signal before its `vfork`, and lifts that only when the new program has already begun (`vforkexec` in its `jobs.c`, 0.5.12). A `grep` that is quicker reads "all blocked": `fffffffe7ffbfeff`, exactly what the job saw.
+
+The stand-in alone, without the notice and without Python, 3,000 starts each (Debian's `dash` 0.5.12-2, in a closed world here):
+
+| | All blocked | |
+|---|---|---|
+| `dash`, any processor | 11 | |
+| `dash`, one processor | 2,947 | The busier the machine, the more often |
+| `bash`, any or one | 0 | Why it was never seen on the owner's Linux hosts: `sh` is `bash` there |
+
+So it says nothing about the notice, and it can come again in any run on Ubuntu, on `main` too. **Not changed here,** because it is another stage's test. *Proposed, and to be decided by the owner:* the stand-in reads its own mask with the shell's `read`, without starting a program. That is about three lines of the test. It asserts the same, and there is nothing left that could be quicker.
+
 ### Whether that is what was asked for before a merge
 
 I think so. The condition was a look at a host that enforces, with the program of the commit that is to be merged, on el8 and el9, with nothing that was not seen counted as a pass. **Whether it is enough, with these limits, is the owner's to say.**
