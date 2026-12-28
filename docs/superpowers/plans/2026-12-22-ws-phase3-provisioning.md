@@ -604,7 +604,8 @@ each with its test first. How it went, what was seen to fail, the reviews and wh
 - [ ] **Step 6, after the approved merge:** `ws-release.yml` publishes 0.3.0 and opens the pin's pull request. Verify the release
   as in phase 2 (checksums, attestation for both archives, and a wrong-digest control), and time the command 100 times in a
   scratch home on each host with the released binary, against section 9.2's objectives. Report; the pin's merge is a
-  separate approval.
+  separate approval. (2026-12-28: merged as `e5c6648b`, 0.3.0 published and verified, and the time on WSL is under its objective. **Open: the time on RHEL and on
+  Windows, which needs those hosts; and the pin's pull request, #270, one of whose jobs still starts 0.2.0 and is refused by its pin guard.** The evidence has both.)
 
 **Rollback of 3.1a:** nothing calls the command, so leave the pin. (A reverted pin does not stay reverted: the daily run of
 `ws-release.yml` proposes the highest release again.)

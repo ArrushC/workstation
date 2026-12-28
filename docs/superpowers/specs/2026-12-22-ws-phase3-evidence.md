@@ -1236,6 +1236,8 @@ The stand-in alone, without the notice and without Python, 3,000 starts each (De
 | `dash`, one processor | 2,947 | The busier the machine, the more often |
 | `bash`, any or one | 0 | Why it was never seen on the owner's Linux hosts: `sh` is `bash` there |
 
+*Corrected the same day, by the test's own correction (below, "The test that raced"):* that count looked only for "all blocked". `bash` blocks `SIGINT`, `SIGTERM` and `SIGCHLD` while it starts a program, and with one processor the whole test fails there too, 230 times in 1,000. So "never seen" is true, and "cannot happen with `bash`" would not be.
+
 So it says nothing about the notice, and it can come again in any run on Ubuntu, on `main` too. **Not changed here,** because it is another stage's test. *Proposed, and to be decided by the owner:* the stand-in reads its own mask with the shell's `read`, without starting a program. That is about three lines of the test. It asserts the same, and there is nothing left that could be quicker.
 
 ### Whether that is what was asked for before a merge
@@ -1245,3 +1247,72 @@ I think so. The condition was a look at a host that enforces, with the program o
 ### Still open before a merge
 
 The owner's word for the merge itself, which publishes 0.3.0. The release's pin is approved by itself, after that.
+
+## Stage 3.1a: the merge and the release of 0.3.0 (2026-12-28)
+
+The owner accepted the look at machines that enforce SELinux as what had been asked for before a merge, with its limits, and approved the merge of #269 at `04a6b0d9` with the publication of 0.3.0. Not the pin, no host, and nothing after it.
+
+### The merge
+
+35 conditions were asked by a script, twice, the second time immediately before the merge (after the one workflow that "ready for review" starts had passed): the head and the base as approved, the tree of the merge equal to the head's, every applicable check passed, the program and the release's inputs unchanged since the reviewed `c8f40477`, the SELinux script and records present, the version 0.3.0, and no tag, draft or release of that name. All held.
+
+| | |
+|---|---|
+| Merge commit | `e5c6648b390228d28b8bf2ea674ebee241c2aa71`, 18:31:36 UTC, an ordinary merge, no bypass |
+| Parents | `96637061` (the base) and `04a6b0d9` (the approved head): the 101 commits as they were |
+| Tree | `7893e12a`, the approved head's |
+| Checks on it | `ws-ci` (Rust tests: Linux 1,126, Windows 998, none failed; the Python suites with nothing skipped), `ws-compat`, `ws-release` and `lint`: success. `lint` skips its jobs where the same tree has passed as a pull request, and says so |
+
+### The release
+
+| | Linux | Windows |
+|---|---|---|
+| Archive | `ws-0.3.0-x86_64-unknown-linux-musl.tar.gz`, 1,524,330 bytes | `ws-0.3.0-x86_64-pc-windows-msvc.zip`, 1,572,548 bytes |
+| Its SHA-256, published and computed from two downloads (one without a login) | `d4a471966076d85fb10107c56ef3a02e03a5c5f4488dd1d9e76759a41e3ccad7` | `3e37a8d6b45265270d879ab7a477d806f83aff3cc7638d8fb97f29cc73fe481f` |
+| The program in it (nothing else is) | `aa1cf5625a1b01f2e211d2bed6acb3f0b4ee027dfc1afa732168c5e5d4a97ee5` | `ba032b6a6a430b23335720431ec3d3abb93cde600ddcc92ba759f97abfbc3f99` |
+| What it says it is | `ws 0.3.0 (e5c6648b3902)`, started here in a closed world | The same, started by the workflow's smoke job. Not started here: read only |
+
+- `ws-v0.3.0` is published and immutable, neither a draft nor a prerelease. The tag names `e5c6648b`, and so does the release.
+- The attestations of both archives verify: made by `ws-release.yml` on `main`, from `e5c6648b`, on a hosted runner. **Controls:** with another commit's digest (the base's) each is refused for that reason, and an archive with one byte changed has no attestation.
+- The smoke jobs passed: `almalinux:8`, `almalinux:9`, and Windows PowerShell 5.1.
+- Neither program has the debug-only settings (`WS_DEBUG_`) in it. The one that the SELinux machines ran does: it is another build of the same source.
+
+### How long the command takes
+
+The released Linux program, in a closed world with a scratch home and made-up settings, nothing to change, three times 100 runs, on the WSL machine:
+
+| | Mean | Objective (design, 9.2) |
+|---|---|---|
+| WSL | 2.90, 2.67 and 2.68 ms; the slowest of the 300 was 5.14 ms | Under 10 ms: met |
+| RHEL | **Not measured** | Under 15 ms |
+| Windows | **Not measured** | Under 60 ms |
+
+The two that are missing need the host, and access to a host is approved by itself. So step 6 of S5 stays open.
+
+### The pin's pull request, and why it cannot be merged as it is
+
+The release opened #270 by itself: three files, 0.2.0 to 0.3.0, the checksums and the assets' numbers in the lock equal to the release's. It is not merged, and that is not approved.
+
+**One of its jobs fails: `notice-on-python-3-6`.** The job starts the *released 0.2.0* (its number and checksum stand in `ws-ci.yml`) in the checkout, and expects `ws help` to answer. In a checkout that pins 0.3.0 the program refuses: "ws 0.2.0 is older than this checkout's pin 0.3.0". That is the guard doing its work, tried here with both programs in both trees:
+
+| | `main`'s tree (pin 0.2.0) | #270's tree (pin 0.3.0) |
+|---|---|---|
+| 0.2.0, `ws help` | answers | refuses, 1 |
+| 0.3.0, `ws help` | answers | answers |
+
+It says nothing against 0.3.0 or the notice. It would come with every later pin too, until the job follows it. **Not changed:** it is a workflow, and nobody has approved that yet.
+
+### The test that raced
+
+By the owner's approval, a pull request of its own that changes only `tests/ws/test_shim.py`. The stand-in reads its own status with the shell's built-ins, and both fields must have been read on each side before they are compared. The whole test, 1,000 runs each, in a closed world:
+
+| `/bin/sh` | Processors | Failed before | Failed after |
+|---|---|---|---|
+| `dash` | any | 5 | 0 |
+| `dash` | one | 428 | 0 |
+| `bash` | any | 0 | 0 |
+| `bash` | one | 230 | 0 |
+
+**What is left, under `bash` only** (the independent reader's finding, low, and then tried): `bash` goes back in the file after each line, and the kernel writes the text anew for that. If the number of queued signals (`SigQ`, above the two fields) changes its width in that moment, a line is cut, and the new check refuses the output. It cannot pass wrongly: with that number forced between 9 and 10 all the time, 1,625 of 3,000 reads were refused and the other 1,375 were correct. `dash` never goes back, and none of its 3,000 was refused. So a rare false alarm is possible on a host whose `sh` is `bash`, and it says what it did not get.
+
+It still fails when the notice leaves `SIGPIPE` or an interrupt ignored or a signal blocked, and when the stand-in tells nothing or only one of the two (the test as it was passed that last one).
