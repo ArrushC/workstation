@@ -666,7 +666,12 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `signal`, `subprocess` and `sys`, loads nothing by name, names no command or route of the binary,
   and is the only Python under `scripts/ws` (`check_ws`), so whatever `python3` an old function
   finds (EL8's 3.6) runs it. `ws-ci.yml`'s `notice-on-python-3-6` runs `tests/ws/notice-smoke.sh`
-  on EL8's platform-python in an almalinux:8 container, against the released 0.2.0.
+  on EL8's platform-python in an almalinux:8 container, against the release this checkout pins
+  (a ws refuses a checkout that pins a newer one, so never a version written there):
+  `scripts/ws-pinned-release.py` reads `config.toml` and `mise.lock` as untrusted data, and gives
+  the program only for the locked SHA-256 and an attestation of `ws-release.yml` on `main` from
+  the tag's commit. No fallback in it, and it starts nothing (`scripts/test-ws-pinned-release.sh`,
+  lint; `the_notice_job_follows_the_pin`, `wsdev`).
 - Tests: `scripts/test-ws.sh` runs the Python suite `tests/ws` (lint runs it: fixtures in scratch
   homes, real mise and fzf when present; `test_shim.py` is the notice's, its Windows wait
   included); `scripts/test-config-nu.sh` covers Nushell's `ws`. `helpers.Scratch` closes every test

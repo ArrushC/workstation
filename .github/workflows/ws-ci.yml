@@ -22,6 +22,9 @@ on:
       # to what they test. (The first pin merged without this list and broke a test unseen.)
       - 'config*.toml'
       - 'tasks/**'
+      # With config.toml, the pin that notice-on-python-3-6 follows, and what follows it.
+      - 'mise.lock'
+      - 'scripts/ws-pinned-release.py'
       # tests/catalog.rs holds every `doc = "file#heading"` of the catalogue to a heading there.
       - 'README.md'
       - 'dotfiles/zshrc.tera'
@@ -58,6 +61,9 @@ on:
       # to what they test. (The first pin merged without this list and broke a test unseen.)
       - 'config*.toml'
       - 'tasks/**'
+      # With config.toml, the pin that notice-on-python-3-6 follows, and what follows it.
+      - 'mise.lock'
+      - 'scripts/ws-pinned-release.py'
       # tests/catalog.rs holds every `doc = "file#heading"` of the catalogue to a heading there.
       - 'README.md'
       - 'dotfiles/zshrc.tera'
@@ -161,8 +167,10 @@ jobs:
             cargo test --locked -p ws --no-fail-fast --test registry_lock --test registry_race_reference -- --nocapture
       # Two released binaries for the notice's tests (tests/ws/test_shim.py), each
       # checked here against its archive's SHA-256 as released (the test checks the
-      # executable's): 0.2.0, the pinned one, and 0.1.18, the last release that forwards a
-      # command (`resume`) to the Python, which the notice must refuse once and send nowhere.
+      # executable's): 0.2.0, the first that forwards nothing and looks for no interpreter, and
+      # 0.1.18, the last release that forwards a command (`resume`) to the Python, which the
+      # notice must refuse once and send nowhere. Regression tests against those two releases:
+      # they do not follow the pin.
       - name: The released ws 0.2.0 and 0.1.18 for the notice's tests (Linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -210,10 +218,15 @@ jobs:
           bash scripts/ws-suites.sh
 
   # The notice (scripts/ws/ws.py) on the oldest Python a shell from before stage 9.1 may find
-  # for it: EL8's platform-python (3.6), in an almalinux:8 container, in front of the released
-  # 0.2.0 (its archive and executable checked here as released). The Python suite above runs
-  # it on 3.13; this runs tests/ws/notice-smoke.sh, which needs only bash and that Python. The
-  # checkout and the release are mounted read-only: the container writes nothing of the runner's.
+  # for it: EL8's platform-python (3.6), in an almalinux:8 container, in front of the release
+  # that this checkout pins, whichever that is: a ws refuses a checkout that pins a newer one, so
+  # one named here would stop answering at the next pin. scripts/ws-pinned-release.py reads the
+  # pin, and gives the program only if its archive is the one in mise.lock and was built and
+  # attested by ws-release.yml from the commit of the release's tag. The first to start it is the
+  # container, which holds its --version to that version and commit before anything else.
+  # The Python suite above runs the notice on 3.13; this runs tests/ws/notice-smoke.sh, which
+  # needs only bash and that Python. The checkout and the release are mounted read-only: the
+  # container writes nothing of the runner's.
   # The image is pinned by the digest of almalinux:8's linux/amd64 manifest as Docker Hub served
   # it on 2026-12-21 (the index sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342;
   # each body hashed and held to its Docker-Content-Digest), so a new EL8 image cannot change
@@ -223,18 +236,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: The notice on EL8's Python 3.6, in front of the released ws 0.2.0
+      - name: The released ws that this checkout pins, verified
+        id: pinned
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ws-pinned-release.py . "$RUNNER_TEMP/ws-pinned"
+      - name: The notice on EL8's Python 3.6, in front of it
         shell: bash
+        env:
+          SAYS: ${{ steps.pinned.outputs.says }}
         run: |
-          curl -fsSL "https://github.com/ArrushC/workstation/releases/download/ws-v0.2.0/ws-0.2.0-x86_64-unknown-linux-musl.tar.gz" -o "$RUNNER_TEMP/ws-0.2.0.tar.gz"
-          echo "4c551424b8c032a16dfeb5ab59d0b908e3bd7cda631ad0ab3a4c05792156b067  $RUNNER_TEMP/ws-0.2.0.tar.gz" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/ws-0.2.0"
-          tar -xzf "$RUNNER_TEMP/ws-0.2.0.tar.gz" -C "$RUNNER_TEMP/ws-0.2.0"
-          echo "953a53a4494157f270662e8c32e2e7c3233dd358679229c3f0eb95990fc19d51  $RUNNER_TEMP/ws-0.2.0/ws" | sha256sum -c -
-          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-0.2.0:/rel:ro" \
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-pinned:/rel:ro" -e SAYS \
             almalinux:8@sha256:974135fa35c47f8406ae9f81e8479fe0c372bdd64244a48770848466ceb694ce bash -c '
             set -euo pipefail
             /usr/libexec/platform-python --version 2>&1 | grep -E "^Python 3\.6\."
+            says=$(/rel/ws --version)
+            echo "$says"
+            [ "$says" = "${SAYS:?}" ]
             bash /src/tests/ws/notice-smoke.sh /usr/libexec/platform-python /rel/ws /src/scripts/ws/ws.py
           '
 

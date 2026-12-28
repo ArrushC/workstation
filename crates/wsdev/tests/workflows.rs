@@ -136,6 +136,9 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
     for read in [
         "config*.toml",
         "tasks/**",
+        // The pin that the notice's job follows, and what reads it there.
+        "mise.lock",
+        "scripts/ws-pinned-release.py",
         "scripts/ws/**",
         "tests/ws/**",
         "dotfiles/zshrc.tera",
@@ -162,6 +165,57 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
             !RELEASE_INPUTS.iter().any(|input| read.starts_with(input)),
             "{read} is a release input"
         );
+    }
+}
+
+/// The notice's job runs the release that the checkout pins (scripts/ws-pinned-release.py): a ws
+/// refuses a checkout that pins a newer one, so one named here stops answering at the next pin,
+/// as 0.2.0 did at 0.3.0's. And it gets it in no other way, has nothing that could write, and
+/// starts it in the container alone, held to the version and commit that were verified.
+#[test]
+fn the_notice_job_follows_the_pin() {
+    let doc = workflow("ws-ci.yml");
+    let job = &doc["jobs"]["notice-on-python-3-6"];
+    assert_eq!(
+        serde_yaml_ng::to_string(&doc["permissions"]).unwrap(),
+        "contents: read\n"
+    );
+    assert!(
+        job["permissions"].is_null(),
+        "the job has permissions of its own"
+    );
+    let steps = job["steps"].as_sequence().expect("steps");
+    let runs: Vec<&str> = steps
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .collect();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(
+        runs[0],
+        r#"python3 -I scripts/ws-pinned-release.py . "$RUNNER_TEMP/ws-pinned""#
+    );
+    let says = "${{ steps.pinned.outputs.says }}";
+    assert_eq!(steps[1]["id"].as_str(), Some("pinned"));
+    assert_eq!(steps[2]["env"]["SAYS"].as_str(), Some(says));
+    let at = |wanted: &str| {
+        let found = runs[1].find(wanted);
+        found.unwrap_or_else(|| panic!("no {wanted:?} in {}", runs[1]))
+    };
+    at(r#"-v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-pinned:/rel:ro""#);
+    at("almalinux:8@sha256:974135fa35c47f8406ae9f81e8479fe0c372bdd64244a48770848466ceb694ce");
+    assert!(at(r#"[ "$says" = "${SAYS:?}" ]"#) < at("notice-smoke.sh"));
+    for step in steps {
+        let text = serde_yaml_ng::to_string(step).unwrap();
+        for never in [
+            "releases/download",
+            "ws-v",
+            "latest",
+            "secrets.",
+            "cargo",
+            "target/",
+        ] {
+            assert!(!text.contains(never), "{never} in {text}");
+        }
     }
 }
 

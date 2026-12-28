@@ -76,6 +76,8 @@ classify() {
   bootstrap.sh | scripts/*.sh) ;;
   # The benchmark's report (a development tool; scripts/test-ws-bench.sh runs it).
   scripts/ws-bench-report.py) ;;
+  # What ws-ci.yml's notice job gets its ws from (scripts/test-ws-pinned-release.sh runs it).
+  scripts/ws-pinned-release.py) ;;
   docs/* | .claude/* | .gitignore | .gitleaks.toml) ;;
   mise.lock | mise.*.lock | locks/* | configs/*) ;;
   .github/workflows/*) ;;
