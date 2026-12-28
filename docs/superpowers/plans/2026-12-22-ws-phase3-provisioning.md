@@ -27,6 +27,7 @@ GitHub Actions.
 - A change to a release input (`crates/ws/src`, `build.rs`, the manifests, `Cargo.lock`, the toolchain,
   `.cargo/config.toml`, `ws-release.yml`) carries a version bump. A change only under `crates/ws/tests` does not.
 - The two-step rule: no file on `main` calls a command that the pinned release does not have.
+- **Two checks stay for the whole rest of the migration** (the owner, 2026-12-28): an interpreter is started only by its approved absolute path, which the test runner demands and holds with tripwires; and a change of the program is counted by a program in a scratch copy, and refused there if it goes over the limit, before it is applied. Both are tools of the development machine and no part of the repository.
 - A test that reads a file of the checkout adds that path to both lists of `ws-ci.yml` in the same pull request (`crates/wsdev/tests/workflows.rs` holds the lists together).
 - `scripts/ws/ws.py`, its tests and `tests/ws/old_wrappers/` are not touched (stage 2.8b).
 - Never weaken `World::refuse_unless_isolated`, set `WS_BLESS*`, or change an accepted fixture or digest.
@@ -71,13 +72,16 @@ In this order. The stage numbers are the first draft's names and are kept.
 | 3.0 Test groundwork | 1 | none | G1–G3 | none |
 | 3.3 Tool list: repair | 1 | none | L1 | none |
 | 3.1a Settings: program | 1 + pin | 0.3.0 | S1–S5 | none |
+| **Correction: a failed replacement** | 1 + pin | 0.3.1 | `2026-12-28-ws-registry-correction.md` | none |
 | 3.1b Settings: switch | 1 | none | S6, S7 | one update each, acceptance |
 | 3.1c Settings: deletion | 1 | none | S8 | none |
 | *Review of the size* | none | none | R1 | none |
-| 3.2a Environments: program | 1 + pin | 0.3.1 | E1–E5 | none |
+| 3.2a Environments: program | 1 + pin | 0.3.2 | E1–E5 | none |
 | 3.2b Environments: switch | 1 | none | E6, E7 | one update each, acceptance |
 | 3.2c Environments: deletion | 1 | none | E8 | none |
 | 3.4 Assessment | 1 | none | A1 | read-only measurements |
+
+*The correction* is a release of its own (the owner, 2026-12-28): after 0.3.0, and before 3.1b is activated. It is about the workspace registry and what shares its way of writing, not about this phase's scripts. Its scope and its criteria are proposed; nothing of it is begun. Its number is provisional, and those after it follow.
 
 The decisions are given (section 12, to 12.4). `ws` never reads the git history (12.4, option A). What a stage still needs is the owner's word to begin it.
 
@@ -596,7 +600,7 @@ each with its test first. How it went, what was seen to fail, the reviews and wh
 - [x] **Step 4:** `cargo test --workspace --locked --no-fail-fast`, `cargo clippy --workspace --all-targets --locked -- -D
   warnings`, `cargo fmt --all --check`, and the lint. Expected: all pass.
 - [x] **Step 5: commit**, in parts that can be read one after the other; the pull request has the line count.
-- [ ] **Step 5a, before the merge:** a look at a host that enforces SELinux, by `docs/superpowers/acceptance/stage3.1a-selinux-host.md`, with its script and with the program built from the commit that is to be merged. It is mandatory (the owner, 2026-12-26; finding 15). The merge publishes 0.3.0, and a release cannot be changed. Access to the host is approved by itself.
+- [ ] **Step 5a, before the merge:** a look at a host that enforces SELinux, by `docs/superpowers/acceptance/stage3.1a-selinux-host.md`, with its script and with the program built from the commit that is to be merged. It is mandatory (the owner, 2026-12-26; finding 15). The merge publishes 0.3.0, and a release cannot be changed. Access to the host is approved by itself. (2026-12-28: the script was corrected, so that nothing that was not read counts as seen. The target that is proposed is in section 9 of that text: two disposable machines, el8 and el9.)
 - [ ] **Step 6, after the approved merge:** `ws-release.yml` publishes 0.3.0 and opens the pin's pull request. Verify the release
   as in phase 2 (checksums, attestation for both archives, and a wrong-digest control), and time the command 100 times in a
   scratch home on each host with the released binary, against section 9.2's objectives. Report; the pin's merge is a
@@ -714,13 +718,22 @@ Modify `crates/ws/tests/provision_settings.rs`, `provision_old.rs`, `scripts/che
 - [ ] **Step 1:** count as section 12.2 says, for each part in its table, and set the count beside the prediction.
 - [ ] **Step 2:** a new estimate for 3.2a, part by part, from what 3.1a's parts turned out to cost.
 - [ ] **Step 3:** for each part over its prediction, and for each safeguard: what it protects against, and what leaving it out would mean. A recommendation for each: keep, simplify, or drop.
-- [ ] **Step 4:** present it to the owner. Stage 3.2a begins on their word.
+- [ ] **Step 4: go on in Rust, or repair the Python?** A genuine comparison for what is left (3.2a to 3.2c), and not a defence of what was begun: cost, maintenance, reliability and speed of both, with the numbers that 3.1a has given (the owner, 2026-12-27).
+- [ ] **Step 5: what is held by prose only** (the last general reader's observation on 3.1a, kept by the owner's word of 2026-12-28). `record()` in `provision/transaction.rs` is the function that an edit breaks most easily. What keeps a merge whole is written in comments and held by tests, and not by types:
+  - whoever may be asked is asked (`ask()`) before anything that is not the replacement itself;
+  - what is encrypted is known before any copy is made, and only `own()` sets that mark;
+  - after each writing of the record, what the run knows of it (`basis.record`, `is_pending`) is set anew;
+  - `became` is set in `write` alone;
+  - `Basis.kind` is a string where it could be an enumeration.
+
+  For each: could a type hold it, what would that cost, and is it worth it before more is built in the same way?
+- [ ] **Step 6:** present it to the owner. Stage 3.2a begins on their word. R1 is mandatory before it.
 
 **The same review is due at once, wherever the count reaches 1,300** (section 12.2): during 3.1a, before its pull request is opened; during 3.2a, at that commit. Nothing further is written until the owner has answered. (Held on 2026-12-23. The next one is due where the count reaches 2,300.)
 
 ---
 
-## Stage 3.2a: dependency environments, the program (release 0.3.1)
+## Stage 3.2a: dependency environments, the program (release 0.3.2)
 
 One pull request; its five commits are reviewed one by one.
 
@@ -941,7 +954,7 @@ pub fn status(repo: &Path, watch: &Watch) -> Result<Status, Stop>;       // asks
 
 **Files:** Modify `checkrepo.rs`, `tests/checkrepo.rs` (`environments` joins the parts that
 `the_real_checkout_with_a_pin_passes` copies), `scripts/test-tool-env-real.py`, `.github/workflows/ws-ci.yml` and
-`crates/wsdev/tests/workflows.rs` (that script), `crates/ws/Cargo.toml`, `Cargo.lock` (0.3.1), `CLAUDE.md`.
+`crates/wsdev/tests/workflows.rs` (that script), `crates/ws/Cargo.toml`, `Cargo.lock` (0.3.2), `CLAUDE.md`.
 
 **Interfaces:**
 - `checkrepo::environment_inputs(tree, invocations)`, contract name `dependency environments`; it calls `manifests` and `words`.
@@ -959,7 +972,7 @@ pub fn status(repo: &Path, watch: &Watch) -> Result<Status, Stop>;       // asks
   `wpy -c "import duckdb, polars, textual"`; the TypeScript session as now; `--rebuild` and `--clean`, after which one generation is left. On Linux also: `ws` killed by its handle during a build, `--clean` while npm goes on, and again after it has ended. `ws-ci.yml`'s `rust` job runs it on both systems with the
   binary it built, in a step with its own `MISE_ENV`, `MISE_LOCKFILE=false` and `MISE_LOCKED=0`: at job level they would reach
   `cargo test`. Expected: `PASS: locked installs, …`. The old way of calling the script stays until 3.2c.
-- [ ] **Step 5:** whole suite, clippy, format, lint. **Commit** `ws 0.3.1: ws tool-env`; pull request with the line count.
+- [ ] **Step 5:** whole suite, clippy, format, lint. **Commit** `ws 0.3.2: ws tool-env`; pull request with the line count.
 - [ ] **Step 6, after the approved merge and release:** verify the release as in 3.1a. On each host, with the released
   binary and the script of step 4, whose isolation is the point (it downloads node, python and uv again): one cold sync, one repeat,
   one `status`; measure uv's and npm's part and `mise reshim`, which section 15 lists as not known. Before and after, compare the

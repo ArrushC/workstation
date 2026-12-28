@@ -1137,3 +1137,31 @@ One line has no test: a record of this run that was taken for written and is fou
 ### Not shown
 
 A host that enforces SELinux (before the merge, with approval of its own). A real network file system. A loss of power. An encrypted directory on Linux. Windows with a drive that is gone. How long the command takes on each host: that is asked of the released program.
+
+## Stage 3.1a: S5 accepted, and what is still open (2026-12-28)
+
+**The owner has accepted the implementation of S5 at `c8f404778682c8dd86622a2183de949e6fb7a524`.** That is no approval of a merge: #269 stays a draft. The program is frozen there, at 3,797 of 3,800 lines. Nothing in `crates/` was changed after it.
+
+**Accepted with it:** the changes to older tests and helpers that are listed above (the model of whose rule is whose, the generator of layers, the explicit order of events in tests of two at once, the expected words of messages, `-LiteralPath` on Windows, `compare_takes_no_lock`), the findings that were left, and those that belong to 3.1b. No further general reading is needed, unless the program changes or something new and material turns up. The two checks (interpreter, lines) stay for the rest of the migration.
+
+### The registry
+
+The investigation is accepted. **Why the registry was missing on 2026-12-24 is unknown. That a replacement which fails for good can lose its last copy is shown, in both versions, and only by an error that was put in.** Those are two things.
+
+- **What was compared was 0.2.0 with `e2d75b67`, the state before S5.** That nothing after it touches the registry was checked by comparing the trees: between `e2d75b67` and `c8f40477`, `crates/ws/src/core` and `crates/ws/src/workspace` are equal byte for byte, and so are the toolchain, the build settings and every dependency.
+- **The record,** with the versions, the controls, the numbers of all runners, the sums of all artifacts and the results of the errors put in: `2026-12-27-ws-registry-gap.md` and the directory of that name. The artifacts on GitHub go after 14 days. The raw files (158 MB) are kept on the development machine, outside its temporary directory: that one is emptied of what nobody has touched for ten days, which I had not looked at before. It has already taken parts of older scratch directories.
+- The numbers were counted a third time, by another program, from the raw files. They agree.
+- **The correction** is a release of its own, provisionally 0.3.1: `../plans/2026-12-28-ws-registry-correction.md`. It is a proposal. *The audit for it has a new finding:* the baseline index of `ws reconcile` has the same weakness, as silent, and the next save then also removes the stored contents that a recovery would need. (Read in the source, not made to happen. No live file is touched by it.)
+
+### The script for the host that enforces
+
+The owner found that it could take two labels that were not read for equal ones. That was so, and worse than it looked. **With every reading of a label broken, in nine ways, the old script passed each time, with 18 of 18 cases as `ok`.** A `chcon` that did nothing, or changed the wrong part, was partly not noticed either.
+
+Corrected: a label counts only if it was read whole; the precondition of 4, 5, 6, 7 and 12 is looked at after `chcon` and before `ws` is started, with every part of the label; no tool's silence is an answer; what has shown nothing is `VOID`, and that is no pass. 465 broken controls, of which 9 passed, each harmless and looked at; six programs broken on purpose, each found by exactly the cases that are about it. The numbers and the limits are in the acceptance text, section 5. Its enforcing path had never run before; it has now, in a closed world with real labels and without a policy.
+
+**No host was contacted, and no machine was started.**
+
+### Still open before a merge
+
+1. The look at a host that enforces, with an approval that names the target. The proposal is in section 9 of the acceptance text.
+2. The owner's word for the merge itself, which publishes 0.3.0.

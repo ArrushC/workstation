@@ -1,0 +1,107 @@
+# A failed replacement must not lose the last complete copy: scope and acceptance criteria (provisionally `ws` 0.3.1)
+
+**Status: proposed on 2026-12-28. Nothing of it is implemented, and nothing of it is approved but its place:** a corrective release of its own after 0.3.0, before stage 3.1b is activated (the owner, 2026-12-28).
+
+**Why.** `../specs/2026-12-27-ws-registry-gap.md`: if a replacement fails for good after the old name is gone, `ws` deletes the last complete copy, and the next `ws open` begins a registry with one entry and reports success. It is in 0.2.0 and unchanged in 0.3.0. Whether Windows ever leaves that state is not known, and this correction does not claim to explain the gap of 2026-12-24.
+
+**How the audit was made:** by reading every caller of `core::fs::atomic_write`, `atomic_write_if` and `atomic_write_existing` at `c8f40477`. Nothing was run for it. Where a consequence is named that was not made to happen, it says "read".
+
+## 1. The mechanism, in three functions
+
+1. `rename_over` tries for a second on Windows (errors 5 and 32), then gives the error back. Nobody looks at whether the target is still there.
+2. All three write functions then remove the temporary file, whatever happened to the target. That file is complete and flushed. If the target is gone, it was the only copy.
+3. `registry::read` answers `Absent` for a file that is not there. For the writer that means "none yet, begin one"; for the readers "nothing recorded". So a lost registry and a new host look the same.
+
+**The temporary name is a second weakness.** It is `.<name>.ws-tmp-<process id>`, opened with *create or truncate*:
+
+| | What can happen | |
+|---|---|---|
+| T1 | A process that was killed left a file under that name. A later process gets the same id (Windows gives ids out again soon) and writes the same target: the leftover is emptied and written over. **Once a kept copy lies under such a name, this would destroy it** | Read. Today it costs nothing, because nothing is kept |
+| T2 | The file cannot even be opened (another program holds it): the error path removes it all the same, though this call did not make it | Read |
+| T3 | The leftover's mode stays where no mode is given (the registry, a generated layout): `mode` counts only for a file that is made | Read |
+| T4 | A link under that name is followed, its target is written over, and the link is then renamed into place | Read; somebody has to put it there |
+| T5 | Two living processes with the same id (two containers with one home) write into one file at once. The registry and the baseline index are safe behind their locks, the other targets are not | Read; contrived |
+
+So the first two points of the correction belong together: a copy may only be kept under a name that no later process takes.
+
+## 2. The callers
+
+| Target | If the replacement fails and the old name is gone | How it is noticed later | In 0.3.1 |
+|---|---|---|---|
+| **The registry** (`workspaces.json`) | Every entry is lost | **Not at all:** the next open begins a new one (E5), and both lists look complete (E6) | **Yes:** keep, refuse, say |
+| **The baseline index** (`dotfiles/baseline.json`) | Every baseline's record is lost | **Not at all, and it gets worse** (read): the index then counts as "none yet", without a warning, although a *damaged* one is warned about and kept. The next save writes one with only its own changes, **and `clean_blobs` then removes every stored content that this index does not name.** No live file is touched. `ws reconcile` can no longer tell whose change a difference is | **Yes:** the same three, and no content is cleaned up meanwhile |
+| **A note** (`ws resume --note`) | The old and the new text are both gone | The message says that it could not be written, and not that the old one is gone. After that it looks as if there was never one | **Yes:** the shared function keeps the new text, and the message names it. No rule for readers: a note is optional |
+| **A run's or benchmark's record** (`record.json`) | The record is gone, its directory and the output stay | It counts as incomplete: lists pass it over, a repeat is refused. **The message at the time is wrong** (read): "it still says the run is running" | **Yes:** the shared function keeps it, and the message says what is so |
+| **A dotfile or its source** (`ws reconcile`) | The live file is gone, and so are the new bytes | The old bytes are in the backup made before, and the message gives the command to restore them. It does not say that the file is missing | **The words only** |
+| **A backup's copy** | It is written into a new directory of its own. A failure stops everything before any file is changed | The message says so | No change |
+| **A baseline's content** (`blobs/<sha256>`) | It is named by its content and written before the index | The save fails, and the index stays as it was | No change |
+| **The record of `ws activate`** | What `ws` pointed at is not known any more | The next activation refuses the pointer as not its own (read). Nothing is lost, but a person has to remove the link | **The shared function only** |
+| **A generated layout, `backup.toml`'s template, previews, merge drafts** | Made again, or in a scratch directory, or written only where nothing was | At once | No change |
+| **The Claude settings** (`provision/`, 0.3.0) | They have a way of their own: a random name, made exclusively, and a message that names what is left | At once | **Not touched** |
+
+## 3. What the correction does
+
+1. **Keep.** If the last attempt has failed, `ws` looks whether the target's name is there. Only if it certainly is, the new file is removed as today. If it is gone, or that look fails, **the new file stays where it is**, and the error carries its path. No further rename and no copy: each could fail as well.
+2. **A name nobody takes again.** The temporary file is made exclusively, with a random part, and tried again under another name if that one is taken. Only a file that this very call has made is ever removed. That closes T1 to T5.
+3. **Refuse.** If the registry (or the baseline index) is not there, but beside it lies a file with the name of one that was to replace it, that is a state of its own, *interrupted*, and not "none yet". A writer refuses in it: nothing is recorded, opened or started. Files under the old name pattern count too, because an older `ws` or a killed process may have left one. Beside a registry that *is* there such files mean nothing, as today.
+4. **Say.** Whoever meets that state is told:
+   - that the registry is missing, and that a replacement or a first write was interrupted (`ws` cannot tell which);
+   - each file that is there, by its path, with its time and size, and whether it reads as a whole registry, and with how many entries;
+   - the command to put one back, for this system, without overwriting anything, and what to do to begin anew instead.
+5. **Never restore by itself.** The file is not trusted: it can be old, from another writer, or put there. `ws` reads it only to say whether it is whole. It never renames, changes or removes it, prints nothing of its content, and chooses none if there are several.
+
+### Do readers need to try again?
+
+**Not in general. The evidence does not support it.** In 8,442,905 reads over 240 runs no file was ever missing. In the run of 2026-12-24 it was missing in 44% of the reads: no short retry would have bridged that, and a long one would make `ws` wait on every host that has no registry yet.
+
+**In one state, yes, and the correction itself is the reason.** While a writer is still trying (a second on Windows), a reader can see the name gone and the new file there: that is E3, and it ends well. Without another look the new message would be a false alarm. So: *only* where the registry is missing **and** such a file lies there, look again for as long as a writer can be trying (a little over a second in all), then say it. A writer needs none, because it holds the lock.
+
+## 4. What it does not do
+
+- **No general rewrite of the file functions.** Three functions get one look, one name and one error more. Their other promises stay: flushed before the rename, private from the first byte, nothing said about a loss of power.
+- No change to the registry's format, its lock, its timing or its one-second limit. No repair, no merging, no restoring.
+- No clean-up of files that older versions left (repository rule).
+- No statement about the cause of the gap, and no experiment C, D or F.
+- No protection against an older `ws` on the same host: 0.3.0 and before would still begin a new registry. That ends with the update of each host.
+
+## 5. Acceptance criteria
+
+**E0 to E6 become ordinary regression tests on both systems,** in a closed world, with the failure put in by a seam that a release build does not have.
+
+| | Has to be so |
+|---|---|
+| E0 to E3 | As today: all entries are there, and with E2 the old file is untouched and **no** new file is left |
+| E4 | Exit 1, nothing opened. A whole registry with every old entry and the new one is there, and the message names exactly that path |
+| E5 | Exit 1. The second writer records and starts nothing, and the kept file is byte for byte as it was. **After the command in the message was run by the test,** a third open succeeds and every entry is there |
+| E6 | `ws resume --json`, `ws resume` and `ws open --list` say that the registry is missing, and name the file. The JSON on standard output stays valid |
+| E4k to E6k | The same with a process that was *killed* right after the name was gone, so that nobody could say or remove anything |
+
+**Beside those:**
+
+1. *A new host:* no registry and no such file. The first open works as today, and no reader waits.
+2. *A leftover beside a registry that is there:* no message, no delay, not touched.
+3. *An untrusted file:* damaged, empty, a link, a directory, very large, not readable, several at once. Never restored, opened for writing or removed; nothing of its content is printed; none is chosen.
+4. *Names:* a file that is already there under any name this call could take keeps its bytes, mode and time, also under the old pattern with this process's own id (T1), and also if it cannot be opened (T2). A link there is not followed (T4).
+5. *The baseline index:* E4 to E6 in its terms. While it is interrupted, no stored content is removed and nothing is recorded; `ws status` and `ws reconcile` say so.
+6. *Notes and run records:* the message is true in both cases (the old one is there; it is gone), and names what was kept.
+7. *Another look:* a reader that meets E3 in the middle says nothing and shows all entries. One that meets E4 says it after the limit, and not later.
+8. *Formats and versions:* what 0.3.1 writes, 0.2.0 reads, and the other way round. The registry's bytes are the same as before.
+9. **Each new test is shown to fail** without the part of the correction that it is about.
+10. The whole suite and T7 on both systems; T7 itself unchanged.
+
+## 6. What it touches, and what has to be decided
+
+**Existing tests and records:**
+
+- **Four frozen records hold the present name pattern in a message** (`records_reference/start-the-final-save-fails.snap` and `…-after-a-failure.snap`, `tools_reference/backup-config-closed.snap`, `resume_reference/note-registry-cannot-be-written.snap`). They stay as they are. The name therefore keeps its beginning, `.<name>.ws-tmp-<process id>`, and gets the random part behind it. The tests that put a placeholder for the number have to accept that part, which is a change to three test files.
+- Two unit tests use the fixed name (`core/fs.rs`, `dotfiles/store.rs`).
+
+**Size, as an estimate:** 120 to 170 lines of the program and 350 to 500 of tests. For the registry alone I had said 35 to 50: the audit has added the baseline index, the names and the messages. My estimates have been too low so far, so I propose a ceiling of 220, counted by the same rule and held by the same program as stage 3.1a. It is a count of its own and does not touch stage 3.1a's 3,800.
+
+**For the owner:**
+
+1. **Is the baseline index part of it?** Recommended: yes. It is the same weakness, it is as silent, and the next save removes the contents that a recovery would need.
+2. **The exit status of the lists in the interrupted state.** Recommended: 0 with a clear message on standard error, as for a registry that is refused today. `ws open` itself ends with 1.
+3. **The ceiling.**
+
+**Then, each with an approval of its own:** the change as a pull request with tests first, an independent reader, the release, the pin. Stage 3.2a's release becomes 0.3.2.

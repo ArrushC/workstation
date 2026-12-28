@@ -15,6 +15,8 @@ not run, never as passed.
 `WS_TEST_PYTHON`: five tests found a debugger's wrapper of that name, which ended with 127, said "skipped" and
 passed. The third came in the demonstration of the remedy itself, with the `PATH` left as it was.
 
+**Permanent for the rest of the migration** (the owner, 2026-12-28).
+
 **How to apply:** put the tripwires in place before the first experiment, the ones about the tripwires included. Give
 every delegated agent and reviewer the same rule; a reviewer starts nothing.
 Related: [[feedback-script-generation-isolation]], [[project-ws-rust-migration]].

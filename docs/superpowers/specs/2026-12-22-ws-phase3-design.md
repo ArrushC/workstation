@@ -1341,8 +1341,8 @@ In a scratch merge of the two, made only to be counted and tried, it is 3,579: o
 | A test that waits for a time | *2026-12-27:* not accepted where the order of events is what it is about: the run itself says where it is | Evidence, D8 |
 | The interpreter of tests and reviews | *2026-12-27:* its approved path is asked for by the runner, which starts nothing without it | Evidence |
 | A record beside a damaged one | Kept before anything is removed; never restored, never gone by | 6.6 |
-| A host that enforces SELinux | One is looked at before 0.3.0 is merged, because the merge publishes. Each access to a host is approved by itself | Plan, S5 |
-| The workspace registry that was missing for a while on Windows | An investigation of its own, and its disposition before 0.3.0 is merged. No change to the registry in this stage | Evidence |
+| A host that enforces SELinux | One is looked at before 0.3.0 is merged, because the merge publishes. Each access to a host is approved by itself. *2026-12-28:* a label that could not be read, and a tool that said nothing, may not come out as a pass | Plan, S5; the acceptance text |
+| The workspace registry that was missing for a while on Windows | An investigation of its own, and its disposition before 0.3.0 is merged. No change to the registry in this stage. *2026-12-28:* accepted; its cause stays unknown. The weakness that was found by it is corrected in a release of its own, after 0.3.0 and before 3.1b is activated | `2026-12-27-ws-registry-gap.md`; `../plans/2026-12-28-ws-registry-correction.md` |
 
 ### 12.3 The owner's final points
 

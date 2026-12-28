@@ -13,6 +13,8 @@ task. Never compress code, drop a safeguard, move code into tests or change the 
 **Why:** in stage 3.1a two checkpoints were passed (2,627 lines at 2,300, 3,441 at 3,350), each time because a part
 was written in one pass and counted then. The owner asked for enforcement by a program.
 
+**Permanent for the rest of the migration** (the owner, 2026-12-28); 3.1a's ceiling is 3,800 and its program is frozen.
+
 **How to apply:** build the check before the first line of the change, and show that it refuses a change that is over,
 with the worktree unchanged. Keep it outside the repository unless the owner asks for it there.
 Related: [[project-ws-rust-migration]].
