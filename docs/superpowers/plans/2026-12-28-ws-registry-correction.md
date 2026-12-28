@@ -111,8 +111,12 @@ So the first two points of the correction belong together: a copy may only be ke
 2. Lists for a person (`ws resume`, `--list`, `ws open --list`) end with 0 in the interrupted state, with a clear warning on standard error that the result is incomplete.
 3. Commands that would change an interrupted state refuse.
 4. Only the bounded second look, no general one.
+5. **`ws resume --json` in the interrupted state:** status 1; on standard output valid JSON in the array form it has now, with the rows that there are; on standard error a clear warning that the result is incomplete, and why. (Approved on 2026-12-28, after 0.3.0 had its approval to be published. What was looked at for it is below.)
+6. **The damaged registry stays as it is for now:** `ws resume --json` goes on ending with 0 there. That it does not fit together with 5 is written down below, as a decision about compatibility that is still to be made.
 
-**`ws resume --json` in the interrupted state: what there is to be compatible with** (the owner's wish: not 0, with valid JSON. Looked at in the source on 2026-12-28; to be looked at again before the implementation):
+The ceiling of 220 lines and every requirement on the recovery that was approved before stay in force.
+
+**`ws resume --json` in the interrupted state: what there is to be compatible with** (looked at in the source on 2026-12-28, before decision 5; to be looked at again before the implementation):
 
 | | |
 |---|---|
@@ -121,6 +125,16 @@ So the first two points of the correction belong together: a copy may only be ke
 | What is frozen | 14 cases of a registry that is absent, damaged, of another version or not readable (`resume_reference/registry-*`): `ws` ends with 0 and valid JSON in all of them. (In seven the Python's record has a traceback and 1, and the decision was against that: L9.) **None has a file beside a missing registry,** so no record speaks against another status there. `registry-absent` stays as it is |
 | What the output looks like | An array of rows. A member that says "incomplete" would have to go into every row or change the outermost form. Either breaks a reader; a status does not |
 
-*Proposed:* status 1, the array as it is, the reason on standard error. `jq` and the like go on reading the array, and `set -e` or a look at the status notices it. **What does not fit together then:** a *damaged* registry ends with 0 there, by an accepted decision (phase 2, L9 and M3) that the frozen records hold. A script would still take that list for complete. To change this too would be a departure from accepted records, so it is not in this scope, and is named here for a decision.
+Why status 1 and the array as it is: `jq` and the like go on reading the array, and `set -e` or a look at the status notices it.
+
+**A decision about compatibility, to be made later: the damaged registry.**
+
+| | |
+|---|---|
+| What does not fit together | From 0.3.1 `ws resume --json` ends with 1 where the registry was *interrupted* while it was replaced, and still with 0 where it is *damaged*, of another version or not readable. In all of them rows can be missing. Standard error says so each time; the status says so only for the first |
+| What follows from it | A script that looks only at the status takes the list from a damaged registry for complete |
+| Why it is so | An accepted decision (phase 2, L9 and M3), which the frozen records hold |
+| What a change would be | A departure from those accepted records, and another status for whoever calls `ws resume --json` today. So a decision of its own, with its own look at who reads the status |
+| Until then | Unchanged (the owner, 2026-12-28). 0.3.1 does not touch it, and the frozen records stay as they are |
 
 **Then, each with an approval of its own:** the change as a pull request with tests first, an independent reader, the release, the pin. Stage 3.2a's release becomes 0.3.2.
