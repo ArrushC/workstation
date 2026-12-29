@@ -291,8 +291,9 @@ fn while_it_is_gone(case: &str) -> (Place, Ended, Ended) {
         .world
         .write("home/.config/mise/dotfiles/new", "newer\n");
     let late = [("WS_DEBUG_REPLACE", "late:baseline.json")];
-    let writer = left::start(place.command(&["baseline", "record"], &late), "");
+    let mut writer = left::start(place.command(&["baseline", "record"], &late), "");
     while place.index().exists() {
+        assert!(writer.child.try_wait().unwrap().is_none(), "nothing went");
         std::thread::sleep(Duration::from_micros(200));
     }
     let reader = place.ws(&["baseline", "status"], &[]);
@@ -2179,8 +2180,9 @@ fn what_is_saved_during_the_first_write_of_a_merge_stays() {
     let first = place.world.checkout().join("dotfiles/both");
     let late = [("WS_DEBUG_REPLACE", "late:mise/dotfiles/both")];
     let merge = ["reconcile", "--merge", "~/.both", "--yes"];
-    let running = left::start(place.command(&merge, &late), "");
+    let mut running = left::start(place.command(&merge, &late), "");
     while first.exists() {
+        assert!(running.child.try_wait().unwrap().is_none(), "nothing went");
         std::thread::sleep(Duration::from_micros(200));
     }
     place.world.write("home/.both", "saved meanwhile\n");
@@ -2234,4 +2236,34 @@ fn a_merge_whose_directory_cannot_be_listed_is_kept() {
     mode(0o700).unwrap();
     assert_eq!(std::fs::read(&own).unwrap(), b"not saved\n", "{ended:?}");
     assert!(ended.err.contains(&dir.display().to_string()), "{ended:?}");
+}
+
+/// The directory of the index is a link that was made as one to a file (Windows: `mklink` without `/D`;
+/// elsewhere there is one kind). Files are found through it. Whether it can be listed or not, what was to
+/// replace the index is not missed: what would change something refuses, and no other index is begun.
+#[test]
+fn a_directory_of_the_index_behind_a_link_of_the_other_kind_hides_nothing() {
+    let place = edited("other-kind");
+    place.interrupt();
+    let real = place.world.root.join("the-dotfiles");
+    std::fs::rename(place.dotfiles(), &real).unwrap();
+    if !left::link(&place.dotfiles(), &real) {
+        return;
+    }
+    let before = (all_of(&place.world.home()), all_of(&real));
+    for set in OVERRIDES {
+        for (args, code) in [
+            (&["baseline", "snapshot"][..], 3),
+            (&["edit", "~/.rc"], 1),
+            (&["record"], 1),
+            (&["reconcile", "--apply", "~/.rc", "--yes"], 1),
+            (&["baseline", "record"], 0),
+        ] {
+            let ended = place.ws(args, set);
+            assert_eq!(ended.code, Some(code), "{args:?} {set:?}: {ended:?}");
+            assert!(ended.err.contains("has to be settled first"), "{ended:?}");
+        }
+    }
+    assert_eq!(place.changes_by_mise(), Vec::<String>::new());
+    assert_eq!((all_of(&place.world.home()), all_of(&real)), before);
 }

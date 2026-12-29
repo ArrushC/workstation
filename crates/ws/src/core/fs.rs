@@ -818,6 +818,32 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A link to a directory that was made as one to a file (`mklink` without `/D`): files are found
+    /// through it. Whether it can be listed or not, one that lies there is not missed without a word.
+    #[cfg(windows)]
+    #[test]
+    fn nothing_is_hidden_by_a_link_of_the_other_kind() {
+        let dir = scratch("other-kind");
+        let real = dir.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join(".index.ws-tmp-77"), b"x").unwrap();
+        let link = dir.join("link");
+        if let Err(error) = std::os::windows::fs::symlink_file(&real, &link) {
+            println!("not shown here: a symbolic link cannot be made ({error})");
+            return;
+        }
+        let left = left_beside(&link.join("index"));
+        let is_missed = left.as_ref().is_ok_and(Vec::is_empty);
+        let listed = std::fs::read_dir(&link).map(|_| ());
+        let found = std::fs::read(link.join(".index.ws-tmp-77"));
+        println!(
+            "{left:?}; listed: {listed:?}; a directory: {}; the file: {found:?}",
+            link.is_dir()
+        );
+        assert!(!is_missed);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Asked of a file that was not there a moment ago and is again (it was put back, or replaced
     /// just now): that is no "there never was one".
     #[test]

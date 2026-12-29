@@ -1710,6 +1710,13 @@ fn nothing_that_is_in_a_kept_file_is_shown() {
 #[test]
 fn a_list_without_what_the_registry_knows_says_so_while_that_comes_and_goes() {
     use std::sync::atomic::{AtomicBool, Ordering};
+    /// Ends the coming and going, also where a start fails.
+    struct Over<'a>(&'a AtomicBool);
+    impl Drop for Over<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
     let (place, _) = two_that_begin_alike("comes-and-goes");
     let mut doc: serde_json::Value =
         serde_json::from_slice(&std::fs::read(place.registry()).unwrap()).unwrap();
@@ -1734,13 +1741,13 @@ fn a_list_without_what_the_registry_knows_says_so_while_that_comes_and_goes() {
                 std::fs::rename(&aside, place.registry()).unwrap();
             }
         });
+        let _over = Over(&is_over);
         for _ in 0..60 {
             let ended = list();
             if !is_known(&ended) && !ended.err.contains("incomplete") {
                 wrong.push(ended);
             }
         }
-        is_over.store(true, Ordering::Relaxed);
     });
     assert!(wrong.is_empty(), "{} of 60: {:?}", wrong.len(), wrong[0]);
 }
@@ -1757,4 +1764,28 @@ fn below_a_file_there_is_no_registry() {
         assert!(ended.ok() && ended.err.is_empty(), "{state:?}: {ended:?}");
         assert!(ended.out.contains("alpha"), "{ended:?}");
     }
+}
+
+/// The state directory is a link that was made as one to a file (Windows: `mklink` without `/D`; elsewhere
+/// there is one kind). Files are found through it. Whether it can be listed or not, what was to replace
+/// the registry is not missed: a list says so, an open refuses, and no other registry is begun.
+#[test]
+fn a_state_directory_behind_a_link_of_the_other_kind_hides_nothing() {
+    let place = place("other-kind");
+    place.interrupted("gone");
+    let real = place.world.root.join("the-state");
+    std::fs::rename(&place.state, &real).unwrap();
+    if !link(&place.state, &real) {
+        return;
+    }
+    let before = left_for(&real, REGISTRY);
+    assert_eq!(before.len(), 1);
+    let list = place.ws(&["open", "--list"], &[]);
+    let json = place.ws(&["resume", "--json"], &[]);
+    let opened = place.open("epsilon", &[]);
+    assert!(list.err.contains("incomplete"), "{list:?}");
+    assert_eq!(json.code, Some(1), "{json:?}");
+    assert!(!opened.ok() && !opened.out.contains("cd "), "{opened:?}");
+    assert!(!real.join(REGISTRY).exists(), "another one was begun");
+    assert_eq!(left_for(&real, REGISTRY), before);
 }
