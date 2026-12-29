@@ -5,6 +5,7 @@
 //!   stop the apply. Nothing else: 3 is the status the hook tasks pass through to mise.
 //! - `record` runs after it (post-dotfiles) and never fails a bootstrap.
 //! - `status` says what the store holds.
+//! - `put-back <digest>` is for a person: what `ws` says of an interrupted replacement ends with it.
 //!
 //! `snapshot` fails closed. If a file cannot be backed up, or the check cannot run at all,
 //! the apply is stopped: a local edit must not be overwritten without a copy. (The Python
@@ -28,6 +29,7 @@ use super::backup::{LOCAL_EDIT, NO_BASELINE};
 use super::model::{self, Load};
 use super::store::{self, Store};
 use crate::core::{paths, term};
+use crate::workspace::registry;
 
 /// `snapshot`'s exit status when the apply must not go ahead.
 pub const STOP_APPLY: u8 = 3;
@@ -57,10 +59,19 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
     // included, lets `snapshot` leave with anything but 0 or 3, or `record` with anything but 0.
     let run = {
         let what = what.clone();
+        // Before everything else, whatever is set: a person has an index to put back first. And
+        // again when it is done: what it looks at takes a while.
+        let stops = || store::refuses("PRE-APPLY CHECK FAILED, and the apply is stopped");
         move || match what.as_str() {
-            "snapshot" => snapshot(refusal),
+            "snapshot" if stops() => STOP_APPLY,
+            "snapshot" => match snapshot(refusal) {
+                0 if stops() => STOP_APPLY,
+                code => code,
+            },
             "record" => record(refusal),
             "status" => status(refusal),
+            // (Whichever release the checkout pins: an update to it is stopped until this is done.)
+            "put-back" => put_back(&args.get(1).map(|a| a.to_string_lossy()).unwrap_or_default()),
             other => {
                 err(&format!(
                     "ws baseline: unknown action '{other}' (record, snapshot, status)"
@@ -69,9 +80,31 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
             }
         }
     };
-    let code =
-        std::panic::catch_unwind(run).unwrap_or(if what == "snapshot" { STOP_APPLY } else { 0 });
+    let code = std::panic::catch_unwind(run).unwrap_or(match what.as_str() {
+        "snapshot" => STOP_APPLY,
+        other => u8::from(other == "put-back"),
+    });
     ExitCode::from(code)
+}
+
+/// Put back the workspace registry or the baseline index, whichever of the files that were to replace
+/// one of them has the `digest` that a person gives.
+fn put_back(digest: &str) -> u8 {
+    let index = || Store::put_back(digest).map_err(|error| format!("{error:#}"));
+    // (The index has a lock of its own: that the registry's cannot be had is nothing to it.)
+    let ended = match registry::put_back(digest) {
+        Ok(true) => Ok(true),
+        registry => index().and_then(|is_done| if is_done { Ok(true) } else { registry }),
+    };
+    match &ended {
+        Ok(true) => out("ws: it is put back. Delete what was to replace it when all is well again"),
+        Ok(false) => err(
+            "ws: nothing was put back: no file that was to replace one, and can be read whole, has that \
+             digest",
+        ),
+        Err(why) => err(&format!("ws: it was not put back as asked: {why}")),
+    }
+    u8::from(ended != Ok(true))
 }
 
 fn status(refusal: Option<String>) -> u8 {
@@ -126,7 +159,7 @@ fn record(refusal: Option<String>) -> u8 {
             return Ok(());
         }
         let changed = model::record_agreed(&model, &mut store, "apply");
-        if changed > 0 {
+        if changed > 0 && !store.dirty() {
             out(&format!("ws: dotfile baselines updated ({changed})"));
         }
         Ok(())
@@ -150,10 +183,6 @@ struct Checked {
 }
 
 fn snapshot(refusal: Option<String>) -> u8 {
-    // Before everything else, whatever is set: a person has an index to put back first.
-    if store::refuses("PRE-APPLY CHECK FAILED, and the apply is stopped") {
-        return STOP_APPLY;
-    }
     // The caller backed up what this apply overwrites, and stops if it can't. Before
     // every other check: it is the caller's promise, whatever this binary can or cannot check.
     if env_is_1("WS_BACKED_UP") {

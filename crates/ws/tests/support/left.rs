@@ -7,7 +7,7 @@
 //! so it is what has to work. It is taken from the message as it is, given to a shell of the test's
 //! own as one argument (never typed into a terminal, and never to a shell that somebody uses), and
 //! that shell gets nothing of this process's environment: the world's home and state directory, and
-//! no program but the `ws` that is tested and the system's own.
+//! no program but the `ws` that is tested.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -198,8 +198,8 @@ pub fn shells() -> Vec<PathBuf> {
 }
 
 /// `line` for `shell`, not yet started: in the world at `root`, whose state directory is `state`, with
-/// nothing of this process's environment, and with the `ws` that is tested and the system's own programs
-/// as the only ones that have a name. (The recovery is a text for a shell so far, which starts some.)
+/// nothing of this process's environment, and with the `ws` that is tested as the only program that has
+/// a name.
 pub fn as_a_person_would(shell: &Path, line: &str, root: &Path, state: &Path) -> Command {
     let mut command = Command::new(shell);
     let ws = Path::new(env!("CARGO_BIN_EXE_ws")).parent().unwrap();
@@ -218,7 +218,6 @@ pub fn as_a_person_would(shell: &Path, line: &str, root: &Path, state: &Path) ->
         }
         command.args(["-NoProfile", "-NonInteractive", "-Command", line]);
     } else {
-        command.env("PATH", format!("{}:/usr/bin:/bin", ws.display()));
         command.args(["-c", line]);
     }
     command

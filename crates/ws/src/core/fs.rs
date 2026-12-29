@@ -53,7 +53,7 @@ pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
 pub type Fingerprint = Option<(String, i64)>;
 
 /// The hex SHA-256 of `data`.
-fn digest(data: &[u8]) -> String {
+pub fn digest(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(data)
         .iter()
@@ -62,13 +62,12 @@ fn digest(data: &[u8]) -> String {
 }
 
 pub fn fingerprint(path: &Path, data: Option<&[u8]>) -> Fingerprint {
-    let sha = digest;
     // Whether the path itself is a symbolic link is part of what was seen: a file swapped
     // for a link to the same content (or the reverse) is not the same thing on disk.
     let link = i64::from(path.symlink_metadata().is_ok_and(|meta| meta.is_symlink())) << 40;
     match std::fs::metadata(path) {
-        Err(_) if link != 0 => Some((data.map(sha).unwrap_or_default(), -2)),
-        Err(_) => data.map(|data| (sha(data), -1)),
+        Err(_) if link != 0 => Some((data.map(digest).unwrap_or_default(), -2)),
+        Err(_) => data.map(|data| (digest(data), -1)),
         Ok(meta) => {
             #[cfg(unix)]
             let mode = {
@@ -77,7 +76,7 @@ pub fn fingerprint(path: &Path, data: Option<&[u8]>) -> Fingerprint {
             };
             #[cfg(not(unix))]
             let mode = i64::from(meta.is_dir()) * 2 + i64::from(meta.permissions().readonly());
-            Some((data.map(sha).unwrap_or_default(), mode | link))
+            Some((data.map(digest).unwrap_or_default(), mode | link))
         }
     }
 }
@@ -119,41 +118,51 @@ fn temp_start(path: &Path) -> String {
     format!(".{name}.ws-tmp-")
 }
 
-/// How many names are tried for one before giving up.
-const NAMES: u32 = 16;
 /// The most that is read of a file to know it again.
 const COMPARED: u64 = 16 << 20;
 
-/// The sibling a write goes to first: made by this very call, under a name that nothing had.
+/// The sibling a write goes to first: made by this very call, under a name that nothing had, and held
+/// until it has its place. So its number is not given to another file meanwhile; and on Windows it is
+/// renamed itself, whatever its name is by then, and nobody else can write to it.
 struct Temp {
     path: PathBuf,
     made: Identity,
-    /// Held open on Unix, so that its number is not given to another file meanwhile. (A file's
-    /// number on Windows says which use of it this is, and the rename is as it was.)
-    _held: Option<std::fs::File>,
+    file: std::fs::File,
 }
 
 impl Temp {
-    fn is_there(&self) -> bool {
-        owned::identity(&self.path).is_ok_and(|now| now == self.made)
+    /// Whether it is still what has its name.
+    fn is_there(&self) -> io::Result<bool> {
+        Ok(owned::identity(&self.path)? == self.made)
     }
 
-    /// Remove it, if it is still what has its name. On Windows the look and the removal are of one
-    /// handle; on Unix another file could take the name between the two.
-    fn remove(self) -> io::Result<()> {
-        #[cfg(windows)]
-        {
-            use owned::windows::{DELETE, FILE_READ_ATTRIBUTES, delete, open_for};
-            let file = open_for(&self.path, DELETE | FILE_READ_ATTRIBUTES)?;
-            if owned::identity_of_open(&file)? == self.made {
-                delete(&file)?;
-            }
-        }
-        #[cfg(not(windows))]
-        if self.is_there() {
+    /// Whether it is what was seen where it was to go, with what was written to it.
+    fn is_in_place(&self, now: &io::Result<Seen>, data: &[u8]) -> bool {
+        matches!(now, Ok(Some((is, holds))) if *is == self.made && holds == data)
+    }
+
+    /// Remove it, if it is. (On Unix another file could take the name between the two calls.)
+    fn remove(&self) -> io::Result<()> {
+        if self.is_there()? {
+            #[cfg(windows)]
+            owned::windows::delete(&self.file)?;
+            #[cfg(not(windows))]
             std::fs::remove_file(&self.path)?;
         }
         Ok(())
+    }
+}
+
+/// Remove what is no longer needed, and say it if it stays: it lies beside the file from then on.
+fn discard(temp: &Temp) {
+    if let Err(error) = temp.remove()
+        && !is_gone(&temp.path)
+    {
+        let path = temp.path.display();
+        term::warn(&format!(
+            "a temporary file could not be removed ({error}). It is not needed, and would be taken \
+             for one that is. Remove it: {path}"
+        ));
     }
 }
 
@@ -194,8 +203,14 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<(
     atomic_write_if(path, data, mode, &mut || true).map(|_| ())
 }
 
-/// `atomic_write` for a file in a directory that something else copies whole. (The tests' name for it so
-/// far: `by` and `aside` are not used yet.)
+/// The directory of `path`, where its temporary file is made unless another one is named.
+fn beside(path: &Path) -> &Path {
+    path.parent().unwrap_or(Path::new(""))
+}
+
+/// `atomic_write` for a file in a directory that something else copies whole, which would take what
+/// is left there for one of its own: by way of `by`, a directory of the same file system, and what
+/// has to be kept after a failure is kept in `aside`, a private directory.
 pub fn atomic_write_by(
     by: &Path,
     aside: &Path,
@@ -203,24 +218,29 @@ pub fn atomic_write_by(
     data: &[u8],
     mode: Option<u32>,
 ) -> io::Result<()> {
-    let _ = (by, aside);
-    atomic_write(path, data, mode)
+    std::fs::create_dir_all(beside(path))?;
+    // (No rename leads from one file system to another: then it is beside the file all the same.)
+    let system = |dir: &Path| Some(owned::identity(&dir.canonicalize().ok()?).ok()?.device);
+    let is_one = system(by) == system(beside(path));
+    let by = if is_one { by } else { beside(path) };
+    replace([by, aside], path, data, mode, &mut || true).map(|_| ())
 }
 
 /// `atomic_write` into a directory that must already be there: a file whose directory has
 /// gone is an error, and the directory is not made again (a run's record is never written
 /// into a directory it did not make).
 pub fn atomic_write_existing(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<()> {
-    replace(path, data, mode, &mut || true).map(|_| ())
+    replace([beside(path); 2], path, data, mode, &mut || true).map(|_| ())
 }
 
 /// `atomic_write`, with one question asked at the last moment: the temporary file is
 /// written and flushed first, then `still` is asked, and only on `true` is it renamed
 /// into place. On `false` the temporary file is removed and nothing has changed
-/// (`Ok(false)`). This is for a writer that read the file, prepared its replacement, and
+/// (`Ok(false)`); but where the file has just gone, that is an error, and the new one is kept, as after
+/// any other failure. This is for a writer that read the file, prepared its replacement, and
 /// must not replace a file that has changed since: the question is asked as close to the
-/// replacement as it can be. It is not a lock: another writer can still replace the file
-/// between the answer and the rename.
+/// replacement as it can be, and again before each further try where something is there. It is
+/// not a lock: another writer can still replace the file between the answer and the rename.
 ///
 /// The temporary file is one that this very call made, under a name that nothing had: no other
 /// writer's is touched, nor one that was left.
@@ -230,44 +250,64 @@ pub fn atomic_write_if(
     mode: Option<u32>,
     still: &mut dyn FnMut() -> bool,
 ) -> io::Result<bool> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    replace(path, data, mode, still)
+    std::fs::create_dir_all(beside(path))?;
+    replace([beside(path); 2], path, data, mode, still)
 }
 
-/// What the three have in common. The new file is removed after a failure only where the previous
-/// one is known to have survived it: the same file, with the same bytes. Otherwise it may be the
-/// last whole copy, so it is kept, and the error says where and why.
+/// What they have in common. The new file is removed after a failure only where the previous one is
+/// known to have survived it: the same file, with the same bytes. Otherwise it may be the last whole
+/// copy, so it is kept, and the error says where and why.
 fn replace(
+    [by, aside]: [&Path; 2],
     path: &Path,
     data: &[u8],
     mode: Option<u32>,
     still: &mut dyn FnMut() -> bool,
 ) -> io::Result<bool> {
-    let temp = write_temp(path, data, mode)?;
-    let before = seen(path);
-    if !still() {
-        let _ = temp.remove();
+    let (was, before) = (owned::identity(path).ok(), seen(path));
+    let temp = write_temp(by, path, data, mode)?;
+    let ended = if still() {
+        rename_over(&temp, path, was, still)
+    } else if was.is_some() && is_gone(path) {
+        Err(io::Error::other("it was not replaced"))
+    } else {
+        discard(&temp);
         return Ok(false);
-    }
-    let Err(error) = rename_over(&temp.path, path) else {
-        return Ok(true);
     };
-    let why = match (&before, seen(path)) {
+    let now = seen(path);
+    let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
+    let error = match ended {
+        // (Also where a failure was reported: a network can lose the answer.)
+        _ if temp.is_in_place(&now, data) => return Ok(true),
+        // (What cannot be read is not called changed. And this one had the place: another file that
+        // has it now came later, from a writer that asks for no lock.)
+        Ok(()) if now.is_err() || is_another => return Ok(true),
+        Ok(()) => io::Error::other(CHANGED),
+        Err(error) => error,
+    };
+    let why = match (&before, now) {
         (Ok(Some(before)), Ok(Some(now))) if *before == now => {
-            let _ = temp.remove();
+            discard(&temp);
             return Err(error);
         }
         (_, Ok(None)) => "it is not there now",
         (Ok(_), Ok(Some(_))) => "what is there now is not what was there before",
         _ => "whether it is as it was before cannot be told",
     };
-    let new = if temp.is_there() { "kept" } else { "gone too" };
     let words = error.to_string();
     let words = words.split(" (os error").next().unwrap_or(&words);
-    let temp = temp.path.display();
-    let said = format!("{words}: {why}, and what was to replace it is {new}: {temp}");
+    // (Its name can be another file's by now, or nobody's, and there it may not be allowed to stay:
+    // what it held is written once more, and only then it is removed.)
+    let there = if by == aside { Ok(()) } else { own_dir(aside) };
+    let new = match there.and_then(|()| write_temp(aside, path, data, mode)) {
+        Ok(again) => {
+            discard(&temp);
+            format!("kept: {}", again.path.display())
+        }
+        Err(_) if temp.is_there().unwrap_or(false) => format!("kept: {}", temp.path.display()),
+        Err(error) => format!("not under its name any more, nor to be written again: {error}"),
+    };
+    let said = format!("{words}: {why}, and what was to replace it is {new}");
     Err(io::Error::new(error.kind(), said))
 }
 
@@ -277,16 +317,28 @@ pub(crate) fn is_gone(path: &Path) -> bool {
         .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
+/// Everything in the directory `dir`, or why that cannot be told: never a part of it. (`NotFound` is
+/// said of `dir` alone, and not of an entry that went while they were read.)
+pub(crate) fn entries(dir: &Path) -> io::Result<Vec<std::fs::DirEntry>> {
+    let listed = std::fs::read_dir(dir)?;
+    #[cfg(test)]
+    let listed = cut_short::listed(dir, listed);
+    let all: io::Result<Vec<_>> = listed.collect();
+    all.map_err(|error| io::Error::other(format!("not all of {} is seen: {error}", dir.display())))
+}
+
+/// Whether `path`, which cannot be found, is a link to nowhere or lies behind one: what that leads to
+/// may only be away.
+pub(crate) fn leads_nowhere(path: &Path) -> bool {
+    let there = path.ancestors().find(|path| !is_gone(path));
+    there.is_some_and(|path| path.is_symlink() && !path.exists())
+}
+
 /// The files beside `path` that have the name of one that was to replace it, those of an older `ws`
 /// included. Of a directory that cannot be listed whole that is what is said (`Err`), and never
 /// "there are none".
 pub(crate) fn left_beside(path: &Path) -> Result<Vec<PathBuf>, String> {
-    let listed = std::fs::read_dir(path.parent().unwrap_or(Path::new("."))).and_then(|entries| {
-        #[cfg(test)]
-        let entries = cut_short::listed(path.parent().unwrap(), entries);
-        entries.collect::<io::Result<Vec<_>>>()
-    });
-    let entries = match listed {
+    let entries = match entries(beside(path)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => {
@@ -300,9 +352,12 @@ pub(crate) fn left_beside(path: &Path) -> Result<Vec<PathBuf>, String> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         name.strip_prefix(&start).is_some_and(is_temp_end)
     };
-    let mut left: Vec<PathBuf> = entries.iter().map(std::fs::DirEntry::path).collect();
-    left.retain(is_one);
-    left.sort();
+    let paths = entries.iter().map(std::fs::DirEntry::path);
+    let mut left: Vec<PathBuf> = paths.filter(is_one).collect();
+    // (The newest first: not all may be looked at.)
+    left.sort_by_key(|path| {
+        std::cmp::Reverse(path.symlink_metadata().and_then(|m| m.modified()).ok())
+    });
     Ok(left)
 }
 
@@ -317,25 +372,26 @@ fn is_temp_end(end: &str) -> bool {
 const LOOKED_AT: usize = 32;
 
 /// What a person has to know of a file that is not there, if one that was to replace it may lie
-/// beside it. `None`: it is there, or there is none. `whole` says how many entries the bytes of one
-/// have, or why they are none; `most` is what is read of each. Nothing is chosen, changed or put
-/// back here.
+/// beside it, or if it is there again. `None`: there is none. `whole` says how many entries the bytes
+/// of one have, or why they are none; `most` is what is read of each. Nothing is chosen, changed or
+/// put back here.
 pub(crate) fn interrupted(
     path: &Path,
     most: u64,
     whole: &dyn Fn(&[u8]) -> Result<usize, String>,
 ) -> Option<String> {
-    if !is_gone(path) {
-        return None;
-    }
     let left = match left_beside(path) {
+        _ if path.exists() => {
+            return Some("it was not there just now, and is again: run this once more".to_string());
+        }
         Ok(left) if left.is_empty() => return None,
         Ok(left) => left,
         Err(why) => return Some(format!("it is not there, and {why}")),
     };
-    let mut said = "it is not there, and what was to replace it is: a replacement or a first \
-                    write was interrupted. ws does not choose or restore one:"
-        .to_string();
+    let mut said =
+        "it is not there, and what was to replace it is: most likely a replacement or a \
+                    first write was interrupted. ws does not choose or restore one:"
+            .to_string();
     for file in left.iter().take(LOOKED_AT) {
         said.push_str(&format!("\n  {}", file.display()));
         if let Ok((bytes, Ok(when))) = file.symlink_metadata().map(|m| (m.len(), m.modified())) {
@@ -346,8 +402,7 @@ pub(crate) fn interrupted(
         match read.and_then(|(_, bytes)| Ok((whole(&bytes)?, digest(&bytes)))) {
             Err(why) => said.push_str(&format!(": not usable: {why}")),
             Ok((entries, digest)) => said.push_str(&format!(
-                ": whole, {entries} entries. To put it back{}",
-                to_put_back(file, path, &digest)
+                ": whole, {entries} entries. To put it back:\n    ws baseline put-back {digest}"
             )),
         }
     }
@@ -355,88 +410,57 @@ pub(crate) fn interrupted(
         let more = left.len() - LOOKED_AT;
         said.push_str(&format!("\n  and {more} more, which were not looked at"));
     }
-    said.push_str("\n  To begin anew instead, move all of them to another directory");
+    said.push_str(
+        "\n  One that is put back is copied: delete these files when all is well again. To begin anew \
+         instead, move all of them to another directory",
+    );
     Some(said)
 }
 
-/// Said of a file that is there (`what`), if one that was to replace it is the very same file: on
-/// Linux a recovery that stopped halfway leaves that. An older `ws` that is given the process id in
-/// that name would write into it, and so into the file that was put back.
-pub(crate) fn warn_of_a_second_name(path: &Path, what: &str) {
-    let Ok(there) = owned::identity(path) else {
-        return;
+/// Put one of the files that `interrupted` says are whole where `path` is not, as a person asked for it by
+/// its `digest`: a copy of just those bytes, never over something, and not tried twice. What it is copied
+/// from stays. `false`: none is so.
+pub(crate) fn put_back(
+    path: &Path,
+    most: u64,
+    whole: &dyn Fn(&[u8]) -> Result<usize, String>,
+    digest: &str,
+) -> Result<bool, String> {
+    let bytes = |file: &PathBuf| Some(read_ordinary(file, most).ok()?.1);
+    let is_it = |bytes: &Vec<u8>| self::digest(bytes) == digest && whole(bytes).is_ok();
+    let Some(data) = left_beside(path)?.iter().filter_map(bytes).find(is_it) else {
+        return Ok(false);
     };
-    let is_it = |file: &PathBuf| owned::identity(file).is_ok_and(|one| one == there);
-    let why = match left_beside(path).map(|left| left.into_iter().find(is_it)) {
-        Ok(None) => return,
-        Ok(Some(name)) => format!(
-            "its recovery is not finished: {} is still a second name of it, by which an older ws \
-             could write into it. Remove that name, or run the command that put it back again",
-            name.display()
-        ),
-        Err(why) => why,
-    };
-    let path = path.display();
-    term::warn(&format!(
-        "look at this first: of the {what} ({path}), {why}"
-    ));
-}
-
-/// The command that puts `from` where `to` is not: at exactly that name, never over or into
-/// something, only while it is the ordinary file with the content that was looked at, and with a
-/// look at what is there afterwards. On Linux that is a second name and then the first one's
-/// removal, so that nothing is ever replaced: stopped between the two, the same command finishes it.
-/// What it cannot see is a change between its last look and that removal.
-fn to_put_back(from: &Path, to: &Path, digest: &str) -> String {
-    // (Whole paths: .NET does not begin from the directory that PowerShell is in.)
-    let text = |path: &Path| Some(std::path::absolute(path).ok()?.to_str()?.to_string());
-    let (Some(from), Some(to)) = (text(from), text(to)) else {
-        return ", no command can be given: its name cannot be written as text".to_string();
-    };
-    if cfg!(windows) {
-        // PowerShell ends a quoted text at each of these, and takes one twice for itself.
-        let is_quote = |c| matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}');
-        let twice = |c| std::iter::repeat_n(c, 1 + usize::from(is_quote(c)));
-        let quote = |text: &str| format!("'{}'", text.chars().flat_map(twice).collect::<String>());
-        // (1040: a directory, or a reparse point.)
-        return format!(
-            ", in PowerShell:\n    \
-             & {{ $ErrorActionPreference = 'Stop'; $from = {}; $to = {}; $sha = '{digest}'; \
-             $of = {{ [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().\
-             ComputeHash([IO.File]::ReadAllBytes($args[0]))) -replace '-' }}; \
-             if (([IO.File]::GetAttributes($from) -band 1040) -ne 0 -or (& $of $from) -ne $sha) \
-             {{ throw 'it is not what was looked at: nothing was moved' }}; \
-             [IO.File]::Move($from, $to); if ((& $of $to) -ne $sha) \
-             {{ throw 'what was moved is not what was looked at: look at it before ws is used' }} }}",
-            quote(&from),
-            quote(&to)
-        );
+    let why = |error: io::Error| format!("{}: {error}", path.display());
+    let temp = write_temp(beside(path), path, &data, Some(PRIVATE)).map_err(why)?;
+    let ended = rename_once(&temp, path, false);
+    let now = seen(path);
+    // (On Linux it has two names now. No `ws` writes to one like its first, should that stay.)
+    discard(&temp);
+    match ended {
+        _ if temp.is_in_place(&now, &data) => Ok(true),
+        Ok(()) if now.is_err() => Ok(true),
+        Ok(()) => Err(why(io::Error::other(format!(
+            "{CHANGED}. Look at it before ws is used"
+        )))),
+        Err(error) => Err(why(error)),
     }
-    format!(
-        ", in sh, bash or zsh:\n    \
-         ( from={} to={} sha='{digest}  -'; refuse() {{ echo \"$1\" >&2; exit 1; }}; \
-         [ -f \"$from\" ] && [ ! -L \"$from\" ] && [ \"$(sha256sum <\"$from\")\" = \"$sha\" ] \
-         || refuse 'it is not what was looked at: nothing was moved'; \
-         [ ! -L \"$to\" ] && [ \"$from\" -ef \"$to\" ] || command ln -T -- \"$from\" \"$to\" \
-         || refuse 'nothing was moved'; \
-         [ \"$from\" -ef \"$to\" ] && [ \"$(sha256sum <\"$to\")\" = \"$sha\" ] \
-         || refuse 'what is there is not what was looked at: look at it before ws is used'; \
-         command rm -f -- \"$from\" \
-         || refuse 'not finished: the first name is still a second name of what was put back' )",
-        super::process::posix_join(&[from]),
-        super::process::posix_join(&[to])
-    )
 }
 
-/// What is at `path`, to know it again: nothing, or an ordinary file.
-fn seen(path: &Path) -> io::Result<Option<(Identity, Vec<u8>)>> {
+/// What is at a path, to know it again: nothing, or an ordinary file.
+type Seen = Option<(Identity, Vec<u8>)>;
+
+/// Another process of this account put something else there, or wrote to it, in that moment.
+const CHANGED: &str = "another program changed it while it was replaced";
+
+fn seen(path: &Path) -> io::Result<Seen> {
     match read_ordinary(path, COMPARED) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         found => found.map(Some),
     }
 }
 
-fn write_temp(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
+fn write_temp(by: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -444,28 +468,26 @@ fn write_temp(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(mode.unwrap_or(0o666));
     }
-    let start = temp_start(path);
-    let mut tried = 1;
-    let (tmp, file) = loop {
-        let end = format!("{}-{:016x}", std::process::id(), owned::random());
-        let tmp = path.with_file_name(format!("{start}{end}"));
-        match options.open(&tmp) {
-            Ok(file) => break (tmp, file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && tried < NAMES => {
-                tried += 1;
-            }
-            Err(error) => return Err(error),
-        }
-    };
+    #[cfg(windows)]
+    {
+        use owned::windows::{DELETE, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES};
+        use std::os::windows::fs::OpenOptionsExt;
+        let (to_read, to_remove) = (0x1, 0x4);
+        options.access_mode(FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE);
+        options.share_mode(to_read | to_remove); // (and not to write)
+    }
+    // (A name that is taken all the same is an error, as every other one.)
+    let end = format!("{}-{:016x}", std::process::id(), owned::random());
+    let tmp = by.join(temp_start(path) + &end);
+    let file = options.open(&tmp)?;
     let made = owned::identity_of_open(&file)?;
     let filled = fill(&file, data, mode);
-    let temp = Temp {
-        path: tmp,
-        made,
-        _held: cfg!(unix).then_some(file),
-    };
+    #[cfg(test)]
+    let filled = cut_short::filled(by, &file, filled);
+    let path = tmp;
+    let temp = Temp { path, made, file };
     if let Err(error) = filled {
-        let _ = temp.remove();
+        discard(&temp);
         return Err(error);
     }
     Ok(temp)
@@ -476,7 +498,7 @@ fn fill(mut file: &std::fs::File, data: &[u8], mode: Option<u32>) -> io::Result<
     #[cfg(unix)]
     if let Some(mode) = mode {
         use std::os::unix::fs::PermissionsExt;
-        // Past the umask, and past a temporary file a crashed run left with another mode.
+        // Past the umask.
         file.set_permissions(std::fs::Permissions::from_mode(mode))?;
     }
     #[cfg(not(unix))]
@@ -486,39 +508,87 @@ fn fill(mut file: &std::fs::File, data: &[u8], mode: Option<u32>) -> io::Result<
     file.sync_all()
 }
 
-/// Rename, replacing what is there. On Windows a scanner can hold the just-closed file for a
-/// moment (endpoint protection opens each file as it closes), which fails the rename with
-/// "access denied" or "sharing violation": those two, and only those, are retried for at
-/// most a second.
-fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        let started = std::time::Instant::now();
-        let mut wait = std::time::Duration::from_millis(10);
-        loop {
-            match rename_once(from, to) {
-                Ok(()) => return Ok(()),
-                Err(error) => {
-                    let held = matches!(error.raw_os_error(), Some(5) | Some(32));
-                    if !held || started.elapsed() >= std::time::Duration::from_secs(1) {
-                        return Err(error);
-                    }
-                    std::thread::sleep(wait);
-                    wait = (wait * 2).min(std::time::Duration::from_millis(100));
-                }
-            }
+/// Rename, replacing what is there. On Windows another program can hold one of the two files for a
+/// moment (endpoint protection opens what was written), which fails the rename with "access denied" or
+/// "sharing violation": those two, and only those, are retried for at most a second. It is tried again only where nothing is there now, or the file that was there
+/// before (`was`) and `still` says yes: what came meanwhile stays.
+fn rename_over(
+    temp: &Temp,
+    to: &Path,
+    was: Option<Identity>,
+    still: &mut dyn FnMut() -> bool,
+) -> io::Result<()> {
+    let started = std::time::Instant::now();
+    let mut wait = std::time::Duration::from_millis(10);
+    let mut ended = rename_once(temp, to, true);
+    while let Err(error) = &ended {
+        let is_held = cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32));
+        if !is_held || started.elapsed() >= std::time::Duration::from_secs(1) {
+            break;
         }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(std::time::Duration::from_millis(100));
+        let over = match owned::identity(to) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            // (It cannot be told now: it is asked again.)
+            Err(_) => continue,
+            Ok(now) if Some(now) == was && still() => true,
+            Ok(_) => break,
+        };
+        ended = rename_once(temp, to, over);
     }
-    #[cfg(not(windows))]
-    rename_once(from, to)
+    ended
 }
 
-fn rename_once(from: &Path, to: &Path) -> io::Result<()> {
+/// Only the file that was made for it gets the name: `over` what has it, or only where nothing has. On
+/// Windows it is renamed itself, and on Linux it is given a second name itself, whatever its first name
+/// leads to by then. Only to replace something on Linux a file has to be named: one that takes the name
+/// between the look and the rename, two calls after one another, is put in place. That is an error then:
+/// the system knows the name that the file which was made has, or had last.
+fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
     #[cfg(debug_assertions)]
-    if let Some(error) = refused_for_a_test(from, to) {
+    if let Some(error) = refused_for_a_test(&temp.path, to) {
         return Err(error);
     }
-    std::fs::rename(from, to)
+    #[cfg(windows)]
+    return owned::windows::rename(&temp.file, &whole_path(to)?, over);
+    #[cfg(not(windows))]
+    let itself = format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&temp.file)
+    );
+    #[cfg(not(windows))]
+    if over {
+        if !temp.is_there()? {
+            let why = "another file has the name of the one that was to replace it";
+            return Err(io::Error::other(why));
+        }
+        std::fs::rename(&temp.path, to)?;
+        let (last, to) = (std::fs::read_link(itself)?, whole_path(to)?);
+        if last != to && last != Path::new(&format!("{} (deleted)", to.display())) {
+            return Err(io::Error::other(CHANGED));
+        }
+        Ok(())
+    } else {
+        use std::os::unix::ffi::OsStrExt;
+        let from = std::ffi::CString::new(itself)?;
+        let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+        let (here, follow) = (libc::AT_FDCWD, libc::AT_SYMLINK_FOLLOW);
+        // SAFETY: two NUL-terminated paths that outlive the call.
+        match unsafe { libc::linkat(here, from.as_ptr(), here, to.as_ptr(), follow) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+/// `path` as the system calls it, which Windows takes whatever its length is.
+fn whole_path(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    // (Some drivers of virtual disks cannot say it: then as it is.)
+    let dir = beside(&path);
+    let dir = dir.canonicalize().unwrap_or(dir.to_path_buf());
+    Ok(dir.join(path.file_name().unwrap_or_default()))
 }
 
 /// Debug builds only (the tests' builds): `WS_DEBUG_REPLACE=<how>:<file name>` makes the
@@ -574,6 +644,14 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// `private_dir`, and no link to one: what is put there stays there.
+pub fn own_dir(path: &Path) -> io::Result<()> {
+    if path.is_symlink() {
+        return Err(io::Error::other("it is a link"));
+    }
+    private_dir(path)
+}
+
 /// Create one directory, 0700 from the start. Fails if it exists: that is how a backup set
 /// is claimed.
 pub fn make_private(path: &Path) -> io::Result<()> {
@@ -595,7 +673,10 @@ pub(crate) struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub(crate) fn new(prefix: &str) -> io::Result<Scratch> {
-        let base = std::env::temp_dir();
+        Scratch::within(&std::env::temp_dir(), prefix)
+    }
+
+    pub(crate) fn within(base: &Path, prefix: &str) -> io::Result<Scratch> {
         for n in 0..1000u32 {
             let dir = base.join(format!("{prefix}{}-{n}", std::process::id()));
             match make_private(&dir) {
@@ -615,16 +696,34 @@ impl Drop for Scratch {
 }
 
 /// The tests' own (it is in no other build, a debug one included): the listing of a directory that
-/// fails after some of its entries, as a network or a failing disk makes it.
+/// fails after some of its entries, as a network or a failing disk makes it, and a directory whose disk
+/// is full.
 #[cfg(test)]
 pub(crate) mod cut_short {
     use std::cell::RefCell;
-    use std::fs::{DirEntry, ReadDir};
+    use std::fs::{DirEntry, File, ReadDir};
     use std::io;
     use std::path::{Path, PathBuf};
 
     thread_local! {
         static CUT: RefCell<Option<(PathBuf, usize, io::ErrorKind)>> = const { RefCell::new(None) };
+        static FULL: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// Run `act`, for which only the first bytes of each new file in `dir` find room.
+    pub(crate) fn full<T>(dir: &Path, act: impl FnOnce() -> T) -> T {
+        FULL.set(Some(dir.to_path_buf()));
+        let done = act();
+        FULL.set(None);
+        done
+    }
+
+    pub(crate) fn filled(dir: &Path, file: &File, done: io::Result<()>) -> io::Result<()> {
+        if FULL.with_borrow(|full| full.as_deref() != Some(dir)) {
+            return done;
+        }
+        file.set_len(3)?;
+        Err(io::Error::from(io::ErrorKind::StorageFull))
     }
 
     /// Run `act`, for which each listing of `dir` fails with `kind` after `entries` of them.
@@ -806,6 +905,70 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// What can happen to a temporary file's name before its rename: `true` where the file itself is
+    /// still there, under another name.
+    type Taken = (&'static str, fn(&Path) -> bool);
+    const TAKEN: [Taken; 5] = [
+        ("another file has it", |at| {
+            std::fs::write(at.with_file_name("theirs"), b"theirs").unwrap();
+            std::fs::rename(at.with_file_name("theirs"), at).unwrap();
+            false
+        }),
+        ("a directory has it", |at| {
+            std::fs::remove_file(at).unwrap();
+            std::fs::create_dir(at).unwrap();
+            false
+        }),
+        ("nothing has it", |at| {
+            std::fs::remove_file(at).unwrap();
+            false
+        }),
+        ("it was moved", |at| {
+            std::fs::rename(at, at.with_file_name("moved")).unwrap();
+            true
+        }),
+        ("it was moved, and another has its name", |at| {
+            std::fs::rename(at, at.with_file_name("moved")).unwrap();
+            std::fs::write(at, b"theirs").unwrap();
+            true
+        }),
+    ];
+
+    /// What gets the name is the file that was made for it or nothing at all, whatever has its first
+    /// name by then: Windows renames through the handle, and Linux names the open file. (Over another
+    /// file Linux has to go by the first name, and refuses where that is not its own any more.)
+    #[test]
+    fn only_the_file_that_was_made_gets_the_name() {
+        for over in [false, true] {
+            for (n, (what, take)) in TAKEN.into_iter().enumerate() {
+                let dir = scratch(&format!("taken-{over}-{n}"));
+                let to = dir.join("index");
+                if over {
+                    std::fs::write(&to, b"before").unwrap();
+                }
+                let temp = write_temp(&dir, &to, b"ours", None).unwrap();
+                let is_still_there = take(&temp.path);
+                let ended = rename_once(&temp, &to, over);
+                let goes = is_still_there && (cfg!(windows) || !over);
+                assert_eq!(ended.is_ok(), goes, "{what}, over: {over}: {ended:?}");
+                let now = std::fs::read(&to).ok();
+                let holds = match (goes, over) {
+                    (true, _) => Some(&b"ours"[..]),
+                    (false, true) => Some(&b"before"[..]),
+                    (false, false) => None,
+                };
+                assert_eq!(now.as_deref(), holds, "{what}, over: {over}");
+                // (And nothing of anybody else's is removed.)
+                let first = temp.path.clone();
+                let theirs = what_is(&first);
+                discard(&temp);
+                assert_eq!(what_is(&first), theirs, "{what}, over: {over}");
+                drop(temp);
+                std::fs::remove_dir_all(&dir).unwrap();
+            }
+        }
+    }
+
     /// Another program replaces the file all the time, without the lock that `ws` has for it (0.1.19
     /// does): each of ours is done all the same, and leaves nothing.
     #[cfg(unix)]
@@ -832,6 +995,122 @@ mod tests {
             });
             assert_eq!(left_beside(&to).unwrap(), Vec::<PathBuf>::new());
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Another program puts its file under the temporary name all the time, so that it is that one now
+    /// and then that is put in place, between the look and the rename (Linux; on Windows no name is gone
+    /// by): it is never called ours, and what was to be written is whole somewhere.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_put_in_place_for_ours_is_never_called_ours() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = scratch("in-the-gap");
+        let to = dir.join("index");
+        let (mut before, mut between) = (0, 0);
+        for _ in 0..4000 {
+            if between == 20 {
+                break;
+            }
+            std::fs::write(&to, b"before").unwrap();
+            std::fs::write(dir.join("theirs"), b"theirs").unwrap();
+            let temp = write_temp(&dir, &to, b"ours", None).unwrap();
+            let is_ready = AtomicBool::new(false);
+            let ended = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    is_ready.store(true, Ordering::Release);
+                    let _ = std::fs::rename(dir.join("theirs"), &temp.path);
+                });
+                while !is_ready.load(Ordering::Acquire) {
+                    std::hint::spin_loop();
+                }
+                rename_once(&temp, &to, true)
+            });
+            match std::fs::read(&to).unwrap().as_slice() {
+                b"ours" => ended.unwrap(),
+                b"before" => {
+                    before += 1;
+                    ended.unwrap_err();
+                }
+                _ => {
+                    between += 1;
+                    assert_eq!(ended.unwrap_err().to_string(), CHANGED);
+                }
+            }
+            let _ = std::fs::remove_file(&temp.path);
+        }
+        assert!(
+            between > 0,
+            "never between the look and the rename: {before} before it"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn what_is(path: &Path) -> Option<(bool, Option<Vec<u8>>)> {
+        let meta = path.symlink_metadata().ok()?;
+        Some((meta.is_dir(), std::fs::read(path).ok()))
+    }
+
+    /// Without `over` nothing that has the name is replaced, whatever it is.
+    #[test]
+    fn what_has_the_name_already_is_not_replaced() {
+        let dir = scratch("has-it");
+        let to = dir.join("index");
+        let temp = write_temp(&dir, &to, b"ours", None).unwrap();
+        std::fs::write(&to, b"theirs").unwrap();
+        let error = rename_once(&temp, &to, false).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+        std::fs::remove_file(&to).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        assert!(rename_once(&temp, &to, false).is_err());
+        assert!(to.is_dir());
+        drop(temp);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The directory for what is kept has no room: what was to be written stays where it was first, whole,
+    /// and that is what is said; the part that found room is no copy, and goes. Where the first has no
+    /// room either, nothing is replaced.
+    #[test]
+    fn where_there_is_no_room_the_first_copy_stays() {
+        let dir = scratch("full");
+        let (by, aside, to) = (dir.join("by"), dir.join("aside"), dir.join("by/index"));
+        std::fs::create_dir(&by).unwrap();
+        let named = |dir: &Path| -> Vec<PathBuf> {
+            let all = std::fs::read_dir(dir).into_iter().flatten();
+            let all = all.map(|entry| entry.unwrap().path());
+            all.filter(|path| path.to_string_lossy().contains(".ws-tmp-"))
+                .collect()
+        };
+        std::fs::write(&to, b"before").unwrap();
+        let ended = cut_short::full(&aside, || {
+            replace([&by, &aside], &to, b"what was made", None, &mut || {
+                std::fs::remove_file(&to).unwrap();
+                false
+            })
+        });
+        let said = ended.unwrap_err().to_string();
+        let left = named(&by);
+        assert_eq!(left.len(), 1, "the only copy was removed: {said}");
+        assert_eq!(std::fs::read(&left[0]).unwrap(), b"what was made");
+        assert!(
+            said.contains(&format!("is kept: {}", left[0].display())),
+            "{said}"
+        );
+        assert_eq!(
+            named(&aside),
+            Vec::<PathBuf>::new(),
+            "a part was left: {said}"
+        );
+
+        std::fs::write(&to, b"before").unwrap();
+        let ended = cut_short::full(&by, || {
+            replace([&by, &aside], &to, b"what was made", None, &mut || true)
+        });
+        assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read(&to).unwrap(), b"before");
+        assert_eq!(named(&by), left);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

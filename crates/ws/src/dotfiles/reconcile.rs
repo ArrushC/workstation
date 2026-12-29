@@ -90,6 +90,8 @@ pub struct Plan<'a> {
     pub ok: bool,
     /// A merge whose conflicts nobody has resolved yet: never executable as it is.
     pub conflicts: u32,
+    /// Where what a person made of the conflicts lies until it is written.
+    pub(crate) resolved: Option<Scratch>,
 }
 
 impl Plan<'_> {
@@ -220,6 +222,7 @@ pub fn plan<'a>(item: &'a Item, action: &'static str, home: &Path) -> Plan<'a> {
         baseline: None,
         ok: true,
         conflicts: 0,
+        resolved: None,
     };
     match action {
         "record" => {
@@ -563,7 +566,7 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
         }
     }
     if store::refuses("nothing was changed") {
-        moved.push("the baseline index".to_string());
+        moved.push("the baseline index (as said above)".to_string());
     }
     if moved.is_empty() {
         Ok(now)
@@ -574,8 +577,30 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
 
 /// Check nothing the plan was made from has changed, back up, write, record the baseline.
 /// `true` on success. `false` with nothing written when the plan is stale, is not one that
-/// may run, or a backup could not be taken.
+/// may run, or a backup could not be taken. What a person made of conflicts stays then.
 pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool {
+    let is_done = carry_out(p, store, home, quiet);
+    if !is_done {
+        keep(p.resolved.take());
+    }
+    is_done
+}
+
+/// A person said no to the plan.
+pub fn declined(p: &mut Plan) {
+    println!("nothing changed");
+    keep(p.resolved.take());
+}
+
+/// Keep what a person made of conflicts, if there were any, and say where it is.
+fn keep(work: Option<Scratch>) {
+    if let Some(work) = work.map(std::mem::ManuallyDrop::new) {
+        let dir = work.0.display();
+        red_err(&format!("what you made of the conflicts is kept: {dir}"));
+    }
+}
+
+fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool {
     let item = p.item;
     let tilde = |path: &Path| model::tilde(path, home);
     if !p.ok || p.conflicts > 0 {
@@ -714,7 +739,11 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
             },
-            Some(data) => fs::atomic_write(&w.path, data, w.mode),
+            Some(data) => {
+                // (mise deploys every file of a directory that it deploys from, and none from the root.)
+                let by = w.path.parent().filter(|_| !w.repo_side).unwrap_or(&repo);
+                fs::atomic_write_by(by, &store.root().join("kept"), &w.path, data, w.mode)
+            }
         };
         if let Err(error) = done {
             red_err(&format!(
@@ -776,18 +805,26 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
         }
         None => {}
     }
-    if !store.save() && !store.read_only() {
+    let is_unsaved = !store.save() && !store.read_only();
+    if is_unsaved {
         term::warn(&format!(
-            "the baseline of {} could not be saved ({}); the files were written. The next look will \
-             show it against the old baseline.",
-            tilde(&item.live),
-            store.problem()
+            "the baseline of {} could not be saved, as said above; the files were written. The next \
+             look will show it against the old baseline.",
+            tilde(&item.live)
         ));
     }
     if !quiet {
+        let (done, style) = if is_unsaved {
+            ("written, but not recorded", "33")
+        } else {
+            ("done", "32")
+        };
         println!(
             "{}",
-            paint(&format!("done: {} {}", p.action, tilde(&item.live)), "32")
+            paint(
+                &format!("{done}: {} {}", p.action, tilde(&item.live)),
+                style
+            )
         );
         if p.writes.iter().any(|w| w.repo_side) {
             println!("  review and commit: git -C {} diff", tilde(&repo));
@@ -825,29 +862,36 @@ pub(crate) use crate::core::fs::Scratch;
 /// Open the merge result in the editor until no conflict markers are left, and return the
 /// plan for what the person saved. `None`: aborted, nothing to write.
 pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) -> Option<Plan<'a>> {
+    if store::refuses("nothing was opened") {
+        return None;
+    }
     let item = p.item;
     let merged = p.writes.iter().find(|w| !w.repo_side)?.data.clone()?;
-    let scratch = Scratch::new("ws-resolve-").ok()?;
+    // (Not where others clean up: a person's work is in it.)
+    let kept = paths::state_dir().ok()?.join("dotfiles/kept");
+    let fails = |why| red_err(&format!("nothing was opened: {}: {why}", kept.display()));
+    let scratch = fs::own_dir(&kept).and_then(|()| Scratch::within(&kept, "resolve-"));
+    let scratch = scratch.map_err(fails).ok()?;
     let name = item.live.file_name()?.to_string_lossy().into_owned();
     let path = scratch.0.join(format!("{name}.merged"));
-    fs::atomic_write(&path, &merged, Some(fs::PRIVATE)).ok()?;
+    let begun = fs::atomic_write(&path, &merged, Some(fs::PRIVATE));
+    begun.map_err(fails).ok()?;
     let data = loop {
-        // An editor that could not start, or that ended in failure, may have left the file
-        // half written: that is not a resolution.
-        if !ui::edit(std::slice::from_ref(&path), editor)?.success() {
-            eprintln!("ws: the editor ended in failure, so the merge is aborted: nothing written");
-            return None;
+        let is_fine = ui::edit(std::slice::from_ref(&path), editor)?.success();
+        let question = "Conflict markers are still in the file. Edit again? (no aborts the merge)";
+        // An editor that ended in failure may have left the file half written: that is not a resolution.
+        let why = match std::fs::read(&path) {
+            Ok(data) if is_fine && !diffs::has_conflict_markers(&data) => break data,
+            Ok(_) if is_fine && ui::confirm(question, true) => continue,
+            Ok(_) if is_fine => "it still has conflicts".to_string(),
+            Ok(_) => "the editor ended in failure".to_string(),
+            Err(error) => format!("what was saved cannot be read ({error})"),
+        };
+        eprintln!("ws: {why}, so the merge is aborted: nothing written");
+        if fs::read_bytes(&path).ok().flatten().as_ref() != Some(&merged) {
+            keep(Some(scratch));
         }
-        let data = std::fs::read(&path).ok()?;
-        if !diffs::has_conflict_markers(&data) {
-            break data;
-        }
-        if !ui::confirm(
-            "Conflict markers are still in the file. Edit again? (no aborts the merge)",
-            true,
-        ) {
-            return None;
-        }
+        return None;
     };
     let mut fresh = Plan {
         action: "merge",
@@ -860,6 +904,7 @@ pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) ->
         baseline: None,
         ok: true,
         conflicts: 0,
+        resolved: Some(scratch),
     };
     merge_plan(&mut fresh, data, 0, home);
     Some(fresh)
@@ -1180,6 +1225,32 @@ fn die(message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// What there is to reconcile, and what agrees by now recorded. Where something is `to_change` it is an
+/// error if the store lies in what mise copies whole, links followed: what `execute` keeps there after a
+/// failure would be deployed or recorded as a dotfile.
+pub(crate) fn looked_at(store: &mut Store, home: &Path, to_change: bool) -> Model {
+    let mut model = model::load(store, Load { status: None, home });
+    let own = store.root().canonicalize().ok().filter(|_| to_change);
+    let is_around = |dir: &&PathBuf| {
+        let both = own.as_ref().zip(dir.canonicalize().ok());
+        both.is_some_and(|(own, dir)| own.starts_with(dir))
+    };
+    let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
+    let around = managed.into_iter().find(is_around).cloned();
+    if let Some(dir) = around {
+        model.errors.push(format!(
+            "nothing was changed: ws keeps its own in {}, which mise copies whole. Have it elsewhere \
+             (WS_STATE_DIR, XDG_STATE_HOME)",
+            dir.display()
+        ));
+    }
+    if model.errors.is_empty() {
+        model.render_templates();
+        model::record_agreed(&model, store, "observe");
+    }
+    model
+}
+
 pub fn main(args: &[OsString]) -> ExitCode {
     let args = match parse(args) {
         Ok(args) => args,
@@ -1192,6 +1263,21 @@ pub fn main(args: &[OsString]) -> ExitCode {
     if args.help {
         print!("{USAGE}{HELP}");
         return ExitCode::SUCCESS;
+    }
+    let direct: Vec<(&'static str, &Vec<String>)> = [
+        ("record", &args.record),
+        ("apply", &args.apply),
+        ("merge", &args.merge),
+    ]
+    .into_iter()
+    .filter_map(|(action, specs)| specs.as_ref().map(|specs| (action, specs)))
+    .collect();
+    let interactive = term::interactive();
+    let has_fzf = process::which("fzf").is_some();
+    let editor = std::env::var("WS_EDITOR").ok();
+    let only_lists = direct.is_empty() && (args.list || args.json || !interactive || !has_fzf);
+    if !(only_lists || args.backups) && store::refuses("nothing was changed") {
+        return ExitCode::FAILURE;
     }
     let (mut store, home) = match (Store::open_default(), paths::home()) {
         (Ok(store), Ok(home)) => (store, home),
@@ -1225,36 +1311,13 @@ pub fn main(args: &[OsString]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    let direct: Vec<(&'static str, &Vec<String>)> = [
-        ("record", &args.record),
-        ("apply", &args.apply),
-        ("merge", &args.merge),
-    ]
-    .into_iter()
-    .filter_map(|(action, specs)| specs.as_ref().map(|specs| (action, specs)))
-    .collect();
-    let interactive = term::interactive();
-    let has_fzf = process::which("fzf").is_some();
-    let editor = std::env::var("WS_EDITOR").ok();
-    let only_lists = direct.is_empty() && (args.list || args.json || !interactive || !has_fzf);
-    if store.interrupted() && !only_lists {
-        return die("nothing was changed: the replacement of the baseline index was interrupted");
-    }
     if direct.is_empty() && !only_lists {
         return super::session::run(store, editor, &home);
     }
-    let mut model = model::load(
-        &store,
-        Load {
-            status: None,
-            home: &home,
-        },
-    );
+    let model = looked_at(&mut store, &home, !only_lists);
     if !model.errors.is_empty() {
         return die(&model.errors.join("; "));
     }
-    model.render_templates();
-    model::record_agreed(&model, &mut store, "observe");
     if direct.is_empty() {
         if !(args.list || args.json) {
             if !interactive {
@@ -1310,7 +1373,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
                 if args.yes || ui::confirm(&question, false) {
                     failed |= !execute(&mut p, &mut store, &home, false);
                 } else {
-                    println!("nothing changed");
+                    declined(&mut p);
                 }
             }
         }

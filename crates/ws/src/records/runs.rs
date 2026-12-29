@@ -593,8 +593,9 @@ fn start(
     leave(supervised.returned)
 }
 
-/// Why a record could not be saved. With the system's own error the one from before is known to be
-/// there still (then `so` follows from it); one of `fs`'s own says where the new one is kept.
+/// Why a record could not be saved. With the system's own error nothing was replaced: what was there
+/// before this write is what it was, which as a rule is this run's own (`so`). One of `fs`'s own says
+/// what became of the new one.
 pub(super) fn not_saved(error: &io::Error, dir: &Path, so: &str) -> String {
     match error.raw_os_error() {
         Some(_) => show::os_error(error, &dir.join("record.json")) + so,

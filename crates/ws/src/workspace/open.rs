@@ -149,11 +149,12 @@ pub fn ordered(
 /// `--list` (a line a workspace: what would happen, its session, where it is) or
 /// `--names` (its label).
 fn listing(names: bool) -> Result<Vec<u8>, String> {
-    if let Some(why) = super::registry::incomplete() {
+    let before = super::registry::opened().unwrap_or_else(|why| {
         term::warn(&why);
-    }
+        Vec::new()
+    });
     let prefs = discover::load_prefs();
-    let projects = named(discover::discover(&prefs))?;
+    let projects = named(discover::discover(&prefs, before))?;
     let live = sessions::sessions();
     let mut out = Vec::new();
     for named in ordered(projects, &live, &opened()) {
@@ -467,11 +468,6 @@ pub fn resolve_with(
         }
     }
     Resolved::Among(Vec::new())
-}
-
-/// Every project found here, each with its session name, for `resolve` and the listing.
-pub fn projects() -> Result<Vec<Named>, String> {
-    named(discover::discover(&discover::load_prefs()))
 }
 
 // --- the whole command (stage 2.4b) -------------------------------------------------------

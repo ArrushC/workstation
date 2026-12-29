@@ -27,9 +27,10 @@
 //!   running (`records::runs::State::Running`); `unverified`: those a process has the
 //!   number of and nothing identifies (`Unverified`). A record whose state is unknown or
 //!   interrupted is in neither (Q.1E).
-//! - **The registry** is read whole (`registry::read`) or not used: one this program would
+//! - **The registry** is read whole (`registry::look`) or not used: one this program would
 //!   not rewrite is said once, and the rows are listed without the times it records.
-//!   Discovery reads it as `ws open` does, unchanged.
+//!   Discovery takes what it can from the same look (of one that is not used it reads the
+//!   directories once more; one that cannot be read at all adds none).
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -291,9 +292,12 @@ pub fn rows_with(
     state_of: &dyn Fn(&Record) -> Option<State>,
 ) -> (Vec<Row>, bool) {
     let mut is_incomplete = false;
+    let mut opened = Vec::new();
     // The registry, whole or not at all.
     let recorded = match registry::file() {
-        Ok(file) => match registry::look(&file, registry::INCOMPLETE) {
+        Ok(file) => match registry::look(&file, registry::INCOMPLETE)
+            .inspect(|found| opened = registry::directories(found).unwrap_or_default())
+        {
             Ok(registry::Found::Absent) => None,
             Ok(registry::Found::Whole(registry)) => Some(registry),
             Ok(registry::Found::Refused(why)) => {
@@ -326,7 +330,7 @@ pub fn rows_with(
         }
     };
     let runs = runs();
-    let mut projects = discover::discover(prefs);
+    let mut projects = discover::discover(prefs, opened);
     for record in &runs {
         let cwd = PathBuf::from(record.text("cwd").unwrap_or_default());
         if cwd.is_dir() {

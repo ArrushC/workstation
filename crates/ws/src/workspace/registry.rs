@@ -51,6 +51,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::discover;
 use super::json::{self, Json};
 use super::lock::{self, Guard};
 use crate::core::{fs, paths};
@@ -242,10 +243,15 @@ fn interpret(bytes: &[u8]) -> Result<Registry, String> {
 /// The most that is read of a file that was to be the registry.
 const MOST: u64 = 1 << 20;
 
-/// What a person has to know if the registry is not there because its replacement was interrupted.
-fn interrupted(file: &Path) -> Option<String> {
-    let whole = |bytes: &[u8]| interpret(bytes).map(|registry| registry.entries.len());
-    fs::interrupted(file, MOST, &whole)
+/// How many entries the registry in `bytes` has, or why it is none.
+fn whole(bytes: &[u8]) -> Result<usize, String> {
+    interpret(bytes).map(|registry| registry.entries.len())
+}
+
+/// Put back the one that a person chose by its `digest`, under the lock. `false`: none is so.
+pub fn put_back(digest: &str) -> Result<bool, String> {
+    let guard = lock::take(file()?.parent().unwrap_or(Path::new("")))?;
+    fs::put_back(&guard.registry(), MOST, &whole, digest)
 }
 
 /// How long a reader waits for a writer that may be replacing the registry just now. (On Windows
@@ -254,13 +260,12 @@ const REPLACED_WITHIN: Duration = Duration::from_millis(1500);
 
 /// `read`, for a reader, which does not hold the lock: it looks again before it says that a
 /// replacement was interrupted (`Err`: what follows from that, `so`, and what a person has to know).
-/// Where the registry is there, or was never made, nothing is waited for. A recovery that is not
-/// finished is said, and the registry is read.
+/// Where the registry is there, or nothing says that one was, nothing is waited for.
 pub fn look(file: &Path, so: &str) -> Result<Found, String> {
     let started = Instant::now();
-    let found = loop {
+    loop {
         let why = match look_once(file) {
-            Ok((found, _)) => break found,
+            Ok((found, _)) => return Ok(found),
             Err(why) => why,
         };
         if started.elapsed() >= REPLACED_WITHIN {
@@ -269,9 +274,7 @@ pub fn look(file: &Path, so: &str) -> Result<Found, String> {
         while fs::is_gone(file) && started.elapsed() < REPLACED_WITHIN {
             std::thread::sleep(Duration::from_millis(25));
         }
-    };
-    fs::warn_of_a_second_name(file, "workspace registry");
-    Ok(found)
+    }
 }
 
 /// What a writer finds under the lock (`guard`), and its fingerprint. `Err`: what follows (`so`)
@@ -286,9 +289,9 @@ pub fn read(file: &Path) -> (Found, fs::Fingerprint) {
 }
 
 /// `read`, where an interrupted replacement is told apart from what is there: `Err`, with what a
-/// person has to know. One look, so that nothing can come between the question and the answer.
+/// person has to know. (One that is there again by the time that is worked out is said to be.)
 fn look_once(file: &Path) -> Result<(Found, fs::Fingerprint), String> {
-    let nothing = || interrupted(file).map_or(Ok((Found::Absent, None)), Err);
+    let nothing = || fs::interrupted(file, MOST, &whole).map_or(Ok((Found::Absent, None)), Err);
     match std::fs::symlink_metadata(file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return nothing(),
         Err(error) => {
@@ -338,12 +341,38 @@ fn of_the_registry(file: &Path, so: &str, why: &str) -> String {
     )
 }
 
-/// What follows for a list from an interrupted registry.
-pub const INCOMPLETE: &str = "this list is incomplete";
+/// What follows for what is listed or looked up from an interrupted registry.
+pub const INCOMPLETE: &str = "the list of projects is incomplete";
 
-/// Why a list that is made now has to be called incomplete, if it has to be.
-pub fn incomplete() -> Option<String> {
-    look(&file().ok()?, INCOMPLETE).err()
+/// The directories that were opened before, as one look finds them; or why a list has to be called
+/// incomplete: also where the registry is there and cannot be read now, or the state directory is a
+/// link to one that is away. (A word would name another project then.)
+pub fn opened() -> Result<Vec<PathBuf>, String> {
+    let Ok(file) = file() else {
+        return Ok(Vec::new());
+    };
+    let state = file.parent().unwrap_or(Path::new(""));
+    if fs::leads_nowhere(state) {
+        let state = state.display();
+        return Err(format!(
+            "the state directory ({state}) leads nowhere that can be used: it is a link"
+        ));
+    }
+    let why = |error| of_the_registry(&file, INCOMPLETE, &format!("it cannot be read: {error}"));
+    directories(&look(&file, INCOMPLETE)?).map_err(why)
+}
+
+/// The directories that were opened before. (Of a registry that is not taken whole, what `discover`
+/// makes of it.)
+pub fn directories(found: &Found) -> std::io::Result<Vec<PathBuf>> {
+    Ok(match found {
+        Found::Whole(registry) => {
+            let path = |name| registry.path_of(name).flatten().unwrap_or_default();
+            registry.names().map(path).map(PathBuf::from).collect()
+        }
+        Found::Refused(_) => discover::paths_in(&discover::read_registry()?),
+        Found::Absent => Vec::new(),
+    })
 }
 
 /// The registry as it is now, for a decision that must not be made on a registry this
@@ -361,8 +390,7 @@ pub fn load(file: &Path) -> Result<Option<Registry>, String> {
 /// before this returns. Only a file named `workspaces.json` is written: the lock's registry is
 /// that file of the directory it locks, and any other name would be another file.
 ///
-/// `check` and `meanwhile` are `write`'s. `Err` means the file is as some writer left it and
-/// this one changed nothing.
+/// `check` and `meanwhile` are `write`'s, and so is what `Err` means.
 pub fn record_at(
     file: &Path,
     session: &str,
@@ -412,8 +440,9 @@ pub fn record_also_at(
 /// prepared and before the file is looked at again; it does nothing outside tests, where it
 /// is another writer arriving at that moment.
 ///
-/// `Err` means the file is as some writer left it and this one changed nothing: no
-/// session is then started and nothing is handed back to the shell.
+/// `Err` means that nothing was recorded: no session is then started and nothing is handed back to
+/// the shell. The file is as some writer left it, unless its replacement itself failed and took the
+/// old one away: then the message says what became of the new one.
 pub fn write(
     guard: &Guard,
     session: &str,

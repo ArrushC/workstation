@@ -214,7 +214,8 @@ fn project_for(
             }
         }
     };
-    let projects = open::named(discover::discover(prefs))?;
+    // (Without the registry's entries it cannot be told which project a word names.)
+    let projects = open::named(discover::discover(prefs, registry::opened()?))?;
     match open::resolve(&word, &projects) {
         Resolved::One(project) => {
             let as_path = if word.starts_with('~') {
@@ -305,6 +306,8 @@ fn destination_checked(state: &Path, shown: &Path, session: &str) -> Result<Path
 enum NotWritten {
     /// Nothing was written: why.
     Refused(String),
+    /// The note could not be put in its place: why, and what was kept of it.
+    Failed(String),
     /// The note is saved, at `note`, and the state directory no longer leads to the directory
     /// established, so the registry is not written: why.
     Moved { note: PathBuf, why: String },
@@ -322,8 +325,8 @@ enum NotWritten {
 /// the configured state directory, `guard.configured()`, which names the paths in messages,
 /// still leads to the established one by its identity); and once more as the last thing
 /// before the note's rename, its temporary file written and flushed (`fs::atomic_write_if`,
-/// which removes the temporary file when the answer is no). A change at any of those is a
-/// refusal with nothing written (a notes directory already made is left). After the note, the
+/// which removes the temporary file when the answer is no, unless the note has just gone). A
+/// change at any of those is a refusal with nothing written (a notes directory already made is left). After the note, the
 /// state directory alone is asked before the registry (`Moved` when it no longer leads there),
 /// and `record` (`registry::write`) asks the whole of the lock again as its last look, so a
 /// lock file removed or replaced after the note is `Unrecorded`. The note and the registry
@@ -379,8 +382,8 @@ fn persist(
             })));
         }
         Err(error) => {
-            return Err(NotWritten::Refused(format!(
-                "the note ({}) could not be written: {error}",
+            return Err(NotWritten::Failed(format!(
+                "the note ({}) could not be written: {error}. Nothing was recorded",
                 file(shown, session).display()
             )));
         }
@@ -523,6 +526,10 @@ pub fn save(word: Option<&str>, text: &str, prefs: &toml::Table) -> ExitCode {
         // (A reader that has gone away is not a failure: both files are written.)
         Ok(()) => super::print(&format!("Note saved for {label}\n")),
         Err(NotWritten::Refused(why)) => refuse(&why),
+        Err(NotWritten::Failed(why)) => {
+            super::fail(&why);
+            ExitCode::FAILURE
+        }
         Err(NotWritten::Moved { note, why }) => {
             super::fail(&format!(
                 "the note for {label} was saved ({}), and the workspace registry was not \

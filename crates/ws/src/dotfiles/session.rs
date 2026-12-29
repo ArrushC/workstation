@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use serde_json::Value;
 
 use super::diffs::{self, Paint};
-use super::model::{self, Class, Item, Load, Model};
+use super::model::{self, Class, Item};
 use super::reconcile::{self, Scratch, paint};
 use super::store::{self, Store};
 use crate::core::{process, term};
@@ -177,25 +177,14 @@ impl Session<'_> {
         );
     }
 
-    fn refresh(&mut self) -> Model {
-        let mut model = model::load(
-            &self.store,
-            Load {
-                status: None,
-                home: self.home,
-            },
-        );
-        if model.errors.is_empty() {
-            model.render_templates();
-            model::record_agreed(&model, &mut self.store, "observe");
-        }
-        model
-    }
-
     fn run(mut self) -> ExitCode {
         let note = reconcile::recent_snapshot_note(self.store.root());
         loop {
-            let model = self.refresh();
+            // (And what was refused is not drawn over by the next picker.)
+            if store::refuses("this session has ended") {
+                return ExitCode::FAILURE;
+            }
+            let model = reconcile::looked_at(&mut self.store, self.home, true);
             if !model.errors.is_empty() {
                 eprintln!("ws: {}", model.errors.join("; "));
                 return ExitCode::FAILURE;
@@ -514,7 +503,7 @@ impl Session<'_> {
             reconcile::execute(&mut p, &mut self.store, home, false);
             ui::pause();
         } else {
-            println!("nothing changed");
+            reconcile::declined(&mut p);
         }
     }
 }
