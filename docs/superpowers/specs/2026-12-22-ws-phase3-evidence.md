@@ -1343,7 +1343,7 @@ Milliseconds, 100 starts each. All ended with 0, and the 21 files and directorie
 The median is the mean of the 50th and 51st in order of size, p95 the 95th, the deviation that of these 100 (divided by 100, not 99).
 
 - **The objective (design, 9.2), under 60 ms: met** by the mean, the median, p95 and each of the 100 runs. The slowest took 32.53 ms.
-- About 18 of the 24 ms are the start of the program. The command's own work is the other 6.3 (difference of the means).
+- `ws --version` stands for the cost of starting the program, as an approximation. The difference of the two means, 6.30 ms, is an estimate of what the command adds to that. It was not measured by itself. (Put right on 2026-12-29: it said before that 18 ms *are* the start and 6.3 *is* the command's own work.)
 
 **Checked:** the report with all 200 times is in `2026-12-29-ws-windows-timing/report.txt`. Worked out again from those times by another program, every mean, median, p95, lowest, highest and deviation agrees within the rounding, and so do the number of runs and the count over 60 ms. Processor time, exit statuses and "nothing written" are what the script says: the times cannot show them.
 
@@ -1382,3 +1382,125 @@ So the second objective of 9.2 for Windows is neither met nor missed. It can be 
 - Managed settings that stop the hooks or cannot be read were tried on the hosted runner only.
 
 No further work on the speed under Windows is planned at this stage (the owner's decision).
+
+## Stage 3.1a: closed (2026-12-29)
+
+The pin of 0.3.0 (#270) was merged as `7414b570`, and the owner accepted and closed the stage. Three things were put off, and none of them counts as passed:
+
+| | |
+|---|---|
+| The time of the command on RHEL | Not measured. It has to be, natively, before 3.1b is activated there. No figure from another system stands for it |
+| An update as a whole on Windows | Not measured. It can be only after 3.1b |
+| The registry and the baseline index | A release of their own, 0.3.1: the next section |
+
+0.3.0 is pinned and on no host yet.
+
+## The correction 0.3.1 (2026-12-29): built and reviewed, not finished
+
+The plan with the owner's decisions: `../plans/2026-12-28-ws-registry-correction.md`. Branch `ws/0.3.1-registry-correction`, draft pull request #275. **It is not ready to be merged:** the review found places where it does not do what was decided. They are listed below. To correct them takes more than the approved 400 lines and one file that was not approved, so the work stopped there, as agreed.
+
+### What came first
+
+| | |
+|---|---|
+| A draft in a scratch directory | Written **before** the tests, to measure the size (345 lines). It was never on the branch. What is on the branch was written after the tests, with that draft as a pattern |
+| `05f4ecbf`: the tests and the seam that lets a replacement fail (debug builds only), nothing of the correction | Red in CI as foretold (run 52546660768): 36 tests by name on Linux, 33 on Windows. The Windows failures were read one by one: each had the reason it was written for |
+| `9c1302ed`: the correction, 385 of 400 lines | Green in CI on both systems (run 52552044466), with lint and the check of the released binaries |
+| Written **after** the correction | `one_that_goes_while_the_lock_is_waited_for_is_no_none_yet` (a breakage had shown that nothing held that line), and in `a_session_that_was_open_before_refuses_each_action` that nothing is backed up either |
+
+The gate counts before each change is written, on the formatted text, with committed, changed and untracked files. Shown in a scratch copy: 400 lines are taken, 401 refused, and so is a change that has 400 only before it is formatted.
+
+### What was run
+
+| | Result |
+|---|---|
+| The Linux suite on `9c1302ed` | 1,098 passed, none failed. No warning from clippy for Linux or Windows |
+| **Deliberate breakages** | 65, each one part of the correction taken out or turned round. Each was noticed by the tests it was meant for. In the first run 4 of 58 were not: three were mistakes in my table, one was the gap named above |
+| **With the released 0.2.0,** alone or in turn on one state | The same files (times and ids aside), and the same words from six commands that only read |
+| **0.2.0 on an interrupted state** | It begins a new registry with one entry and says nothing. One `baseline record` of it removed all three stored contents that only the kept index named; 0.3.1 removed none. So an interrupted state has to be dealt with *before* an older `ws` runs (README) |
+| **The release build** | None of the names of the seams is in it, and `WS_DEBUG_REPLACE` has no effect. In the debug build each of its forms acts |
+| **The recovery commands** | Run by the tests as they are printed: on Linux in sh, bash and zsh where they are there, on the Windows runner in Windows PowerShell 5.1 and PowerShell 7. An absent destination; a file, a directory, a link, a dangling link and a junction there; one that comes after the command was printed; names with spaces and signs that a shell reads; a candidate that was changed or replaced; a move that the system refuses |
+| **A recovery that stops halfway** (Linux) | After the second name is made and before the first is removed, and where the removal fails for good: the command does not report success, `ws` says at each start that the recovery is not finished, and the same command finishes it. An older `ws` that is given the process number in the old name does write into the file through it: that is shown with the released 0.1.19, and is why it is never called finished |
+
+**An update that is stopped** (Linux; the real `tasks/update` and mise 2026.12.0 in a closed scratch home). With nothing set, with `WS_BACKED_UP`, with `WS_NO_BACKUP` and with both, the update ended with 1 at the hook before the dotfiles. By then the checkout was pulled and `miserc.toml` written, and the steps before the packages and after them had run. No dotfile was changed and no tool installed. After the printed command had put the index back, the next update went through and backed up the local edit first. On Windows only the wrapper of the hook is tested (CI), not a whole update.
+
+**A deployment of the program alone,** without the old merge of the settings (scratch home, the released 0.2.0 to the released 0.3.0): a preflight that only reads; `git pull --ff-only`; the installation of the pinned `ws`; `ws-activate`. Outside the checkout only the pointer and its record changed. The settings file and two local changes of the checkout stayed as they were. The way back on the one host (the old commit checked out, its program installed and activated) restored all of it, and a later `git pull` then stops because the checkout is on no branch, so it is not undone unnoticed. **Not shown:** 0.3.1 itself, because it is not released, and Windows.
+
+### The test that failed once
+
+`something_beyond_the_group_that_keeps_writing_does_not_hold_ws_past_the_grace` failed once in a run of the whole suite. It is a race in the test, and it is on `main` too. The program that it leaves behind ends at its next write once `ws` has gone, and the test expects to find it alive. With `ws` held up by 300 ms the test fails 5 of 5 times on `main` and on the branch. With a left-behind program that survives its write it passes 5 of 5 on both. The test is unchanged. A correction of it would be a change of its own.
+
+### The review
+
+Two readers who took no part in the work read `9c1302ed`, one the replacement, the registry and the recovery, one the baseline index and the refusals. **Neither found a way in which the replacement itself loses the last whole copy,** and both found the recovery commands sound. They found what follows. Each correction was then written in a scratch copy, its test first seen to fail, and counted by itself with the gate. A third reader then read those corrections, and the draft was changed once more (marked *). None of the three started anything.
+
+**To correct before a release.** Without these a decision of the owner's is not kept, or something is lost or claimed falsely:
+
+| | What happens | Severity | Lines |
+|---|---|---|---|
+| 1 | **The palette goes past the refusal.** "Record changed file entries" and "Edit a dotfile's source" start mise themselves and never ask whether the index was interrupted. (`palette/dispatch.rs`: not an approved file) | High | 8 |
+| 2 | **The hook before an apply looks only when it begins.** An index that goes during its check, which can take seconds, does not stop the apply | Medium | 2 |
+| 3 | **The hook after an apply says "baselines updated" though they could not be saved.** The error stands beside it. `main` does the same | Medium | 0 |
+| 4 | **An index that is put back at just the wrong moment counts as "none yet".** A save then writes a new one over it, and its stored contents are removed. The window is small and the loss would be whole | Medium | 0 |
+| 5 | The same, for one that is put back while the new index is being written | Medium | 4 |
+| 6 | **A merge with a conflict opens the editor all the same,** and what was written there is thrown away | Medium to low | 3 |
+
+**Smaller, corrected in the draft too:**
+
+| | What happens | Severity | Lines |
+|---|---|---|---|
+| 7 | A temporary file that cannot be removed (mostly Windows) is not mentioned. It then stops the clean-up of stored contents and would later be offered as a candidate. (* The message now asks for its removal) | Low to medium | 12 |
+| 8 | `ws open <name>`, or a note for it, says "no project matches" where only the interrupted registry knows the name; and an empty list does not say that it is incomplete | Low to medium | 4 |
+| 9 | * The name of a project that only the interrupted registry knows can match **another project** in part. If the registry is put back in the next second and a half, that one is opened (seen in a test: `omega` opened `omega-two`) | Low | 4 |
+| 10 | A replacement that took effect, but whose answer was lost (a network), is reported as a failure. And "gone too" is said of a kept file that merely could not be looked at | Low | 5 |
+| 11 | A note that was kept is followed by "Nothing was written" | Low | 5 |
+| 12 | In an open session the refusal can be drawn over by the next picker. In the draft the session ends there | Low | 3 |
+| 13 | * An index that is a link to a place that is away just now counts as "none yet": the link is replaced and the stored contents are removed. `main` does the same | Low | 3 |
+| 14 | * The message says how to begin anew, and not that this costs the stored contents that only the kept file names. Only README said it | Medium to low | 2 |
+| 15 | Comments and messages that say more than is so ("as said above" where nothing was said, "asked right before each change", "this list" where there is none, what an error means for the file) | Low | 0 |
+
+**Left as they are, and why:**
+
+| | What happens | Severity | What it would take |
+|---|---|---|---|
+| 16 | Where the index cannot be looked at (a state directory that cannot be entered; on Windows an index that is just being removed), `ws record`, `ws edit` and the hook go on as they do today. * A correction was written and **taken back**: `WS_NO_BACKUP` and `WS_BACKED_UP` would have stopped working where nothing was interrupted, and on Windows it would have done nothing, because the standard library then reads the directory's entry instead | Low | 5, and a decision |
+| 17 | `ws apply -n` is refused too. It is no pure look: it makes backups and may ask. `ws diff`, `ws status` and `ws reconcile --list` go on | Low | 3 to 5, if it is wanted |
+| 18 | On Windows a rename is tried again for up to a second after the last look. What comes to that place within that second is replaced: by a writer without the lock (0.1.19 and older), or an index or registry that a person moves back there from another directory just then. As on `main`. * The plain correction, to ask the last question again before each try, is wrong: where the old name has just gone it would remove the last whole copy, or stop the try that puts it right | Low | About 4, and a test on Windows |
+| 19 | A gap that begins *after* the program has asked whether the registry is there, and ends before it is read again, is not seen by a list or by the lookup of a word | Low | 6 or more |
+| 20 | An index that goes while an editor is open: `ws edit --apply` is mise's own by then and applies, and a conflict that is being resolved is lost, as it is today when the file has changed meanwhile | Low | 4 to 6 for the second |
+| 21 | After a reconcile whose baseline could not be saved the files are written, "done" is said and the status is 0. The warning before it can have an empty reason. As on `main` | Low | 2 |
+| 22 | Beside a good index with an old candidate nothing says that the clean-up is off. It costs space, and old private contents stay longer | Low | 3 to 4 |
+| 23 | The guidance can be printed twice | Low | 3 |
+| 24 | If the system cannot say which file was just made, an empty temporary file stays. It would be shown as "not usable" | Low | 2 to 3, and it could not check whose file it removes |
+| 25 | A kept copy in a directory of the checkout that is a dotfile entry is deployed by the next apply (seen with the real mise), and git shows it. README says to delete it | Low | |
+| 26 | Where the target can never be compared (a link, over 16 MiB), each failed write leaves one more copy. Each message names it | Low | |
+| 27 | Without hard links the Linux command moves nothing, and says so. README has the way out | Low | |
+| 28 | After the content was found right, and before the link or the move, the candidate can be exchanged. The command then fails and says that what is there is not what was looked at, but it is there | Low | |
+| 29 | The warning of a half-finished recovery names the command that put the file back, and does not show it again; and on Windows a target that cannot be read after the move gives PowerShell's own error | Low | |
+
+Two more ways past the refusal were asked about, and are none. `ws edit -n`: the pinned mise knows no such option for `dot edit` and refuses it. The palette's rows that open a file open only a person's own files (`config.local.toml`, `~/.zshrc.local` and the like), never a managed one or its source.
+
+**What the tests did not hold,** by the same readers: that a reader really met the moment in which the name was gone (two tests); that each named shell was there; a candidate that changes *while* the command runs; the standard output of the hook; a merge with a conflict; both variables with `ws reconcile`; and in the draft, the moment while the palette waits for its answer. The draft has tests for the last four.
+
+### The draft of the corrections
+
+| | Lines |
+|---|---|
+| The branch | 385 |
+| With 1 to 6 | 402 |
+| With 1 to 15 | **440** |
+
+| Shown on it (Linux) | Result |
+|---|---|
+| The whole suite | 1,119 passed, none failed. No warning from clippy for Linux or Windows |
+| Its 20 new tests | 18 can be run against the program of the branch: 15 fail there, and 3 hold what is so already. The other two are unit tests of the draft's own code |
+| Deliberate breakages of the corrections alone | 21, each noticed. On the way one of an earlier 16 was not (nothing held that the hook looks *first*), which gave a test; and one was missed by a mistake in the filter of the runner |
+
+The draft is no approval of itself: nothing of it is on the branch. If it is approved, its tests go there first, and then the corrections.
+
+### Not shown
+
+- A replacement that Windows itself lets fail with the old name gone. The failure is put in by a seam; what Windows does by itself is shown only for a file that another program holds.
+- Anything on RHEL, or on a file system in a network.
+- A whole update under Windows, and the deployment of 0.3.1 itself.
+- The draft of the corrections on Windows. It was compiled for it and clippy finds nothing, but none of its tests has run there. The third reader found one that would have failed (the seam that makes a replacement and reports a failure undid it at the second try); that is corrected by reading alone.

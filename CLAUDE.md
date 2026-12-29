@@ -137,7 +137,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   be backed up, the pinned binary missing, not installable, not startable or killed, and on
   Windows `pwsh` not starting (`|| exit /b 3`). `WS_NO_BACKUP=1` is the way past for one run;
   `WS_BACKED_UP=1` skips it: wsa and reconcile set it after backing up themselves (and stopping
-  if they can't).
+  if they can't). Neither is a way past an interrupted baseline index (0.3.1, `store::refuses`,
+  asked before both).
 - The four hook files are the forms the pinned `ws` knows, byte for byte: `tasks/dotfiles-
   snapshot`, `tasks/dotfiles-baseline`, `scripts/ws-dotfiles-snapshot.ps1`, `scripts/ws-dotfiles-
   baseline.ps1` are copies of `crates/ws/src/hooks/` (`check_ws_hooks`), and the two
@@ -654,6 +655,23 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   (`File::try_lock`) while it re-reads, merges, writes and cleans up, never across a prompt. An index
   ws can't use is never overwritten unseen: damaged is kept as `baseline.json.damaged-*` at the
   next save (blob cleanup pauses while one exists), another version or home is read-only.
+- A replacement that failed (0.3.1, `core::fs::replace`, all three `atomic_write*`): the temporary
+  file goes only if the old one is *known* to have survived (same identity and same bytes, opened
+  without following a link); otherwise it is kept and the error names it. It is made exclusively as
+  `.<name>.ws-tmp-<pid>-<16 hex>`, and only what the call itself made is removed, by identity. The
+  registry or the baseline index missing with such a file beside it (0.2.0's `.ws-tmp-<pid>` too)
+  is *interrupted*, never "none yet": writers refuse under their lock, lists warn and end with 0,
+  `ws resume --json` ends with 1, a reader looks again for 1.5 s (`registry::look`) and completion
+  neither says nor waits. A directory that can't be listed is no "there are none". `ws` never
+  chooses, restores or removes a candidate; it reads each with a limit and prints a command
+  (`fs::to_put_back`) that puts exactly that content at exactly that name, over nothing. The tests
+  run that command as printed, in a closed world: change its text only with them.
+- While the baseline index is interrupted nothing changes a managed dotfile, its source, the index or
+  a blob: `store::refuses` has to be asked first *and* right before each change (a session can be older
+  than the interruption). A new command, key, option or palette action that writes one asks it too. Blob cleanup
+  also stops while any candidate index lies beside a good one: another choice may need the blobs.
+- `WS_DEBUG_REPLACE=<refused|gone|killed|late>:<name or path end>` makes one replacement fail, in debug
+  builds only, like every `WS_DEBUG_*`: a release build holds none of these names.
 - A reconcile Plan carries the fingerprints (`core::fs::fingerprint`: sha256 + st_mode, or missing) of
   every file its Item read (live, source; a template's `.tera`, not its variables); `execute`
   refuses if any changed, and backs up the bytes it checked. (`ws apply`'s recheck, above, goes

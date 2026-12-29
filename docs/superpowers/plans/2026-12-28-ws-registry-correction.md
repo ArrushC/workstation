@@ -1,6 +1,6 @@
 # A failed replacement must not lose the last complete copy: scope and acceptance criteria (provisionally `ws` 0.3.1)
 
-**Status: planned, and not begun.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, a ceiling of 220 lines, and the answers in section 6; and added the requirements that are marked *(owner)*. **To implement it needs an approval of its own, after 0.3.0.**
+**Status: on the branch `ws/0.3.1-registry-correction`, as a draft pull request, and not finished. The review found places where section 7 is not kept (C2 through the palette, above all); correcting them needs more lines and one more file than are approved, so the work stopped there. Not merged, not released, not pinned.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, and the answers in section 6; and added the requirements that are marked *(owner)*. On 2026-12-29 the owner approved the implementation up to an open pull request, and decided what section 7 says. **Section 7 goes before sections 1 to 6 where they differ.** What was built, run and found: `../specs/2026-12-22-ws-phase3-evidence.md`, "The correction 0.3.1".
 
 **Why.** `../specs/2026-12-27-ws-registry-gap.md`: if a replacement fails for good after the old name is gone, `ws` deletes the last complete copy, and the next `ws open` begins a registry with one entry and reports success. It is in 0.2.0 and unchanged in 0.3.0. Whether Windows ever leaves that state is not known, and this correction does not claim to explain the gap of 2026-12-24.
 
@@ -138,3 +138,23 @@ Why status 1 and the array as it is: `jq` and the like go on reading the array, 
 | Until then | Unchanged (the owner, 2026-12-28). 0.3.1 does not touch it, and the frozen records stay as they are |
 
 **Then, each with an approval of its own:** the change as a pull request with tests first, an independent reader, the release, the pin. Stage 3.2a's release becomes 0.3.2.
+
+## 7. What the owner decided on 2026-12-29
+
+| | Decision |
+|---|---|
+| **Size** | At most **400** lines of the program, absolutely, for both corrections in one release. (220 before that. A draft outside the repository, which had everything in it, measured 345.) The count comes before each change is applied, on the formatted text, over committed, uncommitted and untracked files. Work stops early if what is left cannot fit |
+| **A1: the lock of the baseline index** | A reader that finds the index gone and a file beside it takes the existing lock and looks again under it. Who holds the lock already does not take it a second time. A lock that cannot be had never turns an uncertain index into an empty one that can be written |
+| **B2: lists** | `ws resume`, `--list`, `ws open --list` and `--names` warn on standard error and end with 0. An interactive `ws open` or `ws resume` refuses before its picker is started. Completion says nothing and never waits |
+| **C2: the baseline index** | While it is interrupted, nothing changes a managed dotfile, its source, the index or the stored contents. What only looks goes on. That holds for the hook before an apply (which stops it, exit 3), the hook after it (exit 0, and it says that nothing was recorded), `ws apply`, `ws reconcile`, `ws record` and `ws edit`. **The state is looked at again right before each change:** a session may have been open before the interruption. Neither `WS_BACKED_UP` nor `WS_NO_BACKUP`, apart or together, is a way past it; anywhere else both do what they did |
+| **`ws update`** | Its pull stays first. Its apply is stopped by the hook, and what has changed before that is documented (README, Troubleshooting) |
+| **Recovery** | At exactly the intended name, over nothing and into nothing, only the content that was looked at, checked afterwards. On Linux in two steps (a second name, then the first one's removal). Stopped between them it is not called complete: `ws` says so, and the same command finishes it |
+| **Stored contents** | None is cleaned up while any candidate index lies beside the index, also beside a good one |
+| **Limits** | 1 MiB for the registry, 16 MiB for the index, 32 candidates, held while reading |
+| **Names** | `.<name>.ws-tmp-<process id>-<16 hexadecimal digits>`, made exclusively. The old form counts as a candidate too |
+| **Files** | `core/fs.rs`, `workspace/{registry,open,select}.rs`, `workspace/resume/{mod,rows,notes}.rs`, `dotfiles/{store,hook,reconcile,apply,session}.rs`, `commands.rs`, `records/{runs,bench}.rs`. (`core/owned.rs` and `workspace/discover.rs` were approved and not needed) |
+| **Existing tests** | Two may change. The unit test of private files in `core/fs.rs` (a leftover with a loose mode is not touched any more). And `creation` in `registry_race_reference.rs`: against the released 0.1.19 it stays what it was; against this build the second first-ever open is refused, the first can finish, and the next open has both entries |
+
+**No normaliser of the frozen records had to change,** against what section 6 expected. In those four cases the existing tests hold the program to an expectation that was decided for it, and not to the Python's text, and none of the four has the temporary name in it. The records, their digests, those tests and T7 are untouched. What did change is the message of a run or benchmark whose record cannot be saved: it names `record.json`, and no longer a temporary file that is gone.
+
+**One thing is not as section 5, point 6, says.** `ws status` is mise's own command and says nothing about the index. `ws baseline status` and `ws reconcile` do.

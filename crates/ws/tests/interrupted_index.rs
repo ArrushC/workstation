@@ -379,8 +379,8 @@ fn e6_what_only_looks_goes_on_and_says_so() {
     for (args, whole) in looks.iter().zip(whole) {
         let ended = place.ws(args, &[]);
         assert_eq!(ended.code, whole.code, "{args:?}: {ended:?}");
-        // (`status` and `diff` are mise's own, and `--backups` does not read the index.)
-        if args[0] == "baseline" || args[0] == "reconcile" && !args.contains(&"--backups") {
+        // (`status` and `diff` are mise's own.)
+        if ["baseline", "reconcile"].contains(&args[0]) {
             says_interrupted(&ended, &left);
         }
         assert!(
@@ -729,7 +729,8 @@ fn session(
 }
 
 /// A session that was open before the interruption: a look when it began is not enough. The index
-/// goes while the picker is up, and whatever is then chosen changes nothing and opens nothing.
+/// goes while the picker is up, and whatever is then chosen changes nothing and opens nothing, and
+/// nothing is backed up for it.
 /// (Without the interruption each of these does act: that is shown first.)
 #[test]
 fn a_session_that_was_open_before_refuses_each_action() {
@@ -747,8 +748,9 @@ fn a_session_that_was_open_before_refuses_each_action() {
         );
         let left = left_for(&place.dotfiles(), INDEX);
         let is_said = left.len() == 1 && ended.err.contains(&left[0].display().to_string());
-        if acts || !is_said {
-            println!("{what}: acted: {acts}; {ended:?}");
+        let is_backed_up = place.dotfiles().join("backups").exists();
+        if acts || !is_said || is_backed_up {
+            println!("{what}: acted: {acts}; backed up: {is_backed_up}; {ended:?}");
             wrong.push(what);
         }
     }
@@ -853,11 +855,8 @@ fn a_store_opened_before_saves_nothing() {
     );
 }
 
-/// While another process holds the lock, an index that is not there is no "none yet".
-#[test]
-fn without_the_lock_an_uncertain_index_is_not_an_empty_one() {
-    let place = agreed("locked");
-    place.interrupt();
+/// The store's lock, as another process holds it: until it is dropped.
+fn held(place: &Place) -> std::fs::File {
     let lock = std::fs::File::options()
         .read(true)
         .write(true)
@@ -866,6 +865,42 @@ fn without_the_lock_an_uncertain_index_is_not_an_empty_one() {
         .open(place.dotfiles().join("baseline.lock"))
         .unwrap();
     lock.lock().unwrap();
+    lock
+}
+
+/// The file beside the index goes while the lock is waited for in vain (whoever holds it may be at
+/// just that): nobody can say then that there was never an index, so it is not begun.
+#[test]
+fn one_that_goes_while_the_lock_is_waited_for_is_no_none_yet() {
+    let place = agreed("locked-gone");
+    let left = place.interrupt();
+    let lock = held(&place);
+    let (dir, home) = (place.dotfiles(), place.home());
+    let wait = Duration::from_secs(2);
+    let mut store = std::thread::scope(|scope| {
+        let opening = scope.spawn(|| Store::open_waiting(&dir, &home, wait));
+        std::thread::sleep(wait / 2);
+        std::fs::remove_file(&left).unwrap();
+        opening.join().unwrap()
+    });
+    assert!(
+        matches!(store.state(), IndexState::Unreadable(_)),
+        "{:?}",
+        store.state()
+    );
+    assert!(store.read_only());
+    assert!(!store.record(".later", b"later\n", "~/.later", "test"));
+    drop(lock);
+    store.save();
+    assert!(!place.index().exists());
+}
+
+/// While another process holds the lock, an index that is not there is no "none yet".
+#[test]
+fn without_the_lock_an_uncertain_index_is_not_an_empty_one() {
+    let place = agreed("locked");
+    place.interrupt();
+    let lock = held(&place);
     let mut store = Store::open_waiting(&place.dotfiles(), &place.home(), WAIT);
     assert!(store.read_only(), "it can be written: {:?}", store.state());
     assert!(!store.record(".later", b"later\n", "~/.later", "test"));
