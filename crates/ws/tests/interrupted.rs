@@ -311,14 +311,18 @@ fn e5_the_next_open_refuses_and_the_recovery_works() {
             assert!(ended.err.contains("whole, 4 entries"), "{ended:?}");
 
             let line = the_command(&ended.err, kept).expect("a command to put it back");
-            let recovered = recover(&shells()[0], &line, &place.world.root);
+            let before = what_is(kept);
+            let recovered = recover(&shells()[0], &line, &place.world.root, &place.state);
             assert!(recovered.ok(), "{line}: {recovered:?}");
-            assert!(!kept.exists(), "the old name is still there");
+            assert_eq!(what_is(kept), before, "what was kept is not as it was");
             let ended = place.open("epsilon", &[]);
             assert!(ended.ok() && ended.err.is_empty(), "{ended:?}");
             let all = ["alpha", "beta", "delta", "epsilon", "gamma"];
             assert_eq!(place.entries(&place.registry()), all);
-            assert_eq!(left_for(&place.state, REGISTRY), Vec::<PathBuf>::new());
+            assert_eq!(
+                &left_for(&place.state, REGISTRY)[..],
+                std::slice::from_ref(kept)
+            );
         },
     );
 }
@@ -414,7 +418,8 @@ fn what_would_change_the_registry_refuses() {
             let ended = place.ws(args, person);
             assert_eq!(ended.code, Some(1), "{ended:?}");
             assert!(!ended.out.contains("cd "), "{ended:?}");
-            assert!(ended.err.contains("nothing was"), "{ended:?}");
+            let said = ended.err.to_lowercase();
+            assert!(said.contains("nothing was"), "{ended:?}");
             for kept in left_for(&place.state, REGISTRY) {
                 says_interrupted(&ended, &kept);
             }
@@ -641,11 +646,11 @@ fn a_directory_that_cannot_be_listed_is_not_an_empty_one() {
     assert!(!place.registry().exists());
 }
 
-/// Beside a registry that is there such a directory hides whether it has a second name: the lists are
-/// whole, and that is said.
+/// Beside a registry that is there it does not matter what else such a directory holds: the lists are
+/// whole, and nothing is said.
 #[cfg(unix)]
 #[test]
-fn a_directory_that_cannot_be_listed_hides_a_second_name() {
+fn a_directory_that_cannot_be_listed_is_no_matter_beside_a_registry() {
     use std::os::unix::fs::PermissionsExt;
     let place = place("closed-whole");
     if left::reads_anything(&place.world.root) {
@@ -656,9 +661,7 @@ fn a_directory_that_cannot_be_listed_hides_a_second_name() {
     mode(0o300).unwrap();
     let list = place.ws(&["resume", "--list"], &[]);
     mode(0o700).unwrap();
-    assert_eq!(list.code, Some(0), "{list:?}");
-    assert!(list.err.contains("cannot be told"), "{list:?}");
-    assert!(!list.err.contains("incomplete"), "{list:?}");
+    assert_eq!((list.code, list.err.as_str()), (Some(0), ""), "{list:?}");
 }
 
 /// Listed, and gone when it is opened (a clean-up that was itself interrupted): Windows keeps the
@@ -666,29 +669,9 @@ fn a_directory_that_cannot_be_listed_hides_a_second_name() {
 #[cfg(windows)]
 #[test]
 fn one_that_is_being_removed_is_no_absence() {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
-    };
     let place = place("removed");
     let at = place.candidate("77", &["alpha"]);
-    let held = {
-        use std::os::windows::fs::OpenOptionsExt;
-        const DELETE: u32 = 0x0001_0000;
-        let mut options = std::fs::OpenOptions::new();
-        options.access_mode(DELETE).share_mode(7).open(&at).unwrap()
-    };
-    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
-    // SAFETY: an open handle, and a structure of the size that is given.
-    let marked = unsafe {
-        SetFileInformationByHandle(
-            held.as_raw_handle(),
-            FileDispositionInfo,
-            std::ptr::from_ref(&info).cast(),
-            size_of::<FILE_DISPOSITION_INFO>() as u32,
-        )
-    };
-    assert_ne!(marked, 0, "{}", std::io::Error::last_os_error());
+    let held = left::being_removed(&at);
     let ended = place.open("beta", &[]);
     drop(held);
     assert_eq!(ended.code, Some(1), "it began a new registry: {ended:?}");
@@ -719,12 +702,16 @@ fn of_several_the_person_chooses() {
             .each_ref()
             .map(|file| the_command(&ended.err, file).unwrap());
         let before: Vec<String> = left.iter().map(|file| what_is(file)).collect();
-        let recovered = recover(&shells()[0], &lines[*choice], &place.world.root);
+        let recovered = recover(
+            &shells()[0],
+            &lines[*choice],
+            &place.world.root,
+            &place.state,
+        );
         assert!(recovered.ok(), "{recovered:?}");
-        // The others are as they were, and mean nothing beside a registry that is there.
-        for (n, file) in left.iter().enumerate() {
-            let now = what_is(file);
-            assert_eq!(now, if n == *choice { "nothing" } else { &before[n] });
+        // All of them are as they were, and mean nothing beside a registry that is there.
+        for (file, before) in left.iter().zip(&before) {
+            assert_eq!(&what_is(file), before);
         }
         let ended = place.open("epsilon", &[]);
         assert!(ended.ok() && ended.err.is_empty(), "{ended:?}");
@@ -733,7 +720,12 @@ fn of_several_the_person_chooses() {
         names.sort();
         assert_eq!(place.entries(&place.registry()), names);
         // And another choice, made after all, does not write over it.
-        let second = recover(&shells()[0], &lines[(choice + 1) % 3], &place.world.root);
+        let second = recover(
+            &shells()[0],
+            &lines[(choice + 1) % 3],
+            &place.world.root,
+            &place.state,
+        );
         assert!(!second.ok(), "{second:?}");
         assert_eq!(place.entries(&place.registry()), names);
     });
@@ -863,24 +855,31 @@ fn the_recovery_puts_it_at_its_place_or_changes_nothing() {
                 return;
             }
             let before = all_of(&place.state);
-            let identity = ws::core::owned::identity(&from);
-            let ended = recover(shell, &line, &place.world.root);
+            let ended = recover(shell, &line, &place.world.root, &place.state);
             assert_eq!(ended.ok(), *works, "{ended:?}");
+            let mut now = all_of(&place.state);
             if *works {
-                assert_eq!(left_for(&place.state, REGISTRY), Vec::<PathBuf>::new());
-                let there = ws::core::owned::identity(&place.registry());
-                assert_eq!(there.unwrap(), identity.unwrap(), "it is another file");
                 assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
+                // (A file of its own, for its owner alone; and what was kept is as it was.)
+                let same = |path: &Path| ws::core::owned::identity(path).unwrap();
+                assert_ne!(same(&from), same(&place.registry()));
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let meta = place.registry().metadata().unwrap();
+                    assert_eq!((meta.mode() & 0o7777, meta.nlink()), (0o600, 1));
+                }
+                assert!(now.remove(&place.registry()).is_some());
             } else {
                 assert_ne!(ended.err, "", "it does not say why");
-                assert_eq!(all_of(&place.state), before, "{ended:?}");
             }
+            assert_eq!(now, before, "{ended:?}");
         });
     }
 }
 
-/// A move that Windows refuses: another program holds the kept file open. Nothing is changed, it is
-/// said, and the same command works once that program has let go.
+/// A file that Windows does not let anyone read: another program holds it open for itself. Nothing is
+/// changed, it is said, and the same command works once that program has let go.
 #[cfg(windows)]
 #[test]
 fn a_recovery_that_the_system_refuses_changes_nothing() {
@@ -895,186 +894,145 @@ fn a_recovery_that_the_system_refuses_changes_nothing() {
             let line = the_command(&ended.err, &from).expect("a command to put it back");
             let before = all_of(&place.state);
             let mut options = std::fs::OpenOptions::new();
-            let held = options.read(true).share_mode(0x1).open(&from).unwrap();
-            let ended = recover(shell, &line, &place.world.root);
+            let held = options.read(true).share_mode(0).open(&from).unwrap();
+            let ended = recover(shell, &line, &place.world.root, &place.state);
             assert!(!ended.ok() && !ended.err.is_empty(), "{ended:?}");
             drop(held);
             assert_eq!(all_of(&place.state), before);
-            assert!(recover(shell, &line, &place.world.root).ok());
+            assert!(recover(shell, &line, &place.world.root, &place.state).ok());
             assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
         },
     );
 }
 
-// --- a recovery that stopped halfway (Linux: two names of one file) -------------------------------
+// --- a recovery that is stopped, or that something else gets into -------------------------------
 
-/// A program named `name` in a directory of its own, which does `body`: it comes before the
-/// system's when a recovery is run.
-#[cfg(unix)]
-fn instead(place: &Place, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = place.world.root.join("instead");
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    dir
+/// One that is ended right before it has put the registry back has changed nothing that matters: what was
+/// kept is as it was, the copy it had made is another one of those, and the same line works.
+#[test]
+fn a_recovery_that_is_ended_halfway_loses_nothing() {
+    let place = place("halfway");
+    let from = place.candidate("77", &["alpha", "beta"]);
+    let line = the_command(&place.open("gamma", &[]).err, &from).unwrap();
+    let before = what_is(&from);
+    let mut command = left::as_a_person_would(&shells()[0], &line, &place.world.root, &place.state);
+    command.env("WS_DEBUG_REPLACE", format!("killed:{REGISTRY}"));
+    let ended = left::start(command, "").finish();
+    assert!(!ended.ok() && !place.registry().exists(), "{ended:?}");
+    assert_eq!(what_is(&from), before);
+    let left = left_for(&place.state, REGISTRY);
+    assert_eq!(left.len(), 2, "{ended:?}");
+    for file in &left {
+        assert_eq!(place.entries(file), ["alpha", "beta"]);
+    }
+    let said = place.open("gamma", &[]);
+    assert_eq!(said.err.matches(&line).count(), 2, "{said:?}");
+    let ended = recover(&shells()[0], &line, &place.world.root, &place.state);
+    assert!(ended.ok(), "{ended:?}");
+    assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
+    assert_eq!(left_for(&place.state, REGISTRY), left);
+    let ended = place.open("gamma", &[]);
+    assert!(ended.ok() && ended.err.is_empty(), "{ended:?}");
 }
 
-/// How the recovery stops between giving the registry its name and taking the old one away.
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug)]
-enum Stops {
-    /// The old name cannot be removed, now or later.
-    CannotRemove,
-    /// The shell is ended while it waits for the removal.
-    IsEnded,
+/// Finding 28, for the registry: two whole ones, and another program that has the second one put back.
+#[test]
+fn another_registry_is_not_put_back_for_the_one_that_was_chosen() {
+    let theirs = place("theirs").document(&["gamma", "delta"]);
+    left::another_whole_one_is_not_put_back(theirs.as_bytes(), |case| {
+        let place = place(&format!("another-{case}"));
+        // (Of one world each: the same projects, so that the other one is whole in every one of them.)
+        let kept = place.candidate("77", &["alpha", "beta"]);
+        let line = the_command(&place.open("epsilon", &[]).err, &kept).unwrap();
+        let (at, root) = (place.registry(), place.world.root.clone());
+        (place, at, kept, line, root)
+    });
 }
 
-#[cfg(unix)]
-fn halfway(place: &Place, line: &str, stops: Stops) {
-    let shell = &shells()[0];
-    match stops {
-        Stops::CannotRemove => {
-            let first = instead(place, "rm", "echo \"rm: it cannot be removed\" >&2\nexit 1");
-            let command = left::as_a_person_would(shell, line, &place.world.root, Some(&first));
-            let ended = left::start(command, "").finish();
-            assert!(!ended.ok(), "it reports success: {ended:?}");
-            assert!(ended.err.contains("cannot be removed"), "{ended:?}");
-        }
-        Stops::IsEnded => {
-            // (The stand-in says that it was started, and ends by itself without removing.)
-            let first = instead(place, "rm", ": >\"$HOME/asked\"\nsleep 1\nexit 1");
-            let command = left::as_a_person_would(shell, line, &place.world.root, Some(&first));
-            let mut running = left::start(command, "");
-            let asked = place.world.root.join("asked");
-            while !asked.exists() {
-                assert!(
-                    running.child.try_wait().unwrap().is_none(),
-                    "it ended before"
-                );
-                std::thread::sleep(Duration::from_millis(1));
+#[test]
+fn of_two_registries_put_back_at_once_one_is() {
+    let place = place("at-once");
+    let (one, two) = (
+        place.candidate("77", &["alpha", "beta"]),
+        place.candidate("78", &["gamma"]),
+    );
+    let said = place.open("epsilon", &[]).err;
+    let lines = [&one, &two].map(|file| the_command(&said, file).unwrap());
+    left::only_one_of_two_is_put_back(
+        &place.registry(),
+        [&one, &two],
+        [&lines[0], &lines[1]],
+        &place.world.root,
+        &place.state,
+    );
+}
+
+/// What other `ws` do in the same moment: each open either refuses, because it came before, or records its
+/// project beside everything that was put back. The recovery works whatever they do: none of them begins a
+/// registry, and each has the lock for a moment only.
+#[test]
+fn a_recovery_among_other_ws_at_work() {
+    for round in 0..4 {
+        let place = place(&format!("at-work-{round}"));
+        let from = place.candidate("77", &["alpha", "beta"]);
+        let line = the_command(&place.open("gamma", &[]).err, &from).unwrap();
+        let (shell, root) = (&shells()[0], &place.world.root);
+        let opens = |names: &[&'static str]| -> Vec<(&'static str, left::Running)> {
+            let open = |name: &&'static str| {
+                (
+                    *name,
+                    place.start(&["open", "--cd", "--", &place.project(name)], &[]),
+                )
+            };
+            names.iter().map(open).collect()
+        };
+        let mut running = opens(&["gamma", "delta"]);
+        let recovery = left::start(
+            left::as_a_person_would(shell, &line, root, &place.state),
+            "",
+        );
+        running.extend(opens(&["epsilon"]));
+        let recovery = recovery.finish();
+        assert!(recovery.ok(), "{recovery:?}");
+        let mut all = vec!["alpha", "beta"];
+        for (name, open) in running {
+            let ended = open.finish();
+            let is_refused = ended.err.contains("of the workspace registry");
+            assert!(ended.ok() || is_refused, "{name}: {ended:?}");
+            if ended.ok() {
+                all.push(name);
             }
-            running.child.kill().unwrap();
-            assert_eq!(running.finish().code, None, "it was not ended");
         }
+        all.sort();
+        assert_eq!(place.entries(&place.registry()), all);
     }
 }
 
-/// Between the two steps the registry is whole and at its place, but the old name is still a second
-/// name of the same file. Until it is gone, `ws` does not pass that over in silence; the same
-/// command, run again, finishes it.
-#[cfg(unix)]
-#[test]
-fn a_recovery_that_stopped_halfway_is_said_and_can_be_finished() {
-    let ways = [Stops::CannotRemove, Stops::IsEnded];
-    each(
-        &ways,
-        |way| format!("{way:?}"),
-        |way| {
-            let place = place(&format!("halfway-{way:?}"));
-            let from = place.candidate("77", &["alpha", "beta"]);
-            let line = the_command(&place.open("gamma", &[]).err, &from).unwrap();
-            halfway(&place, &line, *way);
-            let same = |a: &Path, b: &Path| {
-                ws::core::owned::identity(a).unwrap() == ws::core::owned::identity(b).unwrap()
-            };
-            assert!(
-                same(&from, &place.registry()),
-                "they are two names of one file"
-            );
-            let before = all_of(&place.state);
-            for args in [
-                &["resume", "--list"][..],
-                &["resume", "--json"],
-                &["open", "--list"],
-            ] {
-                let ended = place.ws(args, &[]);
-                assert_eq!(ended.code, Some(0), "every entry is there: {ended:?}");
-                assert!(
-                    ended.err.contains("second name"),
-                    "it is not said: {ended:?}"
-                );
-                says_interrupted(&ended, &from);
-            }
-            assert_eq!(all_of(&place.state), before);
-            let again = recover(&shells()[0], &line, &place.world.root);
-            assert!(again.ok(), "{again:?}");
-            assert_eq!(what_is(&from), "nothing");
-            assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
-            let ended = place.ws(&["resume", "--list"], &[]);
-            assert_eq!((ended.code, ended.err.as_str()), (Some(0), ""), "{ended:?}");
-        },
-    );
-}
-
-/// Why that matters. An older `ws` that is given the old process id again opens that name to write
-/// and empties it first: before 0.3.1 `create`, `truncate` and then the rename. With a second name
-/// of the registry there it empties the registry. After a whole recovery it does not, and neither
-/// once 0.3.1 has written the registry anew.
-#[cfg(unix)]
-#[test]
-fn an_older_writer_that_takes_the_old_name_again() {
-    let first_step = |name: &Path| {
-        let mut options = std::fs::OpenOptions::new();
-        options
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(name)
-            .unwrap()
-    };
-    let recovered = |case: &str, whole: bool| {
-        let place = place(case);
-        let from = place.candidate("77", &["alpha", "beta"]);
-        let line = the_command(&place.open("gamma", &[]).err, &from).unwrap();
-        if whole {
-            assert!(recover(&shells()[0], &line, &place.world.root).ok());
-        } else {
-            halfway(&place, &line, Stops::CannotRemove);
-        }
-        (place, from)
-    };
-    // The danger, as it is: the registry is empty.
-    let (place, from) = recovered("older-half", false);
-    drop(first_step(&from));
-    assert_eq!(std::fs::read(place.registry()).unwrap(), b"");
-    // After a whole recovery.
-    let (place, from) = recovered("older-whole", true);
-    drop(first_step(&from));
-    assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
-    // After half a one, and then an open: the registry is a file of its own again.
-    let (place, from) = recovered("older-opened", false);
-    assert!(place.open("gamma", &[]).ok());
-    drop(first_step(&from));
-    assert_eq!(place.entries(&place.registry()), ["alpha", "beta", "gamma"]);
-}
-
-/// The same with a real older `ws` (the released 0.1.19, where `WS_RACE_REFERENCE_BIN` names it),
-/// which is started with exactly the process id that the kept file's name has: a shell makes the
-/// name with its own id and then becomes that `ws`. It ends well here (it looks again before its
-/// rename, sees that the registry has changed, by itself, and starts anew), but only after it has
-/// emptied the registry and written into it.
+/// An older `ws` that is given the old process id again opens that name to write and empties it first.
+/// A real one (the released 0.1.19, where `WS_RACE_REFERENCE_BIN` names it) is started with exactly the
+/// process id that the kept file's name has: a shell makes the name with its own id and then becomes that
+/// `ws`. What it empties is the kept file, which is another one than the registry.
 #[cfg(unix)]
 #[test]
 fn a_released_older_ws_with_the_same_process_id() {
     let Some(older) = std::env::var_os("WS_RACE_REFERENCE_BIN").map(PathBuf::from) else {
         println!(
-            "no released older ws is named (WS_RACE_REFERENCE_BIN): the test before this one stands for it"
+            "no released older ws is named (WS_RACE_REFERENCE_BIN): that a registry that was put back is \
+             another file than the kept one is shown by the_recovery_puts_it_at_its_place_or_changes_nothing"
         );
         return;
     };
-    for whole in [true, false] {
-        let place = place(&format!("older-released-{whole}"));
+    for is_kept in [false, true] {
+        let place = place(&format!("older-released-{is_kept}"));
         std::fs::write(place.registry(), place.document(&["alpha", "beta"])).unwrap();
         let project = place.project("gamma");
         let ws = place.command(&older, &["open", "--cd", "--", &project], &[]);
         // (The very command, with a shell before it that keeps its process id.)
         let mut command = std::process::Command::new("/usr/bin/sh");
-        let made = if whole {
-            ":"
+        let made = if is_kept {
+            "cp -- \"$1\" \"$2$$\""
         } else {
-            "ln -T -- \"$1\" \"$2$$\""
+            ":"
         };
         let script = format!("{made}; shift 2; exec \"$@\"");
         command.args(["-c", &script, "sh"]);
@@ -1088,8 +1046,8 @@ fn a_released_older_ws_with_the_same_process_id() {
                 None => command.env_remove(name),
             };
         }
-        // (`ln` alone is the machine's, by the shell's own path; the `ws` gets the world's.)
-        std::os::unix::fs::symlink("/usr/bin/ln", place.world.root.join("bin/ln")).unwrap();
+        // (`cp` alone is the machine's, by the shell's own path; the `ws` gets the world's.)
+        std::os::unix::fs::symlink("/usr/bin/cp", place.world.root.join("bin/cp")).unwrap();
         // (Held open: what became of that very file, whatever has its name afterwards.)
         let before = place.document(&["alpha", "beta"]);
         let mut held = std::fs::File::open(place.registry()).unwrap();
@@ -1098,20 +1056,8 @@ fn a_released_older_ws_with_the_same_process_id() {
         assert_eq!(place.entries(&place.registry()), ["alpha", "beta", "gamma"]);
         let mut now = String::new();
         std::io::Read::read_to_string(&mut held, &mut now).unwrap();
-        println!(
-            "a released older ws, the old name {}: the registry's own file {}",
-            if whole {
-                "gone"
-            } else {
-                "a second name of the registry"
-            },
-            if now == before {
-                "was not written into"
-            } else {
-                "was emptied and written into, with nothing to fall back on had it been stopped then"
-            },
-        );
-        assert_eq!(now == before, whole, "{now}");
+        assert_eq!(now, before, "the registry's own file was written into");
+        assert_eq!(left_for(&place.state, REGISTRY), Vec::<PathBuf>::new());
     }
 }
 
@@ -1236,4 +1182,411 @@ fn the_registry_is_written_as_before() {
         .document(&["alpha"])
         .replace("2026-01-01T00:00:00+00:00", opened);
     assert_eq!(text, as_before);
+}
+
+// --- what the review of 0.3.1 found -----------------------------------------------------------------
+
+/// A word that names nothing without the registry's entries: that they are missing is said, and not
+/// only that no project matches.
+#[test]
+fn a_word_that_only_the_registry_knows_is_not_simply_unknown() {
+    let place = place("only-there");
+    // (Not below a directory that is looked through for projects.)
+    place.world.project("elsewhere/omega-9");
+    let omega = place.world.root.join("elsewhere").join("omega-9");
+    let open = |word: &str, more: &[(&str, &str)]| place.ws(&["open", "--cd", "--", word], more);
+    let ended = open(omega.to_str().unwrap(), &[]);
+    assert!(ended.ok(), "{ended:?}");
+    let ended = open("omega-9", &[]);
+    assert!(ended.ok(), "the registry does not name it: {ended:?}");
+    let left = place.state.join(format!(".{REGISTRY}.ws-tmp-77"));
+    std::fs::rename(place.registry(), &left).unwrap();
+    let ended = open("omega-9", &[]);
+    assert_eq!(ended.code, Some(1), "{ended:?}");
+    says_interrupted(&ended, &left);
+    // (Nor for a note.)
+    let ended = place.ws(&["resume", "--note", "a note", "--", "omega-9"], &[]);
+    assert!(
+        !ended.ok() && !place.state.join("notes").exists(),
+        "{ended:?}"
+    );
+    says_interrupted(&ended, &left);
+}
+
+/// The registry goes right after it was looked at, while zoxide is asked for its directories, and is
+/// back before anything is recorded: the word is still looked up with what the one look found.
+#[test]
+fn a_registry_that_goes_while_a_word_is_looked_up_names_no_other_project() {
+    let mut wrong = Vec::new();
+    for args in [
+        &["open", "--cd", "--", "omega"][..],
+        &["resume", "--note", "a note", "--", "omega"],
+    ] {
+        let place = place(&format!("goes-{}", args[0]));
+        place.world.project("elsewhere/omega");
+        place.world.project("home/projects/omega-two");
+        place.world.stand_in("zoxide");
+        let omega = place.world.root.join("elsewhere").join("omega");
+        let ended = place.ws(&["open", "--cd", "--", omega.to_str().unwrap()], &[]);
+        assert!(ended.ok(), "{ended:?}");
+        place.world.write("fake/zoxide.hold", "20");
+        let mut running = place.start(args, &[]);
+        let ready = place.world.root.join("work").join("zoxide.ready");
+        while !ready.exists() {
+            let ended = running.child.try_wait().unwrap();
+            assert!(ended.is_none(), "zoxide was not asked");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // (Nothing is recorded before it is back: this has the lock until then.)
+        let lock = std::fs::File::open(place.state.join("workspaces.lock")).unwrap();
+        lock.lock().unwrap();
+        let away = place.world.root.join("away.json");
+        std::fs::rename(place.registry(), &away).unwrap();
+        place.world.write("work/stop", "");
+        std::thread::sleep(Duration::from_millis(700));
+        std::fs::rename(&away, place.registry()).unwrap();
+        drop(lock);
+        let ended = running.finish();
+        let entries = place.entries(&place.registry());
+        if !ended.ok() || entries != ["omega"] || ended.out.contains("omega-two") {
+            println!("{args:?}: {entries:?}: {ended:?}");
+            wrong.push(args[0]);
+        }
+    }
+    assert!(wrong.is_empty(), "these took another project: {wrong:?}");
+}
+
+/// Nor is it taken for another project's: the registry is put back right after it was found to be
+/// interrupted, when the word was looked up without it.
+#[test]
+fn a_word_that_only_the_registry_knows_is_not_taken_for_another() {
+    for args in [
+        &["open", "--cd", "--", "omega"][..],
+        &["resume", "--note", "a note", "--", "omega"],
+    ] {
+        let place = place(&format!("another-{}", args[0]));
+        place.world.project("elsewhere/omega");
+        place.world.project("home/projects/omega-two");
+        let omega = place.world.root.join("elsewhere").join("omega");
+        let ended = place.ws(&["open", "--cd", "--", omega.to_str().unwrap()], &[]);
+        assert!(ended.ok(), "{ended:?}");
+        let before = std::fs::read(place.registry()).unwrap();
+        let left = place.state.join(format!(".{REGISTRY}.ws-tmp-77"));
+        std::fs::rename(place.registry(), &left).unwrap();
+        // (Once zoxide was asked it reads the registry, and then waits for it a second time. One that
+        // refuses at once does not ask.)
+        let asked = place.world.root.join("fake/zoxide.calls");
+        std::fs::remove_file(&asked).unwrap();
+        let mut running = place.start(args, &[]);
+        while !asked.exists() && matches!(running.child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::rename(&left, place.registry()).unwrap();
+        let ended = running.finish();
+        assert!(!ended.ok(), "{args:?}: {ended:?}");
+        assert!(ended.err.contains("is incomplete"), "{args:?}: {ended:?}");
+        assert_eq!(std::fs::read(place.registry()).unwrap(), before, "{args:?}");
+        assert!(!place.state.join("notes").exists(), "{args:?}: {ended:?}");
+    }
+}
+
+/// A list of nothing at all is as incomplete as any other.
+#[test]
+fn an_empty_list_says_that_it_is_incomplete() {
+    let place = place("empty");
+    std::fs::remove_dir_all(place.world.root.join("home").join("projects")).unwrap();
+    let left = place.candidate("77", &["alpha"]);
+    let ended = place.ws(&["open"], &[]);
+    assert_eq!(ended.code, Some(0), "{ended:?}");
+    assert!(ended.out.contains("no projects found"), "{ended:?}");
+    says_interrupted(&ended, &left);
+    // With a person at it, it is refused as every other open is then.
+    place.world.person(&[], "");
+    let ended = place.ws(&["open"], &[]);
+    assert_eq!(ended.code, Some(1), "{ended:?}");
+    says_interrupted(&ended, &left);
+}
+
+/// A note whose replacement failed and whose new text was kept was written: that is not denied.
+#[test]
+fn a_note_that_was_kept_is_not_said_to_be_unwritten() {
+    let place = place("note-kept");
+    let alpha = place.project("alpha");
+    let note = |text: &str, more: &[(&str, &str)]| {
+        place.ws(&["resume", "--note", text, "--", &alpha], more)
+    };
+    assert!(note("the first one", &[]).ok());
+    let notes = place.state.join("notes");
+    let file = std::fs::read_dir(&notes).unwrap().next().unwrap().unwrap();
+    let name = file.file_name().into_string().unwrap();
+    let ended = note(
+        "refused",
+        &[("WS_DEBUG_REPLACE", &format!("refused:{name}"))],
+    );
+    assert!(ended.err.contains("Nothing was"), "{ended:?}");
+    let ended = note("kept", &[("WS_DEBUG_REPLACE", &format!("gone:{name}"))]);
+    assert_eq!(left_for(&notes, &name).len(), 1, "{ended:?}");
+    assert!(!ended.err.contains("Nothing was written"), "{ended:?}");
+}
+
+/// A project that only the registry knows, and another one whose name begins alike and is found without
+/// it: `omega` is the first one's whole name, and a part of the second one's.
+fn two_that_begin_alike(case: &str) -> (Place, PathBuf) {
+    let place = place(case);
+    place.world.project("elsewhere/omega");
+    place.world.project("home/projects/omega-two");
+    let omega = place.world.root.join("elsewhere").join("omega");
+    let ended = place.ws(&["open", "--cd", "--", omega.to_str().unwrap()], &[]);
+    assert!(ended.ok(), "{ended:?}");
+    (place, omega)
+}
+
+/// Every way to name a project by a word.
+const BY_A_WORD: [&[&str]; 4] = [
+    &["open", "--cd", "--", "omega"],
+    &["open", "--", "omega"],
+    &["resume", "--cd", "--", "omega"],
+    &["resume", "--note", "a note", "--", "omega"],
+];
+
+/// The registry is there and cannot be read just now (another program holds it, or a mode): which project
+/// an exact name is of cannot be told, so none is taken.
+#[test]
+fn a_word_is_not_taken_for_another_while_the_registry_cannot_be_read() {
+    for (n, args) in BY_A_WORD.into_iter().enumerate() {
+        let (place, _) = two_that_begin_alike(&format!("closed-{n}"));
+        let before = std::fs::read(place.registry()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if left::reads_anything(&place.world.root) {
+                return;
+            }
+            let mode = std::fs::Permissions::from_mode;
+            std::fs::set_permissions(place.registry(), mode(0o000)).unwrap();
+        }
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut options = std::fs::OpenOptions::new();
+            options
+                .read(true)
+                .share_mode(0)
+                .open(place.registry())
+                .unwrap()
+        };
+        let ended = place.ws(args, &[]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode;
+            std::fs::set_permissions(place.registry(), mode(0o600)).unwrap();
+        }
+        #[cfg(windows)]
+        drop(held);
+        assert!(!ended.ok(), "{args:?}: {ended:?}");
+        assert!(!ended.out.contains("omega-two"), "{args:?}: {ended:?}");
+        assert!(ended.err.contains("cannot be read"), "{args:?}: {ended:?}");
+        assert_eq!(std::fs::read(place.registry()).unwrap(), before);
+        assert!(!place.state.join("notes").exists(), "{args:?}: {ended:?}");
+    }
+}
+
+/// The state directory is a link, and what it leads to is away while a word is looked up, and there again right
+/// after it: nothing says that a registry was there, and none is made; and no other project is taken.
+#[test]
+fn a_word_is_not_taken_for_another_while_the_state_directory_is_away() {
+    for (n, args) in BY_A_WORD.into_iter().enumerate() {
+        let (place, _) = two_that_begin_alike(&format!("away-{n}"));
+        let before = std::fs::read(place.registry()).unwrap();
+        let real = place.world.root.join("real-state");
+        let away = place.world.root.join("away");
+        std::fs::rename(&place.state, &real).unwrap();
+        left::link_to_directory(&place.state, &real);
+        assert_eq!(std::fs::read(place.registry()).unwrap(), before);
+        std::fs::rename(&real, &away).unwrap();
+        let asked = place.world.root.join("fake/zoxide.calls");
+        std::fs::remove_file(&asked).unwrap();
+        let mut running = place.start(args, &[]);
+        while !asked.exists() && matches!(running.child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::fs::rename(&away, &real).unwrap();
+        let ended = running.finish();
+        assert!(!ended.ok(), "{args:?}: {ended:?}");
+        assert!(!ended.out.contains("omega-two"), "{args:?}: {ended:?}");
+        assert!(
+            ended.err.contains("leads nowhere that can be used"),
+            "{args:?}: {ended:?}"
+        );
+        assert_eq!(std::fs::read(place.registry()).unwrap(), before);
+        assert!(!place.state.join("notes").exists(), "{args:?}: {ended:?}");
+    }
+}
+
+/// The registry itself is a link, and what it leads to is away: that is no registry without entries.
+#[cfg(unix)]
+#[test]
+fn a_word_is_not_taken_for_another_while_a_linked_registry_is_away() {
+    for (n, args) in BY_A_WORD.into_iter().enumerate() {
+        let (place, _) = two_that_begin_alike(&format!("linked-{n}"));
+        std::fs::remove_file(place.registry()).unwrap();
+        std::os::unix::fs::symlink(place.world.root.join("away.json"), place.registry()).unwrap();
+        let ended = place.ws(args, &[]);
+        assert!(!ended.ok(), "{args:?}: {ended:?}");
+        assert!(ended.err.contains("is incomplete"), "{args:?}: {ended:?}");
+        assert!(!ended.out.contains("omega-two"), "{args:?}: {ended:?}");
+    }
+    // A list says it, and goes on.
+    let (place, _) = two_that_begin_alike("linked-list");
+    std::fs::remove_file(place.registry()).unwrap();
+    std::os::unix::fs::symlink(place.world.root.join("away.json"), place.registry()).unwrap();
+    let ended = place.ws(&["open", "--list"], &[]);
+    assert!(ended.ok(), "{ended:?}");
+    assert!(ended.err.contains("is incomplete"), "{ended:?}");
+}
+
+/// What the registry has become between the look that a word was looked up with and the moment when it is
+/// written: the project is the one that was meant, or nothing is done. Its other entries stay.
+#[test]
+fn a_registry_that_changes_after_a_word_was_looked_up() {
+    // (What it is then: as `omega` was recorded, for another directory; without it; interrupted.)
+    for (what, works) in [
+        ("another's", false),
+        ("without it", true),
+        ("interrupted", false),
+    ] {
+        for (n, args) in BY_A_WORD.into_iter().enumerate() {
+            // (It would start a session, for which this world has no program: it is said, and that is all.)
+            if args[1] == "--" {
+                continue;
+            }
+            let (place, omega) = two_that_begin_alike(&format!("changes-{}-{n}", what.len()));
+            place.world.stand_in("zoxide");
+            let whole = std::fs::read_to_string(place.registry()).unwrap();
+            place.world.write("fake/zoxide.hold", "20");
+            let mut running = place.start(args, &[]);
+            let ready = place.world.root.join("work").join("zoxide.ready");
+            while !ready.exists() {
+                assert!(
+                    running.child.try_wait().unwrap().is_none(),
+                    "zoxide was not asked"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            // (The word is looked up with what was read before. Nothing is written while this has the lock.)
+            let lock = std::fs::File::open(place.state.join("workspaces.lock")).unwrap();
+            lock.lock().unwrap();
+            place.world.write("work/stop", "");
+            std::thread::sleep(Duration::from_millis(500));
+            let theirs = place.project("alpha");
+            let named = json::write(&Json::String(omega.to_str().unwrap().to_string())).unwrap();
+            let other = json::write(&Json::String(theirs)).unwrap();
+            match what {
+                "another's" => {
+                    let text = whole.replace(named.trim(), other.trim());
+                    assert_ne!(text, whole);
+                    std::fs::write(place.registry(), text).unwrap();
+                }
+                "without it" => {
+                    std::fs::write(place.registry(), place.document(&["alpha", "beta"])).unwrap();
+                }
+                _ => {
+                    let left = place.state.join(format!(".{REGISTRY}.ws-tmp-77"));
+                    std::fs::rename(place.registry(), left).unwrap();
+                }
+            }
+            let before = std::fs::read(place.registry()).ok();
+            drop(lock);
+            let ended = running.finish();
+            assert_eq!(ended.ok(), works, "{what}, {args:?}: {ended:?}");
+            assert!(
+                !ended.out.contains("omega-two"),
+                "{what}, {args:?}: {ended:?}"
+            );
+            if works {
+                assert_eq!(place.entries(&place.registry()), ["alpha", "beta", "omega"]);
+            } else {
+                assert_eq!(std::fs::read(place.registry()).ok(), before, "{ended:?}");
+                assert!(!place.state.join("notes").exists(), "{args:?}: {ended:?}");
+                assert!(!ended.out.contains("cd "), "{ended:?}");
+            }
+        }
+    }
+}
+
+/// The registry goes, or becomes another, while a picker is up: what is picked is opened as the project that
+/// was offered, or not at all.
+#[test]
+fn a_registry_that_changes_while_a_picker_is_up() {
+    for (n, args) in [["open", "--cd"], ["resume", "--cd"]]
+        .into_iter()
+        .enumerate()
+    {
+        for (what, works) in [
+            ("interrupted", false),
+            ("another's", false),
+            ("without it", true),
+        ] {
+            let (place, omega) = two_that_begin_alike(&format!("picker-{n}-{}", what.len()));
+            place.world.person(&["omega "], "");
+            let to = if what == "interrupted" {
+                format!("{ODD}/.{REGISTRY}.ws-tmp-77")
+            } else {
+                "before.json".to_string()
+            };
+            let mut steps = format!("move-away\t{ODD}/{REGISTRY}\t{to}\n");
+            let whole = std::fs::read_to_string(place.registry()).unwrap();
+            if what != "interrupted" {
+                let named =
+                    json::write(&Json::String(omega.to_str().unwrap().to_string())).unwrap();
+                let other = json::write(&Json::String(place.project("alpha"))).unwrap();
+                let text = match what {
+                    "another's" => whole.replace(named.trim(), other.trim()),
+                    _ => place.document(&["alpha", "beta"]),
+                };
+                assert_ne!(text, whole);
+                place.world.write("other.json", &text);
+                steps.push_str(&format!("move-away\tother.json\t{ODD}/{REGISTRY}\n"));
+            }
+            place.world.write("fake/fzf.between", &steps);
+            let ended = place.ws(&args, &[]);
+            let done = place.world.root.join("fake").join("between.done");
+            assert!(done.exists(), "nothing was changed meanwhile: {ended:?}");
+            assert_eq!(ended.ok(), works, "{what}, {args:?}: {ended:?}");
+            if works {
+                assert!(
+                    ended.out.contains("omega") && !ended.out.contains("omega-two"),
+                    "{ended:?}"
+                );
+                assert_eq!(place.entries(&place.registry()), ["alpha", "beta", "omega"]);
+            } else {
+                assert!(!ended.out.contains("cd "), "{ended:?}");
+                assert_eq!(
+                    place.registry().exists(),
+                    what != "interrupted",
+                    "{ended:?}"
+                );
+            }
+        }
+    }
+}
+
+/// What a person is shown of what lies there is where it is, its size, its date and how many entries it has:
+/// nothing that is in it.
+#[test]
+fn nothing_that_is_in_a_kept_file_is_shown() {
+    let place = place("private");
+    place.world.project(&format!("home/projects/{MARK}"));
+    let left = place.candidate("77", &["alpha", MARK]);
+    for args in [
+        &["open", "--cd", "--", "alpha"][..],
+        &["resume", "--note", "a note", "--", "alpha"],
+    ] {
+        let ended = place.ws(args, &[]);
+        says_interrupted(&ended, &left);
+        assert!(ended.err.contains("whole, 2 entries"), "{ended:?}");
+        assert!(!ended.err.contains(MARK), "{ended:?}");
+    }
 }

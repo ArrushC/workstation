@@ -432,6 +432,8 @@ impl Store {
         let Ok(entries) = std::fs::read_dir(self.root.join("blobs")) else {
             return;
         };
+        #[cfg(test)]
+        let entries = fs::cut_short::listed(&self.root.join("blobs"), entries);
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
@@ -448,7 +450,10 @@ impl Store {
             let name = entry.file_name();
             name.to_string_lossy().starts_with("baseline.json.damaged-")
         };
-        std::fs::read_dir(&self.root).map_or(true, |mut entries| {
+        std::fs::read_dir(&self.root).map_or(true, |entries| {
+            #[cfg(test)]
+            let entries = fs::cut_short::listed(&self.root, entries);
+            let mut entries = entries;
             entries.any(|entry| entry.map_or(true, is_one))
         })
     }

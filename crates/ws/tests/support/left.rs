@@ -6,8 +6,8 @@
 //! **The recovery command is run by the test, on purpose.** It is what `ws` tells a person to do,
 //! so it is what has to work. It is taken from the message as it is, given to a shell of the test's
 //! own as one argument (never typed into a terminal, and never to a shell that somebody uses), and
-//! that shell gets nothing of this process's environment: a directory of the world as its working
-//! directory and its home, and the system's own programs.
+//! that shell gets nothing of this process's environment: the world's home and state directory, and
+//! no program but the `ws` that is tested and the system's own.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -197,34 +197,193 @@ pub fn shells() -> Vec<PathBuf> {
     there
 }
 
-/// `line` for `shell`, not yet started: in `place` (a directory of the world), with nothing of
-/// this process's environment. `first`: a directory whose programs come before the system's.
-pub fn as_a_person_would(shell: &Path, line: &str, place: &Path, first: Option<&Path>) -> Command {
+/// `line` for `shell`, not yet started: in the world at `root`, whose state directory is `state`, with
+/// nothing of this process's environment, and with the `ws` that is tested and the system's own programs
+/// as the only ones that have a name. (The recovery is a text for a shell so far, which starts some.)
+pub fn as_a_person_would(shell: &Path, line: &str, root: &Path, state: &Path) -> Command {
     let mut command = Command::new(shell);
-    command.env_clear().current_dir(place).env("HOME", place);
+    let ws = Path::new(env!("CARGO_BIN_EXE_ws")).parent().unwrap();
+    let home = root.join("home");
+    command.env_clear().current_dir(root).env("PATH", ws);
+    command.env("WS_STATE_DIR", state).env("HOME", &home);
     if cfg!(windows) {
         for name in ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT"] {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
         }
-        for name in ["USERPROFILE", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA"] {
-            command.env(name, place);
+        command.env("USERPROFILE", &home);
+        for name in ["TEMP", "TMP", "APPDATA", "LOCALAPPDATA"] {
+            command.env(name, root);
         }
         command.args(["-NoProfile", "-NonInteractive", "-Command", line]);
     } else {
-        let mut path = first
-            .map(|dir| format!("{}:", dir.display()))
-            .unwrap_or_default();
-        path.push_str("/usr/bin:/bin");
-        command.env("PATH", path).args(["-c", line]);
+        command.env("PATH", format!("{}:/usr/bin:/bin", ws.display()));
+        command.args(["-c", line]);
     }
     command
 }
 
 /// The command in a message, run to its end.
-pub fn recover(shell: &Path, line: &str, place: &Path) -> Ended {
-    start(as_a_person_would(shell, line, place, None), "").finish()
+pub fn recover(shell: &Path, line: &str, root: &Path, state: &Path) -> Ended {
+    start(as_a_person_would(shell, line, root, state), "").finish()
+}
+
+/// What another program of the same account does with the copy that a recovery is making, which is found
+/// at `at`, right before it gets its place; `theirs` is another whole registry or index. False: it was
+/// not let.
+type Meanwhile = (&'static str, fn(&Path, &[u8]) -> bool, Comes);
+
+/// What comes of the recovery then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Comes {
+    /// What was asked for is at its place.
+    Done,
+    /// Nothing is, and that is said.
+    Refused,
+    /// What was not asked for is (Linux alone: the file itself was written to), and that is said.
+    Said,
+}
+
+const MEANWHILE: [Meanwhile; 5] = [
+    ("nothing", |_, _| true, Comes::Done),
+    (
+        "another file takes its name",
+        |at, theirs| {
+            let other = at.with_file_name("theirs");
+            std::fs::write(&other, theirs).unwrap();
+            std::fs::rename(&other, at).is_ok()
+        },
+        Comes::Refused,
+    ),
+    (
+        "it is removed",
+        |at, _| std::fs::remove_file(at).is_ok(),
+        Comes::Refused,
+    ),
+    (
+        "it is moved, and another file has its name",
+        |at, theirs| {
+            let moved = std::fs::rename(at, at.with_file_name("moved")).is_ok();
+            moved && std::fs::write(at, theirs).is_ok()
+        },
+        Comes::Done,
+    ),
+    (
+        "it is written to",
+        |at, theirs| std::fs::write(at, theirs).is_ok(),
+        if cfg!(windows) {
+            Comes::Done
+        } else {
+            Comes::Said
+        },
+    ),
+];
+
+/// Two whole ones that are different: `kept` is asked for by the line, and `theirs` is what another
+/// program puts in its way, at each moment there is. What was not asked for never gets the place without
+/// a word, and `kept` is never touched. `begin`: a world of its own for each case, in which `kept` was
+/// interrupted: the file that is to be there, `kept` and the line; `name` is what cleans up.
+pub fn another_whole_one_is_not_put_back<P>(
+    theirs: &[u8],
+    begin: impl Fn(&str) -> (P, PathBuf, PathBuf, String, PathBuf),
+) {
+    let shell = &shells()[0];
+    let mut wrong = Vec::new();
+    for (n, (what, act, comes)) in MEANWHILE.into_iter().enumerate() {
+        let (_place, at, kept, line, root) = begin(&format!("between-{n}"));
+        let (dir, name) = (
+            at.parent().unwrap(),
+            at.file_name().unwrap().to_str().unwrap(),
+        );
+        let asked = std::fs::read(&kept).unwrap();
+        let before = left_for(dir, name);
+        let state = root.join("state");
+        let state = if dir.starts_with(&state) { &state } else { dir };
+        // (The copy is written and waits for its place: for 0.4 s, which only a debug build does.)
+        let mut command = as_a_person_would(shell, &line, &root, state);
+        command.env("WS_DEBUG_REPLACE", format!("late:{name}"));
+        let mut running = start(command, "");
+        let copy = loop {
+            let left = left_for(dir, name);
+            if let Some(copy) = left.iter().find(|file| !before.contains(file)) {
+                // (Whole, as it waits.)
+                if std::fs::read(copy).is_ok_and(|bytes| bytes == asked) {
+                    break copy.clone();
+                }
+            }
+            assert!(
+                running.child.try_wait().unwrap().is_none(),
+                "{what}: it ended before"
+            );
+        };
+        let was_let = act(&copy, theirs);
+        let ended = running.finish();
+        let there = std::fs::read(&at).ok();
+        let holds = match comes {
+            Comes::Done => ended.ok() && there.as_ref() == Some(&asked),
+            Comes::Refused => !ended.ok() && there.is_none() && !ended.err.is_empty(),
+            Comes::Said => {
+                !ended.ok()
+                    && there.as_deref() == Some(theirs)
+                    && ended.err.contains("Look at it before ws is used")
+            }
+        };
+        // (Windows does not let anyone write to it.)
+        let is_let = !(cfg!(windows) && what == "it is written to");
+        if !holds || was_let != is_let || std::fs::read(&kept).unwrap() != asked {
+            println!("{what}: let: {was_let}; there: {there:?}; {ended:?}");
+            wrong.push(what);
+        }
+        // What was refused works when nothing comes between.
+        if comes == Comes::Refused {
+            let again = recover(shell, &line, &root, state);
+            assert!(again.ok(), "{what}: {again:?}");
+            assert_eq!(std::fs::read(&at).unwrap(), asked, "{what}");
+        }
+    }
+    // Before the line is run: the name that was looked at has the other one, and nothing has that digest.
+    let (_place, at, kept, line, root) = begin("before");
+    let dir = at.parent().unwrap();
+    let state = root.join("state");
+    let state = if dir.starts_with(&state) { &state } else { dir };
+    let aside = root.join("aside");
+    std::fs::rename(&kept, &aside).unwrap();
+    std::fs::write(&kept, theirs).unwrap();
+    let ended = recover(shell, &line, &root, state);
+    assert!(!ended.ok() && !at.exists(), "{ended:?}");
+    // And after it: what is at its place is another file than the one it was copied from.
+    std::fs::rename(&aside, &kept).unwrap();
+    let ended = recover(shell, &line, &root, state);
+    assert!(ended.ok(), "{ended:?}");
+    let asked = std::fs::read(&kept).unwrap();
+    std::fs::write(&kept, theirs).unwrap();
+    assert_eq!(std::fs::read(&at).unwrap(), asked);
+    assert!(wrong.is_empty(), "these do not hold: {wrong:?}");
+}
+
+/// Two are put back in the same moment, `lines` of two whole ones: one of them is, and the other is told
+/// that something is there.
+pub fn only_one_of_two_is_put_back(
+    at: &Path,
+    kept: [&Path; 2],
+    lines: [&str; 2],
+    root: &Path,
+    state: &Path,
+) {
+    let shell = &shells()[0];
+    for n in 0..8 {
+        let running = lines.map(|line| start(as_a_person_would(shell, line, root, state), ""));
+        let ended = running.map(Running::finish);
+        assert_ne!(ended[0].ok(), ended[1].ok(), "{ended:?}");
+        let first = usize::from(ended[1].ok());
+        assert_eq!(
+            std::fs::read(at).unwrap(),
+            std::fs::read(kept[first]).unwrap()
+        );
+        assert!(!ended[1 - first].err.is_empty(), "{ended:?}");
+        std::fs::rename(at, root.join(format!("done-{n}"))).unwrap();
+    }
 }
 
 /// A link at `at` to `target` (a file, or a name that is not there). False: it cannot be made here
@@ -256,6 +415,35 @@ pub fn link_to_directory(at: &Path, target: &Path) {
         let ended = start(command, "").finish();
         assert!(ended.ok() && at.symlink_metadata().is_ok(), "{ended:?}");
     }
+}
+
+/// `path` marked to be removed, which Windows does once the last handle is closed: until what is returned is
+/// dropped its name is there, and nobody can open it or put anything in its place.
+#[cfg(windows)]
+pub fn being_removed(path: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+    };
+    let mut options = std::fs::OpenOptions::new();
+    let held = options
+        .access_mode(DELETE)
+        .share_mode(7)
+        .open(path)
+        .unwrap();
+    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    // SAFETY: an open handle, and a structure of the size that is given.
+    let marked = unsafe {
+        SetFileInformationByHandle(
+            held.as_raw_handle(),
+            FileDispositionInfo,
+            std::ptr::from_ref(&info).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    assert_ne!(marked, 0, "{}", std::io::Error::last_os_error());
+    held
 }
 
 /// Whether this process reads a file whatever its mode says (root): such a case cannot be made.

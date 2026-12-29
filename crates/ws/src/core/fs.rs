@@ -194,6 +194,19 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<(
     atomic_write_if(path, data, mode, &mut || true).map(|_| ())
 }
 
+/// `atomic_write` for a file in a directory that something else copies whole. (The tests' name for it so
+/// far: `by` and `aside` are not used yet.)
+pub fn atomic_write_by(
+    by: &Path,
+    aside: &Path,
+    path: &Path,
+    data: &[u8],
+    mode: Option<u32>,
+) -> io::Result<()> {
+    let _ = (by, aside);
+    atomic_write(path, data, mode)
+}
+
 /// `atomic_write` into a directory that must already be there: a file whose directory has
 /// gone is an error, and the directory is not made again (a run's record is never written
 /// into a directory it did not make).
@@ -268,8 +281,11 @@ pub(crate) fn is_gone(path: &Path) -> bool {
 /// included. Of a directory that cannot be listed whole that is what is said (`Err`), and never
 /// "there are none".
 pub(crate) fn left_beside(path: &Path) -> Result<Vec<PathBuf>, String> {
-    let listed = std::fs::read_dir(path.parent().unwrap_or(Path::new(".")))
-        .and_then(|entries| entries.collect::<io::Result<Vec<_>>>());
+    let listed = std::fs::read_dir(path.parent().unwrap_or(Path::new("."))).and_then(|entries| {
+        #[cfg(test)]
+        let entries = cut_short::listed(path.parent().unwrap(), entries);
+        entries.collect::<io::Result<Vec<_>>>()
+    });
     let entries = match listed {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -499,7 +515,7 @@ fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
 
 fn rename_once(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(debug_assertions)]
-    if let Some(error) = refused_for_a_test(to) {
+    if let Some(error) = refused_for_a_test(from, to) {
         return Err(error);
     }
     std::fs::rename(from, to)
@@ -508,16 +524,21 @@ fn rename_once(from: &Path, to: &Path) -> io::Result<()> {
 /// Debug builds only (the tests' builds): `WS_DEBUG_REPLACE=<how>:<file name>` makes the
 /// replacement of a file of that name fail (or of one whose path ends so: whole components).
 /// `refused`: the old one stays. `gone`: its name is gone. `killed`: so is this process, right after
-/// it. `late`: it is gone for a while, and then replaced.
+/// it. `late`: it is gone for a while, and then replaced. `made`: it is replaced, and the failure is
+/// only said.
 #[cfg(debug_assertions)]
-fn refused_for_a_test(to: &Path) -> Option<io::Error> {
+fn refused_for_a_test(from: &Path, to: &Path) -> Option<io::Error> {
     let asked = std::env::var("WS_DEBUG_REPLACE").ok()?;
     let (how, name) = asked.split_once(':')?;
     if !to.ends_with(name) {
         return None;
     }
-    if how != "refused" {
+    // (Asked again, as on Windows, after it was `made`: that stays.)
+    if how != "refused" && from.exists() {
         let _ = std::fs::remove_file(to);
+    }
+    if how == "made" {
+        let _ = std::fs::rename(from, to);
     }
     match how {
         "killed" => std::process::abort(),
@@ -593,6 +614,46 @@ impl Drop for Scratch {
     }
 }
 
+/// The tests' own (it is in no other build, a debug one included): the listing of a directory that
+/// fails after some of its entries, as a network or a failing disk makes it.
+#[cfg(test)]
+pub(crate) mod cut_short {
+    use std::cell::RefCell;
+    use std::fs::{DirEntry, ReadDir};
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    thread_local! {
+        static CUT: RefCell<Option<(PathBuf, usize, io::ErrorKind)>> = const { RefCell::new(None) };
+    }
+
+    /// Run `act`, for which each listing of `dir` fails with `kind` after `entries` of them.
+    pub(crate) fn listing<T>(
+        dir: &Path,
+        entries: usize,
+        kind: io::ErrorKind,
+        act: impl FnOnce() -> T,
+    ) -> T {
+        CUT.set(Some((dir.to_path_buf(), entries, kind)));
+        let done = act();
+        CUT.set(None);
+        done
+    }
+
+    pub(crate) fn listed(
+        dir: &Path,
+        all: ReadDir,
+    ) -> Box<dyn Iterator<Item = io::Result<DirEntry>>> {
+        match CUT.with_borrow(Clone::clone) {
+            Some((cut, entries, kind)) if cut == dir => Box::new(
+                all.take(entries)
+                    .chain(std::iter::once(Err(io::Error::from(kind)))),
+            ),
+            _ => Box::new(all),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,6 +677,183 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["index"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Asked of a file that was not there a moment ago and is again (it was put back, or replaced
+    /// just now): that is no "there never was one".
+    #[test]
+    fn one_that_is_back_is_no_none() {
+        let dir = scratch("back");
+        let file = dir.join("index");
+        let whole = |_: &[u8]| Ok(1);
+        assert_eq!(interrupted(&file, 10, &whole), None);
+        std::fs::write(&file, b"x").unwrap();
+        let said = interrupted(&file, 10, &whole).expect("it is there");
+        assert!(said.contains("is again"), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// How a listing ends early: after how many entries, and with what. `NotFound` too: an entry or
+    /// the whole directory can go while it is read, on a network above all.
+    const CUTS: [(usize, io::ErrorKind); 6] = [
+        (0, io::ErrorKind::NotFound),
+        (1, io::ErrorKind::NotFound),
+        (2, io::ErrorKind::NotFound),
+        (0, io::ErrorKind::Other),
+        (1, io::ErrorKind::PermissionDenied),
+        (2, io::ErrorKind::Interrupted),
+    ];
+
+    /// A listing that ends early is no list, and above all no empty one. A directory that was never
+    /// there has nothing in it.
+    #[test]
+    fn a_listing_that_ends_early_is_none() {
+        let dir = scratch("cut");
+        let file = dir.join("index");
+        assert_eq!(left_beside(&dir.join("never/there/index")), Ok(Vec::new()));
+        assert_eq!(left_beside(&file), Ok(Vec::new()));
+        for name in ["a", "b", ".index.ws-tmp-77"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert_eq!(left_beside(&file).unwrap().len(), 1);
+        for (entries, kind) in CUTS {
+            let left = cut_short::listing(&dir, entries, kind, || left_beside(&file));
+            let said = left.expect_err("it was not listed whole");
+            assert!(said.contains("cannot be told"), "{entries}, {kind}: {said}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// So the registry is not begun anew: not where the state directory cannot be listed whole.
+    #[test]
+    fn a_listing_that_ends_early_begins_no_registry() {
+        use crate::workspace::registry;
+        let dir = scratch("cut-registry");
+        let file = dir.join("workspaces.json");
+        for name in ["a", "b", ".workspaces.json.ws-tmp-77"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        for (entries, kind) in CUTS {
+            let (looked, recorded) = cut_short::listing(&dir, entries, kind, || {
+                let record = registry::record_at(&file, "s", "/p", "now", &|_| Ok(()), &mut |_| {});
+                (registry::look(&file, "nothing was opened").is_err(), record)
+            });
+            assert!(looked, "{entries}, {kind}: it was taken for absent");
+            let said = recorded.expect_err("a new one was begun");
+            assert!(said.contains("cannot be told"), "{entries}, {kind}: {said}");
+            assert!(!file.exists());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Nor the baseline index; and no stored content is removed where the store's directory, or that
+    /// of the contents, cannot be listed whole.
+    #[test]
+    fn a_listing_that_ends_early_begins_no_index_and_removes_no_content() {
+        use crate::dotfiles::store::{IndexState, Store};
+        let dir = scratch("cut-index");
+        let (root, blobs) = (dir.join("dotfiles"), dir.join("dotfiles/blobs"));
+        let stored = || std::fs::read_dir(&blobs).unwrap().count();
+        let mut store = Store::open(&root, "/h");
+        for n in 0..4 {
+            store.record(&format!("k{n}"), format!("v{n}").as_bytes(), "~/.k", "test");
+        }
+        assert!(store.save());
+        let (index, left) = (
+            root.join("baseline.json"),
+            root.join(".baseline.json.ws-tmp-77"),
+        );
+        // Interrupted: only what was to replace it is there.
+        std::fs::rename(&index, &left).unwrap();
+        for (entries, kind) in CUTS {
+            cut_short::listing(&root, entries, kind, || {
+                let mut store = Store::open(&root, "/h");
+                assert!(
+                    matches!(store.state(), IndexState::Interrupted(_)),
+                    "{entries}, {kind}: {:?}",
+                    store.state()
+                );
+                store.record("other", b"another", "~/.other", "test");
+                store.save();
+            });
+            assert!(
+                !index.exists(),
+                "{entries}, {kind}: another index was begun"
+            );
+            assert_eq!(stored(), 4, "{entries}, {kind}");
+        }
+        std::fs::rename(&left, &index).unwrap();
+        // Whole, and one record goes: its content is not needed any more, and stays all the same
+        // where another index may lie there, or where not every content was seen.
+        for (cut, kept) in [(&root, true), (&blobs, true), (&dir, false)] {
+            for (entries, kind) in CUTS {
+                let mut store = Store::open(&root, "/h");
+                assert!(store.record(
+                    "extra",
+                    format!("{entries}{kind}").as_bytes(),
+                    "~/.e",
+                    "test"
+                ));
+                assert!(store.save());
+                store.forget("extra");
+                let before = stored();
+                cut_short::listing(cut, entries, kind, || assert!(store.save()));
+                let removed = before - stored();
+                assert_eq!(removed == 0, kept, "{}: {entries}, {kind}", cut.display());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Another program replaces the file all the time, without the lock that `ws` has for it (0.1.19
+    /// does): each of ours is done all the same, and leaves nothing.
+    #[cfg(unix)]
+    #[test]
+    fn replacements_by_another_program_are_no_failure_of_ours() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = scratch("beside-another");
+        for name in ["index", "index (deleted)"] {
+            let (to, theirs) = (dir.join(name), dir.join("theirs"));
+            std::fs::write(&to, b"before").unwrap();
+            let is_done = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while !is_done.load(Ordering::Relaxed) {
+                        std::fs::write(&theirs, b"theirs").unwrap();
+                        std::fs::rename(&theirs, &to).unwrap();
+                    }
+                });
+                let ended: Vec<_> = (0..200).map(|_| atomic_write(&to, b"ours", None)).collect();
+                is_done.store(true, Ordering::Relaxed);
+                for ended in ended {
+                    ended.unwrap();
+                }
+            });
+            assert_eq!(left_beside(&to).unwrap(), Vec::<PathBuf>::new());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The newest first: not all of them are looked at, and that one is what a person wants most.
+    #[test]
+    fn the_newest_is_named_first() {
+        let dir = scratch("newest");
+        let file = dir.join("index");
+        for n in 0..5u32 {
+            let path = dir.join(format!(".index.ws-tmp-{n}"));
+            std::fs::write(&path, b"x").unwrap();
+            let age = std::time::Duration::from_secs(u64::from((n * 7) % 5) * 60);
+            let made = std::fs::File::options().write(true).open(&path).unwrap();
+            made.set_modified(std::time::SystemTime::now() - age)
+                .unwrap();
+        }
+        let left = left_beside(&file).unwrap();
+        let order: Vec<_> = left.iter().map(|path| path.extension().unwrap()).collect();
+        assert_eq!(
+            order,
+            ["ws-tmp-0", "ws-tmp-3", "ws-tmp-1", "ws-tmp-4", "ws-tmp-2"]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
