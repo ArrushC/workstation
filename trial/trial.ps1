@@ -572,6 +572,17 @@ switch ($Part) {
         $gone = @(Compare-Object $listed (Get-Listing $there)).Count
         Check ($ran.Exit -eq 0 -and $ran.Text -match 'not swapped: ' -and $gone -eq 0 -and -not (Test-Path -LiteralPath $made)) "a directory that is to be moved away between the look and the deletion: exit $($ran.Exit); lost outside: $gone of $($listed.Count); $(($ran.Text -split "`n") | Where-Object { $_ -like '*swapped*' })"
         if (Test-Path -LiteralPath $made) { Restore-Made $made $moved 'after that' }
+        # 7. What is left, as the script's own comment says: the directory that the entry is in is not
+        # moved, but emptied, and then made a junction where it is, all that between the look and the
+        # deletion. That one file is lost; and the next look sees the link.
+        $there = New-Outside 'emptied'; $listed = Get-Listing $there
+        $made = New-Made $temp; $moved = Join-Path $made 'home\.claude'
+        $empty = 'foreach ($one in [IO.Directory]::GetFiles($env:TRIAL_MOVE)) { [IO.File]::Move($one, (Join-Path ($env:TRIAL_MOVE + ''-moved'') ([IO.Path]::GetFileName($one)))) }'
+        $turn = "[void][IO.Directory]::CreateDirectory((`$env:TRIAL_MOVE + '-moved')); $empty; try { [void](New-Item -ItemType Junction -Path `$env:TRIAL_MOVE -Value `$env:TRIAL_OUTSIDE); Show 'turned' } catch { Show `"without -Force: `$(`$_.Exception.Message)`"; [void](New-Item -ItemType Junction -Force -Path `$env:TRIAL_MOVE -Value `$env:TRIAL_OUTSIDE); Show 'turned, with -Force' }"
+        $ran = Invoke-It (New-Copy 'swap-emptied' @($attempt, "try { if (`$entry.Name -eq 'settings.json') { try { $turn } catch { Show `"not turned: `$(`$_.Exception.Message)`" } }; `$entry.Delete(); break } catch {")) @('-Remove', $made) @{ TRIAL_MOVE = $moved; TRIAL_OUTSIDE = (Join-Path $there '.claude') }
+        $gone = @(Compare-Object $listed (Get-Listing $there) | ForEach-Object { ($_.InputObject -split '\|')[0] } | Sort-Object -Unique)
+        Check ($ran.Exit -eq 3 -and $ran.Text -match '(?m)^turned' -and $gone.Count -eq 1 -and $ran.Text -match 'there is a link now') "control, what is left: its directory emptied and made a junction where it is, between the look and the deletion: exit $($ran.Exit); lost outside: $($gone.Count) of $($listed.Count) ($($gone -join ', ')); $(@(($ran.Text -split "`n") | Where-Object { $_ -match 'turned|Force' }) -join ', '); $(Get-StopLine $ran.Text)"
+        Restore-Made $made $moved 'after that'
     }
 }
 
