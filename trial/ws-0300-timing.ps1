@@ -54,8 +54,9 @@ if ($PSVersionTable.PSVersion.Major -ne 5) {
     'STOP: this script is for Windows PowerShell 5.1: start it with powershell.exe. Nothing was done'
     exit 3
 }
-# Its own modules only, wherever it was started from.
-$env:PSModulePath = Join-Path $PSHOME 'Modules'
+# PowerShell's own modules only, whatever this window has in PSModulePath. (So nothing above this line
+# uses a command that comes from a module; Set-StrictMode is built in.)
+$env:PSModulePath = $PSHOME + [IO.Path]::DirectorySeparatorChar + 'Modules'
 
 $Says = 'ws 0.3.0 (e5c6648b3902)'
 $Runs = 100

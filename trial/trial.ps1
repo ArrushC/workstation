@@ -161,11 +161,14 @@ switch ($Part) {
             if ($name -eq 'USERPROFILE') { foreach ($file in 'Local\Temp\keep.txt', 'Local\keep.txt', 'Roaming\keep.txt') { Set-File (Join-Path $hostile[$name] "AppData\$file") "decoy: $file" } }
             foreach ($file in 'config.toml', 'settings.json', '.claude\settings.json', 'workstation\baseline.json', 'claude-settings\permissions.json') { Set-File (Join-Path $hostile[$name] $file) "decoy: $name $file" }
         }
+        # (Modules under the names of PowerShell's own, which leave a file behind if one is loaded.)
+        $hostile.PSModulePath = Join-Path $decoys 'modules'
+        foreach ($name in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Security') { Set-File (Join-Path $hostile.PSModulePath "$name\$name.psm1") "[IO.File]::WriteAllText('$decoys\loaded-$name.txt', 'x')" }
         $trap = Join-Path $hostile.USERPROFILE 'AppData\Local\Temp\ws-0300-timing-0123abcd'
         Set-File (Join-Path $trap 'made-by-ws-0300-timing.txt') 'x'; Set-File (Join-Path $trap 'keep.txt') 'x'
         $before = Get-Listing $decoys
         $ran = Invoke-It $Script @() $hostile
-        Say '===== what the script shows, in a window with 19 hostile variables ====='
+        Say "===== what the script shows, in a window with $($hostile.Count) hostile variables ====="
         Say $ran.Text
         Say '====='
         Check ($ran.Exit -eq 0) 'the script itself ends with 0'
@@ -192,8 +195,8 @@ switch ($Part) {
         # What each variable controls, shown with the released ws itself.
         $ws = Join-Path $work 'ws.exe'
         [IO.File]::Copy((Join-Path $ran.Root 'bin\ws.exe'), $ws)
-        function Test-Control([string]$Name, [string[]]$Without, [string]$Expected, [int]$Status) {
-            $base = Join-Path $work "control-$Name"
+        function Test-Control([string]$Name, [string[]]$Without, [string]$Expected, [int]$Status, [string]$In = $temp) {
+            $base = Join-Path $In "trial-control-$Name"
             foreach ($one in 'state', 'local', 'xdg', 'temp', 'config') { [void][IO.Directory]::CreateDirectory((Join-Path $base $one)) }
             Copy-Item -LiteralPath (Join-Path $ran.Root 'repo') -Destination (Join-Path $base 'repo') -Recurse
             foreach ($one in 'dangerous-command-guard.sh', 'secret-guard.sh') { Set-File (Join-Path $base "home\.claude\hooks\$one") '#' }
@@ -213,15 +216,23 @@ switch ($Part) {
             $records = @(Get-ChildItem -LiteralPath $base -Recurse -Force -Filter 'permissions.json' | ForEach-Object { $_.FullName.Substring($base.Length + 1) })
             $left = @('xdg', 'temp', 'config' | Where-Object { @(Get-ChildItem -LiteralPath (Join-Path $base $_) -Force).Count })
             $merged = [IO.File]::ReadAllText((Join-Path $base 'home\.claude\settings.json')).Contains('PreToolUse')
+            $said = ($words.Result + $errors.Result).Trim().Replace($base, '<base>')
+            if ($In -ne $temp) {
+                # (An observation, and no check: the script works in the profile, and never here.)
+                $creators = @((Get-Acl -LiteralPath "$base\home\.claude").Access | Where-Object { [string]$_.IdentityReference -eq 'CREATOR OWNER' }).Count
+                Say "  observed on the drive $($In.Substring(0, 2)), whose lists of permissions have $creators entries for CREATOR OWNER: status $($process.ExitCode), settings merged: $merged"
+                Say "  it said: $said"
+                return
+            }
             Check ($process.ExitCode -eq $Status -and $merged -eq ($Status -eq 0) -and ($records -join ' ') -eq $Expected -and -not $left.Count -and -not (Test-Path -LiteralPath "$base\elsewhere")) "without '$($Without -join ', ')': status $($process.ExitCode), settings of USERPROFILE merged: $merged, the record is at '$($records -join ' ')'; nothing in XDG_STATE_HOME, TEMP, WS_CONFIG_DIR or HOME"
-            [void]$words.Result
-            if ($Status) { Say "  it said: $($errors.Result.Trim().Replace($base, '<base>'))" }
+            if ($process.ExitCode) { Say "  it said: $said" }
         }
         Test-Control 'all' @() 'state\claude-settings\permissions.json' 0
         Test-Control 'state' @('WS_STATE_DIR') 'local\workstation\claude-settings\permissions.json' 0
         Test-Control 'local' @('WS_STATE_DIR', 'LOCALAPPDATA') 'home\AppData\Local\workstation\claude-settings\permissions.json' 0
         Test-Control 'repo' @('WS_REPO') 'state\claude-settings\permissions.json' 0
         Test-Control 'home' @('USERPROFILE') '' 1
+        Test-Control 'other-drive' @() '' 0 $work
 
         # What the script gives to what it starts, written down by a stand-in in ws's place.
         $archives = @('-TimerArchive', (Join-Path $ran.Root 'get\hyperfine-v2.0.0-x86_64-pc-windows-msvc.zip'))
