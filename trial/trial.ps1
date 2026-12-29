@@ -73,12 +73,9 @@ function Get-Listing([string]$Top) {
 }
 function Set-File([string]$Path, [string]$Text) { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)); [IO.File]::WriteAllText($Path, $Text) }
 function New-Zip([string]$Name, [string]$Program, [string]$Entry) {
-    $directory = Join-Path $work "zip-$Name"
-    $to = Join-Path $directory $Entry
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
-    [IO.File]::Copy($Program, $to)
     $zip = Join-Path $work "$Name.zip"
-    [IO.Compression.ZipFile]::CreateFromDirectory($directory, $zip)
+    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+    try { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $Program, $Entry) } finally { $archive.Dispose() }
     return $zip
 }
 # A changed copy of the script: each of these texts is in it once, and is another one there.
@@ -109,7 +106,8 @@ function Remove-Made([hashtable]$Of, [string]$What, [hashtable]$Hostile = @{}) {
     Check ($gone.Exit -eq 0 -and -not (Test-Path -LiteralPath $Of.Root)) "${What}: the script's own cleanup removes what is there"
 }
 # Stand-ins for ws, which write down the environment that they were given. $Mode: none, first (the
-# merge fails), some (every tenth timed run fails), hangs (the first timed run does not end).
+# merge fails), some (every tenth timed run fails), hangs (the first timed run does not end), warmup
+# and warmup-version (one run that is not counted fails, of claude-settings or of --version).
 function New-StandIn([string]$Mode) {
     $source = @'
 using System; using System.IO; using System.Collections; using System.Text; using System.Threading;
@@ -120,6 +118,8 @@ static class StandIn {
         var all = new StringBuilder("-- " + (timed == null ? "by the script" : "by the timer") + "\r\n");
         foreach (DictionaryEntry one in Environment.GetEnvironmentVariables()) all.Append(one.Key + "=" + one.Value + "\r\n");
         File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "environment.txt"), all.ToString());
+        if (mode == "warmup" && timed == "warmup-3" && words[0] == "claude-settings") return 7;
+        if (mode == "warmup-version" && timed == "warmup-0" && words[0] == "--version") return 7;
         if (words.Length == 1 && words[0] == "--version") { Console.WriteLine("ws 0.3.0 (e5c6648b3902)"); return 0; }
         if (mode == "first") return 1;
         string own = Path.Combine(Environment.GetEnvironmentVariable("WS_STATE_DIR"), "claude-settings");
@@ -137,6 +137,32 @@ static class StandIn {
     Add-Type -TypeDefinition $source.Replace('@MODE@', $Mode) -OutputAssembly $program -OutputType ConsoleApplication
     $zip = New-Zip "stand-in-$Mode" $program 'ws.exe'
     return @{ Zip = $zip; Pairs = @($sums.WsArchive, (Get-Sum $zip), $sums.Ws, (Get-Sum $program)) }
+}
+
+# A stand-in for the timer: its 100 "times" are 1 to 100 ms, in no order, and twice that for --version.
+function New-KnownTimer {
+    $source = @'
+using System; using System.Globalization; using System.IO; using System.Text;
+static class KnownTimer {
+    static int Main(string[] words) {
+        var all = new StringBuilder("{\"results\":[");
+        for (int command = 1; command <= 2; command++) {
+            all.Append(command == 1 ? "{\"measurements\":[" : ",{\"measurements\":[");
+            for (int n = 1; n <= 100; n++) {
+                string seconds = (command * ((n * 37) % 101) / 1000.0).ToString("R", CultureInfo.InvariantCulture);
+                all.Append((n == 1 ? "" : ",") + "{\"time_wall_clock\":{\"value\":" + seconds + "},\"time_cpu\":{\"value\":" + seconds + "},\"exit_code\":0}");
+            }
+            all.Append("]}");
+        }
+        File.WriteAllText(words[Array.IndexOf(words, "--export-json") + 1], all.Append("]}").ToString());
+        return 0;
+    }
+}
+'@
+    $program = Join-Path $work 'known-timer.exe'
+    Add-Type -TypeDefinition $source -OutputAssembly $program -OutputType ConsoleApplication
+    $zip = New-Zip 'known-timer' $program 'hyperfine-v2.0.0-x86_64-pc-windows-msvc/hyperfine.exe'
+    return @{ Zip = $zip; Pairs = @($sums.TimerArchive, (Get-Sum $zip), $sums.Timer, (Get-Sum $program)) }
 }
 
 Say "Windows PowerShell $($PSVersionTable.PSVersion), $($PSVersionTable.PSEdition); part: $Part"
@@ -182,6 +208,14 @@ switch ($Part) {
         }
         $led = Invoke-It $Script @('-Remove', $trap) $hostile
         Check ($led.Exit -eq 3 -and $led.Text -match 'KEPT, nothing was removed: it is not directly in') "its cleanup, in the same window, given a directory with the right name and note where USERPROFILE leads: $(Get-StopLine $led.Text)"
+        $results = @(([IO.File]::ReadAllText((Join-Path $ran.Root 'out\times.json')) | ConvertFrom-Json).results)
+        for ($n = 0; $n -lt 2; $n++) {
+            $sorted = @($results[$n].measurements | ForEach-Object { 1000 * [double]$_.time_wall_clock.value } | Sort-Object)
+            $say = { param($Value) ([double]$Value).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture) }
+            $want = "median $(& $say (($sorted[49] + $sorted[50]) / 2)), sd [0-9.]+, p95 $(& $say $sorted[94]), min $(& $say $sorted[0]), max $(& $say $sorted[99]),"
+            Check ($sorted.Count -eq 100 -and $ran.Text -match (('claude-settings', '--version')[$n] + ': mean [0-9.]+ ms, ' + $want)) "$(('claude-settings', '--version')[$n]): the figures are those worked out here from the 100 times: $want"
+        }
+        Check ($ran.Text -match '(?m)^extrapolated, not measured: ' -and $ran.Text -notmatch '(?m)^two runs') 'twice the mean is called an extrapolation'
         $after = Get-Listing $decoys
         $changed = @(Compare-Object $before $after)
         # (PowerShell and .NET keep files of their own where LOCALAPPDATA or APPDATA leads, for any script.)
@@ -297,8 +331,27 @@ switch ($Part) {
         Remove-Made $fails 'a merge that fails'
         $standIn = New-StandIn 'some'
         $some = Invoke-It (New-Copy 'some' $standIn.Pairs) @('-WsArchive', $standIn.Zip, '-TimerArchive', $archives[3])
-        Check ($some.Exit -eq 3 -and $some.Text -match 'STOP: claude-settings: \d+ of 100 runs failed' -and $some.Text -notmatch 'mean') "a changed copy (a ws that fails now and then): exit $($some.Exit): $(Get-StopLine $some.Text)"
+        Check ($some.Exit -eq 3 -and $some.Text -match 'STOP: (claude-settings: \d+ of 100 runs failed|the timer ended at a run that failed: claude-settings, non-zero exit code 1 in the first benchmark run)' -and $some.Text -notmatch 'mean') "a changed copy (a ws that fails now and then): exit $($some.Exit): $(Get-StopLine $some.Text)"
         Remove-Made $some 'runs that fail'
+        # A run that is not counted, and fails.
+        foreach ($case in @(@('warmup', 'claude-settings', 'warmup iteration 3'), @('warmup-version', '--version', 'the first warmup run'))) {
+            $standIn = New-StandIn $case[0]
+            $given = @('-WsArchive', $standIn.Zip, '-TimerArchive', $archives[3])
+            $warm = Invoke-It (New-Copy $case[0] $standIn.Pairs) $given
+            Check ($warm.Exit -eq 3 -and $warm.Text -match "STOP: the timer ended at a run that failed: $($case[1]), non-zero exit code 7 in $($case[2])" -and $warm.Text -notmatch 'mean') "a changed copy (a ws of which one warmup run of $($case[1]) fails): exit $($warm.Exit): $(Get-StopLine $warm.Text)$(($warm.Text -split "`n") | Where-Object { $_ -like 'claude-settings: mean*' })"
+            Remove-Made $warm 'a warmup run that fails'
+            if ($case[0] -eq 'warmup' -and -not $text.Contains('--runs {1} --ignore-failure')) {
+                $told = Invoke-It (New-Copy 'warmup-ignored' ($standIn.Pairs + @('--runs {1} ', '--runs {1} --ignore-failure '))) $given
+                Check ($told.Exit -eq 0 -and $told.Text -match 'claude-settings: mean .*statuses 0x100') "control: told to ignore failures, the timer hides that warmup run, and there are figures: exit $($told.Exit)"
+                Remove-Made $told 'the control'
+            }
+        }
+        # Figures that are known beforehand: 1 to 100 ms.
+        $timer = New-KnownTimer
+        $known = Invoke-It (New-Copy 'known' $timer.Pairs) @('-WsArchive', $archives[1], '-TimerArchive', $timer.Zip)
+        $line = ($known.Text -split "`n") | Where-Object { $_ -like 'claude-settings: mean*' }
+        Check ($known.Exit -eq 0 -and $line -match 'mean 50\.50 ms, median 50\.50, sd 28\.87, p95 95\.00, min 1\.00, max 100\.00,.* 41 not under 60 ms') "a changed copy (a timer whose times are 1 to 100 ms): $line"
+        Remove-Made $known 'known times'
         $standIn = New-StandIn 'hangs'
         $hangs = Invoke-It (New-Copy 'hangs' ($standIn.Pairs + @('$timerWords 240', '$timerWords 6'))) @('-WsArchive', $standIn.Zip, '-TimerArchive', $archives[3])
         $left = @(Get-Process | Where-Object { try { $_.MainModule.FileName.StartsWith($hangs.Root, [StringComparison]::OrdinalIgnoreCase) } catch { $false } })
@@ -405,22 +458,95 @@ switch ($Part) {
         $again = Invoke-It $Script @('-Remove', $made.Root)
         Check ($again.Exit -eq 0 -and -not (Test-Path -LiteralPath $made.Root)) "and once it is let go, the same command removes the rest: exit $($again.Exit)"
 
-        # A junction that is put there while the cleanup runs: a changed copy does that itself.
-        $before = '        # (Looked at again right before'
-        $swap = '        if (-not (Test-Path variable:swapped)) { $swapped = 1; [IO.Directory]::Move((Join-Path $target ''home''), ($target + ''-moved'')); [void](New-Item -ItemType Junction -Path (Join-Path $target ''home'') -Value ''@OUTSIDE@'') }' + "`r`n"
-        $swap = $swap.Replace('@OUTSIDE@', $outside)
-        foreach ($looks in $true, $false) {
-            $made = Invoke-It $Script $archives
-            $pairs = @($before, ($swap + $before))
-            if (-not $looks) { $pairs += @('if (Test-Link $on) {', 'if ($false) {') }
-            $ran = Invoke-It (New-Copy "swap-$looks" $pairs) @('-Remove', $made.Root)
-            $same = @(Compare-Object $outsideBefore (Get-Listing $outside)).Count -eq 0
-            if ($looks) { Check ($ran.Exit -eq 3 -and $ran.Text -match 'there is a link now' -and $same) "a junction put there during the cleanup: exit $($ran.Exit), outside as it was: $(Get-StopLine $ran.Text)" }
-            else { Check (-not $same) 'control: without that look, files outside would have been removed' }
-            $link = Join-Path $made.Root 'home'
-            if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) }
-            if ($looks) { [IO.Directory]::Move($made.Root + '-moved', $link); Remove-Made $made 'after that' }
+        # A directory that is moved away, with a junction in its place, while the cleanup runs. Changed
+        # copies do that themselves, at one place in the script each; which one and where to is in
+        # their environment. Everything outside is made anew for each.
+        $files = $note, 'keep.txt', 'home\.claude\settings.json', '.claude\settings.json', '.claude\notify.sh', '.claude\hooks\secret-guard.sh'
+        function New-Outside([string]$Name) {
+            $directory = Join-Path $work "outside-$Name"
+            foreach ($one in $files) { Set-File (Join-Path $directory $one) "outside: $one" }
+            return $directory
         }
+        function New-Made([string]$In) {
+            $directory = Join-Path $In ('ws-0300-timing-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+            foreach ($one in $note, 'bin\ws.exe', 'home\.claude\settings.json', 'home\.claude\notify.sh', 'out\report.txt') { Set-File (Join-Path $directory $one) "made: $one" }
+            return $directory
+        }
+        $swap = '[IO.Directory]::Move($env:TRIAL_MOVE, ($env:TRIAL_MOVE + ''-moved'')); [void](New-Item -ItemType Junction -Path $env:TRIAL_MOVE -Value $env:TRIAL_OUTSIDE); Show ''swapped'''
+        $free = '[IO.Directory]::SetCurrentDirectory([IO.Path]::GetPathRoot($target)); '
+        $noLook = @('return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint)', 'return $false')
+        $loop = '        if ($left -and ('
+        $tries = '        for ($try = 1; $try -le 10; $try++) {'
+        $attempt = 'try { $entry.Delete(); break } catch {'
+        $sleep = 'Start-Sleep -Milliseconds 200'
+        $hold = @('    $left = 0', '    $left = 0; $held = [IO.File]::Open((Join-Path $target ''home\.claude\settings.json''), ''Open'', ''Read'', ''None'')')
+        $count = @($attempt, 'try { if ($entry.Name -eq ''settings.json'') { Show "attempt $try" }; $entry.Delete(); break } catch {')
+        $second = @($sleep, "if (`$held) { ${free}`$held.Dispose(); `$held = `$null; $swap }; $sleep")
+        # Puts back what was moved, for the script's own cleanup to remove.
+        function Restore-Made([string]$Made, [string]$Moved, [string]$What) {
+            if (Test-Path -LiteralPath $Moved) { $item = New-Object IO.DirectoryInfo($Moved); if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $item.Delete() } }
+            if ((Test-Path -LiteralPath "$Moved-moved") -and -not (Test-Path -LiteralPath $Moved) -and (Test-Path -LiteralPath ([IO.Path]::GetDirectoryName($Moved)))) { [IO.Directory]::Move("$Moved-moved", $Moved) }
+            if ($What) { Remove-Made @{ Root = $Made } $What }
+        }
+
+        # 1. At the first entry, before any look. And the same without the looks: a control.
+        foreach ($looks in $true, $false) {
+            $there = New-Outside "first-$looks"; $listed = Get-Listing $there
+            $made = New-Made $temp; $moved = Join-Path $made 'home'
+            $pairs = @($loop, ("        if (-not (Test-Path variable:swapped)) { `$swapped = 1; $swap }`r`n" + $loop))
+            if (-not $looks) { $pairs += $noLook }
+            $ran = Invoke-It (New-Copy "swap-first-$looks" $pairs) @('-Remove', $made) @{ TRIAL_MOVE = $moved; TRIAL_OUTSIDE = $there }
+            $same = @(Compare-Object $listed (Get-Listing $there)).Count -eq 0
+            if ($looks) { Check ($ran.Exit -eq 3 -and $ran.Text -match 'swapped' -and $ran.Text -match 'there is a link now' -and $same) "a junction put there during the cleanup: exit $($ran.Exit), outside as it was: ${same}: $(Get-StopLine $ran.Text)"; Restore-Made $made $moved 'after that' }
+            else { Check (-not $same) 'control: without that look, files outside would have been removed' }
+        }
+        # 2. Right before the first attempt.
+        $there = New-Outside 'attempt'; $listed = Get-Listing $there
+        $made = New-Made $temp; $moved = Join-Path $made 'home'
+        $ran = Invoke-It (New-Copy 'swap-attempt' (@($tries, ("        if (`$entry.Name -eq 'settings.json') { $free$swap }`r`n" + $tries)) + $count)) @('-Remove', $made) @{ TRIAL_MOVE = $moved; TRIAL_OUTSIDE = $there }
+        $same = @(Compare-Object $listed (Get-Listing $there)).Count -eq 0
+        Check ($ran.Exit -eq 3 -and $ran.Text -match 'swapped' -and $ran.Text -notmatch 'attempt' -and $ran.Text -match 'there is a link now' -and $same) "a junction put there right before the first attempt: exit $($ran.Exit), outside as it was: ${same}: $(Get-StopLine $ran.Text)"
+        Restore-Made $made $moved 'after that'
+        # 3. THE REGRESSION: the first attempt fails, for the file is held; before the second one its
+        # parent's parent is a junction. In a directory that the script itself made.
+        $there = New-Outside 'retry'; $listed = Get-Listing $there
+        $made = Invoke-It $Script $archives; $moved = Join-Path $made.Root 'home'
+        $ran = Invoke-It (New-Copy 'swap-retry' ($hold + $count + $second)) @('-Remove', $made.Root) @{ TRIAL_MOVE = $moved; TRIAL_OUTSIDE = $there }
+        $gone = @(Compare-Object $listed (Get-Listing $there) | ForEach-Object { ($_.InputObject -split '\|')[0] } | Sort-Object -Unique)
+        $kept = Test-Path -LiteralPath "$moved-moved\.claude\settings.json"
+        Check ($ran.Exit -eq 3 -and $ran.Text -match '(?s)attempt 1.*swapped' -and $ran.Text -notmatch 'attempt 2' -and $ran.Text -match 'there is a link now' -and $gone.Count -eq 0 -and $kept) "REGRESSION, a junction put there between the first attempt, which fails, and the second: exit $($ran.Exit); attempts: $(@($ran.Text -split "`n" | Where-Object { $_ -like 'attempt*' }) -join ', '); lost outside: $($gone.Count) of $($listed.Count) ($($gone -join ', ')); $(Get-StopLine $ran.Text)"
+        Restore-Made $made.Root $moved 'after that'
+        # 4. The same for a directory above the one that is removed: AppData of a made-up profile.
+        $person = Join-Path $temp 'trial-person-a'; $moved = Join-Path $person 'AppData'
+        [void][IO.Directory]::CreateDirectory((Join-Path $moved 'Local\Temp'))
+        $made = New-Made (Join-Path $moved 'Local\Temp')
+        $there = Join-Path $work 'outside-above'
+        Copy-Item -LiteralPath $moved -Destination $there -Recurse; $listed = Get-Listing $there
+        $list = '    $directory = [string]$key.GetValue(''ProfileImagePath'', '''', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)'
+        $elsewhere = @($list, '    $directory = $env:TRIAL_PROFILE')
+        $ran = Invoke-It (New-Copy 'swap-above' ($hold + $count + $second + $elsewhere)) @('-Remove', $made) @{ TRIAL_MOVE = $moved; TRIAL_OUTSIDE = $there; TRIAL_PROFILE = $person }
+        $gone = @(Compare-Object $listed (Get-Listing $there)).Count
+        Check ($ran.Exit -eq 3 -and $ran.Text -match '(?s)attempt 1.*swapped' -and $ran.Text -notmatch 'attempt 2' -and $ran.Text -match 'there is a link now' -and $gone -eq 0) "REGRESSION, the same with a directory above the one that is removed: exit $($ran.Exit); lost outside: $gone of $($listed.Count); $(Get-StopLine $ran.Text)"
+        Restore-Made $made $moved ''
+        # 5. A link on the way to the Temp directory, from the start.
+        $person = Join-Path $temp 'trial-person-b'; $real = Join-Path $work 'real-b'
+        [void][IO.Directory]::CreateDirectory($person); [void][IO.Directory]::CreateDirectory((Join-Path $real 'Local\Temp'))
+        $name = [IO.Path]::GetFileName((New-Made (Join-Path $real 'Local\Temp'))); $listed = Get-Listing $real
+        [void](New-Item -ItemType Junction -Path (Join-Path $person 'AppData') -Value $real)
+        $copy = New-Copy 'link-above' $elsewhere
+        $ran = Invoke-It $copy @('-Remove', "$person\AppData\Local\Temp\$name") @{ TRIAL_PROFILE = $person }
+        $gone = @(Compare-Object $listed (Get-Listing $real)).Count
+        Check ($ran.Exit -eq 3 -and $ran.Text -match 'KEPT, nothing was removed: there is a link on the way to the Temp directory' -and $gone -eq 0) "REGRESSION, a link on the way to the Temp directory, cleanup: exit $($ran.Exit); lost: $gone of $($listed.Count); $(Get-StopLine $ran.Text)"
+        $listed = Get-Listing $real
+        $ran = Invoke-It $copy $archives @{ TRIAL_PROFILE = $person }
+        Check ($ran.Exit -eq 3 -and $ran.Text -match 'there is a link on the way to the Temp directory: nothing was made' -and -not $ran.Root -and @(Compare-Object $listed (Get-Listing $real)).Count -eq 0) "and the run itself: exit $($ran.Exit), nothing made: $(Get-StopLine $ran.Text)"
+        # 6. Between the look and the deletion that follows it.
+        $there = New-Outside 'held'; $listed = Get-Listing $there
+        $made = New-Made $temp; $moved = Join-Path $made 'home'
+        $ran = Invoke-It (New-Copy 'swap-held' @($attempt, "try { if (`$entry.Name -eq 'settings.json') { try { $swap } catch { Show `"not swapped: `$(`$_.Exception.Message)`" } }; `$entry.Delete(); break } catch {")) @('-Remove', $made) @{ TRIAL_MOVE = $moved; TRIAL_OUTSIDE = $there }
+        $gone = @(Compare-Object $listed (Get-Listing $there)).Count
+        Check ($ran.Exit -eq 0 -and $ran.Text -match 'not swapped: ' -and $gone -eq 0 -and -not (Test-Path -LiteralPath $made)) "a directory that is to be moved away between the look and the deletion: exit $($ran.Exit); lost outside: $gone of $($listed.Count); $(($ran.Text -split "`n") | Where-Object { $_ -like '*swapped*' })"
+        if (Test-Path -LiteralPath $made) { Restore-Made $made $moved 'after that' }
     }
 }
 
