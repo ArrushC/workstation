@@ -136,6 +136,8 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
     for read in [
         "config*.toml",
         "tasks/**",
+        // It reads the pin for the notice's job, out of the files in the test after this one.
+        "scripts/ws-pinned-release.py",
         "scripts/ws/**",
         "tests/ws/**",
         "dotfiles/zshrc.tera",
@@ -162,6 +164,128 @@ fn ci_runs_when_what_the_real_checkout_tests_read_changes() {
             !RELEASE_INPUTS.iter().any(|input| read.starts_with(input)),
             "{read} is a release input"
         );
+    }
+}
+
+/// The notice's job refuses a checkout with a second pin in any config or lock that its script
+/// reads, so a change to any of those runs it, on a pull request and on main. The patterns are the
+/// script's own (READ_BY_MISE): one added there has to come here too. Its globs and GitHub's
+/// filters say the same with them (a `*` stops at a `/`).
+#[test]
+fn the_notice_job_runs_for_every_file_it_takes_the_pin_from() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ws-pinned-release.py");
+    let script = std::fs::read_to_string(script).unwrap();
+    let list = script
+        .lines()
+        .find_map(|line| line.strip_prefix("READ_BY_MISE = (")?.strip_suffix(')'))
+        .expect("READ_BY_MISE, one list on one line");
+    let read: Vec<&str> = list.split(", ").map(|p| p.trim_matches('"')).collect();
+
+    let ci = workflow("ws-ci.yml");
+    let mut missing = Vec::new();
+    for event in ["pull_request", "push"] {
+        let filter = paths(&ci, event);
+        for pattern in &read {
+            if !filter.iter().any(|p| p == pattern) {
+                missing.push(format!("{event}: the pattern {pattern}"));
+            }
+            assert!(
+                PINNED_IN.iter().any(|path| covers(pattern, path)),
+                "no file of {pattern} is tried"
+            );
+        }
+        for path in PINNED_IN {
+            if !filter.iter().any(|p| covers(p, path)) {
+                missing.push(format!("{event}: {path}"));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "ws-ci.yml does not run for {missing:#?}"
+    );
+
+    let release = paths(&workflow("ws-release.yml"), "push");
+    for path in PINNED_IN {
+        assert!(read.iter().any(|p| covers(p, path)), "{path} is not read");
+        assert!(
+            !release.iter().any(|p| covers(p, path)),
+            "{path} would start a release"
+        );
+    }
+}
+
+/// Files that the script reads: of each of its patterns, at least one.
+const PINNED_IN: [&str; 10] = [
+    "config.toml",
+    "config.linux.toml",
+    "conf.d/config.toml",
+    "conf.d/another.toml",
+    "mise.toml",
+    "mise.local.toml",
+    ".mise.toml",
+    ".mise.local.toml",
+    "mise.linux.lock",
+    "mise.lock",
+];
+
+/// The notice's job runs the release that the checkout pins (scripts/ws-pinned-release.py): a ws
+/// refuses a checkout that pins a newer one, so one named here stops answering at the next pin,
+/// as 0.2.0 did at 0.3.0's. And it gets it in no other way, has nothing that could write, and
+/// starts it in the container alone, held to the version and commit that were verified.
+#[test]
+fn the_notice_job_follows_the_pin() {
+    let doc = workflow("ws-ci.yml");
+    let job = &doc["jobs"]["notice-on-python-3-6"];
+    assert_eq!(
+        serde_yaml_ng::to_string(&doc["permissions"]).unwrap(),
+        "contents: read\n"
+    );
+    assert!(
+        job["permissions"].is_null(),
+        "the job has permissions of its own"
+    );
+    let steps = job["steps"].as_sequence().expect("steps");
+    let runs: Vec<&str> = steps
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .collect();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(
+        runs[0],
+        r#"python3 -I scripts/ws-pinned-release.py . "$RUNNER_TEMP/ws-pinned""#
+    );
+    // The container sees the checkout, and so would see a token left in its .git.
+    assert_eq!(steps[0]["with"]["persist-credentials"], false);
+    let says = "${{ steps.pinned.outputs.says }}";
+    assert_eq!(steps[1]["id"].as_str(), Some("pinned"));
+    assert_eq!(steps[2]["env"]["SAYS"].as_str(), Some(says));
+    let at = |wanted: &str| {
+        let found = runs[1].find(wanted);
+        found.unwrap_or_else(|| panic!("no {wanted:?} in {}", runs[1]))
+    };
+    at(r#"-v "$PWD:/src:ro" -v "$RUNNER_TEMP/ws-pinned:/rel:ro""#);
+    at("almalinux:8@sha256:974135fa35c47f8406ae9f81e8479fe0c372bdd64244a48770848466ceb694ce");
+    assert!(at(r#"[ "$says" = "${SAYS:?}" ]"#) < at("notice-smoke.sh"));
+    // A step that may fail, or that may be left out, would leave the job green.
+    for key in ["continue-on-error", "if"] {
+        assert!(
+            job[key].is_null() && steps.iter().all(|step| step[key].is_null()),
+            "{key}"
+        );
+    }
+    for step in steps {
+        let text = serde_yaml_ng::to_string(step).unwrap();
+        for never in [
+            "releases/download",
+            "ws-v",
+            "latest",
+            "secrets.",
+            "cargo",
+            "target/",
+        ] {
+            assert!(!text.contains(never), "{never} in {text}");
+        }
     }
 }
 
@@ -215,28 +339,36 @@ fn ci_runs_for_a_test_only_change() {
 #[test]
 fn ci_workflow_covers_every_release_input() {
     let doc = workflow("ws-ci.yml");
-    let filter: Vec<String> = doc["on"]["pull_request"]["paths"]
-        .as_sequence()
-        .expect("on.pull_request.paths is a list")
-        .iter()
-        .map(|p| p.as_str().unwrap().to_string())
-        .collect();
+    let filter = paths(&doc, "pull_request");
     for input in RELEASE_INPUTS {
-        let covered = filter.iter().any(|pattern| {
-            pattern == input
-                || pattern
-                    .strip_suffix("/**")
-                    .is_some_and(|dir| input.starts_with(dir))
-                || (pattern.contains('*') && glob_prefix_suffix(pattern, input))
-        });
+        let covered = filter.iter().any(|pattern| covers(pattern, input));
         assert!(covered, "ws-ci.yml's paths do not cover {input}");
     }
 }
 
-/// `prefix*suffix` against a path: enough for the one-star patterns the workflow uses.
-fn glob_prefix_suffix(pattern: &str, path: &str) -> bool {
+/// The path filter of a workflow for an event. An exclusion would take away again what an entry
+/// before it covers, which `covers` does not see: there is none.
+fn paths(doc: &serde_yaml_ng::Value, event: &str) -> Vec<String> {
+    doc["on"][event]["paths"]
+        .as_sequence()
+        .unwrap_or_else(|| panic!("on.{event}.paths is a list"))
+        .iter()
+        .map(|p| p.as_str().unwrap().to_string())
+        .inspect(|p| assert!(!p.starts_with('!'), "on.{event}.paths excludes {p}"))
+        .collect()
+}
+
+/// A path filter of GitHub's against a path: enough for the three kinds that the workflows use, a
+/// path, `dir/**` and `prefix*suffix`, whose `*` stops at a `/`.
+fn covers(pattern: &str, path: &str) -> bool {
+    if let Some(dir) = pattern.strip_suffix("**") {
+        return dir.ends_with('/') && path.starts_with(dir);
+    }
     match pattern.split_once('*') {
-        Some((prefix, suffix)) => path.starts_with(prefix) && path.ends_with(suffix),
-        None => false,
+        Some((prefix, suffix)) => path
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(|star| !star.contains('/')),
+        None => pattern == path,
     }
 }
