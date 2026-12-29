@@ -538,7 +538,13 @@ fn what_is_kept_is_kept_somewhere_whatever_the_private_directory_is() {
         let target = managed.join(NAME);
         std::fs::write(&target, OLD).unwrap();
         if make(&aside) {
-            let ended = fs::atomic_write_by(&place.0, &aside, &target, NEW, None);
+            let ended = fs::atomic_write_by(
+                [&place.0, &aside],
+                &target,
+                NEW,
+                None,
+                fs::seen(&target).ok(),
+            );
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -602,7 +608,8 @@ fn a_file_on_another_file_system_is_written_beside_itself() {
     };
     let target = place.target();
     for data in [OLD, NEW] {
-        fs::atomic_write_by(&other.0, &other.0.join("kept"), &target, data, None).unwrap();
+        let (dirs, before) = ([&*other.0, &other.0.join("kept")], fs::seen(&target).ok());
+        fs::atomic_write_by(dirs, &target, data, None, before).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), data);
     }
     for dir in [&place.0, &other.0] {
@@ -883,7 +890,9 @@ fn a_dotfile_that_is_saved_while_windows_tries_again_stays() {
             drop(held);
         }
     });
-    let ended = fs::atomic_write_by(&place.0, &place.0.join("kept"), &target, NEW, None);
+    let before = fs::seen(&target).ok();
+    let dirs = [&*place.0, &place.0.join("kept")];
+    let ended = fs::atomic_write_by(dirs, &target, NEW, None, before);
     editor.join().unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), LATER, "{ended:?}");
     assert!(ended.is_err());

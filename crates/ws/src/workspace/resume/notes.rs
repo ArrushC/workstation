@@ -28,7 +28,8 @@
 //! leads to the directory established, by its identity), and once more as the last thing
 //! before the note's rename, its temporary file already written and flushed
 //! (`fs::atomic_write_if`): a change at any of those stops it, and nothing is written (the
-//! temporary file is removed; a notes directory already made is left). After the note, the
+//! temporary file is removed, unless the note has just gone; a notes directory already made is
+//! left). After the note, the
 //! state directory is asked again before the registry (a change then is the partial outcome
 //! below), and the registry's own writer asks the whole of the lock again as the last thing
 //! before its rename (`registry::write`): a lock file removed or replaced after the note is

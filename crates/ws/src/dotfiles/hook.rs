@@ -94,7 +94,10 @@ fn put_back(digest: &str) -> u8 {
     // (The index has a lock of its own: that the registry's cannot be had is nothing to it.)
     let ended = match registry::put_back(digest) {
         Ok(true) => Ok(true),
-        registry => index().and_then(|is_done| if is_done { Ok(true) } else { registry }),
+        Ok(false) => index(),
+        Err(why) => index()
+            .map_err(|other| format!("{why}; {other}"))
+            .and_then(|is_done| is_done.then_some(true).ok_or(why)),
     };
     match &ended {
         Ok(true) => out("ws: it is put back. Delete what was to replace it when all is well again"),

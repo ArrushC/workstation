@@ -212,34 +212,39 @@ fn beside(path: &Path) -> &Path {
 
 /// `atomic_write` for a file in a directory that something else copies whole, which would take what
 /// is left there for one of its own: by way of `by`, a directory of the same file system, and what
-/// has to be kept after a failure is kept in `aside`, a private directory.
+/// has to be kept after a failure is kept in `aside`, a private directory. A file that is not as it was
+/// `before` stays, and that is an error: a person may have saved something in it.
 pub fn atomic_write_by(
-    by: &Path,
-    aside: &Path,
+    [by, aside]: [&Path; 2],
     path: &Path,
     data: &[u8],
     mode: Option<u32>,
+    before: Option<Seen>,
 ) -> io::Result<()> {
     std::fs::create_dir_all(beside(path))?;
     // (No rename leads from one file system to another: then it is beside the file all the same.)
     let system = |dir: &Path| Some(owned::identity(&dir.canonicalize().ok()?).ok()?.device);
     let is_one = system(by) == system(beside(path));
     let by = if is_one { by } else { beside(path) };
-    replace([by, aside], path, data, mode, &mut || true).map(|_| ())
+    // (What cannot be read, then or now, is not called changed.)
+    let mut still = || before.is_none() || seen(path).map_or(true, |now| Some(now) == before);
+    let is_done = replace([by, aside], path, data, mode, true, &mut still)?;
+    let why = || io::Error::other("it was changed while this was written");
+    is_done.then_some(()).ok_or_else(why)
 }
 
 /// `atomic_write` into a directory that must already be there: a file whose directory has
 /// gone is an error, and the directory is not made again (a run's record is never written
 /// into a directory it did not make).
 pub fn atomic_write_existing(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<()> {
-    replace([beside(path); 2], path, data, mode, &mut || true).map(|_| ())
+    replace([beside(path); 2], path, data, mode, false, &mut || true).map(|_| ())
 }
 
 /// `atomic_write`, with one question asked at the last moment: the temporary file is
 /// written and flushed first, then `still` is asked, and only on `true` is it renamed
 /// into place. On `false` the temporary file is removed and nothing has changed
-/// (`Ok(false)`); but where the file has just gone, that is an error, and the new one is kept, as after
-/// any other failure. This is for a writer that read the file, prepared its replacement, and
+/// (`Ok(false)`); but where the file has gone since this was called, that is an error, and the new one is
+/// kept, as after any other failure. This is for a writer that read the file, prepared its replacement, and
 /// must not replace a file that has changed since: the question is asked as close to the
 /// replacement as it can be, and again before each further try where something is there. It is
 /// not a lock: another writer can still replace the file between the answer and the rename.
@@ -253,24 +258,26 @@ pub fn atomic_write_if(
     still: &mut dyn FnMut() -> bool,
 ) -> io::Result<bool> {
     std::fs::create_dir_all(beside(path))?;
-    replace([beside(path); 2], path, data, mode, still)
+    replace([beside(path); 2], path, data, mode, false, still)
 }
 
 /// What they have in common. The new file is removed after a failure only where the previous one is
 /// known to have survived it: the same file, with the same bytes. Otherwise it may be the last whole
-/// copy, so it is kept, and the error says where and why.
-fn replace(
+/// copy, so it is kept, and the error says where and why. `was_there`: the caller has read the previous
+/// one, which can have gone before this looks for it.
+pub(crate) fn replace(
     [by, aside]: [&Path; 2],
     path: &Path,
     data: &[u8],
     mode: Option<u32>,
+    was_there: bool,
     still: &mut dyn FnMut() -> bool,
 ) -> io::Result<bool> {
     let (was, before) = (owned::identity(path).ok(), seen(path));
     let temp = write_temp(by, path, data, mode)?;
     let ended = if still() {
         rename_over(&temp, path, was, still)
-    } else if was.is_some() && is_gone(path) {
+    } else if (was_there || was.is_some()) && is_gone(path) {
         Err(io::Error::other("it was not replaced"))
     } else {
         discard(&temp);
@@ -340,15 +347,12 @@ pub(crate) fn leads_nowhere(path: &Path) -> bool {
 /// included. Of a directory that cannot be listed whole that is what is said (`Err`), and never
 /// "there are none".
 pub(crate) fn left_beside(path: &Path) -> Result<Vec<PathBuf>, String> {
-    let entries = match entries(beside(path)) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => {
-            return Err(format!(
-                "whether a file that was to replace it lies beside it cannot be told: {error}"
-            ));
-        }
-    };
+    let entries = entries(beside(path)).or_else(|error| match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Ok(Vec::new()),
+        _ => Err(format!(
+            "whether a file that was to replace it lies beside it cannot be told: {error}"
+        )),
+    })?;
     let start = temp_start(path);
     let is_one = |path: &PathBuf| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -404,7 +408,7 @@ pub(crate) fn interrupted(
         match read.and_then(|(_, bytes)| Ok((whole(&bytes)?, digest(&bytes)))) {
             Err(why) => said.push_str(&format!(": not usable: {why}")),
             Ok((entries, digest)) => said.push_str(&format!(
-                ": whole, {entries} entries. To put it back:\n    ws baseline put-back {digest}"
+                ": whole, {entries} entries. To put it back (ws 0.3.1 or later; an older one begins anew):\n    ws baseline put-back {digest}"
             )),
         }
     }
@@ -450,12 +454,12 @@ pub(crate) fn put_back(
 }
 
 /// What is at a path, to know it again: nothing, or an ordinary file.
-type Seen = Option<(Identity, Vec<u8>)>;
+pub type Seen = Option<(Identity, Vec<u8>)>;
 
 /// Another process of this account put something else there, or wrote to it, in that moment.
 const CHANGED: &str = "another program changed it while it was replaced";
 
-fn seen(path: &Path) -> io::Result<Seen> {
+pub fn seen(path: &Path) -> io::Result<Seen> {
     match read_ordinary(path, COMPARED) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         found => found.map(Some),
@@ -513,8 +517,8 @@ fn fill(mut file: &std::fs::File, data: &[u8], mode: Option<u32>) -> io::Result<
 /// Rename, replacing what is there. On Windows another program can hold one of the two files for a
 /// moment (endpoint protection opens what was written), which fails the rename with "access denied" or
 /// "sharing violation": those two, and only those, are retried for at most a second. It is tried again
-/// only where nothing is there now, or the file that was there before (`was`) and `still` says yes: what
-/// came meanwhile stays.
+/// only where nothing is there now, or the file that was there before (`was`) and `still` says yes: another
+/// one that came meanwhile stays, and so does what `still` looks at.
 fn rename_over(
     temp: &Temp,
     to: &Path,
@@ -556,10 +560,9 @@ fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
     #[cfg(windows)]
     return owned::windows::rename(&temp.file, &whole_path(to)?, over);
     #[cfg(not(windows))]
-    let itself = format!(
-        "/proc/self/fd/{}",
-        std::os::fd::AsRawFd::as_raw_fd(&temp.file)
-    );
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&temp.file);
+    #[cfg(not(windows))]
+    let itself = format!("/proc/self/fd/{fd}");
     #[cfg(not(windows))]
     if over {
         if !temp.is_there()? {
@@ -1121,10 +1124,17 @@ mod tests {
         };
         std::fs::write(&to, b"before").unwrap();
         let ended = cut_short::full(&aside, || {
-            replace([&by, &aside], &to, b"what was made", None, &mut || {
-                std::fs::remove_file(&to).unwrap();
-                false
-            })
+            replace(
+                [&by, &aside],
+                &to,
+                b"what was made",
+                None,
+                false,
+                &mut || {
+                    std::fs::remove_file(&to).unwrap();
+                    false
+                },
+            )
         });
         let said = ended.unwrap_err().to_string();
         let left = named(&by);
@@ -1142,7 +1152,14 @@ mod tests {
 
         std::fs::write(&to, b"before").unwrap();
         let ended = cut_short::full(&by, || {
-            replace([&by, &aside], &to, b"what was made", None, &mut || true)
+            replace(
+                [&by, &aside],
+                &to,
+                b"what was made",
+                None,
+                false,
+                &mut || true,
+            )
         });
         assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::StorageFull);
         assert_eq!(std::fs::read(&to).unwrap(), b"before");
@@ -1157,7 +1174,7 @@ mod tests {
     fn a_dotfile_that_is_saved_meanwhile_stays() {
         let dir = scratch("saved");
         let (kept, to) = (dir.join("kept"), dir.join("dotfile"));
-        let write = |new: &[u8]| atomic_write_by(&dir, &kept, &to, new, None);
+        let write = |new: &[u8]| atomic_write_by([&dir, &kept], &to, new, None, seen(&to).ok());
         write(b"first").unwrap();
         write(b"before").unwrap();
         for is_another in [false, true] {

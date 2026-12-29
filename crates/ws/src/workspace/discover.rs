@@ -241,14 +241,12 @@ pub fn registry() -> serde_json::Map<String, serde_json::Value> {
 
 /// `registry`, or why it cannot be read now.
 pub(super) fn read_registry() -> std::io::Result<serde_json::Map<String, serde_json::Value>> {
-    let file = paths::state_dir().map_err(std::io::Error::other)?;
-    let file = file.join("workspaces.json");
+    let state = paths::state_dir().map_err(std::io::Error::other)?;
+    let file = state.join("workspaces.json");
     let bytes = crate::core::fs::read_bytes(&file)?;
     // (One that has just gone, or a link to nowhere, is not one without entries.)
-    if let Err(error) = std::fs::metadata(&file)
-        && error.kind() == std::io::ErrorKind::NotFound
-    {
-        return Err(error);
+    if bytes.is_none() && !file.is_dir() && !state.ancestors().any(Path::is_file) {
+        return Err(std::io::ErrorKind::NotFound.into());
     }
     let doc: serde_json::Value =
         serde_json::from_slice(&bytes.unwrap_or_default()).unwrap_or_default();

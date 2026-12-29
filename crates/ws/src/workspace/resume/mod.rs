@@ -116,11 +116,10 @@ pub fn run(resume: &args::Resume) -> ExitCode {
     let (rows, is_incomplete) = rows::rows(&prefs);
     if resume.json {
         let printed = print(&rows::as_json(&rows));
-        return if is_incomplete {
-            ExitCode::FAILURE
-        } else {
-            printed
-        };
+        if is_incomplete {
+            return ExitCode::FAILURE;
+        }
+        return printed;
     }
     if !resume.list && term::interactive() && process::which("fzf").is_some() {
         if is_incomplete {

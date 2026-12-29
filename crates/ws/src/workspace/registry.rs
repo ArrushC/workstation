@@ -260,8 +260,16 @@ const REPLACED_WITHIN: Duration = Duration::from_millis(1500);
 
 /// `read`, for a reader, which does not hold the lock: it looks again before it says that a
 /// replacement was interrupted (`Err`: what follows from that, `so`, and what a person has to know).
-/// Where the registry is there, or nothing says that one was, nothing is waited for.
+/// Where the registry is there, or nothing says that one was, nothing is waited for. Where the state
+/// directory is a link to one that is away, that is an error too: nobody can tell what is in it.
 pub fn look(file: &Path, so: &str) -> Result<Found, String> {
+    let state = file.parent().unwrap_or(Path::new(""));
+    if fs::leads_nowhere(state) {
+        let state = state.display();
+        return Err(format!(
+            "the state directory ({state}) leads nowhere that can be used: it is a link, so {so}"
+        ));
+    }
     let started = Instant::now();
     loop {
         let why = match look_once(file) {
@@ -301,7 +309,7 @@ fn look_once(file: &Path) -> Result<(Found, fs::Fingerprint), String> {
             ));
         }
         // (Through a link, as the Python reads and replaces it.)
-        Ok(_) if !std::fs::metadata(file).is_ok_and(|meta| meta.is_file()) => {
+        Ok(meta) if !meta.is_file() && !file.is_file() => {
             return Ok((
                 Found::Refused("it is not a file".to_string()),
                 fs::fingerprint(file, None),
@@ -335,10 +343,8 @@ fn refused(file: &Path, why: &str) -> String {
 
 /// What follows (`so`), and why, from something that is not as it has to be.
 fn of_the_registry(file: &Path, so: &str, why: &str) -> String {
-    format!(
-        "{so}: of the workspace registry ({}), {why}",
-        file.display()
-    )
+    let file = file.display();
+    format!("{so}: of the workspace registry ({file}), {why}")
 }
 
 /// What follows for what is listed or looked up from an interrupted registry.
@@ -351,13 +357,6 @@ pub fn opened() -> Result<Vec<PathBuf>, String> {
     let Ok(file) = file() else {
         return Ok(Vec::new());
     };
-    let state = file.parent().unwrap_or(Path::new(""));
-    if fs::leads_nowhere(state) {
-        let state = state.display();
-        return Err(format!(
-            "the state directory ({state}) leads nowhere that can be used: it is a link"
-        ));
-    }
     let why = |error| of_the_registry(&file, INCOMPLETE, &format!("it cannot be read: {error}"));
     directories(&look(&file, INCOMPLETE)?).map_err(why)
 }
@@ -458,6 +457,7 @@ pub fn write(
         let (found, seen) = under(guard, "nothing was recorded or opened")?;
         lock::held_for_a_test();
         let mut registry = match found {
+            Found::Absent if attempt > 1 => return Err(refused(&shown, "it has gone meanwhile")),
             Found::Absent => {
                 check(None)?;
                 Registry {
@@ -484,7 +484,8 @@ pub fn write(
             }
             Ok(()) => read_fingerprint(&file) == seen,
         };
-        let written = fs::atomic_write_if(&file, &bytes, None, &mut unchanged);
+        let (dir, was_there) = (guard.established(), seen.is_some());
+        let written = fs::replace([dir; 2], &file, &bytes, None, was_there, &mut unchanged);
         match written {
             Ok(true) => return Ok(()),
             Ok(false) => {

@@ -594,8 +594,8 @@ fn start(
 }
 
 /// Why a record could not be saved. With the system's own error nothing was replaced: what was there
-/// before this write is what it was, which as a rule is this run's own (`so`). One of `fs`'s own says
-/// what became of the new one.
+/// before this write is what it was, which as a rule is this run's own (`so`). One of `fs`'s own is said
+/// as it is: it names the new one where that was kept.
 pub(super) fn not_saved(error: &io::Error, dir: &Path, so: &str) -> String {
     match error.raw_os_error() {
         Some(_) => show::os_error(error, &dir.join("record.json")) + so,

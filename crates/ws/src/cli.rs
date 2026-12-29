@@ -206,7 +206,8 @@ fn guarded(repo: Option<&Path>, run: impl FnOnce() -> ExitCode) -> ExitCode {
 
 /// The bootstrap hooks. A binary older than the checkout's pin must not judge what an apply
 /// would overwrite; what that means for each hook (stop the apply, or say so and carry on) is
-/// the hook's to decide, after the caller's own promises (`WS_BACKED_UP`, `WS_NO_BACKUP`).
+/// the hook's to decide, after the index was looked at and the caller's own promises (`WS_BACKED_UP`,
+/// `WS_NO_BACKUP`).
 fn baseline(args: &[OsString]) -> ExitCode {
     crate::dotfiles::hook::main(args, pin_refusal())
 }

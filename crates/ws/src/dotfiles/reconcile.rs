@@ -724,6 +724,7 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
     if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
         let _ = Command::new(program).status();
     }
+    let before: Vec<_> = p.writes.iter().map(|w| fs::seen(&w.path).ok()).collect();
     if let Err(moved) = stale(p, home) {
         red_err(&format!(
             "nothing written: {moved} changed while the backup was being written, so the plan no longer \
@@ -732,8 +733,9 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         report_backup(&set);
         return false;
     }
+    let kept = store.root().join("kept");
     let mut written: Vec<String> = Vec::new();
-    for w in &p.writes {
+    for (w, before) in p.writes.iter().zip(before) {
         let done = match &w.data {
             None => match std::fs::remove_file(&w.path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -742,7 +744,7 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
             Some(data) => {
                 // (mise deploys every file of a directory that it deploys from, and none from the root.)
                 let by = w.path.parent().filter(|_| !w.repo_side).unwrap_or(&repo);
-                fs::atomic_write_by(by, &store.root().join("kept"), &w.path, data, w.mode)
+                fs::atomic_write_by([by, &kept], &w.path, data, w.mode, before)
             }
         };
         if let Err(error) = done {
@@ -868,7 +870,7 @@ pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) ->
     let item = p.item;
     let merged = p.writes.iter().find(|w| !w.repo_side)?.data.clone()?;
     // (Not where others clean up: a person's work is in it.)
-    let kept = paths::state_dir().ok()?.join("dotfiles/kept");
+    let kept = paths::state_dir().ok()?.join("dotfiles").join("kept");
     let fails = |why| red_err(&format!("nothing was opened: {}: {why}", kept.display()));
     let scratch = fs::own_dir(&kept).and_then(|()| Scratch::within(&kept, "resolve-"));
     let scratch = scratch.map_err(fails).ok()?;
@@ -890,7 +892,9 @@ pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) ->
             Err(error) => format!("what was saved cannot be read ({error})"),
         };
         eprintln!("ws: {why}, so the merge is aborted: nothing written");
-        if fs::read_bytes(&path).ok().flatten().as_ref() != Some(&merged) {
+        // (Also what the editor had not saved, where it has left that in a file of its own.)
+        let has_more = fs::entries(&scratch.0).map_or(true, |all| all.len() > 1);
+        if has_more || fs::read_bytes(&path).ok().flatten().as_ref() != Some(&merged) {
             keep(Some(scratch));
         }
         return None;

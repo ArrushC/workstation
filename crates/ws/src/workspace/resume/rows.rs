@@ -302,8 +302,8 @@ pub fn rows_with(
             Ok(registry::Found::Whole(registry)) => Some(registry),
             Ok(registry::Found::Refused(why)) => {
                 say(&format!(
-                    "the workspace registry ({}) is not used: {why}; the projects are listed \
-                     without the times it records",
+                    "the workspace registry ({}) is not used: {why}; the list may be incomplete, \
+                     and is without the times it records",
                     file.display()
                 ));
                 None

@@ -107,6 +107,7 @@ const MOST: u64 = 16 << 20;
 /// has to be asked right before each change, and says nothing and does not open the store where the
 /// index is there, whatever is in it, or there is no directory that it could be in.
 pub fn refuses(so: &str) -> bool {
+    use IndexState::{Interrupted, Unreadable};
     let index = crate::core::paths::state_dir().map(|dir| dir.join("dotfiles/baseline.json"));
     let is_known = index.is_ok_and(|index| match owned::identity(&index) {
         Ok(_) => !fs::leads_nowhere(&index),
@@ -115,19 +116,14 @@ pub fn refuses(so: &str) -> bool {
     if is_known {
         return false;
     }
-    let is_open = |store: Store| {
-        matches!(
-            store.state,
-            IndexState::Interrupted(_) | IndexState::Unreadable(_)
-        )
-    };
+    let is_open = |store: Store| matches!(store.state, Interrupted(_) | Unreadable(_));
     if !Store::open_default().is_ok_and(is_open) {
         return false;
     }
     term::fail(&format!(
         "{so}: whether a replacement of the baseline index was interrupted has to be settled first, as \
-         said above. Put that right, or move what was to replace it to another directory, and run this \
-         again. (WS_BACKED_UP and WS_NO_BACKUP do not change that.)"
+         said above. Put that right, or move any file that was to replace it to another directory, and run \
+         this again. (WS_BACKED_UP and WS_NO_BACKUP do not change that.)"
     ));
     true
 }
@@ -186,9 +182,9 @@ impl Store {
             )),
             IndexState::Interrupted(why) => term::warn(&format!(
                 "of the baseline index ({index}), {why}\nUntil then nothing is recorded, removed or \
-                 applied. Stored contents that only such a file names are kept while it lies there, and \
-                 are removed once it is moved away and a new index is begun: to keep them, copy the \
-                 directory `blobs` too."
+                 applied. Stored contents that only such a file names stay while it lies there (a ws before \
+                 0.3.1 removes them), and are removed once it is moved away and a new index is begun: to \
+                 keep them, copy the directory `blobs` too."
             )),
             IndexState::OtherHome(_) => {}
         }
@@ -362,6 +358,11 @@ impl Store {
         };
         let index = self.index_path.display().to_string();
         let (state, mut files) = self.read();
+        // (It has gone since it was read here, and this is the last whole copy: it is kept, not put back.)
+        let lost = state == IndexState::Missing && self.state == IndexState::Ok;
+        if lost {
+            files = self.files.clone();
+        }
         match &state {
             IndexState::OtherVersion(why) | IndexState::OtherHome(why) => {
                 term::warn(&format!("baselines not saved: {index} {why}"));
@@ -409,7 +410,7 @@ impl Store {
             }
         }
         files.sort_keys(); // by code point, as the Python's sorted() on its keys
-        if let Err(error) = self.write(&files, state != IndexState::Ok) {
+        if let Err(error) = self.write(&files, state != IndexState::Ok, lost) {
             term::warn(&format!("baselines not saved: {error}"));
             return false;
         }
@@ -424,8 +425,9 @@ impl Store {
 
     /// Blobs first, then the index that names them: a reader never finds a record without
     /// its content.
-    /// Where there was no index (`is_new`), one that is put back meanwhile is not replaced.
-    fn write(&self, files: &Map<String, Value>, is_new: bool) -> std::io::Result<()> {
+    /// Where there was no index (`is_new`), one that is put back meanwhile is not replaced; and where it
+    /// is `lost`, this is an error that says where the new one is kept.
+    fn write(&self, files: &Map<String, Value>, is_new: bool, lost: bool) -> std::io::Result<()> {
         let blobs = self.root.join("blobs");
         fs::private_dir(&blobs)?;
         let used: HashSet<&str> = digests(files).collect();
@@ -444,8 +446,9 @@ impl Store {
         doc.insert("files".into(), Value::Object(files.clone()));
         let mut text = python_json(&Value::Object(doc));
         text.push('\n');
-        let mut still = || !is_new || !self.index_path.exists();
-        match fs::atomic_write_if(&self.index_path, text.as_bytes(), Some(PRIVATE), &mut still)? {
+        let mut still = || !is_new || !(lost || self.index_path.exists());
+        let (dirs, to) = ([&*self.root; 2], &self.index_path);
+        match fs::replace(dirs, to, text.as_bytes(), Some(PRIVATE), lost, &mut still)? {
             true => Ok(()),
             false => Err(std::io::Error::other("there is an index again")),
         }
