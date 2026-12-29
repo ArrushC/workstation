@@ -190,12 +190,13 @@ fn child(case: &Case) {
     if let Some(bytes) = case.before {
         std::fs::write(&target, bytes).unwrap();
     }
-    let mut kept = Ok(None);
+    let mut kept = None;
     let ended = fs::atomic_write_if(&target, NEW, None, &mut || {
-        kept = (case.change)(&target);
+        // (Once: on Windows it is asked again before each further try.)
+        kept.get_or_insert_with(|| (case.change)(&target));
         true
     });
-    if let Err(why) = kept {
+    if let Some(Err(why)) = kept {
         println!("not shown here: {}: {why}", case.name);
         return;
     }
@@ -341,15 +342,18 @@ fn what_took_the_temporary_files_name_is_not_put_in_place() {
                 std::fs::write(&target, bytes).unwrap();
             }
             let was = what_is(&target);
-            let mut taken = (PathBuf::new(), true, String::new());
+            let mut taken = None;
             let ended = fs::atomic_write_if(&target, NEW, None, &mut || {
-                let name = left_for(&place.0, NAME).pop().unwrap();
-                let is_made = take(&name);
-                let now = what_is(&name);
-                taken = (name, is_made, now);
+                // (Once: on Windows it is asked again before each further try.)
+                taken.get_or_insert_with(|| {
+                    let name = left_for(&place.0, NAME).pop().unwrap();
+                    let is_made = take(&name);
+                    let now = what_is(&name);
+                    (name, is_made, now)
+                });
                 true
             });
-            let (name, is_made, theirs) = taken;
+            let (name, is_made, theirs) = taken.unwrap();
             if !is_made {
                 println!("not shown here: {what}");
                 continue;

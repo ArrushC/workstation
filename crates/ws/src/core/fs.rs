@@ -767,8 +767,10 @@ pub(crate) mod cut_short {
         dir: &Path,
         all: ReadDir,
     ) -> Box<dyn Iterator<Item = io::Result<DirEntry>>> {
+        // (Whichever way it is named: on Windows a name can have a short form.)
+        let is_it = |cut: &Path| cut.canonicalize().ok() == dir.canonicalize().ok();
         match CUT.with_borrow(Clone::clone) {
-            Some((cut, entries, kind)) if cut == dir => Box::new(
+            Some((cut, entries, kind)) if is_it(&cut) => Box::new(
                 all.take(entries)
                     .chain(std::iter::once(Err(io::Error::from(kind)))),
             ),
@@ -800,6 +802,16 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["index"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Where a directory should be there is a file: nothing lies in it, which is no "cannot be told".
+    #[test]
+    fn nothing_lies_beside_a_name_below_a_file() {
+        let dir = scratch("below-a-file");
+        let file = dir.join("file");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(left_beside(&file.join("index")), Ok(Vec::new()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
