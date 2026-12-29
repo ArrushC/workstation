@@ -104,8 +104,8 @@ function Get-Archives {
     return @('-WsArchive', $a, '-TimerArchive', $b)
 }
 function Get-StopLine([string]$Text) { return (($Text -split "`n") | Where-Object { $_ -match '^(STOP|KEPT|left)' } | Select-Object -First 1) }
-function Remove-Made([hashtable]$Of, [string]$What) {
-    $gone = Invoke-It $Script @('-Remove', $Of.Root)
+function Remove-Made([hashtable]$Of, [string]$What, [hashtable]$Hostile = @{}) {
+    $gone = Invoke-It $Script @('-Remove', $Of.Root) $Hostile
     Check ($gone.Exit -eq 0 -and -not (Test-Path -LiteralPath $Of.Root)) "${What}: the script's own cleanup removes what is there"
 }
 # Stand-ins for ws, which write down the environment that they were given. $Mode: none, first (the
@@ -158,14 +158,18 @@ switch ($Part) {
         foreach ($name in 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'TMPDIR', 'WS_REPO', 'WS_STATE_DIR', 'WS_CONFIG_DIR',
             'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CLAUDE_CONFIG_DIR', 'MISE_CONFIG_DIR', 'MISE_DATA_DIR') {
             $hostile[$name] = Join-Path $decoys $name
+            if ($name -eq 'USERPROFILE') { foreach ($file in 'Local\Temp\keep.txt', 'Local\keep.txt', 'Roaming\keep.txt') { Set-File (Join-Path $hostile[$name] "AppData\$file") "decoy: $file" } }
             foreach ($file in 'config.toml', 'settings.json', '.claude\settings.json', 'workstation\baseline.json', 'claude-settings\permissions.json') { Set-File (Join-Path $hostile[$name] $file) "decoy: $name $file" }
         }
+        $trap = Join-Path $hostile.USERPROFILE 'AppData\Local\Temp\ws-0300-timing-0123abcd'
+        Set-File (Join-Path $trap 'made-by-ws-0300-timing.txt') 'x'; Set-File (Join-Path $trap 'keep.txt') 'x'
         $before = Get-Listing $decoys
         $ran = Invoke-It $Script @() $hostile
         Say '===== what the script shows, in a window with 19 hostile variables ====='
         Say $ran.Text
         Say '====='
         Check ($ran.Exit -eq 0) 'the script itself ends with 0'
+        if (-not $ran.Root) { exit 1 }
         Check ($ran.Text -match 'claude-settings: mean .*100 runs, statuses 0x100;' -and $ran.Text -match '--version: mean .*100 runs, statuses 0x100') '100 runs of each command, all with 0'
         Check ($ran.Text -match 'nothing written, renamed or touched: \d+ entries') 'nothing written in the timed runs'
         Check ([IO.Path]::GetDirectoryName($ran.Root) -eq $temp) 'it worked in the Temp directory that Windows names, not where the variables lead'
@@ -173,6 +177,8 @@ switch ($Part) {
             $sum = Get-Sum (Join-Path $ran.Root $pair[0])
             Check ($sum -eq $sums[$pair[1]]) "$($pair[0]) is the recorded one: $sum"
         }
+        $led = Invoke-It $Script @('-Remove', $trap) $hostile
+        Check ($led.Exit -eq 3 -and $led.Text -match 'KEPT, nothing was removed: it is not directly in') "its cleanup, in the same window, given a directory with the right name and note where USERPROFILE leads: $(Get-StopLine $led.Text)"
         $after = Get-Listing $decoys
         $changed = @(Compare-Object $before $after)
         # (PowerShell and .NET keep files of their own where LOCALAPPDATA or APPDATA leads, for any script.)
@@ -239,9 +245,16 @@ switch ($Part) {
         Say "  one start by the script had: $((@($starts[1] -split "`r`n" | Select-Object -Skip 1 | Where-Object { $_ } | Sort-Object) -join '; ').Replace($probe.Root, '<new>'))"
         Say "  one start by the timer had besides: $((@($starts[-1] -split "`r`n" | Where-Object { $_ -like 'HYPERFINE_*' } | Sort-Object) -join '; '))"
         Remove-Made $probe 'the changed copy'
-        Remove-Made $ran 'the script itself'
+        Remove-Made $ran 'the script itself, in the window with the hostile variables' $hostile
     }
     'stops' {
+        # Where it cannot work at all.
+        $lines = @(& pwsh.exe -NoProfile -File $Script 2>&1 | ForEach-Object { [string]$_ })
+        Check ($LASTEXITCODE -eq 3 -and $lines.Count -eq 1 -and $lines[0] -match 'STOP: this script is for Windows PowerShell 5.1') "started with PowerShell 7: exit ${LASTEXITCODE}: $lines"
+        [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', '4', 'Machine')
+        try { $held = Invoke-It $Script @() } finally { [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $null, 'Machine') }
+        Check ($held.Exit -eq 3 -and $held.Text -match 'STOP: PowerShell is held to its constrained mode' -and -not $held.Root) "where PowerShell is held to its constrained mode: exit $($held.Exit): $(Get-StopLine $held.Text)"
+
         $archives = Get-Archives
         $other = Invoke-It $Script @('-WsArchive', $archives[3], '-TimerArchive', $archives[3])
         Check ($other.Exit -eq 3 -and $other.Text -match 'STOP: the archive of ws.exe is not the published one' -and @(Get-ChildItem -LiteralPath (Join-Path $other.Root 'bin')).Count -eq 0) "the script itself, given another archive: exit $($other.Exit), nothing unpacked: $(Get-StopLine $other.Text)"
@@ -323,7 +336,7 @@ switch ($Part) {
         foreach ($one in 'keep.txt', 'home\.claude\settings.json', '.claude\settings.json', '.claude\notify.sh', '.claude\hooks\secret-guard.sh') { Set-File (Join-Path $outside $one) "outside: $one" }
         $outsideBefore = Get-Listing $outside
         function Test-Kept([string]$What, [string]$Path, [string]$Why, [string]$Copy = $Script) {
-            $listed = Get-Listing $Path
+            $listed = @(Get-Listing $Path)
             $ran = Invoke-It $Copy @('-Remove', $Path)
             $same = @(Compare-Object $listed (Get-Listing $Path)).Count -eq 0
             Check ($ran.Exit -eq 3 -and $ran.Text -match "KEPT, nothing was removed: .*$Why" -and $same) "${What}: exit $($ran.Exit), all $($listed.Count) entries still there: $(Get-StopLine $ran.Text)"

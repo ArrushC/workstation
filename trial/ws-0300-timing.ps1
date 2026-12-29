@@ -9,8 +9,8 @@ and, once the results have been looked at, with the directory that it named:
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ws-0300-timing.ps1 -Remove <directory>
 
-What it does, all of it in one new directory in the Temp directory of your local application data
-(Windows says where that is; no variable of this window is asked):
+What it does, all of it in one new directory in AppData\Local\Temp of your profile (where that is
+comes from Windows' own list of profiles; no variable of this window is asked):
   1. downloads two published archives from github.com (or takes them from you: -WsArchive,
      -TimerArchive): ws 0.3.0, and hyperfine 2.0.0, the timer that the WSL experiment used;
   2. holds each archive, and the program in it, to the SHA-256 written below, before anything of
@@ -27,8 +27,8 @@ that are timed ends otherwise, or if a file changed meanwhile, the report says s
 figures.
 
 What it does not do: install, update or activate anything; start mise, or the ws, hyperfine or
-Claude Code that are installed here; read or write your settings, your home, the checkout or the
-registry; ask for administrator's rights; change the endpoint protection or go around it. If that
+Claude Code that are installed here; read or write your settings, your checkout or what ws keeps
+for you; write to the Windows registry; ask for administrator's rights; change the endpoint protection or go around it. If that
 refuses a program, the script stops and says so.
 
 What is started gets an environment made here, with nothing of yours in it. That is no sandbox:
@@ -46,7 +46,14 @@ param(
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'this script is for Windows PowerShell 5.1: start it with powershell.exe' }
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+    'STOP: PowerShell is held to its constrained mode here, in which this script cannot work: nothing was done'
+    exit 3
+}
+if ($PSVersionTable.PSVersion.Major -ne 5) {
+    'STOP: this script is for Windows PowerShell 5.1: start it with powershell.exe. Nothing was done'
+    exit 3
+}
 # Its own modules only, wherever it was started from.
 $env:PSModulePath = Join-Path $PSHOME 'Modules'
 
@@ -88,11 +95,18 @@ trap {
 
 function Get-ProgramOf($Process) { try { return [string]$Process.MainModule.FileName } catch { return '' } }
 
-# Where this works: asked of Windows, and not of TEMP or another variable that this window has.
+# Where this works: in the profile that Windows has on its list for this account. (Not TEMP or another
+# variable of this window; and GetFolderPath goes by USERPROFILE, so it is not asked either.)
 function Get-Base {
-    $local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
-    if (-not $local) { throw 'Windows does not say where your local application data is' }
-    return Join-Path ([IO.Path]::GetFullPath($local)) 'Temp'
+    $account = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    $key = $machine.OpenSubKey("SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$account")
+    if (-not $key) { throw 'this account is not on the list of profiles of Windows' }
+    $directory = [string]$key.GetValue('ProfileImagePath', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($directory -notmatch '\A[A-Za-z]:\\[^%]+\z') { throw 'the list of profiles of Windows has no plain path on a drive for this account' }
+    $base = Join-Path ([IO.Path]::GetFullPath($directory)) 'AppData\Local\Temp'
+    if (-not [IO.Directory]::Exists($base)) { throw 'the profile of this account has no AppData\Local\Temp' }
+    return $base
 }
 
 function Test-Link([string]$Path) { return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) }
@@ -668,8 +682,9 @@ foreach ($key in $world.Keys) {
     if (-not $world[$key].StartsWith($root + [IO.Path]::DirectorySeparatorChar)) { Stop-Here "$key does not lead into the new directory: nothing was started" }
 }
 $world.WS_NONINTERACTIVE = '1'
-# (What a program needs to be started at all, asked of Windows too.)
-$windows = [Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
+# (What a program needs to be started at all: asked of Windows, and of no variable.)
+$windows = [Environment]::SystemDirectory
+if ($windows) { $windows = [IO.Path]::GetDirectoryName($windows) }
 if ($windows) { $world.SystemRoot = $windows; $world.windir = $windows; $world.SystemDrive = [IO.Path]::GetPathRoot($windows).TrimEnd('\') }
 
 # Starts one of the two programs, with its input closed and its output on a pipe, and a limit.
