@@ -209,7 +209,7 @@ fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
         let started = std::time::Instant::now();
         let mut wait = std::time::Duration::from_millis(10);
         loop {
-            match std::fs::rename(from, to) {
+            match rename_once(from, to) {
                 Ok(()) => return Ok(()),
                 Err(error) => {
                     let held = matches!(error.raw_os_error(), Some(5) | Some(32));
@@ -223,7 +223,38 @@ fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     #[cfg(not(windows))]
+    rename_once(from, to)
+}
+
+fn rename_once(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(debug_assertions)]
+    if let Some(error) = refused_for_a_test(to) {
+        return Err(error);
+    }
     std::fs::rename(from, to)
+}
+
+/// Debug builds only (the tests' builds): `WS_DEBUG_REPLACE=<how>:<file name>` makes the
+/// replacement of a file of that name fail. `refused`: the old one stays. `gone`: its name is gone.
+/// `killed`: so is this process, right after it. `late`: it is gone for a while, and then replaced.
+#[cfg(debug_assertions)]
+fn refused_for_a_test(to: &Path) -> Option<io::Error> {
+    let asked = std::env::var("WS_DEBUG_REPLACE").ok()?;
+    let (how, name) = asked.split_once(':')?;
+    if to.file_name()? != name {
+        return None;
+    }
+    if how != "refused" {
+        let _ = std::fs::remove_file(to);
+    }
+    match how {
+        "killed" => std::process::abort(),
+        "late" => {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            None
+        }
+        _ => Some(io::Error::from_raw_os_error(5)),
+    }
 }
 
 /// `path` as a directory only its owner can enter (0700): created so, or tightened. Missing
