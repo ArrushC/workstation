@@ -1285,9 +1285,9 @@ The released Linux program, in a closed world with a scratch home and made-up se
 |---|---|---|
 | WSL | 2.90, 2.67 and 2.68 ms; the slowest of the 300 was 5.14 ms | Under 10 ms: met |
 | RHEL | **Not measured** | Under 15 ms |
-| Windows | **Not measured** | Under 60 ms |
+| Windows | Not measured that day. 24.14 ms on 2026-12-29 (last section) | Under 60 ms: met |
 
-The two that are missing need the host, and access to a host is approved by itself. So step 6 of S5 stays open.
+The two that were missing need the host, and access to a host is approved by itself. Windows followed on 2026-12-29. RHEL is still missing, so step 6 of S5 stays open.
 
 ### The pin's pull request, and why it cannot be merged as it is
 
@@ -1316,3 +1316,69 @@ By the owner's approval, a pull request of its own that changes only `tests/ws/t
 **What is left, under `bash` only** (the independent reader's finding, low, and then tried): `bash` goes back in the file after each line, and the kernel writes the text anew for that. If the number of queued signals (`SigQ`, above the two fields) changes its width in that moment, a line is cut, and the new check refuses the output. It cannot pass wrongly: with that number forced between 9 and 10 all the time, 1,625 of 3,000 reads were refused and the other 1,375 were correct. `dash` never goes back, and none of its 3,000 was refused. So a rare false alarm is possible on a host whose `sh` is `bash`, about 1 run in 150,000 by estimate, and it says what it did not get. The owner accepted that, and that `bash` cannot show a difference in `SIGQUIT`, which it ignores itself (so before the change too).
 
 It still fails when the notice leaves `SIGPIPE` or an interrupt ignored or a signal blocked, and when the stand-in tells nothing or only one of the two (the test as it was passed that last one).
+
+## Stage 3.1a: how long the command takes on Windows 11 (2026-12-29)
+
+**Measured, and under its objective.** The owner ran the reviewed script on their Windows 11 PC, from a prompt without administrator's rights, and accepted the result subject to the check below. That completes the Windows measurement of step 6 of S5. RHEL is still open: access to that host is on hold.
+
+### Environment and method
+
+| | |
+|---|---|
+| Program | The published `ws` 0.3.0 (`e5c6648b3902`), archive and program held to the release's SHA-256 before the first start. Not installed, not activated |
+| Machine | Windows 11 (10.0.26200), Windows PowerShell 5.1.26100.10229, 14 processors, NTFS, on mains power, no administrator's rights, no directory of managed settings seen |
+| Script | `trial/ws-0300-timing.ps1` at `f9ee60d1` on the branch `investigate/windows-timing-trial` (never merged), SHA-256 `290fd444cae2bf6204442dd3b35b1ecc06f8dec6b57a1e5a8ff3e11daca55f75`. Tried before that on a hosted runner: 115 of 115 checks (run 52505243837) |
+| What ran | In a new scratch directory with made-up settings and an environment of its own: one first merge, one run with nothing to change, then hyperfine 2.0.0 without a shell: 5 runs that do not count and 100 that do, of `ws claude-settings` and then of `ws --version` |
+| What voids it | Any run that does not end with 0, the uncounted ones too; any file of the scratch home, state, configuration or repository that differs afterwards |
+
+### Results
+
+Milliseconds, 100 starts each. All ended with 0, and the 21 files and directories were the same before and after.
+
+| | Mean | Median | p95 | Lowest | Highest | Standard deviation | Processor time |
+|---|---|---|---|---|---|---|---|
+| `ws claude-settings`, nothing to change | **24.14** | 23.81 | 29.88 | 19.24 | 32.53 | 2.74 | 12.97 |
+| `ws --version`, a bare start | 17.84 | 17.59 | 21.17 | 13.06 | 23.58 | 1.93 | 6.09 |
+
+The median is the mean of the 50th and 51st in order of size, p95 the 95th, the deviation that of these 100 (divided by 100, not 99).
+
+- **The objective (design, 9.2), under 60 ms: met** by the mean, the median, p95 and each of the 100 runs. The slowest took 32.53 ms.
+- About 18 of the 24 ms are the start of the program. The command's own work is the other 6.3 (difference of the means).
+
+**Checked:** the report with all 200 times is in `2026-12-29-ws-windows-timing/report.txt`. Worked out again from those times by another program, every mean, median, p95, lowest, highest and deviation agrees within the rounding, and so do the number of runs and the count over 60 ms. Processor time, exit statuses and "nothing written" are what the script says: the times cannot show them.
+
+### Against the old merge
+
+The old merge is `pwsh` with `claude-settings-merge.ps1` and `jq`. It was measured on Windows 11 on 2026-12-22, 10 runs. The design (9.1) gives its **median**, 593 ms; the probe's stored output has the mean too.
+
+| | Old merge | `ws` 0.3.0 | Old divided by new |
+|---|---|---|---|
+| Median | 593.4 | 23.81 | about 25 |
+| Mean | 568.9 | 24.14 | about 24 |
+| Range | 479.0 to 688.5 | 19.24 to 32.53 | they do not overlap |
+
+The 593 is a median and the 24.14 a mean, so those two are not to be divided by each other. The size of the difference is sure, its last digit is not: the old figure comes from 10 runs, another day and another timer (Python, whose own work in starting a process is in it).
+
+### An update as a whole: not measured
+
+An update of the workstation on Windows runs the merge twice.
+
+| | Milliseconds | What it is |
+|---|---|---|
+| Old merge, twice | about 1,190 | **Calculated:** twice the median of 593 |
+| `ws` 0.3.0, twice | 48.28 | **Extrapolated:** twice the mean of 24.14 |
+| Both runs in an update, with `cmd` and `mise where` | **Not measured** | The objective is under 400. No update calls `ws claude-settings` before stage 3.1b |
+
+So the second objective of 9.2 for Windows is neither met nor missed. It can be measured when 3.1b has made the switch.
+
+### Limits
+
+- One PC, one series, one time of day. What else ran on it is not recorded.
+- Made-up settings in a scratch directory, not the owner's own.
+- That the script was the reviewed one is the owner's statement. The report has the corrected script's lines, but does not carry its checksum.
+- Whether both measurements were made on the same PC is not in either record.
+- The first 50 runs took 25.2 ms on average, the last 50 took 23.0. Why was not looked into.
+- What a security product adds to a start is in the times and cannot be told apart.
+- Managed settings that stop the hooks or cannot be read were tried on the hosted runner only.
+
+No further work on the speed under Windows is planned at this stage (the owner's decision).
