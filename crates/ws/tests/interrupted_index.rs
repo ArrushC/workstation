@@ -1220,6 +1220,43 @@ fn what_was_made_of_a_conflict_outlives_a_failure_after_it() {
     }
 }
 
+/// An editor that ends before anything was saved leaves what was not in a file of its own, beside the one that
+/// it was given: that is a person's work too.
+#[test]
+fn what_an_editor_leaves_beside_the_merge_is_kept() {
+    let place = edited("swap-file");
+    place
+        .world
+        .write("home/.config/mise/dotfiles/both", "Z\nb\nc\nd\ne\n");
+    place.world.write("fake/ws-test-editor.exit", "3");
+    place.world.write("fake/ws-test-editor.hold", "20");
+    place.world.person(&["!key:alt-m:~/.both"], "\n\n");
+    let editor = [("WS_EDITOR", "ws-test-editor --look")];
+    let mut running = left::start(place.command(&["reconcile"], &editor), "\n\n");
+    let ready = place.world.root.join("work").join("ws-test-editor.ready");
+    while !ready.exists() {
+        assert!(
+            running.child.try_wait().unwrap().is_none(),
+            "no editor was opened"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let made = || {
+        let kept = std::fs::read_dir(place.dotfiles().join("kept")).unwrap();
+        let mut kept: Vec<PathBuf> = kept.map(|entry| entry.unwrap().path()).collect();
+        assert!(kept.len() <= 1, "{kept:?}");
+        kept.pop()
+    };
+    let dir = made().expect("a directory for the merge");
+    std::fs::write(dir.join(".both.merged.swp"), "not saved\n").unwrap();
+    place.world.write("work/stop", "");
+    let ended = running.finish();
+    assert_eq!(made().as_ref(), Some(&dir), "{ended:?}");
+    let own = std::fs::read(dir.join(".both.merged.swp")).unwrap();
+    assert_eq!(own, b"not saved\n");
+    assert!(ended.err.contains(&dir.display().to_string()), "{ended:?}");
+}
+
 /// The index is put back while the lock of the registry cannot be had: that one has nothing to do with it.
 #[test]
 fn an_index_is_put_back_whatever_the_lock_of_the_registry_is() {
@@ -1249,6 +1286,25 @@ fn an_index_is_put_back_whatever_the_lock_of_the_registry_is() {
         }
         assert!(left.exists());
     }
+}
+
+/// The registry cannot be put back, and the index's lock cannot be had either: both are said, because the
+/// first may be that something else has the registry's place now.
+#[test]
+fn a_recovery_that_fails_twice_says_both() {
+    let place = agreed("both-fail");
+    let state = place.world.root.join("state");
+    let whole = b"{\"version\": 1, \"workspaces\": {}}";
+    std::fs::write(state.join(".workspaces.json.ws-tmp-77"), whole).unwrap();
+    std::fs::remove_file(place.dotfiles().join("baseline.lock")).unwrap();
+    std::fs::create_dir(place.dotfiles().join("baseline.lock")).unwrap();
+    let ended = place.ws(
+        &["baseline", "put-back", &sha(whole)],
+        &[("WS_DEBUG_REPLACE", "refused:workspaces.json")],
+    );
+    assert_eq!(ended.code, Some(1), "{ended:?}");
+    assert!(ended.err.contains("workspaces.json"), "{ended:?}");
+    assert!(ended.err.contains("baseline.lock"), "{ended:?}");
 }
 
 /// Files that were written and could not be recorded: that is what is said, not that all is done,
@@ -1319,6 +1375,30 @@ fn a_store_opened_before_saves_nothing() {
         records(&place.index()),
         [".both", ".later", ".new", ".rc", ".two", ".zshrc"]
     );
+}
+
+/// The index goes, and nothing says that there was one, but for the store that had read it before: that is
+/// the last whole copy. It is kept, no other index is begun, and no stored content is removed.
+#[test]
+fn an_index_that_goes_while_it_is_open_is_not_begun_anew() {
+    let place = agreed("goes-while-open");
+    let mut store = Store::open_waiting(&place.dotfiles(), &place.home(), WAIT);
+    assert!(store.record(".later", b"later\n", "~/.later", "test"));
+    let blobs = place.blobs();
+    std::fs::remove_file(place.index()).unwrap();
+    assert!(!store.save(), "it was saved");
+    assert!(!place.index().exists(), "another index was begun");
+    assert!(blobs.iter().all(|blob| place.blobs().contains(blob)));
+    let left = left_for(&place.dotfiles(), INDEX);
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        records(&left[0]),
+        [".both", ".later", ".new", ".rc", ".two", ".zshrc"]
+    );
+    // (And every other one knows of it.)
+    let ended = place.ws(&["baseline", "status"], &[]);
+    says_interrupted(&ended, &left[0]);
+    assert!(the_command(&ended.err, &left[0]).is_some(), "{ended:?}");
 }
 
 /// The store's lock, as another process holds it: until it is dropped.
@@ -1607,6 +1687,11 @@ fn an_index_of_another_home_or_version_is_not_offered() {
         says_interrupted(&ended, &left);
         assert!(ended.err.contains("not usable"), "{to}: {ended:?}");
         assert_eq!(the_command(&ended.err, &left), None, "{to}: {ended:?}");
+        // (Nor is it put back for a person who worked its digest out.)
+        let digest = sha(&std::fs::read(&left).unwrap());
+        let ended = place.ws(&["baseline", "put-back", &digest], &[]);
+        assert_eq!(ended.code, Some(1), "{to}: {ended:?}");
+        assert!(!place.index().exists() && left.exists(), "{to}: {ended:?}");
     }
 }
 

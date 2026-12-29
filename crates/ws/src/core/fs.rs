@@ -709,6 +709,12 @@ pub(crate) mod cut_short {
     thread_local! {
         static CUT: RefCell<Option<(PathBuf, usize, io::ErrorKind)>> = const { RefCell::new(None) };
         static FULL: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Do `what` once, right after the next temporary file is whole.
+    pub(crate) fn meanwhile(what: impl FnOnce() + 'static) {
+        MEANWHILE.set(Some(Box::new(what)));
     }
 
     /// Run `act`, for which only the first bytes of each new file in `dir` find room.
@@ -720,6 +726,9 @@ pub(crate) mod cut_short {
     }
 
     pub(crate) fn filled(dir: &Path, file: &File, done: io::Result<()>) -> io::Result<()> {
+        if let Some(what) = MEANWHILE.take() {
+            what();
+        }
         if FULL.with_borrow(|full| full.as_deref() != Some(dir)) {
             return done;
         }
@@ -1112,6 +1121,34 @@ mod tests {
         assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::StorageFull);
         assert_eq!(std::fs::read(&to).unwrap(), b"before");
         assert_eq!(named(&by), left);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A dotfile that is saved while what is to replace it is written: what is in it now is in no backup.
+    /// It stays, whether it is the same file or another one, and the write says that it failed. One that is
+    /// as it was is replaced, also where there was none.
+    #[test]
+    fn a_dotfile_that_is_saved_meanwhile_stays() {
+        let dir = scratch("saved");
+        let (kept, to) = (dir.join("kept"), dir.join("dotfile"));
+        let write = |new: &[u8]| atomic_write_by(&dir, &kept, &to, new, None);
+        write(b"first").unwrap();
+        write(b"before").unwrap();
+        for is_another in [false, true] {
+            let (to_change, other) = (to.clone(), dir.join("other"));
+            cut_short::meanwhile(move || {
+                if is_another {
+                    std::fs::write(&other, b"saved").unwrap();
+                    std::fs::rename(&other, &to_change).unwrap();
+                } else {
+                    std::fs::write(&to_change, b"saved").unwrap();
+                }
+            });
+            let ended = write(b"after");
+            assert_eq!(std::fs::read(&to).unwrap(), b"saved", "{ended:?}");
+            assert!(ended.is_err(), "{is_another}");
+            write(b"before").unwrap();
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

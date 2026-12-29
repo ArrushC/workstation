@@ -232,11 +232,11 @@ fn while_it_is_gone(case: &str) -> (Place, Ended, Ended) {
         assert!(place.open(name, &[]).ok());
     }
     let project = place.project("gamma");
-    let writer = place.start(
+    let mut writer = place.start(
         &["open", "--cd", "--", &project],
         &[("WS_DEBUG_REPLACE", "late:workspaces.json")],
     );
-    while place.registry().exists() {
+    while place.registry().exists() && matches!(writer.child.try_wait(), Ok(None)) {
         std::thread::sleep(Duration::from_micros(200));
     }
     let reader = place.ws(&["resume", "--json"], &[]);
@@ -594,6 +594,16 @@ fn a_file_that_nobody_vouches_for_is_named_and_not_used() {
                 "a command for it: {ended:?}"
             );
             assert!(!ended.err.contains(MARK), "its content is shown: {ended:?}");
+            // (Nor is it put back for a person who worked its digest out.)
+            if at.is_file()
+                && let Ok(bytes) = std::fs::read(&at)
+            {
+                let digest = ws::core::fs::digest(&bytes);
+                let ended = place.ws(&["baseline", "put-back", &digest], &[]);
+                assert_eq!(ended.code, Some(1), "{ended:?}");
+                assert!(ended.err.contains("nothing was put back"), "{ended:?}");
+                assert!(!ended.err.contains(MARK), "its content is shown: {ended:?}");
+            }
             assert!(
                 !place.registry().exists(),
                 "it was put back, or one was begun"
@@ -1273,8 +1283,8 @@ fn a_word_that_only_the_registry_knows_is_not_taken_for_another() {
         let before = std::fs::read(place.registry()).unwrap();
         let left = place.state.join(format!(".{REGISTRY}.ws-tmp-77"));
         std::fs::rename(place.registry(), &left).unwrap();
-        // (Once zoxide was asked it reads the registry, and then waits for it a second time. One that
-        // refuses at once does not ask.)
+        // (zoxide is asked once the registry was looked at: a program that looks again then finds it. One
+        // that refuses at once does not ask.)
         let asked = place.world.root.join("fake/zoxide.calls");
         std::fs::remove_file(&asked).unwrap();
         let mut running = place.start(args, &[]);
@@ -1350,11 +1360,12 @@ const BY_A_WORD: [&[&str]; 4] = [
     &["resume", "--note", "a note", "--", "omega"],
 ];
 
-/// The registry is there and cannot be read just now (another program holds it, or a mode): which project
-/// an exact name is of cannot be told, so none is taken.
+/// The registry is there and cannot be read (another program holds it, or a mode), all the time or only
+/// while the word is looked up: which project an exact name is of cannot be told, so none is taken.
 #[test]
 fn a_word_is_not_taken_for_another_while_the_registry_cannot_be_read() {
-    for (n, args) in BY_A_WORD.into_iter().enumerate() {
+    let cases = [true, false].map(|always| BY_A_WORD.map(|args| (always, args)));
+    for (n, (always, args)) in cases.into_iter().flatten().enumerate() {
         let (place, _) = two_that_begin_alike(&format!("closed-{n}"));
         let before = std::fs::read(place.registry()).unwrap();
         #[cfg(unix)]
@@ -1376,7 +1387,13 @@ fn a_word_is_not_taken_for_another_while_the_registry_cannot_be_read() {
                 .open(place.registry())
                 .unwrap()
         };
-        let ended = place.ws(args, &[]);
+        let asked = place.world.root.join("fake/zoxide.calls");
+        std::fs::remove_file(&asked).unwrap();
+        let mut running = place.start(args, &[]);
+        // (zoxide is asked right after the registry was looked at.)
+        while (always || !asked.exists()) && matches!(running.child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1385,6 +1402,7 @@ fn a_word_is_not_taken_for_another_while_the_registry_cannot_be_read() {
         }
         #[cfg(windows)]
         drop(held);
+        let ended = running.finish();
         assert!(!ended.ok(), "{args:?}: {ended:?}");
         assert!(!ended.out.contains("omega-two"), "{args:?}: {ended:?}");
         assert!(ended.err.contains("cannot be read"), "{args:?}: {ended:?}");
@@ -1447,6 +1465,101 @@ fn a_word_is_not_taken_for_another_while_a_linked_registry_is_away() {
     assert!(ended.err.contains("is incomplete"), "{ended:?}");
 }
 
+/// `ws resume` lists what it finds without the registry too, and says then that this may not be all there is.
+/// Where nobody can tell whether there is a registry, a program that reads the JSON is told by the status, and
+/// a person has nothing to pick from. (Of one that is there and cannot be used the status is on record: 0.)
+#[test]
+fn a_resume_whose_registry_cannot_be_read_is_incomplete() {
+    type Lose = fn(&Place) -> Option<Box<dyn std::any::Any>>;
+    let cases: &[(&str, bool, Lose)] = &[
+        ("closed", true, |place| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::Permissions::from_mode(0o000);
+                std::fs::set_permissions(place.registry(), mode).unwrap();
+                (!left::reads_anything(&place.world.root)).then(|| Box::new(()) as _)
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                let mut options = std::fs::OpenOptions::new();
+                let options = options.read(true).share_mode(0);
+                Some(Box::new(options.open(place.registry()).unwrap()))
+            }
+        }),
+        ("a link to nowhere", true, |place| {
+            std::fs::remove_file(place.registry()).unwrap();
+            let away = place.world.root.join("away.json");
+            link(&place.registry(), &away).then(|| Box::new(()) as _)
+        }),
+        ("its directory is away", false, |place| {
+            let away = place.world.root.join("away");
+            std::fs::rename(&place.state, &away).unwrap();
+            link_to_directory(&place.state, &away);
+            std::fs::rename(&away, place.world.root.join("further")).unwrap();
+            Some(Box::new(()))
+        }),
+    ];
+    each(
+        cases,
+        |(what, _, _)| what.to_string(),
+        |(what, is_there, lose)| {
+            let (place, _) = two_that_begin_alike(&format!("resume-{}", what.len()));
+            let Some(_held) = lose(&place) else {
+                println!("not shown here: {what}");
+                return;
+            };
+            let ended = place.ws(&["resume", "--json"], &[]);
+            assert_eq!(ended.code, Some(i32::from(!is_there)), "{ended:?}");
+            let listed: serde_json::Value = serde_json::from_str(&ended.out).expect("JSON");
+            assert!(listed.is_array(), "{ended:?}");
+            assert!(ended.err.contains("incomplete"), "{ended:?}");
+            let ended = place.ws(&["resume", "--list"], &[]);
+            assert_eq!(ended.code, Some(0), "{ended:?}");
+            assert!(ended.err.contains("incomplete"), "{ended:?}");
+            place.world.person(&[], "");
+            let ended = place.ws(&["resume"], &[]);
+            assert!(ended.err.contains("incomplete"), "{ended:?}");
+            assert_eq!(
+                ended
+                    .err
+                    .contains("what there is to pick from is incomplete"),
+                !is_there,
+                "{ended:?}"
+            );
+        },
+    );
+}
+
+/// The registry goes after it was read, under the lock, and before its replacement is begun (an older `ws`
+/// that fails at its own, or a person): what was read is not lost, and no other registry is begun.
+#[test]
+fn a_registry_that_goes_right_after_it_was_read_is_not_begun_anew() {
+    let place = place("goes-when-read");
+    let file = place.registry();
+    std::fs::write(&file, place.document(&["alpha", "beta"])).unwrap();
+    let gamma = place.project("gamma");
+    let ended = registry::record_at(
+        &file,
+        "gamma",
+        &gamma,
+        "2026-01-01T00:00:00+00:00",
+        &|_| Ok(()),
+        &mut |_| {
+            let _ = std::fs::remove_file(&file);
+        },
+    );
+    assert!(!file.exists(), "another was begun: {ended:?}");
+    let left = left_for(&place.state, REGISTRY);
+    assert_eq!(left.len(), 1, "{ended:?}");
+    assert_eq!(place.entries(&left[0]), ["alpha", "beta", "gamma"]);
+    let said = ended.unwrap_err();
+    assert!(said.contains(&left[0].display().to_string()), "{said}");
+    // (And the next one knows of it.)
+    says_interrupted(&place.open("delta", &[]), &left[0]);
+}
+
 /// What the registry has become between the look that a word was looked up with and the moment when it is
 /// written: the project is the one that was meant, or nothing is done. Its other entries stay.
 #[test]
@@ -1458,7 +1571,7 @@ fn a_registry_that_changes_after_a_word_was_looked_up() {
         ("interrupted", false),
     ] {
         for (n, args) in BY_A_WORD.into_iter().enumerate() {
-            // (It would start a session, for which this world has no program: it is said, and that is all.)
+            // (Not the one that would start a session: this world has no program for that.)
             if args[1] == "--" {
                 continue;
             }

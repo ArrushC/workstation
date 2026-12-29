@@ -854,6 +854,37 @@ fn what_comes_while_windows_tries_again() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// A dotfile that an editor holds and saves in place while Windows tries again: the same file, with
+/// something else in it, which is in no backup. It stays, and the write says that it failed.
+#[cfg(windows)]
+#[test]
+fn a_dotfile_that_is_saved_while_windows_tries_again_stays() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const LATER: &[u8] = b"saved meanwhile\n";
+    let place = Place::new("saved");
+    let target = place.target();
+    std::fs::write(&target, OLD).unwrap();
+    let mut options = std::fs::OpenOptions::new();
+    let held = options.read(true).share_mode(0x1 | 0x2);
+    let held = held.open(&target).unwrap();
+    let editor = std::thread::spawn({
+        let (dir, target) = (place.0.clone(), target.clone());
+        move || {
+            while left_for(&dir, NAME).is_empty() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            std::fs::write(&target, LATER).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        }
+    });
+    let ended = fs::atomic_write_by(&place.0, &place.0.join("kept"), &target, NEW, None);
+    editor.join().unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), LATER, "{ended:?}");
+    assert!(ended.is_err());
+}
+
 // --- what the review of 0.3.1 found -----------------------------------------------------------------
 
 /// A temporary file that cannot be removed is said, with its name: it lies beside the file from now
