@@ -26,6 +26,11 @@
 //! new index, and blobs are kept while such a file exists. One in another format version, or
 //! for another home, is read-only here. A blob that is missing, or whose content no longer
 //! matches its name, is no baseline.
+//!
+//! An index that is not there while one that was to replace it is (0.3.1) is no "none yet": a
+//! replacement was interrupted. The store is read-only then, no dotfile, source, record or stored
+//! content is changed (`refuses`), and a person decides which index is put back. Stored contents
+//! are not cleaned up while any other index lies there: it may name them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
@@ -80,6 +85,44 @@ pub enum IndexState {
     /// program cannot keep in memory (a file name that is not UTF-8, `NaN`). It is live data:
     /// never set aside as damaged.
     Unsupported(String),
+    /// Not there, but what was to replace it may be: what a person has to know.
+    Interrupted(String),
+}
+
+impl IndexState {
+    /// Why the index cannot be used as it is, when it cannot.
+    fn problem(&self) -> &str {
+        match self {
+            IndexState::Damaged(why)
+            | IndexState::OtherVersion(why)
+            | IndexState::OtherHome(why)
+            | IndexState::Unreadable(why)
+            | IndexState::Unsupported(why) => why,
+            IndexState::Interrupted(_) => "its replacement was interrupted",
+            IndexState::Ok | IndexState::Missing => "",
+        }
+    }
+}
+
+/// The most that is read of a file that was to be the index.
+const MOST: u64 = 16 << 20;
+
+/// Whether nothing may be changed now, because the index of this host is gone and what was to
+/// replace it may be there: no managed dotfile, source, record or stored content, until a person has
+/// decided. That is said, with what follows from it (`so`). It is asked right before each change,
+/// and says nothing and does not open the store while the index is there.
+pub fn refuses(so: &str) -> bool {
+    let index = crate::core::paths::state_dir().map(|dir| dir.join("dotfiles/baseline.json"));
+    let is_interrupted = index.is_ok_and(|index| fs::is_gone(&index))
+        && Store::open_default().is_ok_and(|store| store.interrupted());
+    if is_interrupted {
+        term::fail(&format!(
+            "{so}: the replacement of the baseline index was interrupted, as said above. Put it back, \
+             or move the files named there to another directory, and run this again. (WS_BACKED_UP and \
+             WS_NO_BACKUP do not change that.)"
+        ));
+    }
+    is_interrupted
 }
 
 pub struct Store {
@@ -126,7 +169,10 @@ impl Store {
         let (state, files) = store.load();
         let index = store.index_path.display().to_string();
         match &state {
-            IndexState::Ok => store.files = files,
+            IndexState::Ok => {
+                store.files = files;
+                fs::warn_of_a_second_name(&store.index_path, "baseline index");
+            }
             IndexState::Missing => {}
             IndexState::Damaged(why) => term::warn(&format!(
                 "{index} can't be used ({why}). Until it is replaced every file reads as having \
@@ -144,6 +190,10 @@ impl Store {
                 "{index} holds something this ws can't represent ({why}), so baselines are read-only here: \
                  nothing is recorded or removed."
             )),
+            IndexState::Interrupted(why) => term::warn(&format!(
+                "of the baseline index ({index}), {why}\nUntil then nothing is recorded, removed or \
+                 applied. Stored contents that any of them names are kept while it lies there."
+            )),
             IndexState::OtherHome(_) => {}
         }
         store.state = state;
@@ -159,8 +209,14 @@ impl Store {
         &self.state
     }
 
+    /// The index is gone and what was to replace it may be there (`refuses`).
+    pub fn interrupted(&self) -> bool {
+        matches!(self.state, IndexState::Interrupted(_))
+    }
+
     /// Nothing can be recorded or removed: the index is another version's, another home's,
-    /// or unreadable. (A damaged one is not read-only: the next save replaces it.)
+    /// unreadable, or was being replaced. (A damaged one is not read-only: the next save
+    /// replaces it.)
     pub fn read_only(&self) -> bool {
         matches!(
             self.state,
@@ -168,6 +224,7 @@ impl Store {
                 | IndexState::OtherHome(_)
                 | IndexState::Unreadable(_)
                 | IndexState::Unsupported(_)
+                | IndexState::Interrupted(_)
         )
     }
 
@@ -177,14 +234,7 @@ impl Store {
 
     /// Why the index cannot be used as it is, when it cannot.
     pub fn problem(&self) -> &str {
-        match &self.state {
-            IndexState::Damaged(why)
-            | IndexState::OtherVersion(why)
-            | IndexState::OtherHome(why)
-            | IndexState::Unreadable(why)
-            | IndexState::Unsupported(why) => why,
-            IndexState::Ok | IndexState::Missing => "",
-        }
+        self.state.problem()
     }
 
     pub fn dirty(&self) -> bool {
@@ -303,6 +353,10 @@ impl Store {
                 ));
                 return false;
             }
+            IndexState::Interrupted(why) => {
+                term::warn(&format!("baselines not saved: of {index}, {why}"));
+                return false;
+            }
             IndexState::Damaged(_) => {
                 let kept = self.damaged_name();
                 if let Err(error) = std::fs::rename(&self.index_path, &kept) {
@@ -366,11 +420,12 @@ impl Store {
         fs::atomic_write(&self.index_path, text.as_bytes(), Some(PRIVATE))
     }
 
-    /// Remove blobs no record uses, unless a damaged index is kept beside the store: its
-    /// records cannot be read, so any blob may be one of theirs. Names with a leading dot
-    /// are another writer's temporary files and are left alone.
+    /// Remove blobs no record uses, unless another index lies beside this one, or may: a damaged
+    /// one, or one that was to replace it. Any blob may be one of theirs. Names with a leading
+    /// dot are another writer's temporary files and are left alone.
     fn clean_blobs(&self, files: &Map<String, Value>) {
-        if self.damaged_kept() {
+        let is_alone = fs::left_beside(&self.index_path).is_ok_and(|left| left.is_empty());
+        if !is_alone || self.damaged_kept() {
             return;
         }
         let live: HashSet<&str> = digests(files).collect();
@@ -386,14 +441,15 @@ impl Store {
         }
     }
 
+    /// Whether a damaged index is kept, or may be: a directory that cannot be listed, or an entry
+    /// of it that cannot be read, is no "no".
     fn damaged_kept(&self) -> bool {
-        std::fs::read_dir(&self.root).is_ok_and(|entries| {
-            entries.flatten().any(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("baseline.json.damaged-")
-            })
+        let is_one = |entry: std::fs::DirEntry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("baseline.json.damaged-")
+        };
+        std::fs::read_dir(&self.root).map_or(true, |mut entries| {
+            entries.any(|entry| entry.map_or(true, is_one))
         })
     }
 
@@ -413,12 +469,22 @@ impl Store {
 
     /// The index, read under the lock so it never meets a save halfway (on Windows an open
     /// index would also make that save's rename fail). Unlocked when the lock cannot be had.
+    ///
+    /// Where the index is missing and something that was to replace it may lie there, the lock
+    /// says whether a writer is at it just now. Without the lock, one that is then missing is not
+    /// taken for "none yet".
     fn load(&self) -> (IndexState, Map<String, Value>) {
         if !self.index_path.exists() {
-            return self.read();
+            let found = self.read();
+            if !matches!(found.0, IndexState::Interrupted(_)) {
+                return found;
+            }
         }
-        let _lock = self.lock().ok();
-        self.read()
+        let lock = self.lock();
+        match (self.read(), lock) {
+            ((IndexState::Missing, none), Err(why)) => (IndexState::Unreadable(why), none),
+            (found, _) => found,
+        }
     }
 
     /// The index as it is on disk.
@@ -427,17 +493,31 @@ impl Store {
         let raw = match std::fs::read(&self.index_path) {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return (IndexState::Missing, none());
+                let whole = |bytes: &[u8]| match self.interpret(bytes) {
+                    (IndexState::Ok, files) => Ok(files.len()),
+                    (state, _) => Err(state.problem().to_string()),
+                };
+                let why = fs::interrupted(&self.index_path, MOST, &whole);
+                return (
+                    why.map_or(IndexState::Missing, IndexState::Interrupted),
+                    none(),
+                );
             }
             Err(error) => return (IndexState::Unreadable(describe(&error)), none()),
         };
-        let data: Value = match serde_json::from_slice(&raw) {
+        self.interpret(&raw)
+    }
+
+    /// What the bytes of an index say.
+    fn interpret(&self, raw: &[u8]) -> (IndexState, Map<String, Value>) {
+        let none = Map::new;
+        let data: Value = match serde_json::from_slice(raw) {
             Ok(data) => data,
             // Damaged only if the Python could not read it either. Text it accepts and this
             // cannot hold (a lone surrogate from a file name that is not UTF-8, NaN) is a
             // valid index: read-only here, and left exactly as it is.
             Err(error) => {
-                let python_reads_it = std::str::from_utf8(&raw).is_ok_and(pyjson::python_accepts);
+                let python_reads_it = std::str::from_utf8(raw).is_ok_and(pyjson::python_accepts);
                 let state = if python_reads_it {
                     IndexState::Unsupported(error.to_string())
                 } else {

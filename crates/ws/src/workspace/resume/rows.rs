@@ -281,23 +281,32 @@ fn identifies(registry: &registry::Registry, session: &str, project: &Path) -> b
 
 /// Every row, in the order they are shown, with what each run's supervisor is
 /// (`records::runs::state`).
-pub fn rows(prefs: &toml::Table) -> Vec<Row> {
+pub fn rows(prefs: &toml::Table) -> (Vec<Row>, bool) {
     rows_with(prefs, &crate::records::runs::state)
 }
 
 /// `rows`, with the question "what is this running record's supervisor?" given.
-pub fn rows_with(prefs: &toml::Table, state_of: &dyn Fn(&Record) -> Option<State>) -> Vec<Row> {
+pub fn rows_with(
+    prefs: &toml::Table,
+    state_of: &dyn Fn(&Record) -> Option<State>,
+) -> (Vec<Row>, bool) {
+    let mut is_incomplete = false;
     // The registry, whole or not at all.
     let recorded = match registry::file() {
-        Ok(file) => match registry::read(&file).0 {
-            registry::Found::Absent => None,
-            registry::Found::Whole(registry) => Some(registry),
-            registry::Found::Refused(why) => {
+        Ok(file) => match registry::look(&file, registry::INCOMPLETE) {
+            Ok(registry::Found::Absent) => None,
+            Ok(registry::Found::Whole(registry)) => Some(registry),
+            Ok(registry::Found::Refused(why)) => {
                 say(&format!(
                     "the workspace registry ({}) is not used: {why}; the projects are listed \
                      without the times it records",
                     file.display()
                 ));
+                None
+            }
+            Err(why) => {
+                is_incomplete = true;
+                say(&why);
                 None
             }
         },
@@ -462,7 +471,7 @@ pub fn rows_with(prefs: &toml::Table, state_of: &dyn Fn(&Record) -> Option<State
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
-    rows
+    (rows, is_incomplete)
 }
 
 /// A row as the JSON of `--json` holds it: the Python's members in its order, then

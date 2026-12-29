@@ -5,11 +5,25 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use crate::core::process;
+use crate::dotfiles::store;
 
 /// `ws edit|diff|status|record` are `mise dot …`; `ws update` is this host's update task.
 /// Arguments pass through untouched, mise's output is the output, and its exit status is
 /// the exit status.
+///
+/// `edit` and `record` write in the checkout, so neither is started while the baseline index is
+/// interrupted, but for their help and a preview. (`update` pulls first, and its apply is stopped
+/// by the hook before it.)
 pub fn delegated(command: &str, args: &[OsString]) -> ExitCode {
+    let only_looks = args.iter().take_while(|arg| *arg != "--").any(|arg| {
+        ["-h", "--help", "-n", "--dry-run"]
+            .map(OsString::from)
+            .contains(arg)
+    });
+    let changes = matches!(command, "edit" | "record") && !only_looks;
+    if changes && store::refuses("nothing was changed") {
+        return ExitCode::FAILURE;
+    }
     let mise: &[&str] = match command {
         "edit" => &["dot", "edit"],
         "diff" => &["dot", "diff"],

@@ -487,7 +487,8 @@ type Checked = Vec<(PathBuf, Option<Vec<u8>>)>;
 /// Why a plan is no longer what would happen, when it is not: something it was made from
 /// has changed. Every file the item was read from (content and mode: rewritten, created,
 /// deleted, re-moded); for a template, mise's render, asked again, so a change to the
-/// template or to a variable it uses shows; for a merge, the baseline it merged from.
+/// template or to a variable it uses shows; for a merge, the baseline it merged from. And, last,
+/// whether anything may be changed at all (`store::refuses`).
 fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
     let item = p.item;
     let mut moved = Vec::new();
@@ -560,6 +561,9 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
             }
             Err(_) => moved.push(model::tilde(path, home)),
         }
+    }
+    if store::refuses("nothing was changed") {
+        moved.push("the baseline index".to_string());
     }
     if moved.is_empty() {
         Ok(now)
@@ -861,8 +865,11 @@ pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) ->
     Some(fresh)
 }
 
-/// Open what there is to edit for an item. ws writes nothing here.
+/// Open what there is to edit for an item. ws writes nothing here, but the person will.
 pub fn edit_item(item: &Item, editor: Option<&str>, home: &Path) {
+    if store::refuses("nothing was opened") {
+        return;
+    }
     if item.entry.template() {
         let mut files = vec![item.entry.source.clone()];
         let scratch = Scratch::new("ws-template-").ok();
@@ -1229,7 +1236,11 @@ pub fn main(args: &[OsString]) -> ExitCode {
     let interactive = term::interactive();
     let has_fzf = process::which("fzf").is_some();
     let editor = std::env::var("WS_EDITOR").ok();
-    if !(args.list || args.json || !direct.is_empty() || !interactive || !has_fzf) {
+    let only_lists = direct.is_empty() && (args.list || args.json || !interactive || !has_fzf);
+    if store.interrupted() && !only_lists {
+        return die("nothing was changed: the replacement of the baseline index was interrupted");
+    }
+    if direct.is_empty() && !only_lists {
         return super::session::run(store, editor, &home);
     }
     let mut model = model::load(

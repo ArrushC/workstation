@@ -87,7 +87,11 @@ fn pick(projects: Vec<Named>, query: &str) -> Result<Selected, String> {
         );
         return Ok(Selected::Done(0));
     }
+    let incomplete = super::registry::incomplete();
     if !term::interactive() || crate::core::process::which("fzf").is_none() {
+        if let Some(why) = incomplete {
+            term::warn(&why);
+        }
         let mut out = String::new();
         for named in &projects {
             out.push_str(&format!(
@@ -98,6 +102,9 @@ fn pick(projects: Vec<Named>, query: &str) -> Result<Selected, String> {
         }
         let _ = crate::palette::catalog::write_out(&out);
         return Ok(Selected::Done(0));
+    }
+    if let Some(why) = incomplete {
+        return Err(format!("nothing was opened, because {why}"));
     }
     let color = term::color_on_stdout();
     let rows: Vec<String> = projects

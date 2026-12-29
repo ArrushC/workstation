@@ -49,6 +49,7 @@
 //! decided its form at stage 2.6d.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::json::{self, Json};
 use super::lock::{self, Guard};
@@ -238,28 +239,74 @@ fn interpret(bytes: &[u8]) -> Result<Registry, String> {
     Ok(Registry { entries })
 }
 
+/// The most that is read of a file that was to be the registry.
+const MOST: u64 = 1 << 20;
+
+/// What a person has to know if the registry is not there because its replacement was interrupted.
+fn interrupted(file: &Path) -> Option<String> {
+    let whole = |bytes: &[u8]| interpret(bytes).map(|registry| registry.entries.len());
+    fs::interrupted(file, MOST, &whole)
+}
+
+/// How long a reader waits for a writer that may be replacing the registry just now. (On Windows
+/// one tries for a second.)
+const REPLACED_WITHIN: Duration = Duration::from_millis(1500);
+
+/// `read`, for a reader, which does not hold the lock: it looks again before it says that a
+/// replacement was interrupted (`Err`: what follows from that, `so`, and what a person has to know).
+/// Where the registry is there, or was never made, nothing is waited for. A recovery that is not
+/// finished is said, and the registry is read.
+pub fn look(file: &Path, so: &str) -> Result<Found, String> {
+    let started = Instant::now();
+    let found = loop {
+        let why = match look_once(file) {
+            Ok((found, _)) => break found,
+            Err(why) => why,
+        };
+        if started.elapsed() >= REPLACED_WITHIN {
+            return Err(of_the_registry(file, so, &why));
+        }
+        while fs::is_gone(file) && started.elapsed() < REPLACED_WITHIN {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    fs::warn_of_a_second_name(file, "workspace registry");
+    Ok(found)
+}
+
+/// What a writer finds under the lock (`guard`), and its fingerprint. `Err`: what follows (`so`)
+/// from an interrupted replacement, and what a person has to know.
+pub fn under(guard: &Guard, so: &str) -> Result<(Found, fs::Fingerprint), String> {
+    look_once(&guard.registry()).map_err(|why| of_the_registry(&guard.shown_registry(), so, &why))
+}
+
 /// What is at `file`, and its fingerprint as read (for the look before a replacement).
 pub fn read(file: &Path) -> (Found, fs::Fingerprint) {
+    look_once(file).unwrap_or_else(|why| (Found::Refused(why), None))
+}
+
+/// `read`, where an interrupted replacement is told apart from what is there: `Err`, with what a
+/// person has to know. One look, so that nothing can come between the question and the answer.
+fn look_once(file: &Path) -> Result<(Found, fs::Fingerprint), String> {
+    let nothing = || interrupted(file).map_or(Ok((Found::Absent, None)), Err);
     match std::fs::symlink_metadata(file) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return (Found::Absent, None);
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return nothing(),
         Err(error) => {
-            return (
+            return Ok((
                 Found::Refused(format!("it cannot be looked at: {error}")),
                 None,
-            );
+            ));
         }
         // (Through a link, as the Python reads and replaces it.)
         Ok(_) if !std::fs::metadata(file).is_ok_and(|meta| meta.is_file()) => {
-            return (
+            return Ok((
                 Found::Refused("it is not a file".to_string()),
                 fs::fingerprint(file, None),
-            );
+            ));
         }
         Ok(_) => {}
     }
-    match std::fs::read(file) {
+    Ok(match std::fs::read(file) {
         Ok(bytes) => {
             let seen = fs::fingerprint(file, Some(&bytes));
             match interpret(&bytes) {
@@ -268,9 +315,9 @@ pub fn read(file: &Path) -> (Found, fs::Fingerprint) {
             }
         }
         // Gone between the two looks: it is not there.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Found::Absent, None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return nothing(),
         Err(error) => (Found::Refused(format!("it cannot be read: {error}")), None),
-    }
+    })
 }
 
 fn refused(file: &Path, why: &str) -> String {
@@ -283,10 +330,26 @@ fn refused(file: &Path, why: &str) -> String {
     )
 }
 
+/// What follows (`so`), and why, from something that is not as it has to be.
+fn of_the_registry(file: &Path, so: &str, why: &str) -> String {
+    format!(
+        "{so}: of the workspace registry ({}), {why}",
+        file.display()
+    )
+}
+
+/// What follows for a list from an interrupted registry.
+pub const INCOMPLETE: &str = "this list is incomplete";
+
+/// Why a list that is made now has to be called incomplete, if it has to be.
+pub fn incomplete() -> Option<String> {
+    look(&file().ok()?, INCOMPLETE).err()
+}
+
 /// The registry as it is now, for a decision that must not be made on a registry this
 /// program would refuse to write: `Ok(None)` when there is none yet.
 pub fn load(file: &Path) -> Result<Option<Registry>, String> {
-    match read(file).0 {
+    match look(file, "nothing was opened")? {
         Found::Absent => Ok(None),
         Found::Whole(registry) => Ok(Some(registry)),
         Found::Refused(why) => Err(refused(file, &why)),
@@ -363,7 +426,7 @@ pub fn write(
     let file = guard.registry();
     let shown = guard.shown_registry();
     for attempt in 1..=ATTEMPTS {
-        let (found, seen) = read(&file);
+        let (found, seen) = under(guard, "nothing was recorded or opened")?;
         lock::held_for_a_test();
         let mut registry = match found {
             Found::Absent => {

@@ -947,6 +947,10 @@ fn an_existing_entry_updated() {
 /// A registry that is not there yet. Seamed: the seam sees none and creates one; `ws open
 /// --cd -- beta` creates it during the seam's look (exit 0); afterwards only the seam's
 /// entry is there. Measured: several `ws open --cd` started together into no registry.
+///
+/// That is the released 0.1.19, and it stays on record. This tree's `ws` (0.3.1 and later, by the
+/// owner's approval of 2026-12-29) sees that the seam's own registry lies there and is not in its
+/// place yet: `refused_while_another_creates_it`.
 #[test]
 fn creation() {
     const CASE: &str = "creation";
@@ -958,37 +962,95 @@ fn creation() {
         text(&elsewhere(&world, "x")),
     );
     let beta = session_of(&project_dir(&world, "beta"), "beta");
-    let (_, ended, between) = seamed(
-        &world,
-        &file,
-        (&x.0, &x.1, SEAM_WHEN),
-        &open("beta"),
-        &[],
-        &whole,
-    );
-    assert!(ended.ok(), "{ended:?}");
-    assert_eq!(
-        names(&between),
-        [beta.as_str()],
-        "beta's open made the file"
-    );
-    let after = whole(&file);
-    assert_eq!(names(&after), [x.0.as_str()]);
-    assert!(temporaries(&world.root.join("state")).is_empty());
-    no_python(&world);
-    say(
-        CASE,
-        format!(
-            "seamed: the seam saw no registry; {} and made the file holding {:?}; after the \
-             seam's rename it holds {:?}: beta's entry is lost",
-            ended.say(),
+    if std::env::var_os("WS_RACE_REFERENCE_BIN").is_none() {
+        refused_while_another_creates_it(CASE, &world, &file, &x, &beta);
+    } else {
+        let (_, ended, between) = seamed(
+            &world,
+            &file,
+            (&x.0, &x.1, SEAM_WHEN),
+            &open("beta"),
+            &[],
+            &whole,
+        );
+        assert!(ended.ok(), "{ended:?}");
+        assert_eq!(
             names(&between),
-            names(&after)
-        ),
-    );
+            [beta.as_str()],
+            "beta's open made the file"
+        );
+        let after = whole(&file);
+        assert_eq!(names(&after), [x.0.as_str()]);
+        assert!(temporaries(&world.root.join("state")).is_empty());
+        no_python(&world);
+        say(
+            CASE,
+            format!(
+                "seamed: the seam saw no registry; {} and made the file holding {:?}; after the \
+             seam's rename it holds {:?}: beta's entry is lost",
+                ended.say(),
+                names(&between),
+                names(&after)
+            ),
+        );
+    }
     for at_once in [2, 4] {
         opens_at_once(CASE, at_once, 10, None);
     }
+}
+
+/// `creation` with this tree's `ws`: while the seam's new registry is written and not yet in its
+/// place, `ws open --cd -- beta` refuses, makes no registry, opens nothing and leaves the seam's file
+/// as it is; the seam completes; and the next open records beta beside the seam's entry.
+fn refused_while_another_creates_it(
+    case: &str,
+    world: &World,
+    file: &Path,
+    x: &(String, String),
+    beta: &str,
+) {
+    let state = world.root.join("state");
+    let left = || -> Vec<(String, Vec<u8>)> {
+        let read = |name: String| (name.clone(), std::fs::read(state.join(name)).unwrap());
+        temporaries(&state).into_iter().map(read).collect()
+    };
+    let mut during = None;
+    let seam = seam_record(file, &x.0, &x.1, SEAM_WHEN, &mut || {
+        let before = left();
+        let ended = start_with(world, &open("beta"), &[]).finish();
+        during = Some((before, ended, file.exists(), left()));
+    });
+    let (before, ended, was_made, after) = during.expect("the seam looked");
+    assert_eq!(ended.code, Some(1), "{ended:?}");
+    assert_eq!(before.len(), 1, "the seam's own file");
+    for says in ["nothing was opened", "was interrupted", &before[0].0] {
+        assert!(ended.err.contains(says), "{says}: {ended:?}");
+    }
+    assert!(!ended.out.contains("cd "), "beta was opened: {ended:?}");
+    assert!(!was_made, "another registry was made");
+    assert_eq!(after, before, "the seam's file is not as it was");
+    assert_eq!(seam, Ok(Seam::Replaced), "the seam did not complete");
+    assert_eq!(names(&whole(file)), [x.0.as_str()]);
+
+    let later = start_with(world, &open("beta"), &[]).finish();
+    assert!(later.ok() && later.out.contains("cd "), "{later:?}");
+    let both = whole(file);
+    assert_eq!(both.opened_of(&x.0), Some(SEAM_WHEN));
+    assert_eq!(both.path_of(&x.0), Some(Some(x.1.as_str())));
+    assert!(both.path_of(beta).is_some(), "{:?}", names(&both));
+    assert_eq!(names(&both).len(), 2);
+    assert_eq!(temporaries(&state), Vec::<String>::new());
+    no_python(world);
+    say(
+        case,
+        format!(
+            "seamed: the seam saw no registry; {} and made none; the seam completed; the next \
+             open: {}, and the registry holds {:?}: nothing is lost",
+            ended.say(),
+            later.say(),
+            names(&both)
+        ),
+    );
 }
 
 /// A reader while the file is replaced, over and over (`registry::record_at`, 300 times, in a

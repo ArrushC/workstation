@@ -11,6 +11,8 @@
 //! hook let the apply go ahead when the check could not run. That was because it could find
 //! itself without a Python before the tools phase; this program is installed before then.)
 //! `WS_NO_BACKUP=1` is the way past, for recovery: the apply goes ahead, with a warning.
+//! Nothing is the way past an interrupted replacement of the index (`store::refuses`): neither
+//! that variable nor `WS_BACKED_UP=1`. Then `snapshot` stops the apply and `record` records nothing.
 //!
 //! The exit status is decided before anything is printed, and printing never changes it: a
 //! message that cannot be written (a full disk, which is also a likely reason for a backup to
@@ -24,7 +26,7 @@ use std::process::ExitCode;
 
 use super::backup::{LOCAL_EDIT, NO_BASELINE};
 use super::model::{self, Load};
-use super::store::Store;
+use super::store::{self, Store};
 use crate::core::{paths, term};
 
 /// `snapshot`'s exit status when the apply must not go ahead.
@@ -106,6 +108,9 @@ fn record(refusal: Option<String>) -> u8 {
         err(&format!("ws baseline: not recorded ({refusal})"));
         return 0;
     }
+    if store::refuses("nothing was recorded") {
+        return 0;
+    }
     let outcome = (|| -> anyhow::Result<()> {
         let mut store = Store::open_default()?;
         let home = paths::home()?;
@@ -145,8 +150,12 @@ struct Checked {
 }
 
 fn snapshot(refusal: Option<String>) -> u8 {
+    // Before everything else, whatever is set: a person has an index to put back first.
+    if store::refuses("PRE-APPLY CHECK FAILED, and the apply is stopped") {
+        return STOP_APPLY;
+    }
     // The caller backed up what this apply overwrites, and stops if it can't. Before
-    // everything else: it is the caller's promise, whatever this binary can or cannot check.
+    // every other check: it is the caller's promise, whatever this binary can or cannot check.
     if env_is_1("WS_BACKED_UP") {
         return 0;
     }

@@ -641,6 +641,26 @@ fn a_directory_that_cannot_be_listed_is_not_an_empty_one() {
     assert!(!place.registry().exists());
 }
 
+/// Beside a registry that is there such a directory hides whether it has a second name: the lists are
+/// whole, and that is said.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_listed_hides_a_second_name() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = place("closed-whole");
+    if left::reads_anything(&place.world.root) {
+        return;
+    }
+    assert!(place.open("alpha", &[]).ok());
+    let mode = |mode| std::fs::set_permissions(&place.state, std::fs::Permissions::from_mode(mode));
+    mode(0o300).unwrap();
+    let list = place.ws(&["resume", "--list"], &[]);
+    mode(0o700).unwrap();
+    assert_eq!(list.code, Some(0), "{list:?}");
+    assert!(list.err.contains("cannot be told"), "{list:?}");
+    assert!(!list.err.contains("incomplete"), "{list:?}");
+}
+
 /// Listed, and gone when it is opened (a clean-up that was itself interrupted): Windows keeps the
 /// name of a file that was removed until the last handle to it is closed.
 #[cfg(windows)]
@@ -1032,7 +1052,9 @@ fn an_older_writer_that_takes_the_old_name_again() {
 
 /// The same with a real older `ws` (the released 0.1.19, where `WS_RACE_REFERENCE_BIN` names it),
 /// which is started with exactly the process id that the kept file's name has: a shell makes the
-/// name with its own id and then becomes that `ws`.
+/// name with its own id and then becomes that `ws`. It ends well here (it looks again before its
+/// rename, sees that the registry has changed, by itself, and starts anew), but only after it has
+/// emptied the registry and written into it.
 #[cfg(unix)]
 #[test]
 fn a_released_older_ws_with_the_same_process_id() {
@@ -1054,9 +1076,7 @@ fn a_released_older_ws_with_the_same_process_id() {
         } else {
             "ln -T -- \"$1\" \"$2$$\""
         };
-        let script = format!(
-            "{made}; name=\"$2$$\"; shift 2; printf '%s\\n' \"$name\" >\"$HOME/name\"; exec \"$@\""
-        );
+        let script = format!("{made}; shift 2; exec \"$@\"");
         command.args(["-c", &script, "sh"]);
         command.arg(place.registry());
         command.arg(place.state.join(".workspaces.json.ws-tmp-"));
@@ -1070,31 +1090,28 @@ fn a_released_older_ws_with_the_same_process_id() {
         }
         // (`ln` alone is the machine's, by the shell's own path; the `ws` gets the world's.)
         std::os::unix::fs::symlink("/usr/bin/ln", place.world.root.join("bin/ln")).unwrap();
-        let before = ws::core::owned::identity(&place.registry()).unwrap();
+        // (Held open: what became of that very file, whatever has its name afterwards.)
+        let before = place.document(&["alpha", "beta"]);
+        let mut held = std::fs::File::open(place.registry()).unwrap();
         let ended = left::start(command, "").finish();
         assert!(ended.ok(), "{ended:?}");
         assert_eq!(place.entries(&place.registry()), ["alpha", "beta", "gamma"]);
-        let name = std::fs::read_to_string(place.world.home().join("name")).unwrap();
-        let after = ws::core::owned::identity(&place.registry()).unwrap();
+        let mut now = String::new();
+        std::io::Read::read_to_string(&mut held, &mut now).unwrap();
         println!(
-            "a released older ws, the old name {}: it wrote {}; the old name is {}",
+            "a released older ws, the old name {}: the registry's own file {}",
             if whole {
                 "gone"
             } else {
                 "a second name of the registry"
             },
-            if before == after {
-                "into the registry itself, not beside it"
+            if now == before {
+                "was not written into"
             } else {
-                "a new file"
-            },
-            if Path::new(name.trim_end()).exists() {
-                "still there"
-            } else {
-                "gone"
+                "was emptied and written into, with nothing to fall back on had it been stopped then"
             },
         );
-        assert_eq!(before == after, !whole, "what it wrote into");
+        assert_eq!(now == before, whole, "{now}");
     }
 }
 
@@ -1153,7 +1170,7 @@ fn a_record_whose_replacement_fails() {
     let gone = [("WS_DEBUG_REPLACE", "gone:record.json")];
     let cases: [(&str, &[&str]); 2] = [
         ("runs", &["runs", "start", "--", "job"]),
-        ("benchmarks", &["bench", "run", "job"]),
+        ("bench", &["bench", "run", "job"]),
     ];
     for (kind, args) in cases {
         let ended = place.ws(args, &gone);

@@ -121,8 +121,15 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
         err(&format!("wsa: refusing: {why} Nothing applied."));
         return ExitCode::FAILURE;
     }
+    // Not while the baseline index is interrupted, whatever is set: asked before anything else is,
+    // and again right before mise is started.
+    let is_refused = || store::refuses("nothing applied");
+    if is_refused() {
+        return ExitCode::FAILURE;
+    }
     // Whatever goes wrong while deciding, a panic included, nothing is applied.
     match std::panic::catch_unwind(|| decide(refusal)) {
+        Ok(Decision::Apply { .. }) if is_refused() => ExitCode::FAILURE,
         Ok(Decision::Apply { backed_up }) => bootstrap(args, backed_up),
         Ok(Decision::Stop) => ExitCode::FAILURE,
         Err(_) => {

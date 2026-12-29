@@ -149,6 +149,9 @@ pub fn ordered(
 /// `--list` (a line a workspace: what would happen, its session, where it is) or
 /// `--names` (its label).
 fn listing(names: bool) -> Result<Vec<u8>, String> {
+    if let Some(why) = super::registry::incomplete() {
+        term::warn(&why);
+    }
     let prefs = discover::load_prefs();
     let projects = named(discover::discover(&prefs))?;
     let live = sessions::sessions();

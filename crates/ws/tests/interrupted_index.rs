@@ -225,6 +225,13 @@ impl Place {
             .collect()
     }
 
+    /// How many times mise was asked `what`.
+    fn asked(&self, what: &str) -> usize {
+        let calls = std::fs::read_to_string(self.world.root.join("fake/mise.calls"));
+        let calls = calls.unwrap_or_default().replace('\t', " ");
+        calls.lines().filter(|line| line.contains(what)).count()
+    }
+
     fn was_started(&self, name: &str) -> bool {
         self.world
             .root
@@ -517,14 +524,74 @@ fn an_apply_stops_whatever_is_set() {
     assert_eq!((place.everything(), place.changes_by_mise()), before);
 }
 
+/// Nor where its own check cannot run (then `WS_NO_BACKUP=1` lets an apply go ahead, as a rule), and
+/// not where the index goes only after `ws apply` has begun: it looks again right before mise is
+/// started.
+#[test]
+fn an_apply_stops_where_its_check_says_nothing_and_where_the_index_goes_later() {
+    let no_backup = [("WS_NO_BACKUP", "1")];
+    let place = agreed("apply-blind");
+    place
+        .world
+        .write("fake/mise.rules", "dot status --json\tstatus.json\t1\n");
+    let ended = place.ws(&["apply"], &no_backup);
+    assert!(ended.ok(), "as a rule it goes ahead: {ended:?}");
+    assert_eq!(place.changes_by_mise().len(), 1);
+    let left = place.interrupt();
+    for more in OVERRIDES {
+        let ended = place.ws(&["apply"], more);
+        assert_eq!(ended.code, Some(1), "{more:?}: {ended:?}");
+        says_interrupted(&ended, &left);
+        assert_eq!(place.changes_by_mise().len(), 1, "{more:?}: it was applied");
+    }
+
+    for more in OVERRIDES {
+        let place = agreed("apply-later");
+        place.world.write("fake/mise.between", INTERRUPT);
+        let nth = format!("dot status\t{}\n", place.asked("dot status") + 1);
+        place.world.write("fake/mise.between-at", &nth);
+        place.world.write(
+            "fake/mise.between-count",
+            &place.asked("dot status").to_string(),
+        );
+        let ended = place.ws(&["apply"], more);
+        assert!(!place.index().exists(), "not interrupted: {ended:?}");
+        assert_eq!(ended.code, Some(1), "{more:?}: {ended:?}");
+        assert!(ended.err.contains("nothing applied"), "{ended:?}");
+        assert_eq!(place.changes_by_mise(), Vec::<String>::new(), "{more:?}");
+    }
+}
+
+/// Beside a damaged index each variable does what it did: one passes the hook by without a word, and
+/// the other lets the apply go ahead after a backup.
+#[test]
+fn beside_a_damaged_index_the_two_variables_are_as_before() {
+    let place = edited("damaged");
+    std::fs::write(place.index(), b"{").unwrap();
+    for more in [OVERRIDES[1], OVERRIDES[3]] {
+        let ended = place.ws(&["baseline", "snapshot"], more);
+        let said = (ended.code, ended.out.as_str(), ended.err.as_str());
+        assert_eq!(said, (Some(0), "", ""), "{more:?}");
+    }
+    for more in [OVERRIDES[0], OVERRIDES[2]] {
+        let ended = place.ws(&["baseline", "snapshot"], more);
+        assert_eq!(ended.code, Some(0), "{more:?}: {ended:?}");
+        assert!(ended.out.contains("backed up"), "{more:?}: {ended:?}");
+        assert!(ended.err.contains("can't be used"), "{more:?}: {ended:?}");
+    }
+    let ended = place.ws(&["record"], &[]);
+    assert_eq!((ended.code, ended.err.as_str()), (Some(0), ""), "{ended:?}");
+}
+
 /// `ws record` and `ws edit` are mise's own commands that write in the checkout: neither is started.
-/// Their help is, and what only looks; and beside a whole index each is started as before.
+/// Their help is, and the preview, which writes nothing; and beside a whole index each is started as
+/// before. (A word after `--` is a file's name, whatever it looks like.)
 #[test]
 fn record_and_edit_are_not_started() {
     let place = edited("record");
     let changing: [&[&str]; 4] = [
         &["record"],
-        &["record", "--dry-run"],
+        &["record", "--", "--dry-run"],
         &["edit", "~/.rc"],
         &["edit", "--apply", "~/.rc"],
     ];
@@ -552,7 +619,12 @@ fn record_and_edit_are_not_started() {
         }
     }
     assert!(wrong.is_empty(), "these went ahead: {wrong:?}");
-    for args in [&["record", "--help"][..], &["edit", "-h"]] {
+    for args in [
+        &["record", "--help"][..],
+        &["record", "--dry-run"],
+        &["record", "-n"],
+        &["edit", "-h"],
+    ] {
         let ended = place.ws(args, &[]);
         assert_eq!(
             (ended.code, ended.err.as_str()),
@@ -739,7 +811,10 @@ fn the_last_look_is_right_before_the_change() {
 #[test]
 fn a_dotfile_whose_replacement_fails_is_not_lost_in_silence() {
     let place = edited("dotfile");
-    let gone = [("WS_DEBUG_REPLACE", "gone:.both")];
+    // (The file itself, by where it is: its backup has the same name.)
+    let world = place.world.root.file_name().unwrap().to_str().unwrap();
+    let gone = format!("gone:{world}/home/.both");
+    let gone = [("WS_DEBUG_REPLACE", gone.as_str())];
     let ended = place.ws(&["reconcile", "--merge", "~/.both", "--yes"], &gone);
     assert_eq!(ended.code, Some(1), "{ended:?}");
     let left = left_for(&place.world.home(), ".both");
@@ -894,6 +969,27 @@ fn the_contents_that_another_choice_needs_stay() {
             Some(contents[second])
         );
         assert_eq!(left_for(&place.dotfiles(), INDEX), Vec::<PathBuf>::new());
+    }
+}
+
+/// One that is no index of this home and this version is named, and no command is given for it.
+#[test]
+fn an_index_of_another_home_or_version_is_not_offered() {
+    let place = agreed("foreign");
+    let whole = std::fs::read_to_string(place.index()).unwrap();
+    let left = place.interrupt();
+    let changes = [
+        ("\"version\": 1", "\"version\": 2"),
+        ("\"home\": \"", "\"home\": \"/another"),
+        ("\"files\": {", "\"files\": [{"),
+    ];
+    for (from, to) in changes {
+        assert_eq!(whole.matches(from).count(), 1, "{from}: {whole}");
+        std::fs::write(&left, whole.replace(from, to)).unwrap();
+        let ended = place.ws(&["baseline", "status"], &[]);
+        says_interrupted(&ended, &left);
+        assert!(ended.err.contains("not usable"), "{to}: {ended:?}");
+        assert_eq!(the_command(&ended.err, &left), None, "{to}: {ended:?}");
     }
 }
 

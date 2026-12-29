@@ -538,10 +538,7 @@ fn start(
     record.set("supervisor", supervisor);
     record.set("status", Json::text("running"));
     if let Err(error) = store::save(&made.dir, &record) {
-        let temp = made
-            .dir
-            .join(format!(".record.json.ws-tmp-{}", std::process::id()));
-        return die(&show::os_error(&error, &temp), 1);
+        return die(&not_saved(&error, &made.dir, ""), 1);
     }
     {
         let mut out = io::stdout().lock();
@@ -581,17 +578,8 @@ fn start(
     record.set("duration", Json::float(seconds).unwrap_or(Json::int(0)));
     record.set("ended", Json::text(crate::core::time::now_iso()));
     if let Err(error) = store::save(&made.dir, &record) {
-        let temp = made
-            .dir
-            .join(format!(".record.json.ws-tmp-{}", std::process::id()));
-        let _ = die(
-            &format!(
-                "the run's record could not be finished: {}; it still says the run is \
-                 running",
-                show::os_error(&error, &temp)
-            ),
-            1,
-        );
+        let why = not_saved(&error, &made.dir, "; it still says the run is running");
+        let _ = die(&format!("the run's record could not be finished: {why}"), 1);
         supervised.finish_showing();
         // The command's own failure is kept; a success that could not be recorded is not
         // reported as one.
@@ -603,6 +591,15 @@ fn start(
     }
     supervised.finish_showing();
     leave(supervised.returned)
+}
+
+/// Why a record could not be saved. With the system's own error the one from before is known to be
+/// there still (then `so` follows from it); one of `fs`'s own says where the new one is kept.
+pub(super) fn not_saved(error: &io::Error, dir: &Path, so: &str) -> String {
+    match error.raw_os_error() {
+        Some(_) => show::os_error(error, &dir.join("record.json")) + so,
+        None => error.to_string(),
+    }
 }
 
 /// The run's log, made new (never one that is there), private from its first byte.

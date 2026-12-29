@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::diffs::{self, Paint};
 use super::model::{self, Class, Item, Load, Model};
 use super::reconcile::{self, Scratch, paint};
-use super::store::Store;
+use super::store::{self, Store};
 use crate::core::{process, term};
 use crate::ui::{self, Fzf};
 
@@ -312,7 +312,7 @@ impl Session<'_> {
             "a" => self.apply_edit(edit, &path),
             "e" => {
                 let config = edit_config(edit);
-                if !config.is_empty() {
+                if !config.is_empty() && !store::refuses("nothing was opened") {
                     ui::edit(&[config.into()], self.editor.as_deref());
                 }
             }
@@ -348,6 +348,9 @@ impl Session<'_> {
                     })
             })
         };
+        if store::refuses("nothing was changed") {
+            return;
+        }
         if !still_there() {
             refuse(&format!(
                 "mise no longer lists that edit for {path} as it was shown. Look at it again."
@@ -393,10 +396,10 @@ impl Session<'_> {
         let unchanged = now
             .as_ref()
             .is_ok_and(|now| crate::core::fs::fingerprint(&file, now.as_deref()) == seen);
-        if !unchanged || !still_there() {
+        if !unchanged || !still_there() || store::refuses("nothing was changed") {
             refuse(&format!(
-                "{path}, or the edit mise lists for it, changed while the backup was being written, so \
-                 mise was not run. Look at it again."
+                "{path}, the edit mise lists for it, or the baseline index changed while the backup was \
+                 being written, so mise was not run. Look at it again."
             ));
             reconcile::report_backup(&set);
             return;

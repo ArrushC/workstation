@@ -413,7 +413,8 @@ fn locked(
     }
     // The registry: one this program would not rewrite is refused before anything is
     // written, and so is a name another directory holds.
-    let recorded = match registry::read(&guard.registry()).0 {
+    let found = registry::under(guard, "nothing was written").map_err(NotWritten::Refused)?;
+    let recorded = match found.0 {
         registry::Found::Absent => None,
         registry::Found::Whole(registry) => Some(registry),
         registry::Found::Refused(why) => {
