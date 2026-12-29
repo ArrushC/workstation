@@ -1175,15 +1175,15 @@ fn what_was_made_of_a_conflict_outlives_a_failure_after_it() {
             .write("fake/ws-test-editor.export", "--resolve\tresolved.txt\n");
         place.world.write("fake/ws-test-editor.exit", status);
         if what == "again" {
-            // (The editor is gone when it is to be opened a second time: on Unix with its directory,
-            // because there it is a link that leads out of the world.)
-            let (from, to) = if cfg!(windows) {
-                ("bin/ws-test-editor.exe", "bin/gone.exe")
+            // (The editor cannot be started when it is to be opened a second time. On Unix it is gone with
+            // its directory, because there it is a link that leads out of the world. On Windows a directory
+            // has its name: the stand-in looks for its own file once more before it ends.)
+            let steps = if cfg!(windows) {
+                "move-away\tbin/ws-test-editor.exe\tbin/gone.exe\nmake-dir\tbin/ws-test-editor.exe\n"
             } else {
-                ("bin", "gone")
+                "move-away\tbin\tgone\n"
             };
-            let step = format!("move-away\t{from}\t{to}\n");
-            place.world.write("fake/ws-test-editor.between", &step);
+            place.world.write("fake/ws-test-editor.between", steps);
             place
                 .world
                 .write("fake/ws-test-editor.between-at", "--resolve\t1\n");
